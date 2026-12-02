@@ -66,39 +66,29 @@ class PermissionService
             return null;
         }
 
-        $user = $this->userModel->find($userId);
-        if (!$user || (int) ($user['active'] ?? 0) !== 1) {
+        // Read all tenant authority together, on the caller's connection. Do not
+        // memoize: membership, account and role revocations (including writes in
+        // an open transaction) must be visible on the very next check.
+        $authority = $this->db->table('clinic_users cu')
+            ->select('cu.role_id, u.active AS user_active, c.status AS clinic_status, r.id AS validated_role_id, r.is_active AS role_active, r.slug AS role_slug, r.clinic_id AS role_clinic_id')
+            ->join('users u', 'u.id = cu.user_id', 'left')
+            ->join('clinics c', 'c.id = cu.clinic_id', 'left')
+            ->join('roles r', 'r.id = cu.role_id', 'left')
+            ->where('cu.user_id', $userId)
+            ->where('cu.clinic_id', $clinicId)
+            ->where('cu.status', 'active')
+            ->get(1)->getRowArray();
+
+        if (!$authority || (int) ($authority['user_active'] ?? 0) !== 1
+            || ($authority['clinic_status'] ?? '') !== 'active'
+            || empty($authority['role_id']) || empty($authority['validated_role_id'])
+            || (int) ($authority['role_active'] ?? 0) !== 1
+            || ($authority['role_slug'] ?? '') === 'super_admin') {
             return null;
         }
 
-        $clinicModel = new \App\Models\ClinicModel($this->db);
-        $clinic = $clinicModel->find($clinicId);
-        if (!$clinic || ($clinic['status'] ?? '') !== 'active') {
-            return null;
-        }
-
-        $membership = (new \App\Models\ClinicUserModel($this->db))->withoutTenantScope()
-            ->where('user_id', $userId)
-            ->where('clinic_id', $clinicId)
-            ->where('status', 'active')
-            ->first();
-
-        if (!$membership || empty($membership['role_id'])) {
-            return null;
-        }
-
-        $roleId = (int) $membership['role_id'];
-        $role = $this->roleModel->find($roleId);
-        if (!$role || (int) ($role['is_active'] ?? 0) !== 1) {
-            return null;
-        }
-
-        // Exclude super_admin membership spoofing
-        if (($role['slug'] ?? '') === 'super_admin') {
-            return null;
-        }
-
-        $roleClinicId = $role['clinic_id'] !== null ? (int) $role['clinic_id'] : null;
+        $roleId = (int) $authority['role_id'];
+        $roleClinicId = $authority['role_clinic_id'] !== null ? (int) $authority['role_clinic_id'] : null;
         if ($roleClinicId !== null && $roleClinicId !== $clinicId) {
             return null;
         }
