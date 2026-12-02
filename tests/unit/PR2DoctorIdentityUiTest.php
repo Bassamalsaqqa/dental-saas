@@ -75,6 +75,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
                 'return_to' => 'appointment',
             ]);
 
+            $this->resetRenderer();
             $html = view('appointment/create', $data);
             $doc = new \DOMDocument();
             @$doc->loadHTML('<?xml encoding="UTF-8">' . $html);
@@ -108,6 +109,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
             // Prefill selection stability
             $prefillId = $this->providers[2];
             $data['provider_id_prefill'] = $prefillId;
+            $this->resetRenderer();
             $htmlPrefilled = view('appointment/create', $data);
             $docPrefilled = new \DOMDocument();
             @$docPrefilled->loadHTML('<?xml encoding="UTF-8">' . $htmlPrefilled);
@@ -154,6 +156,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
                 'return_to' => 'appointment',
             ]);
 
+            $this->resetRenderer();
             $html = view('appointment/edit', $data);
             $doc = new \DOMDocument();
             @$doc->loadHTML('<?xml encoding="UTF-8">' . $html);
@@ -184,6 +187,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
             $dataInactive = $data;
             $dataInactive['appointment'] = $inactiveAppointment;
 
+            $this->resetRenderer();
             $htmlInactive = view('appointment/edit', $dataInactive);
             $docInactive = new \DOMDocument();
             @$docInactive->loadHTML('<?xml encoding="UTF-8">' . $htmlInactive);
@@ -203,24 +207,28 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
             $dataLegacy = $data;
             $dataLegacy['appointment'] = $legacyNullAppointment;
 
+            $this->resetRenderer();
             $htmlLegacy = view('appointment/edit', $dataLegacy);
             $docLegacy = new \DOMDocument();
             @$docLegacy->loadHTML('<?xml encoding="UTF-8">' . $htmlLegacy);
             $xpathLegacy = new \DOMXPath($docLegacy);
 
             $legacyOpt = $xpathLegacy->query('//select[@id="providerSelect"]/option[@value=""]');
-            // Two empty options: the placeholder option and the legacy unassigned chair option
-            $this->assertGreaterThanOrEqual(2, $legacyOpt->length);
-            $foundLegacyOption = false;
-            foreach ($legacyOpt as $opt) {
-                $t = trim($opt->textContent);
-                if (str_contains($t, 'Historical Dental Unit 3')) {
-                    $foundLegacyOption = true;
-                    $this->assertStringNotContainsString('#', $t, "Legacy NULL must not fabricate a numeric #ID");
-                    $this->assertTrue($opt->hasAttribute('selected'), "Legacy appointment must preselect legacy option");
-                }
-            }
-            $this->assertTrue($foundLegacyOption, "Legacy unassigned stored chair option must be rendered");
+            // Exactly one unassigned legacy option (no duplicate empty choices)
+            $this->assertSame(1, $legacyOpt->length, "Must render exactly one unassigned legacy empty option in {$locale}");
+            $onlyEmptyOpt = $legacyOpt->item(0);
+            $onlyEmptyText = trim($onlyEmptyOpt->textContent);
+            $this->assertTrue($onlyEmptyOpt->hasAttribute('selected'), "Legacy appointment must preselect unassigned legacy option in {$locale}");
+            $this->assertStringContainsString('Historical Dental Unit 3', $onlyEmptyText);
+            $this->assertStringContainsString(lang('DoctorScheduling.unassignedDoctor'), $onlyEmptyText);
+            $this->assertStringContainsString(lang('DoctorScheduling.legacyStoredChairOption'), $onlyEmptyText);
+            $this->assertStringNotContainsString('#', $onlyEmptyText, "Legacy NULL must not fabricate a numeric #ID");
+
+            // No accidental doctor assignment
+            $selectedAny = $xpathLegacy->query('//select[@id="providerSelect"]/option[@selected]');
+            $this->assertSame(1, $selectedAny->length);
+            $this->assertSame('', $selectedAny->item(0)->getAttribute('value'));
+            $this->assertSame(0, $xpathLegacy->query('//select[@id="providerSelect"]/option[@value!=""][@selected]')->length);
         }
     }
 
@@ -243,6 +251,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
                 'requested_date' => '2026-11-09',
             ];
 
+            $this->resetRenderer();
             $modalHtml = view('appointment/partials/quick_create_modal', $modalData);
             $docModal = new \DOMDocument();
             @$docModal->loadHTML('<?xml encoding="UTF-8">' . $modalHtml);
@@ -265,6 +274,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
                 'booking_context' => $this->bookingContext,
                 'requested_date' => '2026-11-09',
             ];
+            $this->resetRenderer();
             $globalHtml = view('components/global_quick_create_modals', $globalData);
             $docGlobal = new \DOMDocument();
             @$docGlobal->loadHTML('<?xml encoding="UTF-8">' . $globalHtml);
@@ -290,6 +300,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
                 'requested_date' => '2026-11-09',
                 'field_id_prefix' => 'patient_drawer_',
             ];
+            $this->resetRenderer();
             $drawerHtml = view('appointment/partials/form_fields', $drawerData);
             $docDrawer = new \DOMDocument();
             @$docDrawer->loadHTML('<?xml encoding="UTF-8">' . $drawerHtml);
@@ -323,45 +334,40 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
             service('request')->setLocale($locale);
             \Config\Services::language()->setLocale($locale);
 
+            $this->resetRenderer();
             $dayboardHtml = view('appointment/partials/doctor_dayboard', [
                 'booking_context' => $this->bookingContext,
                 'appointments' => $rows,
                 'selected_date' => '2026-11-09',
             ]);
-
-            // Save layout partial fixtures for Codex headless QA
-            $fixturePath = dirname(__DIR__, 2) . '/tmp/pr2-ui-' . $locale . '.html';
-            file_put_contents($fixturePath, $dayboardHtml);
+            $this->assertStringNotContainsString('DoctorScheduling.', $dayboardHtml);
 
             $doc = new \DOMDocument();
             @$doc->loadHTML('<?xml encoding="UTF-8">' . $dayboardHtml);
             $xpath = new \DOMXPath($doc);
 
+            $legacyCol = $xpath->query('//section[contains(concat(" ", normalize-space(@class), " "), " doctor-dayboard-column ")][@data-dayboard-legacy-column="1"]');
+            $this->assertSame(1, $legacyCol->length, "Legacy column must exist in {$locale}");
+
             foreach ($this->providers as $docId) {
-                // Column exists for each doctor
-                $col = $xpath->query('//div[@data-provider-user-id="' . $docId . '"]');
+                // Semantic <section class="doctor-dayboard-column"> exists for each doctor
+                $col = $xpath->query('//section[contains(concat(" ", normalize-space(@class), " "), " doctor-dayboard-column ")][@data-provider-user-id="' . $docId . '"]');
                 $this->assertSame(1, $col->length, "Column for doctor {$docId} must exist in {$locale}");
 
-                // Distinct non-shrinking LTR reference badge adjacent to doctor name
-                $badge = $xpath->query('.//span[contains(@class, "doctor-reference-badge")]', $col->item(0));
-                $this->assertSame(1, $badge->length, "Doctor {$docId} must have reference badge in {$locale}");
-                $this->assertSame('#' . $docId, trim($badge->item(0)->textContent));
-                $this->assertSame('ltr', $badge->item(0)->getAttribute('dir'), "Reference badge must be explicitly dir='ltr'");
+                // Column heading includes stable #ID prefix and doctor name
+                $h3 = $xpath->query('.//header/h3', $col->item(0));
+                $this->assertSame(1, $h3->length, "Doctor {$docId} column must have header h3 in {$locale}");
+                $headingText = trim($h3->item(0)->textContent);
+                $this->assertStringStartsWith('#' . $docId . ' - ', $headingText, "Heading must start with stable #ID in {$locale}");
+                $this->assertStringContainsString('Duplicate Doctor', $headingText);
 
-                // Heading contains doctor name and title includes #ID
-                $h4 = $xpath->query('.//h4[contains(@class, "truncate")]', $col->item(0));
-                $this->assertSame(1, $h4->length);
-                $this->assertStringContainsString('Duplicate Doctor', $h4->item(0)->textContent);
-                $this->assertStringStartsWith('#' . $docId . ' - ', $h4->item(0)->getAttribute('title'));
-
-                // Visible Book action button contains visible doctor reference and accessible label
-                $bookBtn = $xpath->query('.//a[@data-appointment-provider="' . $docId . '"]', $col->item(0));
-                $this->assertSame(1, $bookBtn->length);
-                $btnText = $bookBtn->item(0)->textContent;
-                $this->assertStringContainsString('(#' . $docId . ')', $btnText, "Visible Book button must include (#ID) in {$locale}");
-
-                $ariaLabel = $bookBtn->item(0)->getAttribute('aria-label');
-                $this->assertStringContainsString('#' . $docId, $ariaLabel, "Aria-label must include doctor reference in {$locale}");
+                // Visible Book action link targets the exact provider_user_id and selected date
+                $bookBtn = $xpath->query('.//header/a[contains(@href, "provider_user_id=' . $docId . '")]', $col->item(0));
+                $this->assertSame(1, $bookBtn->length, "Doctor {$docId} column must have booking link in {$locale}");
+                $href = $bookBtn->item(0)->getAttribute('href');
+                $this->assertStringContainsString('appointment/create', $href);
+                $this->assertStringContainsString('appointment_date=2026-11-09', $href);
+                $this->assertSame(trim((string) lang('DoctorScheduling.newBooking')), trim($bookBtn->item(0)->textContent));
             }
         }
     }

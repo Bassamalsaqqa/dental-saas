@@ -219,9 +219,10 @@ class Examination extends BaseController
             'created_by' => $currentUserId
         ];
 
-        // Log the data being inserted for debugging
-        log_message('info', 'Examination data being inserted: ' . json_encode($examinationData));
-        
+        log_message('info', 'Examination creation requested: event=EXAM_CREATE_SUBMITTED type={type}', [
+            'type' => (string) ($examinationData['examination_type'] ?? ''),
+        ]);
+
         if ($examinationId = $this->examinationModel->insert($examinationData)) {
             // Get patient name for the activity log
             $patient = $this->patientModel->find($examinationData['patient_id']);
@@ -254,11 +255,17 @@ class Examination extends BaseController
             return $this->redirectAfterWorkflow('examination/' . $examinationId, ['patient', 'patients', 'examination', 'examinations'])
                 ->with('success', 'Examination created successfully');
         } else {
-            // Log the error for debugging
-            $errors = $this->examinationModel->errors();
-            log_message('error', 'Examination creation failed: ' . json_encode($errors));
-            log_message('error', 'Examination data that failed: ' . json_encode($examinationData));
-            return redirect()->back()->withInput()->with('error', 'Failed to create examination: ' . implode(', ', $errors));
+            $rawErrors = $this->examinationModel->errors();
+            $errors = is_array($rawErrors) ? $rawErrors : [];
+            $errorFields = array_keys($errors);
+            log_message('error', 'Examination creation failed: event=EXAM_CREATE_FAILED fields={fields}', [
+                'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
+            ]);
+            $safeErrors = $this->filterSafeModelValidationErrors($errors);
+            $flashError = $safeErrors !== []
+                ? 'Failed to create examination: ' . implode(', ', $safeErrors)
+                : lang('Examination.create_failed');
+            return redirect()->back()->withInput()->with('error', $flashError);
         }
     }
 
@@ -519,8 +526,8 @@ class Examination extends BaseController
                 }
             );
         } catch (\Throwable $e) {
-            log_message('error', 'Examination update could not be confirmed for id={id}: {message}', [
-                'id' => (int) $id, 'message' => substr($e->getMessage(), 0, 255),
+            log_message('error', 'Examination update could not be confirmed: event=EXAM_UPDATE_UNCONFIRMED id={id} exception={exception}', [
+                'id' => (int) $id, 'exception' => get_class($e),
             ]);
             return redirect()->to(base_url('examination/' . (int) $id . '/edit'))->withInput()
                 ->with('error', lang('Examination.update_not_confirmed'));
@@ -530,8 +537,8 @@ class Examination extends BaseController
             try {
                 $this->whatsAppWorkflowService->queueFollowUpForCompletedExamination((int) $clinicId, (int) $id, $actorUserId);
             } catch (\Throwable $e) {
-                log_message('warning', 'WhatsApp follow-up enqueue failed for examination_id={examination_id}: {message}', [
-                    'examination_id' => $id, 'message' => substr($e->getMessage(), 0, 255),
+                log_message('warning', 'WhatsApp follow-up enqueue failed: event=EXAM_WHATSAPP_FOLLOWUP_FAILED examination_id={examination_id} exception={exception}', [
+                    'examination_id' => (int) $id, 'exception' => get_class($e),
                 ]);
             }
         }
@@ -698,8 +705,8 @@ class Examination extends BaseController
 
             return redirect()->to(base_url('examination/' . $id))->with('success', 'Examination completed successfully');
         } catch (\Throwable $e) {
-            log_message('error', 'Examination completion could not be confirmed for id={id}: {message}', [
-                'id' => (int) $id, 'message' => substr($e->getMessage(), 0, 255),
+            log_message('error', 'Examination completion could not be confirmed: event=EXAM_COMPLETE_UNCONFIRMED id={id} exception={exception}', [
+                'id' => (int) $id, 'exception' => get_class($e),
             ]);
             if ($this->request->isAJAX()) {
                 return $this->response->setStatusCode(409)->setJSON([
@@ -854,14 +861,19 @@ class Examination extends BaseController
                 'data' => $data
             ]);
             
-        } catch (\Exception $e) {
-            log_message('error', 'DataTables error: ' . $e->getMessage());
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
+            }
+            log_message('error', 'Examination list query failed: event=EXAM_LIST_LOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
                 'recordsFiltered' => 0,
                 'data' => [],
-                'error' => 'An error occurred while loading data: ' . $e->getMessage()
+                'error' => lang('Examination.error_loading_data'),
             ]);
         }
     }
@@ -905,9 +917,11 @@ class Examination extends BaseController
             ]);
             
         } catch (\Exception $e) {
+            log_message('error', 'Examination debug list failed: event=EXAM_DEBUG_LIST_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString()
+                'error' => lang('Examination.error_loading_data'),
             ]);
         }
     }
@@ -960,9 +974,12 @@ class Examination extends BaseController
             ]);
             
         } catch (\Exception $e) {
+            log_message('error', 'Examination sample creation failed: event=EXAM_SAMPLE_DATA_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'success' => false,
-                'message' => 'Error creating sample data: ' . $e->getMessage()
+                'message' => lang('Examination.error_loading_data'),
             ]);
         }
     }
@@ -1096,8 +1113,11 @@ class Examination extends BaseController
                 'message' => 'Cannot delete examination with linked financial records',
             ]);
         } catch (\Throwable $e) {
-            log_message('error', 'Exception in delete examination - ID: ' . $id . ', Error: ' . $e->getMessage());
-            return $this->response->setJSON(['success' => false, 'message' => 'An error occurred: ' . $e->getMessage()]);
+            log_message('error', 'Examination delete failed: event=EXAM_DELETE_FAILED id={id} exception={exception}', [
+                'id' => (int) $id,
+                'exception' => get_class($e),
+            ]);
+            return $this->response->setJSON(['success' => false, 'message' => lang('Studio.deleteFailed')]);
         }
     }
 
@@ -1166,10 +1186,15 @@ class Examination extends BaseController
             
             return $this->response->setJSON($events);
             
-        } catch (\Exception $e) {
-            log_message('error', 'Error getting examination calendar events: ' . $e->getMessage());
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
+            }
+            log_message('error', 'Examination calendar load failed: event=EXAM_CALENDAR_LOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
-                'error' => 'An error occurred while fetching calendar events',
+                'error' => lang('Studio.examCalendarFailed'),
                 'events' => []
             ]);
         }

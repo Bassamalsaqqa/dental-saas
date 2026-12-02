@@ -5,14 +5,21 @@ define('APPPATH', dirname(__DIR__, 3) . '/app/');
 $locale = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
 $scenario = $argv[2] ?? 'legacy';
 $translations = [];
-foreach (['UI','Studio','DoctorScheduling','DoctorScheduleSettings','Finance','UserRole'] as $group) {
+foreach (['UI','Studio','DoctorScheduling','DoctorSchedulingOutcome','DoctorScheduleSettings','Finance','UserRole'] as $group) {
     if (file_exists(APPPATH.'Language/'.$locale.'/'.$group.'.php')) {
         $translations[$group] = require APPPATH.'Language/'.$locale.'/'.$group.'.php';
     }
 }
 function lang($key, $args = []) { [$group,$name] = explode('.', $key, 2); $value = $GLOBALS['translations'][$group][$name] ?? $key; foreach($args as $k=>$v) $value=str_replace('{'.$k.'}',(string)$v,$value); return $value; }
 function esc($value, $context = null) { return htmlspecialchars((string)$value, ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8'); }
-function old($key, $default = null) { return $GLOBALS['scenario']==='reentry' && $key==='chair_name' ? 'Column B' : $default; }
+function old($key, $default = null) {
+    if ($GLOBALS['scenario'] === 'reentry' && $key === 'chair_name') return 'Column B';
+    if ($GLOBALS['scenario'] === 'create-errors') {
+        $old = ['patient_id' => '5', 'appointment_type' => 'consultation', 'provider_user_id' => '11', 'appointment_date' => '2026-12-07', 'duration' => '45', 'notes' => 'Preserved old note'];
+        return $old[$key] ?? $default;
+    }
+    return $default;
+}
 function getAppointmentDuration() { return 30; }
 function has_permission($module, $action) { return in_array($GLOBALS['scenario'],['settings','user-show'],true); }
 function base_url($path) { return 'http://synthetic.invalid/'.$path; }
@@ -83,7 +90,50 @@ if ($scenario === 'hours') {
 }
 require APPPATH.'Libraries/ProviderDisplayLabel.php';
 require_once APPPATH.'Services/ProviderCurrencySummary.php';
-$editing = $scenario==='edit';
-$appointment = $editing ? ['chair_name'=>'Historical column','duration'=>45] : [];
+$editing = in_array($scenario, ['edit', 'edit-dynamic', 'edit-unassigned', 'edit-unavailable', 'edit-locked', 'edit-locked-legacy-empty', 'edit-legacy'], true);
+$appointment = [];
+$slot_edit_context = null;
+$is_reschedulable = null;
+$errors = [];
 $booking_context = ['enabled'=>in_array($scenario,['dynamic','unavailable'],true),'schema_ready'=>$scenario!=='unavailable','providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],'chair_options'=>['Column A','Column B']];
+if ($scenario === 'edit') {
+    $appointment = ['chair_name'=>'Historical column','duration'=>45];
+} elseif ($scenario === 'edit-dynamic') {
+    $appointment = ['id'=>12,'patient_id'=>5,'appointment_date'=>'2026-12-07','appointment_time'=>'10:00:00','duration'=>30,'appointment_type'=>'consultation','provider_user_id'=>11,'chair_name'=>'Synthetic Doctor','notes'=>'Existing note'];
+    $booking_context = ['enabled'=>true,'schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor'],['user_id'=>12,'name'=>'Other Doctor']],'chair_options'=>[]];
+    $slot_edit_context = str_repeat('a', 64);
+    $is_reschedulable = true;
+} elseif ($scenario === 'edit-unassigned') {
+    $appointment = ['id'=>13,'patient_id'=>5,'appointment_date'=>'2026-12-07','appointment_time'=>'10:00:00','duration'=>30,'appointment_type'=>'consultation','provider_user_id'=>null,'chair_name'=>'Legacy room','notes'=>'Unassigned note'];
+    $booking_context = ['enabled'=>true,'schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],'chair_options'=>[]];
+    $slot_edit_context = str_repeat('b', 64);
+    $is_reschedulable = true;
+} elseif ($scenario === 'edit-unavailable') {
+    $appointment = ['id'=>14,'patient_id'=>5,'appointment_date'=>'2026-12-07','appointment_time'=>'10:00:00','duration'=>30,'appointment_type'=>'consultation','provider_user_id'=>11,'chair_name'=>'Synthetic Doctor','notes'=>'Inactive provider note'];
+    $booking_context = ['enabled'=>true,'schema_ready'=>true,'providers'=>[],'chair_options'=>[]];
+    $slot_edit_context = str_repeat('c', 64);
+    $is_reschedulable = true;
+} elseif ($scenario === 'edit-locked') {
+    $appointment = ['id'=>15,'patient_id'=>5,'appointment_date'=>'2026-11-09','appointment_time'=>'10:00:00','duration'=>30,'appointment_type'=>'consultation','provider_user_id'=>11,'chair_name'=>'Synthetic Doctor','notes'=>'Locked note'];
+    $booking_context = ['enabled'=>true,'schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],'chair_options'=>[]];
+    $slot_edit_context = null;
+    $is_reschedulable = false;
+} elseif ($scenario === 'edit-locked-legacy-empty') {
+    $appointment = ['id'=>17,'patient_id'=>5,'appointment_date'=>'2026-11-15','appointment_time'=>'10:00:00','duration'=>30,'appointment_type'=>'consultation','provider_user_id'=>null,'chair_name'=>null,'notes'=>'Locked legacy empty chair'];
+    $booking_context = ['enabled'=>false,'schema_ready'=>false,'providers'=>[],'chair_options'=>['Column A','Column B']];
+    $slot_edit_context = null;
+    $is_reschedulable = false;
+} elseif ($scenario === 'edit-legacy') {
+    $appointment = ['id'=>16,'patient_id'=>5,'appointment_date'=>'2026-12-07','appointment_time'=>'10:00:00','duration'=>30,'appointment_type'=>'consultation','provider_user_id'=>null,'chair_name'=>'Column A','notes'=>'Legacy chair note'];
+    $booking_context = ['enabled'=>false,'schema_ready'=>true,'providers'=>[],'chair_options'=>['Column A','Column B']];
+    $slot_edit_context = str_repeat('d', 64);
+    $is_reschedulable = true;
+} elseif ($scenario === 'create-dynamic') {
+    $requested_date = '2026-12-07';
+    $booking_context = ['enabled'=>true,'schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],'chair_options'=>[]];
+} elseif ($scenario === 'create-errors') {
+    $requested_date = '2026-12-07';
+    $booking_context = ['enabled'=>true,'schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],'chair_options'=>[]];
+    $errors = ['appointment_time' => 'The appointment_time field is required.'];
+}
 ?><!doctype html><html lang="<?= $locale ?>" dir="<?= $locale==='ar'?'rtl':'ltr' ?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><?php foreach(['studio','studio-theme','studio-scale','studio-forms','studio-care'] as $css): ?><link rel="stylesheet" href="/assets/css/<?= $css ?>.css"><?php endforeach; ?></head><body class="studio"><main style="padding:16px"><form class="studio-form booking-form"><?php require APPPATH.'Views/appointment/partials/studio_booking_fields.php'; ?></form></main></body></html>

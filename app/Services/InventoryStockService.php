@@ -27,8 +27,21 @@ class InventoryStockService
 
     public static function failureMessage(\Throwable $error): string
     {
-        log_message('error', 'Inventory operation failed: '.$error->getMessage());
-        return $error instanceof \DomainException ? $error->getMessage() : lang('Inventory.stockOperationFailed');
+        log_message('error', 'Inventory operation failed: event=INVENTORY_OPERATION_FAILED exception={exception}', [
+            'exception' => get_class($error),
+        ]);
+        if ($error instanceof \DomainException) {
+            $message = $error->getMessage();
+            if ($message !== '' && !self::looksLikeDatabaseDiagnostic($message)) {
+                return $message;
+            }
+        }
+        return lang('Inventory.stockOperationFailed');
+    }
+
+    private static function looksLikeDatabaseDiagnostic(string $message): bool
+    {
+        return preg_match('/SQLSTATE\[|mysqli_sql_exception|Stack trace:|You have an error in your SQL syntax|Duplicate entry .+ for key|Cannot (?:add or update|delete or update) a (?:child|parent) row|doesn\'t exist|Unknown column /i', $message) === 1;
     }
 
     public function transaction(int $clinicId, callable $operation)

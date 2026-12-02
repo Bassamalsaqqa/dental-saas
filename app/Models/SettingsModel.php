@@ -100,7 +100,11 @@ class SettingsModel extends TenantAwareModel
             'description'   => $description
         ];
 
-        log_message('info', "Setting {$key} = " . json_encode($value) . " (type: {$type}) for Clinic: {$clinicId}");
+        log_message('info', 'Clinic setting write: event=SETTING_SAVE_ATTEMPT key={key} type={type} clinic_id={clinic_id}', [
+            'key' => (string) $key,
+            'type' => (string) $type,
+            'clinic_id' => (int) $clinicId,
+        ]);
 
         if ($existing) {
             $result = $this->update($existing['id'], $data);
@@ -201,7 +205,13 @@ class SettingsModel extends TenantAwareModel
             
             if (!$result) {
                 $success = false;
-                log_message('error', "Failed to save setting: {$key} = " . json_encode($value));
+                $rawErrors = $this->errors();
+                $errors = is_array($rawErrors) ? $rawErrors : [];
+                $errorFields = array_keys($errors);
+                log_message('error', 'Failed to save setting: event=SETTING_SAVE_FAILED key={key} fields={fields}', [
+                    'key' => (string) $key,
+                    'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
+                ]);
             }
         }
         

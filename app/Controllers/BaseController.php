@@ -605,4 +605,31 @@ abstract class BaseController extends Controller
         $this->currentLocale = $resolved;
         $this->isRtl = $this->localeResolver->isRtl($resolved);
     }
+
+    /**
+     * Strip database connection/raw error entries from Model::errors() before returning to clients.
+     *
+     * @param array<int|string, mixed> $errors
+     * @return array<string, string>
+     */
+    protected function filterSafeModelValidationErrors(array $errors): array
+    {
+        $safe = [];
+        foreach ($errors as $field => $message) {
+            if (!is_string($field) || $field === '') {
+                continue;
+            }
+            if (str_contains($field, '\\')
+                || (class_exists($field, false) && is_a($field, \CodeIgniter\Database\ConnectionInterface::class, true))
+                || preg_match('/^[a-zA-Z_][a-zA-Z0-9_.*]*$/', $field) !== 1) {
+                continue;
+            }
+            if (!is_string($message) || $message === '') {
+                continue;
+            }
+            $safe[$field] = $message;
+        }
+
+        return $safe;
+    }
 }

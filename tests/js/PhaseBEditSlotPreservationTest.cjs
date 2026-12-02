@@ -1,28 +1,351 @@
-const assert=require('node:assert/strict');
-const fs=require('node:fs');
-const vm=require('node:vm');
-let checks=0;
-for(const locale of ['en','ar']) {
- const html=fs.readFileSync(`tmp/phase-b-rendered-edit-${locale}.html`,'utf8');
- const script=[...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(m=>m[1]).find(s=>s.includes('function appendCurrentTimeIfMissing'));
- assert.ok(script);checks++;
- const declaration=name=>script.match(new RegExp(`const ${name} = ([^;]+);`))[0];
- const start=script.indexOf('    function appendCurrentTimeIfMissing');
- const end=script.indexOf('    let currentSlotRequestId',start);
- const source=['currentTime','originalDate','originalDuration','originalDoctor'].map(declaration).join('\n')+'\n'+script.slice(start,end)+'\nglobalThis.append=appendCurrentTimeIfMissing;globalThis.original={date:originalDate,duration:originalDuration,doctor:originalDoctor};';
- const providerSelect=html.match(/<select[^>]*id="providerSelect"[^>]*>([\s\S]*?)<\/select>/i);
- assert.ok(providerSelect && /disabled/.test(providerSelect[0]));checks++;
- const renderedProvider=providerSelect[1].match(/<option[^>]*value="([^"]*)"/)[1];
- const context={window:{},document:{createElement:()=>({})},appointmentI18n:{current:'Current'},dateInput:{value:''},durationSelect:{value:''},doctorSelect:{value:''},timeSelect:{value:'',options:[],appendChild(option){this.options.push(option);}}};
- vm.runInNewContext(source,context);
- for(const changed of ['none','date','duration','doctor']) {
-  context.dateInput.value=changed==='date'?'2026-11-10':context.original.date;
-  context.durationSelect.value=changed==='duration'?'60':String(context.original.duration);
-  context.doctorSelect.value=changed==='doctor'?'9999999':renderedProvider;
-  context.timeSelect.value='';context.timeSelect.options=[];
-  context.append([]);
-  assert.equal(context.timeSelect.options.length,changed==='none'?1:0);checks++;
-  assert.equal(Boolean(context.timeSelect.value),changed==='none');checks++;
- }
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const phpBin = process.env.PHP_BINARY || 'php';
+const studioBookingSource = fs.readFileSync('public/assets/js/studio-booking.js', 'utf8');
+
+class MockOption {
+  constructor(text = '', value = '', defaultSelected = false, selected = false) {
+    this.text = text;
+    this.textContent = text;
+    this.value = String(value);
+    this.defaultSelected = Boolean(defaultSelected);
+    this.selected = Boolean(selected);
+  }
 }
-console.log(`Phase B rendered edit slot preservation: ${checks} assertions passed (EN/AR).`);
+
+class MockElement {
+  constructor(id = '', value = '', attrs = {}) {
+    this.id = id;
+    this.value = String(value);
+    this.disabled = Boolean(attrs.disabled);
+    this.hidden = Boolean(attrs.hidden);
+    this.name = attrs.name || '';
+    this.textContent = '';
+    this.options = [];
+    this.attributes = { ...attrs };
+    this.listeners = {};
+    this.form = attrs.form || null;
+  }
+  hasAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attributes, name) && this.attributes[name] !== false && this.attributes[name] !== null; }
+  getAttribute(name) { return this.hasAttribute(name) ? String(this.attributes[name]) : null; }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  dispatchEvent(ev) { (this.listeners[ev.type] || []).forEach(fn => fn(ev)); }
+  closest() { return null; }
+  replaceChildren(...nodes) {
+    this.options = nodes;
+    const sel = nodes.find(o => o.selected);
+    this.value = sel ? sel.value : (nodes[0] ? nodes[0].value : '');
+  }
+}
+
+function renderScenario(locale, scenario) {
+  return execFileSync(phpBin, ['tests/_support/fixtures/BookingPresenter.php', locale, scenario], { encoding: 'utf8' });
+}
+
+function parseBookingHtml(html) {
+  const cfgMatch = html.match(/<script id="booking-config" type="application\/json">([\s\S]*?)<\/script>/);
+  assert.ok(cfgMatch, 'booking-config JSON must be rendered');
+  const configText = cfgMatch[1];
+  const config = JSON.parse(configText);
+
+  const selectTag = (id) => {
+    const m = html.match(new RegExp(`<select[^>]*id="${id}"[^>]*>([\\s\\S]*?)<\\/select>`));
+    return m ? { open: m[0].slice(0, m[0].indexOf('>') + 1), body: m[1] } : null;
+  };
+  const inputTag = (id) => {
+    const m = html.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`));
+    return m ? m[0] : null;
+  };
+  const selectedOptValue = (body) => {
+    const m = body.match(/<option[^>]*value="([^"]*)"[^>]*\bselected\b/);
+    return m ? m[1] : '';
+  };
+
+  const formEvents = [];
+  const form = { dispatchEvent: (ev) => formEvents.push(ev.type) };
+  const dateTag = inputTag('appointmentDate') || '';
+  const dateMatch = dateTag.match(/value="([^"]*)"/);
+  const dateEl = new MockElement('appointmentDate', dateMatch ? dateMatch[1] : '', {
+    disabled: /\bdisabled\b/.test(dateTag),
+    form,
+  });
+
+  const durSelect = selectTag('duration');
+  const durEl = new MockElement('duration', durSelect ? selectedOptValue(durSelect.body) : '30', {
+    disabled: durSelect ? /\bdisabled\b/.test(durSelect.open) : false,
+    form,
+  });
+
+  const provSelect = selectTag('providerSelect');
+  const chairSelect = selectTag('chairName');
+  const resTag = provSelect || chairSelect;
+  const resId = provSelect ? 'providerSelect' : 'chairName';
+  const resAttr = provSelect ? { 'data-appointment-provider': '' } : { 'data-appointment-chair': '' };
+  let resVal = resTag ? selectedOptValue(resTag.body) : '';
+  if (resId === 'providerSelect' && resVal === '' && resTag) {
+    const firstOpt = resTag.body.match(/<option[^>]*value="([^"]*)"/);
+    if (firstOpt && /\bdisabled\b/.test(resTag.open)) resVal = firstOpt[1];
+  }
+  const resourceEl = new MockElement(resId, resVal, {
+    ...resAttr,
+    disabled: resTag ? /\bdisabled\b/.test(resTag.open) : false,
+    form,
+  });
+
+  const timeSelect = selectTag('appointmentTime');
+  const timeEl = new MockElement('appointmentTime', timeSelect ? selectedOptValue(timeSelect.body) : '', {
+    disabled: timeSelect ? /\bdisabled\b/.test(timeSelect.open) : false,
+    'aria-invalid': timeSelect && /aria-invalid="true"/.test(timeSelect.open) ? 'true' : null,
+    form,
+  });
+
+  const feedbackEl = new MockElement('booking-slot-feedback', '', { hidden: true });
+  const retryEl = new MockElement('booking-slot-retry', '', { hidden: true });
+  const noticeEl = new MockElement('booking-created-refresh', '', { hidden: true });
+  const csrfMeta = { content: 'initial_csrf' };
+  const csrfNameMeta = { content: 'csrf_test_name' };
+  const csrfHidden = { name: 'csrf_test_name', value: 'initial_csrf' };
+
+  return {
+    html, config, configText, form, formEvents,
+    dateEl, durEl, resourceEl, timeEl, feedbackEl, retryEl, noticeEl,
+    csrfMeta, csrfNameMeta, csrfHidden,
+  };
+}
+
+function mountStudioBooking(parsed, fetchImpl) {
+  const elementsById = {
+    'booking-config': { textContent: parsed.configText, closest: () => null },
+    appointmentDate: parsed.dateEl,
+    duration: parsed.durEl,
+    appointmentTime: parsed.timeEl,
+    'booking-slot-feedback': parsed.feedbackEl,
+    'booking-slot-retry': parsed.retryEl,
+    'booking-created-refresh': parsed.noticeEl,
+  };
+  const doc = {
+    getElementById: (id) => elementsById[id] || null,
+    querySelector: (sel) => {
+      if (sel === '[data-appointment-provider],[data-appointment-chair]') return parsed.resourceEl;
+      if (sel === 'meta[name=csrf-name]') return parsed.csrfNameMeta;
+      if (sel === 'meta[name=csrf-token]') return parsed.csrfMeta;
+      return null;
+    },
+    querySelectorAll: (sel) => (sel === 'input[type=hidden]' ? [parsed.csrfHidden] : []),
+    addEventListener: () => {},
+  };
+
+  class AbortControllerMock {
+    constructor() { this.signal = { aborted: false }; }
+    abort() { this.signal.aborted = true; }
+  }
+
+  const ctx = {
+    document: doc,
+    location: { origin: 'https://example.test' },
+    URL,
+    Option: MockOption,
+    Event: class { constructor(type) { this.type = type; } },
+    AbortController: AbortControllerMock,
+    fetch: fetchImpl,
+    window: {},
+    console,
+  };
+  vm.runInNewContext(studioBookingSource, ctx);
+  return ctx;
+}
+
+const flush = () => new Promise(r => setImmediate(r));
+
+(async () => {
+  let checks = 0;
+  for (const locale of ['en', 'ar']) {
+    // 1. Authorized dynamic edit: transports edit_context, normalizes HH:mm:ss without duplicate, handles 0 slots & changed context & errors & CSRF & latest request
+    {
+      const parsed = parseBookingHtml(renderScenario(locale, 'edit-dynamic'));
+      assert.equal(parsed.config.slotEditContext, 'a'.repeat(64)); checks++;
+      assert.equal(parsed.config.reschedulable, true); checks++;
+      assert.equal(parsed.config.originalTime, '10:00'); checks++;
+
+      const requests = [];
+      mountStudioBooking(parsed, (url) => new Promise((resolve, reject) => requests.push({ url: new URL(url), resolve, reject })));
+      assert.equal(requests.length, 1); checks++;
+      assert.equal(requests[0].url.searchParams.get('exclude_id'), '12'); checks++;
+      assert.equal(requests[0].url.searchParams.get('edit_context'), 'a'.repeat(64)); checks++;
+
+      // Server returns 10:00:00 + csrf_token in object wrapper -> no duplicate 10:00, csrf refreshed, selected
+      requests[0].resolve({ ok: true, json: async () => ({ slots: [{ value: '10:00:00', display: '10:00' }, { value: '11:00', display: '11:00' }], csrf_token: 'csrf_1' }) });
+      await flush();
+      assert.equal(parsed.timeEl.options.filter(o => o.value === '10:00').length, 1); checks++;
+      assert.equal(parsed.timeEl.value, '10:00'); checks++;
+      assert.equal(parsed.timeEl.disabled, false); checks++;
+      assert.equal(parsed.csrfMeta.content, 'csrf_1'); checks++;
+      assert.equal(parsed.csrfHidden.value, 'csrf_1'); checks++;
+      assert.deepEqual(parsed.formEvents, ['studio:initial-values-ready']); checks++;
+
+      // Zero alternative slots on unchanged context -> still preserves original 10:00
+      parsed.retryEl.listeners.click[0]();
+      assert.equal(requests.length, 2); checks++;
+      requests[1].resolve({ ok: true, json: async () => [] });
+      await flush();
+      assert.equal(parsed.timeEl.options.some(o => o.value === '10:00'), true); checks++;
+      assert.equal(parsed.timeEl.value, '10:00'); checks++;
+
+      // Numeric-keyed object with csrf_token wrapper -> works
+      parsed.retryEl.listeners.click[0]();
+      requests[2].resolve({ ok: true, json: async () => ({ 0: { value: '10:00:00', display: '10:00' }, csrf_token: 'csrf_2' }) });
+      await flush();
+      assert.equal(parsed.timeEl.options.filter(o => o.value === '10:00').length, 1); checks++;
+      assert.equal(parsed.csrfMeta.content, 'csrf_2'); checks++;
+
+      // Changed date -> drops original 10:00 when 0 slots returned
+      parsed.dateEl.value = '2026-12-08';
+      parsed.dateEl.listeners.change[0]();
+      requests[3].resolve({ ok: true, json: async () => [] });
+      await flush();
+      assert.equal(parsed.timeEl.options.some(o => o.value === '10:00'), false); checks++;
+
+      // Changed duration -> drops original 10:00
+      parsed.dateEl.value = parsed.config.originalDate;
+      parsed.durEl.value = '60';
+      parsed.durEl.listeners.change[0]();
+      requests[4].resolve({ ok: true, json: async () => [] });
+      await flush();
+      assert.equal(parsed.timeEl.options.some(o => o.value === '10:00'), false); checks++;
+
+      // Changed resource + stale response race -> latest request wins, original 10:00 dropped
+      parsed.durEl.value = String(parsed.config.originalDuration);
+      parsed.resourceEl.value = '12';
+      parsed.resourceEl.listeners.change[0]();
+      parsed.dateEl.value = '2026-12-09';
+      parsed.dateEl.listeners.change[0]();
+      requests[6].resolve({ ok: true, json: async () => [{ value: '15:00', display: '15:00' }] });
+      await flush();
+      requests[5].resolve({ ok: true, json: async () => [{ value: '09:00', display: '09:00' }] });
+      await flush();
+      assert.equal(parsed.timeEl.options.some(o => o.value === '09:00'), false); checks++;
+      assert.equal(parsed.timeEl.options.some(o => o.value === '15:00'), true); checks++;
+
+      // Advice error (HTTP 422 JSON error) on unchanged context -> must NOT inject 10:00
+      parsed.dateEl.value = parsed.config.originalDate;
+      parsed.resourceEl.value = parsed.config.originalResource;
+      parsed.resourceEl.listeners.change[0]();
+      requests[7].resolve({ ok: false, status: 422, json: async () => ({ error: 'Invalid scheduling resource' }) });
+      await flush();
+      assert.equal(parsed.timeEl.options.some(o => o.value === '10:00'), false); checks++;
+      assert.equal(parsed.timeEl.disabled, true); checks++;
+      assert.equal(parsed.feedbackEl.hidden, false); checks++;
+      assert.equal(parsed.feedbackEl.textContent, 'Invalid scheduling resource'); checks++;
+      // Invalid successful responses are advice failures, never empty-slot success.
+      for (const json of [async () => { throw new SyntaxError('Invalid JSON'); }, async () => null, async () => 'invalid']) {
+        parsed.resourceEl.listeners.change[0]();
+        requests[requests.length - 1].resolve({ ok: true, status: 200, json });
+        await flush();
+        assert.equal(parsed.timeEl.options.some(o => o.value === '10:00'), false); checks++;
+        assert.equal(parsed.timeEl.disabled, true); checks++;
+        assert.equal(parsed.feedbackEl.textContent, parsed.config.labels.failed); checks++;
+        assert.equal(parsed.retryEl.hidden, false); checks++;
+      }
+    }
+
+    // 2. Dynamic unassigned edit: preserves original time on unchanged date/duration/unassigned without calling advice or assigning doctor
+    {
+      const parsed = parseBookingHtml(renderScenario(locale, 'edit-unassigned'));
+      assert.equal(parsed.resourceEl.value, ''); checks++;
+      const requests = [];
+      mountStudioBooking(parsed, (url) => new Promise((resolve) => requests.push({ url: new URL(url), resolve })));
+      assert.equal(requests.length, 0); checks++;
+      assert.equal(parsed.timeEl.disabled, false); checks++;
+      assert.equal(parsed.timeEl.value, '10:00'); checks++;
+      assert.equal(parsed.resourceEl.value, ''); checks++;
+
+      // Selecting an active doctor fetches slots and does NOT inject original 10:00
+      parsed.resourceEl.value = '11';
+      parsed.resourceEl.listeners.change[0]();
+      assert.equal(requests.length, 1); checks++;
+      requests[0].resolve({ ok: true, json: async () => [] });
+      await flush();
+      assert.equal(parsed.timeEl.options.some(o => o.value === '10:00'), false); checks++;
+    }
+
+    // 3. Disabled providerSelect (no eligible doctors): preserves original time on unchanged date/duration for notes-only edit; drops on changed date
+    {
+      const parsed = parseBookingHtml(renderScenario(locale, 'edit-unavailable'));
+      assert.equal(parsed.resourceEl.disabled, true); checks++;
+      const requests = [];
+      mountStudioBooking(parsed, (url) => new Promise((resolve) => requests.push({ url, resolve })));
+      assert.equal(requests.length, 0); checks++;
+      assert.equal(parsed.timeEl.disabled, false); checks++;
+      assert.equal(parsed.timeEl.value, '10:00'); checks++;
+
+      parsed.dateEl.value = '2026-12-08';
+      parsed.dateEl.listeners.change[0]();
+      assert.equal(parsed.timeEl.disabled, true); checks++;
+      assert.equal(parsed.timeEl.value, ''); checks++;
+    }
+
+    // 4. Past/locked edit: reschedulable=false, slotEditContext=null, hidden inputs preserve locked values, and JS never injects unavailable originalTime
+    {
+      const parsed = parseBookingHtml(renderScenario(locale, 'edit-locked'));
+      assert.equal(parsed.config.reschedulable, false); checks++;
+      assert.equal(parsed.config.slotEditContext, null); checks++;
+      assert.match(parsed.html, /<input type="hidden" name="appointment_time" value="10:00">/); checks++;
+      assert.equal(parsed.timeEl.disabled, true); checks++;
+      const requests = [];
+      mountStudioBooking(parsed, (url) => new Promise((resolve) => requests.push({ url, resolve })));
+      assert.equal(requests.length, 0); checks++;
+
+      // Even if a locked config is executed with enabled controls, reschedulable=false prevents injecting originalTime
+      parsed.timeEl.disabled = false;
+      parsed.resourceEl.disabled = false;
+      parsed.dateEl.disabled = false;
+      parsed.durEl.disabled = false;
+      mountStudioBooking(parsed, (url) => new Promise((resolve) => requests.push({ url: new URL(url), resolve })));
+      assert.equal(requests.length, 1); checks++;
+      assert.equal(requests[0].url.searchParams.has('exclude_id'), false); checks++;
+      assert.equal(requests[0].url.searchParams.has('edit_context'), false); checks++;
+      requests[0].resolve({ ok: true, json: async () => [] });
+      await flush();
+      assert.equal(parsed.timeEl.options.some(o => o.value === '10:00'), false); checks++;
+    }
+
+    // 5. Legacy edit: sends chair_name + exclude_id + edit_context
+    {
+      const parsed = parseBookingHtml(renderScenario(locale, 'edit-legacy'));
+      const requests = [];
+      mountStudioBooking(parsed, (url) => new Promise((resolve) => requests.push({ url: new URL(url), resolve })));
+      assert.equal(requests.length, 1); checks++;
+      assert.equal(requests[0].url.searchParams.get('chair_name'), 'Column A'); checks++;
+      assert.equal(requests[0].url.searchParams.get('exclude_id'), '16'); checks++;
+      assert.equal(requests[0].url.searchParams.get('edit_context'), 'd'.repeat(64)); checks++;
+    }
+
+    // 6. New booking: no edit proof, never injects originalTime
+    {
+      const parsed = parseBookingHtml(renderScenario(locale, 'create-dynamic'));
+      assert.equal(parsed.config.editing, false); checks++;
+      assert.equal(parsed.config.slotEditContext, null); checks++;
+      parsed.resourceEl.value = '11';
+      const requests = [];
+      mountStudioBooking(parsed, (url) => new Promise((resolve) => requests.push({ url: new URL(url), resolve })));
+      assert.equal(requests.length, 1); checks++;
+      assert.equal(requests[0].url.searchParams.has('exclude_id'), false); checks++;
+      assert.equal(requests[0].url.searchParams.has('edit_context'), false); checks++;
+      requests[0].resolve({ ok: true, json: async () => [] });
+      await flush();
+      assert.equal(parsed.timeEl.value, ''); checks++;
+    }
+
+    // 7. Create with validation errors & old input: aria-invalid and preserved old values
+    {
+      const parsed = parseBookingHtml(renderScenario(locale, 'create-errors'));
+      assert.equal(parsed.timeEl.getAttribute('aria-invalid'), 'true'); checks++;
+      assert.equal(parsed.durEl.value, '45'); checks++;
+      assert.equal(parsed.resourceEl.value, '11'); checks++;
+    }
+  }
+  console.log(`Phase B reproducible edit slot preservation: ${checks} assertions passed (EN/AR, production JS + BookingPresenter).`);
+})().catch(err => { console.error(err); process.exitCode = 1; });

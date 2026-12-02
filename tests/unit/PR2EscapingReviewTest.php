@@ -13,19 +13,61 @@ final class PR2EscapingReviewTest extends PhaseBFixture
     {
         $created=(new AppointmentSchedulingService($this->db))->createForClinic($this->clinic,$this->payload(),$this->actor);
         $this->assertTrue($created['success']);
-        $this->db->table('patients')->where('id',$this->patient)->update(['first_name'=>'<svg>','last_name'=>'</option><script>bad()</script>','phone'=>'"><img src=x>']);
+        $firstName = '<svg data-x="1" onload="bad()">';
+        $lastName = '</option><script data-x="1">bad()</script>';
+        $phone = '"><img src=x>';
+        $this->db->table('patients')->where('id',$this->patient)->update([
+            'first_name' => $firstName,
+            'last_name' => $lastName,
+            'phone' => $phone,
+        ]);
         foreach(['en','ar'] as $locale) {
             $this->login($locale);
             foreach(['/appointment/'.$created['id'].'/edit','/appointment/create?patient_id='.$this->patient] as $url) {
                 $response=$this->withSession(session()->get())->withHeaders([])->get($url);$response->assertStatus(200);
                 $html=$response->getBody();$doc=new \DOMDocument();@$doc->loadHTML('<?xml encoding="UTF-8">'.$html);$xpath=new \DOMXPath($doc);
-                $this->assertSame(0,$xpath->query('//svg|//img[@src="x"]|//script[contains(text(),"bad()")]')->length);
+                $this->assertSame(0, $this->countUnsafeInjectionNodes($xpath), "Unescaped injection detected on {$url} in {$locale}");
+                $this->assertStringContainsString('&lt;svg', $html);
+                $this->assertStringContainsString('&lt;/option&gt;&lt;script', $html);
                 $option=$xpath->query('//select[@name="patient_id"]/option[@value="'.$this->patient.'"]')->item(0);
                 $this->assertNotNull($option);
-                $this->assertStringContainsString('<svg> </option><script>bad()</script>',$option->textContent);
-                $this->assertStringContainsString('"><img src=x>',$option->textContent);
+                $this->assertStringContainsString($firstName . ' ' . $lastName, $option->textContent);
+                $this->assertStringContainsString($phone, $option->textContent);
             }
         }
+    }
+
+    public function testEscapingDetectorCatchesUnescapedPatientInjectionIncludingSpoofedIconClass(): void
+    {
+        $cases = [
+            '<main><select name="patient_id"><option value="1">A</option></select><svg data-x="1" onload="bad()"></svg></main>',
+            '<main><svg class="si" viewBox="0 0 24 24" aria-hidden="true" data-x="spoof" onload="bad()"></svg></main>',
+            '<main><select name="patient_id"><option value="1"></option></select><script data-x="1">bad()</script></main>',
+            '<main><select name="patient_id"><option value="1"></option></select><img src="x" data-x="1" onerror="bad()"></main>',
+        ];
+        foreach ($cases as $unsafeHtml) {
+            $doc = new \DOMDocument();
+            @$doc->loadHTML('<?xml encoding="UTF-8">' . $unsafeHtml);
+            $xpath = new \DOMXPath($doc);
+            $this->assertGreaterThan(0, $this->countUnsafeInjectionNodes($xpath), 'Detector must catch unescaped injection: ' . $unsafeHtml);
+        }
+    }
+
+    private function countUnsafeInjectionNodes(\DOMXPath $xpath): int
+    {
+        $query = implode('|', [
+            '//select[@name="patient_id"]//svg',
+            '//select[@name="patient_id"]//img',
+            '//select[@name="patient_id"]//script',
+            '//svg[@data-x or @onload or @onerror or @onclick or @onmouseover]',
+            '//svg[not(@aria-hidden="true") or not(@viewbox="0 0 24 24") or not(contains(concat(" ",normalize-space(@class)," ")," si "))]',
+            '//img[@src="x" or @data-x or @onerror]',
+            '//script[@data-x or contains(text(),"bad()")]',
+            '//*[@data-x]',
+            '//main//*[@onload or @onerror or @onclick or @onmouseover]',
+        ]);
+        $nodes = $xpath->query($query);
+        return $nodes === false ? 0 : $nodes->length;
     }
 
     public function testCaptureActualDuplicateDoctorControlsAndColumnsForMobileBrowserRegression(): void
@@ -39,8 +81,9 @@ final class PR2EscapingReviewTest extends PhaseBFixture
             $context=(new ProviderDirectoryService($this->db))->getBookingContext($this->clinic);
             $create=$this->withSession(session()->get())->withHeaders([])->get('/appointment/create');$create->assertStatus(200);
             $edit=$this->withSession(session()->get())->withHeaders([])->get('/appointment/'.$created['id'].'/edit');$edit->assertStatus(200);
-            file_put_contents(ROOTPATH.'tmp/pr2-rendered-edit-'.$locale.'.html',$edit->getBody());
+            $this->resetRenderer();
             $shared=view('appointment/partials/form_fields',['booking_context'=>$context]);
+            $this->resetRenderer();
             $quick=view('appointment/partials/quick_create_modal',['booking_context'=>$context]);
             $surfaces=['full-create'=>$create->getBody(),'edit'=>$edit->getBody(),'shared'=>$shared,'quick'=>$quick];$controls='';
             foreach($surfaces as $name=>$html) {
@@ -55,10 +98,12 @@ final class PR2EscapingReviewTest extends PhaseBFixture
                 $select->setAttribute('id','pr2-'.$name.'-provider');
                 $controls.='<section data-booking-surface="'.$name.'"><label>'.$name.'</label>'.$doc->saveHTML($select).'</section>';
             }
+            $this->resetRenderer();
             $board=view('appointment/partials/doctor_dayboard',['booking_context'=>$context,'appointments'=>[],'selected_date'=>'2026-11-09']);
             $dir=$locale==='ar'?'rtl':'ltr';$css='file:///'.str_replace('\\','/',ROOTPATH).'public/assets/css/tailwind.css';
             $html='<!doctype html><html lang="'.$locale.'" dir="'.$dir.'"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="'.$css.'"><link rel="stylesheet" href="pr2-select2-4.1.0-rc.0.min.css"><style>*{box-sizing:border-box}body{margin:0;padding:12px;font-family:Arial,sans-serif}section{width:100%;margin-block-end:12px}select{width:100%;max-width:100%}</style></head><body>'.$controls.$board.'<script src="pr2-jquery-3.7.1.min.js"></script><script src="pr2-select2-4.1.0-rc.0.min.js"></script></body></html>';
-            file_put_contents(ROOTPATH.'tmp/pr2-mobile-'.$locale.'.html',$html);
+            $this->assertStringContainsString('data-booking-surface="full-create"',$html);
+            $this->assertStringContainsString('doctor-dayboard-container',$html);
             $this->assertStringNotContainsString('DoctorScheduling.',$board);
         }
     }

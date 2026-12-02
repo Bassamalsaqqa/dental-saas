@@ -12,7 +12,9 @@ use Config\Database;
 /** Synthetic, committed fixtures: scheduling services must own their transactions. */
 abstract class PhaseBFixture extends CIUnitTestCase
 {
-    use FeatureTestTrait;
+    use FeatureTestTrait {
+        call as private featureCall;
+    }
     protected $db;
     protected int $clinic;
     protected int $otherClinic;
@@ -28,6 +30,7 @@ abstract class PhaseBFixture extends CIUnitTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->resetRenderer();
         ApiRuntimeContext::clear();
         session()->destroy();
         $this->db = Database::connect();
@@ -93,7 +96,20 @@ abstract class PhaseBFixture extends CIUnitTestCase
         }
         $this->db->resetTransStatus();
         session()->destroy();
+        $this->resetRenderer();
+        \CodeIgniter\I18n\Time::setTestNow();
         parent::tearDown();
+    }
+
+    public function call(string $method, string $path, ?array $params = null)
+    {
+        $this->resetRenderer();
+        return $this->featureCall($method, $path, $params);
+    }
+
+    protected function resetRenderer(): void
+    {
+        \Config\Services::resetSingle('renderer');
     }
 
     protected function newClinic(string $suffix): int
@@ -124,8 +140,17 @@ abstract class PhaseBFixture extends CIUnitTestCase
         session()->set(['user_id'=>$this->actor,'identity'=>$this->email,'active_clinic_id'=>$this->clinic,'global_mode'=>false,'ui_locale'=>$locale,'is_impersonating'=>false]);
         $this->withSession(session()->get())->withHeaders([]);
     }
+    protected function futureWorkingDate(int $daysOffset = 0): string
+    {
+        $now = \App\Services\ClinicTemporalPolicyService::now(new \DateTimeZone('Asia/Hebron'));
+        $monday = $now->modify('next monday');
+        if ($daysOffset !== 0) {
+            $monday = $monday->modify(($daysOffset > 0 ? '+' : '') . $daysOffset . ' days');
+        }
+        return $monday->format('Y-m-d');
+    }
     protected function payload(array $extra=[]): array
     {
-        return array_replace(['patient_id'=>$this->patient,'provider_user_id'=>$this->providers[0],'appointment_date'=>'2026-11-09','appointment_time'=>'10:00','duration'=>30,'appointment_type'=>'consultation','status'=>'scheduled','notes'=>'Synthetic scheduling acceptance'],$extra);
+        return array_replace(['patient_id'=>$this->patient,'provider_user_id'=>$this->providers[0],'appointment_date'=>$this->futureWorkingDate(),'appointment_time'=>'10:00','duration'=>30,'appointment_type'=>'consultation','status'=>'scheduled','notes'=>'Synthetic scheduling acceptance'],$extra);
     }
 }

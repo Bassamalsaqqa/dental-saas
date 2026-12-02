@@ -51,7 +51,7 @@ final class PhaseBUpdatePreservationTest extends PhaseBFixture
         $id=$this->create($service);
         $this->db->table('appointments')->where('id',$id)->update(['status'=>'in_chair']);
         $before=$this->row($id);
-        foreach([['appointment_date'=>'2026-11-10'],['appointment_time'=>'11:00'],['duration'=>45],
+        foreach([['appointment_date'=>$this->futureWorkingDate(1)],['appointment_time'=>'11:00'],['duration'=>45],
             ['appointment_type'=>'treatment'],['provider_user_id'=>$this->providers[1]],['status'=>'completed']] as $change){
             $result=$service->updateForClinic($this->clinic,$id,$change,$this->actor);
             $this->assertFalse($result['success'],json_encode($change).' '.json_encode($result));

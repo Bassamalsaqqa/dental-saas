@@ -47,7 +47,7 @@ final class PhaseBMigrationTest extends PhaseBFixture
         };
         $service=new \App\Services\AppointmentSchedulingService($this->db,directoryService:$directory);
         $before=$this->db->table('appointments')->where('clinic_id',$this->clinic)->get()->getResultArray();
-        $this->assertSame([],$service->availableSlots($this->clinic,'2026-11-09',30,$this->providers[0]));
+        $this->assertSame([],$service->availableSlots($this->clinic,$this->futureWorkingDate(),30,$this->providers[0]));
         $result=$service->createForClinic($this->clinic,$this->payload(['appointment_time'=>'12:00']),$this->actor);
         $this->assertFalse($result['success']);$this->assertSame('SCHEMA_NOT_READY',$result['code']);
         $this->assertSame($before,$this->db->table('appointments')->where('clinic_id',$this->clinic)->get()->getResultArray());

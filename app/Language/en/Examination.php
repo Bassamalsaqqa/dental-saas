@@ -1,6 +1,7 @@
-﻿<?php
+<?php
 
 return [
+    'create_failed' => 'Failed to create examination. Please check your input and try again.',
     'update_not_confirmed' => 'The save could not be confirmed. Your entered information is retained. Reload the examination and check its current status before retrying.',
     'calendar_title' => 'Examination Calendar',
     'calendar_subtitle' => 'View and manage examination schedules',

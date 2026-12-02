@@ -10,6 +10,7 @@
 
 ## Single writer and manual AGY
 
+- **December 1 campaign exception:** The Owner explicitly requested specialized AGY agents through supported T3 delegation. For this campaign, Codex may use the official `delegate_task` with Antigravity providers in the existing shared checkout; parallel investigations/reviews are read-only, and only one expressly assigned implementation writer may edit application files at a time. No child delegation, shell/headless dispatch, custom orchestration, extra worktrees, sandbox bypass or uncontrolled retries. Codex may maintain this guide and the task register while delegates are read-only, and must independently inspect handbacks. P0 permits investigation and proven task-owned synthetic reproduction only. This exception does not authorize commits/pushes, production changes, migrations, feature activation, identity-policy widening or deletions; follow the campaign's separate approval gates. Outside this exception the manual policy below remains in force.
 - Direct Codex work is the default. Only the Owner's explicit `$agy-manual` enables an interactive AGY handoff in this existing checkout.
 - No automatic AGY, headless dispatch, relay/controller, retries or additional worktrees. Codex stops editing while AGY works.
 - At handback, independently inspect the actual diff and untracked files and run focused checks. Do not infer authorization for commits, pushes, PRs, merge, reset, deletion or deployment.

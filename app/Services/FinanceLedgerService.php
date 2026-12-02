@@ -141,8 +141,12 @@ class FinanceLedgerService
             }
 
             if (!$this->financeModel->insert($payload)) {
-                $errors = $this->financeModel->errors();
-                throw new \RuntimeException('Failed to post inventory COGS expense: ' . implode(', ', $errors));
+                $rawErrors = $this->financeModel->errors();
+                $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
+                log_message('error', 'Inventory COGS insert failed: event=FINANCE_COGS_INSERT_FAILED fields={fields}', [
+                    'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
+                ]);
+                throw new \RuntimeException('Failed to post inventory COGS expense.');
             }
 
             $id = (int) $this->financeModel->getInsertID();

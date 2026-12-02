@@ -6,8 +6,8 @@
 <?= $this->section('content') ?>
 <?php
 $validation=$validation??null;
-$studioFormErrors=is_array(session('errors'))?session('errors'):[];
-if($validation instanceof \CodeIgniter\Validation\Validation)$studioFormErrors=array_merge($studioFormErrors,$validation->getErrors());
+$studioFormErrors=is_array($errors??null)?$errors:(is_array(session('errors'))?session('errors'):[]);
+if($validation instanceof \CodeIgniter\Validation\ValidationInterface)$studioFormErrors=array_merge($studioFormErrors,$validation->getErrors());
 ?>
 <header class="page-title-row registration-heading"><div><h1><?= esc(lang('UI.patientEditTitle')) ?></h1><span class="patient-edit-identity"><?= esc(trim(($patient['first_name']??'').' '.($patient['last_name']??''))) ?> <span dir="ltr"><?= esc($patient['patient_id']??'') ?></span></span></div><a class="button secondary" href="<?= esc(workflow_cancel('patient/'.(int)$patient['id'],$return_to??('patient/'.(int)$patient['id']))) ?>"><?= esc(lang('Studio.patient')) ?></a></header>
 <?php if(session('error') || $studioFormErrors): ?><section class="form-notice form-notice--error" role="alert" aria-labelledby="form-error-title"><h2 id="form-error-title"><?= esc(lang('Studio.checkFields')) ?></h2><?php if(session('error')): ?><p><?= esc(session('error')) ?></p><?php endif; ?><?php if($studioFormErrors): ?><ul><?php foreach($studioFormErrors as $key=>$message): ?><li><a href="#<?= esc($key,'attr') ?>"><?= esc($message) ?></a></li><?php endforeach; ?></ul><?php endif; ?></section><?php endif; ?>

@@ -863,6 +863,12 @@ class AppointmentSchedulingService
 
         // Legacy mode slot generation
         $cleanChairName = trim((string) $chairName);
+        $configuredChairs = $this->clinicSettings->chairs($validClinicId);
+        $configuredSet = array_values(array_unique($configuredChairs));
+        if ($cleanChairName !== '' && !in_array($cleanChairName, $configuredSet, true)) {
+            return [];
+        }
+
         $clinicHours = $this->clinicSettings->hours($validClinicId);
         $dayOfWeek = strtolower(date('l', strtotime($date)));
 
@@ -874,8 +880,7 @@ class AppointmentSchedulingService
         $wEndMin = ((int) substr($clinicHours['end'], 0, 2) * 60) + (int) substr($clinicHours['end'], 3, 2);
         $slotIncrement = 15;
 
-        $configuredChairs = $this->clinicSettings->chairs($validClinicId);
-        $chairCount = ($cleanChairName !== '') ? 1 : max(1, count($configuredChairs));
+        $chairCount = ($cleanChairName !== '') ? 1 : max(1, count($configuredSet));
 
         $builder = $this->db->table('appointments')
             ->select('appointment_time, duration, chair_name')
@@ -908,7 +913,8 @@ class AppointmentSchedulingService
 
             $reqStartSec = $currMin * 60;
             $reqEndSec = ($currMin + $validDuration) * 60;
-            $overlapCount = 0;
+            $busyConfigured = [];
+            $unknownOverlaps = 0;
 
             foreach ($appointments as $apt) {
                 $aptMin = ((int) substr($apt['appointment_time'], 0, 2) * 60) + (int) substr($apt['appointment_time'], 3, 2);
@@ -916,11 +922,22 @@ class AppointmentSchedulingService
                 $aptEndSec = $aptStartSec + (((int) $apt['duration']) * 60);
 
                 if ($reqStartSec < $aptEndSec && $reqEndSec > $aptStartSec) {
-                    $overlapCount++;
+                    if ($cleanChairName !== '') {
+                        $unknownOverlaps++;
+                    } else {
+                        $aptChair = trim((string) ($apt['chair_name'] ?? ''));
+                        if ($aptChair !== '' && in_array($aptChair, $configuredSet, true)) {
+                            $busyConfigured[$aptChair] = true;
+                        } else {
+                            $unknownOverlaps++;
+                        }
+                    }
                 }
             }
 
-            $remaining = max(0, $chairCount - $overlapCount);
+            $remaining = ($cleanChairName !== '')
+                ? max(0, 1 - $unknownOverlaps)
+                : max(0, $chairCount - count($busyConfigured) - $unknownOverlaps);
             if ($remaining > 0) {
                 $timeSlots[] = [
                     'value'              => $slotTime,

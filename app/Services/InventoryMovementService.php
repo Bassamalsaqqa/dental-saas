@@ -47,7 +47,12 @@ class InventoryMovementService
         ];
 
         if (!$this->movementModel->insert($payload)) {
-            throw new \RuntimeException('Failed to record inventory movement: ' . implode(', ', $this->movementModel->errors()));
+            $rawErrors = $this->movementModel->errors();
+            $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
+            log_message('error', 'Inventory movement insert failed: event=INVENTORY_MOVEMENT_INSERT_FAILED fields={fields}', [
+                'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
+            ]);
+            throw new \RuntimeException('Failed to record inventory movement.');
         }
 
         return (int) $this->movementModel->getInsertID();

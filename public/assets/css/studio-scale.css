@@ -5,6 +5,6 @@
 .studio .button,.studio input:not([type=checkbox]):not([type=radio]):not([type=hidden]),.studio select{min-height:var(--ui-field-height)}
 .studio .studio-grid .grid-cell{padding-block:6px;gap:2px}.studio .visit-person small{margin-top:2px;line-height:1.4}
 @media(max-width:800px){.studio input:not([type=checkbox]):not([type=radio]):not([type=hidden]),.studio select,.studio textarea,.access-page input,.access-page select{font-size:max(1rem,var(--studio-font-16,1rem))}}
-@media(pointer:coarse){.studio .button,.studio .icon-button,.studio .nav-link,.studio input:not([type=checkbox]):not([type=radio]):not([type=hidden]),.studio select{min-height:44px}}
-@media(max-width:800px){.studio .button,.studio .icon-button,.studio .language-switch,.studio .nav-link,.studio input:not([type=checkbox]):not([type=radio]):not([type=hidden]),.studio select{min-height:44px}}
+@media(pointer:coarse){.studio .button,.studio .icon-button,.studio .search-trigger,.studio .nav-link,.studio input:not([type=checkbox]):not([type=radio]):not([type=hidden]),.studio select{min-height:44px}.studio .icon-button,.studio .search-trigger{min-width:44px}}
+@media(max-width:800px){.studio .button,.studio .icon-button,.studio .search-trigger,.studio .language-switch,.studio .nav-link,.studio input:not([type=checkbox]):not([type=radio]):not([type=hidden]),.studio select{min-height:44px}.studio .icon-button,.studio .search-trigger{min-width:44px}.studio .search-trigger{justify-content:center}}
 }

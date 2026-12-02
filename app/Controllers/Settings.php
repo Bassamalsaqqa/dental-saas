@@ -243,7 +243,7 @@ class Settings extends BaseController
             $settingsData['clinic_logo_path'] = '';
         }
 
-        log_message('info', "Saving clinic settings for ID {$clinicId}: " . json_encode($settingsData));
+        log_message('info', 'Saving clinic settings: event=SETTINGS_CLINIC_SAVE clinic_id={clinic_id} keys={keys}', ['clinic_id' => (int) $clinicId, 'keys' => implode(',', array_keys($settingsData))]);
         
         if ($this->saveSettings($settingsData)) {
             $this->settingsService->reloadSettings();
@@ -600,7 +600,13 @@ class Settings extends BaseController
         try {
             $planGuard->assertFeature($clinicId, 'kiosk.enabled', ['route' => 'settings/updateKiosk']);
         } catch (\Throwable $e) {
-            return $this->kioskErrorResponse($e->getMessage());
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException || $e instanceof \DomainException) {
+                return $this->kioskErrorResponse($e->getMessage());
+            }
+            log_message('error', 'Kiosk feature check failed: event=SETTINGS_KIOSK_GUARD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
+            return $this->kioskErrorResponse('Unable to verify kiosk feature availability.');
         }
 
         $rules = [

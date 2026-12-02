@@ -81,7 +81,12 @@ class InventoryUsageService
                 $totalCost = round($totalCost,2);
                 $usage = ['clinic_id'=>$clinicId,'treatment_id'=>$treatmentId,'usage_date'=>$date,'items_used'=>json_encode($usageData,JSON_THROW_ON_ERROR),'total_cost'=>$totalCost,'notes'=>$notes!==''?$notes:null,'recorded_by'=>$actorUserId?:0,'created_at'=>date('Y-m-d H:i:s')];
                 if (!$this->usageModel->insert($usage)) {
-                    throw new \RuntimeException('Failed to record inventory usage: '.implode(', ',$this->usageModel->errors()));
+                    $rawErrors = $this->usageModel->errors();
+                    $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
+                    log_message('error', 'Inventory usage insert failed: event=INVENTORY_USAGE_INSERT_FAILED fields={fields}', [
+                        'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
+                    ]);
+                    throw new \RuntimeException('Failed to record inventory usage.');
                 }
                 $usageId = (int)$this->usageModel->getInsertID();
                 foreach ($usageData as $line) {
@@ -99,8 +104,10 @@ class InventoryUsageService
             });
         } catch (\Throwable $e) {
             // The transaction wrapper rolls back only its own transaction; Treatment owns its rollback.
-            log_message('error','Inventory usage failed: '.$e->getMessage());
-            return ['success'=>false,'message'=>InventoryStockService::failureMessage($e)];
+            log_message('error', 'Inventory usage failed: event=INVENTORY_USAGE_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
+            return ['success' => false, 'message' => InventoryStockService::failureMessage($e)];
         }
     }
 

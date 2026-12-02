@@ -1,0 +1,1302 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Unit;
+
+use App\Controllers\Appointment;
+use App\Controllers\BaseController;
+use App\Controllers\Examination;
+use App\Controllers\Inventory;
+use App\Controllers\Patient;
+use App\Controllers\Prescription;
+use App\Controllers\Settings;
+use App\Models\AppointmentModel;
+use App\Models\ExaminationModel;
+use App\Models\FinanceModel;
+use App\Models\InventoryModel;
+use App\Models\InventoryStockMovementModel;
+use App\Models\InventoryUsageModel;
+use App\Models\PatientModel;
+use App\Models\PrescriptionModel;
+use App\Models\SettingsModel;
+use App\Services\ActivityLogger;
+use App\Services\ExaminationNoteGovernanceService;
+use App\Services\FinanceLedgerService;
+use App\Services\InventoryMovementService;
+use App\Services\InventoryStockService;
+use App\Services\InventoryUsageService;
+use App\Services\NavigationService;
+use App\Services\SettingsService;
+use CodeIgniter\Exceptions\PageNotFoundException;
+use CodeIgniter\HTTP\IncomingRequest;
+use CodeIgniter\HTTP\RedirectResponse;
+use CodeIgniter\HTTP\Response;
+use CodeIgniter\HTTP\SiteURI;
+use CodeIgniter\HTTP\UserAgent;
+use CodeIgniter\Test\CIUnitTestCase;
+use CodeIgniter\Test\TestLogger;
+use Config\App;
+use Config\Database;
+use Config\Services;
+
+/**
+ * DB-free behavioral tests for B09 diagnostic/error privacy hardening.
+ *
+ * Captures real log_message() output via CodeIgniter's TestLogger and exercises
+ * actual controller/model code paths using mocked model/service boundaries.
+ */
+final class B09DiagnosticPrivacyTest extends CIUnitTestCase
+{
+    private $mockSettingsService;
+    private $mockNavigationService;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->clearCapturedLogs();
+        Services::resetSingle('request');
+        Services::resetSingle('response');
+        Services::resetSingle('redirectresponse');
+        Services::resetSingle('validation');
+        Services::resetSingle('settings');
+        Services::resetSingle('navigation');
+
+        $this->mockSettingsService = $this->createMock(SettingsService::class);
+        $this->mockSettingsService->method('getTimezone')->willReturn('UTC');
+        $this->mockSettingsService->method('getClinicInfo')->willReturn([
+            'name' => 'Clinic Test',
+            'logo_path' => '',
+        ]);
+        $this->mockSettingsService->method('get')->willReturnCallback(
+            static fn (string $key, $default = null) => match ($key) {
+                'ui_language' => 'en',
+                'date_format' => 'Y-m-d',
+                default => $default,
+            }
+        );
+        Services::injectMock('settings', $this->mockSettingsService);
+
+        $this->mockNavigationService = $this->createMock(NavigationService::class);
+        $this->mockNavigationService->method('shouldSkip')->willReturn(true);
+        Services::injectMock('navigation', $this->mockNavigationService);
+
+        session()->set([
+            'user_id' => 42,
+            'active_clinic_id' => 7,
+        ]);
+    }
+
+    protected function tearDown(): void
+    {
+        session()->destroy();
+        $this->clearCapturedLogs();
+        Services::resetSingle('request');
+        Services::resetSingle('response');
+        Services::resetSingle('redirectresponse');
+        Services::resetSingle('validation');
+        Services::resetSingle('settings');
+        Services::resetSingle('navigation');
+        parent::tearDown();
+    }
+
+    private function clearCapturedLogs(): void
+    {
+        $ref = new \ReflectionProperty(TestLogger::class, 'op_logs');
+        $ref->setValue(null, []);
+    }
+
+    /**
+     * @return list<array{level: mixed, message: string, file: string|null}>
+     */
+    private function capturedLogs(): array
+    {
+        $ref = new \ReflectionProperty(TestLogger::class, 'op_logs');
+        return $ref->getValue(null);
+    }
+
+    private function assertNoSentinelInCapturedLogs(array $sentinels): void
+    {
+        foreach ($this->capturedLogs() as $entry) {
+            foreach ($sentinels as $sentinel) {
+                $this->assertStringNotContainsString(
+                    $sentinel,
+                    (string) $entry['message'],
+                    sprintf('Captured [%s] log leaked sentinel "%s"', (string) $entry['level'], $sentinel)
+                );
+            }
+        }
+    }
+
+    private function assertCapturedLogMatches(string $level, string $substring): void
+    {
+        foreach ($this->capturedLogs() as $entry) {
+            if (strtolower((string) $entry['level']) === strtolower($level)
+                && str_contains((string) $entry['message'], $substring)) {
+                return;
+            }
+        }
+        $this->fail(sprintf('Expected [%s] log containing "%s", captured: %s', $level, $substring, json_encode($this->capturedLogs())));
+    }
+
+    private function setProtected(object $target, string $className, string $property, $value): void
+    {
+        $ref = new \ReflectionProperty($className, $property);
+        $ref->setValue($target, $value);
+    }
+
+    private function attachRequest(
+        object $controller,
+        string $path,
+        array $post = [],
+        array $get = [],
+        bool $isAjax = false,
+        string $locale = 'en'
+    ): IncomingRequest {
+        $appConfig = config(App::class);
+        $uri = new SiteURI($appConfig, 'http://localhost/' . ltrim($path, '/'));
+        $userAgent = new UserAgent();
+
+        $request = new class($appConfig, $uri, null, $userAgent) extends IncomingRequest {
+            public bool $ajaxFlag = false;
+            public array $postData = [];
+            public array $getData = [];
+
+            public function isAJAX(): bool
+            {
+                return $this->ajaxFlag;
+            }
+
+            public function getPost($index = null, $filter = null, $flags = null)
+            {
+                if ($index === null) {
+                    return $this->postData;
+                }
+                return $this->postData[$index] ?? null;
+            }
+
+            public function getGet($index = null, $filter = null, $flags = null)
+            {
+                if ($index === null) {
+                    return $this->getData;
+                }
+                return $this->getData[$index] ?? null;
+            }
+
+            public function getVar($index = null, $filter = null, $flags = null)
+            {
+                $all = array_merge($this->getData, $this->postData);
+                if ($index === null) {
+                    return $all;
+                }
+                return $all[$index] ?? null;
+            }
+        };
+
+        $request->ajaxFlag = $isAjax;
+        $request->postData = $post;
+        $request->getData = $get;
+        $request->setLocale($locale);
+        $request->setHeader('Referer', 'http://localhost/' . ltrim($path, '/'));
+
+        Services::injectMock('request', $request);
+        $response = new Response($appConfig);
+        $controller->initController($request, $response, Services::logger());
+
+        $mockIonAuth = new class {
+            public function loggedIn(): bool
+            {
+                return false;
+            }
+            public function user(): object
+            {
+                return new class {
+                    public function row(): object
+                    {
+                        return (object) ['id' => 42, 'first_name' => 'Test', 'last_name' => 'Doctor'];
+                    }
+                };
+            }
+        };
+        $this->setProtected($controller, BaseController::class, 'ionAuth', $mockIonAuth);
+
+        return $request;
+    }
+
+    public function testExaminationStoreSuccessPreservesAuditAndDoesNotLogClinicalPayload(): void
+    {
+        $sentinels = [
+            'SENTINEL_DIAG_PERIODONTITIS_991',
+            'SENTINEL_COMPLAINT_SEVERE_PAIN_992',
+            'SENTINEL_ALLERGY_PENICILLIN_993',
+            'SENTINEL_NOTES_CONFIDENTIAL_994',
+        ];
+
+        $controller = new Examination();
+        $mockExamModel = $this->createMock(ExaminationModel::class);
+        $mockPatientModel = $this->createMock(PatientModel::class);
+        $mockActivityLogger = $this->createMock(ActivityLogger::class);
+
+        $mockExamModel->expects($this->once())->method('insert')->willReturn(77);
+        $mockPatientModel->expects($this->once())->method('find')->with('12')->willReturn([
+            'id' => 12,
+            'first_name' => 'Test',
+            'last_name' => 'Patient',
+        ]);
+        $mockActivityLogger->expects($this->once())->method('logExaminationActivity')->with(
+            'create',
+            77,
+            $this->stringContains('New initial examination created')
+        )->willReturn(true);
+
+        $this->setProtected($controller, Examination::class, 'examinationModel', $mockExamModel);
+        $this->setProtected($controller, Examination::class, 'patientModel', $mockPatientModel);
+        $this->setProtected($controller, Examination::class, 'activityLogger', $mockActivityLogger);
+
+        $this->attachRequest($controller, 'examination/store', [
+            'patient_id' => '12',
+            'examination_date' => '2026-12-01',
+            'examination_type' => 'initial',
+            'chief_complaint' => 'SENTINEL_COMPLAINT_SEVERE_PAIN_992 molar pain',
+            'health_update_allergies_reactions' => '1',
+            'health_update_details' => 'SENTINEL_ALLERGY_PENICILLIN_993',
+            'diagnosis' => 'SENTINEL_DIAG_PERIODONTITIS_991',
+            'examination_notes' => 'SENTINEL_NOTES_CONFIDENTIAL_994',
+        ]);
+
+        $response = $controller->store();
+        $this->assertInstanceOf(RedirectResponse::class, $response);
+        $this->assertSame('Examination created successfully', session()->getFlashdata('success'));
+        $this->assertCapturedLogMatches('info', 'EXAM_CREATE_SUBMITTED');
+        $this->assertCapturedLogMatches('info', 'Examination created successfully with ID: 77');
+        $this->assertNoSentinelInCapturedLogs($sentinels);
+    }
+
+    public function testExaminationStoreFailureLogsOnlySafeEventAndFieldKeysWithoutPayloadOrInputErrors(): void
+    {
+        $sentinels = [
+            'SENTINEL_DIAG_PERIODONTITIS_991',
+            'SENTINEL_COMPLAINT_SEVERE_PAIN_992',
+            'SENTINEL_ALLERGY_PENICILLIN_993',
+            'SENTINEL_NOTES_CONFIDENTIAL_994',
+            'SENTINEL_VAL_INPUT_995',
+        ];
+
+        $controller = new Examination();
+        $mockExamModel = $this->createMock(ExaminationModel::class);
+        $mockExamModel->expects($this->once())->method('insert')->willReturn(false);
+        $mockExamModel->expects($this->once())->method('errors')->willReturn([
+            'diagnosis' => 'Invalid value: SENTINEL_VAL_INPUT_995',
+        ]);
+
+        $this->setProtected($controller, Examination::class, 'examinationModel', $mockExamModel);
+
+        $this->attachRequest($controller, 'examination/store', [
+            'patient_id' => '12',
+            'examination_date' => '2026-12-01',
+            'examination_type' => 'initial',
+            'chief_complaint' => 'SENTINEL_COMPLAINT_SEVERE_PAIN_992 molar pain',
+            'health_update_allergies_reactions' => '1',
+            'health_update_details' => 'SENTINEL_ALLERGY_PENICILLIN_993',
+            'diagnosis' => 'SENTINEL_DIAG_PERIODONTITIS_991',
+            'examination_notes' => 'SENTINEL_NOTES_CONFIDENTIAL_994',
+        ]);
+
+        $response = $controller->store();
+        $this->assertInstanceOf(RedirectResponse::class, $response);
+        $flashError = (string) session()->getFlashdata('error');
+        $this->assertStringStartsWith('Failed to create examination', $flashError);
+        $this->assertCapturedLogMatches('error', 'event=EXAM_CREATE_FAILED fields=diagnosis');
+        $this->assertNoSentinelInCapturedLogs($sentinels);
+    }
+
+    public function testExaminationAjaxEndpointsRedactRawExceptionsAndPreserveLocalizedJsonContract(): void
+    {
+        $controller = new Examination();
+        $mockExamModel = new class extends ExaminationModel {
+            public function __construct() {}
+            public function countExaminationsByClinic($clinicId, $search = null, string $documentationFilter = '')
+            {
+                throw new \RuntimeException('SQL_SENTINEL_EXAM_SECRET /var/www/secret.php');
+            }
+            public function getExaminationsByDateRange($clinicId, $startDate, $endDate)
+            {
+                throw new \RuntimeException('SQL_SENTINEL_EXAM_CAL_SECRET');
+            }
+            public function where($key, $value = null, ?bool $escape = null)
+            {
+                return $this;
+            }
+            public function find($id = null)
+            {
+                return ['id' => 5, 'clinic_id' => 7];
+            }
+        };
+
+        $mockNoteGov = $this->createMock(ExaminationNoteGovernanceService::class);
+        $mockNoteGov->method('isSigned')
+            ->willThrowException(new \RuntimeException('SQL_SENTINEL_EXAM_DEL_SECRET'));
+
+        $this->setProtected($controller, Examination::class, 'examinationModel', $mockExamModel);
+        $this->setProtected($controller, Examination::class, 'noteGovernanceService', $mockNoteGov);
+
+        // 1. getExaminationsData
+        $this->attachRequest($controller, 'examination/getExaminationsData', ['draw' => 3], [], true, 'en');
+        $listRes = $controller->getExaminationsData();
+        $listJson = json_decode((string) $listRes->getBody(), true);
+        $this->assertSame([], $listJson['data']);
+        $this->assertSame(lang('Examination.error_loading_data'), $listJson['error']);
+        $this->assertStringNotContainsString('SQL_SENTINEL_EXAM_SECRET', (string) $listRes->getBody());
+        $this->assertCapturedLogMatches('error', 'event=EXAM_LIST_LOAD_FAILED exception=RuntimeException');
+
+        // 2. getCalendarEvents
+        $this->attachRequest($controller, 'examination/calendar-events', [], ['start' => '2026-12-01', 'end' => '2026-12-31'], true, 'ar');
+        $calRes = $controller->getCalendarEvents();
+        $calJson = json_decode((string) $calRes->getBody(), true);
+        $this->assertSame([], $calJson['events']);
+        $this->assertSame(lang('Studio.examCalendarFailed'), $calJson['error']);
+        $this->assertStringNotContainsString('SQL_SENTINEL_EXAM_CAL_SECRET', (string) $calRes->getBody());
+        $this->assertCapturedLogMatches('error', 'event=EXAM_CALENDAR_LOAD_FAILED exception=RuntimeException');
+
+        // 3. delete
+        $this->attachRequest($controller, 'examination/5/delete', [], [], true, 'en');
+        $delRes = $controller->delete(5);
+        $delJson = json_decode((string) $delRes->getBody(), true);
+        $this->assertFalse($delJson['success']);
+        $this->assertSame(lang('Studio.deleteFailed'), $delJson['message']);
+        $this->assertStringNotContainsString('SQL_SENTINEL_EXAM_DEL_SECRET', (string) $delRes->getBody());
+        $this->assertCapturedLogMatches('error', 'event=EXAM_DELETE_FAILED id=5 exception=RuntimeException');
+
+        $this->assertNoSentinelInCapturedLogs([
+            'SQL_SENTINEL_EXAM_SECRET',
+            '/var/www/secret.php',
+            'SQL_SENTINEL_EXAM_CAL_SECRET',
+            'SQL_SENTINEL_EXAM_DEL_SECRET',
+        ]);
+    }
+
+    public function testPatientUpdateFailureDoesNotLogPatientPhiOrValidationValuesAndSuccessPreservesAudit(): void
+    {
+        $sentinels = [
+            'SENTINEL_PATIENT_FIRST_996',
+            'SENTINEL_PATIENT_PHONE_0599123456',
+            'SENTINEL_PATIENT_EMAIL_secret@clinic.test',
+            'SENTINEL_PATIENT_ALLERGY_LATEX',
+            'SENTINEL_VAL_PHONE_INPUT',
+        ];
+
+        $controller = new Patient();
+        $mockPatientModel = $this->createMock(PatientModel::class);
+        $mockActivityLogger = $this->createMock(ActivityLogger::class);
+
+        $mockPatientModel->method('findByClinic')->with(7, 15)->willReturn([
+            'id' => 15,
+            'clinic_id' => 7,
+            'first_name' => 'Old',
+            'last_name' => 'Name',
+        ]);
+        $mockPatientModel->method('emailExistsInClinic')->willReturn(false);
+        $mockPatientModel->expects($this->exactly(2))
+            ->method('update')
+            ->willReturnOnConsecutiveCalls(false, true);
+        $mockPatientModel->expects($this->once())
+            ->method('errors')
+            ->willReturn(['phone' => 'Rejected SENTINEL_VAL_PHONE_INPUT']);
+
+        $mockActivityLogger->expects($this->once())
+            ->method('logPatientActivity')
+            ->with('update', 15, $this->stringContains('information updated'))
+            ->willReturn(true);
+
+        $this->setProtected($controller, Patient::class, 'patientModel', $mockPatientModel);
+        $this->setProtected($controller, Patient::class, 'activityLogger', $mockActivityLogger);
+
+        $post = [
+            'first_name' => 'SENTINEL_PATIENT_FIRST_996',
+            'last_name' => 'Doe',
+            'email' => 'SENTINEL_PATIENT_EMAIL_secret@clinic.test',
+            'phone' => '0599123456',
+            'date_of_birth' => '1990-05-01',
+            'gender' => 'male',
+            'city' => 'Gaza',
+            'alert_has_allergies' => '1',
+            'alert_allergies_details' => 'SENTINEL_PATIENT_ALLERGY_LATEX',
+            'notes' => 'SENTINEL_PATIENT_PHONE_0599123456',
+        ];
+
+        // Failure path
+        $this->attachRequest($controller, 'patient/15/update', $post);
+        $failResponse = $controller->update(15);
+        $this->assertInstanceOf(RedirectResponse::class, $failResponse);
+        $this->assertSame(
+            'Failed to update patient information. Please check your input and try again.',
+            session()->getFlashdata('error')
+        );
+        $this->assertCapturedLogMatches('error', 'event=PATIENT_UPDATE_FAILED fields=phone');
+        $this->assertNoSentinelInCapturedLogs($sentinels);
+
+        // Success path preserves audit + safe info log
+        $this->clearCapturedLogs();
+        $this->attachRequest($controller, 'patient/15/update', $post);
+        $okResponse = $controller->update(15);
+        $this->assertInstanceOf(RedirectResponse::class, $okResponse);
+        $this->assertSame('Patient information has been updated successfully!', session()->getFlashdata('success'));
+        $this->assertCapturedLogMatches('info', 'Patient 15 updated successfully');
+        $this->assertNoSentinelInCapturedLogs($sentinels);
+    }
+
+    public function testPatientListDebugAndStatsPathsNeverLogRecordsOrLeakExceptions(): void
+    {
+        $sentinels = [
+            'SENTINEL_LIST_PATIENT_NAME',
+            '0599777888',
+            'patient_secret@example.test',
+            'SQL_SENTINEL_PATIENT_LIST',
+            'SQL_SENTINEL_SIMPLE_LIST',
+            'SQL_SENTINEL_STATS_ERR',
+        ];
+
+        $controller = new Patient();
+        $mockPatientModel = $this->createMock(PatientModel::class);
+        $mockExamModel = $this->createMock(ExaminationModel::class);
+
+        $mockBuilder = new class {
+            public function countAllResults(bool $reset = true): int
+            {
+                return 1;
+            }
+            public function orderBy($orderBy, string $direction = ''): self
+            {
+                return $this;
+            }
+            public function limit(?int $value = null, int $offset = 0): self
+            {
+                return $this;
+            }
+            public function get(): object
+            {
+                return new class {
+                    public function getResultArray(): array
+                    {
+                        return [[
+                            'id' => 9,
+                            'patient_id' => 'PAT-009',
+                            'first_name' => 'SENTINEL_LIST_PATIENT_NAME',
+                            'last_name' => 'Secret',
+                            'email' => 'patient_secret@example.test',
+                            'phone' => '0599777888',
+                            'status' => 'active',
+                            'date_of_birth' => '1991-01-01',
+                            'created_at' => '2026-12-01 10:00:00',
+                        ]];
+                    }
+                };
+            }
+        };
+
+        $mockPatientModel->expects($this->exactly(3))
+            ->method('forClinic')
+            ->with(7)
+            ->willReturnOnConsecutiveCalls(
+                $mockBuilder,
+                $mockBuilder,
+                $this->throwException(new \RuntimeException('SQL_SENTINEL_PATIENT_LIST'))
+            );
+        $mockExamModel->method('countByPatientIdsForClinic')->with(7, [9])->willReturn([9 => 1]);
+
+        $mockPatientModel->expects($this->exactly(2))
+            ->method('findAll')
+            ->willReturnOnConsecutiveCalls(
+                [[
+                    'id' => 9,
+                    'first_name' => 'SENTINEL_LIST_PATIENT_NAME',
+                    'phone' => '0599777888',
+                    'email' => 'patient_secret@example.test',
+                ]],
+                $this->throwException(new \RuntimeException('SQL_SENTINEL_SIMPLE_LIST'))
+            );
+
+        $mockPatientModel->expects($this->once())
+            ->method('getPatientStatsByClinic')
+            ->with(7)
+            ->willThrowException(new \RuntimeException('SQL_SENTINEL_STATS_ERR'));
+
+        $this->setProtected($controller, Patient::class, 'patientModel', $mockPatientModel);
+        $this->setProtected($controller, Patient::class, 'examinationModel', $mockExamModel);
+
+        // 1. getData normal path returns rows in JSON but logs NO PHI
+        $this->attachRequest($controller, 'patient/get-data', ['draw' => 2, 'start' => 0, 'length' => 10], [], true);
+        $listOk = json_decode((string) $controller->getData()->getBody(), true);
+        $this->assertCount(1, $listOk['data']);
+        $this->assertSame('0599777888', $listOk['data'][0]['phone']);
+        $this->assertCapturedLogMatches('debug', 'Returning 1 patient rows');
+        $this->assertNoSentinelInCapturedLogs($sentinels);
+
+        // 2. getData exception path
+        $this->clearCapturedLogs();
+        $this->attachRequest($controller, 'patient/get-data', ['draw' => 3], [], true, 'ar');
+        $listErrRes = $controller->getData();
+        $listErr = json_decode((string) $listErrRes->getBody(), true);
+        $this->assertSame([], $listErr['data']);
+        $this->assertSame(lang('UI.patientListLoadFailed'), $listErr['error']);
+        $this->assertStringNotContainsString('SQL_SENTINEL_PATIENT_LIST', (string) $listErrRes->getBody());
+        $this->assertCapturedLogMatches('error', 'event=PATIENT_LIST_LOAD_FAILED exception=RuntimeException');
+
+        // 3. testSimple normal & exception paths
+        $this->clearCapturedLogs();
+        $this->attachRequest($controller, 'patient/test-simple', [], [], true);
+        $simpleOk = json_decode((string) $controller->testSimple()->getBody(), true);
+        $this->assertTrue($simpleOk['success']);
+        $this->assertNoSentinelInCapturedLogs($sentinels);
+
+        $simpleErrRes = $controller->testSimple();
+        $simpleErr = json_decode((string) $simpleErrRes->getBody(), true);
+        $this->assertFalse($simpleErr['success']);
+        $this->assertSame(lang('UI.patientListLoadFailed'), $simpleErr['message']);
+        $this->assertStringNotContainsString('SQL_SENTINEL_SIMPLE_LIST', (string) $simpleErrRes->getBody());
+
+        // 4. getStatistics exception path
+        $statsRes = $controller->getStatistics();
+        $statsErr = json_decode((string) $statsRes->getBody(), true);
+        $this->assertSame(lang('UI.patientStatsLoadFailed'), $statsErr['error']);
+        $this->assertStringNotContainsString('SQL_SENTINEL_STATS_ERR', (string) $statsRes->getBody());
+        $this->assertCapturedLogMatches('error', 'event=PATIENT_STATS_FAILED exception=RuntimeException');
+
+        $this->assertNoSentinelInCapturedLogs($sentinels);
+    }
+
+    public function testSettingsModelAndControllerNeverLogRawSecretsOrSettingValues(): void
+    {
+        $secretSentinel = 'sk_live_SENTINEL_SECRET_KEY_8842';
+        $clinicEmailSentinel = 'clinic_secret@sentinel.test';
+        $clinicNameSentinel = 'SENTINEL_CLINIC_NAME';
+
+        $settingsModel = new class($secretSentinel) extends SettingsModel {
+            public int $insertCalls = 0;
+            private string $secret;
+            public function __construct(string $secret) { $this->secret = $secret; }
+            public function where($key, $value = null, ?bool $escape = null) { return $this; }
+            public function first() { return null; }
+            public function skipValidation(bool $skip = true) { return $this; }
+            public function insert($row = null, bool $returnID = true)
+            {
+                $this->insertCalls++;
+                return $this->insertCalls === 1 ? 1 : false;
+            }
+            public function errors(bool $forceDB = false)
+            {
+                return ['setting_value' => 'Bad secret: ' . $this->secret];
+            }
+        };
+
+        $this->assertTrue((bool) $settingsModel->setSetting('smtp_pass', $secretSentinel, 'string'));
+        $this->assertCapturedLogMatches('info', 'event=SETTING_SAVE_ATTEMPT key=smtp_pass type=string clinic_id=7');
+        $this->assertNoSentinelInCapturedLogs([$secretSentinel]);
+
+        $this->clearCapturedLogs();
+        $this->assertFalse($settingsModel->setMultipleSettings(['wa_access_token' => $secretSentinel]));
+        $this->assertCapturedLogMatches('error', 'event=SETTING_SAVE_FAILED key=wa_access_token fields=setting_value');
+        $this->assertNoSentinelInCapturedLogs([$secretSentinel]);
+
+        // Settings::updateClinic()
+        $this->clearCapturedLogs();
+        $controller = new Settings();
+        $controllerModel = $this->createMock(SettingsModel::class);
+        $controllerModel->expects($this->exactly(6))->method('setSetting')->willReturn(true);
+        $this->setProtected($controller, Settings::class, 'settingsModel', $controllerModel);
+        $this->setProtected($controller, Settings::class, 'settingsService', $this->mockSettingsService);
+
+        $this->attachRequest($controller, 'settings/updateClinic', [
+            'clinic_name' => $clinicNameSentinel,
+            'clinic_address' => '123 Sentinel Dental Street, Floor 2',
+            'clinic_phone' => '0599111222',
+            'clinic_email' => $clinicEmailSentinel,
+            'clinic_website' => 'https://sentinel.example.test',
+            'clinic_tagline' => 'Confidential tagline',
+        ]);
+
+        $response = $controller->updateClinic();
+        $this->assertInstanceOf(RedirectResponse::class, $response);
+        $this->assertSame('Clinic information updated successfully!', session()->getFlashdata('success'));
+        $this->assertCapturedLogMatches('info', 'event=SETTINGS_CLINIC_SAVE clinic_id=7 keys=');
+        $this->assertNoSentinelInCapturedLogs([$secretSentinel, $clinicEmailSentinel, $clinicNameSentinel]);
+    }
+
+    public function testAppointmentCalendarEventsRedactsTraceAndRawExceptionWhilePreservingLocalizedContract(): void
+    {
+        $sqlSentinel = "SQLSTATE[42000]: SENTINEL_APPT_SQL in /var/www/app/Models/AppointmentModel.php:123";
+
+        $controller = new Appointment();
+        $mockAppointmentModel = $this->createMock(AppointmentModel::class);
+        $mockAppointmentModel->expects($this->once())
+            ->method('getCalendarAppointmentsByClinic')
+            ->with(7, '2026-12-01', '2026-12-31')
+            ->willThrowException(new \RuntimeException($sqlSentinel));
+        $mockAppointmentModel->expects($this->once())
+            ->method('getAppointmentsByClinic')
+            ->willThrowException(new \RuntimeException('SENTINEL_LOAD_MORE_SQL'));
+
+        $this->setProtected($controller, Appointment::class, 'appointmentModel', $mockAppointmentModel);
+
+        $this->attachRequest($controller, 'appointment/calendar-events', [], [
+            'start' => '2026-12-01',
+            'end' => '2026-12-31',
+        ], true, 'en');
+
+        $calRes = $controller->getCalendarEvents();
+        $calBody = (string) $calRes->getBody();
+        $calJson = json_decode($calBody, true);
+
+        $this->assertSame([], $calJson['events']);
+        $this->assertSame(lang('UI.appointmentCalendarLoadFailed'), $calJson['error']);
+        $this->assertStringNotContainsString('SENTINEL_APPT_SQL', $calBody);
+        $this->assertStringNotContainsString('/var/www/', $calBody);
+        $this->assertCapturedLogMatches('error', 'event=APPOINTMENT_CALENDAR_LOAD_FAILED exception=RuntimeException');
+        $this->assertNoSentinelInCapturedLogs([$sqlSentinel, 'Stack trace:', '#0 ']);
+
+        // loadMoreAppointments
+        $this->clearCapturedLogs();
+        $this->attachRequest($controller, 'appointment/load-more', [], ['page' => 2], true, 'en');
+        $moreRes = $controller->loadMoreAppointments();
+        $moreJson = json_decode((string) $moreRes->getBody(), true);
+        $this->assertFalse($moreJson['success']);
+        $this->assertSame('Failed to load appointments', $moreJson['error']);
+        $this->assertCapturedLogMatches('error', 'event=APPOINTMENT_LIST_LOAD_FAILED exception=RuntimeException');
+        $this->assertNoSentinelInCapturedLogs(['SENTINEL_LOAD_MORE_SQL']);
+    }
+
+    public function testInventoryAndPrescriptionEndpointsRedactTracesDebugInfoAndRawSqlErrors(): void
+    {
+        // Inventory controller
+        $invController = new Inventory();
+        $mockInvModel = new class extends InventoryModel {
+            public function __construct() {}
+            public function countInventoryByClinic($clinicId, $searchValue = null)
+            {
+                throw new \RuntimeException('SENTINEL_INV_SQL /secret/InventoryModel.php');
+            }
+            public function where($key, $value = null, ?bool $escape = null)
+            {
+                throw new \RuntimeException('SENTINEL_LOW_STOCK_SQL');
+            }
+        };
+
+        $mockUsageModel = $this->createMock(InventoryUsageModel::class);
+        $mockUsageModel->method('builder')
+            ->willThrowException(new \RuntimeException('SENTINEL_USAGE_LIST_SQL'));
+
+        $mockUsageService = $this->createMock(InventoryUsageService::class);
+        $mockUsageService->method('record')
+            ->willThrowException(new \RuntimeException('SENTINEL_USAGE_RECORD_SQL'));
+
+        $this->setProtected($invController, Inventory::class, 'inventoryModel', $mockInvModel);
+        $this->setProtected($invController, Inventory::class, 'usageModel', $mockUsageModel);
+        $this->setProtected($invController, Inventory::class, 'usageService', $mockUsageService);
+
+        // 1. getInventoryData
+        $this->attachRequest($invController, 'inventory/getInventoryData', ['draw' => 1], [], true, 'en');
+        $invRes = $invController->getInventoryData();
+        $invJson = json_decode((string) $invRes->getBody(), true);
+        $this->assertArrayNotHasKey('debug_info', $invJson);
+        $this->assertSame(lang('Inventory.errorLoadingData'), $invJson['error']);
+        $this->assertSame([], $invJson['data']);
+        $this->assertStringNotContainsString('SENTINEL_INV_SQL', (string) $invRes->getBody());
+        $this->assertCapturedLogMatches('error', 'event=INVENTORY_LIST_LOAD_FAILED exception=RuntimeException');
+
+        // 2. getUsageHistoryData
+        $this->attachRequest($invController, 'inventory/getUsageHistoryData', ['draw' => 1], [], true, 'ar');
+        $usageHistRes = $invController->getUsageHistoryData();
+        $usageHistJson = json_decode((string) $usageHistRes->getBody(), true);
+        $this->assertSame(lang('Inventory.errorLoadingData'), $usageHistJson['error']);
+        $this->assertStringNotContainsString('SENTINEL_USAGE_LIST_SQL', (string) $usageHistRes->getBody());
+        $this->assertCapturedLogMatches('error', 'event=INVENTORY_USAGE_LIST_LOAD_FAILED exception=RuntimeException');
+
+        // 3. getLowStockData
+        $this->attachRequest($invController, 'inventory/getLowStockData', ['draw' => 1], [], true, 'en');
+        $lowRes = $invController->getLowStockData();
+        $lowJson = json_decode((string) $lowRes->getBody(), true);
+        $this->assertSame(lang('Inventory.errorLoadingData'), $lowJson['error']);
+        $this->assertStringNotContainsString('SENTINEL_LOW_STOCK_SQL', (string) $lowRes->getBody());
+        $this->assertCapturedLogMatches('error', 'event=INVENTORY_LOW_STOCK_LOAD_FAILED exception=RuntimeException');
+
+        // 4. recordUsage exception branch
+        $this->attachRequest($invController, 'inventory/record-usage', [
+            'usage_date' => '2026-12-01',
+            'items' => [['item_id' => 1, 'quantity' => 1]],
+        ], [], false, 'en');
+        $usageRecRes = $invController->recordUsage();
+        $this->assertInstanceOf(RedirectResponse::class, $usageRecRes);
+        $flashErr = (string) session()->getFlashdata('error');
+        $this->assertSame(lang('Inventory.stockOperationFailed'), $flashErr);
+        $this->assertStringNotContainsString('Database error:', $flashErr);
+        $this->assertStringNotContainsString('SENTINEL_USAGE_RECORD_SQL', $flashErr);
+        $this->assertCapturedLogMatches('error', 'event=INVENTORY_USAGE_RECORD_FAILED exception=RuntimeException');
+
+        // Prescription controller
+        $rxController = new Prescription();
+        $mockRxModel = $this->createMock(PrescriptionModel::class);
+        $mockRxModel->method('countPrescriptionsByClinic')
+            ->willThrowException(new \RuntimeException('SENTINEL_RX_SQL /app/PrescriptionModel.php'));
+        $this->setProtected($rxController, Prescription::class, 'prescriptionModel', $mockRxModel);
+
+        $this->attachRequest($rxController, 'prescription/getPrescriptionsData', ['draw' => 4], [], true, 'ar');
+        $rxRes = $rxController->getPrescriptionsData();
+        $rxJson = json_decode((string) $rxRes->getBody(), true);
+        $this->assertSame(4, $rxJson['draw']);
+        $this->assertSame(lang('Prescription.error_loading_data'), $rxJson['error']);
+        $this->assertStringNotContainsString('SENTINEL_RX_SQL', (string) $rxRes->getBody());
+        $this->assertCapturedLogMatches('error', 'event=PRESCRIPTION_LIST_LOAD_FAILED exception=RuntimeException');
+
+        $this->assertNoSentinelInCapturedLogs([
+            'SENTINEL_INV_SQL',
+            '/secret/InventoryModel.php',
+            'SENTINEL_LOW_STOCK_SQL',
+            'SENTINEL_USAGE_LIST_SQL',
+            'SENTINEL_USAGE_RECORD_SQL',
+            'SENTINEL_RX_SQL',
+            '/app/PrescriptionModel.php',
+            'Stack trace:',
+            '#0 ',
+        ]);
+    }
+
+    public function testExaminationUpdateAndCompleteRedactSqlErrorsAndPreserveUserNotice(): void
+    {
+        $controller = new Examination();
+        $mockExamModel = new class extends ExaminationModel {
+            public function __construct() {}
+            public function where($key, $value = null, ?bool $escape = null) { return $this; }
+            public function find($id = null) { return ['id' => 11, 'clinic_id' => 7, 'patient_id' => 12, 'status' => 'pending']; }
+        };
+        $mockNoteGov = $this->createMock(ExaminationNoteGovernanceService::class);
+        $mockNoteGov->method('isSigned')->willReturn(false);
+        $mockNoteGov->expects($this->exactly(2))
+            ->method('updateUnsignedWithLock')
+            ->willThrowException(new \RuntimeException('SQLSTATE[HY000]: SENTINEL_CLINICAL_UPDATE_SQL'));
+
+        $this->setProtected($controller, Examination::class, 'examinationModel', $mockExamModel);
+        $this->setProtected($controller, Examination::class, 'noteGovernanceService', $mockNoteGov);
+
+        $this->attachRequest($controller, 'examination/11/update', [
+            'patient_id' => '12',
+            'examination_date' => '2026-12-01',
+            'examination_type' => 'initial',
+            'chief_complaint' => 'Persistent molar sensitivity on cold',
+            'status' => 'in_progress',
+        ], [], false, 'en');
+        $updRes = $controller->update(11);
+        $this->assertInstanceOf(RedirectResponse::class, $updRes);
+        $this->assertSame(lang('Examination.update_not_confirmed'), session()->getFlashdata('error'));
+        $this->assertCapturedLogMatches('error', 'event=EXAM_UPDATE_UNCONFIRMED id=11 exception=RuntimeException');
+
+        $this->attachRequest($controller, 'examination/11/complete', [
+            'examination_notes' => 'SENTINEL_COMPLETE_NOTES',
+        ], [], true, 'ar');
+        $cmpRes = $controller->complete(11);
+        $this->assertSame(409, $cmpRes->getStatusCode());
+        $cmpJson = json_decode((string) $cmpRes->getBody(), true);
+        $this->assertFalse($cmpJson['success']);
+        $this->assertSame(lang('Examination.update_not_confirmed'), $cmpJson['message']);
+        $this->assertCapturedLogMatches('error', 'event=EXAM_COMPLETE_UNCONFIRMED id=11 exception=RuntimeException');
+        $this->assertNoSentinelInCapturedLogs(['SENTINEL_CLINICAL_UPDATE_SQL', 'SENTINEL_COMPLETE_NOTES']);
+    }
+
+    public function testAppointmentCalendarEventsRedactsInArabicLocale(): void
+    {
+        $controller = new Appointment();
+        $mockAppointmentModel = $this->createMock(AppointmentModel::class);
+        $mockAppointmentModel->expects($this->once())
+            ->method('getCalendarAppointmentsByClinic')
+            ->willThrowException(new \RuntimeException('SENTINEL_AR_CAL_SQL'));
+        $this->setProtected($controller, Appointment::class, 'appointmentModel', $mockAppointmentModel);
+
+        $this->attachRequest($controller, 'appointment/calendar-events', [], [
+            'start' => '2026-12-01',
+            'end' => '2026-12-31',
+        ], true, 'ar');
+
+        $res = $controller->getCalendarEvents();
+        $json = json_decode((string) $res->getBody(), true);
+        $this->assertSame([], $json['events']);
+        $this->assertSame(lang('UI.appointmentCalendarLoadFailed'), $json['error']);
+        $this->assertStringNotContainsString('SENTINEL_AR_CAL_SQL', (string) $res->getBody());
+        $this->assertNoSentinelInCapturedLogs(['SENTINEL_AR_CAL_SQL']);
+    }
+
+    public function testExaminationStoreRedactsConnectionErrorsFromFlashWhilePreservingFieldValidation(): void
+    {
+        $controller = new Examination();
+        $mockExamModel = $this->createMock(ExaminationModel::class);
+        $mockExamModel->expects($this->exactly(2))->method('insert')->willReturn(false);
+        $mockExamModel->expects($this->exactly(2))
+            ->method('errors')
+            ->willReturnOnConsecutiveCalls(
+                [\CodeIgniter\Database\MySQLi\Connection::class => 'SENTINEL_EXAM_RAW_DB_ERROR'],
+                ['chief_complaint' => 'Chief complaint must be at least 10 characters']
+            );
+        $this->setProtected($controller, Examination::class, 'examinationModel', $mockExamModel);
+
+        // 1. DB error under DBDebug=false -> generic localized flash, never SQL error or Connection class
+        session()->set('ui_locale', 'ar');
+        $this->attachRequest($controller, 'examination/store', [
+            'patient_id' => '12',
+            'examination_date' => '2026-12-01',
+            'examination_type' => 'initial',
+            'chief_complaint' => 'Persistent molar sensitivity',
+        ], [], false, 'ar');
+        $dbFailRes = $controller->store();
+        $this->assertInstanceOf(RedirectResponse::class, $dbFailRes);
+        $dbFlash = (string) session()->getFlashdata('error');
+        $this->assertSame(lang('Examination.create_failed', [], 'ar'), $dbFlash);
+        $this->assertStringNotContainsString('SENTINEL_EXAM_RAW_DB_ERROR', $dbFlash);
+        $this->assertStringNotContainsString('MySQLi', $dbFlash);
+        $this->assertCapturedLogMatches('error', 'event=EXAM_CREATE_FAILED fields=CodeIgniter\Database\MySQLi\Connection');
+        $this->assertNoSentinelInCapturedLogs(['SENTINEL_EXAM_RAW_DB_ERROR']);
+
+        // 2. Genuine field-validation feedback preserved
+        $this->clearCapturedLogs();
+        session()->set('ui_locale', 'en');
+        $this->attachRequest($controller, 'examination/store', [
+            'patient_id' => '12',
+            'examination_date' => '2026-12-01',
+            'examination_type' => 'initial',
+            'chief_complaint' => 'Persistent molar sensitivity on cold',
+        ], [], false, 'en');
+        $valFailRes = $controller->store();
+        $this->assertInstanceOf(RedirectResponse::class, $valFailRes);
+        $valFlash = (string) session()->getFlashdata('error');
+        $this->assertSame('Failed to create examination: Chief complaint must be at least 10 characters', $valFlash);
+        $this->assertCapturedLogMatches('error', 'event=EXAM_CREATE_FAILED fields=chief_complaint');
+    }
+
+    public function testPatientStoreGuardedDbBoundarySafeRollbackAndDbErrorsRedaction(): void
+    {
+        $instancesRef = new \ReflectionProperty(Database::class, 'instances');
+        $savedInstances = $instancesRef->getValue(null);
+
+        try {
+            // 1. transStart() throws \Error (simulating connect/init Error)
+            $connectErrorDb = new class () extends \CodeIgniter\Database\MySQLi\Connection {
+                public function __construct() {}
+                public function transStart(bool $testMode = false): bool
+                {
+                    throw new \Error('SENTINEL_DB_CONNECT_FATAL_ERROR');
+                }
+            };
+            $controller = new Patient();
+            $this->attachRequest($controller, 'patient/store', [], [], true, 'en');
+            $instancesRef->setValue(null, ['tests' => $connectErrorDb, 'default' => $connectErrorDb]);
+            $res1 = $controller->store();
+            $json1 = json_decode((string) $res1->getBody(), true);
+            $this->assertFalse($json1['success']);
+            $this->assertSame(lang('UI.patientSaveFailed', [], 'en'), $json1['message']);
+            $this->assertCapturedLogMatches('error', 'event=PATIENT_CREATE_EXCEPTION exception=Error');
+            $this->assertNoSentinelInCapturedLogs(['SENTINEL_DB_CONNECT_FATAL_ERROR']);
+
+            // 2. PlanGuard query fails with \Error (getFirstRow on false) + transRollback succeeds
+            $this->clearCapturedLogs();
+            $planErrorDb = new class () extends \CodeIgniter\Database\MySQLi\Connection {
+                public int $rollbackCalls = 0;
+                public function __construct() {}
+                public function transStart(bool $testMode = false): bool { return true; }
+                public function transRollback(): bool
+                {
+                    $this->rollbackCalls++;
+                    return true;
+                }
+                public function prefixTable(string $table = ''): string { return $table; }
+                public function escapeIdentifiers($item) { return $item; }
+                public function table($tableName)
+                {
+                    return new class () {
+                        public function select($select = '*', $escape = null) { return $this; }
+                        public function where($key, $value = null, ?bool $escape = null) { return $this; }
+                        public function orderBy($orderBy, string $direction = '') { return $this; }
+                        public function limit(?int $value = null, ?int $offset = 0) { return $this; }
+                        public function get()
+                        {
+                            throw new \Error('Call to a member function getFirstRow() on false SENTINEL_PLANGUARD_SQL');
+                        }
+                    };
+                }
+            };
+            $controller2 = new Patient();
+            session()->set('ui_locale', 'ar');
+            $this->attachRequest($controller2, 'patient/store', [], [], true, 'ar');
+            $instancesRef->setValue(null, ['tests' => $planErrorDb, 'default' => $planErrorDb]);
+            $res2 = $controller2->store();
+            $json2 = json_decode((string) $res2->getBody(), true);
+            $this->assertFalse($json2['success']);
+            $this->assertSame(lang('UI.patientSaveFailed', [], 'ar'), $json2['message']);
+            $this->assertSame(1, $planErrorDb->rollbackCalls);
+            $this->assertCapturedLogMatches('error', 'event=PATIENT_CREATE_EXCEPTION exception=Error');
+            $this->assertNoSentinelInCapturedLogs(['SENTINEL_PLANGUARD_SQL']);
+
+            // 3. Quota PageNotFoundException preserved EVEN when transRollback() itself throws
+            $this->clearCapturedLogs();
+            session()->set('ui_locale', 'en');
+            $quotaRollbackFailDb = new class () extends \CodeIgniter\Database\MySQLi\Connection {
+                public function __construct() {}
+                public function transStart(bool $testMode = false): bool { return true; }
+                public function transRollback(): bool
+                {
+                    throw new \RuntimeException('SENTINEL_ROLLBACK_SECONDARY_ERR');
+                }
+                public function insertID(): int { return 1; }
+                public function prefixTable(string $table = ''): string { return $table; }
+                public function escapeIdentifiers($item) { return $item; }
+                public function table($tableName)
+                {
+                    return new class ($tableName, $this) extends \CodeIgniter\Database\MySQLi\Builder {
+                        public function insert($set = null, ?bool $escape = null) { return true; }
+                        public function get(?int $limit = null, int $offset = 0, bool $reset = true)
+                        {
+                            return new class () {
+                                public function getRowArray($n = 0) { return null; }
+                                public function getFirstRow($type = 'object') { return null; }
+                            };
+                        }
+                    };
+                }
+            };
+            $controller3 = new Patient();
+            $this->attachRequest($controller3, 'patient/store', [], [], true, 'en');
+            $instancesRef->setValue(null, ['tests' => $quotaRollbackFailDb, 'default' => $quotaRollbackFailDb]);
+            $threw404 = false;
+            try {
+                $controller3->store();
+            } catch (PageNotFoundException $e) {
+                $threw404 = true;
+            }
+            $this->assertTrue($threw404, 'PageNotFoundException must not be replaced by rollback failure.');
+            $this->assertCapturedLogMatches('error', 'event=PATIENT_CREATE_ROLLBACK_FAILED exception=RuntimeException');
+            $this->assertNoSentinelInCapturedLogs(['SENTINEL_ROLLBACK_SECONDARY_ERR']);
+
+            // 4. insert() returns false with Connection=>SQL in errors() vs safe validation error
+            $this->clearCapturedLogs();
+            $healthyDb = new class () extends \CodeIgniter\Database\MySQLi\Connection {
+                public function __construct() {}
+                public function transStart(bool $testMode = false): bool { return true; }
+                public function transRollback(): bool { return true; }
+                public function prefixTable(string $table = ''): string { return $table; }
+                public function escapeIdentifiers($item) { return $item; }
+                public function table($tableName)
+                {
+                    return new class ($tableName, $this) extends \CodeIgniter\Database\MySQLi\Builder {
+                        public function get(?int $limit = null, int $offset = 0, bool $reset = true)
+                        {
+                            return new class () {
+                                public function getRowArray($n = 0)
+                                {
+                                    return [
+                                        'id' => 1,
+                                        'plan_id' => 1,
+                                        'status' => 'active',
+                                        'start_at' => '2026-01-01 00:00:00',
+                                        'end_at' => '2099-01-01 00:00:00',
+                                    ];
+                                }
+                                public function getFirstRow($type = 'object')
+                                {
+                                    return [
+                                        'id' => 1,
+                                        'plan_id' => 1,
+                                        'status' => 'active',
+                                        'start_at' => '2026-01-01 00:00:00',
+                                        'end_at' => '2099-01-01 00:00:00',
+                                        'limits_json' => json_encode(['patients_active_max' => -1]),
+                                    ];
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+            $controller4 = new Patient();
+            $mockPatientModel = $this->createMock(PatientModel::class);
+            $mockPatientModel->method('emailExistsInClinic')->willReturn(false);
+            $mockPatientModel->expects($this->exactly(2))->method('insert')->willReturn(false);
+            $mockPatientModel->expects($this->exactly(2))
+                ->method('errors')
+                ->willReturnOnConsecutiveCalls(
+                    [\CodeIgniter\Database\MySQLi\Connection::class => 'SENTINEL_PAT_INSERT_SQL_ERR'],
+                    ['phone' => 'Phone number is invalid']
+                );
+            $this->setProtected($controller4, Patient::class, 'patientModel', $mockPatientModel);
+
+            $validPost = [
+                'first_name' => 'Jane',
+                'last_name' => 'Doe',
+                'email' => '',
+                'phone' => '0599123456',
+                'date_of_birth' => '1990-01-01',
+                'gender' => 'female',
+            ];
+            $instancesRef->setValue(null, ['tests' => $healthyDb, 'default' => $healthyDb]);
+
+            $this->attachRequest($controller4, 'patient/store', $validPost, [], true, 'en');
+            $dbInsertFailRes = $controller4->store();
+            $dbInsertFailJson = json_decode((string) $dbInsertFailRes->getBody(), true);
+            $this->assertFalse($dbInsertFailJson['success']);
+            $this->assertSame(lang('UI.patientSaveFailed', [], 'en'), $dbInsertFailJson['message']);
+            $this->assertSame([], $dbInsertFailJson['db_errors']);
+            $this->assertStringNotContainsString('SENTINEL_PAT_INSERT_SQL_ERR', (string) $dbInsertFailRes->getBody());
+            $this->assertNoSentinelInCapturedLogs(['SENTINEL_PAT_INSERT_SQL_ERR']);
+
+            $this->attachRequest($controller4, 'patient/store', $validPost, [], true, 'en');
+            $valInsertFailRes = $controller4->store();
+            $valInsertFailJson = json_decode((string) $valInsertFailRes->getBody(), true);
+            $this->assertFalse($valInsertFailJson['success']);
+            $this->assertSame(['phone' => 'Phone number is invalid'], $valInsertFailJson['db_errors']);
+        } finally {
+            $instancesRef->setValue(null, $savedInstances);
+        }
+    }
+
+    public function testCalendarAndDataTablesEndpointsCatchThrowableErrorUnderDbDebugFalse(): void
+    {
+        $fatalError = new \Error('Call to a member function getResult() on false SENTINEL_THROWABLE_ERR');
+
+        // 1. Appointment::getCalendarEvents + loadMoreAppointments
+        $apptController = new Appointment();
+        $mockApptModel = $this->createMock(AppointmentModel::class);
+        $mockApptModel->method('getCalendarAppointmentsByClinic')->willThrowException($fatalError);
+        $mockApptModel->method('getAppointmentsByClinic')->willThrowException($fatalError);
+        $this->setProtected($apptController, Appointment::class, 'appointmentModel', $mockApptModel);
+
+        $this->attachRequest($apptController, 'appointment/calendar-events', [], ['start' => '2026-12-01', 'end' => '2026-12-31'], true, 'en');
+        $r1 = json_decode((string) $apptController->getCalendarEvents()->getBody(), true);
+        $this->assertSame([], $r1['events']);
+        $this->assertSame(lang('UI.appointmentCalendarLoadFailed'), $r1['error']);
+        $this->assertCapturedLogMatches('error', 'event=APPOINTMENT_CALENDAR_LOAD_FAILED exception=Error');
+
+        $this->attachRequest($apptController, 'appointment/load-more', [], ['page' => 1], true, 'en');
+        $r1b = json_decode((string) $apptController->loadMoreAppointments()->getBody(), true);
+        $this->assertFalse($r1b['success']);
+        $this->assertCapturedLogMatches('error', 'event=APPOINTMENT_LIST_LOAD_FAILED exception=Error');
+
+        // 2 & 3. Examination::getExaminationsData + Examination::getCalendarEvents
+        $examController = new Examination();
+        $mockExamModel = new class ($fatalError) extends ExaminationModel {
+            private \Throwable $err;
+            public function __construct(\Throwable $err) { $this->err = $err; }
+            public function countExaminationsByClinic($clinicId, $search = null, string $documentationFilter = '') { throw $this->err; }
+            public function getExaminationsByDateRange($clinicId, $startDate, $endDate) { throw $this->err; }
+        };
+        $this->setProtected($examController, Examination::class, 'examinationModel', $mockExamModel);
+
+        $this->attachRequest($examController, 'examination/getExaminationsData', ['draw' => 1], [], true, 'en');
+        $r2 = json_decode((string) $examController->getExaminationsData()->getBody(), true);
+        $this->assertSame([], $r2['data']);
+        $this->assertSame(lang('Examination.error_loading_data'), $r2['error']);
+        $this->assertCapturedLogMatches('error', 'event=EXAM_LIST_LOAD_FAILED exception=Error');
+
+        $this->attachRequest($examController, 'examination/calendar-events', [], ['start' => '2026-12-01', 'end' => '2026-12-31'], true, 'ar');
+        $r3 = json_decode((string) $examController->getCalendarEvents()->getBody(), true);
+        $this->assertSame([], $r3['events']);
+        $this->assertSame(lang('Studio.examCalendarFailed'), $r3['error']);
+        $this->assertCapturedLogMatches('error', 'event=EXAM_CALENDAR_LOAD_FAILED exception=Error');
+
+        // 4. Patient::getData + getStatistics
+        $patController = new Patient();
+        $mockPatModel = $this->createMock(PatientModel::class);
+        $mockPatModel->method('forClinic')->willThrowException($fatalError);
+        $mockPatModel->method('getPatientStatsByClinic')->willThrowException($fatalError);
+        $this->setProtected($patController, Patient::class, 'patientModel', $mockPatModel);
+
+        $this->attachRequest($patController, 'patient/get-data', ['draw' => 1], [], true, 'en');
+        $r4 = json_decode((string) $patController->getData()->getBody(), true);
+        $this->assertSame([], $r4['data']);
+        $this->assertSame(lang('UI.patientListLoadFailed'), $r4['error']);
+        $this->assertCapturedLogMatches('error', 'event=PATIENT_LIST_LOAD_FAILED exception=Error');
+
+        $r4b = json_decode((string) $patController->getStatistics()->getBody(), true);
+        $this->assertSame(lang('UI.patientStatsLoadFailed'), $r4b['error']);
+        $this->assertCapturedLogMatches('error', 'event=PATIENT_STATS_FAILED exception=Error');
+
+        // 5, 6, 7. Inventory::getInventoryData + getUsageHistoryData + getLowStockData
+        $invController = new Inventory();
+        $mockInvModel = new class ($fatalError) extends InventoryModel {
+            private \Throwable $err;
+            public function __construct(\Throwable $err) { $this->err = $err; }
+            public function countInventoryByClinic($clinicId, $searchValue = null) { throw $this->err; }
+            public function where($key, $value = null, ?bool $escape = null) { throw $this->err; }
+        };
+        $mockUsageModel = $this->createMock(InventoryUsageModel::class);
+        $mockUsageModel->method('builder')->willThrowException($fatalError);
+        $this->setProtected($invController, Inventory::class, 'inventoryModel', $mockInvModel);
+        $this->setProtected($invController, Inventory::class, 'usageModel', $mockUsageModel);
+
+        $this->attachRequest($invController, 'inventory/getInventoryData', ['draw' => 1], [], true, 'en');
+        $r5 = json_decode((string) $invController->getInventoryData()->getBody(), true);
+        $this->assertSame([], $r5['data']);
+        $this->assertSame(lang('Inventory.errorLoadingData'), $r5['error']);
+        $this->assertCapturedLogMatches('error', 'event=INVENTORY_LIST_LOAD_FAILED exception=Error');
+
+        $this->attachRequest($invController, 'inventory/getUsageHistoryData', ['draw' => 1], [], true, 'en');
+        $r6 = json_decode((string) $invController->getUsageHistoryData()->getBody(), true);
+        $this->assertSame([], $r6['data']);
+        $this->assertSame(lang('Inventory.errorLoadingData'), $r6['error']);
+        $this->assertCapturedLogMatches('error', 'event=INVENTORY_USAGE_LIST_LOAD_FAILED exception=Error');
+
+        $this->attachRequest($invController, 'inventory/getLowStockData', ['draw' => 1], [], true, 'en');
+        $r7 = json_decode((string) $invController->getLowStockData()->getBody(), true);
+        $this->assertSame([], $r7['data']);
+        $this->assertSame(lang('Inventory.errorLoadingData'), $r7['error']);
+        $this->assertCapturedLogMatches('error', 'event=INVENTORY_LOW_STOCK_LOAD_FAILED exception=Error');
+
+        // 8. Prescription::getPrescriptionsData
+        $rxController = new Prescription();
+        $mockRxModel = $this->createMock(PrescriptionModel::class);
+        $mockRxModel->method('countPrescriptionsByClinic')->willThrowException($fatalError);
+        $this->setProtected($rxController, Prescription::class, 'prescriptionModel', $mockRxModel);
+
+        $this->attachRequest($rxController, 'prescription/getPrescriptionsData', ['draw' => 2], [], true, 'en');
+        $r8 = json_decode((string) $rxController->getPrescriptionsData()->getBody(), true);
+        $this->assertSame([], $r8['data']);
+        $this->assertSame(lang('Prescription.error_loading_data'), $r8['error']);
+        $this->assertCapturedLogMatches('error', 'event=PRESCRIPTION_LIST_LOAD_FAILED exception=Error');
+
+        $this->assertNoSentinelInCapturedLogs(['SENTINEL_THROWABLE_ERR']);
+    }
+
+    public function testInventoryServicesSanitizeExceptionAndModelErrorDiagnostics(): void
+    {
+        // 1. InventoryMovementService::record() strips Connection=>SQL message
+        $movementService = new InventoryMovementService();
+        $mockMovementModel = $this->createMock(InventoryStockMovementModel::class);
+        $mockMovementModel->expects($this->once())->method('insert')->willReturn(false);
+        $mockMovementModel->expects($this->once())->method('errors')->willReturn([
+            \CodeIgniter\Database\MySQLi\Connection::class => 'SENTINEL_MOVEMENT_SQL_ERR',
+        ]);
+        $this->setProtected($movementService, InventoryMovementService::class, 'movementModel', $mockMovementModel);
+
+        $caughtMsg = '';
+        try {
+            $movementService->record(7, 10, 'usage_consume', -2, 5, 3, 10.0, 'inventory_usage', 1, 'note', 42);
+        } catch (\RuntimeException $e) {
+            $caughtMsg = $e->getMessage();
+        }
+        $this->assertSame('Failed to record inventory movement.', $caughtMsg);
+        $this->assertCapturedLogMatches('error', 'event=INVENTORY_MOVEMENT_INSERT_FAILED fields=CodeIgniter\Database\MySQLi\Connection');
+        $this->assertNoSentinelInCapturedLogs(['SENTINEL_MOVEMENT_SQL_ERR']);
+
+        // 2. InventoryStockService::failureMessage() logs safely & guards DomainException
+        $this->clearCapturedLogs();
+        $safeDomainMsg = InventoryStockService::failureMessage(new \DomainException('Insufficient stock for Composite Syringe.'));
+        $this->assertSame('Insufficient stock for Composite Syringe.', $safeDomainMsg);
+        $this->assertCapturedLogMatches('error', 'event=INVENTORY_OPERATION_FAILED exception=DomainException');
+        $this->assertNoSentinelInCapturedLogs(['Insufficient stock for Composite Syringe.']);
+
+        $this->clearCapturedLogs();
+        $sqlDomainMsg = InventoryStockService::failureMessage(new \DomainException('SQLSTATE[45000]: SENTINEL_DOMAIN_SQL_LEAK'));
+        $this->assertSame(lang('Inventory.stockOperationFailed'), $sqlDomainMsg);
+        $this->assertNoSentinelInCapturedLogs(['SENTINEL_DOMAIN_SQL_LEAK']);
+
+        $this->clearCapturedLogs();
+        $runtimeMsg = InventoryStockService::failureMessage(new \RuntimeException('SENTINEL_INV_RUNTIME_SECRET'));
+        $this->assertSame(lang('Inventory.stockOperationFailed'), $runtimeMsg);
+        $this->assertCapturedLogMatches('error', 'event=INVENTORY_OPERATION_FAILED exception=RuntimeException');
+        $this->assertNoSentinelInCapturedLogs(['SENTINEL_INV_RUNTIME_SECRET']);
+
+        // 3. InventoryUsageService::record() catches failure and never logs raw getMessage()
+        $this->clearCapturedLogs();
+        $usageService = new InventoryUsageService();
+        $mockUsageModel = $this->createMock(InventoryUsageModel::class);
+        $mockUsageModel->method('insert')->willThrowException(new \RuntimeException('SENTINEL_USAGE_SERVICE_SECRET'));
+        $this->setProtected($usageService, InventoryUsageService::class, 'usageModel', $mockUsageModel);
+        // Inject a lightweight DB double into InventoryUsageService so normalizeItems/tx fails before real DB if needed
+        $instancesRef = new \ReflectionProperty(Database::class, 'instances');
+        $savedInstances = $instancesRef->getValue(null);
+        try {
+            $fakeDb = new class () extends \CodeIgniter\Database\MySQLi\Connection {
+                public $transDepth = 0;
+                public function __construct() {}
+                public function transStatus(): bool { return true; }
+                public function transBegin(bool $testMode = false): bool { $this->transDepth = 1; return true; }
+                public function transRollback(): bool { $this->transDepth = 0; return true; }
+                public function prefixTable(string $table = ''): string { return $table; }
+                public function escapeIdentifiers($item) { return $item; }
+                public function query(string $sql, $binds = null, ?bool $setEscapeFlags = null, string $queryClass = '')
+                {
+                    throw new \RuntimeException('SENTINEL_USAGE_SERVICE_SECRET');
+                }
+            };
+            $instancesRef->setValue(null, ['tests' => $fakeDb, 'default' => $fakeDb]);
+            $usageServiceWithDb = new InventoryUsageService();
+            $res = $usageServiceWithDb->record(7, [
+                'usage_date' => '2026-12-01',
+                'items' => [['item_id' => 1, 'quantity' => 1]],
+            ], 42);
+            $this->assertFalse($res['success']);
+            $this->assertSame(lang('Inventory.stockOperationFailed'), $res['message']);
+            $this->assertCapturedLogMatches('error', 'event=INVENTORY_USAGE_FAILED exception=RuntimeException');
+            $this->assertCapturedLogMatches('error', 'event=INVENTORY_OPERATION_FAILED exception=RuntimeException');
+            $this->assertNoSentinelInCapturedLogs(['SENTINEL_USAGE_SERVICE_SECRET']);
+        } finally {
+            $instancesRef->setValue(null, $savedInstances);
+        }
+
+        // 4. FinanceLedgerService COGS insert error does not embed SQL message
+        $this->clearCapturedLogs();
+        $fakeFinanceDb = new class () extends \CodeIgniter\Database\MySQLi\Connection {
+            public $transDepth = 1;
+            public function __construct() {}
+            public function transStatus(): bool { return true; }
+            public function fieldExists(string $fieldName, string $tableName): bool { return false; }
+            public function prefixTable(string $table = ''): string { return $table; }
+            public function escapeIdentifiers($item) { return $item; }
+            public function query(string $sql, $binds = null, ?bool $setEscapeFlags = null, string $queryClass = '')
+            {
+                return new class ($sql) {
+                    private string $sql;
+                    public function __construct(string $sql) { $this->sql = $sql; }
+                    public function getResultArray() { return []; }
+                    public function getRowArray($n = 0)
+                    {
+                        return str_contains($this->sql, 'clinics') ? ['id' => 7] : null;
+                    }
+                };
+            }
+        };
+        $mockFinanceModel = new class ($fakeFinanceDb) extends FinanceModel {
+            public function __construct($db)
+            {
+                $this->db = $db;
+            }
+            public function hasTotalAmountField(): bool
+            {
+                return true;
+            }
+            public function computeGuardedTotals($amount, $discount = 0, $taxPercentage = 0): array
+            {
+                return [10.0, 0.0, 0.0, 0.0, 10.0];
+            }
+            public function insert($row = null, bool $returnID = true)
+            {
+                return false;
+            }
+            public function errors(bool $forceDB = false)
+            {
+                return [\CodeIgniter\Database\MySQLi\Connection::class => 'SENTINEL_COGS_SQL_ERR'];
+            }
+        };
+        $ledgerService = new FinanceLedgerService();
+        $this->setProtected($ledgerService, FinanceLedgerService::class, 'financeModel', $mockFinanceModel);
+        $cogsMsg = '';
+        try {
+            $ledgerService->upsertInventoryUsageCogsExpense(
+                7,
+                55,
+                ['usage_date' => '2026-12-01', 'total_cost' => 10.0],
+                null,
+                42
+            );
+        } catch (\RuntimeException $e) {
+            $cogsMsg = $e->getMessage();
+        }
+        $this->assertSame('Failed to post inventory COGS expense.', $cogsMsg);
+        $this->assertCapturedLogMatches('error', 'event=FINANCE_COGS_INSERT_FAILED fields=CodeIgniter\Database\MySQLi\Connection');
+        $this->assertNoSentinelInCapturedLogs(['SENTINEL_COGS_SQL_ERR']);
+    }
+}

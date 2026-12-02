@@ -335,10 +335,9 @@ class Patient extends BaseController
                 ]);
             }
             
-            // Return first patient as test
+            // Return first patient summary without logging PHI payload
             $firstPatient = $patients[0];
-            log_message('debug', 'Patient testSimple - First patient: ' . json_encode($firstPatient));
-            
+
             return $this->response->setJSON([
                 'success' => true,
                 'message' => 'Patients found',
@@ -347,10 +346,12 @@ class Patient extends BaseController
             ]);
             
         } catch (\Exception $e) {
-            log_message('error', 'Patient testSimple error: ' . $e->getMessage());
+            log_message('error', 'Patient testSimple failed: event=PATIENT_TEST_SIMPLE_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'success' => false,
-                'message' => 'Error: ' . $e->getMessage()
+                'message' => lang('UI.patientListLoadFailed'),
             ]);
         }
     }
@@ -470,19 +471,27 @@ class Patient extends BaseController
                 'recordsFiltered' => $filteredRecords,
                 'data' => $data
             ];
-            
-            log_message('debug', 'Patient getData - Final response: ' . json_encode($response));
-            
+
+            log_message('debug', 'Patient getData - Returning {count} patient rows (filtered={filtered})', [
+                'count' => count($data),
+                'filtered' => $filteredRecords,
+            ]);
+
             return $this->response->setJSON($response);
-            
-        } catch (\Exception $e) {
-            log_message('error', 'Patient DataTables error: ' . $e->getMessage());
+
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
+            }
+            log_message('error', 'Patient list query failed: event=PATIENT_LIST_LOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
                 'recordsFiltered' => 0,
                 'data' => [],
-                'error' => 'An error occurred while loading data: ' . $e->getMessage()
+                'error' => lang('UI.patientListLoadFailed'),
             ]);
         }
     }
@@ -512,30 +521,29 @@ class Patient extends BaseController
     public function store()
     {
         $clinicId = session()->get('active_clinic_id');
-        
-        // P5-10: Plan Quota Enforcement (Patients)
-        $planGuard = new \App\Services\PlanGuard();
-        $db = \Config\Database::connect();
-        
-        $db->transStart();
+
+        if ($this->request->isAJAX()) {
+            $this->response->setContentType('application/json');
+        }
+
+        $db = null;
+        $transStarted = false;
+
         try {
+            $db = \Config\Database::connect();
+            // P5-10: Plan Quota Enforcement (Patients)
+            $planGuard = new \App\Services\PlanGuard($db);
+
+            if (!$db->transStart()) {
+                throw new \RuntimeException('Unable to start patient transaction.');
+            }
+            $transStarted = true;
+
             // P5-21: Plan Quota Enforcement (Patients)
             // Use 'patients_active_max' explicitly
-            $planGuard->assertQuota($clinicId, 'patients_active_max', 1);
-            
-            // Set content type to JSON for AJAX requests
-            if ($this->request->isAJAX()) {
-                $this->response->setContentType('application/json');
-            }
+            $planGuard->assertQuota((int) $clinicId, 'patients_active_max', 1);
 
-            $rules = [
-                'first_name' => 'required|min_length[2]|max_length[50]',
-                'last_name' => 'required|min_length[2]|max_length[50]',
-                'email' => 'permit_empty|valid_email',
-                'phone' => 'required|regex_match[/^\d{9,15}$/]',
-                'date_of_birth' => $this->getClinicDateValidationRule(),
-                'gender' => 'required|in_list[male,female,other]'
-            ];
+            $rules = $this->getPatientValidationRules();
 
             $validationMessages = $this->getPatientValidationMessages();
             
@@ -543,6 +551,7 @@ class Patient extends BaseController
             $validationData['email'] = trim((string) ($validationData['email'] ?? ''));
             if (!$this->validateData($validationData, $rules, $validationMessages)) {
                 $db->transRollback();
+                $transStarted = false;
                 // Check if this is an AJAX request
                 if ($this->request->isAJAX()) {
                     return $this->response->setJSON([
@@ -554,7 +563,7 @@ class Patient extends BaseController
                 return redirect()->back()
                     ->withInput()
                     ->with('errors', $this->validator->getErrors())
-                    ->with('error', 'Please review the highlighted fields and try again.');
+                    ->with('error', lang('UI.validationReviewHighlightedFields'));
             }
 
             $email = trim((string) $this->request->getPost('email'));
@@ -564,6 +573,7 @@ class Patient extends BaseController
 
             if ($this->patientModel->emailExistsInClinic($email, (int) $clinicId)) {
                 $db->transRollback();
+                $transStarted = false;
                 $message = lang('UI.patientEmailInClinic');
                 if ($this->request->isAJAX()) {
                     return $this->response->setJSON(['success' => false, 'message' => 'Validation failed', 'errors' => ['email' => $message]]);
@@ -671,6 +681,7 @@ class Patient extends BaseController
                 );
                 
                 $db->transCommit();
+                $transStarted = false;
                 // Check if this is an AJAX request
                 if ($this->request->isAJAX()) {
                     return $this->response->setJSON([
@@ -709,26 +720,48 @@ class Patient extends BaseController
                     ->with('success', 'Patient has been added successfully!');
             } else {
                 $db->transRollback();
+                $transStarted = false;
+                $rawErrors = $this->patientModel->errors();
+                $errors = is_array($rawErrors) ? $rawErrors : [];
+                $errorFields = array_keys($errors);
+                log_message('error', 'Patient creation failed: event=PATIENT_CREATE_FAILED fields={fields}', [
+                    'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
+                ]);
+                $safeErrors = $this->filterSafeModelValidationErrors($errors);
                 // Check if this is an AJAX request
                 if ($this->request->isAJAX()) {
                     return $this->response->setJSON([
                         'success' => false,
-                        'message' => 'Failed to add patient. Please try again.',
-                        'db_errors' => $this->patientModel->errors()
+                        'message' => lang('UI.patientSaveFailed'),
+                        'db_errors' => $safeErrors
                     ]);
                 }
-                return redirect()->back()->withInput()->with('error', 'Failed to add patient. Please check your input and try again.');
+                $redirect = redirect()->back()->withInput();
+                if ($safeErrors !== []) {
+                    $redirect = $redirect->with('errors', $safeErrors);
+                }
+                return $redirect->with('error', lang('UI.patientSaveFailed'));
             }
-        } catch (\Exception $e) {
-            $db->transRollback();
+        } catch (\Throwable $e) {
+            if ($db !== null && $transStarted) {
+                try {
+                    $db->transRollback();
+                } catch (\Throwable $rollbackError) {
+                    log_message('error', 'Patient creation rollback failed: event=PATIENT_CREATE_ROLLBACK_FAILED exception={exception}', [
+                        'exception' => get_class($rollbackError),
+                    ]);
+                }
+            }
 
             // P5-21b: Rethrow PageNotFoundException to preserve 404 concealment
             if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
                 throw $e;
             }
 
-            // Log other errors
-            log_message('error', 'Patient creation error: ' . $e->getMessage());
+            // Log other errors without raw SQL/payload
+            log_message('error', 'Patient creation failed: event=PATIENT_CREATE_EXCEPTION exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             
             // Check if this is an AJAX request
             if ($this->request->isAJAX()) {
@@ -737,7 +770,7 @@ class Patient extends BaseController
                     'message' => lang('UI.patientSaveFailed')
                 ]);
             }
-            return redirect()->back()->withInput()->with('error', 'An error occurred while adding the patient');
+            return redirect()->back()->withInput()->with('error', lang('UI.patientSaveFailed'));
         }
     }
 
@@ -1186,7 +1219,9 @@ class Patient extends BaseController
                 throw $e;
             }
 
-            log_message('error', 'Attachment upload failed: ' . $e->getMessage());
+            log_message('error', 'Patient attachment upload failed: event=PATIENT_ATTACHMENT_UPLOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->failAttachmentUpload('Upload failed. Please try again.');
         }
     }
@@ -1295,11 +1330,63 @@ class Patient extends BaseController
             ->with('attachments_flash', '1');
     }
 
+    private function getPatientValidationRules(): array
+    {
+        return [
+            'first_name' => [
+                'label' => 'UI.patientFirstName',
+                'rules' => 'required|min_length[2]|max_length[50]',
+            ],
+            'last_name' => [
+                'label' => 'UI.patientLastName',
+                'rules' => 'required|min_length[2]|max_length[50]',
+            ],
+            'email' => [
+                'label' => 'UI.patientEmail',
+                'rules' => 'permit_empty|valid_email',
+            ],
+            'phone' => [
+                'label' => 'UI.patientPhoneNumber',
+                'rules' => 'required|regex_match[/^\d{9,15}$/]',
+            ],
+            'date_of_birth' => [
+                'label' => 'UI.patientDateOfBirth',
+                'rules' => $this->getClinicDateValidationRule(),
+            ],
+            'gender' => [
+                'label' => 'UI.patientGender',
+                'rules' => 'required|in_list[male,female,other]',
+            ],
+        ];
+    }
+
     private function getPatientValidationMessages(): array
     {
         return [
+            'first_name' => [
+                'required' => 'UI.validationRequiredField',
+                'min_length' => 'UI.validationMinLengthField',
+                'max_length' => 'UI.validationMaxLengthField',
+            ],
+            'last_name' => [
+                'required' => 'UI.validationRequiredField',
+                'min_length' => 'UI.validationMinLengthField',
+                'max_length' => 'UI.validationMaxLengthField',
+            ],
+            'email' => [
+                'valid_email' => 'UI.validationEmail',
+            ],
+            'phone' => [
+                'required' => 'UI.validationRequiredField',
+                'regex_match' => 'UI.patientValidationPhoneFormat',
+            ],
             'date_of_birth' => [
-                'valid_date' => 'Enter a valid date of birth.',
+                'required' => 'UI.validationRequiredField',
+                'valid_date' => 'UI.patientValidationDateOfBirth',
+            ],
+            'gender' => [
+                'required' => 'UI.validationRequiredField',
+                'in_list' => 'UI.patientValidationGenderOption',
             ],
         ];
     }
@@ -1343,14 +1430,7 @@ class Patient extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
         }
 
-        $rules = [
-            'first_name' => 'required|min_length[2]|max_length[50]',
-            'last_name' => 'required|min_length[2]|max_length[50]',
-            'email' => 'permit_empty|valid_email',
-            'phone' => 'required|regex_match[/^\d{9,15}$/]',
-            'date_of_birth' => $this->getClinicDateValidationRule(),
-            'gender' => 'required|in_list[male,female,other]'
-        ];
+        $rules = $this->getPatientValidationRules();
 
         $validationMessages = $this->getPatientValidationMessages();
 
@@ -1359,14 +1439,16 @@ class Patient extends BaseController
         if (!$this->validateData($validationData, $rules, $validationMessages)) {
             return redirect()->back()
                 ->withInput()
-                ->with('validation', $this->validator)
                 ->with('errors', $this->validator->getErrors())
-                ->with('error', 'Please review the highlighted fields and try again.');
+                ->with('error', lang('UI.validationReviewHighlightedFields'));
         }
 
         $email = trim((string) $this->request->getPost('email'));
         if ($this->patientModel->emailExistsInClinic($email, (int) $clinicId, (int) $id)) {
-            return redirect()->back()->withInput()->with('error', lang('UI.patientEmailInClinic'));
+            return redirect()->back()
+                ->withInput()
+                ->with('errors', ['email' => lang('UI.patientEmailInClinic')])
+                ->with('error', lang('UI.patientEmailInClinic'));
         }
 
         if ($email === '') {
@@ -1476,9 +1558,12 @@ class Patient extends BaseController
             return $this->redirectAfterWorkflow('patient/' . $id, ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations'])
                 ->with('success', 'Patient information has been updated successfully!');
         } else {
-            $errors = $this->patientModel->errors();
-            log_message('error', 'Patient update failed: ' . json_encode($errors));
-            log_message('error', 'Patient data that failed: ' . json_encode($patientData));
+            $rawErrors = $this->patientModel->errors();
+            $errors = is_array($rawErrors) ? $rawErrors : [];
+            $errorFields = array_keys($errors);
+            log_message('error', 'Patient update failed: event=PATIENT_UPDATE_FAILED fields={fields}', [
+                'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
+            ]);
             return redirect()->back()->withInput()->with('error', 'Failed to update patient information. Please check your input and try again.');
         }
     }
@@ -1621,12 +1706,15 @@ class Patient extends BaseController
             return $this->response->setJSON($data);
             
         } catch (\Exception $e) {
+            log_message('error', 'Patient testDataTables failed: event=PATIENT_TEST_DATATABLES_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
                 'recordsFiltered' => 0,
                 'data' => [],
-                'error' => $e->getMessage()
+                'error' => lang('UI.patientListLoadFailed'),
             ]);
         }
     }
@@ -1676,17 +1764,19 @@ class Patient extends BaseController
                 'debug' => [
                     'total_patients' => $totalPatients,
                     'returned_count' => count($data),
-                    'raw_patients' => $patients
                 ]
             ];
             
         } catch (\Exception $e) {
+            log_message('error', 'Patient testEndpoint failed: event=PATIENT_TEST_ENDPOINT_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             $response = [
                 'draw' => 1,
                 'recordsTotal' => 0,
                 'recordsFiltered' => 0,
                 'data' => [],
-                'error' => $e->getMessage()
+                'error' => lang('UI.patientListLoadFailed'),
             ];
         }
         
@@ -1718,9 +1808,12 @@ class Patient extends BaseController
             return $this->response->setJSON($response);
             
         } catch (\Exception $e) {
+            log_message('error', 'Patient testDatabase failed: event=PATIENT_TEST_DATABASE_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'success' => false,
-                'error' => $e->getMessage(),
+                'error' => lang('UI.patientListLoadFailed'),
                 'timestamp' => date('Y-m-d H:i:s')
             ]);
         }
@@ -1743,14 +1836,19 @@ class Patient extends BaseController
             
             return $this->response->setJSON($stats);
             
-        } catch (\Exception $e) {
-            log_message('error', 'Patient statistics error: ' . $e->getMessage());
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
+            }
+            log_message('error', 'Patient statistics query failed: event=PATIENT_STATS_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'total_patients' => 0,
                 'active_patients' => 0,
                 'new_patients' => 0,
                 'monthly_patients' => 0,
-                'error' => $e->getMessage()
+                'error' => lang('UI.patientStatsLoadFailed'),
             ]);
         }
     }

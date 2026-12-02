@@ -29,9 +29,9 @@ app/Controllers/Finance.php:3714:            $finance = $this->db->query(
 app/Controllers/Finance.php:4044:        return (bool) $this->db->table('finances')
 
 # Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
-app/Controllers/Inventory.php:473:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
-app/Controllers/Inventory.php:479:                $history = $this->db->query(
-app/Controllers/Inventory.php:633:        $paymentRows = $this->db->table('finance_payments fp')
+app/Controllers/Inventory.php:483:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
+app/Controllers/Inventory.php:489:                $history = $this->db->query(
+app/Controllers/Inventory.php:643:        $paymentRows = $this->db->table('finance_payments fp')
 
 # Report authority; every base query and tenant-bearing join/subquery correlates clinic.
 app/Controllers/Reports.php:1198:        $financeRows = $this->db->table('finances f')

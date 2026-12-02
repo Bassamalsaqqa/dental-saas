@@ -79,9 +79,12 @@ final class PhaseBBackendTest extends PhaseBFixture
     {
         $service = new AppointmentSchedulingService($this->db);
 
+        $futureDate = $this->futureWorkingDate();
+        $nextDate = $this->futureWorkingDate(1);
+
         // 1. Create a future appointment
         $future = $service->createForClinic($this->clinic, $this->payload([
-            'appointment_date' => '2026-11-09',
+            'appointment_date' => $futureDate,
             'appointment_time' => '10:00',
         ]), $this->actor);
         $this->assertTrue($future['success']);
@@ -89,7 +92,7 @@ final class PhaseBBackendTest extends PhaseBFixture
 
         // 2. Future appointment can be rescheduled
         $reschedule = $service->updateForClinic($this->clinic, $aptId, $this->payload([
-            'appointment_date' => '2026-11-09',
+            'appointment_date' => $futureDate,
             'appointment_time' => '11:00',
         ]), $this->actor);
         $this->assertTrue($reschedule['success'], json_encode($reschedule));
@@ -114,7 +117,7 @@ final class PhaseBBackendTest extends PhaseBFixture
 
         // 6. Changing schedule on past visit must fail
         $modifyPastSchedule = $service->updateForClinic($this->clinic, $aptId, $this->payload([
-            'appointment_date' => '2026-11-10',
+            'appointment_date' => $nextDate,
         ]), $this->actor);
         $this->assertFalse($modifyPastSchedule['success']);
         $this->assertSame('PAST_APPOINTMENT_LOCKED', $modifyPastSchedule['code']);

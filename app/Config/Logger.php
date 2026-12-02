@@ -2,8 +2,8 @@
 
 namespace Config;
 
+use App\Libraries\SanitizingFileHandler;
 use CodeIgniter\Config\BaseConfig;
-use CodeIgniter\Log\Handlers\FileHandler;
 use CodeIgniter\Log\Handlers\HandlerInterface;
 
 class Logger extends BaseConfig
@@ -82,7 +82,7 @@ class Logger extends BaseConfig
          * File Handler
          * --------------------------------------------------------------------
          */
-        FileHandler::class => [
+        SanitizingFileHandler::class => [
             // The log levels that this handler will handle.
             'handles' => [
                 'critical',

@@ -124,8 +124,9 @@ final class ScheduleImpactWorkflowTest extends PhaseBFixture
     {
         $id=$this->book(['appointment_time'=>'16:30']);
         // A real large future horizon guarantees multiple audit parts without inflating any reason beyond its allowed size.
+        $baseMonday=new \DateTimeImmutable($this->futureWorkingDate());
         for($i=1;$i<120;$i++) {
-            $row=$this->payload(['appointment_date'=>(new \DateTimeImmutable('2026-11-09'))->modify('+'.$i.' days')->format('Y-m-d'),'appointment_time'=>'16:30']);
+            $row=$this->payload(['appointment_date'=>$baseMonday->modify('+'.$i.' days')->format('Y-m-d'),'appointment_time'=>'16:30']);
             $row+=['clinic_id'=>$this->clinic,'chair_name'=>'Synthetic snapshot','appointment_id'=>'F'.bin2hex(random_bytes(8)),'created_by'=>$this->actor];
             $this->db->table('appointments')->insert($row);
         }

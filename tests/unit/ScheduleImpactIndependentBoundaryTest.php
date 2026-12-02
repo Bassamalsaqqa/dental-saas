@@ -49,7 +49,7 @@ final class ScheduleImpactIndependentBoundaryTest extends PhaseBFixture
             $this->db->table($table)->where($where)->update($change);
             $this->assertNull($proofs->resolve($this->clinic,$id,$proof),$table);
             $this->assertNull($proofs->issue($this->clinic,$id),$table);
-            $restore=$table==='appointments'?['appointment_date'=>'2026-11-09']:($table==='patients'?['status'=>'active']:['setting_value'=>'1']);
+            $restore=$table==='appointments'?['appointment_date'=>$this->futureWorkingDate()]:($table==='patients'?['status'=>'active']:['setting_value'=>'1']);
             $this->db->table($table)->where($where)->update($restore);
         }
     }

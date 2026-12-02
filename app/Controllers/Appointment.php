@@ -196,8 +196,13 @@ class Appointment extends BaseController
                     'limit' => $limit
                 ]
             ]);
-        } catch (\Exception $e) {
-            log_message('error', 'Load more appointments error: ' . $e->getMessage());
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
+            }
+            log_message('error', 'Load more appointments failed: event=APPOINTMENT_LIST_LOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'success' => false,
                 'error' => 'Failed to load appointments'
@@ -303,10 +308,10 @@ class Appointment extends BaseController
                 ) ?: 'appointment';
                 return redirect()->to(base_url($modalReturnTo))
                     ->withInput()
-                    ->with('validation', $this->validator)
+                    ->with('errors', $this->validator->getErrors())
                     ->with('error', 'Please review the highlighted fields and try again.');
             }
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
         $currentUser = $this->getCurrentUser();
@@ -565,10 +570,14 @@ class Appointment extends BaseController
              throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found in current clinic');
         }
 
+        $slotEditContext = (new \App\Services\AppointmentSlotEditContext($this->db))->issue((int) $clinicId, (int) $appointment['id']);
+        $isReschedulable = \App\Services\AppointmentReschedulabilityService::isReschedulable($this->db, (int) $clinicId, $appointment);
+
         $data = [
             'title' => 'Edit Appointment - ' . $appointment['appointment_id'],
             'appointment' => $appointment,
-            'slot_edit_context' => (new \App\Services\AppointmentSlotEditContext($this->db))->issue((int)$clinicId,(int)$appointment['id']),
+            'slot_edit_context' => $slotEditContext,
+            'is_reschedulable' => $isReschedulable,
             'patients' => [$patient], // Only emit the current patient as option
             'validation' => \Config\Services::validation(),
             'loadSelect2' => true,
@@ -593,13 +602,15 @@ class Appointment extends BaseController
         }
 
         $dynamicEnabled = $this->providerDirectoryService->isEnabled((int) $clinicId);
+        $allowEmptyChair = $dynamicEnabled
+            || !\App\Services\AppointmentReschedulabilityService::isReschedulable($this->db, (int) $clinicId, $existingAppointment);
         $rules = [
             'patient_id' => 'required|integer',
             'appointment_date' => 'required|valid_date',
             'appointment_time' => 'required',
             'duration' => 'required|integer|greater_than[0]',
             'appointment_type' => 'required|in_list[consultation,treatment,follow_up,emergency,cleaning,checkup]',
-            'chair_name' => $dynamicEnabled ? 'permit_empty|max_length[100]' : 'required|max_length[100]',
+            'chair_name' => $allowEmptyChair ? 'permit_empty|max_length[100]' : 'required|max_length[100]',
             'provider_user_id' => 'permit_empty|integer',
         ];
 
@@ -611,7 +622,7 @@ class Appointment extends BaseController
                     'errors'  => $this->validator->getErrors(),
                 ]);
             }
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
         $appointmentData = [
@@ -960,7 +971,10 @@ class Appointment extends BaseController
             if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
                 throw $e;
             }
-            log_message('error', 'Appointment transition exception: ' . $e->getMessage());
+            log_message('error', 'Appointment transition failed: event=APPOINTMENT_TRANSITION_FAILED id={id} exception={exception}', [
+                'id' => (int) $id,
+                'exception' => get_class($e),
+            ]);
             if (!$this->request->isAJAX()) {
                 return redirect()->back()->with('error', 'An error occurred during visit stage transition.');
             }
@@ -976,9 +990,9 @@ class Appointment extends BaseController
                 $actorUserId = session()->get('user_id') ? (int) session()->get('user_id') : null;
                 $this->whatsAppWorkflowService->queueNoShowFollowUp((int) $clinicId, (int) $id, $actorUserId);
             } catch (\Throwable $e) {
-                log_message('warning', 'WhatsApp no-show follow-up enqueue failed for appointment_id={appointment_id}: {message}', [
-                    'appointment_id' => $id,
-                    'message' => substr($e->getMessage(), 0, 255),
+                log_message('warning', 'WhatsApp no-show follow-up enqueue failed: event=APPOINTMENT_WHATSAPP_FOLLOWUP_FAILED appointment_id={appointment_id} exception={exception}', [
+                    'appointment_id' => (int) $id,
+                    'exception' => get_class($e),
                 ]);
             }
         }
@@ -1012,33 +1026,66 @@ class Appointment extends BaseController
         }
 
         $date = $this->request->getGet('date');
-        if (!\App\Services\ClinicSchedulingSettings::validDate($date)) return $this->response->setStatusCode(422)->setJSON(['error'=>'Invalid date.']);
+        if (!\App\Services\ClinicSchedulingSettings::validDate($date)) {
+            return $this->response->setStatusCode(422)->setJSON(['error' => 'Invalid date.']);
+        }
+
         $duration = $this->request->getGet('duration') ?? getAppointmentDuration();
         $excludeId = $this->request->getGet('exclude_id');
         $rawChair = $this->request->getGet('chair_name');
+        if ($rawChair !== null && !is_string($rawChair)) {
+            return $this->response->setStatusCode(422)->setJSON([
+                'error' => lang('DoctorSchedulingOutcome.invalid'),
+                'code'  => 'INVALID_CHAIR',
+            ]);
+        }
         $chairName = is_string($rawChair) ? trim($rawChair) : '';
         $editContextToken = $this->request->getGet('edit_context');
         $providerUserId = $this->request->getGet('provider_user_id');
 
-        if (empty($date)) {
-            return $this->response->setJSON(['error' => 'Date is required']);
+        try {
+            $dynamicEnabled = $this->providerDirectoryService->isEnabled((int) $clinicId);
+            if ($dynamicEnabled) {
+                if (!$this->providerDirectoryService->isSchemaReady()) {
+                    return $this->response->setStatusCode(422)->setJSON([
+                        'error' => lang('DoctorSchedulingOutcome.schema'),
+                        'code'  => 'SCHEMA_NOT_READY',
+                    ]);
+                }
+                if ($providerUserId === null || $providerUserId === '') {
+                    return $this->response->setStatusCode(422)->setJSON([
+                        'error' => 'Doctor is required',
+                        'code'  => 'PROVIDER_REQUIRED',
+                    ]);
+                }
+            } else {
+                if ($chairName === '') {
+                    return $this->response->setStatusCode(422)->setJSON([
+                        'error' => 'Doctor is required',
+                        'code'  => 'CHAIR_REQUIRED',
+                    ]);
+                }
+                $configuredChairs = (new \App\Services\ClinicSchedulingSettings($this->db))->chairs((int) $clinicId);
+                if (!in_array($chairName, $configuredChairs, true)) {
+                    return $this->response->setStatusCode(422)->setJSON([
+                        'error' => lang('DoctorSchedulingOutcome.invalid'),
+                        'code'  => 'INVALID_CHAIR',
+                    ]);
+                }
+            }
+        } catch (\DomainException $e) {
+            return $this->response->setStatusCode(422)->setJSON([
+                'error' => lang('DoctorSchedulingOutcome.invalid'),
+                'code'  => 'INVALID_SCHEDULING_CONFIG',
+            ]);
         }
 
-        $dynamicEnabled = $this->providerDirectoryService->isEnabled((int) $clinicId);
-        if ($dynamicEnabled) {
-            if (empty($providerUserId) && $chairName === '') {
-                return $this->response->setJSON(['error' => 'Doctor is required']);
-            }
-        } else {
-            if ($chairName === '') {
-                return $this->response->setJSON(['error' => 'Doctor is required']);
-            }
-        }
-
-        $duration = \App\Services\ClinicSchedulingSettings::positiveInt($duration,480);
+        $duration = \App\Services\ClinicSchedulingSettings::positiveInt($duration, 480);
         $providerUserId = $providerUserId === null || $providerUserId === '' ? null : \App\Services\ClinicSchedulingSettings::positiveInt($providerUserId);
         $excludeId = $excludeId === null || $excludeId === '' ? null : \App\Services\ClinicSchedulingSettings::positiveInt($excludeId);
-        if (!$duration || ($dynamicEnabled && !$providerUserId)) return $this->response->setStatusCode(422)->setJSON(['error'=>'Invalid scheduling selection.']);
+        if (!$duration || ($dynamicEnabled && !$providerUserId)) {
+            return $this->response->setStatusCode(422)->setJSON(['error' => 'Invalid scheduling selection.']);
+        }
         $timeSlots = $this->schedulingService->availableSlots(
             (int) $clinicId,
             $date,
@@ -1085,9 +1132,14 @@ class Appointment extends BaseController
                 'appointment_print'
             );
         } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
-            log_message('warning', 'Appointment print export blocked: ' . $e->getMessage());
+            log_message('warning', 'Appointment print export blocked: event=APPOINTMENT_PRINT_EXPORT_BLOCKED id={id}', [
+                'id' => (int) $id,
+            ]);
         } catch (\Exception $e) {
-            log_message('error', 'Appointment print export failed: ' . $e->getMessage());
+            log_message('error', 'Appointment print export failed: event=APPOINTMENT_PRINT_EXPORT_FAILED id={id} exception={exception}', [
+                'id' => (int) $id,
+                'exception' => get_class($e),
+            ]);
         }
 
         return $this->response
@@ -1182,12 +1234,16 @@ class Appointment extends BaseController
             
             return $this->response->setJSON($events);
             
-        } catch (\Exception $e) {
-            log_message('error', 'Calendar events error: ' . $e->getMessage());
-            log_message('error', 'Stack trace: ' . $e->getTraceAsString());
-            
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
+            }
+            log_message('error', 'Appointment calendar load failed: event=APPOINTMENT_CALENDAR_LOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
+
             return $this->response->setJSON([
-                'error' => 'Failed to load calendar events: ' . $e->getMessage(),
+                'error' => lang('UI.appointmentCalendarLoadFailed'),
                 'events' => []
             ]);
         }

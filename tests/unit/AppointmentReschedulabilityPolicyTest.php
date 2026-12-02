@@ -111,7 +111,7 @@ final class AppointmentReschedulabilityPolicyTest extends PhaseBFixture
             'clinic_id' => $this->clinic,
             'appointment_id' => $id1,
             'patient_id' => $this->patient,
-            'examination_date' => '2026-11-09',
+            'examination_date' => $this->futureWorkingDate(),
             'examination_id' => 'E'.bin2hex(random_bytes(8)),
             'chief_complaint' => 'Synthetic policy boundary',
             'created_by' => $this->actor,

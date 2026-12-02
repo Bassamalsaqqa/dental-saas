@@ -43,8 +43,9 @@ class Prescription extends BaseController
 
             return $this->view('prescription/index', $data);
         } catch (\Exception $e) {
-            // Log the error
-            log_message('error', 'Prescription index error: ' . $e->getMessage());
+            log_message('error', 'Prescription index load failed: event=PRESCRIPTION_INDEX_LOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             
             // Return a simplified version
             $data = [
@@ -151,15 +152,19 @@ class Prescription extends BaseController
                 'data' => $data
             ]);
             
-        } catch (\Exception $e) {
-            log_message('error', 'Prescription DataTables error: ' . $e->getMessage());
-            log_message('error', 'Stack trace: ' . $e->getTraceAsString());
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
+            }
+            log_message('error', 'Prescription list load failed: event=PRESCRIPTION_LIST_LOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'draw' => $draw,
                 'recordsTotal' => 0,
                 'recordsFiltered' => 0,
                 'data' => [],
-                'error' => 'An error occurred while loading data: ' . $e->getMessage()
+                'error' => lang('Prescription.error_loading_data'),
             ]);
         }
     }
@@ -527,9 +532,14 @@ class Prescription extends BaseController
                 'prescription_print'
             );
         } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
-            log_message('warning', 'Prescription print export blocked: ' . $e->getMessage());
+            log_message('warning', 'Prescription print export blocked: event=PRESCRIPTION_PRINT_EXPORT_BLOCKED id={id}', [
+                'id' => (int) $id,
+            ]);
         } catch (\Exception $e) {
-            log_message('error', 'Prescription print export failed: ' . $e->getMessage());
+            log_message('error', 'Prescription print export failed: event=PRESCRIPTION_PRINT_EXPORT_FAILED id={id} exception={exception}', [
+                'id' => (int) $id,
+                'exception' => get_class($e),
+            ]);
         }
 
         return $this->response

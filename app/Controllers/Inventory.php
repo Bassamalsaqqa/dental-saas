@@ -8,6 +8,7 @@ use App\Models\InventoryBatchModel;
 use App\Models\InventoryReorderItemModel;
 use App\Models\InventorySupplierLinkModel;
 use App\Models\InventoryStockMovementModel;
+use App\Models\InventoryUsageModel;
 use App\Models\SupplierModel;
 use App\Services\ActivityLogger;
 use App\Services\InventoryMovementService;
@@ -23,6 +24,8 @@ class Inventory extends BaseController
     protected $supplierLinkModel;
     protected $reorderItemModel;
     protected $batchModel;
+    protected InventoryUsageModel $usageModel;
+    protected InventoryUsageService $usageService;
 
     public function __construct()
     {
@@ -34,6 +37,8 @@ class Inventory extends BaseController
         $this->supplierLinkModel = new InventorySupplierLinkModel();
         $this->reorderItemModel = new InventoryReorderItemModel();
         $this->batchModel = new InventoryBatchModel();
+        $this->usageModel = new InventoryUsageModel();
+        $this->usageService = new InventoryUsageService();
     }
 
     public function index()
@@ -83,7 +88,7 @@ class Inventory extends BaseController
             return $this->view('inventory/index', $data);
         } catch (\Exception $e) {
             // Log the error
-            log_message('error', 'Inventory index error: ' . $e->getMessage());
+            log_message('error', 'Inventory index load failed: event=INVENTORY_INDEX_LOAD_FAILED exception={exception}', ['exception' => get_class($e)]);
             
             // Return a simplified version with user data
             $data = [
@@ -287,7 +292,12 @@ class Inventory extends BaseController
             $stock->transaction($clinicId,function () use ($clinicId,$inventoryData,$supplierId,$currentUserId) {
                 $initialQty = \App\Services\InventoryStockService::integer($inventoryData['quantity'],true);
                 if (!$this->inventoryModel->insert($inventoryData)) {
-                    throw new \RuntimeException('Failed to add item: '.implode(', ',$this->inventoryModel->errors()));
+                    $rawErrors = $this->inventoryModel->errors();
+                    $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
+                    log_message('error', 'Inventory item insert failed: event=INVENTORY_INSERT_FAILED fields={fields}', [
+                        'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
+                    ]);
+                    throw new \RuntimeException('Failed to add item.');
                 }
                 $inventoryId = (int)$this->inventoryModel->getInsertID();
                 $this->upsertSupplierLinkFromRequest($clinicId,$inventoryId,$supplierId,$currentUserId);
@@ -299,7 +309,7 @@ class Inventory extends BaseController
             $returnTo = $this->workflowReturnTo(['inventory']) ?? 'inventory';
             return $this->redirectAfterWorkflow($returnTo,['inventory'])->with('success','Item added successfully!');
         } catch (\Throwable $e) {
-            log_message('error','Inventory creation failed: '.$e->getMessage());
+            log_message('error', 'Inventory creation failed: event=INVENTORY_CREATE_FAILED exception={exception}', ['exception' => get_class($e)]);
             if ($this->request->getPost('source_modal') === 'inventory_quick_create') {
                 return redirect()->to(base_url($this->workflowReturnTo(['inventory'])??'inventory'))->withInput()->with('error',\App\Services\InventoryStockService::failureMessage($e));
             }
@@ -1048,7 +1058,12 @@ class Inventory extends BaseController
                 $batchId = null;
                 if ($lotNumber !== '' || $expiry) {
                     if (!$this->batchModel->insert(['clinic_id'=>$clinicId,'inventory_id'=>$id,'lot_number'=>$lotNumber!==''?$lotNumber:null,'expiry_date'=>$expiry?:null,'received_qty'=>$quantity,'remaining_qty'=>$quantity,'unit_cost'=>$cost,'currency'=>$currency,'source_movement_id'=>$movement,'notes'=>$reason!==''?$reason:null,'created_by'=>$actor])) {
-                        throw new \RuntimeException('Failed to record received batch: '.implode(', ',$this->batchModel->errors()));
+                        $rawErrors = $this->batchModel->errors();
+                        $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
+                        log_message('error', 'Inventory batch insert failed: event=INVENTORY_BATCH_INSERT_FAILED fields={fields}', [
+                            'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
+                        ]);
+                        throw new \RuntimeException('Failed to record received batch.');
                     }
                     $batchId = (int)$this->batchModel->getInsertID();
                     if (!(new InventoryStockMovementModel())->where('clinic_id',$clinicId)->update($movement,['batch_id'=>$batchId])) {
@@ -1117,7 +1132,7 @@ class Inventory extends BaseController
         }
 
         try {
-            $result = (new InventoryUsageService())->record(
+            $result = $this->usageService->record(
                 $clinicId,
                 [
                     'treatment_id' => $this->request->getPost('treatment_id') ?: null,
@@ -1129,7 +1144,7 @@ class Inventory extends BaseController
             );
 
             if (!$result['success']) {
-                return redirect()->back()->withInput()->with('error', (string) ($result['message'] ?? 'Failed to record inventory usage.'));
+                return redirect()->back()->withInput()->with('error', (string) ($result['message'] ?? lang('Inventory.stockOperationFailed')));
             }
 
             $usageData = (array) ($result['usage_data'] ?? []);
@@ -1144,9 +1159,14 @@ class Inventory extends BaseController
             }
 
             $this->activityLogger->logInventoryActivity('usage', (int) ($result['usage_id'] ?? 0), $description);
-        } catch (\Exception $e) {
-            log_message('error', 'Usage insert exception: ' . $e->getMessage());
-            return redirect()->back()->withInput()->with('error', 'Database error: ' . $e->getMessage());
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
+            }
+            log_message('error', 'Inventory usage insert failed: event=INVENTORY_USAGE_RECORD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
+            return redirect()->back()->withInput()->with('error', lang('Inventory.stockOperationFailed'));
         }
 
         return redirect()->to(base_url('inventory/usage-history'))->with('success', 'Inventory usage recorded successfully!');
@@ -1159,7 +1179,7 @@ class Inventory extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $usageModel = new \App\Models\InventoryUsageModel();
+        $usageModel = $this->usageModel;
         $usageHistory = $usageModel->join('treatments', 'treatments.id = inventory_usage.treatment_id AND treatments.clinic_id = inventory_usage.clinic_id', 'left')
             ->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = inventory_usage.clinic_id', 'left')
             ->join('users', 'users.id = inventory_usage.recorded_by', 'left')
@@ -1191,7 +1211,7 @@ class Inventory extends BaseController
             return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
         }
 
-        $usageModel = new \App\Models\InventoryUsageModel();
+        $usageModel = $this->usageModel;
         $usage = $usageModel->join('treatments', 'treatments.id = inventory_usage.treatment_id AND treatments.clinic_id = inventory_usage.clinic_id', 'left')
             ->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = inventory_usage.clinic_id', 'left')
             ->join('users', 'users.id = inventory_usage.recorded_by', 'left')
@@ -1228,7 +1248,7 @@ class Inventory extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $usageModel = new \App\Models\InventoryUsageModel();
+        $usageModel = $this->usageModel;
         $usage = $usageModel->join('treatments', 'treatments.id = inventory_usage.treatment_id AND treatments.clinic_id = inventory_usage.clinic_id', 'left')
             ->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = inventory_usage.clinic_id', 'left')
             ->join('users', 'users.id = inventory_usage.recorded_by', 'left')
@@ -1269,9 +1289,14 @@ class Inventory extends BaseController
                 'usage_print'
             );
         } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
-            log_message('warning', 'Inventory usage print export blocked: ' . $e->getMessage());
+            log_message('warning', 'Inventory usage print export blocked: event=INVENTORY_USAGE_PRINT_EXPORT_BLOCKED id={id}', [
+                'id' => (int) $id,
+            ]);
         } catch (\Exception $e) {
-            log_message('error', 'Inventory usage print export failed: ' . $e->getMessage());
+            log_message('error', 'Inventory usage print export failed: event=INVENTORY_USAGE_PRINT_EXPORT_FAILED id={id} exception={exception}', [
+                'id' => (int) $id,
+                'exception' => get_class($e),
+            ]);
         }
 
         return $this->response
@@ -1384,20 +1409,19 @@ class Inventory extends BaseController
                 'data' => $data
             ]);
             
-        } catch (\Exception $e) {
-            log_message('error', 'Inventory DataTables error: ' . $e->getMessage());
-            log_message('error', 'Stack trace: ' . $e->getTraceAsString());
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
+            }
+            log_message('error', 'Inventory list load failed: event=INVENTORY_LIST_LOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
                 'recordsFiltered' => 0,
                 'data' => [],
-                'error' => 'An error occurred while loading data: ' . $e->getMessage(),
-                'debug_info' => [
-                    'error_message' => $e->getMessage(),
-                    'error_file' => $e->getFile(),
-                    'error_line' => $e->getLine()
-                ]
+                'error' => lang('Inventory.errorLoadingData'),
             ]);
         }
     }
@@ -1437,7 +1461,7 @@ class Inventory extends BaseController
         $columns = ['inventory_usage.id', 'inventory_usage.usage_date', 'patients.first_name', 'treatments.treatment_name', 'inventory_usage.total_cost', 'users.first_name', 'inventory_usage.created_at'];
         $orderColumnName = $columns[$orderColumn] ?? 'inventory_usage.created_at';
         
-        $usageModel = new \App\Models\InventoryUsageModel();
+        $usageModel = $this->usageModel;
         
         $baseBuilder = $usageModel->builder()
             ->join('treatments', 'treatments.id = inventory_usage.treatment_id AND treatments.clinic_id = inventory_usage.clinic_id', 'left')
@@ -1514,14 +1538,19 @@ class Inventory extends BaseController
             'data' => $formattedData
         ]);
         
-        } catch (\Exception $e) {
-            log_message('error', 'Usage History DataTables error: ' . $e->getMessage());
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
+            }
+            log_message('error', 'Inventory usage history load failed: event=INVENTORY_USAGE_LIST_LOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
                 'recordsFiltered' => 0,
                 'data' => [],
-                'error' => 'An error occurred while loading data: ' . $e->getMessage()
+                'error' => lang('Inventory.errorLoadingData'),
             ]);
         }
     }
@@ -1670,14 +1699,19 @@ class Inventory extends BaseController
                 'data' => $data
             ]);
             
-        } catch (\Exception $e) {
-            log_message('error', 'Low Stock DataTables error: ' . $e->getMessage());
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
+            }
+            log_message('error', 'Inventory low stock load failed: event=INVENTORY_LOW_STOCK_LOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
                 'recordsFiltered' => 0,
                 'data' => [],
-                'error' => 'An error occurred while loading data: ' . $e->getMessage()
+                'error' => lang('Inventory.errorLoadingData'),
             ]);
         }
     }
