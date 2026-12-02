@@ -2,6 +2,8 @@
 // CLI-only synthetic presenter for patient workspace, examination, and treatment workflow views.
 if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 3) . '/app/');
+require_once APPPATH.'Libraries/ProviderDisplayLabel.php';
+require_once APPPATH.'Libraries/AppointmentRoomLabel.php';
 $locale = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
 $pageType = $argv[2] ?? 'workspace';
 $permissionMode = $argv[3] ?? 'all';

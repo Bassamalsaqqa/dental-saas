@@ -1155,3 +1155,15 @@
   color: var(--color-ink-muted);
   border-top: 1px solid rgba(21, 63, 54, 0.08);
 }
+
+/* Keep the recorded treatment room readable within the existing fixed visit tracks. */
+.dashboard-workspace .resource-room {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--studio-font-14, 14px);
+  color: var(--color-ink-muted);
+}

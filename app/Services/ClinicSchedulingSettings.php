@@ -43,7 +43,7 @@ final class ClinicSchedulingSettings
         return $mode;
     }
 
-    /** Runtime resolver only; no settings writer may activate clinic_only in this slice. */
+    /** Runtime resolver; activation uses the canonical Settings impact preview/apply workflow. */
     public function implementedMode(int $clinicId): string
     {
         $mode = $this->mode($clinicId);

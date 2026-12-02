@@ -78,9 +78,10 @@
                         </span>
                     </div>
                     <div>
-                        <p class="text-sm text-gray-600">Doctor:</p>
-                        <p class="font-semibold text-gray-900"><?= esc($assignedDoctor !== '' ? $assignedDoctor : 'Doctor 1') ?></p>
+                        <p class="text-sm text-gray-600"><?= esc(lang(!empty($appointment['provider_user_id']) ? 'UI.appointmentDoctorLabel' : 'UI.appointmentChairLabel')) ?></p>
+                        <p class="font-semibold text-gray-900"><?= esc(\App\Libraries\ProviderDisplayLabel::forOption($appointment['provider_user_id'] ?? null, $assignedDoctor) ?: lang('Studio.notAssigned')) ?></p>
                     </div>
+                    <div><p class="text-sm text-gray-600"><?= esc(lang('ClinicRooms.required')) ?></p><p class="font-semibold text-gray-900"><?= esc(\App\Libraries\AppointmentRoomLabel::forAppointment($appointment) ?: lang('Studio.notAssigned')) ?></p></div>
                     <div>
                         <p class="text-sm text-gray-600">Booked By:</p>
                         <p class="font-semibold text-gray-900"><?= esc($bookedByName !== '' ? $bookedByName : 'Unknown') ?></p>

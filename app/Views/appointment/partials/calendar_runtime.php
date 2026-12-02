@@ -27,6 +27,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const appointmentI18n = {
         loadFailed: '<?= esc(lang('UI.appointmentCalendarLoadFailed'), 'js') ?>',
         statusLabel: '<?= esc(lang('UI.appointmentStatusLabel'), 'js') ?>',
+        roomLabel: '<?= esc(lang('ClinicRooms.required'), 'js') ?>',
         doctorLabel: '<?= esc(lang($dynamicMode?'UI.appointmentDoctorLabel':'UI.appointmentChairLabel'), 'js') ?>',
         durationSuffix: '<?= esc(lang('UI.patientMinutes'), 'js') ?>',
         unknown: '<?= esc(lang('UI.appointmentUnknownCreator'), 'js') ?>',
@@ -138,6 +139,9 @@ document.addEventListener('DOMContentLoaded', function() {
                         appointment_type: event.appointment_type || '',
                         duration: event.duration || '',
                         doctor_name: Number(event.provider_user_id) > 0 ? '#' + Number(event.provider_user_id) + (event.doctor_name ? ' - ' + event.doctor_name : '') : (event.doctor_name || ''),
+                        room_id: event.room_id ?? null,
+                        room_name_snapshot: event.room_name_snapshot ?? null,
+                        room_label: event.room_label || '',
                         booked_by: event.booked_by || '',
                         title: event.title || ''
                     }
@@ -194,7 +198,8 @@ document.addEventListener('DOMContentLoaded', function() {
             // Add tooltip with appointment details
             const event = info.event;
             const doctorLine = event.extendedProps.doctor_name ? `\n${appointmentI18n.doctorLabel}: ${event.extendedProps.doctor_name}` : '';
-            const tooltip = `${event.title}\n${appointmentI18n.statusLabel}: ${formatStatus(event.extendedProps.status)}${doctorLine}\n<?= esc(lang('UI.patientView'), 'js') ?>`;
+            const roomLine = event.extendedProps.room_label ? `\n${appointmentI18n.roomLabel}: ${event.extendedProps.room_label}` : '';
+            const tooltip = `${event.title}\n${appointmentI18n.statusLabel}: ${formatStatus(event.extendedProps.status)}${doctorLine}${roomLine}\n<?= esc(lang('UI.patientView'), 'js') ?>`;
             info.el.setAttribute('title', tooltip);
         },
         height: isCompactViewport ? 'auto' : getCalendarHeight(),
@@ -363,6 +368,7 @@ document.addEventListener('DOMContentLoaded', function() {
         setDetailsText('appointmentCalendarDetailsPatient', patientName);
         setDetailsText('appointmentCalendarDetailsType', formatAppointmentType(props.appointment_type || ''));
         setDetailsText('appointmentCalendarDetailsDoctor', props.doctor_name || '');
+        setDetailsText('appointmentCalendarDetailsRoom', props.room_label || '');
         setDetailsText('appointmentCalendarDetailsDuration', props.duration ? `${props.duration} ${appointmentI18n.durationSuffix}` : '');
         setDetailsText('appointmentCalendarDetailsBookedBy', props.booked_by || '');
 
@@ -406,6 +412,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 event.appointment_type,
                 event.status,
                 event.doctor_name,
+                event.room_label,
                 event.booked_by
             ].filter(Boolean).join(' ').toLowerCase();
 
@@ -450,7 +457,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const status = event.extendedProps.status || '';
         const doctor = event.extendedProps.doctor_name || '';
 
-        [duration, formatStatus(status), doctor].filter(Boolean).forEach(function(value) {
+        [duration, formatStatus(status), doctor, event.extendedProps.room_label ? `${appointmentI18n.roomLabel}: ${event.extendedProps.room_label}` : ''].filter(Boolean).forEach(function(value) {
             const pill = document.createElement('span');
             pill.className = 'appointment-calendar-event__pill';
             pill.textContent = value;

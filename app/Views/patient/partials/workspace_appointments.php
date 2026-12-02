@@ -78,7 +78,8 @@
                                                                 <div class="patient-record-title"><?= esc($appointmentTypeLabel) ?></div>
                                                                 <div >
 
-                                                                    <?= esc($appointmentChairLabel) ?>
+                                                                    <?= esc(\App\Libraries\ProviderDisplayLabel::forOption($apt['provider_user_id'] ?? null, $appointmentChairLabel)) ?>
+                                                                    <?php if ($roomLabel = \App\Libraries\AppointmentRoomLabel::forAppointment($apt)): ?><div><?= esc(lang('ClinicRooms.required')) ?>: <?= esc($roomLabel) ?></div><?php endif; ?>
                                                                 </div>
                                                                 <?php if ($appointmentClinicalCount > 0): ?>
                                                                     <div >

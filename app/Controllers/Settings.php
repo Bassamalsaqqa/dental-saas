@@ -507,7 +507,7 @@ class Settings extends BaseController
 
     private function scheduleImpactError(\Throwable $error): string
     {
-        foreach (['forbidden', 'invalidInput', 'schemaMissing', 'cannotDisable', 'saveFailed', 'missingProof', 'staleProof',
+        foreach (['forbidden', 'invalidInput', 'schemaMissing', 'doctorsMissing', 'roomsMissing', 'cannotDisable', 'saveFailed', 'missingProof', 'staleProof',
             'missingDisposition', 'foreignDisposition', 'invalidDisposition', 'reasonRequired', 'unacknowledgedImpact'] as $key) {
             $text = lang('DoctorScheduleSettings.' . $key);
             if ($error instanceof \DomainException && in_array($error->getMessage(), [$key, $text], true)) return $text;
@@ -620,7 +620,8 @@ class Settings extends BaseController
             $row['name'] = trim($row['first_name'] . ' ' . $row['last_name']) ?: $row['email'];
             $row['profile'] = $profiles[(int) $row['user_id']] ?? [];
         }
-        return ['schema_ready' => $ready, 'members' => $rows];
+        $bookableDoctors = $ready ? array_filter((new \App\Services\ProviderDirectoryService($db))->listForClinic($clinicId), static fn(array $provider): bool => $provider['is_bookable'] === true) : [];
+        return ['schema_ready' => $ready, 'members' => $rows, 'has_bookable_doctors' => !empty($bookableDoctors)];
     }
 
     public function updateKiosk()

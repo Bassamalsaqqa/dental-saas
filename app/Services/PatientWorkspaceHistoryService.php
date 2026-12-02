@@ -129,6 +129,13 @@ final class PatientWorkspaceHistoryService
             'appointment' => 'h.id,h.appointment_date,h.appointment_time,h.appointment_type,h.chair_name,h.duration,h.notes,h.status',
             'treatment' => 'h.id,h.start_date,h.treatment_name,h.treatment_type,h.tooth_number,h.treatment_description,h.status,ccl.id AS clinical_charge_line_id,ccl.status AS clinical_charge_status,ccl.net_production_amount AS clinical_charge_amount,ccl.currency AS clinical_charge_currency,ccl.finance_id AS clinical_charge_finance_id,f.transaction_id AS clinical_charge_invoice_number,f.payment_status AS clinical_charge_invoice_status,f.total_amount AS clinical_charge_invoice_total,f.amount_paid AS clinical_charge_invoice_paid,f.balance_due AS clinical_charge_invoice_balance',
         ][$type];
+        if ($type === 'appointment' && $projection === null) {
+            foreach (['provider_user_id', 'room_id', 'room_name_snapshot'] as $field) {
+                if ($this->db->fieldExists($field, 'appointments')) {
+                    $fields .= ',h.' . $field;
+                }
+            }
+        }
         $query = $this->db->table($table . ' h')->select($projection ?? ($fields . ',u.first_name AS doctor_first_name,u.last_name AS doctor_last_name'), $projection === null)
             ->join('patients p', 'p.id=h.patient_id AND p.clinic_id=h.clinic_id')
             ->join('users u', 'u.id=h.created_by', 'left')->where('h.clinic_id', $clinicId)->where('h.patient_id', $patientId);

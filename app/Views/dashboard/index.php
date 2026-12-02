@@ -216,8 +216,9 @@ $studioAccepted = $accepted_treatment_queue ?? [];
                     <!-- Column 3: Resource / Chair -->
                     <div class="visit-col visit-col-resource">
                       <span class="resource-badge">
-                        <span class="resource-name"><?= esc(trim((string)($visit['chair_name'] ?? '')) ?: lang('Studio.notAssigned')) ?></span>
+                        <span class="resource-name"><?= esc(\App\Libraries\ProviderDisplayLabel::forOption($visit['provider_user_id'] ?? null, $visit['chair_name'] ?? '') ?: lang('Studio.notAssigned')) ?></span>
                       </span>
+                      <?php if ($roomLabel = \App\Libraries\AppointmentRoomLabel::forAppointment($visit)): ?><small class="resource-room" title="<?= esc($roomLabel, 'attr') ?>"><?= esc(lang('ClinicRooms.required')) ?>: <?= esc($roomLabel) ?></small><?php endif; ?>
                     </div>
 
                     <!-- Column 4: Status Badge -->

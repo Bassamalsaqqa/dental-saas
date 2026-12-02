@@ -24,11 +24,15 @@ function getAppointmentDuration() { return 30; }
 function has_permission($module, $action) { return in_array($GLOBALS['scenario'],['settings','user-show'],true); }
 function base_url($path) { return 'http://synthetic.invalid/'.$path; }
 function csrf_field() { return '<input type="hidden" name="csrf_test" value="synthetic">'; }
-function view($name, $data = []) { return ''; }
+function view($name, $data = []) {
+    if (!in_array($name, ['settings/partials/provider_schedules'], true)) return '';
+    extract($data); ob_start(); require APPPATH.'Views/'.$name.'.php'; return ob_get_clean();
+}
 function helper($name) {}
 function asset_version($file) { return 'synthetic'; }
 function workflow_back($path, $return = null) { return base_url($path); }
 function workflow_context_url($path, $return = null) { return base_url($path); }
+function formatTime($time) { return (string)$time; }
 function formatDate($date) { return (string)$date; }
 function formatDateTime($date) { return (string)$date; }
 function settings() { return new class { public function get($k, $d = null) { return $k === 'timezone' ? 'Asia/Jerusalem' : ($k === 'currency' ? 'ILS' : ($d ?? 'ILS')); } public function getCurrencySymbol() { return '₪'; } }; }
@@ -69,7 +73,7 @@ if ($scenario === 'user-show') {
     exit(0);
 }
 
-if ($scenario === 'hours') {
+if (in_array($scenario, ['hours', 'hours-clinic', 'hours-advanced'], true)) {
     $settings = [
         'working_hours_start' => '09:00',
         'working_hours_end' => '17:00',
@@ -79,6 +83,8 @@ if ($scenario === 'hours') {
         'dynamic_doctor_scheduling_enabled' => '0',
         'appointment_duration' => 30
     ];
+    $settings['scheduling_mode'] = $scenario === 'hours-clinic' ? 'clinic_only' : ($scenario === 'hours-advanced' ? 'advanced' : 'legacy');
+    $settings['dynamic_doctor_scheduling_enabled'] = $settings['scheduling_mode'] === 'legacy' ? '0' : '1';
     $settingsEdit = true;
     $max_booking_chair_count = 3;
     $provider_settings = ['schema_ready' => false, 'members' => []];
@@ -89,6 +95,12 @@ if ($scenario === 'hours') {
     exit(0);
 }
 require APPPATH.'Libraries/ProviderDisplayLabel.php';
+require APPPATH.'Libraries/AppointmentRoomLabel.php';
+if ($scenario === 'room-record') {
+    $visit = ['id'=>9, 'first_name'=>'Synthetic', 'last_name'=>'Patient', 'appointment_time'=>'09:00', 'duration'=>30, 'appointment_type'=>'consultation', 'status'=>'scheduled', 'provider_user_id'=>11, 'chair_name'=>'Doctor snapshot', 'room_id'=>4, 'room_name_snapshot'=>'Recorded <room>'];
+    $stageLabels=['scheduled'=>'Scheduled']; $returnContext='appointments';
+    require APPPATH.'Views/components/workflows/appointment_record.php'; exit(0);
+}
 require_once APPPATH.'Services/ProviderCurrencySummary.php';
 $editing = in_array($scenario, ['edit', 'edit-dynamic', 'edit-unassigned', 'edit-unavailable', 'edit-locked', 'edit-locked-legacy-empty', 'edit-legacy'], true);
 $appointment = [];

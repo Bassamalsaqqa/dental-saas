@@ -41,8 +41,7 @@ class ClinicSchedulingConfigurationService
             unset($input[config('Security')->tokenName]);
             $data = $impactService->validateProposedHoursDto($input, $clinicId);
             $proposedMode = $data['scheduling_mode'] ?? ($data['dynamic_doctor_scheduling_enabled'] === '1' ? ($mode === ClinicSchedulingSettings::MODE_CLINIC_ONLY ? $mode : ClinicSchedulingSettings::MODE_ADVANCED) : ClinicSchedulingSettings::MODE_LEGACY);
-            // Activation requires a separately authorized release workflow, never this settings endpoint.
-            if ($proposedMode === ClinicSchedulingSettings::MODE_CLINIC_ONLY && $mode !== $proposedMode) throw new \DomainException('forbidden');
+            $activatingClinicOnly = $proposedMode === ClinicSchedulingSettings::MODE_CLINIC_ONLY && $mode !== $proposedMode;
             $enabled = ($data['dynamic_doctor_scheduling_enabled'] === '1');
 
             $schemaReady = $db->tableExists('clinic_provider_profiles') && $db->fieldExists('provider_user_id', 'appointments');
@@ -50,7 +49,7 @@ class ClinicSchedulingConfigurationService
                 && $db->table('appointments')->where('clinic_id', $clinicId)->where('room_id IS NOT NULL', null, false)->countAllResults() > 0) {
                 throw new \DomainException('cannotDisable');
             }
-            if ($enabled && (!$schemaReady || !(new ProviderDirectoryService($db))->isSchemaReadyForMode($proposedMode))) throw new \DomainException('schemaMissing');
+            if ($enabled && (!$schemaReady || !$this->isSchemaReadyForMode($proposedMode))) throw new \DomainException('schemaMissing');
             if (!$enabled && $schemaReady && $db->table('appointments')->where('clinic_id', $clinicId)->where('provider_user_id IS NOT NULL', null, false)->countAllResults() > 0) {
                 throw new \DomainException('cannotDisable');
             }
@@ -63,7 +62,11 @@ class ClinicSchedulingConfigurationService
             $dispositions = (array) ($impactProof['dispositions'] ?? ($input['dispositions'] ?? []));
             $hasProofInput = ($token !== null) || ($acknowledged !== null) || !empty($dispositions);
 
-            if ($report['after_conflicts_count'] > 0 || $hasProofInput) {
+            // Activation always requires preview proof, including an empty impact report.
+            // The shared validator permits proof-free, conflict-free ordinary hours edits.
+            if ($activatingClinicOnly && $token === null) throw new \DomainException('missingProof');
+
+            if ($activatingClinicOnly || $report['after_conflicts_count'] > 0 || $hasProofInput) {
                 $validationError = $impactService->validateProofAndDispositions(
                     $db,
                     $clinicId,
@@ -118,9 +121,7 @@ class ClinicSchedulingConfigurationService
                 $dispositions
             );
 
-            $audit = new \App\Services\ControlPlaneAuditService(new \App\Models\ControlPlaneAuditModel($db));
-            if (!$audit->logEvent('doctor_scheduling_settings_update', ['actor_user_id' => $actorId, 'route' => '/settings/updateWorkingHours', 'method' => 'POST',
-                'metadata' => ['clinic_id' => $clinicId, 'dynamic_enabled' => $enabled]], true)) throw new \RuntimeException('Audit failed');
+            $this->auditHours($clinicId, $actorId, $enabled);
             if ($db->transDepth !== 1 || !$db->transStatus() || !$db->transCommit()) throw new \RuntimeException('Commit failed');
 
             // Consume proof ONLY AFTER checked transCommit succeeds
@@ -135,7 +136,19 @@ class ClinicSchedulingConfigurationService
         }
     }
 
-    private function canEditScheduling(\CodeIgniter\Database\BaseConnection $db, int $clinicId, int $actorId): bool
+    protected function isSchemaReadyForMode(string $mode): bool
+    {
+        return (new ProviderDirectoryService($this->db))->isSchemaReadyForMode($mode);
+    }
+
+    protected function auditHours(int $clinicId, int $actorId, bool $enabled): void
+    {
+        $audit = new ControlPlaneAuditService(new \App\Models\ControlPlaneAuditModel($this->db));
+        if (!$audit->logEvent('doctor_scheduling_settings_update', ['actor_user_id' => $actorId, 'route' => '/settings/updateWorkingHours', 'method' => 'POST',
+            'metadata' => ['clinic_id' => $clinicId, 'dynamic_enabled' => $enabled]], true)) throw new \RuntimeException('Audit failed');
+    }
+
+    protected function canEditScheduling(\CodeIgniter\Database\BaseConnection $db, int $clinicId, int $actorId): bool
     {
         $auth = new \App\Libraries\IonAuth();
         if ($clinicId <= 0 || $clinicId !== (int) session()->get('active_clinic_id') || $actorId <= 0 || !$auth->loggedIn() || (int) $auth->getUserId() !== $actorId

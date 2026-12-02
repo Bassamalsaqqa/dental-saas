@@ -2,13 +2,15 @@
 // CLI-only, DB-free dashboard Today table integration fixture.
 if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 3).'/app/');
+require_once APPPATH.'Libraries/ProviderDisplayLabel.php';
+require_once APPPATH.'Libraries/AppointmentRoomLabel.php';
 $locale = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
 $canEdit = ($argv[2] ?? 'allowed') === 'allowed';
 $scenario = $argv[3] ?? 'all_stages';
 $examPerm = $argv[4] ?? 'full_exam';
 
 $translations = [];
-foreach (['Studio', 'UI', 'Inventory', 'Finance', 'Treatment', 'Examination'] as $group) {
+foreach (['ClinicRooms', 'Studio', 'UI', 'Inventory', 'Finance', 'Treatment', 'Examination'] as $group) {
     $file = APPPATH . 'Language/' . $locale . '/' . $group . '.php';
     if (is_file($file)) {
         $translations[$group] = require $file;
@@ -146,6 +148,7 @@ if ($scenario === 'all_stages') {
             'appointment_date' => date('Y-m-d'),
             'duration' => 30,
             'chair_name' => 'Chair 1',
+            'provider_user_id' => 11, 'room_id' => 4, 'room_name_snapshot' => 'Recorded <room>',
             'appointment_type' => 'consultation',
         ],
         [

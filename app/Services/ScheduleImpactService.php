@@ -41,6 +41,21 @@ class ScheduleImpactService
         $this->scheduleService = $scheduleService ?? new ProviderScheduleService($this->db);
     }
 
+    /** Shared preview/apply readiness; apply calls this under the owned clinic-first lock. */
+    public function assertClinicOnlyResources(int $clinicId): void
+    {
+        if (!$this->directoryService->isSchemaReadyForMode(ClinicSchedulingSettings::MODE_CLINIC_ONLY)) {
+            throw new DomainException('schemaMissing');
+        }
+        $doctors = array_filter($this->directoryService->listForClinic($clinicId),
+            static fn(array $provider): bool => $provider['is_bookable'] === true);
+        if (!$doctors) throw new DomainException('doctorsMissing');
+        $rooms = $this->roomState($this->db, $clinicId);
+        if (!array_filter($rooms, static fn(array $room): bool => (int) $room['is_active'] === 1)) {
+            throw new DomainException('roomsMissing');
+        }
+    }
+
     /**
      * Shared public normalizer and validator for proposed clinic hours DTO.
      * Matches the exact shape of ClinicSchedulingConfigurationService::configureHours $data.
@@ -537,6 +552,11 @@ class ScheduleImpactService
         $baselineHours = $this->clinicSettings->hours($clinicId);
         $baselineDynamicEnabled = $this->directoryService->isEnabled($clinicId);
         $baselineMode = $this->clinicSettings->mode($clinicId);
+        if ($targetType === 'clinic_hours'
+            && ($proposedDto['scheduling_mode'] ?? null) === ClinicSchedulingSettings::MODE_CLINIC_ONLY
+            && $baselineMode !== ClinicSchedulingSettings::MODE_CLINIC_ONLY) {
+            $this->assertClinicOnlyResources($clinicId);
+        }
         $rooms = array_column($this->roomState($db, $clinicId), null, 'id');
         $roomSchemaReady = $baselineMode !== ClinicSchedulingSettings::MODE_CLINIC_ONLY || (new ClinicRoomSchema($db))->isReady();
         $afterRooms = $rooms;

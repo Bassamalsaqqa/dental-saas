@@ -14,6 +14,10 @@ Pending source migration `2026-12-02-000001_AddClinicSchedulingRooms` adds nulla
 
 `resolveClinicOnlyWindows()` uses clinic days/hours without applying or overwriting advanced weekly/dated overrides. Callers must pass canonical clinic-scoped eligibility, and explicit non-bookability still excludes the doctor. Advanced resolution remains unchanged. The helper and read-only clinic-scoped room directory grant no mutation authority.
 
+### Canonical Settings activation source (2026-12-02; operational activation pending)
+
+The current source supersedes the historical writer-block statements below. Hours exposes manual, clinic-hours doctor/room, and advanced choices through the existing impact preview/apply workflow. Entry into clinic-only requires a valid acknowledged proof even with zero conflicts. Both preview and apply check full clinic-only schema readiness, canonical eligible bookable clinic doctors (including explicit bookable denials), and active independent rooms. Apply revalidates under the existing owned clinic-first transaction and membership/settings authority; retained exceptions, checked audits/commit and post-commit proof consumption remain mandatory. Individual availability records are preserved. No historical doctor/room assignments are inferred or rewritten. Missing resources direct staff to the existing Staff/provider and room settings flows. Source support does not execute or authorize any production migration or activation.
+
 ### Canonical backend slice (2026-12-02; activation blocked)
 
 New/rescheduled clinic-only bookings require a stable eligible/bookable doctor and an active clinic room. The existing clinic-first authority/appointment/patient transaction owns the write; the selected room is rechecked using a scoped `FOR UPDATE` point read. Half-open conflicts include either doctor or room, plus unresolved historical doctor/room assignments. Cancelled/no-show rows release capacity. Malformed stored blocking intervals fail closed. Clinic-only windows use clinic days/hours and explicit provider bookability; advanced weekly/dated windows remain stored and unchanged.

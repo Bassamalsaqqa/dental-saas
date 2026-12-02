@@ -1,5 +1,7 @@
 <?php
 return [
+    'advancedSettings' => 'Advanced doctor settings',
+    'advancedIgnored' => 'Individual weekly hours and date exceptions are retained for advanced mode. Clinic-only booking uses clinic hours; explicit doctor bookability still applies.',
     'enabled' => 'Book appointments by clinic doctor',
     'enabledHelp' => 'Use active clinic doctors and their individual availability. Existing visits keep their recorded doctor label. No doctor is selected automatically.',
     'legacyResources' => 'Manual booking columns',
@@ -108,4 +110,10 @@ return [
     'currentSchedule' => 'Check current schedule',
     'backToHours' => 'Back to clinic hours & booking',
     'noWorkingDays' => 'No working days — clinic closed',
+    'clinicOnlyMode' => 'Clinic doctors and rooms — clinic hours',
+    'clinicOnlyHelp' => 'Clinic doctors appear automatically. Add active doctors in Staff and rooms below, then preview and confirm. Clinic hours apply; individual availability stays stored for advanced mode. Existing visits keep their recorded assignments.',
+    'doctorsMissing' => 'Add an active doctor or senior doctor in Staff, or make an eligible doctor available for booking below, then preview again.',
+    'roomsMissing' => 'Add or reactivate a room below, then preview again. A room may use a doctor’s name or another practical label.',
+    'advancedMode' => 'Advanced — individual doctor availability',
+    'staffLink' => 'Open Staff',
 ];

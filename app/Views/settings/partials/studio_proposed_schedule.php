@@ -3,7 +3,7 @@
             <div><dt><?= esc(lang('DoctorScheduleSettings.clinicHours')) ?></dt><dd dir="ltr"><?= esc($proposal['working_hours_start']) ?> – <?= esc($proposal['working_hours_end']) ?></dd></div>
             <div><dt><?= esc(lang('UI.settingsHoursWorkingDays')) ?></dt><dd><?= $proposal['working_days'] ? esc(implode(!empty($is_rtl) ? '، ' : ', ', array_map(static fn ($day) => lang('DoctorScheduleSettings.' . $day), $proposal['working_days']))) : esc(lang('DoctorScheduleSettings.noWorkingDays')) ?></dd></div>
             <div><dt><?= esc(lang('UI.settingsHoursAppointmentDuration')) ?></dt><dd><?= esc($proposal['appointment_duration']) ?> <?= esc(lang('DoctorScheduleSettings.minutes')) ?></dd></div>
-            <div><dt><?= esc(lang('DoctorScheduleSettings.bookingMode')) ?></dt><dd><?= esc(lang('DoctorScheduleSettings.' . ($proposal['dynamic_doctor_scheduling_enabled'] === '1' ? 'doctorMode' : 'manualMode'))) ?></dd></div>
+            <div><dt><?= esc(lang('DoctorScheduleSettings.bookingMode')) ?></dt><dd><?= esc(lang('DoctorScheduleSettings.' . (($proposal['scheduling_mode'] ?? '') === 'clinic_only' ? 'clinicOnlyMode' : ($proposal['dynamic_doctor_scheduling_enabled'] === '1' ? 'doctorMode' : 'manualMode')))) ?></dd></div>
             <?php if ($proposal['dynamic_doctor_scheduling_enabled'] === '0'): ?>
             <div><dt><?= esc(lang('DoctorScheduleSettings.legacyResources')) ?> (<?= esc($proposal['booking_chair_count']) ?>)</dt><dd><?= esc(implode(!empty($is_rtl) ? '، ' : ', ', $proposal['booking_chair_names'])) ?></dd></div>
             <?php endif; ?>
