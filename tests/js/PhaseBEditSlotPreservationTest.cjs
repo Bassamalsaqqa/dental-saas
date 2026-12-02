@@ -95,6 +95,8 @@ function parseBookingHtml(html) {
     form,
   });
 
+  const roomTag = selectTag('roomSelect');
+  const roomEl = roomTag ? new MockElement('roomSelect',selectedOptValue(roomTag.body),{disabled:/\bdisabled\b/.test(roomTag.open),form}) : null;
   const timeSelect = selectTag('appointmentTime');
   const timeEl = new MockElement('appointmentTime', timeSelect ? selectedOptValue(timeSelect.body) : '', {
     disabled: timeSelect ? /\bdisabled\b/.test(timeSelect.open) : false,
@@ -111,7 +113,7 @@ function parseBookingHtml(html) {
 
   return {
     html, config, configText, form, formEvents,
-    dateEl, durEl, resourceEl, timeEl, feedbackEl, retryEl, noticeEl,
+    dateEl, durEl, resourceEl, roomEl, timeEl, feedbackEl, retryEl, noticeEl,
     csrfMeta, csrfNameMeta, csrfHidden,
   };
 }
@@ -129,6 +131,7 @@ function mountStudioBooking(parsed, fetchImpl) {
   const doc = {
     getElementById: (id) => elementsById[id] || null,
     querySelector: (sel) => {
+      if (sel === '[data-appointment-room]') return parsed.roomEl;
       if (sel === '[data-appointment-provider],[data-appointment-chair]') return parsed.resourceEl;
       if (sel === 'meta[name=csrf-name]') return parsed.csrfNameMeta;
       if (sel === 'meta[name=csrf-token]') return parsed.csrfMeta;
@@ -337,6 +340,27 @@ const flush = () => new Promise(r => setImmediate(r));
       requests[0].resolve({ ok: true, json: async () => [] });
       await flush();
       assert.equal(parsed.timeEl.value, ''); checks++;
+    }
+
+
+    for (const scenario of ['clinic-create','clinic-multiple','clinic-edit','clinic-locked']) {
+      const parsed=parseBookingHtml(renderScenario(locale,scenario));
+      assert.ok(parsed.roomEl);checks++;
+      const requests=[];
+      mountStudioBooking(parsed,url=>new Promise(resolve=>requests.push({url:new URL(url),resolve})));
+      if (scenario==='clinic-multiple') { assert.equal(parsed.resourceEl.value,'');assert.equal(parsed.roomEl.value,'');assert.equal(requests.length,0);checks+=3; }
+      else if (scenario==='clinic-locked') { assert.equal(requests.length,0);assert.equal(parsed.roomEl.disabled,true);assert.equal(parsed.roomEl.value,'31');assert.ok(parsed.html.includes('Original room'));checks+=4; }
+      else {
+        assert.equal(requests.length,1);assert.equal(requests[0].url.searchParams.get('room_id'),'31');assert.equal(requests[0].url.searchParams.get('provider_user_id'),'11');checks+=3;
+        requests[0].resolve({ok:true,json:async()=>[]});await flush();
+        if (scenario==='clinic-edit') {
+          assert.equal(parsed.timeEl.value,'10:00');checks++;
+          parsed.roomEl.value='32';parsed.roomEl.dispatchEvent({type:'change'});
+          assert.equal(requests[1].url.searchParams.get('room_id'),'32');checks++;
+          requests[1].resolve({ok:true,json:async()=>[]});await flush();
+          assert.equal(parsed.timeEl.options.some(o=>o.value==='10:00'),false);checks++;
+        }
+      }
     }
 
     // 7. Create with validation errors & old input: aria-invalid and preserved old values

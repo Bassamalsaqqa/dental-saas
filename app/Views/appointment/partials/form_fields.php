@@ -50,9 +50,14 @@ $schemaReady = !isset($bookingContext['schema_ready']) || !empty($bookingContext
 
 $providers = is_array($bookingContext['providers'] ?? null) ? $bookingContext['providers'] : ($clinic_providers ?? ($providers ?? []));
 $chairOptions = is_array($bookingContext['chair_options'] ?? null) ? $bookingContext['chair_options'] : ($chair_options ?? []);
+$clinicOnly = ($bookingContext['mode'] ?? '') === 'clinic_only';
+$rooms = is_array($bookingContext['rooms'] ?? null) ? $bookingContext['rooms'] : [];
+$selectedRoomId = old('room_id', count($rooms) === 1 ? (string) $rooms[0]['id'] : '');
+$selectedRoomId = is_scalar($selectedRoomId) ? (string) $selectedRoomId : '';
 $selectedChair = old('chair_name', '');
 $rawSelectedProvider = old('provider_user_id', $provider_id_prefill ?? ($provider_user_id ?? ''));
 $selectedProviderId = ($rawSelectedProvider !== '' && is_numeric($rawSelectedProvider)) ? (int) $rawSelectedProvider : '';
+if ($clinicOnly && $selectedProviderId === '' && old('provider_user_id', null) === null && count($providers) === 1) $selectedProviderId = (int) $providers[0]['user_id'];
 ?>
 <div class="contextual-fields context-appointment-fields" data-contextual-appointment-form data-slots-url="<?= esc(base_url('appointment/available-time-slots')) ?>"<?= $prefillTime !== '' ? ' data-prefill-appointment-time="' . esc($prefillTime, 'attr') . '"' : '' ?>>
     <?php if ($contextual && !empty($selectedPatient['id'])): ?>
@@ -125,6 +130,13 @@ $selectedProviderId = ($rawSelectedProvider !== '' && is_numeric($rawSelectedPro
                 <?php if ($fieldError('chair_name') !== ''): ?><p class="text-red-500 text-xs mt-1"><?= esc($fieldError('chair_name')) ?></p><?php endif; ?>
             </div>
         <?php endif; ?>
+        <?php if ($clinicOnly): ?><div>
+            <label for="<?= esc($fieldPrefix) ?>roomSelect"><?= esc(lang('ClinicRooms.required')) ?> *</label>
+            <select id="<?= esc($fieldPrefix) ?>roomSelect" class="<?= esc($inputClass) ?>" name="room_id" data-appointment-room required <?= !$schemaReady || !$rooms ? 'disabled' : '' ?><?= $fieldError('room_id') !== '' ? ' aria-invalid="true"' : '' ?>>
+                <option value=""><?= esc(lang(!$schemaReady ? 'DoctorScheduling.schemaNotReadyTitle' : (!$rooms ? 'ClinicRooms.noneAvailable' : 'ClinicRooms.select'))) ?></option>
+                <?php foreach ($rooms as $room): ?><option value="<?= (int) $room['id'] ?>" <?= $selectedRoomId === (string) $room['id'] ? 'selected' : '' ?>><?= esc($room['name']) ?></option><?php endforeach ?>
+            </select><p class="field-help"><?= esc(lang('ClinicRooms.bookingHelp')) ?></p>
+        </div><?php endif ?>
         <div>
             <label for="<?= esc($fieldPrefix) ?>appointmentDate" ><?= esc(lang('UI.appointmentDateRequired')) ?></label>
             <input type="text" name="appointment_date" id="<?= esc($fieldPrefix) ?>appointmentDate" data-appointment-date data-clinic-date="1" value="<?= esc(old('appointment_date', $requested_date ?? date('Y-m-d'))) ?>" class="<?= esc($inputClass) ?> appointment-date-input" required<?= $fieldError('appointment_date') !== '' ? ' aria-invalid="true"' : '' ?>>

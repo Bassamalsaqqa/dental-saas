@@ -747,7 +747,7 @@ final class DeveloperSandboxRunContext
  *  - Checks every query, DDL, insert, and migration result for false/null.
  *  - Inspects MigrationRunner history delta (+1 per migration) and rejects lock contention or no-progress.
  *  - On partial failure, halts execution and persists evidence to durable journal.
- *  - Application tables: 68 (baseline) or 81 (all-source). Total tables including marker: 69 or 82.
+ *  - Application tables: 68 (baseline) or 82 (all-source). Total tables including marker: 69 or 83.
  *  - Table counts alone do NOT certify column/index/FK parity with production.
  */
 class DeveloperSandboxExecutor
@@ -761,9 +761,9 @@ class DeveloperSandboxExecutor
     ];
 
     public const EXPECTED_APP_TABLES_BASELINE = 68;
-    public const EXPECTED_APP_TABLES_ALL_SOURCE = 81;
+    public const EXPECTED_APP_TABLES_ALL_SOURCE = 82;
     public const EXPECTED_TOTAL_TABLES_BASELINE = 69; // 68 app tables + 1 _dev_sandbox_marker
-    public const EXPECTED_TOTAL_TABLES_ALL_SOURCE = 82; // 81 app tables + 1 _dev_sandbox_marker
+    public const EXPECTED_TOTAL_TABLES_ALL_SOURCE = 83; // 82 app tables + 1 _dev_sandbox_marker
 
     public const EXCLUDED_MIGRATIONS = [
         '2026-09-26-000001_AddDynamicDoctorScheduling.php',
@@ -774,6 +774,7 @@ class DeveloperSandboxExecutor
         '2026-10-22-180000_CreateAppointmentContactNotes.php',
         '2026-10-22-190000_AddClinicalChargeAppointmentIndex.php',
         '2026-10-28-120000_CreateStudioThemeHistory.php',
+        '2026-12-02-000001_AddClinicSchedulingRooms.php',
     ];
 
     public const REVIEWED_FEATURE_COMMIT = '7427b4a43984666596455103fee00ab40e6633d7';
@@ -875,10 +876,21 @@ class DeveloperSandboxExecutor
     ];
 
     /**
-     * Verify that all migration files in directory match the immutable reviewed manifest.
+     * Separately reviewed current working-tree source on 2026-12-02.
+     * No reviewed commit is claimed for this uncommitted extension. Source inventory
+     * acceptance does not authorize execution, deployment or feature activation.
+     */
+    public const REVIEWED_ROOM_SOURCE_EXTENSION = [
+        '2026-12-02-000001_AddClinicSchedulingRooms.php' => '8f956b8fd73cc2bae28f18d78cbeb3ee321c90b7021aeba62a2330e4f778dd7e',
+    ];
+
+    public const CURRENT_REVIEWED_MIGRATION_MANIFEST = self::REVIEWED_MIGRATION_MANIFEST + self::REVIEWED_ROOM_SOURCE_EXTENSION;
+
+    /**
+     * Verify all migration files against historical pins plus the separate current room-source pin.
      *
      * @param string $migrationDir
-     * @return array{valid: bool, reviewed_commit: string, total_reviewed_files: int, errors: string[]}
+     * @return array{valid: bool, reviewed_commit: string, total_reviewed_files: int, historical_reviewed_files: int, room_source_review: string, errors: string[]}
      */
     public static function verifyMigrationManifestAgainstReviewed(string $migrationDir = ''): array
     {
@@ -892,19 +904,19 @@ class DeveloperSandboxExecutor
             $base = basename($filePath);
             $presentFiles[$base] = true;
 
-            if (!isset(self::REVIEWED_MIGRATION_MANIFEST[$base])) {
+            if (!isset(self::CURRENT_REVIEWED_MIGRATION_MANIFEST[$base])) {
                 $errors[] = "Unreviewed or unexpected migration file detected: '{$base}'.";
                 continue;
             }
 
-            $expectedHash = self::REVIEWED_MIGRATION_MANIFEST[$base];
+            $expectedHash = self::CURRENT_REVIEWED_MIGRATION_MANIFEST[$base];
             $actualHash = hash_file('sha256', $filePath);
             if (!hash_equals($expectedHash, (string) $actualHash)) {
                 $errors[] = "Migration file '{$base}' hash mismatch. Expected immutable reviewed pin: {$expectedHash}, actual on disk: {$actualHash}.";
             }
         }
 
-        foreach (self::REVIEWED_MIGRATION_MANIFEST as $expectedBase => $expectedHash) {
+        foreach (self::CURRENT_REVIEWED_MIGRATION_MANIFEST as $expectedBase => $expectedHash) {
             if (!isset($presentFiles[$expectedBase])) {
                 $errors[] = "Reviewed migration file missing from disk: '{$expectedBase}'.";
             }
@@ -913,7 +925,9 @@ class DeveloperSandboxExecutor
         return [
             'valid' => empty($errors),
             'reviewed_commit' => self::REVIEWED_FEATURE_COMMIT,
-            'total_reviewed_files' => count(self::REVIEWED_MIGRATION_MANIFEST),
+            'total_reviewed_files' => count(self::CURRENT_REVIEWED_MIGRATION_MANIFEST),
+            'historical_reviewed_files' => count(self::REVIEWED_MIGRATION_MANIFEST),
+            'room_source_review' => 'Current working-tree source review 2026-12-02; no reviewed commit; no execution authorization',
             'errors' => $errors,
         ];
     }
@@ -2291,6 +2305,11 @@ class DeveloperSandboxExecutor
         return null;
     }
 
+    protected function migrationSourceDirectory(): string
+    {
+        return dirname(__DIR__) . '/app/Database/Migrations';
+    }
+
     /**
      * Stage 3: Get list of migrations to run for the specified mode.
      *
@@ -2302,7 +2321,11 @@ class DeveloperSandboxExecutor
             throw new \InvalidArgumentException("CRITICAL REFUSAL: Unsupported mode '{$mode}'.");
         }
 
-        $migrationDir = dirname(__DIR__) . '/app/Database/Migrations';
+        $migrationDir = $this->migrationSourceDirectory();
+        $manifestCheck = self::verifyMigrationManifestAgainstReviewed($migrationDir);
+        if (!$manifestCheck['valid']) {
+            throw new \RuntimeException('CRITICAL REFUSAL: Pre-mutation migration manifest verification failed: ' . implode('; ', $manifestCheck['errors']));
+        }
         $allFiles = glob($migrationDir . '/*.php') ?: [];
         sort($allFiles);
 
@@ -2326,9 +2349,9 @@ class DeveloperSandboxExecutor
             $version = substr($baseName, 0, (int) strpos($baseName, '_'));
 
             $fileHash = hash('sha256', $content);
-            $pinnedHash = self::REVIEWED_MIGRATION_MANIFEST[$baseName] ?? null;
+            $pinnedHash = self::CURRENT_REVIEWED_MIGRATION_MANIFEST[$baseName] ?? null;
             if ($pinnedHash === null || !hash_equals($pinnedHash, $fileHash)) {
-                throw new \RuntimeException("CRITICAL REFUSAL: Migration source file '{$baseName}' does not match immutable reviewed manifest (reviewed commit " . self::REVIEWED_FEATURE_COMMIT . ").");
+                throw new \RuntimeException("CRITICAL REFUSAL: Migration source file '{$baseName}' does not match current reviewed source manifest (historical pins plus separate room-source review).");
             }
 
             $plan[$baseName] = [

@@ -44,7 +44,7 @@ class Profile extends BaseController
         ];
 
         if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
         $data = [
@@ -82,7 +82,7 @@ class Profile extends BaseController
         ];
 
         if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+            return redirect()->back()->with('errors', $this->validator->getErrors());
         }
 
         $currentPassword = $this->request->getPost('current_password');

@@ -528,13 +528,15 @@ class Patient extends BaseController
 
         $db = null;
         $transStarted = false;
+        $commitAttempted = false;
+        $rollbackFailed = false;
 
         try {
             $db = \Config\Database::connect();
             // P5-10: Plan Quota Enforcement (Patients)
             $planGuard = new \App\Services\PlanGuard($db);
 
-            if (!$db->transStart()) {
+            if ((int) $db->transDepth !== 0 || $db->transStatus() === false || !$db->transStart()) {
                 throw new \RuntimeException('Unable to start patient transaction.');
             }
             $transStarted = true;
@@ -550,7 +552,10 @@ class Patient extends BaseController
             $validationData = $this->request->getPost();
             $validationData['email'] = trim((string) ($validationData['email'] ?? ''));
             if (!$this->validateData($validationData, $rules, $validationMessages)) {
-                $db->transRollback();
+                if (!$db->transRollback() || (int) $db->transDepth !== 0) {
+                    $rollbackFailed = true;
+                    throw new \RuntimeException('Unable to confirm patient transaction rollback.');
+                }
                 $transStarted = false;
                 // Check if this is an AJAX request
                 if ($this->request->isAJAX()) {
@@ -572,7 +577,10 @@ class Patient extends BaseController
             }
 
             if ($this->patientModel->emailExistsInClinic($email, (int) $clinicId)) {
-                $db->transRollback();
+                if (!$db->transRollback() || (int) $db->transDepth !== 0) {
+                    $rollbackFailed = true;
+                    throw new \RuntimeException('Unable to confirm patient transaction rollback.');
+                }
                 $transStarted = false;
                 $message = lang('UI.patientEmailInClinic');
                 if ($this->request->isAJAX()) {
@@ -671,16 +679,26 @@ class Patient extends BaseController
             ];
 
             if ($this->patientModel->insert($patientData)) {
-                $patientId = $this->patientModel->getInsertID();
-                
-                // Log the patient creation activity
-                $this->activityLogger->logPatientActivity(
+                $patientId = (int) $this->patientModel->getInsertID();
+                if ($patientId <= 0 || $db->transStatus() === false) {
+                    throw new \RuntimeException('Patient insert could not be confirmed.');
+                }
+
+                // Required audit write inside the owned transaction before checked commit
+                $auditRecorded = $this->activityLogger->logPatientActivity(
                     'create',
                     $patientId,
                     "New patient '{$patientData['first_name']} {$patientData['last_name']}' registered successfully"
                 );
-                
-                $db->transCommit();
+                if (!$auditRecorded || $db->transStatus() === false || (int) $db->transDepth !== 1) {
+                    throw new \RuntimeException('Patient creation audit or transaction state invalid.');
+                }
+
+                $commitAttempted = true;
+                if (!$db->transCommit() || $db->transStatus() === false || (int) $db->transDepth !== 0) {
+                    $transStarted = (int) $db->transDepth > 0;
+                    throw new \RuntimeException('Unable to confirm patient creation commit.');
+                }
                 $transStarted = false;
                 // Check if this is an AJAX request
                 if ($this->request->isAJAX()) {
@@ -719,7 +737,10 @@ class Patient extends BaseController
                 return $this->redirectAfterWorkflow('patient', ['dashboard', 'patient', 'patients', 'appointment', 'appointments', 'examination', 'examinations'])
                     ->with('success', 'Patient has been added successfully!');
             } else {
-                $db->transRollback();
+                if (!$db->transRollback() || (int) $db->transDepth !== 0) {
+                    $rollbackFailed = true;
+                    throw new \RuntimeException('Unable to confirm patient transaction rollback.');
+                }
                 $transStarted = false;
                 $rawErrors = $this->patientModel->errors();
                 $errors = is_array($rawErrors) ? $rawErrors : [];
@@ -745,8 +766,12 @@ class Patient extends BaseController
         } catch (\Throwable $e) {
             if ($db !== null && $transStarted) {
                 try {
-                    $db->transRollback();
+                    if (!$db->transRollback() || (int) $db->transDepth !== 0) {
+                        $rollbackFailed = true;
+                        log_message('error', 'Patient creation rollback failed: event=PATIENT_CREATE_ROLLBACK_FAILED');
+                    }
                 } catch (\Throwable $rollbackError) {
+                    $rollbackFailed = true;
                     log_message('error', 'Patient creation rollback failed: event=PATIENT_CREATE_ROLLBACK_FAILED exception={exception}', [
                         'exception' => get_class($rollbackError),
                     ]);
@@ -762,15 +787,32 @@ class Patient extends BaseController
             log_message('error', 'Patient creation failed: event=PATIENT_CREATE_EXCEPTION exception={exception}', [
                 'exception' => get_class($e),
             ]);
-            
+
+            $outcomeUncertain = $commitAttempted || $rollbackFailed;
+            $errorMessage = $outcomeUncertain ? lang('Studio.createUnconfirmed') : lang('UI.patientSaveFailed');
+
             // Check if this is an AJAX request
             if ($this->request->isAJAX()) {
-                return $this->response->setJSON([
+                return $this->response->setStatusCode(500)->setJSON([
                     'success' => false,
-                    'message' => lang('UI.patientSaveFailed')
+                    'uncertain' => $outcomeUncertain,
+                    'message' => $errorMessage,
+                    'csrf_token' => csrf_hash(),
                 ]);
             }
-            return redirect()->back()->withInput()->with('error', lang('UI.patientSaveFailed'));
+            if ($outcomeUncertain) {
+                $canViewPatients = false;
+                try {
+                    $canViewPatients = $this->hasPermission('patients', 'view');
+                } catch (\Throwable) {
+                    $canViewPatients = false;
+                }
+                if ($canViewPatients) {
+                    return redirect()->to(base_url('patient'))->with('error', $errorMessage);
+                }
+                return redirect()->back()->with('error', $errorMessage);
+            }
+            return redirect()->back()->withInput()->with('error', $errorMessage);
         }
     }
 

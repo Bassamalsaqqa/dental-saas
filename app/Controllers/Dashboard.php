@@ -51,6 +51,7 @@ class Dashboard extends BaseController
 
                 $canViewExams = has_permission('examinations', 'view');
                 $canCreateExams = has_permission('examinations', 'create');
+                $canViewPatients = has_permission('patients', 'view');
                 $canAccessExams = $canViewExams || $canCreateExams;
 
                 $associatedExaminations = null;
@@ -78,7 +79,8 @@ class Dashboard extends BaseController
                         $appointmentExams,
                         $canViewExams,
                         $canCreateExams,
-                        'dashboard'
+                        'dashboard',
+                        $canViewPatients
                     );
                 }
                 unset($appointment);

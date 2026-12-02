@@ -10,11 +10,12 @@ class Element {
   dispatchEvent() {}
   remove() { if (this.parentNode && Array.isArray(this.parentNode.children)) { this.parentNode.children = this.parentNode.children.filter(c => c !== this); } }
 }
-async function verify(dir,dynamic) {
+async function verify(dir,dynamic,clinicOnly=false) {
   const timeParent = { children: [], appendChild(el) { el.parentNode = this; this.children.push(el); } };
   const date=new Element('2026-12-07'), duration=new Element('30'), resource=new Element(dynamic?'41':'Legacy room'), time=new Element();
   time.parentNode = timeParent;
-  const controls={'[data-appointment-date]':date,'[data-appointment-duration]':duration,'[data-appointment-time]':time};
+  const room = clinicOnly ? new Element('31') : null;
+  const controls={'[data-appointment-room]':room,'[data-appointment-date]':date,'[data-appointment-duration]':duration,'[data-appointment-time]':time};
   controls[dynamic?'[data-appointment-provider]':'[data-appointment-chair]']=resource;
   const proof = 'e'.repeat(64);
   const wrap={dataset:{slotsUrl:'https://example.test/denta/appointment/available-time-slots',excludeId:'12',editContext:proof},querySelector:s=>s==='.slot-load-error'?(timeParent.children.find(c=>String(c.className||'').includes('slot-load-error'))||null):(controls[s]||null)};
@@ -40,6 +41,7 @@ async function verify(dir,dynamic) {
   assert.equal(url.pathname,'/denta/appointment/available-time-slots');
   assert.equal(url.searchParams.get(dynamic?'provider_user_id':'chair_name'),dynamic?'41':'Legacy room');
   assert.equal(url.searchParams.has(dynamic?'chair_name':'provider_user_id'),false);
+  assert.equal(url.searchParams.get('room_id'),clinicOnly?'31':null);
   assert.equal(url.searchParams.get('exclude_id'),'12');
   assert.equal(url.searchParams.get('edit_context'),proof);
   assert.equal(JSON.stringify(requests[0].options.headers),JSON.stringify({'X-Requested-With':'XMLHttpRequest'}));
@@ -95,10 +97,59 @@ async function verify(dir,dynamic) {
   await new Promise(setImmediate);
   assert.equal(time.disabled,false);
   assert.equal(time.options[1].value,'14:00');
-  staleErrorReq.resolve({ok:true,status:200,json:async()=>({error:'Stale error'})});
+  staleErrorReq.resolve({ok:true,status:200,json:async()=>({error:'Stale error',csrf_token:'tok_stale_200'})});
   await new Promise(setImmediate);
   assert.equal(time.disabled,false);
   assert.equal(time.options[1].value,'14:00');
+  assert.equal(csrfMeta.content,'tok4');
+  assert.equal(csrfHidden.value,'tok4');
   assert.equal(wrap.querySelector('.slot-load-error'),null);
+
+  // Delayed stale HTTP 422 carrying a csrf_token must NOT overwrite newer valid CSRF token or slots
+  resource.listeners.change();
+  const stale422Req = requests[7];
+  resource.listeners.change();
+  requests[8].resolve({ok:true,status:200,json:async()=>({slots:[{value:'15:00',display:'15:00'}],csrf_token:'tok5'})});
+  await new Promise(setImmediate);
+  assert.equal(time.disabled,false);
+  assert.equal(time.options[1].value,'15:00');
+  assert.equal(csrfMeta.content,'tok5');
+  assert.equal(csrfHidden.value,'tok5');
+  stale422Req.resolve({ok:false,status:422,json:async()=>({error:'Stale 422 error',csrf_token:'tok_stale_422'})});
+  await new Promise(setImmediate);
+  assert.equal(time.disabled,false);
+  assert.equal(time.options[1].value,'15:00');
+  assert.equal(csrfMeta.content,'tok5');
+  assert.equal(csrfHidden.value,'tok5');
+  assert.equal(wrap.querySelector('.slot-load-error'),null);
+
+  // Mid-flight response.json() race: stale HTTP 422 finishes JSON parse AFTER newer request succeeds
+  resource.listeners.change();
+  const midflightStale422Req = requests[9];
+  let resolveMidflightJson = null;
+  midflightStale422Req.resolve({ok:false,status:422,json:()=>new Promise((res)=>{resolveMidflightJson=res;})});
+  await new Promise(setImmediate);
+  resource.listeners.change();
+  requests[10].resolve({ok:true,status:200,json:async()=>({slots:[{value:'16:00',display:'16:00'}],csrf_token:'tok6'})});
+  await new Promise(setImmediate);
+  assert.equal(time.disabled,false);
+  assert.equal(time.options[1].value,'16:00');
+  assert.equal(csrfMeta.content,'tok6');
+  resolveMidflightJson({error:'Midflight stale 422',csrf_token:'tok_stale_midflight_422'});
+  await new Promise(setImmediate);
+  assert.equal(time.disabled,false);
+  assert.equal(time.options[1].value,'16:00');
+  assert.equal(csrfMeta.content,'tok6');
+  assert.equal(csrfHidden.value,'tok6');
+  assert.equal(wrap.querySelector('.slot-load-error'),null);
+  if (clinicOnly) {
+    room.value='32';room.listeners.change();
+    assert.equal(new URL(requests.at(-1).url).searchParams.get('room_id'),'32');
+    room.value='';const count=requests.length;room.listeners.change();assert.equal(requests.length,count);
+    assert.equal(time.options.length,1);
+    room.value='31';room.listeners.change();assert.equal(requests.length,count+1);
+    assert.equal(new URL(requests.at(-1).url).searchParams.get('provider_user_id'),'42');
+  }
+
 }
-(async()=>{for(const dir of ['ltr','rtl'])for(const dynamic of [true,false])await verify(dir,dynamic); console.log('Phase B slot transport: 84 assertions passed (EN/AR, dynamic/legacy, fail-closed disabled error states, stale response and recovery).');})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{for(const dir of ['ltr','rtl'])for(const dynamic of [true,false])await verify(dir,dynamic);for(const dir of ['ltr','rtl'])await verify(dir,true,true); console.log('Phase B slot transport: EN/AR legacy, advanced and clinic-only scenarios passed (EN/AR, dynamic/legacy, fail-closed disabled error states, stale 422/200 CSRF guard and recovery).');})().catch(e=>{console.error(e);process.exitCode=1;});

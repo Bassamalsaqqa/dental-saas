@@ -46,7 +46,7 @@ foreach ($rawArgs as $arg) {
         echo "Options:\n";
         echo "  --dry-run             Inspect and output structured bootstrap execution plan (default, plan-only).\n";
         echo "  --mode=<mode>         Execution mode: 'production-baseline' (default, 77 migrations / 68 tables)\n";
-        echo "                        or 'all-source' (85 migrations / 81 tables with dormant features OFF).\n";
+        echo "                        or 'all-source' (86 migrations / 82 tables with dormant features OFF).\n";
         echo "  --target-db=<name>    Target sandbox database name (must equal " . DeveloperSandboxPreflight::APPROVED_DEFAULT_SANDBOX_DB . ").\n";
         echo "  --help                Show this help message.\n\n";
         echo "Policy Limits:\n";
@@ -181,8 +181,8 @@ $bootstrapPlan = [
             'table_accounting' => [
                 'production_baseline_app_tables' => '18 foundation + 49 migration + 1 tracking = 68 application tables',
                 'production_baseline_total_tables' => '68 application tables + 1 marker (_dev_sandbox_marker) = 69 total sandbox tables',
-                'all_source_mode_app_tables' => '18 foundation + 62 migration + 1 tracking = 81 application tables (13 dormant tables)',
-                'all_source_mode_total_tables' => '81 application tables + 1 marker (_dev_sandbox_marker) = 82 total sandbox tables',
+                'all_source_mode_app_tables' => '18 foundation + 63 migration + 1 tracking = 82 application tables (14 dormant tables)',
+                'all_source_mode_total_tables' => '82 application tables + 1 marker (_dev_sandbox_marker) = 83 total sandbox tables',
                 'table_parity_limitations' => 'Table counts remain unverified until actual trial execution and do NOT certify exact column/index/foreign-key compatibility with production or prove historical migration equivalence.',
             ],
             'writer_connection_isolation' => 'Pin every migration/model/service connection to the sandbox before framework boot via scripts/DeveloperSandboxConnectionBootstrap.php without editing existing .env.',

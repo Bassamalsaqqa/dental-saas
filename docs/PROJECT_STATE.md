@@ -1,5 +1,7 @@
 # Project State
 
+Current December campaign: reviewed doctor/room booking, room lifecycle, staff and security/invalid-save fixes are prepared for source publication. Final source review71 paths PASS plus supervisor scoped compact CSS correction; final frozen72 hashes and runtime/browser closeout PASS. Supervisor full npm303/2998 + JS184/transport, focused54/742 and guardrails PASS. New room schema was rehearsed only on owned synthetic MariaDB; production remains at the exact installed baseline below with scheduling OFF. Exact publication SHA/tree is recorded in the private publication receipt after committing; this preparation does not authorize production migration or activation. See WORK_PROGRAM for remaining release/cleanup gates.
+
 Production source fingerprint refreshed: 2026-12-01 (read-only). Other dated development/schema evidence remains historical until reverified. Historical deployment and development entries remain available in Git history.
 
 ## Production authority
@@ -15,7 +17,7 @@ Production source fingerprint refreshed: 2026-12-01 (read-only). Other dated dev
 
 ## Local and repository housekeeping
 
-- **Verified checkout:** Linux T3 development environment at `/home/t3dev/projects/dental-saas`. Clean working tree, verified toolchains: PHP 8.4 CLI, Composer 2.8, Node.js 24, npm 10.9, Git, `gh`, Python 3. Docker CLI present; Docker daemon currently offline.
+- **Verified checkout:** Linux T3 development environment at `/home/t3dev/projects/dental-saas`. Historical transfer checkpoint toolchains: PHP 8.4 CLI, Composer 2.8, Node.js 24, npm 10.9, Git, `gh`, Python 3. Docker CLI present; Docker daemon currently offline.
 - **Database isolation & protection:** Local business MySQL on port 3306 is OFF by policy. Port 3307 prior recovery datadir is strictly protected, not categorically disposable. This machine must independently prove synthetic database isolation (dedicated disposable schema, loopback binding, verified ownership, clean teardown) before running database-backed tests.
 - **Local cleanup completed:** Developer-transfer cleanup removed 23,716 local files / 1,095,436,460 logical bytes. 8 recovery copies independently hash-verified off-host in private vault (`reconciled-recovery-copies-20261109`); 86 loose files lack proven remote copies from that scan. Transient test HTML/pyc files removed from `writable/`. Detailed receipts preserved in Git history (`9d967df2`, `83295f93`).
 - **Hostinger staging cleanup completed:** Codex completed the bounded ten-directory Hostinger staging retirement after authenticated off-host preservation: 2,061 unique inodes / 22,855,387 logical bytes removed under commit `78b444e4`, with production source and retained recovery records unchanged.

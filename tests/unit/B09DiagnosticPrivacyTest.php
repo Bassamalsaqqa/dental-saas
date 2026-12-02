@@ -1299,4 +1299,305 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
         $this->assertCapturedLogMatches('error', 'event=FINANCE_COGS_INSERT_FAILED fields=CodeIgniter\Database\MySQLi\Connection');
         $this->assertNoSentinelInCapturedLogs(['SENTINEL_COGS_SQL_ERR']);
     }
+
+    public function testPatientStoreChecksTransactionOwnershipAuditWriteAndCommitConfirmation(): void
+    {
+        $instancesRef = new \ReflectionProperty(Database::class, 'instances');
+        $savedInstances = $instancesRef->getValue(null);
+
+        $makeQuotaOkDb = static function (array $config = []) {
+            return new class ($config) extends \CodeIgniter\Database\MySQLi\Connection {
+                public $transDepth;
+                public $transStatus;
+                public int $startCalls = 0;
+                public int $commitCalls = 0;
+                public int $rollbackCalls = 0;
+                private bool $commitReturn;
+                private bool $commitThrows;
+                private bool $rollbackReturn;
+                private bool $rollbackThrows;
+
+                public function __construct(array $config)
+                {
+                    $this->transDepth = $config['initialDepth'] ?? 0;
+                    $this->transStatus = $config['initialStatus'] ?? true;
+                    $this->commitReturn = $config['commitReturn'] ?? true;
+                    $this->commitThrows = $config['commitThrows'] ?? false;
+                    $this->rollbackReturn = $config['rollbackReturn'] ?? true;
+                    $this->rollbackThrows = $config['rollbackThrows'] ?? false;
+                }
+
+                public function transStart(bool $testMode = false): bool
+                {
+                    $this->startCalls++;
+                    if ($this->transDepth > 0) {
+                        $this->transDepth++;
+                        return true;
+                    }
+                    $this->transDepth = 1;
+                    return true;
+                }
+
+                public function transStatus(): bool
+                {
+                    return (bool) $this->transStatus;
+                }
+
+                public function transCommit(): bool
+                {
+                    $this->commitCalls++;
+                    if ($this->commitThrows) {
+                        throw new \RuntimeException('SENTINEL_COMMIT_FAIL');
+                    }
+                    if (!$this->commitReturn) {
+                        return false;
+                    }
+                    $this->transDepth = max(0, $this->transDepth - 1);
+                    return true;
+                }
+
+                public function transRollback(): bool
+                {
+                    $this->rollbackCalls++;
+                    if ($this->rollbackThrows) {
+                        throw new \RuntimeException('SENTINEL_ROLLBACK_FAIL');
+                    }
+                    if (!$this->rollbackReturn) {
+                        return false;
+                    }
+                    $this->transDepth = max(0, $this->transDepth - 1);
+                    return true;
+                }
+
+                public function prefixTable(string $table = ''): string { return $table; }
+                public function escapeIdentifiers($item) { return $item; }
+                public function table($tableName)
+                {
+                    return new class ($tableName, $this) extends \CodeIgniter\Database\MySQLi\Builder {
+                        public function get(?int $limit = null, int $offset = 0, bool $reset = true)
+                        {
+                            return new class () {
+                                public function getRowArray($n = 0)
+                                {
+                                    return [
+                                        'id' => 1,
+                                        'plan_id' => 1,
+                                        'status' => 'active',
+                                        'start_at' => '2026-01-01 00:00:00',
+                                        'end_at' => '2099-01-01 00:00:00',
+                                    ];
+                                }
+                                public function getFirstRow($type = 'object')
+                                {
+                                    return [
+                                        'id' => 1,
+                                        'plan_id' => 1,
+                                        'status' => 'active',
+                                        'start_at' => '2026-01-01 00:00:00',
+                                        'end_at' => '2099-01-01 00:00:00',
+                                        'limits_json' => json_encode(['patients_active_max' => -1]),
+                                    ];
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        };
+
+        $validPost = [
+            'first_name' => 'Dana',
+            'last_name' => 'Saleh',
+            'email' => '',
+            'phone' => '0599123456',
+            'date_of_birth' => '1991-03-14',
+            'gender' => 'female',
+            'post_submit_action' => 'save_and_book',
+        ];
+
+        try {
+            // 1. Pre-existing outer transaction (transDepth = 1): refuse ownership, do not insert or roll back caller tx
+            $nestedDb = $makeQuotaOkDb(['initialDepth' => 1]);
+            $instancesRef->setValue(null, ['tests' => $nestedDb, 'default' => $nestedDb]);
+            $controllerNested = new Patient();
+            $mockPatNested = $this->createMock(PatientModel::class);
+            $mockPatNested->expects($this->never())->method('insert');
+            $this->setProtected($controllerNested, Patient::class, 'patientModel', $mockPatNested);
+            $this->attachRequest($controllerNested, 'patient/store', $validPost, [], true, 'en');
+            $nestedRes = $controllerNested->store();
+            $nestedJson = json_decode((string) $nestedRes->getBody(), true);
+            $this->assertSame(500, $nestedRes->getStatusCode());
+            $this->assertFalse($nestedJson['success']);
+            $this->assertFalse($nestedJson['uncertain']);
+            $this->assertArrayNotHasKey('patient_id', $nestedJson);
+            $this->assertSame(0, $nestedDb->startCalls);
+            $this->assertSame(0, $nestedDb->rollbackCalls);
+            $this->assertSame(1, $nestedDb->transDepth);
+
+            // Every early rollback failure must enter uncertainty handling, including false model inserts.
+            foreach (['validation', 'duplicate', 'insert'] as $failureStage) {
+                foreach ([true, false] as $ajax) {
+                    service('validation')->reset();
+                    $this->clearCapturedLogs();
+                    $rollbackDb = $makeQuotaOkDb(['rollbackReturn' => false]);
+                    $instancesRef->setValue(null, ['tests' => $rollbackDb, 'default' => $rollbackDb]);
+                    $controllerRollback = new Patient();
+                    $patientMock = $this->createMock(PatientModel::class);
+                    $patientMock->method('emailExistsInClinic')->willReturn($failureStage === 'duplicate');
+                    $patientMock->expects($failureStage === 'insert' ? $this->once() : $this->never())
+                        ->method('insert')->willReturn(false);
+                    $auditMock = $this->createMock(ActivityLogger::class);
+                    $auditMock->expects($this->never())->method('logPatientActivity');
+                    $this->setProtected($controllerRollback, Patient::class, 'patientModel', $patientMock);
+                    $this->setProtected($controllerRollback, Patient::class, 'activityLogger', $auditMock);
+                    $post = $validPost;
+                    if ($failureStage === 'validation') {
+                        $post['first_name'] = '';
+                    }
+                    $locale = $ajax ? 'ar' : 'en';
+                    session()->set('ui_locale', $locale);
+                    $this->attachRequest($controllerRollback, 'patient/store', $post, [], $ajax, $locale);
+                    $response = $controllerRollback->store();
+                    if ($ajax) {
+                        $json = json_decode((string) $response->getBody(), true);
+                        $this->assertSame(500, $response->getStatusCode(), $failureStage . ': ' . $response->getBody());
+                        $this->assertFalse($json['success']);
+                        $this->assertTrue($json['uncertain']);
+                        $this->assertArrayNotHasKey('patient_id', $json);
+                        $this->assertSame(lang('Studio.createUnconfirmed', [], $locale), $json['message']);
+                    } else {
+                        $this->assertInstanceOf(RedirectResponse::class, $response);
+                        $this->assertStringNotContainsString('appointment/create', (string) $response->getHeaderLine('Location'));
+                        $this->assertSame(lang('Studio.createUnconfirmed', [], $locale), session()->getFlashdata('error'));
+                    }
+                    $this->assertSame(0, $rollbackDb->commitCalls);
+                    $this->assertSame(2, $rollbackDb->rollbackCalls);
+                    $this->assertSame(1, $rollbackDb->transDepth);
+                    $this->assertCapturedLogMatches('error', 'event=PATIENT_CREATE_ROLLBACK_FAILED');
+                }
+            }
+            service('validation')->reset();
+            session()->set('ui_locale', 'en');
+
+            // 2. Required audit write failure (logPatientActivity returns false) -> rollback, no commit, no booking redirect
+            $this->clearCapturedLogs();
+            $auditFailDb = $makeQuotaOkDb();
+            $instancesRef->setValue(null, ['tests' => $auditFailDb, 'default' => $auditFailDb]);
+            $controllerAuditFail = new Patient();
+            $mockPatAudit = $this->createMock(PatientModel::class);
+            $mockPatAudit->method('emailExistsInClinic')->willReturn(false);
+            $mockPatAudit->expects($this->exactly(2))->method('insert')->willReturn(707);
+            $mockPatAudit->method('getInsertID')->willReturn(707);
+            $mockLoggerFail = $this->createMock(ActivityLogger::class);
+            $mockLoggerFail->expects($this->exactly(2))->method('logPatientActivity')->willReturn(false);
+            $this->setProtected($controllerAuditFail, Patient::class, 'patientModel', $mockPatAudit);
+            $this->setProtected($controllerAuditFail, Patient::class, 'activityLogger', $mockLoggerFail);
+
+            $this->attachRequest($controllerAuditFail, 'patient/store', $validPost, [], true, 'en');
+            $auditAjaxRes = $controllerAuditFail->store();
+            $auditAjaxJson = json_decode((string) $auditAjaxRes->getBody(), true);
+            $this->assertSame(500, $auditAjaxRes->getStatusCode());
+            $this->assertFalse($auditAjaxJson['success']);
+            $this->assertFalse($auditAjaxJson['uncertain']);
+            $this->assertSame(lang('UI.patientSaveFailed', [], 'en'), $auditAjaxJson['message']);
+            $this->assertArrayNotHasKey('patient_id', $auditAjaxJson);
+
+            $this->attachRequest($controllerAuditFail, 'patient/store', $validPost, [], false, 'en');
+            $auditRedirectRes = $controllerAuditFail->store();
+            $this->assertInstanceOf(RedirectResponse::class, $auditRedirectRes);
+            $this->assertStringNotContainsString('appointment/create', (string) $auditRedirectRes->getHeaderLine('Location'));
+            $this->assertNull(session()->getFlashdata('success'));
+            $this->assertSame(lang('UI.patientSaveFailed', [], 'en'), session()->getFlashdata('error'));
+            $this->assertSame(0, $auditFailDb->commitCalls);
+            $this->assertSame(2, $auditFailDb->rollbackCalls);
+            $this->assertSame(0, $auditFailDb->transDepth);
+
+            // 3. False transCommit() return with successful rollback -> uncertain outcome, no patient_id, no booking redirect, no old input
+            $this->clearCapturedLogs();
+            $falseCommitDb = $makeQuotaOkDb(['commitReturn' => false]);
+            $instancesRef->setValue(null, ['tests' => $falseCommitDb, 'default' => $falseCommitDb]);
+            $controllerFalseCommit = new Patient();
+            $mockPatCommitFail = $this->createMock(PatientModel::class);
+            $mockPatCommitFail->method('emailExistsInClinic')->willReturn(false);
+            $mockPatCommitFail->expects($this->exactly(2))->method('insert')->willReturn(707);
+            $mockPatCommitFail->method('getInsertID')->willReturn(707);
+            $mockLoggerOk = $this->createMock(ActivityLogger::class);
+            $mockLoggerOk->expects($this->exactly(2))->method('logPatientActivity')->willReturn(901);
+            $this->setProtected($controllerFalseCommit, Patient::class, 'patientModel', $mockPatCommitFail);
+            $this->setProtected($controllerFalseCommit, Patient::class, 'activityLogger', $mockLoggerOk);
+
+            $this->attachRequest($controllerFalseCommit, 'patient/store', $validPost, [], true, 'en');
+            $falseCommitAjax = $controllerFalseCommit->store();
+            $falseCommitJson = json_decode((string) $falseCommitAjax->getBody(), true);
+            $this->assertSame(500, $falseCommitAjax->getStatusCode());
+            $this->assertFalse($falseCommitJson['success']);
+            $this->assertTrue($falseCommitJson['uncertain']);
+            $this->assertSame(lang('Studio.createUnconfirmed', [], 'en'), $falseCommitJson['message']);
+            $this->assertArrayNotHasKey('patient_id', $falseCommitJson);
+
+            $this->attachRequest($controllerFalseCommit, 'patient/store', $validPost, [], false, 'en');
+            $falseCommitRedirect = $controllerFalseCommit->store();
+            $this->assertInstanceOf(RedirectResponse::class, $falseCommitRedirect);
+            $this->assertStringNotContainsString('appointment/create', (string) $falseCommitRedirect->getHeaderLine('Location'));
+            $this->assertNull(session()->getFlashdata('success'));
+            $this->assertSame(lang('Studio.createUnconfirmed', [], 'en'), session()->getFlashdata('error'));
+            $oldInput = session()->getFlashdata('_ci_old_input');
+            $this->assertSame([], $oldInput['post'] ?? []);
+            $this->assertSame(2, $falseCommitDb->commitCalls);
+            $this->assertSame(2, $falseCommitDb->rollbackCalls);
+
+            // 4. Commit throws AND rollback returns false -> uncertain outcome + logs both without raw leak
+            $this->clearCapturedLogs();
+            $doubleFailDb = $makeQuotaOkDb(['commitThrows' => true, 'rollbackReturn' => false]);
+            $instancesRef->setValue(null, ['tests' => $doubleFailDb, 'default' => $doubleFailDb]);
+            $controllerDoubleFail = new Patient();
+            $mockPatDouble = $this->createMock(PatientModel::class);
+            $mockPatDouble->method('emailExistsInClinic')->willReturn(false);
+            $mockPatDouble->expects($this->once())->method('insert')->willReturn(707);
+            $mockPatDouble->method('getInsertID')->willReturn(707);
+            $mockLoggerDouble = $this->createMock(ActivityLogger::class);
+            $mockLoggerDouble->expects($this->once())->method('logPatientActivity')->willReturn(901);
+            $this->setProtected($controllerDoubleFail, Patient::class, 'patientModel', $mockPatDouble);
+            $this->setProtected($controllerDoubleFail, Patient::class, 'activityLogger', $mockLoggerDouble);
+
+            session()->set('ui_locale', 'ar');
+            $this->attachRequest($controllerDoubleFail, 'patient/store', $validPost, [], true, 'ar');
+            $doubleRes = $controllerDoubleFail->store();
+            $doubleJson = json_decode((string) $doubleRes->getBody(), true);
+            $this->assertSame(500, $doubleRes->getStatusCode());
+            $this->assertFalse($doubleJson['success']);
+            $this->assertTrue($doubleJson['uncertain']);
+            $this->assertSame(lang('Studio.createUnconfirmed', [], 'ar'), $doubleJson['message']);
+            $this->assertArrayNotHasKey('patient_id', $doubleJson);
+            $this->assertCapturedLogMatches('error', 'event=PATIENT_CREATE_ROLLBACK_FAILED');
+            $this->assertCapturedLogMatches('error', 'event=PATIENT_CREATE_EXCEPTION exception=RuntimeException');
+            $this->assertNoSentinelInCapturedLogs(['SENTINEL_COMMIT_FAIL']);
+
+            // 5. Healthy confirmed commit -> returns patient_id (AJAX) and booking redirect (non-AJAX)
+            $this->clearCapturedLogs();
+            session()->set('ui_locale', 'en');
+            $okDb = $makeQuotaOkDb();
+            $instancesRef->setValue(null, ['tests' => $okDb, 'default' => $okDb]);
+            $controllerOk = new Patient();
+            $mockPatOk = $this->createMock(PatientModel::class);
+            $mockPatOk->method('emailExistsInClinic')->willReturn(false);
+            $mockPatOk->expects($this->once())->method('insert')->willReturn(707);
+            $mockPatOk->method('getInsertID')->willReturn(707);
+            $mockLoggerHealthy = $this->createMock(ActivityLogger::class);
+            $mockLoggerHealthy->expects($this->once())->method('logPatientActivity')->willReturn(901);
+            $this->setProtected($controllerOk, Patient::class, 'patientModel', $mockPatOk);
+            $this->setProtected($controllerOk, Patient::class, 'activityLogger', $mockLoggerHealthy);
+
+            $this->attachRequest($controllerOk, 'patient/store', $validPost, [], true, 'en');
+            $okAjax = $controllerOk->store();
+            $okJson = json_decode((string) $okAjax->getBody(), true);
+            $this->assertTrue($okJson['success']);
+            $this->assertSame(707, $okJson['patient_id']);
+            $this->assertSame(1, $okDb->commitCalls);
+            $this->assertSame(0, $okDb->rollbackCalls);
+            $this->assertSame(0, $okDb->transDepth);
+        } finally {
+            $instancesRef->setValue(null, $savedInstances);
+        }
+    }
 }

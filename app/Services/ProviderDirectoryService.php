@@ -25,8 +25,7 @@ class ProviderDirectoryService
             return false;
         }
 
-        $value = (new ClinicSchedulingSettings($this->db))->get($clinicId, 'dynamic_doctor_scheduling_enabled', '0');
-        return in_array($value, [true, 1, '1', 'true'], true);
+        return (new ClinicSchedulingSettings($this->db))->implementedMode($clinicId) !== ClinicSchedulingSettings::MODE_LEGACY;
 
     }
 
@@ -37,6 +36,15 @@ class ProviderDirectoryService
     {
         return $this->db->tableExists('clinic_provider_profiles')
             && $this->db->fieldExists('provider_user_id', 'appointments');
+    }
+
+    /** Schema readiness alone never activates a mode or certifies booking integration. */
+    public function isSchemaReadyForMode(string $mode): bool
+    {
+        ClinicSchedulingSettings::resolveMode($mode);
+        if ($mode === ClinicSchedulingSettings::MODE_LEGACY) return true;
+        return $this->isSchemaReady() && ($mode !== ClinicSchedulingSettings::MODE_CLINIC_ONLY
+            || (new ClinicRoomSchema($this->db))->isReady());
     }
 
     /**
@@ -200,11 +208,15 @@ class ProviderDirectoryService
     public function getBookingContext(int $clinicId): array
     {
         $enabled = $this->isEnabled($clinicId);
-        $schemaReady = $this->isSchemaReady();
+        $mode = (new ClinicSchedulingSettings($this->db))->mode($clinicId);
+        $schemaReady = $mode === ClinicSchedulingSettings::MODE_CLINIC_ONLY ? $this->isSchemaReadyForMode($mode) : $this->isSchemaReady();
+        $rooms = $mode === ClinicSchedulingSettings::MODE_CLINIC_ONLY && $schemaReady ? (new ClinicRoomDirectoryService($this->db))->listActive($clinicId) : [];
         $providers = ($enabled && $schemaReady && $clinicId > 0) ? array_values(array_filter($this->listForClinic($clinicId), static fn(array $provider): bool => $provider['is_bookable'] === true)) : [];
 
         return [
             'enabled'       => $enabled,
+            'mode'          => $mode,
+            'rooms'         => $rooms,
             'schema_ready'  => $schemaReady,
             'providers'     => $providers,
             'chair_options' => $enabled ? [] : $this->getLegacyChairOptions($clinicId),

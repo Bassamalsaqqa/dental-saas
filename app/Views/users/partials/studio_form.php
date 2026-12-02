@@ -1,4 +1,4 @@
-<?php $currentRoleId='';if($userEditing){if(!empty($editedUser->roles)&&is_array($editedUser->roles))$currentRoleId=$editedUser->roles[0]['role_id']??'';elseif(!empty($editedUser->current_role_id))$currentRoleId=$editedUser->current_role_id;}$selectedRole=old('role',$currentRoleId); ?>
+<?php $fieldErrors=is_array(session('errors'))?session('errors'):[]; $currentRoleId='';if($userEditing){if(!empty($editedUser->roles)&&is_array($editedUser->roles))$currentRoleId=$editedUser->roles[0]['role_id']??'';elseif(!empty($editedUser->current_role_id))$currentRoleId=$editedUser->current_role_id;}$selectedRole=old('role',$currentRoleId); ?>
 <section class="form-section">
 <header>
 <h2>
@@ -13,17 +13,18 @@
 <div class="staff-identity-grid">
 <?php foreach([['first_name','firstNameRequired','text'],['last_name','lastNameRequired','text'],['email','emailRequired','email'],['phone','phone','tel'],['hire_date','hireDateRequired','date']] as [$field,$label,$type]): ?>
 <div class="form-field">
-<label for="<?= $userEditing?'display_':'' ?>
-<?= $field ?>">
+<?php if(!$userEditing): ?><label for="<?= $field ?>">
 <?= esc(lang('UserRole.'.$label)) ?>
-</label>
+</label><?php endif; ?>
 <?php if($userEditing): ?>
-<input id="display_<?= $field ?>" type="text" value="<?= esc($field==='hire_date'?(!empty($editedUser->hire_date)?formatDate((string)$editedUser->hire_date):lang('UserRole.na')):($editedUser->$field??''),'attr') ?>" readonly disabled>
+<dl class="account-facts"><div><dt><?= esc(lang('UserRole.'.(['first_name'=>'firstName','last_name'=>'lastName','email'=>'email'][$field]??$label))) ?></dt><dd><?= esc($field==='hire_date'?(!empty($editedUser->hire_date)?formatDate((string)$editedUser->hire_date):lang('UserRole.na')):(($editedUser->$field??'')?:lang('UserRole.na'))) ?></dd></div></dl>
 <?php else: ?>
-<input type="<?= $type ?>" id="<?= $field ?>" name="<?= $field ?>" value="<?= esc(old($field,$field==='hire_date'?date('Y-m-d'):''),'attr') ?>" <?= $field==='phone'?'':'required' ?> <?= in_array($type,['email','tel','date'],true)?'dir="ltr"':'' ?> <?= $field==='email'?'data-user-email-check data-password-targets="#password,#password_confirm" data-existing-note-target="#users-email-exists-note"':'' ?>>
+<input type="<?= $type ?>" id="<?= $field ?>" name="<?= $field ?>" <?= isset($fieldErrors[$field])?'aria-invalid="true" aria-describedby="'.esc($field,'attr').'-error"':'' ?> value="<?= esc(old($field,$field==='hire_date'?date('Y-m-d'):''),'attr') ?>" <?= $field==='phone'?'':'required' ?> <?= in_array($type,['email','tel','date'],true)?'dir="ltr"':'' ?> <?= $field==='email'?'data-user-email-check data-password-targets="#password,#password_confirm" data-existing-note-target="#users-email-exists-note"':'' ?>>
 <?php endif; ?>
+<?= view('users/partials/field_error',['field'=>$field,'fieldErrors'=>$fieldErrors]) ?>
 </div>
 <?php endforeach; ?>
+<?php if($userEditing): ?><div class="form-field"><dl class="account-facts"><div><dt><?= esc(lang('UserRole.department')) ?></dt><dd><?= esc($departments[$editedUser->department??'']??(($editedUser->department??'')?:lang('UserRole.na'))) ?></dd></div></dl></div><?php endif; ?>
 </div>
 </section>
 <?php if(!$userEditing): ?>
@@ -39,13 +40,14 @@
 <label for="<?= $field ?>">
 <?= esc(lang('UserRole.'.$label)) ?>
 </label>
-<input id="<?= $field ?>" name="<?= $field ?>" type="password" autocomplete="new-password" dir="ltr" required>
+<input id="<?= $field ?>" name="<?= $field ?>" type="password" <?= isset($fieldErrors[$field])?'aria-invalid="true" aria-describedby="'.esc($field,'attr').'-error"':'' ?> autocomplete="new-password" dir="ltr" required>
 <?php if($field==='password'): ?>
 <p id="users-email-exists-note" class="field-error hidden" role="status">
 <span data-note-text>
 </span>
 </p>
 <?php endif; ?>
+<?= view('users/partials/field_error',['field'=>$field,'fieldErrors'=>$fieldErrors]) ?>
 </div>
 <?php endforeach; ?>
 </div>
@@ -62,7 +64,7 @@
 <label for="role">
 <?= esc(lang('UserRole.roleRequired')) ?>
 </label>
-<select id="role" name="role" required>
+<select id="role" name="role" required <?= isset($fieldErrors['role'])?'aria-invalid="true" aria-describedby="role-error"':'' ?>>
 <option value="">
 <?= esc(lang('UserRole.selectRole')) ?>
 </option>
@@ -73,14 +75,13 @@
 </option>
 <?php endforeach; ?>
 </select>
+<?= view('users/partials/field_error',['field'=>'role','fieldErrors'=>$fieldErrors]) ?>
 </div>
+<?php if(!$userEditing): ?>
 <div class="form-field">
 <label for="<?= $userEditing?'display_department':'department' ?>">
 <?= esc(lang('UserRole.department')) ?>
 </label>
-<?php if($userEditing): ?>
-<input id="display_department" value="<?= esc($departments[$editedUser->department??'']??($editedUser->department??lang('UserRole.na')),'attr') ?>" disabled readonly>
-<?php else: ?>
 <select id="department" name="department">
 <option value="">
 <?= esc(lang('UserRole.selectDepartment')) ?>
@@ -91,21 +92,9 @@
 </option>
 <?php endforeach; ?>
 </select>
-<?php endif; ?>
-</div>
-<?php if(!$userEditing): ?>
-<div class="form-field">
-<label for="status">
-<?= esc(lang('UserRole.statusRequired')) ?>
-</label>
-<select id="status" name="status" required>
-<?php foreach(['active','inactive','suspended'] as $status): ?>
-<option value="<?= $status ?>" <?= old('status','active')===$status?'selected':'' ?>>
-<?= esc(lang('UserRole.'.$status)) ?>
-</option>
-<?php endforeach; ?>
-</select>
+<?= view('users/partials/field_error',['field'=>'department','fieldErrors'=>$fieldErrors]) ?>
 </div>
 <?php endif; ?>
+
 </div>
 </section>

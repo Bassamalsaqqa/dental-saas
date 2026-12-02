@@ -254,6 +254,172 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
         $this->assertArrayHasKey('last_name', $json['error']['details']['fields'] ?? []);
     }
 
+    public function testRequiredAuditWriteFailureRollsBackPatientAndPreventsBookingRedirect(): void
+    {
+        [$user, $clinicId] = $this->createTenantFixture();
+        $this->withLoggedInSession($user, [
+            'active_clinic_id' => $clinicId,
+            'logged_in' => true,
+        ]);
+
+        $beforePatients = $this->db->table('patients')->where('clinic_id', $clinicId)->countAllResults();
+        $beforeAudits = $this->db->table('activity_logs')->where('clinic_id', $clinicId)->countAllResults();
+
+        $triggerName = 'trg_test_fail_audit_insert_' . bin2hex(random_bytes(3));
+        $suffix = bin2hex(random_bytes(3));
+        $payload = [
+            'first_name' => 'AuditFail' . $suffix,
+            'last_name' => 'Rollback' . $suffix,
+            'email' => 'auditfail-' . $suffix . '@example.test',
+            'phone' => '0597' . random_int(100000, 999999),
+            'date_of_birth' => '1993-04-10',
+            'gender' => 'female',
+            'post_submit_action' => 'save_and_book',
+        ];
+
+        try {
+            $this->db->query(
+                "CREATE TRIGGER `{$triggerName}` BEFORE INSERT ON `activity_logs` FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'SYNTHETIC_AUDIT_WRITE_FAIL'"
+            );
+
+            // 1. Native save_and_book submission: must NOT create patient or redirect to booking
+            $response = $this->postWithCsrf('/patient/store', $payload);
+            $response->assertRedirect();
+            $redirectUrl = (string) $response->getRedirectUrl();
+            $this->assertStringNotContainsString('appointment/create', $redirectUrl);
+            $this->assertNull(session('success'));
+            $this->assertSame(lang('UI.patientSaveFailed'), session('error'));
+
+            // 2. AJAX quick-intake submission: must return 500 JSON failure without patient_id
+            $security = service('security');
+            $securityConfig = config('Security');
+            $tokenName = (string) $securityConfig->tokenName;
+            $tokenHash = (string) $security->getHash();
+            $cookieName = (string) $securityConfig->cookieName;
+
+            $ajaxResponse = $this
+                ->withHeaders([
+                    'X-Requested-With' => 'XMLHttpRequest',
+                    'Accept' => 'application/json',
+                    'Cookie' => $cookieName . '=' . $tokenHash,
+                    'X-CSRF-TOKEN' => $tokenHash,
+                ])
+                ->post('/patient/store', $payload + [$tokenName => $tokenHash]);
+
+            $ajaxResponse->assertStatus(500);
+            $json = json_decode((string) $ajaxResponse->getJSON(), true);
+            $this->assertIsArray($json);
+            $this->assertFalse($json['success']);
+            $this->assertFalse($json['uncertain']);
+            $this->assertArrayNotHasKey('patient_id', $json);
+
+            // Real SQL check: zero patients and zero activity logs committed
+            $afterPatients = $this->db->table('patients')->where('clinic_id', $clinicId)->countAllResults();
+            $afterAudits = $this->db->table('activity_logs')->where('clinic_id', $clinicId)->countAllResults();
+            $this->assertSame($beforePatients, $afterPatients, 'Patient insert must roll back when required audit write fails');
+            $this->assertSame($beforeAudits, $afterAudits, 'Zero audit rows may remain after rollback');
+        } finally {
+            $this->db->query("DROP TRIGGER IF EXISTS `{$triggerName}`");
+        }
+    }
+
+    public function testFalseCommitAndRollbackFailureThroughRoutedPatientStoreEmitUncertainWithoutIdOrBooking(): void
+    {
+        [$user, $clinicId] = $this->createTenantFixture();
+        $this->withLoggedInSession($user, [
+            'active_clinic_id' => $clinicId,
+            'logged_in' => true,
+        ]);
+
+        $beforePatients = $this->db->table('patients')->where('clinic_id', $clinicId)->countAllResults();
+        $beforeAudits = $this->db->table('activity_logs')->where('clinic_id', $clinicId)->countAllResults();
+
+        $instancesRef = new \ReflectionProperty(\Config\Database::class, 'instances');
+        $savedInstances = $instancesRef->getValue(null);
+        $testsCfg = (new \Config\Database())->tests;
+
+        $makeFaultyCommitDb = static function (bool $rollbackShouldSucceed) use ($testsCfg) {
+            if (!class_exists(FaultyCommitResult::class, false)) {
+                class_alias(\CodeIgniter\Database\MySQLi\Result::class, FaultyCommitResult::class);
+            }
+            if (!class_exists(FaultyCommitBuilder::class, false)) {
+                class_alias(\CodeIgniter\Database\MySQLi\Builder::class, FaultyCommitBuilder::class);
+            }
+            $cfg = $testsCfg;
+            $cfg['rollbackOk'] = $rollbackShouldSucceed;
+            return new FaultyCommitConnection($cfg);
+        };
+
+        $suffix = bin2hex(random_bytes(3));
+        $payload = [
+            'first_name' => 'FalseCommit' . $suffix,
+            'last_name' => 'Routed' . $suffix,
+            'email' => 'falsecommit-' . $suffix . '@example.test',
+            'phone' => '0596' . random_int(100000, 999999),
+            'date_of_birth' => '1992-07-19',
+            'gender' => 'male',
+            'post_submit_action' => 'save_and_book',
+        ];
+
+        try {
+            // 1. False commit return with clean SQL rollback: routed native save_and_book must NOT advertise ID or booking redirect
+            $faultyDb1 = $makeFaultyCommitDb(true);
+            $instancesRef->setValue(null, ['tests' => $faultyDb1, 'default' => $faultyDb1]);
+
+            $redirectRes = $this->postWithCsrf('/patient/store', $payload);
+            $redirectRes->assertRedirect();
+            $this->assertStringNotContainsString('appointment/create', (string) $redirectRes->getRedirectUrl());
+            $this->assertNull(session('success'));
+            $this->assertSame(lang('Studio.createUnconfirmed'), session('error'));
+            $this->assertSame([], (session('_ci_old_input')['post'] ?? []));
+            $this->assertSame(1, $faultyDb1->commitAttempts);
+            $this->assertSame(1, $faultyDb1->rollbackAttempts);
+            $faultyDb1->close();
+
+            // Restore live connection to assert zero committed rows in MariaDB
+            $instancesRef->setValue(null, $savedInstances);
+            $this->assertSame($beforePatients, $this->db->table('patients')->where('clinic_id', $clinicId)->countAllResults());
+            $this->assertSame($beforeAudits, $this->db->table('activity_logs')->where('clinic_id', $clinicId)->countAllResults());
+
+            // 2. False commit AND failed rollback on routed AJAX request: uncertain=true, no patient_id, HTTP 500
+            $faultyDb2 = $makeFaultyCommitDb(false);
+            $instancesRef->setValue(null, ['tests' => $faultyDb2, 'default' => $faultyDb2]);
+
+            $security = service('security');
+            $securityConfig = config('Security');
+            $tokenName = (string) $securityConfig->tokenName;
+            $tokenHash = (string) $security->getHash();
+            $cookieName = (string) $securityConfig->cookieName;
+
+            $ajaxRes = $this
+                ->withHeaders([
+                    'X-Requested-With' => 'XMLHttpRequest',
+                    'Accept' => 'application/json',
+                    'Cookie' => $cookieName . '=' . $tokenHash,
+                    'X-CSRF-TOKEN' => $tokenHash,
+                ])
+                ->post('/patient/store', $payload + [$tokenName => $tokenHash]);
+
+            $ajaxRes->assertStatus(500);
+            $json = json_decode((string) $ajaxRes->getJSON(), true);
+            $this->assertIsArray($json);
+            $this->assertFalse($json['success']);
+            $this->assertTrue($json['uncertain']);
+            $this->assertSame(lang('Studio.createUnconfirmed'), $json['message']);
+            $this->assertArrayNotHasKey('patient_id', $json);
+            $this->assertSame(1, $faultyDb2->commitAttempts);
+            $this->assertSame(1, $faultyDb2->rollbackAttempts);
+
+            // Clean up any open transaction on $faultyDb2 before closing
+            if ($faultyDb2->connID) {
+                @$faultyDb2->connID->rollback();
+            }
+            $faultyDb2->close();
+        } finally {
+            $instancesRef->setValue(null, $savedInstances);
+        }
+    }
+
     private function createTenantFixture(): array
     {
         $user = $this->createUser();
@@ -501,5 +667,34 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
         }
 
         $this->db->table($table)->whereIn('id', $ids)->delete();
+    }
+}
+
+final class FaultyCommitConnection extends \CodeIgniter\Database\MySQLi\Connection
+{
+    public int $commitAttempts = 0;
+    public int $rollbackAttempts = 0;
+    private bool $rollbackOk;
+
+    public function __construct(array $params)
+    {
+        $this->rollbackOk = (bool) ($params['rollbackOk'] ?? true);
+        unset($params['rollbackOk']);
+        parent::__construct($params);
+    }
+
+    protected function _transCommit(): bool
+    {
+        $this->commitAttempts++;
+        return false;
+    }
+
+    protected function _transRollback(): bool
+    {
+        $this->rollbackAttempts++;
+        if (!$this->rollbackOk) {
+            return false;
+        }
+        return parent::_transRollback();
     }
 }

@@ -221,7 +221,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $batch2 = $examModel->getAssociatedByAppointmentIdsForClinic($this->clinic, [$aptId]);
         self::assertCount(2, $batch2[$aptId]);
 
-        $action2 = $resolver->resolve($this->clinic, $aptRow, $batch2[$aptId], true, true, 'dashboard');
+        $action2 = $resolver->resolve($this->clinic, $aptRow, $batch2[$aptId], true, true, 'dashboard', true);
         self::assertSame('workspace', $action2['type']);
         self::assertSame(2, $action2['count']);
         self::assertNull($action2['examination_id']);
@@ -522,5 +522,59 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $redirectUrl = (string) $postMalicious->response()->getHeaderLine('Location');
         self::assertStringNotContainsString('evil.com', $redirectUrl);
         self::assertMatchesRegularExpression('/examination\/\d+/', $redirectUrl);
+    }
+
+    /**
+     * Runtime Case F (B07):
+     * Multiple (>1) associated examinations must independently require patients.view.
+     * A custom role with appointments.view + examinations.view WITHOUT patients.view
+     * must receive the authorized appointment/{id} fallback instead of patient/{id}?tab=examinations,
+     * and direct GET patient/{id}?tab=examinations must be denied while GET appointment/{id} succeeds.
+     */
+    public function testCaseF_MultipleExamsRequiresPatientsViewWithAuthorizedFallbackAndRoutedAccess(): void
+    {
+        $aptId = $this->createAppointment('in_chair');
+        $this->createExamination(['appointment_id' => $aptId]);
+        $this->createExamination(['appointment_id' => $aptId]);
+
+        // 1. Custom role: dashboard.view + appointments.view + appointments.edit + examinations.view, WITHOUT patients.view
+        $this->grantPermission('dashboard', 'view');
+        $this->grantPermission('appointments', 'view');
+        $this->grantPermission('appointments', 'edit');
+        $this->grantPermission('examinations', 'view');
+        $this->revokePermission('patients', 'view');
+        $this->login();
+
+        $dashNoPatients = $this->withSession(session()->get())->get('dashboard');
+        $dashNoPatients->assertStatus(200);
+        $bodyNoPatients = (string) $dashNoPatients->response()->getBody();
+        self::assertStringContainsString('data-visit-id="' . $aptId . '"', $bodyNoPatients);
+        self::assertStringContainsString('data-encounter-type="fallback"', $bodyNoPatients);
+        self::assertStringNotContainsString('tab=examinations', $bodyNoPatients);
+        self::assertStringNotContainsString('Patient examinations', $bodyNoPatients);
+        self::assertMatchesRegularExpression('/appointment(?:\/|&#x2F;)' . $aptId . '/', $bodyNoPatients);
+
+        // Authorized fallback route must return 200 OK
+        $fallbackRes = $this->withSession(session()->get())->get('appointment/' . $aptId . '?return_to=dashboard');
+        $fallbackRes->assertStatus(200);
+
+        // Unauthorized patient workspace destination must be denied by server filter
+        $deniedPatientRes = $this->withSession(session()->get())->get('patient/' . $this->patient . '?tab=examinations');
+        $deniedPatientRes->assertRedirect();
+        $deniedPatientRes->assertSessionHas('error', 'You do not have permission to access this resource.');
+
+        // 2. Grant patients.view -> dashboard now links to patient/{id}?tab=examinations and route returns 200 OK
+        $this->grantPermission('patients', 'view');
+        $this->login();
+
+        $dashWithPatients = $this->withSession(session()->get())->get('dashboard');
+        $dashWithPatients->assertStatus(200);
+        $bodyWithPatients = (string) $dashWithPatients->response()->getBody();
+        self::assertStringContainsString('data-encounter-type="workspace"', $bodyWithPatients);
+        self::assertMatchesRegularExpression('/patient(?:\/|&#x2F;)' . $this->patient . '(?:\?|&#x3F;)tab(?:=|&#x3D;)examinations/', $bodyWithPatients);
+        self::assertStringContainsString('Patient examinations', $bodyWithPatients);
+
+        $allowedPatientRes = $this->withSession(session()->get())->get('patient/' . $this->patient . '?tab=examinations');
+        $allowedPatientRes->assertStatus(200);
     }
 }

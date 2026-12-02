@@ -107,7 +107,7 @@ final class AppointmentReschedulabilityService
         $dynamicEnabled = $batchContext['dynamicEnabled'] ?? (new ProviderDirectoryService($db))->isEnabled($clinicId);
         $hasPopulatedProvider = isset($row['provider_user_id']) && $row['provider_user_id'] !== null && $row['provider_user_id'] !== '';
 
-        if (!$dynamicEnabled && $hasPopulatedProvider) {
+        if (!$dynamicEnabled && ($hasPopulatedProvider || ClinicSchedulingSettings::positiveInt($row['room_id'] ?? null) !== null)) {
             return false;
         }
 

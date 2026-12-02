@@ -5,7 +5,7 @@ define('APPPATH', dirname(__DIR__, 3) . '/app/');
 $locale = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
 $scenario = $argv[2] ?? 'legacy';
 $translations = [];
-foreach (['UI','Studio','DoctorScheduling','DoctorSchedulingOutcome','DoctorScheduleSettings','Finance','UserRole'] as $group) {
+foreach (['ClinicRooms','UI','Studio','DoctorScheduling','DoctorSchedulingOutcome','DoctorScheduleSettings','Finance','UserRole'] as $group) {
     if (file_exists(APPPATH.'Language/'.$locale.'/'.$group.'.php')) {
         $translations[$group] = require APPPATH.'Language/'.$locale.'/'.$group.'.php';
     }
@@ -136,4 +136,18 @@ if ($scenario === 'edit') {
     $booking_context = ['enabled'=>true,'schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],'chair_options'=>[]];
     $errors = ['appointment_time' => 'The appointment_time field is required.'];
 }
+if (in_array($scenario,['clinic-create','clinic-multiple','clinic-edit','clinic-locked'],true)) {
+    $editing=in_array($scenario,['clinic-edit','clinic-locked'],true);
+    $booking_context=['enabled'=>true,'mode'=>'clinic_only','schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],
+        'rooms'=>[['id'=>31,'name'=>'غرفة ١'],['id'=>32,'name'=>'Room two']], 'chair_options'=>[]];
+    if ($scenario==='clinic-create') $booking_context['rooms']=[$booking_context['rooms'][0]];
+    if ($scenario==='clinic-multiple') $booking_context['providers'][]=['user_id'=>12,'name'=>'Other Doctor'];
+    if ($editing) {
+        $appointment=['id'=>40,'patient_id'=>5,'appointment_date'=>'2026-12-07','appointment_time'=>'10:00:00','duration'=>30,'appointment_type'=>'consultation',
+            'provider_user_id'=>11,'chair_name'=>'Original doctor','room_id'=>31,'room_name_snapshot'=>'Original room','notes'=>'Preserved'];
+        $slot_edit_context=str_repeat('a',64);$is_reschedulable=true;
+    }
+    if ($scenario==='clinic-locked') { $booking_context['providers']=[];$booking_context['rooms']=[];$is_reschedulable=false;$slot_edit_context=null; }
+}
+
 ?><!doctype html><html lang="<?= $locale ?>" dir="<?= $locale==='ar'?'rtl':'ltr' ?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><?php foreach(['studio','studio-theme','studio-scale','studio-forms','studio-care'] as $css): ?><link rel="stylesheet" href="/assets/css/<?= $css ?>.css"><?php endforeach; ?></head><body class="studio"><main style="padding:16px"><form class="studio-form booking-form"><?php require APPPATH.'Views/appointment/partials/studio_booking_fields.php'; ?></form></main></body></html>

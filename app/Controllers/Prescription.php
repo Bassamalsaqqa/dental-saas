@@ -129,19 +129,22 @@ class Prescription extends BaseController
             // Format data
             $data = [];
             foreach ($prescriptions as $prescription) {
+                $matchedPatient = array_key_exists('matched_patient_id', $prescription)
+                    ? !empty($prescription['matched_patient_id'])
+                    : true;
                 $data[] = [
                     'id' => intval($prescription['id'] ?? 0),
                     'prescription_id' => 'RX-' . str_pad($prescription['id'], 6, '0', STR_PAD_LEFT),
-                    'patient_name' => trim(($prescription['first_name'] ?? '') . ' ' . ($prescription['last_name'] ?? '')),
-                    'patient_number' => $prescription['patient_number'] ?? '',
-                    'gender' => $prescription['gender'] ?? 'other',
-                    'phone' => $prescription['phone'] ?? '',
+                    'patient_name' => $matchedPatient ? trim(($prescription['first_name'] ?? '') . ' ' . ($prescription['last_name'] ?? '')) : '',
+                    'patient_number' => $matchedPatient ? ($prescription['patient_number'] ?? '') : '',
+                    'gender' => $matchedPatient ? ($prescription['gender'] ?? 'other') : 'other',
+                    'phone' => $matchedPatient ? ($prescription['phone'] ?? '') : '',
                     'medication_name' => $prescription['medication_name'] ?? '',
                     'notes' => $prescription['notes'] ?? '',
                     'status' => $prescription['status'] ?? '',
                     'prescribed_date' => $prescription['prescribed_date'] ?? $prescription['created_at'] ?? '',
                     'prescribed_date_formatted' => formatDate($prescription['prescribed_date'] ?? $prescription['created_at'] ?? ''),
-                    'patient_id' => intval($prescription['patient_id'] ?? 0)
+                    'patient_id' => $matchedPatient ? intval($prescription['patient_id'] ?? 0) : 0
                 ];
             }
             
@@ -220,6 +223,11 @@ class Prescription extends BaseController
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
+        $patient = $this->resolveActiveClinicPatient((int) $clinicId, $this->request->getPost('patient_id'));
+        if (!$patient) {
+            return redirect()->back()->withInput()->with('error', 'Selected patient does not belong to the active clinic.');
+        }
+
         // Get medicines data
         $medicines = $this->request->getPost('medicines');
         
@@ -242,7 +250,7 @@ class Prescription extends BaseController
 
         $prescriptionData = [
             'clinic_id' => $clinicId,
-            'patient_id' => $this->request->getPost('patient_id'),
+            'patient_id' => (int) $patient['id'],
             'medication_name' => $medicinesJson, // Store as JSON
             'dosage' => '', // Not used in new structure
             'frequency' => '', // Not used in new structure
@@ -254,12 +262,15 @@ class Prescription extends BaseController
             'created_by' => $currentUserId,
         ];
 
-        if ($this->prescriptionModel->insert($prescriptionData)) {
+        try {
+            $inserted = $this->prescriptionModel->insert($prescriptionData);
+        } catch (\DomainException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
+
+        if ($inserted) {
             $prescriptionId = $this->prescriptionModel->getInsertID();
-            
-            // Get patient name for the activity log (scoped)
-            $patient = $this->patientModel->where('clinic_id', $clinicId)->find($prescriptionData['patient_id']);
-            $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
+            $patientName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')) ?: 'Unknown Patient';
             
             // Count medicines for description
             $medicineCount = count($medicines);
@@ -292,7 +303,7 @@ class Prescription extends BaseController
         }
 
         $prescription = $this->prescriptionModel->select('prescriptions.*, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as creator_first_name, users.last_name as creator_last_name')
-                    ->join('patients', 'patients.id = prescriptions.patient_id')
+                    ->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id')
                     ->join('users', 'users.id = prescriptions.created_by', 'left')
                     ->where('prescriptions.clinic_id', $clinicId)
                     ->where('patients.clinic_id', $clinicId)
@@ -382,6 +393,11 @@ class Prescription extends BaseController
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
+        $patient = $this->resolveActiveClinicPatient((int) $clinicId, $this->request->getPost('patient_id'));
+        if (!$patient) {
+            return redirect()->back()->withInput()->with('error', 'Selected patient does not belong to the active clinic.');
+        }
+
         // Get medicines data
         $medicines = $this->request->getPost('medicines');
         
@@ -400,7 +416,7 @@ class Prescription extends BaseController
         $medicinesJson = json_encode($medicines);
         
         $prescriptionData = [
-            'patient_id' => $this->request->getPost('patient_id'),
+            'patient_id' => (int) $patient['id'],
             'medication_name' => $medicinesJson, // Store as JSON
             'dosage' => '', // Not used in new structure
             'frequency' => '', // Not used in new structure
@@ -411,10 +427,14 @@ class Prescription extends BaseController
             'status' => $this->request->getPost('status'),
         ];
 
-        if ($this->prescriptionModel->update($id, $prescriptionData)) {
-            // Get patient name for the activity log (scoped)
-            $patient = $this->patientModel->where('clinic_id', $clinicId)->find($prescriptionData['patient_id']);
-            $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
+        try {
+            $updated = $this->prescriptionModel->update($id, $prescriptionData);
+        } catch (\DomainException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
+
+        if ($updated) {
+            $patientName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')) ?: 'Unknown Patient';
             
             // Count medicines for description
             $medicineCount = count($medicines);
@@ -500,7 +520,7 @@ class Prescription extends BaseController
         }
 
         $prescription = $this->prescriptionModel->select('prescriptions.*, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as creator_first_name, users.last_name as creator_last_name')
-                    ->join('patients', 'patients.id = prescriptions.patient_id')
+                    ->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id')
                     ->join('users', 'users.id = prescriptions.created_by', 'left')
                     ->where('prescriptions.clinic_id', $clinicId)
                     ->where('patients.clinic_id', $clinicId)
@@ -567,6 +587,23 @@ class Prescription extends BaseController
         ];
 
         return $this->response->setJSON($stats);
+    }
+
+    private function resolveActiveClinicPatient(int $clinicId, mixed $rawPatientId): ?array
+    {
+        if ((!is_int($rawPatientId) && !is_string($rawPatientId))
+            || !preg_match('/^[1-9][0-9]*$/D', (string) $rawPatientId)
+            || strlen((string) $rawPatientId) > 10
+            || (float) $rawPatientId > 2147483647) {
+            return null;
+        }
+
+        $patientId = (int) $rawPatientId;
+        if ($clinicId <= 0 || $patientId <= 0) {
+            return null;
+        }
+
+        return $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
     }
 
     private function getMedications()

@@ -1046,7 +1046,7 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $joinedAllSource = implode("\n", $outAllSource);
         $this->assertSame(0, $exitAllSource);
         $this->assertStringContainsString('Mode:               all-source', $joinedAllSource);
-        $this->assertStringContainsString('"current_source_included_count": 85', $joinedAllSource);
+        $this->assertStringContainsString('"current_source_included_count": 86', $joinedAllSource);
 
         // 3. Unsupported mode rejected
         $cmdBad = 'php ' . escapeshellarg(dirname(__DIR__, 2) . '/scripts/DeveloperSandboxBootstrap.php') . ' --mode=invalid-mode 2>&1';
@@ -1058,6 +1058,92 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $this->assertStringContainsString("CRITICAL REFUSAL: Unsupported mode 'invalid-mode'", $joinedBad);
     }
 
+    public function testCurrentManifestPreservesHistoricalAuthorityAndDormantRoomPlan(): void
+    {
+        $this->assertCount(85, DeveloperSandboxExecutor::REVIEWED_MIGRATION_MANIFEST);
+        $this->assertSame('7427b4a43984666596455103fee00ab40e6633d7', DeveloperSandboxExecutor::REVIEWED_FEATURE_COMMIT);
+        $manifest = DeveloperSandboxExecutor::CURRENT_REVIEWED_MIGRATION_MANIFEST;
+        $this->assertCount(86, $manifest);
+        foreach (DeveloperSandboxExecutor::REVIEWED_MIGRATION_MANIFEST as $file => $hash) {
+            $this->assertSame($hash, $manifest[$file]);
+        }
+        $room = '2026-12-02-000001_AddClinicSchedulingRooms.php';
+        $this->assertSame('8f956b8fd73cc2bae28f18d78cbeb3ee321c90b7021aeba62a2330e4f778dd7e', $manifest[$room]);
+        $check = DeveloperSandboxExecutor::verifyMigrationManifestAgainstReviewed();
+        $this->assertTrue($check['valid'], implode('; ', $check['errors']));
+        $this->assertSame(85, $check['historical_reviewed_files']);
+        $this->assertSame(86, $check['total_reviewed_files']);
+        $executor = new DeveloperSandboxExecutor();
+        $baseline = $executor->resolveMigrationPlan();
+        $all = $executor->resolveMigrationPlan(DeveloperSandboxExecutor::MODE_ALL_SOURCE);
+        $this->assertArrayNotHasKey($room, $baseline);
+        $this->assertTrue($all[$room]['is_dormant_optional']);
+        $this->assertSame($manifest[$room], $all[$room]['pinned_hash']);
+        $this->assertSame(array_keys($manifest), array_keys($all));
+        $this->assertSame(array_keys(array_diff_key($manifest, array_flip(DeveloperSandboxExecutor::EXCLUDED_MIGRATIONS))), array_keys($baseline));
+    }
+
+    public function testInvalidCurrentSourceInventoryRefusesBothPlansWithoutWrites(): void
+    {
+        $room = '2026-12-02-000001_AddClinicSchedulingRooms.php';
+        foreach (['tampered', 'missing', 'unreviewed'] as $case) {
+            $dir = $this->trackTestDir(sys_get_temp_dir() . '/denta_manifest_' . bin2hex(random_bytes(6)));
+            mkdir($dir, 0700);
+            foreach (DeveloperSandboxExecutor::CURRENT_REVIEWED_MIGRATION_MANIFEST as $file => $hash) {
+                if ($case === 'missing' && $file === $room) continue;
+                copy(dirname(__DIR__, 2) . '/app/Database/Migrations/' . $file, $dir . '/' . $file);
+            }
+            if ($case === 'tampered') file_put_contents($dir . '/' . $room, "\n// tampered", FILE_APPEND);
+            if ($case === 'unreviewed') file_put_contents($dir . '/2026-12-03-000001_Unreviewed.php', '<?php // unreviewed');
+            $snapshot = static function () use ($dir): array {
+                $files = glob($dir . '/*') ?: [];
+                return array_combine($files, array_map(static fn ($file) => hash_file('sha256', $file), $files));
+            };
+            $before = $snapshot();
+            $check = DeveloperSandboxExecutor::verifyMigrationManifestAgainstReviewed($dir);
+            $this->assertFalse($check['valid'], $case);
+            $expected = ['tampered' => 'hash mismatch', 'missing' => 'missing from disk', 'unreviewed' => 'Unreviewed or unexpected'];
+            $this->assertStringContainsString($expected[$case], implode('; ', $check['errors']));
+            foreach (DeveloperSandboxExecutor::SUPPORTED_MODES as $mode) {
+                try {
+                    $executor = new class($dir) extends DeveloperSandboxExecutor {
+                        public function __construct(private string $sourceDir) {}
+                        protected function migrationSourceDirectory(): string { return $this->sourceDir; }
+                    };
+                    $executor->resolveMigrationPlan($mode);
+                    $this->fail('Invalid inventory must refuse even when the room is excluded from baseline.');
+                } catch (\RuntimeException $e) {
+                    $this->assertStringContainsString('Pre-mutation migration manifest verification failed', $e->getMessage());
+                }
+                $this->assertSame($before, $snapshot(), 'Planning refusal must perform zero filesystem writes.');
+                $queries = [];
+                $db = $this->createUniversalMockDb($queries);
+                $journalDir = $this->trackTestDir(sys_get_temp_dir() . '/denta_manifest_stage_' . bin2hex(random_bytes(6)));
+                $context = DeveloperSandboxExecutor::createTestMockContext($db, $mode, $journalDir);
+                $this->advanceMockContextToPhase(new DeveloperSandboxExecutor(), $context, $db, \Scripts\DeveloperSandboxRunContext::PHASE_STAGE2_DONE);
+                $queries = []; // Only observe the refused stage, after mock-only setup.
+                $adapter = new class implements \Scripts\DeveloperSandboxMigrationAdapterInterface {
+                    public bool $invoked = false;
+                    public function runMigrationFile(string $f, string $n = 'App', string $g = 'default'): bool {
+                        $this->invoked = true;
+                        return true;
+                    }
+                };
+                try {
+                    $executor->executeStage3_ExecuteMigrations($context, $db, $adapter);
+                    $this->fail('Invalid inventory must refuse before invoking the migration runner.');
+                } catch (\RuntimeException $e) {
+                    $this->assertStringContainsString('Pre-mutation migration manifest verification failed', $e->getMessage());
+                }
+                $this->assertFalse($adapter->invoked);
+                foreach ($queries as [$sql]) {
+                    $this->assertMatchesRegularExpression('/^\s*(SELECT|SHOW)\b/i', $sql, 'Refused stage must issue zero mutation queries.');
+                }
+                $this->assertSame($before, $snapshot());
+            }
+        }
+    }
+
     public function testDeveloperSandboxExecutorStageDefinitions(): void
     {
         $executor = new DeveloperSandboxExecutor();
@@ -1067,7 +1153,7 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $this->assertCount(77, $baselinePlan, 'Production baseline mode must resolve exactly 77 migrations.');
 
         $allSourcePlan = $executor->resolveMigrationPlan('all-source');
-        $this->assertCount(85, $allSourcePlan, 'All-source mode must resolve all 85 migrations.');
+        $this->assertCount(86, $allSourcePlan, 'All-source mode must resolve all 86 migrations.');
 
         // Canonical settings definition
         $settings = $executor->getCanonicalSettingsDefinition();

@@ -1,7 +1,7 @@
 /* Availability is advisory. Existing locked server mutations remain authoritative. */
 (() => {
 const node=document.getElementById('booking-config');if(!node)return;
-const config=JSON.parse(node.textContent),date=document.getElementById('appointmentDate'),duration=document.getElementById('duration'),resource=document.querySelector('[data-appointment-provider],[data-appointment-chair]'),time=document.getElementById('appointmentTime'),feedback=document.getElementById('booking-slot-feedback'),retry=document.getElementById('booking-slot-retry');
+const config=JSON.parse(node.textContent),date=document.getElementById('appointmentDate'),duration=document.getElementById('duration'),resource=document.querySelector('[data-appointment-provider],[data-appointment-chair]'),room=document.querySelector('[data-appointment-room]'),time=document.getElementById('appointmentTime'),feedback=document.getElementById('booking-slot-feedback'),retry=document.getElementById('booking-slot-retry');
 let request=0,abort,initialized=false;
 const normalizeValidTime=value=>{const raw=String(value??'').trim();const match=raw.match(/^((?:[01]\d|2[0-3]):[0-5]\d)(?::00)?$/);return match?match[1]:'';};
 const originalTime=normalizeValidTime(config.originalTime);
@@ -15,14 +15,15 @@ async function load(){
  if(config.editing&&config.reschedulable===false&&time.disabled){markReady();return;}
  const desiredTime=initialized?(normalizeValidTime(time.value)||initialSelectedTime):initialSelectedTime;
  const version=++request;abort?.abort();abort=new AbortController();feedback.hidden=true;retry.hidden=true;
- const unchangedContext=Boolean(config.editing&&config.reschedulable===true&&originalTime!==''&&date.value===config.originalDate&&Number(duration.value)===Number(config.originalDuration)&&String(resource?.value??'')===String(config.originalResource??''));
- if(!date.value||!duration.value||!resource?.value||resource.disabled){
+ const unchangedContext=Boolean(config.editing&&config.reschedulable===true&&originalTime!==''&&date.value===config.originalDate&&Number(duration.value)===Number(config.originalDuration)&&String(resource?.value??'')===String(config.originalResource??'')&&(!room||String(room.value)===String(config.originalRoom??'')));
+ if(!date.value||!duration.value||!resource?.value||resource.disabled||(room&&(!room.value||room.disabled))){
   if(unchangedContext){options([{value:'',label:config.labels.select},{value:originalTime,display:originalTime+' ('+config.labels.current+')'}],desiredTime||originalTime);time.disabled=false;markReady();return;}
   options([{value:'',label:config.labels.prerequisites}]);time.disabled=true;return;
  }
  options([{value:'',label:config.labels.loading}]);time.disabled=true;
  try{
   const url=new URL(config.url,location.origin);url.searchParams.set('date',date.value);url.searchParams.set('duration',duration.value);url.searchParams.set(resource.hasAttribute('data-appointment-provider')?'provider_user_id':'chair_name',resource.value);
+  if(room)url.searchParams.set('room_id',room.value);
   if(config.editing&&Number(config.id)>0&&typeof config.slotEditContext==='string'&&/^[a-f0-9]{64}$/.test(config.slotEditContext)){url.searchParams.set('exclude_id',String(config.id));url.searchParams.set('edit_context',config.slotEditContext);}
   const response=await fetch(url,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'},signal:abort.signal});
   let data=null;try{data=await response.json();}catch(_){data=null;}
@@ -39,5 +40,5 @@ async function load(){
  }
 }
 node.closest('dialog')?.addEventListener('studio:create-open',load);document.addEventListener('studio:appointment-created',()=>{const notice=document.getElementById('booking-created-refresh');if(notice)notice.hidden=false;});
-[date,duration,resource].forEach(element=>element?.addEventListener('change',load));retry.addEventListener('click',load);load();
+[date,duration,resource,room].forEach(element=>element?.addEventListener('change',load));retry.addEventListener('click',load);load();
 })();

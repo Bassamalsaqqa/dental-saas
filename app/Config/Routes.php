@@ -661,6 +661,7 @@ $routes->group('settings', ['filter' => ['auth', 'tenant', 'subscription']], fun
     $routes->post('updateClinic', 'Settings::updateClinic', ['filter' => 'permission:settings,edit']);
     $routes->post('updateSystem', 'Settings::updateSystem', ['filter' => 'permission:settings,edit']);
     $routes->post('updateWorkingHours', 'Settings::updateWorkingHours', ['filter' => 'permission:settings,edit']);
+    $routes->post('rooms', 'Settings::updateRoom', ['filter' => 'permission:settings,edit']);
     $routes->post('update-provider-schedule', 'Settings::updateProviderSchedule', ['filter' => 'permission:settings,edit']);
     $routes->get('preview-schedule-impact', 'Settings::scheduleImpactEntry', ['filter' => 'permission:settings,edit']);
     $routes->post('preview-schedule-impact', 'Settings::previewScheduleImpact', ['filter' => 'permission:settings,edit']);

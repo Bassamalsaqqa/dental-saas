@@ -241,6 +241,21 @@ class RoleModel extends Model
         return $role;
     }
 
+    /** Scope role inspection before loading permission assignments. */
+    public function findReadableRole($roleId, $clinicId, bool $globalMode = false)
+    {
+        $builder = $this->builder()->where('id', $roleId);
+        if ($globalMode) {
+            $builder->where('clinic_id', null);
+        } elseif (filter_var($clinicId, FILTER_VALIDATE_INT) && (int) $clinicId > 0) {
+            $builder->groupStart()->where('clinic_id', $clinicId)
+                ->orWhere('clinic_id', null)->groupEnd()->where('slug !=', 'super_admin');
+        } else {
+            return null;
+        }
+        return $builder->get()->getRowArray();
+    }
+
     /**
      * Assign permission to role
      */
@@ -362,66 +377,92 @@ class RoleModel extends Model
      */
     public function getUsers($roleId, $clinicId = null)
     {
-        $db = $this->db;
-        $builder = $db->table('user_roles ur')
-                 ->select('u.*, ur.assigned_at, ur.expires_at, ur.is_active')
-                 ->join('users u', 'u.id = ur.user_id')
-                 ->where('ur.role_id', $roleId)
-                 ->where('ur.is_active', 1);
-
-        if ($clinicId) {
-            $builder->join('clinic_users cu', 'cu.user_id = u.id')
-                    ->where('cu.clinic_id', $clinicId);
+        if ($clinicId !== null) {
+            if ((int) $clinicId <= 0) {
+                return [];
+            }
+            return $this->db->table('clinic_users cu')
+                ->select('u.*, cu.created_at AS assigned_at, cu.status AS membership_status')
+                ->join('users u', 'u.id = cu.user_id')
+                ->where('cu.clinic_id', $clinicId)->where('cu.role_id', $roleId)
+                ->where('cu.status', 'active')->get()->getResultArray();
         }
-
-        return $builder->get()->getResultArray();
+        return $this->db->table('user_roles ur')
+            ->select('u.*, ur.assigned_at, ur.expires_at, ur.is_active')
+            ->join('users u', 'u.id = ur.user_id')->where('ur.role_id', $roleId)
+            ->where('ur.is_active', 1)->get()->getResultArray();
     }
 
-    /**
-     * Count users assigned to role (scoped to clinic if provided)
-     */
     public function getUserCount($roleId, $clinicId = null)
     {
-        $db = $this->db;
-        $builder = $db->table('user_roles ur')
-                 ->where('ur.role_id', $roleId)
-                 ->where('ur.is_active', 1);
-
-        if ($clinicId) {
-            $builder->join('clinic_users cu', 'cu.user_id = ur.user_id')
-                    ->where('cu.clinic_id', $clinicId);
+        if ($clinicId !== null) {
+            if ((int) $clinicId <= 0) {
+                return 0;
+            }
+            return $this->db->table('clinic_users')->where('clinic_id', $clinicId)
+                ->where('role_id', $roleId)->where('status', 'active')->countAllResults();
         }
-
-        return $builder->countAllResults();
+        return $this->db->table('user_roles')->where('role_id', $roleId)
+            ->where('is_active', 1)->countAllResults();
     }
 
-    /**
-     * Delete role (only if not system role and no users assigned)
-     */
+    /** Lock the same clinic/role rows used by ClinicMembershipService. */
+    protected function lockDeletionRole($id, $clinicId)
+    {
+        // Unsupported engines fail closed; SQLite tests override this lock seam explicitly.
+        if ($this->db->DBDriver !== 'MySQLi') {
+            throw new \RuntimeException('Role deletion requires MySQL row locks.');
+        }
+        if ($clinicId !== null) {
+            $clinic = $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
+            if (!$clinic) {
+                return null;
+            }
+        }
+        return $this->db->query('SELECT * FROM roles WHERE id = ? FOR UPDATE', [$id])->getRowArray();
+    }
+
+    /** Refuse every membership or legacy assignment reference, including inactive history. */
     public function deleteRole($id)
     {
+        if ($this->db->transDepth !== 0) {
+            return false;
+        }
         $role = $this->find($id);
-        
         if (!$role) {
             return false;
         }
-
-        // Cannot delete Super Admin role
-        if ($role['slug'] === 'super_admin') {
+        try {
+            if (!$this->db->transBegin()) {
+                return false;
+            }
+            $locked = $this->lockDeletionRole($id, $role['clinic_id']);
+            if (!$locked || $locked['clinic_id'] !== $role['clinic_id']
+                || $locked['slug'] === 'super_admin' || (int) $locked['is_system'] === 1) {
+                $this->db->transRollback();
+                return false;
+            }
+            // Locking reads see the latest committed references after the role lock is acquired.
+            $suffix = $this->db->DBDriver === 'MySQLi' ? ' FOR UPDATE' : '';
+            foreach (['clinic_users', 'user_roles'] as $table) {
+                if ($this->db->query('SELECT id FROM ' . $table . ' WHERE role_id = ?' . $suffix, [$id])->getRowArray()) {
+                    $this->db->transRollback();
+                    return false;
+                }
+            }
+            if (!$this->delete($id) || !$this->db->transStatus() || !$this->db->transCommit()) {
+                if ($this->db->transDepth > 0) {
+                    $this->db->transRollback();
+                }
+                return false;
+            }
+            return true;
+        } catch (\Throwable $e) {
+            if ($this->db->transDepth > 0) {
+                $this->db->transRollback();
+            }
             return false;
         }
-
-        // Cannot delete system roles
-        if ($role['is_system'] == 1) {
-            return false;
-        }
-
-        // Cannot delete if users are assigned
-        if ($this->getUserCount($id) > 0) {
-            return false;
-        }
-
-        return $this->delete($id);
     }
 
     /**

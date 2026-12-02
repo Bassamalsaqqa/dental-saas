@@ -19,3 +19,5 @@
 
 .visit-agenda{display:none}.visit-agenda>header{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.visit-agenda h2{font-size:var(--text-section);margin:0}.visit-agenda .visit-card{padding:20px;background:var(--color-surface);border-radius:var(--radius-panel)}.visit-agenda .visit-card h3{font-size:var(--studio-font-21,21px);white-space:normal;overflow-wrap:anywhere}.visit-agenda .visit-card-foot{flex-wrap:wrap}
 @media(max-width:768px){.visit-board{display:none}.visit-agenda{display:grid;gap:14px}.visit-filters{grid-template-columns:1fr 1fr}.visit-filters>div:nth-child(2){grid-column:1/-1}}
+
+@media(max-width:400px){.booking-resource-grid{grid-template-columns:minmax(0,1fr)}.booking-resource-grid>.form-field{grid-column:1/-1}}

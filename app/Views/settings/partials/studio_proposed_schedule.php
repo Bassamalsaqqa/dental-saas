@@ -7,6 +7,8 @@
             <?php if ($proposal['dynamic_doctor_scheduling_enabled'] === '0'): ?>
             <div><dt><?= esc(lang('DoctorScheduleSettings.legacyResources')) ?> (<?= esc($proposal['booking_chair_count']) ?>)</dt><dd><?= esc(implode(!empty($is_rtl) ? '، ' : ', ', $proposal['booking_chair_names'])) ?></dd></div>
             <?php endif; ?>
+        <?php elseif ($target_type === 'room_retirement'): ?>
+            <div><dt><?= esc(lang('ClinicRooms.retire')) ?></dt><dd><?= esc($target_label) ?> · #<?= (int) $proposal['room_id'] ?></dd></div>
         <?php else: ?>
             <?php foreach (['is_bookable' => 'bookable', 'is_clinician' => 'qualified'] as $field => $label): ?>
             <div><dt><?= esc(lang('DoctorScheduleSettings.' . $label)) ?></dt><dd><?= esc(lang('DoctorScheduleSettings.' . ($proposal[$field] ? 'yes' : 'no'))) ?></dd></div>

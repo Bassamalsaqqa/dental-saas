@@ -105,6 +105,7 @@
             const durationSelect = wrap.querySelector('[data-appointment-duration]');
             const chairSelect = wrap.querySelector('[data-appointment-chair]');
             const providerSelect = wrap.querySelector('[data-appointment-provider]');
+            const roomSelect = wrap.querySelector('[data-appointment-room]');
             const isDynamic = Boolean(providerSelect);
             const slotsUrl = wrap.dataset.slotsUrl || '';
             const labels = {
@@ -162,7 +163,7 @@
                 clearSlotError();
 
                 if (isDynamic) {
-                    if (!date || !duration || !providerUserId) {
+                    if (!date || !duration || !providerUserId || (roomSelect && (!roomSelect.value || roomSelect.disabled))) {
                         setOptions(timeSelect, [{ value: '', label: labels.prerequisites }]);
                         applyPendingAppointmentTime(wrap, timeSelect);
                         return;
@@ -207,6 +208,9 @@
                     targetUrl.searchParams.delete('provider_user_id');
                 }
 
+                if (roomSelect) targetUrl.searchParams.set('room_id', roomSelect.value);
+                else targetUrl.searchParams.delete('room_id');
+
                 const fetchOptions = {
                     credentials: 'same-origin',
                     headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -217,11 +221,17 @@
 
                 fetch(targetUrl.toString(), fetchOptions)
                     .then(async (response) => {
+                        if (requestId !== currentSlotRequestId) {
+                            return null;
+                        }
                         let payload = null;
                         try {
                             payload = await response.json();
                         } catch (_) {
                             payload = null;
+                        }
+                        if (requestId !== currentSlotRequestId) {
+                            return null;
                         }
                         if (payload === null || typeof payload !== 'object') {
                             throw new Error(labels.failed);
@@ -273,7 +283,7 @@
 
             wrap.__loadAppointmentSlots = loadSlots;
 
-            [dateInput, durationSelect, chairSelect, providerSelect].filter(Boolean).forEach((element) => {
+            [dateInput, durationSelect, chairSelect, providerSelect, roomSelect].filter(Boolean).forEach((element) => {
                 element.addEventListener('change', loadSlots);
                 element.addEventListener('input', loadSlots);
                 if (window.jQuery) {

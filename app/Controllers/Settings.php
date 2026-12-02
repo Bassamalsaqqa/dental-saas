@@ -126,6 +126,8 @@ class Settings extends BaseController
             'title' => 'System Settings',
             'settings' => $settings,
             'provider_settings' => $this->providerSettingsContext((int) $clinicId),
+            'room_settings' => (service('request')->getGet('tab') === 'hours' || $activeTab === 'hours')
+                ? (new \App\Services\ClinicRoomLifecycleService())->context((int) $clinicId) : ['ready' => false, 'rooms' => []],
             'schedule_impact_audit' => (new \App\Services\ScheduleImpactService())->getLatestAuditRecord((int) $clinicId),
             'active_tab' => $activeTab,
             'max_booking_chair_count' => $maxBookingChairCount,
@@ -369,7 +371,7 @@ class Settings extends BaseController
         $impact = new \App\Services\ScheduleImpactService();
         try {
             if (!$this->scheduleImpactSessionAllowed() || !is_string($targetType)
-                || !in_array($targetType, ['clinic_hours', 'provider_profile'], true)) throw new \DomainException('invalidInput');
+                || !in_array($targetType, ['clinic_hours', 'provider_profile', 'room_retirement'], true)) throw new \DomainException('invalidInput');
             if (($input['refresh_preview'] ?? null) === '1') {
                 $frozen = $input['proposed_dto_json'] ?? null;
                 if (!is_string($frozen)) throw new \DomainException('invalidInput');
@@ -382,6 +384,13 @@ class Settings extends BaseController
             $targetLabel = lang('UI.settingsOperations');
             if ($targetType === 'clinic_hours') {
                 $dto = $impact->validateProposedHoursDto($input, $clinicId);
+            } elseif ($targetType === 'room_retirement') {
+                $dto = $impact->validateRoomRetirementDto($input, $clinicId);
+                $targetId = $dto['room_id'];
+                $targetLabel = lang('ClinicRooms.retire');
+                foreach ((new \App\Services\ClinicRoomLifecycleService())->context($clinicId)['rooms'] as $room) {
+                    if ((int) $room['id'] === $targetId) { $targetLabel = $room['name']; break; }
+                }
             } else {
                 $targetId = \App\Services\ClinicSchedulingSettings::positiveInt($input['provider_user_id'] ?? null);
                 $member = null;
@@ -436,6 +445,10 @@ class Settings extends BaseController
             $proof = ['token' => $token, 'acknowledged' => ($input['acknowledged'] ?? null) === '1', 'dispositions' => $dispositions];
             if ($targetType === 'clinic_hours') {
                 $result = (new \App\Services\ClinicSchedulingConfigurationService())->configureHours($clinicId, $dto, $actorId, $proof);
+            } elseif ($targetType === 'room_retirement') {
+                $targetId = \App\Services\ClinicSchedulingSettings::positiveInt($input['target_id'] ?? null);
+                if ($targetId === null || $targetId !== \App\Services\ClinicSchedulingSettings::positiveInt($dto['room_id'] ?? null)) throw new \DomainException('invalidInput');
+                $result = (new \App\Services\ClinicRoomLifecycleService())->retire($clinicId, $actorId, $dto, $proof);
             } elseif ($targetType === 'provider_profile') {
                 $targetId = \App\Services\ClinicSchedulingSettings::positiveInt($input['target_id'] ?? null);
                 if ($targetId === null) throw new \DomainException('invalidInput');
@@ -475,7 +488,7 @@ class Settings extends BaseController
     {
         $settings = new \App\Services\ClinicSchedulingSettings(\Config\Database::connect());
         $hours = $settings->hours($clinicId);
-        $dto = ['working_hours_start' => $hours['start'], 'working_hours_end' => $hours['end'], 'working_days' => $hours['days'],
+        $dto = ['scheduling_mode' => $settings->mode($clinicId), 'working_hours_start' => $hours['start'], 'working_hours_end' => $hours['end'], 'working_days' => $hours['days'],
             'appointment_duration' => (string) $settings->get($clinicId, 'appointment_duration', '30'),
             'dynamic_doctor_scheduling_enabled' => (new \App\Services\ProviderDirectoryService())->isEnabled($clinicId) ? '1' : '0'];
         if ($dto['dynamic_doctor_scheduling_enabled'] === '0') {
@@ -501,6 +514,27 @@ class Settings extends BaseController
         }
         log_message('error', 'Schedule impact workflow failed.');
         return lang('DoctorScheduleSettings.saveFailed');
+    }
+
+    public function updateRoom()
+    {
+        try {
+            (new \App\Services\ClinicRoomLifecycleService())->save(
+                (int) session('active_clinic_id'), (int) ((new \App\Libraries\IonAuth())->getUserId() ?: 0),
+                $this->request->getPost('room_action'), $this->request->getPost('room_id'), $this->request->getPost('room_name')
+            );
+            return redirect()->to(base_url('settings?tab=hours#treatment-rooms'))->with('success', lang('ClinicRooms.saved'));
+        } catch (\Throwable $e) {
+            $key = $e instanceof \DomainException && in_array($e->getMessage(), ['invalidName', 'invalidInput', 'retirementUnavailable', 'schemaMissing', 'forbidden'], true)
+                ? $e->getMessage() : 'saveFailed';
+            $errors = [];
+            if ($key === 'invalidName') {
+                $id = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getPost('room_id'));
+                $errors['room-name-' . ($id ?? 'new')] = lang('ClinicRooms.invalidName');
+            }
+            return redirect()->to(base_url('settings?tab=hours#treatment-rooms'))->withInput()
+                ->with('errors', $errors)->with('error', lang('ClinicRooms.' . $key));
+        }
     }
 
     public function updateProviderSchedule()

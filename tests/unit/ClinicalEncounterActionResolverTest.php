@@ -46,7 +46,7 @@ final class ClinicalEncounterActionResolverTest extends CIUnitTestCase
             ],
         ];
 
-        $result = $this->resolver->resolve(1, $appointment, $associatedExams, true, true, 'dashboard');
+        $result = $this->resolver->resolve(1, $appointment, $associatedExams, true, true, 'dashboard', true);
 
         $this->assertSame('view', $result['type']);
         $this->assertSame(1, $result['count']);
@@ -138,7 +138,7 @@ final class ClinicalEncounterActionResolverTest extends CIUnitTestCase
             ],
         ];
 
-        $result = $this->resolver->resolve(1, $appointment, $associatedExams, true, true, 'dashboard');
+        $result = $this->resolver->resolve(1, $appointment, $associatedExams, true, true, 'dashboard', true);
 
         $this->assertSame('workspace', $result['type']);
         $this->assertSame(2, $result['count']);
@@ -182,7 +182,7 @@ final class ClinicalEncounterActionResolverTest extends CIUnitTestCase
         ];
 
         // All foreign/unrelated exams are filtered out, leaving 0 valid exams -> routes to create
-        $result = $this->resolver->resolve(1, $appointment, $associatedExams, true, true, 'dashboard');
+        $result = $this->resolver->resolve(1, $appointment, $associatedExams, true, true, 'dashboard', true);
 
         $this->assertSame('create', $result['type']);
         $this->assertSame(0, $result['count']);
@@ -347,5 +347,65 @@ final class ClinicalEncounterActionResolverTest extends CIUnitTestCase
         $this->assertSame(2, $result['count']);
         $this->assertSame('unauthorized', $result['state']);
         $this->assertSame('appointmentActionView', $result['label_key']);
+    }
+
+    public function testMultipleExamsWithoutPatientsViewPermissionFallsBackToAppointmentDetail(): void
+    {
+        $appointment = [
+            'id' => 105,
+            'clinic_id' => 1,
+            'patient_id' => 505,
+        ];
+        $associatedExams = [
+            [
+                'id' => 801,
+                'clinic_id' => 1,
+                'patient_id' => 505,
+                'appointment_id' => 105,
+            ],
+            [
+                'id' => 802,
+                'clinic_id' => 1,
+                'patient_id' => 505,
+                'appointment_id' => 105,
+            ],
+        ];
+
+        $explicitDenied = $this->resolver->resolve(1, $appointment, $associatedExams, true, true, 'dashboard', false);
+        $this->assertSame('fallback', $explicitDenied['type']);
+        $this->assertSame(2, $explicitDenied['count']);
+        $this->assertSame('unauthorized', $explicitDenied['state']);
+        $this->assertSame('appointmentActionView', $explicitDenied['label_key']);
+        $this->assertStringContainsString('appointment/105', $explicitDenied['url']);
+        $this->assertStringNotContainsString('patient/505', $explicitDenied['url']);
+
+        // Default omitted 7th parameter must also fail closed
+        $defaultDenied = $this->resolver->resolve(1, $appointment, $associatedExams, true, true, 'dashboard');
+        $this->assertSame('fallback', $defaultDenied['type']);
+        $this->assertSame('unauthorized', $defaultDenied['state']);
+        $this->assertStringContainsString('appointment/105', $defaultDenied['url']);
+    }
+
+    public function testSingleAndZeroExamsDoNotRequirePatientsViewPermission(): void
+    {
+        $appointment = [
+            'id' => 105,
+            'clinic_id' => 1,
+            'patient_id' => 505,
+        ];
+        $singleExam = [[
+            'id' => 801,
+            'clinic_id' => 1,
+            'patient_id' => 505,
+            'appointment_id' => 105,
+        ]];
+
+        $viewRes = $this->resolver->resolve(1, $appointment, $singleExam, true, false, 'dashboard', false);
+        $this->assertSame('view', $viewRes['type']);
+        $this->assertStringContainsString('examination/801', $viewRes['url']);
+
+        $createRes = $this->resolver->resolve(1, $appointment, [], false, true, 'dashboard', false);
+        $this->assertSame('create', $createRes['type']);
+        $this->assertStringContainsString('examination/create', $createRes['url']);
     }
 }

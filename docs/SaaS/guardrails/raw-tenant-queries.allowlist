@@ -40,8 +40,8 @@ app/Controllers/Reports.php:1400:        $providerPaymentRows = $this->db->table
 app/Controllers/Reports.php:1610:        $rows = $this->db->table('finances f')
 
 # Settings authority; canonical active clinic roster and clinic-scoped profiles.
-app/Controllers/Settings.php:579:        $rows = $db->table('clinic_users cu')->select('u.id AS user_id, u.first_name, u.last_name, u.email, r.slug AS role_slug')
-app/Controllers/Settings.php:584:        if ($ready) foreach ($db->table('clinic_provider_profiles')->where('clinic_id', $clinicId)->get()->getResultArray() as $profile) $profiles[(int) $profile['user_id']] = $profile;
+app/Controllers/Settings.php:613:        $rows = $db->table('clinic_users cu')->select('u.id AS user_id, u.first_name, u.last_name, u.email, r.slug AS role_slug')
+app/Controllers/Settings.php:618:        if ($ready) foreach ($db->table('clinic_provider_profiles')->where('clinic_id', $clinicId)->get()->getResultArray() as $profile) $profiles[(int) $profile['user_id']] = $profile;
 
 # Treatments-edit authority; checked parent-lock transaction and clinic/id-bound NOWAIT current identity validation.
 app/Controllers/Treatment.php:693:            $lockedQuery = $this->db->query(

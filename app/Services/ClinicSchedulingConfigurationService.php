@@ -30,15 +30,27 @@ class ClinicSchedulingConfigurationService
             $settings = $db->table('settings')->where('clinic_id', $clinicId)->get()->getResultArray();
             $values = [];
             foreach ($settings as $row) $values[$row['setting_key']] = $row;
-            $wasEnabled = in_array($values['dynamic_doctor_scheduling_enabled']['setting_value'] ?? '0', ['1', 'true'], true);
+            try {
+                $mode = (new ClinicSchedulingSettings($db))->implementedMode($clinicId);
+            } catch (\DomainException $e) {
+                throw new \DomainException('invalidInput');
+            }
+            $wasEnabled = $mode !== ClinicSchedulingSettings::MODE_LEGACY;
 
-            // Shared DTO validation and normalization
+            // Shared DTO validation also rejects compatibility-flag conflicts with explicit mode.
             unset($input[config('Security')->tokenName]);
             $data = $impactService->validateProposedHoursDto($input, $clinicId);
+            $proposedMode = $data['scheduling_mode'] ?? ($data['dynamic_doctor_scheduling_enabled'] === '1' ? ($mode === ClinicSchedulingSettings::MODE_CLINIC_ONLY ? $mode : ClinicSchedulingSettings::MODE_ADVANCED) : ClinicSchedulingSettings::MODE_LEGACY);
+            // Activation requires a separately authorized release workflow, never this settings endpoint.
+            if ($proposedMode === ClinicSchedulingSettings::MODE_CLINIC_ONLY && $mode !== $proposedMode) throw new \DomainException('forbidden');
             $enabled = ($data['dynamic_doctor_scheduling_enabled'] === '1');
 
             $schemaReady = $db->tableExists('clinic_provider_profiles') && $db->fieldExists('provider_user_id', 'appointments');
-            if ($enabled && !$schemaReady) throw new \DomainException('schemaMissing');
+            if ($proposedMode !== ClinicSchedulingSettings::MODE_CLINIC_ONLY && $db->fieldExists('room_id', 'appointments')
+                && $db->table('appointments')->where('clinic_id', $clinicId)->where('room_id IS NOT NULL', null, false)->countAllResults() > 0) {
+                throw new \DomainException('cannotDisable');
+            }
+            if ($enabled && (!$schemaReady || !(new ProviderDirectoryService($db))->isSchemaReadyForMode($proposedMode))) throw new \DomainException('schemaMissing');
             if (!$enabled && $schemaReady && $db->table('appointments')->where('clinic_id', $clinicId)->where('provider_user_id IS NOT NULL', null, false)->countAllResults() > 0) {
                 throw new \DomainException('cannotDisable');
             }
@@ -82,6 +94,7 @@ class ClinicSchedulingConfigurationService
             }
 
             $beforeConfig = [
+                'scheduling_mode' => $mode,
                 'working_hours_start' => $values['working_hours_start']['setting_value'] ?? '09:00',
                 'working_hours_end' => $values['working_hours_end']['setting_value'] ?? '17:00',
                 'appointment_duration' => $values['appointment_duration']['setting_value'] ?? '30',

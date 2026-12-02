@@ -49,6 +49,9 @@ class Appointment extends ResourceController
         if ($db->fieldExists('provider_user_id', 'appointments')) {
             $fields[] = 'provider_user_id';
         }
+        foreach (['room_id', 'room_name_snapshot'] as $field) {
+            if ($db->fieldExists($field, 'appointments')) $fields[] = $field;
+        }
 
         $data = $this->model->select(implode(', ', $fields))
             ->where('clinic_id', $clinicId)
@@ -89,6 +92,9 @@ class Appointment extends ResourceController
         $db = Database::connect();
         if ($db->fieldExists('provider_user_id', 'appointments')) {
             $fields[] = 'provider_user_id';
+        }
+        foreach (['room_id', 'room_name_snapshot'] as $field) {
+            if ($db->fieldExists($field, 'appointments')) $fields[] = $field;
         }
 
         $data = $this->model->select(implode(', ', $fields))
@@ -203,6 +209,7 @@ class Appointment extends ResourceController
             case 'APPOINTMENT_NOT_FOUND':
                 return $this->failNotFound($message);
             case 'SLOT_UNAVAILABLE':
+            case 'ROOM_NOT_AVAILABLE':
             case 'PROVIDER_NOT_WORKING':
             case 'OUTSIDE_WORKING_HOURS':
             case 'NON_WORKING_DAY':
@@ -215,6 +222,8 @@ class Appointment extends ResourceController
             case 'INVALID_TIME':
             case 'INVALID_DURATION':
             case 'INVALID_PATIENT':
+            case 'INVALID_ROOM':
+            case 'ROOM_REQUIRED':
             case 'INVALID_PROVIDER':
             case 'INVALID_PROCEDURE':
             case 'INVALID_APPOINTMENT_TYPE':

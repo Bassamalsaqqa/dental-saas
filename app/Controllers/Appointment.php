@@ -325,6 +325,7 @@ class Appointment extends BaseController
             'appointment_type' => $this->request->getPost('appointment_type'),
             'chair_name' => trim((string) $this->request->getPost('chair_name')),
             'provider_user_id' => $this->request->getPost('provider_user_id'),
+            'room_id' => $this->request->getPost('room_id'),
             'notes' => $this->request->getPost('notes'),
             'clinical_procedure_id' => $this->request->getPost('clinical_procedure_id'),
         ];
@@ -633,11 +634,13 @@ class Appointment extends BaseController
             'appointment_type' => $this->request->getPost('appointment_type'),
             'chair_name' => trim((string) $this->request->getPost('chair_name')),
             'provider_user_id' => $this->request->getPost('provider_user_id'),
+            'room_id' => $this->request->getPost('room_id'),
             'status' => (string) ($existingAppointment['status'] ?? 'scheduled'),
             'notes' => $this->request->getPost('notes'),
         ];
 
         if (!array_key_exists('provider_user_id',(array)$this->request->getPost())) unset($appointmentData['provider_user_id']);
+        if (!array_key_exists('room_id',(array)$this->request->getPost())) unset($appointmentData['room_id']);
 
         $currentUser = $this->getCurrentUser();
         $actorUserId = $currentUser ? (int) $currentUser->id : (session()->get('user_id') ? (int) session()->get('user_id') : 0);
@@ -1093,7 +1096,8 @@ class Appointment extends BaseController
             !empty($providerUserId) ? (int) $providerUserId : null,
             !empty($excludeId) ? (int) $excludeId : null,
             $chairName !== '' ? $chairName : null,
-            is_string($editContextToken) ? $editContextToken : null
+            is_string($editContextToken) ? $editContextToken : null,
+            \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('room_id'))
         );
 
         return $this->response->setJSON($timeSlots);

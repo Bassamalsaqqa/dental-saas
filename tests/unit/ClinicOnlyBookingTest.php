@@ -1,0 +1,237 @@
+<?php
+
+declare(strict_types=1);
+namespace Tests\Unit;
+
+use App\Libraries\ApiRuntimeContext;
+use App\Services\{AppointmentSchedulingService, ClinicSchedulingSettings, ClinicScheduleAvailabilityService, ClinicRoomDirectoryService, ProviderDirectoryService, ProviderScheduleService, PermissionService, ScheduleImpactService};
+use CodeIgniter\Database\{BaseConnection, BaseBuilder, BaseResult};
+use CodeIgniter\I18n\Time;
+use CodeIgniter\Test\CIUnitTestCase;
+
+/** Mock connection/in-memory rows only. No SQL server, HTTP, schema execution or services. */
+final class ClinicOnlyBookingTest extends CIUnitTestCase
+{
+    private BaseConnection $memoryDb;
+    private array $rows;
+    private array $queries;
+    private array $writes;
+    private array $settings;
+    private bool $eligible = true;
+    private array $rooms;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Time::setTestNow('2026-12-02 08:00:00', 'UTC');
+        ApiRuntimeContext::clear();
+        $this->rows = $this->queries = $this->writes = [];
+        $this->rooms = [['id'=>31,'clinic_id'=>7,'name'=>'Room original','is_active'=>1]];
+        $this->settings = ['scheduling_mode'=>'clinic_only','dynamic_doctor_scheduling_enabled'=>'1','timezone'=>'UTC',
+            'working_hours_start'=>'09:00','working_hours_end'=>'17:00','working_days'=>['wednesday','thursday']];
+        $this->memoryDb = $this->createMock(ClinicOnlyMemoryConnection::class);
+        $this->memoryDb->transDepth = 0;
+        $this->memoryDb->method('transBegin')->willReturnCallback(function () { $this->memoryDb->transDepth = 1; return true; });
+        foreach (['transCommit','transRollback'] as $method) $this->memoryDb->method($method)->willReturnCallback(function () { $this->memoryDb->transDepth = 0; return true; });
+        $this->memoryDb->method('transStatus')->willReturn(true);
+        $this->memoryDb->method('fieldExists')->willReturn(true);
+        $this->memoryDb->method('tableExists')->willReturn(false);
+        $this->memoryDb->method('insertID')->willReturn(50);
+        $this->memoryDb->method('query')->willReturnCallback(function ($sql, $params = []) {
+            $this->queries[] = [$sql,$params];
+            $data = [];
+            if (str_contains($sql,'FROM clinics')) $data = [['id'=>7,'status'=>'active']];
+            elseif (str_contains($sql,'FROM patients')) $data = [['id'=>5,'status'=>'active','first_name'=>'Synthetic','last_name'=>'Patient']];
+            elseif (str_contains($sql,'FROM clinic_rooms')) $data = array_values(array_filter($this->rooms, fn($r) => $r['clinic_id']===$params[0] && $r['id']===$params[1]));
+            elseif (str_contains($sql,'SELECT * FROM appointments')) $data = array_values(array_filter($this->rows, fn($r) => $r['id']===$params[0] && $r['clinic_id']===$params[1]));
+            elseif (str_contains($sql,'SELECT provider_user_id FROM appointments')) $data = $this->rows;
+            elseif (str_contains($sql,'FROM appointments')) {
+                $data = array_values(array_filter($this->rows, function ($r) use ($params,$sql) {
+                    return $r['clinic_id']===$params[0] && $r['appointment_date']===$params[1]
+                        && !in_array($r['status'],['cancelled','no_show'],true)
+                        && ($r['provider_user_id']===null || $r['provider_user_id']===$params[2]
+                            || (str_contains($sql,'room_id = ?') && ($r['room_id']===null || $r['room_id']===$params[3])))
+                        && (!str_contains($sql,'id != ?') || $r['id']!==end($params));
+                }));
+            } elseif (str_contains($sql,'COUNT(*)')) $data = [['c'=>0]];
+            return $this->rowsResult($data);
+        });
+        $this->memoryDb->method('table')->willReturnCallback(function ($table) {
+            $builder = $this->getMockBuilder(BaseBuilder::class)->disableOriginalConstructor()
+                ->onlyMethods(['select','where','whereNotIn','groupStart','groupEnd','orWhere','get','insert','update'])->getMock();
+            $filters = []; $resourceIds = [];
+            $builder->method('select')->willReturnSelf();
+            foreach (['groupStart','groupEnd'] as $method) $builder->method($method)->willReturnSelf();
+            $builder->method('where')->willReturnCallback(function ($key,$value=null) use ($builder,&$filters,&$resourceIds) {
+                foreach (is_array($key)?$key:[$key=>$value] as $k=>$v) {
+                    if ($k==='provider_user_id') $resourceIds[$k]=$v; else $filters[$k]=$v;
+                }
+                return $builder;
+            });
+            $builder->method('orWhere')->willReturnCallback(function ($key,$value=null) use ($builder,&$resourceIds) { $resourceIds[$key]=$value; return $builder; });
+            $builder->method('whereNotIn')->willReturnCallback(function ($key,$value) use ($builder,&$filters) { $filters['not_'.$key]=$value; return $builder; });
+            $builder->method('get')->willReturnCallback(function () use ($table,&$filters,&$resourceIds) {
+                if ($table==='settings') {
+                    $key=$filters['setting_key'];
+                    if (!array_key_exists($key,$this->settings)) return $this->rowsResult([]);
+                    $value=$this->settings[$key];
+                    return $this->rowsResult([['setting_value'=>is_array($value)?json_encode($value):$value,'setting_type'=>is_array($value)?'json':'string']]);
+                }
+                $rows=$table==='clinic_rooms'?$this->rooms:$this->rows;
+                return $this->rowsResult(array_values(array_filter($rows,function ($r) use (&$filters,&$resourceIds) {
+                    foreach ($filters as $k=>$v) {
+                        if ($k==='not_status') { if (in_array($r['status'],$v,true)) return false; }
+                        elseif ($k==='id !=') { if ($r['id']===$v) return false; }
+                        elseif (($r[$k]??null)!==$v) return false;
+                    }
+                    if (!$resourceIds) return true;
+                    return ($r['provider_user_id']??null)===($resourceIds['provider_user_id']??null)
+                        || $r['provider_user_id']===null
+                        || (isset($resourceIds['room_id']) && ($r['room_id']===null || $r['room_id']===$resourceIds['room_id']));
+                })));
+            });
+            $builder->method('insert')->willReturnCallback(function ($data) use ($table) { $this->writes[]=[$table,$data]; $this->rows[]=$data+['id'=>50]; return true; });
+            $builder->method('update')->willReturnCallback(function ($data) use ($table,&$filters) { $this->writes[]=[$table,$data]; foreach ($this->rows as &$row) if ($row['id']===$filters['id']) $row=array_replace($row,$data); return true; });
+            return $builder;
+        });
+    }
+
+    protected function tearDown(): void { Time::setTestNow(); ApiRuntimeContext::clear(); parent::tearDown(); }
+    private function rowsResult(array $data): BaseResult
+    {
+        $result=$this->createMock(BaseResult::class);
+        $result->method('getRowArray')->willReturn($data[0]??null);
+        $result->method('getResultArray')->willReturn($data);
+        $result->method('getRow')->willReturnCallback(fn($column=0)=>is_string($column)?($data[0][$column]??null):($data[0]??null));
+        return $result;
+    }
+    private function service(): AppointmentSchedulingService
+    {
+        $permissions=$this->createMock(PermissionService::class); $permissions->method('hasPermission')->willReturn(true);
+        $directory=$this->createMock(ProviderDirectoryService::class);
+        $directory->method('isEnabled')->willReturnCallback(fn()=> $this->settings['scheduling_mode']!=='legacy');
+        $directory->method('isSchemaReady')->willReturn(true); $directory->method('isSchemaReadyForMode')->willReturn(true);
+        $directory->method('findBookable')->willReturnCallback(fn($clinic,$user)=>$this->eligible && $clinic===7 && $user===11 ? ['user_id'=>11,'name'=>'Doctor original','is_bookable'=>true] : null);
+        $schedule=$this->createMock(ProviderScheduleService::class);
+        // Advanced leave/lunch must not narrow clinic-only availability.
+        $schedule->method('getEffectiveSchedule')->willReturn([]);
+        $schedule->method('getProfile')->willReturn(['is_bookable'=>true,'weekly_hours'=>[],'exceptions'=>['2026-12-02'=>[]]]);
+        $ref=new \ReflectionClass(ClinicOnlyBookingHarness::class);
+        $service=$ref->newInstanceWithoutConstructor();
+        foreach (['db'=>$this->memoryDb,'permissionService'=>$permissions,'directoryService'=>$directory,'scheduleService'=>$schedule,'clinicSettings'=>new ClinicSchedulingSettings($this->memoryDb)] as $key=>$value) $ref->getProperty($key)->setValue($service,$value);
+        return $service;
+    }
+    private function input(array $changes=[]): array { return array_replace(['patient_id'=>5,'appointment_date'=>'2026-12-02','appointment_time'=>'10:00','duration'=>30,'appointment_type'=>'consultation','provider_user_id'=>11,'room_id'=>31],$changes); }
+    private function booked(array $changes=[]): array { return array_replace($this->input(),['id'=>40,'clinic_id'=>7,'status'=>'scheduled','chair_name'=>'Doctor snapshot','room_name_snapshot'=>'Room snapshot','notes'=>'','created_by'=>99,'signed_by'=>98],$changes); }
+
+    public function testCanonicalCreatesDoctorAndRoomSnapshotsAndPreservesProvenanceOnReschedule(): void
+    {
+        $service=$this->service();
+        $created=$service->createForClinic(7,$this->input(['created_by'=>777]),42);
+        self::assertTrue($created['success'],json_encode($created));
+        self::assertSame(11,$this->writes[0][1]['provider_user_id']); self::assertSame(31,$this->writes[0][1]['room_id']);
+        self::assertSame('Room original',$this->writes[0][1]['room_name_snapshot']); self::assertSame(42,$this->writes[0][1]['created_by']);
+        $this->rows=[$this->booked()];
+        $updated=$service->updateForClinic(7,40,['appointment_time'=>'11:00'],42);
+        self::assertTrue($updated['success'],json_encode($updated));
+        foreach (['chair_name'=>'Doctor snapshot','room_name_snapshot'=>'Room snapshot','created_by'=>99,'signed_by'=>98] as $k=>$v) self::assertSame($v,$this->rows[0][$k]);
+        self::assertStringContainsString('FROM clinics',$this->queries[0][0]);
+        self::assertSame(0,$this->memoryDb->transDepth);
+    }
+
+    public function testIndependentDoctorAndRoomConflictsMatchReadOnlyAdviceAndReleaseAdjacency(): void
+    {
+        foreach ([[11,32],[12,31],[null,32],[12,null]] as [$doctor,$room]) {
+            $this->rows=[$this->booked(['provider_user_id'=>$doctor,'room_id'=>$room])];
+            $service=$this->service();
+            self::assertSame('SLOT_UNAVAILABLE',$service->createForClinic(7,$this->input(['exclude_id'=>40,'edit_context'=>str_repeat('a',64)]),42)['code']);
+            $writeCount=count($this->writes);
+            $slots=$service->availableSlots(7,'2026-12-02',30,11,40,null,'forged',31);
+            self::assertNotContains('10:00',array_column($slots,'value'));
+            self::assertContains('10:30',array_column($slots,'value'));
+            self::assertSame($writeCount,count($this->writes));
+            self::assertSame(0,$this->memoryDb->transDepth);
+        }
+        $this->rows=[$this->booked(['provider_user_id'=>12,'room_id'=>32])];
+        self::assertTrue($this->service()->createForClinic(7,$this->input(),42)['success']);
+    }
+
+    public function testForeignBookingsAndReleasedStatusesDoNotBlockButForeignOrRetiredResourcesFail(): void
+    {
+        foreach ([['clinic_id'=>8],['status'=>'cancelled'],['status'=>'no_show']] as $change) {
+            $this->rows=[$this->booked($change)]; self::assertTrue($this->service()->createForClinic(7,$this->input(),42)['success']);
+        }
+        foreach ([['clinic_id'=>8],['is_active'=>0]] as $change) {
+            $this->rooms=[array_replace(['id'=>31,'clinic_id'=>7,'is_active'=>1,'name'=>'Room'],$change)];
+            self::assertSame('ROOM_NOT_AVAILABLE',$this->service()->createForClinic(7,$this->input(),42)['code']);
+            self::assertSame([],$this->service()->availableSlots(7,'2026-12-02',30,11,null,null,null,31));
+        }
+        $this->eligible=false;
+        self::assertSame('PROVIDER_NOT_AVAILABLE',$this->service()->createForClinic(7,$this->input(),42)['code']);
+        self::assertSame([],$this->service()->availableSlots(7,'2026-12-02',30,11,null,null,null,31));
+    }
+
+    public function testRequiredResourcesInvalidIntervalsAndNotesOnlyRetirement(): void
+    {
+        foreach ([['provider_user_id'=>null,'code'=>'PROVIDER_REQUIRED'],['room_id'=>null,'code'=>'ROOM_REQUIRED'],['room_id'=>'1e2','code'=>'INVALID_ROOM'],['appointment_time'=>'10:00:01','code'=>'INVALID_TIME'],['duration'=>0,'code'=>'INVALID_DURATION'],['appointment_time'=>'23:45','code'=>'CROSS_MIDNIGHT']] as $change) {
+            $code=$change['code'];unset($change['code']); self::assertSame($code,$this->service()->createForClinic(7,$this->input($change),42)['code']);
+        }
+        $this->rows=[$this->booked(['status'=>'completed'])]; $before=$this->rows[0]; $this->rooms[0]['is_active']=0; $this->eligible=false;
+        self::assertTrue($this->service()->updateForClinic(7,40,['notes'=>'Preserved'],42)['success']);
+        foreach ($before as $key=>$value) if ($key!=='notes') self::assertSame($value,$this->rows[0][$key]);
+        self::assertSame('PAST_APPOINTMENT_LOCKED',$this->service()->updateForClinic(7,40,['room_id'=>32],42)['code']);
+        self::assertSame('PAST_APPOINTMENT_LOCKED',$this->service()->updateForClinic(7,40,['provider_user_id'=>12],42)['code']);
+    }
+
+    public function testLegacyModeCannotReschedulePopulatedRoomAndBearerCannotBorrowSlotExclusion(): void
+    {
+        $this->rows=[$this->booked()];
+        $service=$this->service();
+        ApiRuntimeContext::setUserId(42); ApiRuntimeContext::setClinicId(7);
+        session()->set(['active_clinic_id'=>7,'global_mode'=>false,'appointment_slot_edit_contexts'=>[
+            '7:40'=>['actor_id'=>42,'expires_at'=>time()+600,'digest'=>hash('sha256',str_repeat('a',64))]
+        ]]);
+        self::assertNotContains('10:00',array_column($service->availableSlots(7,'2026-12-02',30,11,40,null,str_repeat('a',64),31),'value'));
+        ApiRuntimeContext::clear();
+        $this->settings['scheduling_mode']='legacy'; $this->settings['dynamic_doctor_scheduling_enabled']='0';
+        $this->rows=[$this->booked(['provider_user_id'=>null])];
+        self::assertSame('PAST_APPOINTMENT_LOCKED',$service->updateForClinic(7,40,['appointment_time'=>'11:00'],42)['code']);
+        self::assertTrue($service->updateForClinic(7,40,['notes'=>'Room identity preserved after downgrade'],42)['success']);
+        self::assertSame(31,$this->rows[0]['room_id']); self::assertSame('Room snapshot',$this->rows[0]['room_name_snapshot']);
+        session()->remove('appointment_slot_edit_contexts');
+    }
+
+    public function testMalformedStoredIntervalsFailClosedAndNoImplicitModeActivation(): void
+    {
+        foreach ([['appointment_time'=>'10:00:01'],['appointment_time'=>'garbage'],['duration'=>0],['appointment_time'=>'23:50','duration'=>30]] as $change) {
+            $this->rows=[$this->booked($change)];
+            self::assertSame('SLOT_UNAVAILABLE',$this->service()->createForClinic(7,$this->input(),42)['code']);
+            self::assertSame([],$this->service()->availableSlots(7,'2026-12-02',30,11,null,null,null,31));
+        }
+        $service=(new \ReflectionClass(ScheduleImpactService::class))->newInstanceWithoutConstructor();
+        (new \ReflectionProperty(ScheduleImpactService::class,'clinicSettings'))->setValue($service,new ClinicSchedulingSettings($this->memoryDb));
+        $dto=['working_hours_start'=>'09:00','working_hours_end'=>'17:00','working_days'=>['wednesday'],'appointment_duration'=>30];
+        self::assertSame('1',$service->validateProposedHoursDto($dto,7)['dynamic_doctor_scheduling_enabled']);
+        self::assertSame('clinic_only',$service->validateProposedHoursDto($dto+['scheduling_mode'=>'clinic_only'],7)['scheduling_mode']);
+        foreach ([['scheduling_mode'=>'clinic_only','dynamic_doctor_scheduling_enabled'=>'0'],['dynamic_doctor_scheduling_enabled'=>'0']] as $change) {
+            try { $service->validateProposedHoursDto($dto+$change,7); self::fail('Accepted conflicting mode/flag'); }
+            catch (\DomainException $e) { self::assertSame('invalidInput',$e->getMessage()); }
+        }
+        self::assertSame([],$this->writes);
+    }
+}
+
+/** Only unrelated authority/side-effect dependencies are replaced. Actual booking, locking SQL,
+ * temporal, room, overlap, snapshot, notes and persistence branches execute above. */
+class ClinicOnlyBookingHarness extends AppointmentSchedulingService
+{
+    protected function validateContextAuth(int $clinicId,int $actorId,string $context): ?array { return null; }
+    protected function revalidateActorUnderLock(int $clinicId,int $actorId,string $action): ?array { return null; }
+    protected function checkSubscriptionStanding(int $clinicId): ?array { return null; }
+    protected function writeActivityLog(int $clinicId,int $actorId,string $action,int $recordId,string $description,string $now): void {}
+}
+
+class ClinicOnlyMemoryConnection extends \CodeIgniter\Database\MySQLi\Connection
+{
+    public $transDepth = 0;
+}

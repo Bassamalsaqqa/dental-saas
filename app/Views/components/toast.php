@@ -475,12 +475,10 @@
             window.showToast('info', toastI18n.info, '<?= addslashes(session()->getFlashdata('info')) ?>');
         <?php endif; ?>
 
-        <?php if (session()->getFlashdata('validation')): ?>
-            const validation = <?= json_encode(session()->getFlashdata('validation')) ?>;
-            if (validation && validation.errors) {
-                const errors = Object.values(validation.errors).join(', ');
-                window.showToast('error', toastI18n.validation, errors, 7000);
-            }
+        <?php $toastErrors = session('errors'); ?>
+        <?php if (is_array($toastErrors) && $toastErrors): ?>
+            const errors = <?= json_encode(array_values($toastErrors), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+            window.showToast('error', toastI18n.validation, errors.join(', '), 7000);
         <?php endif; ?>
     });
 

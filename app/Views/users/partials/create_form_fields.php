@@ -1,15 +1,15 @@
 <?php
-$validation = $validation ?? session()->getFlashdata('validation');
+$fieldErrors = is_array(session('errors')) ? session('errors') : [];
 $isRtl = !empty($is_rtl);
 $fieldClass = 'w-full px-4 py-3 bg-white/80 border-2 border-gray-200 rounded-xl shadow-lg focus:outline-none focus:ring-4 transition-all duration-300 hover:shadow-xl';
 $sectionClass = $sectionClass ?? 'relative backdrop-blur-sm bg-white/60 border border-white/40 rounded-2xl p-8 shadow-lg';
 $sectionGapClass = $sectionGapClass ?? 'space-y-8';
 $iconSideClass = $isRtl ? 'left-0 pl-3' : 'right-0 pr-3';
-$fieldError = static function (string $field) use ($validation): bool {
-    return $validation && $validation->hasError($field);
+$fieldError = static function (string $field) use ($fieldErrors): bool {
+    return isset($fieldErrors[$field]);
 };
-$errorText = static function (string $field) use ($validation): string {
-    return $validation ? (string) $validation->getError($field) : '';
+$errorText = static function (string $field) use ($fieldErrors): string {
+    return (string) ($fieldErrors[$field] ?? '');
 };
 ?>
 
@@ -264,26 +264,7 @@ $errorText = static function (string $field) use ($validation): string {
                     </div>
                 </div>
 
-                <div class="group/field relative" data-select2-dropdown-parent>
-                    <label for="status" class="block text-sm font-bold text-gray-700 mb-3 flex items-center gap-2">
-                        <i class="fas fa-toggle-on text-green-600"></i>
-                        <span><?= lang('UserRole.statusRequired') ?></span>
-                    </label>
-                    <select id="status" name="status"
-                            class="<?= esc($fieldClass) ?> focus:ring-green-500/20 focus:border-green-500 <?= $fieldError('status') ? 'border-red-500 ring-red-500/20' : '' ?>"
-                            data-force-select2
-                            required>
-                        <option value="active" <?= (old('status') == 'active') ? 'selected' : '' ?>><?= lang('UserRole.active') ?></option>
-                        <option value="inactive" <?= (old('status') == 'inactive') ? 'selected' : '' ?>><?= lang('UserRole.inactive') ?></option>
-                        <option value="suspended" <?= (old('status') == 'suspended') ? 'selected' : '' ?>><?= lang('UserRole.suspended') ?></option>
-                    </select>
-                    <?php if ($fieldError('status')): ?>
-                        <p class="text-red-500 text-sm mt-2 flex items-center gap-1">
-                            <i class="fas fa-exclamation-circle"></i>
-                            <span><?= esc($errorText('status')) ?></span>
-                        </p>
-                    <?php endif; ?>
-                </div>
+
             </div>
         </div>
     </div>

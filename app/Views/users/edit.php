@@ -38,12 +38,12 @@
 </section>
 <?php endif; ?>
 
-<form action="<?= base_url($userEditing?'users/'.(int)$user->id.'/update':'users/store') ?>" method="POST" class="studio-form" <?= $userEditing?'':'data-user-create-form' ?>>
+<form action="<?= base_url($userEditing?'users/'.(int)$edited_user->id.'/update':'users/store') ?>" method="POST" class="studio-form" <?= $userEditing?'':'data-user-create-form' ?>>
 <?= csrf_field() ?>
 <?php if(!empty($return_to)): ?>
 <input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>">
 <?php endif; ?>
-<?= view('users/partials/studio_form',['userEditing'=>$userEditing,'editedUser'=>$userEditing?$user:null,'roles'=>$roles??[],'departments'=>$departments??[]]) ?>
+<?= view('users/partials/studio_form',['userEditing'=>$userEditing,'editedUser'=>$userEditing?$edited_user:null,'roles'=>$roles??[],'departments'=>$departments??[]]) ?>
 <footer class="form-actions">
 <a href="<?= esc(workflow_back('users',$return_to??null)) ?>" class="button secondary">
 <?= esc(lang('UserRole.cancel')) ?>
@@ -55,5 +55,15 @@
 </form>
 <?php if(!$userEditing): ?>
 <?= view('components/email_check_script',['emailCheckUrl'=>base_url('users/check-email')]) ?>
+<?php endif; ?>
+<?php if(has_permission('users','edit')): $membershipActive=($membership_status??'inactive')==='active'; ?>
+<section class="form-section">
+<header><h2><?= esc(lang('UserRole.statusRequired')) ?></h2></header>
+<p class="staff-badge <?= $membershipActive?'':'inactive' ?>"><?= esc(lang('UserRole.'.($membershipActive?'activeMembership':'inactiveMembership'))) ?></p>
+<?php if(!empty($is_globally_disabled)): ?><p><?= esc(lang('UserRole.globallyDisabled')) ?></p><?php endif; ?>
+<button type="button" class="button secondary" data-management-action data-url="<?= base_url('users/'.(int)$edited_user->id.'/toggle-status') ?>" data-method="POST" data-confirm="<?= esc(lang('UserRole.confirmToggleUserStatus'),'attr') ?>" <?= !empty($is_globally_disabled)&&!$membershipActive?'disabled':'' ?>><?= esc(lang('UserRole.'.($membershipActive?'deactivate':'activate'))) ?></button>
+</section>
+<?= view('users/partials/studio_action_dialog') ?>
+<script src="<?= base_url('assets/js/studio-management.js') ?>?v=<?= esc(asset_version('assets/js/studio-management.js')) ?>" defer></script>
 <?php endif; ?>
 <?= $this->endSection() ?>

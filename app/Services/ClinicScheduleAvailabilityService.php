@@ -13,6 +13,56 @@ use DateTimeZone;
  */
 final class ClinicScheduleAvailabilityService
 {
+    /** Rows must already be clinic/resource/status/exclusion scoped by the caller.
+     * Malformed stored intervals reserve capacity until reviewed, never normalize into a free slot.
+     */
+    public static function hasBlockingOverlap(array $appointments, string $date, string $time, int $duration, DateTimeZone $tz): bool
+    {
+        if (self::validateAppointmentInterval($date, $time, $duration, $tz) !== null) return true;
+        $start = (int)substr($time, 0, 2) * 60 + (int)substr($time, 3, 2);
+        foreach ($appointments as $apt) {
+            $raw = $apt['appointment_time'] ?? null;
+            $rawDuration = $apt['duration'] ?? null;
+            if (!is_string($raw) || preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::00)?$/D', $raw) !== 1
+                || ClinicSchedulingSettings::positiveInt($rawDuration, 480) === null) return true;
+            $storedTime = substr($raw, 0, 5);
+            if (self::validateAppointmentInterval($date, $storedTime, (int)$rawDuration, $tz) !== null) return true;
+            $otherStart = (int)substr($storedTime, 0, 2) * 60 + (int)substr($storedTime, 3, 2);
+            if ($start < $otherStart + (int)$rawDuration && $start + $duration > $otherStart) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Clinic-only candidate resolution. Caller must obtain eligibility from the canonical
+     * clinic directory (active clinic/user/membership/role or explicit qualification).
+     * Advanced windows remain stored, unchanged, for returning to advanced mode.
+     * This helper grants neither booking authority nor mode activation.
+     */
+    public static function resolveClinicOnlyWindows(string $date, array $clinicHours, ?array $profile, bool $eligible): array
+    {
+        if (!$eligible) return [null, 'PROVIDER_NOT_ELIGIBLE'];
+        if ($profile !== null) {
+            if (!array_key_exists('is_bookable', $profile)
+                || !in_array($profile['is_bookable'], [true, false, 0, 1, '0', '1'], true)) {
+                return [null, 'PROVIDER_PROFILE_CORRUPT'];
+            }
+            if (in_array($profile['is_bookable'], [false, 0, '0'], true)) return [null, 'PROVIDER_NOT_BOOKABLE'];
+        }
+        $days = $clinicHours['days'] ?? null;
+        if (!ClinicSchedulingSettings::validDate($date)
+            || !ClinicSchedulingSettings::validTime($clinicHours['start'] ?? null)
+            || !ClinicSchedulingSettings::validTime($clinicHours['end'] ?? null)
+            || $clinicHours['start'] >= $clinicHours['end'] || !is_array($days) || count(array_filter($days, 'is_string')) !== count($days)
+            || array_diff($days, ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'])) {
+            return [null, 'INVALID_CLINIC_HOURS'];
+        }
+        if (!in_array(strtolower((new DateTimeImmutable($date))->format('l')), $days, true)) {
+            return [[], 'OUTSIDE_CLINIC_HOURS'];
+        }
+        return [[['start' => $clinicHours['start'], 'end' => $clinicHours['end']]], null];
+    }
+
     /**
      * Pure validation of appointment date, time, duration, midnight crossing, and DST intervals.
      * Rejects gaps (spring forward non-existent time) and folds (fall back ambiguous time).

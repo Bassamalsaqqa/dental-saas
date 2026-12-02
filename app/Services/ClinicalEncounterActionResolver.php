@@ -22,6 +22,7 @@ final class ClinicalEncounterActionResolver
      * @param bool $canViewExaminations Whether the user has examinations.view permission
      * @param bool $canCreateExaminations Whether the user has examinations.create permission
      * @param string $returnTo Context return target (default 'dashboard')
+     * @param bool $canViewPatients Whether the user has patients.view permission (required for multi-exam patient workspace target)
      * @return array{
      *     type: string,          // 'view' | 'create' | 'workspace' | 'fallback'
      *     url: string,
@@ -38,7 +39,8 @@ final class ClinicalEncounterActionResolver
          ?array $associatedExaminations,
          bool $canViewExaminations,
          bool $canCreateExaminations,
-         string $returnTo = 'dashboard'
+         string $returnTo = 'dashboard',
+         bool $canViewPatients = false
      ): array {
          $appointmentId = (int) ($appointment['id'] ?? 0);
          $patientId = (int) ($appointment['patient_id'] ?? 0);
@@ -128,8 +130,9 @@ final class ClinicalEncounterActionResolver
          }
 
          // Multiple associated examinations: never arbitrarily pick latest.
-         // Direct to patient clinical workspace/examinations tab for explicit review.
-         if (!$canViewExaminations) {
+         // Direct to patient clinical workspace/examinations tab for explicit review,
+         // which requires both examinations.view and patients.view.
+         if (!$canViewExaminations || !$canViewPatients) {
              return $fallback($count, 'unauthorized');
          }
 

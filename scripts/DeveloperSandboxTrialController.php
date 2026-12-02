@@ -5,7 +5,7 @@
  * Implements an isolated, auditable, portable verifier for the developer sandbox.
  * Enforces:
  *  - Native incremental migration batch validation (batch >= 1, not forced to 1)
- *  - Exact migration source set validation against immutable reviewed manifest (7427b4a4)
+ *  - Exact migration source set validation against historical manifest (7427b4a4) plus separately reviewed room source
  *  - Dynamic RBAC derivation from App\Config\Permissions (zero hardcoding, duplicates/extras/mapping checks)
  *  - Defined application tables validation (18 foundation + 50 migrated [or 58 all-source] + 1 marker)
  *  - Fail-closed outbound messaging lockdown validation (delegated to shared production validator)
@@ -39,7 +39,7 @@ final class DeveloperSandboxTrialController
     public const DEFAULT_MODE = DeveloperSandboxExecutor::MODE_PRODUCTION_BASELINE;
     public const MODE_ALL_SOURCE = DeveloperSandboxExecutor::MODE_ALL_SOURCE;
     public const EXPECTED_MIGRATION_COUNT_BASELINE = 77;
-    public const EXPECTED_MIGRATION_COUNT_ALL_SOURCE = 85;
+    public const EXPECTED_MIGRATION_COUNT_ALL_SOURCE = 86;
 
     /**
      * DB-FREE VERIFIER: Verifies migration history rows.
@@ -47,7 +47,7 @@ final class DeveloperSandboxTrialController
      *  - Exact per-mode filename version and class identity set derived from reviewed manifest
      *  - Native CodeIgniter incremental batch numbers (strict positive integer, batch >= 1)
      *  - Strict positive integer migration id (rejects floats/strings like 1.5)
-     *  - Excludes dormant 8 migrations for baseline mode
+     *  - Excludes dormant 9 migrations for baseline mode
      *  - Rejects arbitrary fake classes and duplicate entries
      *
      * @param array<int, array<string, mixed>> $rows
@@ -74,7 +74,7 @@ final class DeveloperSandboxTrialController
             ];
         }
 
-        $manifest = DeveloperSandboxExecutor::REVIEWED_MIGRATION_MANIFEST;
+        $manifest = DeveloperSandboxExecutor::CURRENT_REVIEWED_MIGRATION_MANIFEST;
         $excluded = ($mode === DeveloperSandboxExecutor::MODE_PRODUCTION_BASELINE)
             ? array_flip(DeveloperSandboxExecutor::EXCLUDED_MIGRATIONS)
             : [];
@@ -854,7 +854,7 @@ if (PHP_SAPI === 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
         echo "DeveloperSandboxTrialController - Pure Sandbox Verifier Utility (VERIFIER-ONLY)\n\n";
         echo "Usage: php scripts/DeveloperSandboxTrialController.php [action]\n\n";
         echo "Actions:\n";
-        echo "  --verify-manifest     Verify app migrations against immutable reviewed manifest (7427b4a4)\n";
+        echo "  --verify-manifest     Verify app migrations against historical pins (7427b4a4) plus reviewed room source\n";
         echo "  --verify-sources      Verify pinned sources (LegacyBaseSchema, Worker, Preflight)\n";
         echo "  --version             Show verifier version and policy status\n";
         echo "  --help                Show this help message\n\n";

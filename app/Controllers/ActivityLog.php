@@ -40,7 +40,7 @@ class ActivityLog extends BaseController
         $data = [
             'title' => 'Activity Log',
             'pageTitle' => 'Activity Log',
-            'activities' => $this->getActivities(50, 0, null, null, null, $clinicId),
+            'activities' => $this->getActivities(50, 0, clinicId: $clinicId),
             'filters' => $this->getFilters($clinicId)
         ];
 

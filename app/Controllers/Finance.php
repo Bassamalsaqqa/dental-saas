@@ -1772,7 +1772,7 @@ class Finance extends BaseController
         }
 
         if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
         $patientId = intval($this->request->getPost('patient_id') ?? 0);
@@ -1945,10 +1945,10 @@ class Finance extends BaseController
             if ($this->request->getPost('source_modal') === 'finance_expense_quick_create') {
                 return redirect()->to(base_url('finance'))
                     ->withInput()
-                    ->with('validation', $this->validator)
+                    ->with('errors', $this->validator->getErrors())
                     ->with('error', 'Please review the highlighted fields.');
             }
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
         $amountOriginal = floatval($this->request->getPost('amount_original'));
@@ -2314,7 +2314,7 @@ class Finance extends BaseController
             'transfer_type' => 'required|in_list[cash_deposit_to_bank,bank_withdrawal_to_safe,check_deposit_to_bank,internal_transfer]',
         ];
         if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
         $from = (string) $this->request->getPost('from_account');

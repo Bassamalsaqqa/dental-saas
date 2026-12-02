@@ -16,6 +16,8 @@ class AppointmentModel extends TenantAwareModel
         'clinic_id',
         'patient_id',
         'provider_user_id',
+        'room_id',
+        'room_name_snapshot',
         'appointment_id',
         'appointment_date',
         'appointment_time',
@@ -42,6 +44,8 @@ class AppointmentModel extends TenantAwareModel
         'appointment_type' => 'required|in_list[consultation,treatment,follow_up,emergency,cleaning,checkup]',
         'chair_name' => 'permit_empty|max_length[100]',
         'provider_user_id' => 'permit_empty|integer',
+        'room_id' => 'permit_empty|integer',
+        'room_name_snapshot' => 'permit_empty|max_length[100]',
         'status' => 'required|in_list[scheduled,confirmed,arrived,ready,in_chair,checkout,completed,cancelled,no_show]'
     ];
 

@@ -377,7 +377,7 @@ class Users extends BaseController
         // Prepare data for the view
         $data = [
             'title' => 'Edit User',
-            'user' => $user, // The user being edited
+            'edited_user' => $user, // Keep the target separate from the layout actor.
             'roles' => $roles,
             'departments' => $this->getDepartments(),
             'is_self' => $isSelf,
@@ -390,7 +390,7 @@ class Users extends BaseController
         $data['current_user'] = $currentUser;
         $data['user_groups'] = $this->getUserGroups();
 
-        return view('users/edit', $data);
+        return $this->view('users/edit', $data);
     }
 
     public function update($id)
@@ -406,14 +406,18 @@ class Users extends BaseController
             }
         }
         if (!$this->validate(['role' => 'required|is_natural_no_zero'])) {
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
         $membershipService = new \App\Services\ClinicMembershipService();
         $result = $membershipService->replaceRole(
             $clinicId, (int) $id, (int) $this->request->getPost('role'), (int) ($this->getCurrentUser()->id ?? 0)
         );
         if (!$result['success']) {
-            return redirect()->back()->with('error', $result['message']);
+            $redirect = redirect()->back()->withInput()->with('error', $result['message']);
+            if (($result['code'] ?? '') === 'invalid_role') {
+                $redirect->with('errors', ['role' => $result['message']]);
+            }
+            return $redirect;
         }
         return $this->redirectAfterWorkflow('users/' . (int) $id, ['users'])->with('success', $result['message']);
     }
