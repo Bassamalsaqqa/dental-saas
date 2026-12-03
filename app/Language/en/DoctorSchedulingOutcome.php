@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'resourceUnavailable' => 'The selected doctor or room is unavailable. Select an available doctor and, if required, a room.',
+    'roomUnavailable' => 'The selected room is unavailable. Please choose another room.',
+    'clinicOnlyUnavailable' => 'The selected doctor or room is unavailable at this time. Please choose another time or resource.',
     'created' => 'Appointment created successfully.',
     'updated' => 'Appointment updated successfully.',
     'invalid' => 'Please check the appointment details and try again.',

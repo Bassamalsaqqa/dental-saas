@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'searchDoctor' => 'ابحث باسم الطبيب',
+    'clearDoctor' => 'امسح اختيار الطبيب',
     'selectDoctor' => 'اختر الطبيب',
     'selectDoctorPlaceholder' => 'اختر الطبيب...',
     'doctorRequired' => 'الطبيب',

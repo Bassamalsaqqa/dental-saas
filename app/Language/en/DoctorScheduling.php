@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'searchDoctor' => 'Search by doctor name',
+    'clearDoctor' => 'Clear selected doctor',
     'selectDoctor' => 'Select Doctor',
     'selectDoctorPlaceholder' => 'Select doctor...',
     'doctorRequired' => 'Doctor',

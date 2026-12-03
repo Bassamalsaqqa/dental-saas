@@ -283,7 +283,7 @@ class OnboardingService
             if ($db->transDepth > 0) {
                 $db->transRollback();
             }
-            log_message('error', 'Onboarding Failed: ' . $e->getMessage());
+            log_message('error', '[Onboarding] Transaction failed ({exception}).', ['exception' => get_class($e)]);
             throw $e;
         }
     }

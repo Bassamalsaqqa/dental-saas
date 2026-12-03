@@ -477,6 +477,37 @@ abstract class BaseController extends Controller
     }
 
     /**
+     * Preserve only the scalar POST fields named by the form so old() can restore them.
+     */
+    protected function flashFormInput(array $fields): void
+    {
+        $input = [];
+        foreach ($fields as $field) {
+            $value = $this->request->getPost($field);
+            if (is_string($value) || is_int($value)) {
+                $input[$field] = $value;
+            }
+        }
+
+        session()->setFlashdata('_ci_old_input', ['get' => [], 'post' => $input]);
+    }
+
+    protected function validateCredentialForm(array $rules): bool
+    {
+        $messages = [
+            'required' => 'CredentialForm.required',
+            'string' => 'CredentialForm.invalid',
+            'integer' => 'CredentialForm.invalid',
+            'valid_email' => 'CredentialForm.validEmail',
+            'min_length' => 'CredentialForm.minLength',
+            'max_length' => 'CredentialForm.maxLength',
+            'matches' => 'CredentialForm.matches',
+        ];
+
+        return $this->validateData($this->request->getPost(), $rules, array_fill_keys(array_keys($rules), $messages));
+    }
+
+    /**
      * Sanitize internal return target to avoid open redirects.
      *
      * @param string|null $returnTo

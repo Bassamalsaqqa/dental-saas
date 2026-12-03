@@ -141,16 +141,16 @@ class Auth extends BaseController
 		$this->data['demo'] = $appConfig->demo;
 
 		// validate form input
-		$this->validation->setRule('identity', str_replace(':', '', lang('Auth.login_identity_label')), 'required');
-		$this->validation->setRule('password', str_replace(':', '', lang('Auth.login_password_label')), 'required');
+		$this->validation->setRule('identity', str_replace(':', '', lang('Auth.login_identity_label')), 'required|string', ['required' => 'CredentialForm.required', 'string' => 'CredentialForm.invalid']);
+		$this->validation->setRule('password', str_replace(':', '', lang('Auth.login_password_label')), 'required|string', ['required' => 'CredentialForm.required', 'string' => 'CredentialForm.invalid']);
 
-		if ($this->request->getPost() && $this->validation->withRequest($this->request)->run())
+		if ($this->request->getPost() && $this->validation->run($this->request->getPost()))
 		{
 			// check to see if the user is logging in
 			// check for "remember me"
-			$remember = (bool)$this->request->getVar('remember');
+			$remember = (bool)$this->request->getPost('remember');
 
-			if ($this->ionAuth->login($this->request->getVar('identity'), $this->request->getVar('password'), $remember))
+			if ($this->ionAuth->login($this->request->getPost('identity'), $this->request->getPost('password'), $remember))
 			{
 				// S2-02: Tenant Context Contract
 				$userId = $this->ionAuth->getUserId();
@@ -186,7 +186,8 @@ class Auth extends BaseController
 				// redirect them back to the login page
 				$this->session->setFlashdata('message', $this->ionAuth->errors($this->validationListTemplate));
 				// use redirects instead of loading views for compatibility with MY_Controller libraries
-				return redirect()->back()->withInput();
+				$this->flashFormInput(['identity']);
+				return redirect()->to('/auth/login');
 			}
 		}
 		else
@@ -195,11 +196,12 @@ class Auth extends BaseController
 			// set the flash data error message if there is one
 			$this->data['message'] = $this->validation->getErrors() ? $this->validation->listErrors($this->validationListTemplate) : $this->session->getFlashdata('message');
 
+			$identity = set_value('identity');
 			$this->data['identity'] = [
 				'name'  => 'identity',
 				'id'    => 'identity',
 				'type'  => 'text',
-				'value' => set_value('identity'),
+				'value' => is_string($identity) ? $identity : '',
 			];
 
 			$this->data['password'] = [
@@ -419,6 +421,19 @@ class Auth extends BaseController
 		{
 			throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
 		}
+
+		// The framework records HTML navigation after the controller returns. Recovery proofs stay out of that history.
+		$session = $this->session;
+		$response = $this->response;
+		$resetPath = parse_url(base_url('auth/reset-password/'), PHP_URL_PATH);
+		\CodeIgniter\Events\Events::on('post_system', static function () use ($session, $response, $resetPath): void {
+			$response->setHeader('Referrer-Policy', 'no-referrer');
+			$response->setHeader('Cache-Control', 'no-store');
+			$previousPath = parse_url((string) $session->get('_ci_previous_url'), PHP_URL_PATH);
+			if (is_string($resetPath) && is_string($previousPath) && str_starts_with($previousPath, $resetPath)) {
+				$session->remove('_ci_previous_url');
+			}
+		});
 
 		$this->data['title'] = lang('Auth.reset_password_heading');
 

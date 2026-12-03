@@ -18,6 +18,7 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
     private array $writes;
     private array $settings;
     private bool $eligible = true;
+    private bool $schemaReady = true;
     private array $rooms;
 
     protected function setUp(): void
@@ -110,7 +111,7 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
         $permissions=$this->createMock(PermissionService::class); $permissions->method('hasPermission')->willReturn(true);
         $directory=$this->createMock(ProviderDirectoryService::class);
         $directory->method('isEnabled')->willReturnCallback(fn()=> $this->settings['scheduling_mode']!=='legacy');
-        $directory->method('isSchemaReady')->willReturn(true); $directory->method('isSchemaReadyForMode')->willReturn(true);
+        $directory->method('isSchemaReady')->willReturn(true); $directory->method('isSchemaReadyForMode')->willReturnCallback(fn () => $this->schemaReady);
         $directory->method('findBookable')->willReturnCallback(fn($clinic,$user)=>$this->eligible && $clinic===7 && $user===11 ? ['user_id'=>11,'name'=>'Doctor original','is_bookable'=>true] : null);
         $schedule=$this->createMock(ProviderScheduleService::class);
         // Advanced leave/lunch must not narrow clinic-only availability.
@@ -169,6 +170,49 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
         $this->eligible=false;
         self::assertSame('PROVIDER_NOT_AVAILABLE',$this->service()->createForClinic(7,$this->input(),42)['code']);
         self::assertSame([],$this->service()->availableSlots(7,'2026-12-02',30,11,null,null,null,31));
+    }
+
+    public function testRoomOnlyConflictUsesLocalizedRoomAwareCopy(): void
+    {
+        $this->rows = [$this->booked(['provider_user_id' => 12, 'room_id' => 31])];
+        foreach (['en', 'ar'] as $locale) {
+            \Config\Services::language()->setLocale($locale);
+            $result = $this->service()->createForClinic(7, $this->input(), 42);
+            self::assertSame('SLOT_UNAVAILABLE', $result['code']);
+            self::assertSame(lang('DoctorSchedulingOutcome.clinicOnlyUnavailable', [], $locale), $result['message']);
+            self::assertStringContainsString($locale === 'ar' ? 'الغرفة' : 'room', $result['message']);
+            self::assertArrayNotHasKey('room_conflict_possible', $result);
+        }
+        \Config\Services::language()->setLocale('en');
+    }
+
+    public function testStrictAdviceSeparatesInvalidResourcesAndSchemaFromAnEmptyDay(): void
+    {
+        $service = $this->service();
+        $advice = fn (?int $doctor, ?int $room, string $date = '2026-12-02'): array =>
+            $service->availableSlots(7, $date, 30, $doctor, roomId: $room, requireBookableResources: true);
+
+        self::assertNotEmpty($advice(11, 31));
+        self::assertSame([], $advice(11, 31, '2026-12-04'));
+        $this->rooms[] = ['id'=>32,'clinic_id'=>8,'name'=>'Foreign','is_active'=>1];
+        $this->rooms[] = ['id'=>33,'clinic_id'=>7,'name'=>'Retired','is_active'=>0];
+        foreach ([[11, null], [11, 32], [11, 33], [11, 34], [12, 31], [null, 31]] as [$doctor, $room]) {
+            try {
+                $advice($doctor, $room, '2026-12-04');
+                self::fail('Ineligible resource must fail even on a closed day.');
+            } catch (\DomainException $exception) {
+                self::assertSame('RESOURCE_UNAVAILABLE', $exception->getMessage());
+            }
+        }
+
+        $this->schemaReady = false;
+        try {
+            $advice(11, 31);
+            self::fail('Clinic-only slot advice requires the room schema.');
+        } catch (\DomainException $exception) {
+            self::assertSame('SCHEMA_NOT_READY', $exception->getMessage());
+        }
+        self::assertSame([], $this->writes);
     }
 
     public function testRequiredResourcesInvalidIntervalsAndNotesOnlyRetirement(): void

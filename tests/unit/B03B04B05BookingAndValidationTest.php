@@ -385,8 +385,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         $db = $this->buildInMemorySchedulingDb($this->legacySettingsRows(['Chair 1', 'Chair 2'], 2), []);
         $directory = $this->createMock(ProviderDirectoryService::class);
         $directory->method('isEnabled')->willReturn(false);
-        $scheduling = $this->createMock(AppointmentSchedulingService::class);
-        $scheduling->expects($this->never())->method('availableSlots');
+        $scheduling = new AppointmentSchedulingService($db, directoryService: $directory);
 
         $controller = (new \ReflectionClass(Appointment::class))->newInstanceWithoutConstructor();
         $this->setProtected($controller, Appointment::class, 'db', $db);

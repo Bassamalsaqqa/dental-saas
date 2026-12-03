@@ -1030,7 +1030,7 @@ class Appointment extends BaseController
 
         $date = $this->request->getGet('date');
         if (!\App\Services\ClinicSchedulingSettings::validDate($date)) {
-            return $this->response->setStatusCode(422)->setJSON(['error' => 'Invalid date.']);
+            return $this->response->setStatusCode(422)->setJSON(['error' => lang('DoctorSchedulingOutcome.invalid')]);
         }
 
         $duration = $this->request->getGet('duration') ?? getAppointmentDuration();
@@ -1046,59 +1046,43 @@ class Appointment extends BaseController
         $editContextToken = $this->request->getGet('edit_context');
         $providerUserId = $this->request->getGet('provider_user_id');
 
-        try {
-            $dynamicEnabled = $this->providerDirectoryService->isEnabled((int) $clinicId);
-            if ($dynamicEnabled) {
-                if (!$this->providerDirectoryService->isSchemaReady()) {
-                    return $this->response->setStatusCode(422)->setJSON([
-                        'error' => lang('DoctorSchedulingOutcome.schema'),
-                        'code'  => 'SCHEMA_NOT_READY',
-                    ]);
-                }
-                if ($providerUserId === null || $providerUserId === '') {
-                    return $this->response->setStatusCode(422)->setJSON([
-                        'error' => 'Doctor is required',
-                        'code'  => 'PROVIDER_REQUIRED',
-                    ]);
-                }
-            } else {
-                if ($chairName === '') {
-                    return $this->response->setStatusCode(422)->setJSON([
-                        'error' => 'Doctor is required',
-                        'code'  => 'CHAIR_REQUIRED',
-                    ]);
-                }
-                $configuredChairs = (new \App\Services\ClinicSchedulingSettings($this->db))->chairs((int) $clinicId);
-                if (!in_array($chairName, $configuredChairs, true)) {
-                    return $this->response->setStatusCode(422)->setJSON([
-                        'error' => lang('DoctorSchedulingOutcome.invalid'),
-                        'code'  => 'INVALID_CHAIR',
-                    ]);
-                }
-            }
-        } catch (\DomainException $e) {
-            return $this->response->setStatusCode(422)->setJSON([
-                'error' => lang('DoctorSchedulingOutcome.invalid'),
-                'code'  => 'INVALID_SCHEDULING_CONFIG',
-            ]);
-        }
-
         $duration = \App\Services\ClinicSchedulingSettings::positiveInt($duration, 480);
         $providerUserId = $providerUserId === null || $providerUserId === '' ? null : \App\Services\ClinicSchedulingSettings::positiveInt($providerUserId);
         $excludeId = $excludeId === null || $excludeId === '' ? null : \App\Services\ClinicSchedulingSettings::positiveInt($excludeId);
-        if (!$duration || ($dynamicEnabled && !$providerUserId)) {
-            return $this->response->setStatusCode(422)->setJSON(['error' => 'Invalid scheduling selection.']);
+        if (!$duration) {
+            return $this->response->setStatusCode(422)->setJSON(['error' => lang('DoctorSchedulingOutcome.invalid')]);
         }
-        $timeSlots = $this->schedulingService->availableSlots(
-            (int) $clinicId,
-            $date,
-            (int) $duration,
-            !empty($providerUserId) ? (int) $providerUserId : null,
-            !empty($excludeId) ? (int) $excludeId : null,
-            $chairName !== '' ? $chairName : null,
-            is_string($editContextToken) ? $editContextToken : null,
-            \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('room_id'))
-        );
+
+        $rawRoom = $this->request->getGet('room_id');
+        $roomId = \App\Services\ClinicSchedulingSettings::positiveInt($rawRoom);
+
+        try {
+            if ($rawRoom !== null && $roomId === null) {
+                throw new \DomainException('RESOURCE_UNAVAILABLE');
+            }
+            $timeSlots = $this->schedulingService->availableSlots(
+                (int) $clinicId,
+                $date,
+                $duration,
+                $providerUserId,
+                $excludeId,
+                $chairName !== '' ? $chairName : null,
+                is_string($editContextToken) ? $editContextToken : null,
+                $roomId,
+                requireBookableResources: true
+            );
+        } catch (\DomainException $e) {
+            [$code, $key] = match ($e->getMessage()) {
+                'CHAIR_REQUIRED', 'INVALID_CHAIR' => [$e->getMessage(), 'invalid'],
+                'SCHEMA_NOT_READY' => ['SCHEMA_NOT_READY', 'schema'],
+                'RESOURCE_UNAVAILABLE' => ['RESOURCE_UNAVAILABLE', 'resourceUnavailable'],
+                default => ['INVALID_SCHEDULING_CONFIG', 'invalid'],
+            };
+            return $this->response->setStatusCode(422)->setJSON([
+                'error' => lang('DoctorSchedulingOutcome.' . $key),
+                'code' => $code,
+            ]);
+        }
 
         return $this->response->setJSON($timeSlots);
     }

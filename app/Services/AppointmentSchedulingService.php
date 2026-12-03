@@ -214,9 +214,12 @@ class AppointmentSchedulingService
         elseif (in_array($code,['FORBIDDEN','SUBSCRIPTION_INACTIVE','CLINIC_INACTIVE'],true)) $key='forbidden';
         elseif ($code==='SCHEMA_NOT_READY') $key='schema';
         elseif (in_array($code,['PAST_APPOINTMENT_LOCKED','PATIENT_IMMUTABLE','STATUS_TRANSITION_FORBIDDEN'],true)) $key='locked';
-        elseif (in_array($code,['SLOT_UNAVAILABLE','ROOM_NOT_AVAILABLE','PROVIDER_NOT_AVAILABLE','PROVIDER_NOT_WORKING','OUTSIDE_WORKING_HOURS','NON_WORKING_DAY'],true)) $key='unavailable';
+        elseif ($code==='ROOM_NOT_AVAILABLE') $key='roomUnavailable';
+        elseif ($code==='SLOT_UNAVAILABLE') $key=!empty($result['room_conflict_possible'])?'clinicOnlyUnavailable':'unavailable';
+        elseif (in_array($code,['PROVIDER_NOT_AVAILABLE','PROVIDER_NOT_WORKING','OUTSIDE_WORKING_HOURS','NON_WORKING_DAY'],true)) $key='unavailable';
         elseif (str_starts_with($code,'INVALID_') || str_ends_with($code,'_REQUIRED') || $code==='CROSS_MIDNIGHT' || $code==='AMBIGUOUS_DST_INTERVAL') $key='invalid';
         else $key='failed';
+        unset($result['room_conflict_possible']);
         $result['message']=lang('DoctorSchedulingOutcome.'.$key);
         return $result;
     }
@@ -614,7 +617,7 @@ class AppointmentSchedulingService
                     return [
                         'success' => false,
                         'code'    => 'SLOT_UNAVAILABLE',
-                        'message' => 'The selected doctor is not available for this time slot.',
+                        'room_conflict_possible' => $clinicOnly,
                     ];
                 }
 
@@ -783,6 +786,7 @@ class AppointmentSchedulingService
     /**
      * Compute available time slots for a clinic, date, and doctor/chair.
      * Shares validation without reservation.
+     * Interactive callers can require resource validation errors to be reported separately from empty availability.
      */
     public function availableSlots(
         int $clinicId,
@@ -792,7 +796,8 @@ class AppointmentSchedulingService
         ?int $excludeId = null,
         ?string $chairName = null,
         ?string $editContextToken = null,
-        ?int $roomId = null
+        ?int $roomId = null,
+        bool $requireBookableResources = false
     ): array {
         $validClinicId = ClinicSchedulingSettings::positiveInt($clinicId);
         $validDuration = ClinicSchedulingSettings::positiveInt($duration, 480);
@@ -805,29 +810,43 @@ class AppointmentSchedulingService
         $now = ClinicTemporalPolicyService::now($tz);
         $today = $now->format('Y-m-d');
 
-        if ($date < $today) {
+        if (!$requireBookableResources && $date < $today) {
+            return [];
+        }
+
+        $mode = $this->clinicSettings->mode($validClinicId);
+        $dynamicEnabled = $mode !== ClinicSchedulingSettings::MODE_LEGACY;
+        $clinicOnly = $mode === ClinicSchedulingSettings::MODE_CLINIC_ONLY;
+        if ($dynamicEnabled && !$this->directoryService->isSchemaReadyForMode($mode)) {
+            if ($requireBookableResources) {
+                throw new DomainException('SCHEMA_NOT_READY');
+            }
+            return [];
+        }
+
+        if ($requireBookableResources && !$clinicOnly && $roomId !== null) {
+            throw new DomainException('RESOURCE_UNAVAILABLE');
+        }
+
+        $provider = null;
+        $validProvId = null;
+        if ($dynamicEnabled) {
+            $validProvId = ClinicSchedulingSettings::positiveInt($providerUserId);
+            $provider = $validProvId === null ? null : $this->directoryService->findBookable($validClinicId, $validProvId);
+            if (!$provider || ($clinicOnly && ($roomId === null || !(new ClinicRoomDirectoryService($this->db))->findActive($validClinicId, $roomId)))) {
+                if ($requireBookableResources) {
+                    throw new DomainException('RESOURCE_UNAVAILABLE');
+                }
+                return [];
+            }
+        }
+
+        if ($dynamicEnabled && $date < $today) {
             return [];
         }
 
         $validExcludeId = (new AppointmentSlotEditContext($this->db))->resolve($validClinicId, $excludeId, $editContextToken, $now);
-        $dynamicEnabled = $this->directoryService->isEnabled($validClinicId);
-        $mode = $this->clinicSettings->mode($validClinicId);
-        $clinicOnly = $mode === ClinicSchedulingSettings::MODE_CLINIC_ONLY;
-        $schemaReady = $clinicOnly ? $this->directoryService->isSchemaReadyForMode($mode) : $this->directoryService->isSchemaReady();
-        if ($dynamicEnabled && !$schemaReady) return [];
-        if ($clinicOnly && ($roomId === null || !(new ClinicRoomDirectoryService($this->db))->findActive($validClinicId, $roomId))) return [];
-
-        if ($dynamicEnabled && $schemaReady) {
-            $validProvId = ($providerUserId !== null) ? ClinicSchedulingSettings::positiveInt($providerUserId) : null;
-            if ($validProvId === null) {
-                return [];
-            }
-
-            $provider = $this->directoryService->findBookable($validClinicId, $validProvId);
-            if (!$provider) {
-                return [];
-            }
-
+        if ($dynamicEnabled) {
             $effectiveWindows = $clinicOnly
                 ? ClinicScheduleAvailabilityService::resolveClinicOnlyWindows($date, $this->clinicSettings->hours($validClinicId), $this->scheduleService->getProfile($validClinicId, $validProvId), true)[0]
                 : $this->scheduleService->getEffectiveSchedule($validClinicId, $validProvId, $date);
@@ -896,7 +915,16 @@ class AppointmentSchedulingService
         $cleanChairName = trim((string) $chairName);
         $configuredChairs = $this->clinicSettings->chairs($validClinicId);
         $configuredSet = array_values(array_unique($configuredChairs));
+        if ($requireBookableResources && $cleanChairName === '') {
+            throw new DomainException('CHAIR_REQUIRED');
+        }
         if ($cleanChairName !== '' && !in_array($cleanChairName, $configuredSet, true)) {
+            if ($requireBookableResources) {
+                throw new DomainException('INVALID_CHAIR');
+            }
+            return [];
+        }
+        if ($date < $today) {
             return [];
         }
 

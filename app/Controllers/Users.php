@@ -231,23 +231,24 @@ class Users extends BaseController
 
         $currentUser = $this->getCurrentUser();
         if (!$currentUser || !$this->permissionService->hasPermission($currentUser->id, 'users', 'create')) {
-            return redirect()->back()->withInput()->with('error', 'You do not have permission to create users.');
+            return redirect()->back()->with('error', lang('UserRole.membershipOperationDenied'));
         }
 
         $rules = [
-            'first_name' => 'required|min_length[2]|max_length[50]',
-            'last_name' => 'required|min_length[2]|max_length[50]',
-            'email' => 'required|valid_email',
-            'password' => 'required|min_length[8]|max_length[255]',
-            'password_confirm' => 'required|matches[password]',
-            'role' => 'required|integer',
-            'phone' => 'permit_empty|min_length[10]|max_length[20]',
-            'department' => 'permit_empty|max_length[100]',
-            'hire_date' => 'permit_empty',
+            'first_name' => ['label' => 'UserRole.firstName', 'rules' => 'required|min_length[2]|max_length[50]'],
+            'last_name' => ['label' => 'UserRole.lastName', 'rules' => 'required|min_length[2]|max_length[50]'],
+            'email' => ['label' => 'UserRole.email', 'rules' => 'required|valid_email'],
+            'password' => ['label' => 'UserRole.password', 'rules' => 'required|string|min_length[8]|max_length[255]'],
+            'password_confirm' => ['label' => 'UserRole.confirmPassword', 'rules' => 'required|string|matches[password]'],
+            'role' => ['label' => 'UserRole.role', 'rules' => 'required|integer'],
+            'phone' => ['label' => 'UserRole.phone', 'rules' => 'permit_empty|min_length[10]|max_length[20]'],
+            'department' => ['label' => 'UserRole.department', 'rules' => 'permit_empty|max_length[100]'],
+            'hire_date' => ['label' => 'UserRole.hireDateRequired', 'rules' => 'permit_empty|string'],
         ];
 
-        if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+        if (!$this->validateCredentialForm($rules)) {
+            $this->flashCreateInput();
+            return redirect()->back()->with('errors', $this->validator->getErrors());
         }
 
         $roleId = (int) $this->request->getPost('role');
@@ -265,11 +266,17 @@ class Users extends BaseController
         $result = $membershipService->createMemberWithIdentity($clinicId, $userData, $roleId, (int) $currentUser->id);
 
         if (!$result['success']) {
-            return redirect()->back()->withInput()->with('error', $result['message']);
+            $this->flashCreateInput();
+            return redirect()->back()->with('error', $result['message']);
         }
 
         $returnTo = $this->workflowReturnTo(['users']) ?? 'users';
         return $this->redirectAfterWorkflow($returnTo, ['users'])->with('success', $result['message']);
+    }
+
+    private function flashCreateInput(): void
+    {
+        $this->flashFormInput(['first_name', 'last_name', 'email', 'phone', 'department', 'hire_date', 'role']);
     }
 
     public function show($id)
@@ -494,21 +501,19 @@ class Users extends BaseController
         }
 
         $rules = [
-            'current_password' => 'required',
-            'new_password' => 'required|min_length[8]|max_length[255]',
-            'confirm_password' => 'required|matches[new_password]',
+            'current_password' => ['label' => 'UserRole.currentPasswordRequired', 'rules' => 'required|string'],
+            'new_password' => ['label' => 'UserRole.newPassword', 'rules' => 'required|string|min_length[8]|max_length[255]'],
+            'confirm_password' => ['label' => 'UserRole.confirmPassword', 'rules' => 'required|string|matches[new_password]'],
         ];
 
-        if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+        if (!$this->validateCredentialForm($rules)) {
+            return redirect()->back()->with('errors', $this->validator->getErrors());
         }
 
         if ($this->ionAuth->changePassword((string) $this->getCurrentUser()->email, $this->request->getPost('current_password'), $this->request->getPost('new_password'))) {
             return $this->redirectAfterWorkflow('users/' . (int) $id, ['users'])->with('success', 'Password updated successfully!');
         } else {
-            $errors = $this->ionAuth->errors();
-            $errorMessage = is_array($errors) ? implode(', ', $errors) : ($errors ?: 'Failed to update password. Please try again.');
-            return redirect()->back()->withInput()->with('error', $errorMessage);
+            return redirect()->back()->with('error', lang('IonAuth.password_change_unsuccessful'));
         }
     }
 
