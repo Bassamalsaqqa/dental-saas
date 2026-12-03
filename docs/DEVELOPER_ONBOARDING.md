@@ -10,10 +10,10 @@ This guide is a practical companion to [`README.md`](../README.md), [`docs/START
 
 ## 1. Stack & Architecture Boundaries
 
-- **Backend:** CodeIgniter 4 (PHP 8.2+; production runs PHP 8.3.36, local Linux CLI runs PHP 8.3.6).
+- **Backend:** CodeIgniter 4 (PHP 8.2+; production runs PHP 8.3.37; accepted local CLI checks used PHP 8.4.28).
 - **Presentation:** Native server-rendered PHP views (`app/Views`) with shadcn-inspired Studio components ([`docs/UI_STUDIO_COMPONENTS.md`](UI_STUDIO_COMPONENTS.md)) and Tailwind CSS 3.
 - **Enhanced UI Controls:** jQuery 3.7.1, Select2, and Font Awesome Free 6.4.0 vendored under `public/assets/vendor/fontawesome` (CDN loading prohibited by [DECISIONS.md](DECISIONS.md)).
-- **Database:** Production was verified on MariaDB 11.8.9; isolated local regression used MariaDB 10.4.32. These checkpoints do not certify every database version.
+- **Database:** Production was verified on MariaDB 11.8.9; the latest isolated migration/restore rehearsal used MariaDB 11.8.6. These checkpoints do not certify every database version.
 - **Authentication & RBAC:** IonAuth handles session identity; `PermissionService` enforces tenant and platform permissions.
 - **Session Management:** CodeIgniter FileHandler defaults to `writable/session/`, with cookie name `ci_session_saas`; verify runtime cookie settings and deployment overrides.
 - **Pinned Stylesheet:** `public/assets/css/tailwind.css` is a reviewed, prebuilt artifact with exact SHA256:

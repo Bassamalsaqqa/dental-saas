@@ -1,5 +1,7 @@
 # Operations Runbook
 
+Current production: [PROJECT_STATE](PROJECT_STATE.md). December3 source447f00ce and the exact provider → room → nullable actor chain are installed (70 tables/82 migrations). Old-source rollback is unsafe after these changes: retain maintenance and fix forward on compatible source. Do not use historical source-only rollback instructions across this boundary, and never blanket migrate production. Detailed current packets/journals and encrypted recovery evidence are private operator artifacts.
+
 ## Database
 
 The migration commands below are ONLY for explicitly authorized isolated disposable environments. At the 2026-11-05 checkpoint, local business MySQL was stopped and earlier synthetic environments retired; recheck readiness. Do not migrate production or the local business database as routine verification. The dump command requires separate authorization for its named business source; it is not a synthetic test command. This runbook does not authorize any of these actions.

@@ -21,9 +21,10 @@ This is the authoritative active document map for Denta+. Read only the document
 
 ## Current release and maintenance
 
-Installed production is `3cb232b2ad2b5bdb9d4f28f4b4dff592818f49b8` (tree `49b45c80923d8bff9c897caaf133ab09aef69a6c`), verified via SSH and authenticated read-only browser checks; maintenance is OFF. Immediate source recovery is `6ddc1fa717af12a99af70b9e22ae9c85c5d51421` (tree `01131d8b805533ea5ce298252e5d11ba57476d02`), with forward recovery commit `5076835731c52018eb2032a0a502902c6eed93dc` parented by the installed candidate. Older recovery baselines remain preserved. The approved release ref is `release/production-20261017`; production checkout remains on historical `main` tracking `origin/main` and must not be pulled or reconfigured. Dashboard redesign and clinical handoff are deployed. Subsequent documentation-only commits do not change installed runtime authority.
+Installed source is `447f00ce9eae31732b25496ab74b3d20df607323`, tree `b49c9d99a07fce69e7228fc6178b7c8ca4a8c974`, at `https://denta.palsync.net`. The approved provider → room → nullable actor migration chain is installed:70 tables /82 migrations. Maintenance is OFF. Current clinic activation outcome, recovery restrictions and exact evidence limits are in [PROJECT_STATE.md](PROJECT_STATE.md) and [WORK_PROGRAM.md](WORK_PROGRAM.md).
 
-See `PROJECT_STATE.md` for the exact release, two-migration inventory, preservation results, retired rehearsal environments, parent verified live state, and remaining limitations. Optional features remain OFF. Current Owner explicitly authorizes eventual commit/push/deploy; actual deployment execution remains bound to reviewed candidate and runbook preflight gates.
+The live Hostinger checkout remains historical `main` tracking `origin/main`; do not pull or reconfigure it. Deployment ref is `release/production-20261017`. After the three DDL steps, old-source rollback is unsafe: preserve additive data and fix forward. Historical source/recovery refs remain evidence, not current rollback authority.
+
 
 ## Module State
 
