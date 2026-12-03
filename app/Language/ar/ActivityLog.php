@@ -10,6 +10,7 @@ return [
     'action' => 'الإجراء',
     'allActions' => 'كل الإجراءات',
     'user' => 'المستخدم',
+    'patientKiosk' => 'شاشة المريض',
     'searchByUserName' => 'ابحث باسم المستخدم...',
     'filter' => 'تصفية',
     'recentActivities' => 'أحدث الأنشطة',

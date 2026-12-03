@@ -163,7 +163,7 @@ class ActivityLog extends BaseController
         ]);
 
         foreach ($rows as $row) {
-            $userName = trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''));
+            $userName = $this->activityActorName($row);
             fputcsv($handle, [
                 $row['id'],
                 $row['created_at'],
@@ -277,7 +277,7 @@ class ActivityLog extends BaseController
         
         return [
             'id' => $activity['id'],
-            'user_name' => $activity['first_name'] . ' ' . $activity['last_name'],
+            'user_name' => $this->activityActorName($activity),
             'user_email' => $activity['email'],
             'action' => $activity['action'],
             'entity_type' => $activity['entity_type'],
@@ -292,6 +292,19 @@ class ActivityLog extends BaseController
             'created_at' => $activity['created_at'],
             'formatted_time' => $this->formatTime($activity['created_at'])
         ];
+    }
+
+    private function activityActorName(array $activity): string
+    {
+        $meta = json_decode((string) ($activity['metadata'] ?? ''), true);
+        if (array_key_exists('user_id', $activity) && $activity['user_id'] === null
+            && ($activity['action'] ?? '') === 'contract_sign'
+            && ($activity['entity_type'] ?? '') === 'patient'
+            && is_array($meta) && ($meta['actor_type'] ?? '') === 'kiosk'
+            && array_key_exists('staff_user_id', $meta) && $meta['staff_user_id'] === null) {
+            return lang('ActivityLog.patientKiosk');
+        }
+        return trim(($activity['first_name'] ?? '') . ' ' . ($activity['last_name'] ?? ''));
     }
 
     private function getActionConfig($action, $entityType)

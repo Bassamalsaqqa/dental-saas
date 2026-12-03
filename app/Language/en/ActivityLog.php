@@ -10,6 +10,7 @@ return [
     'action' => 'Action',
     'allActions' => 'All Actions',
     'user' => 'User',
+    'patientKiosk' => 'Patient kiosk',
     'searchByUserName' => 'Search by user name...',
     'filter' => 'Filter',
     'recentActivities' => 'Recent Activities',
