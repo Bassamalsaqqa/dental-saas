@@ -1,6 +1,6 @@
 # Project State
 
-Current December campaign: `29de68e4` is published; the accepted follow-up completes Issue29 room visibility, mode-aware settings and preview-proof activation guards. Supervisor repaired and routed-tested patient room history. Final npm303/2998 plus JS, guardrails and focused rechecks passed. Exact follow-up publication SHA/tree is recorded privately after commit. Production remains at the installed baseline below; no production DDL/activation/deployment performed. WORK_PROGRAM records scoped evidence, measured performance and remaining whole-app/release gates.
+Current December campaign: published `15af79df` includes room visibility, guarded mode settings, measured permission-query reduction and repaired dev dependencies (GitHub open alerts zero on December3 check). Accepted follow-up fixes kiosk actor attribution and concurrent signing, plus mode-specific warnings and migration inventory87. Captured68-table schema rehearsed through provider/room/actor history82 on owned synthetic MariaDB11.8.6; production11.8.9 remains unchanged. Final routed5/112, contract fault/race5/126, pure15/78, PHP303/3002 and three JS scripts passed; resource-failed npm wrapper is recorded separately. Exact final publication identity is recorded privately. Browser/device and production execution remain separate gates; see WORK_PROGRAM.
 
 Production source fingerprint refreshed: 2026-12-02 (read-only). Other dated development/schema evidence remains historical until reverified. Historical deployment and development entries remain available in Git history.
 

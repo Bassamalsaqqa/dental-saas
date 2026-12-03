@@ -42,8 +42,12 @@ class ContractSigningService
     {
         $this->validateInput($signerName, $signatureData);
         if (!in_array($actorType, [self::ACTOR_STAFF, self::ACTOR_KIOSK], true)
-            || ($actorType === self::ACTOR_STAFF && (!$staffUserId || $staffUserId < 1))) {
+            || ($actorType === self::ACTOR_STAFF && (!$staffUserId || $staffUserId < 1))
+            || ($actorType === self::ACTOR_KIOSK && $staffUserId !== null)) {
             throw new \RuntimeException('SIGN_ERR_INVALID_ACTOR: Invalid signing actor.');
+        }
+        if ($actorType === self::ACTOR_KIOSK && !$this->audit->supportsKioskContractSigning()) {
+            throw new \RuntimeException('SIGN_ERR_SCHEMA: Non-staff signing audit schema unavailable.');
         }
         $capture = $this->transaction(function () use ($clinicId, $contractId, $patientId, $examinationId) {
             return $this->capture($clinicId, $contractId, $patientId, $examinationId);
@@ -97,7 +101,7 @@ class ContractSigningService
                     'original_name' => $artifact['original_name'], 'file_path' => $artifact['relative_path'],
                     'mime_type' => 'text/html', 'file_size' => $artifact['size'], 'file_hash' => $artifact['hash'],
                     'entity_type' => 'contract', 'entity_id' => $contractId, 'purpose' => 'contract_pdf',
-                    'created_by' => $actorType === self::ACTOR_STAFF ? $staffUserId : 0]);
+                    'created_by' => $actorType === self::ACTOR_STAFF ? $staffUserId : null]);
                 $this->checked($attachmentId, 'attachment');
                 $meta = ['signature_id' => (int) $signatureId, 'signer_name' => $sig['signer_name'],
                     'actor_type' => $actorType, 'staff_user_id' => $actorType === self::ACTOR_STAFF ? $staffUserId : null,
@@ -109,7 +113,7 @@ class ContractSigningService
                 $this->checked($this->contracts->update($contractId, ['status' => 'signed', 'signed_at' => $now,
                     'signature_hash' => $hash, 'signature_meta_json' => json_encode($meta, JSON_THROW_ON_ERROR),
                     'signed_attachment_id' => $attachmentId]), 'contract link');
-                $this->writeAudit($clinicId, $actorType === self::ACTOR_STAFF ? (int) $staffUserId : 0,
+                $this->writeAudit($clinicId, $actorType === self::ACTOR_STAFF ? (int) $staffUserId : null,
                     'contract_sign', $patientId, $contractId, $meta);
                 return ['signature_id' => (int) $signatureId, 'attachment_id' => (int) $attachmentId];
             });
@@ -134,12 +138,17 @@ class ContractSigningService
 
     private function capture(int $clinicId, int $contractId, ?int $patientId, ?int $examId): array
     {
-        // Parent identity hint is read before locking; the locked contract must match it exactly.
+        // Acquire the canonical clinic lock before any consistent read establishes a snapshot.
+        // A signer waiting on a concurrent commit must capture that winner, not an older draft.
+        $clinic = $this->row('SELECT * FROM clinics WHERE id=? FOR UPDATE', [$clinicId]);
+        if (!$clinic) {
+            throw new \RuntimeException('SIGN_ERR_NOT_FOUND: Contract owner not found.');
+        }
+        // The subsequently locked contract must still match this parent identity hint exactly.
         $hint = $this->row('SELECT patient_id, examination_id FROM treatment_contracts WHERE clinic_id=? AND id=? AND deleted_at IS NULL', [$clinicId, $contractId]);
         if (!$hint || ($patientId !== null && (int) $hint['patient_id'] !== $patientId)) {
             throw new \RuntimeException('SIGN_ERR_NOT_FOUND: Contract owner not found.');
         }
-        $clinic = $this->row('SELECT * FROM clinics WHERE id=? FOR UPDATE', [$clinicId]);
         $patient = $this->row('SELECT * FROM patients WHERE clinic_id=? AND id=? FOR UPDATE', [$clinicId, $hint['patient_id']]);
         $exam = null;
         if (!empty($hint['examination_id'])) {
@@ -327,16 +336,20 @@ class ContractSigningService
         }
     }
 
-    private function writeAudit(int $clinicId, int $userId, string $action, int $patientId, int $contractId, array $meta): void
+    private function writeAudit(int $clinicId, ?int $userId, string $action, int $patientId, int $contractId, array $meta): void
     {
+        if ($userId !== null && $userId < 1) {
+            throw new \RuntimeException('SIGN_ERR_INVALID_ACTOR: Staff audit requires a real user.');
+        }
         $this->phase('audit');
         if ($this->auditFn !== null && ($this->auditFn)($userId, $action, 'patient', $patientId, 'Treatment contract #' . $contractId) !== true) {
             throw new \RuntimeException('SIGN_ERR_AUDIT: Audit hook rejected write.');
         }
-        $this->checked($this->audit->insert(['clinic_id' => $clinicId, 'user_id' => $userId,
+        $data = ['clinic_id' => $clinicId, 'user_id' => $userId,
             'action' => $action, 'entity_type' => 'patient', 'entity_id' => $patientId,
             'description' => 'Treatment contract #' . $contractId . ' ' . $action,
-            'metadata' => json_encode($meta, JSON_THROW_ON_ERROR)]), 'audit');
+            'metadata' => json_encode($meta, JSON_THROW_ON_ERROR)];
+        $this->checked($userId === null ? $this->audit->insertKioskContractSigning($data) : $this->audit->insert($data), 'audit');
     }
 
     private function validateInput(string $name, string $signature): void

@@ -84,6 +84,8 @@ final class AppointmentRoomReadPresentationTest extends TestCase
     public function testClinicOnlySettingsDiscloseIgnoredAdvancedControlsAndRetainProofPreview(): void
     {
         foreach (['en','ar'] as $locale) {
+            $legacy=$this->render($locale,'hours');
+            self::assertSame(0,$legacy->query('//form[contains(@action,"preview-schedule-impact")]//p[contains(@class,"settings-warning")]')->length);
             $xp=$this->render($locale,'hours-clinic');
             self::assertSame(1,$xp->query('//select[@name="scheduling_mode"]/option[@value="clinic_only"][@selected]')->length);
             self::assertSame(1,$xp->query('//details[not(@open)]//section[contains(@class,"provider-schedules")]')->length);

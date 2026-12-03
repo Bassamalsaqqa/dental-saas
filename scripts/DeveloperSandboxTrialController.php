@@ -39,7 +39,7 @@ final class DeveloperSandboxTrialController
     public const DEFAULT_MODE = DeveloperSandboxExecutor::MODE_PRODUCTION_BASELINE;
     public const MODE_ALL_SOURCE = DeveloperSandboxExecutor::MODE_ALL_SOURCE;
     public const EXPECTED_MIGRATION_COUNT_BASELINE = 77;
-    public const EXPECTED_MIGRATION_COUNT_ALL_SOURCE = 86;
+    public const EXPECTED_MIGRATION_COUNT_ALL_SOURCE = 87;
 
     /**
      * DB-FREE VERIFIER: Verifies migration history rows.

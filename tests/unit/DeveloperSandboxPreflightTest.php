@@ -1046,7 +1046,7 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $joinedAllSource = implode("\n", $outAllSource);
         $this->assertSame(0, $exitAllSource);
         $this->assertStringContainsString('Mode:               all-source', $joinedAllSource);
-        $this->assertStringContainsString('"current_source_included_count": 86', $joinedAllSource);
+        $this->assertStringContainsString('"current_source_included_count": 87', $joinedAllSource);
 
         // 3. Unsupported mode rejected
         $cmdBad = 'php ' . escapeshellarg(dirname(__DIR__, 2) . '/scripts/DeveloperSandboxBootstrap.php') . ' --mode=invalid-mode 2>&1';
@@ -1063,20 +1063,24 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $this->assertCount(85, DeveloperSandboxExecutor::REVIEWED_MIGRATION_MANIFEST);
         $this->assertSame('7427b4a43984666596455103fee00ab40e6633d7', DeveloperSandboxExecutor::REVIEWED_FEATURE_COMMIT);
         $manifest = DeveloperSandboxExecutor::CURRENT_REVIEWED_MIGRATION_MANIFEST;
-        $this->assertCount(86, $manifest);
+        $this->assertCount(87, $manifest);
         foreach (DeveloperSandboxExecutor::REVIEWED_MIGRATION_MANIFEST as $file => $hash) {
             $this->assertSame($hash, $manifest[$file]);
         }
         $room = '2026-12-02-000001_AddClinicSchedulingRooms.php';
         $this->assertSame('8f956b8fd73cc2bae28f18d78cbeb3ee321c90b7021aeba62a2330e4f778dd7e', $manifest[$room]);
+        $actor = '2026-12-02-233000_AllowNonStaffContractActivityActor.php';
+        $this->assertSame('a733d93ea2ad7df12d3cddf9063d4535392f8fa6607ba4ba6d8c4de0f2051e3d', $manifest[$actor]);
         $check = DeveloperSandboxExecutor::verifyMigrationManifestAgainstReviewed();
         $this->assertTrue($check['valid'], implode('; ', $check['errors']));
         $this->assertSame(85, $check['historical_reviewed_files']);
-        $this->assertSame(86, $check['total_reviewed_files']);
+        $this->assertSame(87, $check['total_reviewed_files']);
         $executor = new DeveloperSandboxExecutor();
         $baseline = $executor->resolveMigrationPlan();
         $all = $executor->resolveMigrationPlan(DeveloperSandboxExecutor::MODE_ALL_SOURCE);
         $this->assertArrayNotHasKey($room, $baseline);
+        $this->assertArrayNotHasKey($actor, $baseline);
+        $this->assertTrue($all[$actor]['is_dormant_optional']);
         $this->assertTrue($all[$room]['is_dormant_optional']);
         $this->assertSame($manifest[$room], $all[$room]['pinned_hash']);
         $this->assertSame(array_keys($manifest), array_keys($all));
@@ -1153,7 +1157,7 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $this->assertCount(77, $baselinePlan, 'Production baseline mode must resolve exactly 77 migrations.');
 
         $allSourcePlan = $executor->resolveMigrationPlan('all-source');
-        $this->assertCount(86, $allSourcePlan, 'All-source mode must resolve all 86 migrations.');
+        $this->assertCount(87, $allSourcePlan, 'All-source mode must resolve all 87 migrations.');
 
         // Canonical settings definition
         $settings = $executor->getCanonicalSettingsDefinition();

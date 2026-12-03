@@ -250,18 +250,18 @@ final class DeveloperSandboxTrialControllerTest extends TestCase
             $id++;
         }
 
-        $res = DeveloperSandboxTrialController::verifyMigrationBatches($rows, 86, DeveloperSandboxExecutor::MODE_ALL_SOURCE);
+        $res = DeveloperSandboxTrialController::verifyMigrationBatches($rows, 87, DeveloperSandboxExecutor::MODE_ALL_SOURCE);
         $this->assertTrue($res['valid'], implode('; ', $res['errors']));
-        $this->assertSame(86, $res['count']);
-        $this->assertCount(86, $res['batches']);
+        $this->assertSame(87, $res['count']);
+        $this->assertCount(87, $res['batches']);
         $baselineRows = array_values(array_filter($rows, static fn ($row) => !in_array($row['version'] . '_' . substr($row['class'], strrpos($row['class'], '\\') + 1) . '.php', DeveloperSandboxExecutor::EXCLUDED_MIGRATIONS, true)));
         $baseline = DeveloperSandboxTrialController::verifyMigrationBatches($baselineRows);
         $this->assertTrue($baseline['valid'], implode('; ', $baseline['errors']));
         $this->assertCount(77, $baselineRows);
         $withoutRoom = array_slice($rows, 0, -1);
-        $this->assertFalse(DeveloperSandboxTrialController::verifyMigrationBatches($withoutRoom, 86, DeveloperSandboxExecutor::MODE_ALL_SOURCE)['valid']);
+        $this->assertFalse(DeveloperSandboxTrialController::verifyMigrationBatches($withoutRoom, 87, DeveloperSandboxExecutor::MODE_ALL_SOURCE)['valid']);
         $withRoom = $baselineRows;
-        $withRoom[] = end($rows);
+        $withRoom[] = $rows[count($rows) - 2];
         $rejected = DeveloperSandboxTrialController::verifyMigrationBatches($withRoom);
         $this->assertFalse($rejected['valid']);
         $this->assertStringContainsString("version '2026-12-02-000001' is not in the reviewed migration manifest", implode('; ', $rejected['errors']));

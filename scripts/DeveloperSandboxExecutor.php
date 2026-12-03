@@ -775,6 +775,7 @@ class DeveloperSandboxExecutor
         '2026-10-22-190000_AddClinicalChargeAppointmentIndex.php',
         '2026-10-28-120000_CreateStudioThemeHistory.php',
         '2026-12-02-000001_AddClinicSchedulingRooms.php',
+        '2026-12-02-233000_AllowNonStaffContractActivityActor.php',
     ];
 
     public const REVIEWED_FEATURE_COMMIT = '7427b4a43984666596455103fee00ab40e6633d7';
@@ -884,10 +885,15 @@ class DeveloperSandboxExecutor
         '2026-12-02-000001_AddClinicSchedulingRooms.php' => '8f956b8fd73cc2bae28f18d78cbeb3ee321c90b7021aeba62a2330e4f778dd7e',
     ];
 
-    public const CURRENT_REVIEWED_MIGRATION_MANIFEST = self::REVIEWED_MIGRATION_MANIFEST + self::REVIEWED_ROOM_SOURCE_EXTENSION;
+    /** Separately reviewed actor source; inventory acceptance grants no execution authority. */
+    public const REVIEWED_ACTOR_SOURCE_EXTENSION = [
+        '2026-12-02-233000_AllowNonStaffContractActivityActor.php' => 'a733d93ea2ad7df12d3cddf9063d4535392f8fa6607ba4ba6d8c4de0f2051e3d',
+    ];
+
+    public const CURRENT_REVIEWED_MIGRATION_MANIFEST = self::REVIEWED_MIGRATION_MANIFEST + self::REVIEWED_ROOM_SOURCE_EXTENSION + self::REVIEWED_ACTOR_SOURCE_EXTENSION;
 
     /**
-     * Verify all migration files against historical pins plus the separate current room-source pin.
+     * Verify all migration files against historical pins plus separate current room and actor source pins.
      *
      * @param string $migrationDir
      * @return array{valid: bool, reviewed_commit: string, total_reviewed_files: int, historical_reviewed_files: int, room_source_review: string, errors: string[]}
