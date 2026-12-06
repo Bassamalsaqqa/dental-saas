@@ -1,13 +1,14 @@
 # Changelog
 
-## 2026-12-06 — Workflow candidate browser acceptance (not yet installed)
+## 2026-12-06 — Workflow candidate published, verified, and checkpointed (not yet installed)
 
-- Candidate (December 6 browser-accepted candidate on `release/production-20261017`; see Git commit history; not yet installed; live production unchanged at `447f00ce`):
+- Published application candidate `d2004111eb5419da5f3513fc6ab4cf56190699a3` (tree `5a0ce7b9f5317b4054db20eec5399db9f8b2e280`) on `release/production-20261017` (not yet installed; live production unchanged at `447f00ce`, 70 tables / 82 migrations; subsequent documentation-only commits advance HEAD without altering application `d2004111`):
   - Doctor-picker edit/search/Escape cancellation preserves doctor, room, and time with zero availability requests; replacement and clear fire change.
   - Contextual booking dialog keeps the patient popup closed on initial focus and provides `>=44px` doctor/clear targets at `768`/`390`.
   - Checkout-to-finance initializes `transaction_type=invoice` with owned clinical charge lines, keeps checkbox selection intact while disabling hidden inputs across payment/refund type switches, and returns to the validated source visit.
-- Isolated synthetic T3 Preview browser acceptance passed in EN and AR at `1280x800`, `768x900`, and `390x844` (`issue29-browser-verify-20261206/receipt.json`, 14 final hashes matched), including the reception-to-doctor journey (120.00 ILS invoice, 50+70 payments to zero balance, visit completion, HTML receipt/history/DB trace).
-- Remaining gates: fresh recovery checkpoint, publication, and deployment (the totals-guard test visibility/callback expectations are repaired; the private compatible 70/82 packet passed 84 assertions); physical touch, screen readers, native zoom, and native PDF binary rendering remain unverified.
+- Verification: retains the `447f00ce` canonical baseline (303 PHP tests / 3,001 assertions + 3 JS suites) plus candidate focused checks (20 PHP tests / 67 assertions across `AppointmentCheckoutInvoiceContextTest` 7/37 and `FinanceModelTotalsGuardTest` 13/30, and both focused JS suites) and isolated synthetic T3 Preview EN/AR browser acceptance at `1280x800`, `768x900`, and `390x844` (`issue29-browser-verify-20261206/receipt.json`, 14 final hashes matched), including the reception-to-doctor journey (120.00 ILS invoice, 50+70 payments to zero balance, visit completion, HTML receipt/history/DB trace).
+- Packet & recovery checkpoint verified: private handoff `/home/t3dev/.denta-release-d2004111/BOUND_HANDOFF_d2004111.json` (20 private artifact hashes; compatible 70/82 packet passed 84 local assertions) and fresh off-host AEAD checkpoint `denta-checkpoint-20261206T084548Z` passed socket-only MariaDB restore (70 tables, 82 migrations, 10,101 rows, all table counts/schema/145 durable manifest entries matched; plaintext restore teardown complete with proofs retained).
+- Remaining blocker: only a working genuine production operator login (`0600` session cookie before maintenance — earlier HTTPS login attempt rejected supplied credentials; new secure credential card pending Owner) and explicit deployment authorization block cutover. Physical touch, screen readers, native zoom, and native PDF binary rendering remain unverified.
 
 ## 2026-12-03 — Production release 447f00ce and 70/82 schema chain
 

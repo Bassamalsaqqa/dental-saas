@@ -2,7 +2,7 @@
 
 Current reconciliation: installed production (`447f00ce`, 70 tables / 82 migrations) includes the provider scheduling, treatment rooms (`2026-12-02-000001_AddClinicSchedulingRooms`), and nullable kiosk actor migrations, along with the doctor-identity booking and schedule-impact workflow. Historical PR #2/#3/#4 source must not be merged again.
 
-Evaluated clinics (19/21/26) remain `legacy` / OFF after guarded activation evaluation; enabling scheduling for a clinic requires an authorized clinic operator, eligible bookable doctors, active rooms, and visit resolution through existing workflows without guessed assignments. The December 6 browser-accepted candidate (see Git commit history; not yet installed) holds doctor-picker and contextual-booking fixes pending installation; see `../PROJECT_STATE.md` and `../WORK_PROGRAM.md`. Dated sections below preserve normative contracts and historical pre-deployment records.
+Evaluated clinics (19/21/26) remain `legacy` / OFF after guarded activation evaluation; enabling scheduling for a clinic requires an authorized clinic operator, eligible bookable doctors, active rooms, and visit resolution through existing workflows without guessed assignments. Published December 6 browser-accepted candidate `d2004111eb5419da5f3513fc6ab4cf56190699a3` (tree `5a0ce7b9f5317b4054db20eec5399db9f8b2e280`; not yet installed) holds doctor-picker and contextual-booking fixes pending installation; see `../PROJECT_STATE.md` and `../WORK_PROGRAM.md`. Dated sections below preserve normative contracts and historical pre-deployment records.
 
 ## Clinic-only/room foundation (2026-12-02; inactive)
 
