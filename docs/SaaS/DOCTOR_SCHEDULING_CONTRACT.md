@@ -1,8 +1,8 @@
 # Dynamic Doctor Scheduling ? implementation and pilot contract
 
-Current reconciliation: the protected deployed M2 ancestry already contains the reviewed doctor-identity booking and pre-pilot schedule-impact workflow. Historical PR #2/#3/#4 source must not be merged again. The current consolidated campaign verifies and preserves these implementations; it does not activate scheduling, assign historical appointments, apply its pending migration or authorize a pilot.
+Current reconciliation: installed production (`447f00ce`, 70 tables / 82 migrations) includes the provider scheduling, treatment rooms (`2026-12-02-000001_AddClinicSchedulingRooms`), and nullable kiosk actor migrations, along with the doctor-identity booking and schedule-impact workflow. Historical PR #2/#3/#4 source must not be merged again.
 
-Dynamic scheduling remains OFF. Code readiness is distinct from operational certification: actual Hostinger schema compatibility, roster/legacy appointment review, clinic-local availability and impact acknowledgment, isolated representative booking/concurrency and operator acceptance remain release/pilot evidence gates. See the current campaign matrix in `../refactor/DENTA_PLUS_HARDENING_PERFORMANCE_PROGRAM.md` and the exact protected release in `../PROJECT_STATE.md`.
+Evaluated clinics (19/21/26) remain `legacy` / OFF after guarded activation evaluation; enabling scheduling for a clinic requires an authorized clinic operator, eligible bookable doctors, active rooms, and visit resolution through existing workflows without guessed assignments. The December 6 browser-accepted candidate (see Git commit history; not yet installed) holds doctor-picker and contextual-booking fixes pending installation; see `../PROJECT_STATE.md` and `../WORK_PROGRAM.md`. Dated sections below preserve normative contracts and historical pre-deployment records.
 
 ## Clinic-only/room foundation (2026-12-02; inactive)
 

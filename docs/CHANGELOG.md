@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-06 — Workflow candidate browser acceptance (not yet installed)
+
+- Candidate (December 6 browser-accepted candidate on `release/production-20261017`; see Git commit history; not yet installed; live production unchanged at `447f00ce`):
+  - Doctor-picker edit/search/Escape cancellation preserves doctor, room, and time with zero availability requests; replacement and clear fire change.
+  - Contextual booking dialog keeps the patient popup closed on initial focus and provides `>=44px` doctor/clear targets at `768`/`390`.
+  - Checkout-to-finance initializes `transaction_type=invoice` with owned clinical charge lines, keeps checkbox selection intact while disabling hidden inputs across payment/refund type switches, and returns to the validated source visit.
+- Isolated synthetic T3 Preview browser acceptance passed in EN and AR at `1280x800`, `768x900`, and `390x844` (`issue29-browser-verify-20261206/receipt.json`, 14 final hashes matched), including the reception-to-doctor journey (120.00 ILS invoice, 50+70 payments to zero balance, visit completion, HTML receipt/history/DB trace).
+- Remaining gates: fresh recovery checkpoint, publication, and deployment (the totals-guard test visibility/callback expectations are repaired; the private compatible 70/82 packet passed 84 assertions); physical touch, screen readers, native zoom, and native PDF binary rendering remain unverified.
+
+## 2026-12-03 — Production release 447f00ce and 70/82 schema chain
+
+- Published and installed `447f00ce9eae31732b25496ab74b3d20df607323` (tree `b49c9d99a07fce69e7228fc6178b7c8ca4a8c974`) at `https://denta.palsync.net` on PHP 8.3.37 / MariaDB 11.8.9, maintenance OFF.
+- Applied the three Owner-approved migrations in order (provider scheduling, treatment rooms `AddClinicSchedulingRooms`, nullable kiosk audit actor), reaching 70 tables / 82 migrations while preserving existing records; post-DDL old-source rollback is unsafe (fix forward on compatible source).
+- Evaluated clinics 19/21/26 remain `legacy` / OFF pending genuine doctor/room/operator readiness and future visit resolution; fresh off-host AEAD checkpoint `denta-checkpoint-20261203T072659Z` verified socket-only restore.
+
 ## 2026-11-06 ? PR24 finance and booking workflow release
 
 - Merged/deployed 6505bac3: explicit staff salary entry, clearer expense states, provider-share basis/entry, balances/history navigation and legacy booking-column language. Existing financial writers/settings remain authoritative.

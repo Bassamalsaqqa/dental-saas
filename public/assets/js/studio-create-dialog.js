@@ -4,7 +4,7 @@
  document.querySelectorAll('[data-studio-create-dialog]').forEach(dialog=>{if(dialog.dataset.createBound)return;dialog.dataset.createBound='true';
  const form=dialog.querySelector('form'),feedback=dialog.querySelector('[data-create-feedback]'),discard=dialog.querySelector('[data-create-discard]'),success=dialog.querySelector('[data-create-success]');
  const patient=dialog.dataset.createKind==='patient';
- const focusFirst=()=>form.querySelector('input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea:not([disabled])')?.focus();
+ const focusFirst=()=>{const first=form.querySelector('input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea:not([disabled])');if(!first)return;form.dataset.studioAutofocus='1';try{first.focus();}finally{delete form.dataset.studioAutofocus;}};
  const fields=()=>Array.from(form.elements).filter(e=>e.name&&!['hidden','submit','button'].includes(e.type));
  const snapshot=()=>JSON.stringify(fields().map(e=>[e.name,e.type==='checkbox'||e.type==='radio'?e.checked:e.value]));
  let original=snapshot(),busy=false,uncertain=false,denied=false,opener=null,lastFocused=null,disabled=[];

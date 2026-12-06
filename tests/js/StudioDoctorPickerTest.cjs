@@ -13,7 +13,17 @@ class Element {
     this.style = {};
     this.dataset = {};
     this.value = '';
-    this.classList = { add() {}, toggle() {} };
+    this.classes = new Set();
+    this.classList = {
+      add: (...names) => names.forEach(name => this.classes.add(name)),
+      toggle: (name, force) => {
+        const active = force === undefined ? !this.classes.has(name) : Boolean(force);
+        if (active) this.classes.add(name);
+        else this.classes.delete(name);
+        return active;
+      },
+      contains: name => this.classes.has(name),
+    };
     this.isConnected = true;
   }
   setAttribute(key, value) { this.attrs[key] = String(value); }
@@ -34,6 +44,9 @@ class Element {
     this.dispatchEvent(event);
     return event;
   }
+  contains(node) {
+    return node === this || this.children.some(child => typeof child.contains === 'function' && child.contains(node));
+  }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
   before(element) { this.wrapper = element; }
@@ -52,49 +65,68 @@ class Element {
   get scrollHeight() { return 400; }
 }
 
-function mount(locale, names) {
+function mount(locale, names, { local = true, initialValue = '2', required = true } = {}) {
   const select = new Element();
-  select.setAttribute('data-studio-local-picker', '');
-  select.id = 'providerSelect';
-  select.name = 'provider_user_id';
-  select.required = true;
-  select.options = ['', ...names, 'Retired doctor'].map((name, index) => {
+  if (local) {
+    select.setAttribute('data-studio-local-picker', '');
+  } else {
+    select.setAttribute('data-studio-patient-picker', '');
+  }
+  select.id = local ? 'providerSelect' : 'patientSelect';
+  select.name = local ? 'provider_user_id' : 'patient_id';
+  select.required = required;
+  select.options = ['', ...names, ...(local ? ['Retired doctor'] : [])].map((name, index) => {
     const option = new Element();
     option.value = index ? String(index) : '';
-    option.textContent = name || 'Select doctor';
-    if (index > names.length) option.setAttribute('data-picker-retired', '');
+    option.textContent = name || (local ? 'Select doctor' : 'Select patient');
+    if (local && index > names.length) option.setAttribute('data-picker-retired', '');
     return option;
   });
-  select.value = '2';
+  select.value = initialValue;
   Object.defineProperty(select, 'selectedOptions', {
     get() { return select.options.filter(option => option.value === select.value); },
   });
-  select.labels = [{ textContent: locale === 'ar' ? 'الطبيب' : 'Doctor' }];
+  select.labels = [{ textContent: locale === 'ar' ? (local ? 'الطبيب' : 'المريض') : (local ? 'Doctor' : 'Patient') }];
   select.dataset = {
     placeholder: locale === 'ar' ? 'ابحث باسم الطبيب' : 'Search by doctor name',
     searchEmpty: locale === 'ar' ? 'لا نتائج' : 'No results',
+    searchLoading: locale === 'ar' ? 'جاري البحث' : 'Searching',
+    searchFailed: locale === 'ar' ? 'تعذر البحث' : 'Search failed',
     clearLabel: locale === 'ar' ? 'امسح اختيار الطبيب' : 'Clear selected doctor',
+    url: 'https://synthetic.invalid/api/search/patients',
   };
   select.dialog = new Element();
+  const docListeners = {};
   const document = {
     documentElement: { dir: locale === 'ar' ? 'rtl' : 'ltr' },
     createElement() { const el = new Element(); el.owner = this; return el; },
     createElementNS() { return this.createElement(); },
     querySelectorAll() { return [select]; },
     getElementById() { return null; },
-    addEventListener() {},
+    addEventListener(type, listener) { (docListeners[type] ||= []).push(listener); },
+    fire(type, options = {}) {
+      const event = { type, preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; }, ...options };
+      for (const listener of docListeners[type] || []) listener(event);
+      return event;
+    },
   };
   const window = {
     visualViewport: { width: 360, height: 555, addEventListener() {} },
-    jQuery: { fn: { select2() { assert.fail('Local picker invoked Select2'); } } },
+    jQuery: local ? { fn: { select2() { assert.fail('Local picker invoked Select2'); } } } : undefined,
     addEventListener() {},
   };
+  const timers = [];
   vm.runInNewContext(source, {
-    window, document, AbortController, queueMicrotask,
+    window, document, AbortController, queueMicrotask, URL,
+    location: { origin: 'https://synthetic.invalid' },
+    setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeout() {},
     Event: class { constructor(type) { this.type = type; } },
-    fetch() { assert.fail('Local picker made a network request'); },
+    fetch: local
+      ? () => { assert.fail('Local picker made a network request'); }
+      : () => Promise.resolve({ ok: true, status: 200, redirected: false, url: 'https://synthetic.invalid/api/search/patients', json: async () => ({ results: [{ id: 99, text: 'Remote Match' }], pagination: { more: false } }) }),
   });
-  return { document, select };
+  return { document, select, timers };
 }
 
 const variants = ['Amal Ali', 'Amal Alia', 'Amal Aliah', 'Amal Anas', 'Amaal Ali', 'Amal','Amal Al', 'Amal Atif',
@@ -108,11 +140,23 @@ for (const locale of ['en', 'ar']) {
   assert.match(single, /id="roomSelect"[^>]*>[\s\S]*?<option value="31" selected/);
   assert.doesNotMatch(single, /data-studio-local-picker/);
   assert.match(presenter('clinic-multiple'), /id="providerSelect"[^>]*data-studio-local-picker/);
+  assert.match(presenter('edit-dynamic'), /id="providerSelect"[^>]*data-studio-local-picker[\s\S]*<option value="11" selected/);
 
-  const { select, document } = mount(locale, variants);
+  const initialId = locale === 'ar' ? '10' : '2';
+  const initialName = variants[Number(initialId) - 1];
+  const replacementId = locale === 'ar' ? '9' : '1';
+  const replacementName = variants[Number(replacementId) - 1];
+  const secondReplacementId = locale === 'ar' ? '11' : '3';
+  const secondReplacementName = variants[Number(secondReplacementId) - 1];
+
+  const { select, document } = mount(locale, variants, { initialValue: initialId });
   const [search, clear, value, panel] = select.wrapper.children;
   const [list, status] = panel.children;
-  assert.equal(select.value, '2');
+  assert.equal(select.value, initialId);
+  assert.equal(search.value, initialName);
+  assert.equal(search.validation, '');
+  assert.equal(clear.hidden, false);
+  assert.equal(select.wrapper.classList.contains('has-selection'), true);
   assert.equal(value.name, 'provider_user_id');
   assert.equal(search.name, undefined);
   assert.equal(select.labels[0].htmlFor, search.id);
@@ -130,37 +174,159 @@ for (const locale of ['en', 'ar']) {
   assert.ok(parseFloat(panel.style.left) + parseFloat(panel.style.width) <= 348);
   assert.ok(parseFloat(panel.style.top) < 430, 'Mobile picker opens above the input when space is limited');
 
+  // Typing to browse keeps committed doctor ID and fires zero change events
   search.value = locale === 'ar' ? 'امل عَلي' : 'AMAL ALI';
   search.fire('input');
   const filtered = list.children.map(option => option.textContent);
   assert.deepEqual(filtered, locale === 'ar' ? variants.slice(8, 11) : variants.slice(0, 3));
-  assert.equal(select.value, '');
-  assert.ok(search.validation);
+  assert.equal(select.value, initialId);
+  assert.equal(changes, 0);
+  assert.equal(search.validation, '');
+  assert.equal(list.children[1].getAttribute('aria-selected'), 'true');
+
+  // Escape resets displayed query to committed name with no resource change
+  const escapeEv = search.fire('keydown', { key: 'Escape' });
+  assert.equal(escapeEv.prevented, true);
+  assert.equal(escapeEv.stopped, true);
+  assert.equal(search.getAttribute('aria-expanded'), 'false');
+  assert.equal(select.value, initialId);
+  assert.equal(search.value, initialName);
+  assert.equal(changes, 0);
+
+  // Typing no-match then outside click resets displayed query to committed name with no change
+  search.fire('click');
+  search.value = 'no match';
+  search.fire('input');
+  assert.equal(status.textContent, select.dataset.searchEmpty);
+  assert.equal(select.value, initialId);
+  assert.equal(changes, 0);
+  const insideNode = new Element();
+  panel.append(insideNode);
+  document.fire('pointerdown', { target: insideNode });
+  assert.equal(search.getAttribute('aria-expanded'), 'true', 'Pointerdown inside panel keeps picker open');
+  const outsideNode = new Element();
+  document.fire('pointerdown', { target: outsideNode });
+  assert.equal(search.getAttribute('aria-expanded'), 'false');
+  assert.equal(select.value, initialId);
+  assert.equal(search.value, initialName);
+  assert.equal(changes, 0);
+
+  // Tab closes and resets displayed query to committed name with no change
+  search.fire('click');
+  search.value = 'other doctor query';
+  search.fire('input');
+  assert.equal(search.fire('keydown', { key: 'Tab' }).prevented, undefined);
+  assert.equal(search.getAttribute('aria-expanded'), 'false');
+  assert.equal(select.value, initialId);
+  assert.equal(search.value, initialName);
+  assert.equal(changes, 0);
+
+  // Focus moving outside wrapper (e.g. mobile Next) and dialog close reset query with no change
+  search.fire('click');
+  search.value = 'another query';
+  search.fire('input');
+  select.wrapper.fire('focusout', { relatedTarget: outsideNode });
+  assert.equal(search.getAttribute('aria-expanded'), 'false');
+  assert.equal(search.value, initialName);
+  assert.equal(select.value, initialId);
+  assert.equal(changes, 0);
+
+  search.fire('click');
+  search.value = 'dialog close query';
+  search.fire('input');
+  select.dialog.fire('close');
+  assert.equal(search.getAttribute('aria-expanded'), 'false');
+  assert.equal(search.value, initialName);
+  assert.equal(select.value, initialId);
+  assert.equal(changes, 0);
+
+  // Choosing the already-committed doctor restores query without firing a spurious change
+  search.fire('click');
+  search.value = locale === 'ar' ? 'امل' : 'Amal';
+  search.fire('input');
+  const sameOption = list.children.find(option => option.textContent === initialName);
+  sameOption.fire('click');
+  assert.equal(select.value, initialId);
+  assert.equal(search.value, initialName);
+  assert.equal(changes, 0);
+  assert.equal(search.getAttribute('aria-expanded'), 'false');
+
+  // Selecting a replacement doctor via keyboard fires exactly one change event
+  search.fire('click');
+  search.value = locale === 'ar' ? 'امل عَلي' : 'AMAL ALI';
+  search.fire('input');
   assert.equal(search.fire('keydown', { key: 'ArrowDown' }).prevented, true);
   assert.equal(search.getAttribute('aria-activedescendant'), list.children[0].id);
-  search.fire('keydown', { key: 'ArrowDown' });
   assert.equal(search.fire('keydown', { key: 'Enter' }).prevented, true);
-  assert.equal(select.value, locale === 'ar' ? '10' : '2');
-  assert.equal(changes, 2);
+  assert.equal(select.value, replacementId);
+  assert.equal(search.value, replacementName);
+  assert.equal(changes, 1);
   assert.equal(search.validation, '');
   assert.equal(search.getAttribute('aria-expanded'), 'false');
   assert.equal(document.activeElement, search);
 
+  // Pointer selection of another replacement doctor fires one change event
   search.fire('click');
-  assert.equal(search.fire('keydown', { key: 'Escape' }).stopped, true);
-  assert.equal(search.getAttribute('aria-expanded'), 'false');
-  search.fire('click');
-  assert.equal(search.fire('keydown', { key: 'Tab' }).prevented, undefined);
-  assert.equal(search.getAttribute('aria-expanded'), 'false');
-  search.value = 'no match';
-  search.fire('input');
-  assert.equal(status.textContent, select.dataset.searchEmpty);
-  search.value = locale === 'ar' ? 'أمل عليا' : 'Amal Alia';
+  search.value = secondReplacementName;
   search.fire('input');
   list.children[0].fire('click');
-  assert.equal(select.value, locale === 'ar' ? '10' : '2');
+  assert.equal(select.value, secondReplacementId);
+  assert.equal(search.value, secondReplacementName);
+  assert.equal(changes, 2);
   assert.equal(document.activeElement, search);
-  select.dialog.fire('close');
-  assert.equal(search.getAttribute('aria-expanded'), 'false');
+
+  // Explicit clear button clears selection with one change event and restores required validation
+  clear.focus();
+  clear.fire('click');
+  assert.equal(select.value, '');
+  assert.equal(search.value, '');
+  assert.equal(clear.hidden, true);
+  assert.equal(select.wrapper.classList.contains('has-selection'), false);
+  assert.ok(search.validation, 'Required validation fails after explicit clear');
+  assert.equal(changes, 3);
+  assert.equal(document.activeElement, search);
+  assert.equal(search.getAttribute('aria-expanded'), 'true');
+  assert.equal(list.children.length, variants.length);
+
+  // When empty and required, typing then cancelling with Escape leaves no misleading query and stays invalid
+  search.value = 'uncommitted query';
+  search.fire('input');
+  assert.equal(select.value, '');
+  assert.ok(search.validation);
+  assert.equal(changes, 3);
+  search.fire('keydown', { key: 'Escape' });
+  assert.equal(search.value, '');
+  assert.equal(select.value, '');
+  assert.ok(search.validation);
+  assert.equal(changes, 3);
+
+  // Retired committed doctor stays preserved across search + cancel
+  const retired = mount(locale, variants, { initialValue: String(variants.length + 1) });
+  const [retiredSearch, , , retiredPanel] = retired.select.wrapper.children;
+  const [retiredList] = retiredPanel.children;
+  let retiredChanges = 0;
+  retired.select.addEventListener('change', () => retiredChanges++);
+  assert.equal(retiredSearch.value, 'Retired doctor');
+  retiredSearch.focus();
+  assert.equal(retiredList.children.length, variants.length);
+  retiredSearch.value = locale === 'ar' ? 'أمل' : 'Amal';
+  retiredSearch.fire('input');
+  assert.equal(retired.select.value, String(variants.length + 1));
+  assert.equal(retiredChanges, 0);
+  retiredSearch.fire('keydown', { key: 'Escape' });
+  assert.equal(retiredSearch.value, 'Retired doctor');
+  assert.equal(retired.select.value, String(variants.length + 1));
+  assert.equal(retiredChanges, 0);
+
+  // Shared remote patient picker preserves existing input behavior
+  const remote = mount(locale, ['Patient One'], { local: false, initialValue: '1' });
+  const [remoteSearch] = remote.select.wrapper.children;
+  let remoteChanges = 0;
+  remote.select.addEventListener('change', () => remoteChanges++);
+  remoteSearch.value = 'Patient Two';
+  remoteSearch.fire('input');
+  assert.equal(remote.select.value, '');
+  assert.equal(remoteChanges, 1);
+  assert.equal(remoteSearch.value, 'Patient Two');
 }
-console.log('Studio doctor picker: EN/AR search, 16 similar names, keyboard/focus, mobile viewport and pointer selection passed.');
+console.log('Studio doctor picker: EN/AR search, cancel/Escape/outside/Tab query reset, replacement/clear events, retired preservation and remote patient compatibility passed.');

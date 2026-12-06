@@ -29,13 +29,13 @@ This guide is a practical companion to [`README.md`](../README.md), [`docs/START
 
 ## 2. Release Truth & Git Reference
 
-- **Deployed Production Commit:** `3cb232b2ad2b5bdb9d4f28f4b4dff592818f49b8` (tree `49b45c80923d8bff9c897caaf133ab09aef69a6c`), maintenance OFF; authenticated postflight verified.
-- **Immediate Source Recovery Baseline:** `6ddc1fa717af12a99af70b9e22ae9c85c5d51421` (tree `01131d8b805533ea5ce298252e5d11ba57476d02`); forward recovery commit `5076835731c52018eb2032a0a502902c6eed93dc`. Older checkpoints remain retained.
-- **Repository HEAD vs Installed Production:** Dashboard and clinical handoff are deployed in `3cb232b2`. Subsequent documentation-only commits do not alter installed runtime source.
+- **Installed Production Commit:** `447f00ce9eae31732b25496ab74b3d20df607323` (tree `b49c9d99a07fce69e7228fc6178b7c8ca4a8c974`), PHP 8.3.37 / MariaDB 11.8.9, 70 tables / 82 migrations, maintenance OFF.
+- **Post-DDL Recovery Boundary:** Historical recovery ref `refs/recovery/447f00ce` (`fbfffc446b415a2d687f4b51ce1288b346b8be98`, old tree `49b45c80`) is preserved evidence only. After the 70/82 DDL, rolling back to pre-migration source is unsafe; retain maintenance and fix forward on compatible source.
+- **Repository HEAD vs Installed Production:** `release/production-20261017` holds the December 6 browser-accepted candidate (see Git commit history; **not yet installed**); live production remains at `447f00ce`. Subsequent documentation-only commits do not alter installed runtime source.
 - **Authoritative Branch:** `release/production-20261017` is the GitHub default and deployment ref. Historical `main` remains preserved (`485a19824d08e35fcd1a2a68923c63ec265867ca`); do not deploy historical main.
-- **GitHub State:** 0 open pull requests; developer bootstrap branch (`7427b4a4`) source merged into release branch (remote feature branch retired after exact-tip ancestry checks).
-- **Production Git Working Copy:** On Hostinger, the live checkout is named `main` tracking historical `origin/main` with deployed application matching tree `01131d8b805533ea5ce298252e5d11ba57476d02` plus the known root `.htaccess` overlay, normal front controller `public/index.php` (hash `7c980a040ddb863d402babf18e2e45eb27ca715fb42d41be8239c3d0837a8f`) restored at 644, and `.env` at 600. Do not pull, rename, or reconfigure production Git refs during maintenance.
-- Consult [`docs/PROJECT_STATE.md`](PROJECT_STATE.md) for authoritative release history and [`docs/WORK_PROGRAM.md`](WORK_PROGRAM.md) for active assignments.
+- **GitHub State:** Zero open pull requests on last verified check.
+- **Production Git Working Copy:** On Hostinger, the live checkout is named `main` tracking historical `origin/main` with deployed application matching tree `b49c9d99a07fce69e7228fc6178b7c8ca4a8c974` plus the known root `.htaccess` overlay, normal front controller `public/index.php` restored at 644, and `.env` at 600. Do not pull, rename, or reconfigure production Git refs during maintenance.
+- Consult [`docs/PROJECT_STATE.md`](PROJECT_STATE.md) for authoritative release state and [`docs/WORK_PROGRAM.md`](WORK_PROGRAM.md) for active assignments.
 
 ---
 
@@ -113,7 +113,7 @@ npm test
 `php scripts/DeveloperSandboxBootstrap.php --dry-run` prints an offline proposal derived from source. Confined worker, executor, and connection bridge (`scripts/DeveloperSandboxWorker.php`, `scripts/DeveloperSandboxExecutor.php`, `scripts/DeveloperSandboxConnectionBootstrap.php`) are merged for offline tool preservation; all apply/reset refusal and fail-closed security guards remain active. Execution requires separately reviewed explicit isolated-target authorization. Do not treat these tools as routine install steps.
 
 - **Merged Source vs Runtime Verified:** Tooling source is merged into the repository for preservation. Clean-slate developer bootstrap trial on 127.0.0.1:3307 verified 69 tables (18 foundation + 50 migrated + 1 marker), 77 applied migrations (out of 85 repository migration classes), and dynamic RBAC checks with 0 mutations to repo `writable/`. Relational metadata check: 26 physical FK rows inventoried; 11 specific orphan relational queries checked (0 orphans across those 11 checked pairs; non-exhaustive constraint comparison). Stopped dev harness (360MB) retained on disk.
-- **Test Suite Status:** `npm test` passed 271 database-free tests / 2013 assertions plus 20 JS transition scenarios for the dashboard release. Populated clinical/transition SQL evidence comes from isolated synthetic acceptance; production postflight was read-only. See `WORK_PROGRAM.md` and private receipt `release_acceptance_3cb232b2.json` for exact boundaries.
+- **Test Suite Status:** At the `447f00ce` baseline, canonical regression passed 303 PHP tests / 3,001 assertions and three JS suites (older `3cb232b2` baseline recorded 271 tests / 2,013 assertions). The December 6 browser-accepted candidate (see Git commit history; not yet installed) passed focused JS/PHP checks, `FinanceModelTotalsGuardTest` (13 tests / 30 assertions), and EN/AR T3 Preview browser acceptance. See [`docs/PROJECT_STATE.md`](PROJECT_STATE.md) and [`docs/WORK_PROGRAM.md`](WORK_PROGRAM.md) for exact boundaries.
 - **Target Separation & Safety:** Developer schema `democa_dental_saas_dev` is distinct from automated test schema `democa_dental_saas_test`. Port 3306 remains OFF by policy; loopback ports 3307 and 38747 were gracefully stopped after test execution and are FREE. Test datadir and recovery vaults are preserved intact without reset or deletion. Never run blanket `php spark migrate` or import customer recovery dumps. Consult [`docs/WORK_PROGRAM.md`](WORK_PROGRAM.md).
 
 ---
@@ -129,9 +129,9 @@ npm test
   - Preserve signed clinical evidence, original receipts, journal history, and authoritative calculations. Editing/correction rules differ by record type; use clinical and finance contracts rather than treating all ordinary records as immutable.
   - Provider compensation allocations and supplier payables belong to distinct ledgers and must never be merged.
   - Guardrails allow 28 reviewed raw tenant queries in controllers; new raw queries require explicit review.
-- **Dormant Features:** Deployed feature states are recorded in PROJECT_STATE.md. Dynamic scheduling, Theme Studio persistence, and WhatsApp remain OFF; do not infer that delivery is mocked or safe to invoke.
+- **Dormant Features:** Deployed feature states are recorded in `PROJECT_STATE.md`. Provider scheduling, treatment rooms, and nullable kiosk actor migrations are installed (70 tables / 82 migrations), while evaluated clinics remain legacy/off until authorized readiness and activation; Theme Studio persistence and WhatsApp remain OFF. Do not infer that delivery is mocked or safe to invoke.
 - **Security & Evidence Governance:**
-  - Dependabot Alert #33 (`minimatch` `GHSA-g3hv-75wg-m249` in `package-lock.json`) remains an open development-tooling advisory; locked dependencies remain untouched.
+  - Dev-dependency advisories were repaired through a compatible `sucrase` update while preserving `package.json` and pinned Tailwind bytes (`npm audit` and GitHub alerts were zero at the last verified check).
   - UI evidence in `docs/ui-evidence/` is retained as operational and audit verification.
 
 ---
@@ -141,7 +141,7 @@ npm test
 - **Release Deployment:** Applied via pinned `git merge --ff-only` under controlled maintenance mode. Protected overlays (`.env`, root `.htaccess`, `public/.htaccess`, `public/uploads/`, `writable/`) are preserved. Deployment does not swap application archives.
 - **Owner Authorization:** Current Owner explicitly authorizes eventual commit/push/deploy; actual deployment execution remains bound to reviewed candidate and runbook preflight gates.
 - **Schema Migrations:** Releases with schema migrations require their own reviewed migration procedure; do not assume all releases are source-only.
-- **Recovery & Rollback:** A pinned fast-forward recovery commit restores the reviewed prior source tree while preserving overlays and customer data. Encrypted backups and isolated restore proofs provide separate operational recovery evidence; restoring a database is not part of routine source rollback. See [`docs/OPERATIONS_RUNBOOK.md`](OPERATIONS_RUNBOOK.md).
+- **Recovery & Rollback:** On failure, retain maintenance and fix forward on compatible 70/82 source (source-only rollback across the 70/82 DDL to pre-migration commits is unsafe). Encrypted backups and isolated restore proofs provide separate operational recovery evidence; restoring a database is not part of routine source recovery. See [`docs/OPERATIONS_RUNBOOK.md`](OPERATIONS_RUNBOOK.md).
 
 ---
 

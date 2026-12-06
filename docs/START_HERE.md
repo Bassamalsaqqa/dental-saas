@@ -21,7 +21,7 @@ This is the authoritative active document map for Denta+. Read only the document
 
 ## Current release and maintenance
 
-Installed source is `447f00ce9eae31732b25496ab74b3d20df607323`, tree `b49c9d99a07fce69e7228fc6178b7c8ca4a8c974`, at `https://denta.palsync.net`. The approved provider → room → nullable actor migration chain is installed:70 tables /82 migrations. Maintenance is OFF. Current clinic activation outcome, recovery restrictions and exact evidence limits are in [PROJECT_STATE.md](PROJECT_STATE.md) and [WORK_PROGRAM.md](WORK_PROGRAM.md).
+Installed source is `447f00ce9eae31732b25496ab74b3d20df607323`, tree `b49c9d99a07fce69e7228fc6178b7c8ca4a8c974`, at `https://denta.palsync.net`. The approved provider -> room -> nullable actor migration chain is installed: 70 tables / 82 migrations. Maintenance is OFF, and evaluated clinics remain legacy/off. The December 6 browser-accepted candidate (see Git commit history; not yet installed) is on `release/production-20261017`; see [PROJECT_STATE.md](PROJECT_STATE.md) and [WORK_PROGRAM.md](WORK_PROGRAM.md).
 
 The live Hostinger checkout remains historical `main` tracking `origin/main`; do not pull or reconfigure it. Deployment ref is `release/production-20261017`. After the three DDL steps, old-source rollback is unsafe: preserve additive data and fix forward. Historical source/recovery refs remain evidence, not current rollback authority.
 

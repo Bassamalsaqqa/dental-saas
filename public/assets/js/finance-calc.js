@@ -127,7 +127,7 @@
       optionalChevron?.classList.toggle('rotate-180', expanded);
     };
 
-    const selectedChargeLines = () => chargeCheckboxes.filter((checkbox) => checkbox.checked);
+    const selectedChargeLines = () => chargeCheckboxes.filter((checkbox) => !checkbox.disabled && checkbox.checked);
 
     const syncClinicalChargePicker = () => {
       const transactionType = transactionTypeSelect?.value || form.querySelector('[name="transaction_type"][type="hidden"]')?.value || '';
@@ -135,11 +135,9 @@
       if (chargePicker) {
         chargePicker.classList.toggle('hidden', !isInvoice);
       }
-      if (!isInvoice) {
-        chargeCheckboxes.forEach((checkbox) => {
-          checkbox.checked = false;
-        });
-      }
+      chargeCheckboxes.forEach((checkbox) => {
+        checkbox.disabled = !isInvoice;
+      });
 
       if (receiptSection) {
         receiptSection.hidden = !isInvoice;

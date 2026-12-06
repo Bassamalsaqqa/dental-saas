@@ -31,7 +31,7 @@ For the complete incoming engineer onboarding guide, architecture boundaries, an
 
 The authoritative branch is `release/production-20261017`, also the GitHub default. Historical `main` is not the current application. Repository housekeeping commits may advance documentation without changing the application installed in production; see [current state](docs/PROJECT_STATE.md).
 
-Requirements: PHP 8.2+ with the extensions required by `composer.lock` (including `intl`, `mysqli`, XML and the documented polyfills), Composer, Node/npm, MySQL/MariaDB and a web server. Production was verified on PHP 8.3.36 / MariaDB 11.8.9. Docker is optional; this release has no authoritative Docker/Compose stack.
+Requirements: PHP 8.2+ with the extensions required by `composer.lock` (including `intl`, `mysqli`, XML and the documented polyfills), Composer, Node/npm, MySQL/MariaDB and a web server. Production was verified on PHP 8.3.37 / MariaDB 11.8.9. Docker is optional; this release has no authoritative Docker/Compose stack.
 
 ```powershell
 git clone --branch release/production-20261017 https://github.com/Bassamalsaqqa/dental-saas.git
@@ -70,9 +70,9 @@ These commands check source/platform/routes; they do not certify successful clin
 Production is pinned to `release/production-20261017`, not `main`. See [current state](docs/PROJECT_STATE.md) and obtain separate Owner release authorization.
 
 1. Verify the exact installed SHA/tree and approved candidate, independent review and recoverable checkpoint.
-2. Enumerate migration differences explicitly. Do not run blanket migrations: dynamic scheduling is OFF and its pending migration is deliberately excluded.
+2. Enumerate migration differences explicitly. Provider scheduling, treatment rooms, and nullable kiosk actor migrations are already installed (70 tables / 82 migrations), while evaluated clinics remain legacy/off until authorized readiness and activation; exclude unapproved pending migrations and never run blanket migrations.
 3. Apply the reviewed pinned source-only procedure while preserving production `.env`, both `.htaccess` files, writable storage and uploads. Never import a local dump over customer data.
-4. Verify source/ref parity, protected-file hashes, essential HTTP assets and data integrity. Use the exact source-only rollback checkpoint on failure; never restore the customer database automatically.
+4. Verify source/ref parity, protected-file hashes, essential HTTP assets and data integrity. Retain maintenance and fix forward on compatible source on failure; after the 70/82 DDL, rolling back to pre-migration source is unsafe, and never restore the customer database automatically.
 
 Operational commands and the canonical dump command are in [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md).
 

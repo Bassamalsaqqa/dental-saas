@@ -149,7 +149,9 @@ The new patient Combobox preserves the original select name/id/options as the su
 
 ### Whole-product acceptance state
 
-P0 migration/source correction, component port, route-family implementation and end-to-end operational acceptance are independent commit/evidence streams. Do not relabel inventory rows COMPLETE because a shell CSS rule applies. Current overall shadcn conversion is **IN PROGRESS**; physical AT, native200/400% zoom, all-state route/persona coverage, full contrast/CSP/print and native financial/clinical journeys remain explicit gates. Production, migrations and theme/optional feature activation remain unauthorized under this campaign.
+P0 migration/source correction, component port, route-family implementation and end-to-end operational acceptance are independent commit/evidence streams. Do not relabel inventory rows COMPLETE because a shell CSS rule applies. The full conversion/overhaul remains deferred by the Owner. Historical conversion coverage does not certify new changes. Physical AT, native 200/400% zoom, full contrast/CSP/print and broader native journeys remain unverified beyond the bounded acceptance below; they are not a restarted overhaul campaign. Theme Studio persistence remains OFF.
+
+Current release vs candidate status: live production (`447f00ce`, 70 tables / 82 migrations) is unchanged with evaluated clinics legacy/off. The December 6 browser-accepted candidate (see Git commit history; not yet installed) passed EN/AR 1280/768/390 real T3 Preview browser acceptance for doctor-picker cancellation/replacement, contextual booking (`>=44px` targets, no unwanted patient popup), checkout invoice charge-line selection/type switching/visit return, and the synthetic reception-to-doctor journey (120.00 ILS invoice, 50+70 payments to zero balance, visit completion); physical touch, screen readers, native zoom, and native PDF binary rendering remain unverified. See [PROJECT_STATE.md](PROJECT_STATE.md) and [WORK_PROGRAM.md](WORK_PROGRAM.md).
 
 ### Field error ownership
 

@@ -1,0 +1,431 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const root = path.resolve(__dirname, '../..');
+
+class MockClassList {
+  constructor() { this.set = new Set(); }
+  add(...names) { names.forEach(n => this.set.add(n)); }
+  remove(...names) { names.forEach(n => this.set.delete(n)); }
+  toggle(name, force) {
+    const active = force === undefined ? !this.set.has(name) : Boolean(force);
+    if (active) this.set.add(name);
+    else this.set.delete(name);
+    return active;
+  }
+  contains(name) { return this.set.has(name); }
+}
+
+class MockNode {
+  constructor(tag = 'div', attrs = {}) {
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.listeners = {};
+    this.attrs = {};
+    this.dataset = {};
+    this.style = {};
+    this.classList = new MockClassList();
+    this.hidden = false;
+    this.disabled = false;
+    this.readOnly = false;
+    this.required = false;
+    this.checked = false;
+    this.value = '';
+    this.textContent = '';
+    this.isConnected = true;
+    this.options = [];
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'id' || k === 'name' || k === 'type' || k === 'value' || k === 'checked' || k === 'required') {
+        this[k] = v;
+      }
+      this.setAttribute(k, v === true ? '' : String(v));
+    }
+  }
+  getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  hasAttribute(k) { return Object.hasOwn(this.attrs, k); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  dispatchEvent(ev) {
+    ev.target = ev.target || this;
+    ev.currentTarget = this;
+    for (const fn of this.listeners[ev.type] || []) fn(ev);
+    if (ev.bubbles && this.parentElement) this.parentElement.dispatchEvent(ev);
+  }
+  fire(type, extra = {}) {
+    const ev = {
+      type,
+      bubbles: true,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.stopped = true; },
+      ...extra,
+    };
+    this.dispatchEvent(ev);
+    return ev;
+  }
+  append(...nodes) {
+    for (const node of nodes) {
+      if (typeof node === 'object' && node) {
+        node.parentElement = this;
+        this.children.push(node);
+      }
+    }
+  }
+  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+  before(node) {
+    if (!this.parentElement) return;
+    const idx = this.parentElement.children.indexOf(this);
+    if (idx >= 0) {
+      node.parentElement = this.parentElement;
+      this.parentElement.children.splice(idx, 0, node);
+    }
+  }
+  after(node) {
+    if (!this.parentElement) return;
+    const idx = this.parentElement.children.indexOf(this);
+    if (idx >= 0) {
+      node.parentElement = this.parentElement;
+      this.parentElement.children.splice(idx + 1, 0, node);
+    }
+  }
+  remove() {
+    if (!this.parentElement) return;
+    const idx = this.parentElement.children.indexOf(this);
+    if (idx >= 0) this.parentElement.children.splice(idx, 1);
+  }
+  contains(node) {
+    return node === this || this.children.some(c => typeof c.contains === 'function' && c.contains(node));
+  }
+  _matches(sel) {
+    return sel.split(',').some(part => {
+      const s = part.trim();
+      if (!s) return false;
+      if (s === 'form' || s === 'p' || s === 'ul' || s === 'a' || s === 'button' || s === 'input' || s === 'select' || s === 'textarea' || s === 'dialog') return this.tagName === s.toUpperCase();
+      if (s.startsWith('#')) return this.id === s.slice(1);
+      if (s.startsWith('.')) return this.classList.contains(s.slice(1));
+      if (s === '[data-finance-calc]') return this.hasAttribute('data-finance-calc');
+      if (s === '[data-clinical-charge-picker]') return this.hasAttribute('data-clinical-charge-picker');
+      if (s === '[data-clinical-charge-total]') return this.hasAttribute('data-clinical-charge-total');
+      if (s === '[data-clinical-charge-line]') return this.hasAttribute('data-clinical-charge-line');
+      if (s === '[data-finance-converted]') return this.hasAttribute('data-finance-converted');
+      if (s === '[data-finance-total]') return this.hasAttribute('data-finance-total');
+      if (s === '[data-studio-create-dialog]') return this.hasAttribute('data-studio-create-dialog');
+      if (s === '[data-studio-patient-picker]') return this.hasAttribute('data-studio-patient-picker');
+      if (s === '[data-studio-local-picker]') return this.hasAttribute('data-studio-local-picker');
+      if (s === '[data-booking-create-open]') return this.hasAttribute('data-booking-create-open');
+      if (s === '[data-patient-create-open]') return this.hasAttribute('data-patient-create-open');
+      if (s === '[data-create-feedback]') return this.hasAttribute('data-create-feedback');
+      if (s === '[data-create-discard]') return this.hasAttribute('data-create-discard');
+      if (s === '[data-create-success]') return this.hasAttribute('data-create-success');
+      if (s === '[data-create-reconcile]') return this.hasAttribute('data-create-reconcile');
+      if (s === '[data-intake-keep]') return this.hasAttribute('data-intake-keep');
+      if (s === '[data-intake-discard]') return this.hasAttribute('data-intake-discard');
+      if (s === '[data-intake-another]') return this.hasAttribute('data-intake-another');
+      if (s === '[data-intake-close]') return this.hasAttribute('data-intake-close');
+      if (s === 'footer>a') return this.tagName === 'A' && this.parentElement?.tagName === 'FOOTER';
+      if (s === 'button[type=submit]') return this.tagName === 'BUTTON' && this.type === 'submit';
+      if (s === 'input:not([type=hidden]):not([disabled])') return this.tagName === 'INPUT' && this.type !== 'hidden' && !this.disabled;
+      if (s === 'select:not([disabled])') return this.tagName === 'SELECT' && !this.disabled;
+      if (s === 'textarea:not([disabled])') return this.tagName === 'TEXTAREA' && !this.disabled;
+      if (s === '[name="transaction_type"]') return this.name === 'transaction_type';
+      if (s === '[name="service_type"]') return this.name === 'service_type';
+      if (s === '[name="service_details"]') return this.name === 'service_details';
+      if (s === '[name="transaction_type"][type="hidden"]') return this.name === 'transaction_type' && this.type === 'hidden';
+      const attrMatch = s.match(/^\[([a-zA-Z0-9_-]+)\]$/);
+      if (attrMatch) return this.hasAttribute(attrMatch[1]);
+      return false;
+    });
+  }
+  matches(sel) { return this._matches(sel); }
+  closest(sel) {
+    if (this._matches(sel)) return this;
+    return this.parentElement?.closest(sel) || null;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = (node) => {
+      for (const child of node.children) {
+        if (child._matches(sel)) out.push(child);
+        walk(child);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  focus() {
+    if (this.owner && this.owner.activeElement !== this) {
+      this.owner.activeElement = this;
+      this.fire('focus', { bubbles: false });
+    }
+  }
+  select() { this.selectionWasHighlighted = true; }
+  setCustomValidity(msg) { this.validation = msg; }
+  scrollIntoView() {}
+  getBoundingClientRect() { return { top: 200, bottom: 244, left: 24, right: 356, width: 332 }; }
+  showModal() { this.open = true; }
+  close() { this.open = false; this.fire('close', { bubbles: false }); }
+  reset() {}
+}
+
+// 1. Regression test for public/assets/js/finance-calc.js preselected charge preservation
+{
+  const financeCalcSource = fs.readFileSync(path.join(root, 'public/assets/js/finance-calc.js'), 'utf8');
+
+  function runFinanceCalc(initialType) {
+    const doc = new MockNode('document');
+    doc.readyState = 'complete';
+    const form = new MockNode('form', { 'data-finance-calc': '', 'data-base-currency': 'ILS' });
+    const typeSelect = new MockNode('select', { name: 'transaction_type' });
+    typeSelect.value = initialType;
+    const amount = new MockNode('input', { id: 'amountOriginal', name: 'amount_original' });
+    const currency = new MockNode('select', { id: 'currencySelect', name: 'currency' });
+    currency.value = 'ILS';
+    const rate = new MockNode('input', { id: 'exchangeRate', name: 'exchange_rate' });
+    rate.value = '1';
+    const converted = new MockNode('input', { id: 'amountConverted', 'data-finance-converted': '' });
+    const total = new MockNode('input', { id: 'totalAmountLive', 'data-finance-total': '' });
+    const serviceType = new MockNode('select', { name: 'service_type' });
+    const serviceDetails = new MockNode('textarea', { name: 'service_details' });
+
+    const chargePicker = new MockNode('section', { 'data-clinical-charge-picker': '' });
+    const chargeTotal = new MockNode('span', { 'data-clinical-charge-total': '' });
+    const checkbox = new MockNode('input', {
+      type: 'checkbox',
+      name: 'clinical_charge_line_ids[]',
+      value: '1',
+      'data-clinical-charge-line': '',
+      checked: true,
+    });
+    checkbox.checked = true;
+    checkbox.dataset = { amount: '120.00', currency: 'ILS', label: 'Composite Filling' };
+    chargePicker.append(chargeTotal, checkbox);
+
+    form.append(typeSelect, amount, currency, rate, converted, total, serviceType, serviceDetails, chargePicker);
+    doc.append(form);
+
+    const timers = [];
+    vm.runInNewContext(financeCalcSource, {
+      document: doc,
+      window: {},
+      CustomEvent: class { constructor(type) { this.type = type; } },
+      Event: class { constructor(type, opts = {}) { this.type = type; this.bubbles = !!opts.bubbles; } },
+      setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    });
+    while (timers.length) timers.shift()();
+
+    return { form, typeSelect, amount, currency, total, serviceType, serviceDetails, chargePicker, chargeTotal, checkbox };
+  }
+
+  // Starting blank must preserve checked state (via disabled) so selecting Invoice restores 120.00
+  const blank = runFinanceCalc('');
+  assert.equal(blank.chargePicker.classList.contains('hidden'), true);
+  assert.equal(blank.checkbox.disabled, true);
+  assert.equal(blank.checkbox.checked, true, 'Blank initial transaction_type must not wipe checked charge line');
+  assert.equal(blank.total.value, '0.00');
+  assert.equal(blank.amount.readOnly, false);
+
+  blank.typeSelect.value = 'invoice';
+  blank.typeSelect.fire('change');
+  assert.equal(blank.chargePicker.classList.contains('hidden'), false);
+  assert.equal(blank.checkbox.disabled, false);
+  assert.equal(blank.checkbox.checked, true);
+  assert.equal(blank.chargeTotal.textContent, 'ILS 120.00');
+  assert.equal(blank.amount.value, '120.00');
+  assert.equal(blank.amount.readOnly, true);
+  assert.equal(blank.serviceType.value, 'treatment');
+  assert.equal(blank.serviceDetails.value, 'Composite Filling');
+  assert.equal(blank.total.value, '120.00');
+
+  // Starting directly in invoice mode pre-populates 120.00 and survives temporary payment switch
+  const direct = runFinanceCalc('invoice');
+  assert.equal(direct.chargePicker.classList.contains('hidden'), false);
+  assert.equal(direct.checkbox.disabled, false);
+  assert.equal(direct.checkbox.checked, true);
+  assert.equal(direct.amount.value, '120.00');
+  assert.equal(direct.total.value, '120.00');
+
+  direct.typeSelect.value = 'payment';
+  direct.typeSelect.fire('change');
+  assert.equal(direct.chargePicker.classList.contains('hidden'), true);
+  assert.equal(direct.checkbox.disabled, true);
+  assert.equal(direct.checkbox.checked, true);
+  assert.equal(direct.amount.readOnly, false);
+
+  direct.typeSelect.value = 'invoice';
+  direct.typeSelect.fire('change');
+  assert.equal(direct.chargePicker.classList.contains('hidden'), false);
+  assert.equal(direct.checkbox.disabled, false);
+  assert.equal(direct.amount.value, '120.00');
+  assert.equal(direct.total.value, '120.00');
+}
+
+// 2. Regression test for studio-create-dialog autofocus + studio-patient-picker remote/local separation
+{
+  const dialogSource = fs.readFileSync(path.join(root, 'public/assets/js/studio-create-dialog.js'), 'utf8');
+  const pickerSource = fs.readFileSync(path.join(root, 'public/assets/js/studio-patient-picker.js'), 'utf8');
+
+  for (const preselectedPatient of ['', '263']) {
+    const doc = new MockNode('document');
+    doc.documentElement = { dir: 'rtl' };
+    doc.createElement = (tag) => { const n = new MockNode(tag); n.owner = doc; return n; };
+    doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+    doc.getElementById = () => null;
+
+    const trigger = new MockNode('a', { 'data-booking-create-open': '' });
+    const dialog = new MockNode('dialog', { id: 'booking-create-dialog', 'data-studio-create-dialog': '' });
+    dialog.dataset = { createKind: 'appointment', recordBase: 'https://example.test/appointment/', returnContext: 'dashboard' };
+    const form = new MockNode('form');
+    const feedback = new MockNode('div', { 'data-create-feedback': '' });
+    const feedbackP = new MockNode('p');
+    const feedbackUl = new MockNode('ul');
+    const reconcile = new MockNode('a', { 'data-create-reconcile': '' });
+    feedback.append(feedbackP, feedbackUl, reconcile);
+    const discard = new MockNode('section', { 'data-create-discard': '' });
+    discard.hidden = true;
+    discard.append(new MockNode('button', { 'data-intake-keep': '' }), new MockNode('button', { 'data-intake-discard': '' }));
+    const success = new MockNode('section', { 'data-create-success': '' });
+    success.hidden = true;
+    const footer = new MockNode('footer');
+    footer.append(new MockNode('a'));
+
+    const patientSelect = new MockNode('select', { id: 'patientSelect', name: 'patient_id', 'data-studio-patient-picker': '', required: true });
+    patientSelect.dataset = { url: 'https://example.test/api/search/patients', placeholder: 'ابحث عن المريض' };
+    patientSelect.labels = [{ textContent: 'المريض *' }];
+    const pEmpty = new MockNode('option', { value: '' });
+    pEmpty.textContent = 'اختر المريض';
+    const pSelected = new MockNode('option', { value: '263' });
+    pSelected.textContent = 'Amal QA · 0599000001';
+    patientSelect.options = [pEmpty, pSelected];
+    patientSelect.value = preselectedPatient;
+    Object.defineProperty(patientSelect, 'selectedOptions', {
+      get() { return patientSelect.options.filter(o => o.value === patientSelect.value); },
+    });
+
+    const doctorSelect = new MockNode('select', { id: 'providerSelect', name: 'provider_user_id', 'data-studio-local-picker': '', required: true });
+    doctorSelect.dataset = { placeholder: 'ابحث باسم الطبيب' };
+    doctorSelect.labels = [{ textContent: 'الطبيب *' }];
+    const dEmpty = new MockNode('option', { value: '' });
+    dEmpty.textContent = 'اختر الطبيب';
+    const d1 = new MockNode('option', { value: '1010' });
+    d1.textContent = '#1010 - Amal QA Nasser 01';
+    doctorSelect.options = [dEmpty, d1];
+    doctorSelect.value = '';
+    Object.defineProperty(doctorSelect, 'selectedOptions', {
+      get() { return doctorSelect.options.filter(o => o.value === doctorSelect.value); },
+    });
+
+    form.append(feedback, patientSelect, doctorSelect, footer);
+    Object.defineProperty(form, 'elements', { get() { return form.querySelectorAll('input,select,textarea,button'); } });
+    dialog.append(form, discard, success);
+    dialog.append(new MockNode('button', { 'data-intake-another': '' }));
+    doc.append(trigger, dialog);
+
+    let fetchCount = 0;
+    const timers = [];
+    const windowObj = {
+      visualViewport: { width: 768, height: 900, addEventListener() {} },
+      addEventListener() {},
+    };
+
+    const sandbox = {
+      window: windowObj,
+      document: doc,
+      AbortController,
+      queueMicrotask,
+      URL,
+      location: { origin: 'https://example.test' },
+      setTimeout: (fn) => { timers.push(fn); return timers.length; },
+      clearTimeout() {},
+      Event: class { constructor(type, opts = {}) { this.type = type; this.bubbles = !!opts.bubbles; } },
+      CustomEvent: class { constructor(type, opts = {}) { this.type = type; this.detail = opts.detail; } },
+      fetch: () => {
+        fetchCount++;
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          redirected: false,
+          url: 'https://example.test/api/search/patients',
+          json: async () => ({ results: [{ id: 263, text: 'Amal QA · 0599000001' }], pagination: { more: false } }),
+        });
+      },
+    };
+    vm.runInNewContext(pickerSource, sandbox);
+    vm.runInNewContext(dialogSource, sandbox);
+
+    const [patientSearch] = patientSelect.parentElement.children;
+    const [doctorSearch] = doctorSelect.parentElement.children;
+    patientSelect.form = form;
+    doctorSelect.form = form;
+    patientSearch.owner = doc;
+    doctorSearch.owner = doc;
+
+    // Open contextual booking dialog
+    doc.fire('click', { button: 0, target: trigger });
+    assert.equal(dialog.open, true);
+    assert.equal(doc.activeElement, patientSearch, 'Initial focus lands on patient search input');
+    assert.equal(patientSearch.getAttribute('aria-expanded'), 'false', 'Autofocus must not auto-open patient popup over doctor field');
+    assert.equal(fetchCount, 0, 'Autofocus must not fire an unrequested patient lookup');
+
+    // Keyboard ArrowDown on focused remote patient picker still opens search
+    const arrowEv = patientSearch.fire('keydown', { key: 'ArrowDown' });
+    assert.equal(arrowEv.defaultPrevented, true);
+    assert.equal(patientSearch.getAttribute('aria-expanded'), 'true');
+    assert.equal(fetchCount, 1);
+
+    // Escape closes remote patient popup
+    patientSearch.fire('keydown', { key: 'Escape' });
+    assert.equal(patientSearch.getAttribute('aria-expanded'), 'false');
+
+    // Typing triggers debounced remote search
+    patientSearch.value = 'Amal';
+    patientSearch.fire('input');
+    while (timers.length) timers.shift()();
+    assert.equal(patientSearch.getAttribute('aria-expanded'), 'true');
+    assert.equal(fetchCount, 2);
+
+    // Manual click when closed opens remote search
+    patientSearch.fire('keydown', { key: 'Escape' });
+    assert.equal(patientSearch.getAttribute('aria-expanded'), 'false');
+    patientSearch.fire('click');
+    assert.equal(patientSearch.getAttribute('aria-expanded'), 'true');
+    assert.equal(fetchCount, 3);
+
+    // Local doctor picker still opens on manual focus and keeps cancellation behavior
+    patientSearch.fire('keydown', { key: 'Escape' });
+    doctorSearch.focus();
+    assert.equal(doctorSearch.getAttribute('aria-expanded'), 'true');
+  }
+}
+
+// 3. CSS touch-target regression check for tablet/mobile contextual doctor input
+{
+  const createDialogCss = fs.readFileSync(path.join(root, 'public/assets/css/studio-create-dialog.css'), 'utf8');
+  const controlsCss = fs.readFileSync(path.join(root, 'public/assets/css/studio-controls.css'), 'utf8');
+
+  assert.match(
+    createDialogCss,
+    /@media\(max-width:800px\)\{[^\n]*\.studio-create-dialog input:not\(\[type=checkbox\]\):not\(\[type=radio\]\):not\(\[type=hidden\]\),\.studio-create-dialog select,[^\n]*min-height:44px/,
+    'studio-create-dialog.css must enforce 44px min-height for inputs/selects at <=800px'
+  );
+  assert.match(
+    createDialogCss,
+    /@media\(pointer:coarse\)\{[^\n]*\.studio-create-dialog input:not\(\[type=checkbox\]\):not\(\[type=radio\]\):not\(\[type=hidden\]\),\.studio-create-dialog select,[^\n]*min-height:44px/,
+    'studio-create-dialog.css must enforce 44px min-height for inputs/selects on coarse pointers'
+  );
+  assert.match(
+    controlsCss,
+    /@media\(max-width:800px\),\(pointer:coarse\)\{[^\n]*\.studio \.studio-combobox>input\[role=combobox\]\{min-height:44px;font-size:max\(1rem,var\(--studio-font-16,1rem\)\)\}\.studio \.studio-combobox>\.patient-picker-clear\{inset-block:0;inset-inline-end:0\}/,
+    'studio-controls.css must enforce 44px min-height on combobox input and flush 44px clear target at <=800px and coarse pointers'
+  );
+  const desktopClearOffsetIdx = controlsCss.indexOf('.studio .studio-combobox>.patient-picker-clear{position:absolute;inset-inline-end:3px;inset-block-start:3px}');
+  const responsiveClearOffsetIdx = controlsCss.indexOf('.studio .studio-combobox>.patient-picker-clear{inset-block:0;inset-inline-end:0}');
+  assert.ok(desktopClearOffsetIdx >= 0 && responsiveClearOffsetIdx > desktopClearOffsetIdx, 'Responsive clear-target offset must follow desktop offset so it is not overridden');
+}
+
+console.log('StudioContextualPickerAndFinanceCalcTest: finance-calc charge preservation, contextual booking non-auto-open, keyboard/manual search, and >=44px CSS touch-target rules passed.');

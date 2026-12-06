@@ -2,7 +2,7 @@
 
 namespace App\Controllers;
 
-use App\Models\FinanceModel;
+use App\Models\{AppointmentModel, FinanceModel};
 use App\Models\FinancePaymentModel;
 use App\Models\FileAttachmentModel;
 use App\Models\PatientModel;
@@ -44,6 +44,7 @@ class Finance extends BaseController
     protected $db;
     protected ClinicalChargeLineService $chargeLineService;
     protected WhatsAppWorkflowService $whatsAppWorkflowService;
+    protected ?AppointmentModel $appointmentModel = null;
 
     public function __construct()
     {
@@ -930,15 +931,26 @@ class Finance extends BaseController
             }
         }
 
-        $returnTo = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'finance', 'examination', 'treatment', 'treatments']);
+        $returnTo = $this->resolveTransactionReturnTo(
+            $this->request->getGet('return_to'),
+            (int) $clinicId,
+            $patientId
+        );
         if (!$returnTo && $patientId) {
             $returnTo = 'patient/' . $patientId;
         }
-        $transactionTypePreset = (string) ($this->request->getGet('transaction_type') ?? '');
-        if (!in_array($transactionTypePreset, ['payment', 'invoice', 'refund', 'adjustment'], true)) {
-            $transactionTypePreset = '';
-        }
-        $selectedChargeLineIds = $this->normalizeClinicalChargeLineIdList($this->request->getGet('clinical_charge_line_ids') ?? []);
+        $selectedChargeLineIds = $this->normalizeClinicalChargeLineIdList(
+            $this->request->getGet('clinical_charge_line_ids') ?? []
+        );
+        $clinicalChargeLines = $patientId
+            ? $this->chargeLineService->getInvoiceableForPatient((int) $clinicId, (int) $patientId)
+            : [];
+        $transactionTypePreset = $this->resolveCreateTransactionTypePreset(
+            $this->request->getGet('transaction_type'),
+            $patientId,
+            $selectedChargeLineIds,
+            $clinicalChargeLines
+        );
 
         $data = [
             'title' => 'New Financial Transaction',
@@ -953,7 +965,7 @@ class Finance extends BaseController
             'currency_options' => $this->getFinanceCurrencyOptions(),
             'liquidity_account_options' => $this->getLiquidityAccountOptions(),
             'check_outgoing_liquidity_options' => $this->getCheckOutgoingLiquidityOptions(),
-            'clinical_charge_lines' => $patientId ? $this->chargeLineService->getInvoiceableForPatient((int) $clinicId, (int) $patientId) : [],
+            'clinical_charge_lines' => $clinicalChargeLines,
             'selected_clinical_charge_line_ids' => $selectedChargeLineIds,
             'transaction_type_preset' => $transactionTypePreset,
             'selected_patient_id' => $patientId,
@@ -1428,19 +1440,26 @@ class Finance extends BaseController
                 }
             }
 
-            $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'finance', 'examination', 'treatment', 'treatments']);
-            if ($returnTo !== null && !empty($financeData['patient_id'])) {
-                if (preg_match('#^patient/(\\d+)$#', $returnTo, $matches) && (int) $matches[1] !== (int) $financeData['patient_id']) {
-                    $returnTo = null;
-                }
-            }
+            $returnTo = $this->resolveTransactionReturnTo(
+                $this->request->getPost('return_to'),
+                (int) $clinicId,
+                !empty($financeData['patient_id']) ? (int) $financeData['patient_id'] : null
+            );
             if ($returnTo !== null) {
-                return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'finance', 'examination', 'treatment', 'treatments'])
-                    ->with('success', 'Financial transaction has been created successfully!');
+                return $this->redirectAfterWorkflow(
+                    $returnTo,
+                    ['patient', 'patients', 'finance', 'examination', 'treatment', 'treatments', 'appointment', 'appointments'],
+                    $returnTo,
+                    false
+                )->with('success', 'Financial transaction has been created successfully!');
             }
 
-                return $this->redirectAfterWorkflow('finance', ['patient', 'patients', 'finance', 'examination', 'treatment', 'treatments'], null, false)
-                    ->with('success', 'Financial transaction has been created successfully!');
+                return $this->redirectAfterWorkflow(
+                    'finance',
+                    ['patient', 'patients', 'finance', 'examination', 'treatment', 'treatments', 'appointment', 'appointments'],
+                    null,
+                    false
+                )->with('success', 'Financial transaction has been created successfully!');
             } else {
                 if ($transactionStarted && (int) $this->db->transDepth > 0) {
                     $this->db->transRollback();
@@ -4646,5 +4665,53 @@ class Finance extends BaseController
             log_message('error', 'Bulk delete error: ' . $e->getMessage());
             return $this->response->setJSON(['success' => false, 'message' => 'Unable to process bulk delete. Please try again.']);
         }
+    }
+
+    private function resolveCreateTransactionTypePreset($rawType, ?int $patientId, array $selectedChargeLineIds, array $clinicalChargeLines): string
+    {
+        $preset = is_string($rawType) ? $rawType : '';
+        if (!in_array($preset, ['payment', 'invoice', 'refund', 'adjustment'], true)) {
+            $preset = '';
+        }
+        if ($preset === '' && $patientId && $selectedChargeLineIds !== []) {
+            $invoiceableIds = array_map(static fn (array $line): int => (int) ($line['id'] ?? 0), $clinicalChargeLines);
+            if (array_intersect($selectedChargeLineIds, $invoiceableIds) !== []) {
+                $preset = 'invoice';
+            }
+        }
+        return $preset;
+    }
+
+    private function resolveTransactionReturnTo($rawReturnTo, int $clinicId, ?int $patientId): ?string
+    {
+        if (!is_string($rawReturnTo)) {
+            return null;
+        }
+        $returnTo = $this->sanitizeInternalReturnTo(
+            $rawReturnTo,
+            ['patient', 'patients', 'finance', 'examination', 'treatment', 'treatments', 'appointment', 'appointments']
+        );
+        if ($returnTo === null) {
+            return null;
+        }
+
+        if ($patientId !== null && $patientId > 0 && preg_match('#^patient/(\d+)(?:/|\?|$)#', $returnTo, $matches)) {
+            if ((int) $matches[1] !== $patientId) {
+                return null;
+            }
+        }
+
+        if (preg_match('#^appointment/(\d+)(?:/|\?|$)#', $returnTo, $matches)) {
+            $appointmentModel = $this->appointmentModel ?? new AppointmentModel();
+            $appointment = $appointmentModel->where('clinic_id', $clinicId)->find((int) $matches[1]);
+            if (!$appointment) {
+                return null;
+            }
+            if ($patientId !== null && $patientId > 0 && (int) ($appointment['patient_id'] ?? 0) !== $patientId) {
+                return null;
+            }
+        }
+
+        return $returnTo;
     }
 }
