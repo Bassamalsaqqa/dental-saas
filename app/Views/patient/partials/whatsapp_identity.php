@@ -1,4 +1,9 @@
 <?php
+if (defined('APPPATH') && function_exists('session') && isset($this) && method_exists($this, 'getData')) {
+    include APPPATH . 'Views/layouts/partials/view_permissions.php';
+} elseif (!is_callable($v4Can ?? null)) {
+    $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
+}
 $wa = $patient_whatsapp ?? null;
 $waOptout = $patient_whatsapp_optout ?? null;
 $waStatus = $wa['resolution_status'] ?? null;
@@ -109,7 +114,7 @@ if ($waStatus === 'verified') {
                 <?php endif; ?>
             </div>
             <div >
-                <?php if (has_permission('patients', 'edit')): ?>
+                <?php if ($v4Can('patients', 'edit')): ?>
                     <button type="button"
                             onclick="openPatientWhatsAppIdentityModal('<?= esc($waNumber, 'js') ?>')">
                         <?= esc($copy['update']) ?>
@@ -123,7 +128,7 @@ if ($waStatus === 'verified') {
             </div>
         <?php else: ?>
             <p ><?= esc($copy['empty']) ?></p>
-            <?php if (has_permission('patients', 'edit')): ?>
+            <?php if ($v4Can('patients', 'edit')): ?>
                 <div >
                     <button type="button"
                             onclick="openPatientWhatsAppIdentityModal('')">
@@ -136,7 +141,7 @@ if ($waStatus === 'verified') {
 </div>
 <?php endif; ?>
 
-<?php if (has_permission('patients', 'edit')): ?>
+<?php if ($v4Can('patients', 'edit')): ?>
 <div id="patientWhatsAppIdentityModal" class="hidden">
     <div  dir="<?= $isArabic ? 'rtl' : 'ltr' ?>">
         <div >

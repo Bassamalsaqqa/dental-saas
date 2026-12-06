@@ -1,4 +1,4 @@
-<?php helper('asset'); ?>
+<?php helper('asset'); include APPPATH . 'Views/layouts/partials/view_permissions.php'; ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-finance-record.css') ?>?v=<?= esc(asset_version('assets/css/studio-finance-record.css')) ?>">
@@ -47,8 +47,8 @@
     $paidSoFar = floatval($finance['amount_paid'] ?? 0);
     $balanceDue = floatval($finance['balance_due'] ?? max(0, $totalAmount - $paidSoFar));
     $showSettlementSummary = $isInvoice || $isExpense;
-    $showFinanceForms = has_permission('finance', 'edit') && ($isInvoice || $isExpense);
-    $showProviderPayoutForms = has_permission('finance', 'edit') && !empty($provider_payouts);
+    $showFinanceForms = $v4Can('finance', 'edit') && ($isInvoice || $isExpense);
+    $showProviderPayoutForms = $v4Can('finance', 'edit') && !empty($provider_payouts);
     $billedClinicalChargeLines = $billed_clinical_charge_lines ?? [];
     $billedInventoryUsageRows = $billed_inventory_usage_rows ?? [];
     $billedInventoryUsageByTreatmentId = [];
@@ -581,7 +581,7 @@
                                             <?php if (!empty($providerPayout['notes'])): ?>
                                                 <p ><?= esc($providerPayout['notes']) ?></p>
                                             <?php endif; ?>
-                                            <?php if ($providerTypeKey === 'user' && $providerUserId > 0 && has_permission('users', 'view')): ?>
+                                            <?php if ($providerTypeKey === 'user' && $providerUserId > 0 && $v4Can('users', 'view')): ?>
                                                 <a href="<?= esc(workflow_context_url('users/' . $providerUserId, $return_to ?? null)) ?>" >
 
                                                     <span><?= esc(lang('Finance.openProviderProfile')) ?></span>
@@ -642,7 +642,7 @@
                                         <?php endif; ?>
                                     </div>
 
-                                    <?php if (($providerPayout['status'] ?? '') !== 'void' && floatval($providerPayout['provider_balance_due'] ?? 0) > 0 && has_permission('finance', 'edit')): ?>
+                                    <?php if (($providerPayout['status'] ?? '') !== 'void' && floatval($providerPayout['provider_balance_due'] ?? 0) > 0 && $v4Can('finance', 'edit')): ?>
                                         <?php $providerPayoutModalId = 'providerPayoutModal' . (int) $providerPayout['id']; ?>
                                         <div class="fr-provider-cta">
                                             <div >
@@ -807,7 +807,7 @@
             </div>
             <div >
                 <div >
-                <table class="studio-grid fr-table" data-grid-widths="<?= has_permission('finance','edit')?'12,10,11,16,14,14,14,9':'14,12,12,18,15,15,14' ?>">
+                <table class="studio-grid fr-table" data-grid-widths="<?= $v4Can('finance','edit')?'12,10,11,16,14,14,14,9':'14,12,12,18,15,15,14' ?>">
                     <thead >
                         <tr>
                             <th >
@@ -852,7 +852,7 @@
                                     <span><?= lang('Finance.notes') ?></span>
                                 </div>
                             </th>
-                            <?php if (has_permission('finance', 'edit')): ?>
+                            <?php if ($v4Can('finance', 'edit')): ?>
                             <th >
                                 <div >
 
@@ -928,7 +928,7 @@
                                         <span >&mdash;</span>
                                     <?php endif; ?>
                                 </td>
-                                <?php if (has_permission('finance', 'edit')): ?>
+                                <?php if ($v4Can('finance', 'edit')): ?>
                                 <td >
                                     <?php if ($type === 'payment'): ?>
                                         <button type="button" data-finance-void-payment="<?= (int) $payment['id'] ?>"  title="<?= esc(lang('Finance.voidPayment')) ?>">
@@ -940,7 +940,7 @@
                             <?php endforeach; ?>
                         <?php else: ?>
                             <tr>
-                                <?php $emptyColspan = has_permission('finance', 'edit') ? 8 : 7; ?>
+                                <?php $emptyColspan = $v4Can('finance', 'edit') ? 8 : 7; ?>
                                 <td colspan="<?= $emptyColspan ?>" >
                                     <?= lang('Finance.settlementHistoryEmpty') ?>
                                 </td>

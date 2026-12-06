@@ -1,7 +1,14 @@
+<?php
+if (defined('APPPATH') && function_exists('session') && isset($this) && method_exists($this, 'getData')) {
+    include APPPATH . 'Views/layouts/partials/view_permissions.php';
+} elseif (!is_callable($v4Can ?? null)) {
+    $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
+}
+?>
 <div id="finances-content" class="tab-content hidden" role="tabpanel" aria-labelledby="finances-tab" hidden>
                             <section class="patient-finance-workspace"><div ><div ></div><div ></div></div><div class="patient-form-stack">
                                 <div >
-                                    <?php if (has_permission('finance', 'create')): ?>
+                                    <?php if ($v4Can('finance', 'create')): ?>
                                         <button type="button" data-app-drawer-open="patientPaymentDrawer" >
                                             <?= esc(lang('UI.recordPayment')) ?>
                                         </button>
@@ -104,7 +111,7 @@
                                                             <td >
                                                                 <div class="patient-table-actions">
                                                                     <a href="<?= esc($ledgerRow['action_url']) ?>" class="patient-table-action" title="<?= esc(lang('UI.patientView')) ?>"><?= esc(lang('UI.patientView')) ?></a>
-                                                                    <?php if (!empty($ledgerRow['payment_url']) && has_permission('finance', 'edit')): ?>
+                                                                    <?php if (!empty($ledgerRow['payment_url']) && $v4Can('finance', 'edit')): ?>
                                                                         <a href="<?= esc($ledgerRow['payment_url'], 'attr') ?>" class="patient-table-action"><?= esc(lang('Finance.payInvoice')) ?></a>
                                                                     <?php endif; ?>
                                                                 </div>

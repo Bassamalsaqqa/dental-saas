@@ -133,7 +133,6 @@ class Appointment extends BaseController
             'selected_date_formatted' => formatDate($date),
             'selected_status' => $status,
             'search_term' => $search,
-            'stats' => $this->appointmentModel->getAppointmentStatsByClinic($clinicId),
             'validation' => $validation,
             'loadSelect2' => true,
             'quick_create_patient' => $quickCreatePatient,

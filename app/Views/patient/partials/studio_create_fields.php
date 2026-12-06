@@ -1,4 +1,9 @@
 <?php
+if (defined('APPPATH') && function_exists('session') && isset($this) && method_exists($this, 'getData')) {
+    include APPPATH . 'Views/layouts/partials/view_permissions.php';
+} elseif (!is_callable($v4Can ?? null)) {
+    $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
+}
 $studioFormErrors=$studioFormErrors??[];
 $studioEditing=!empty($studioEditing);
 $studioPatient=is_array($studioPatient??null)?$studioPatient:[];
@@ -32,7 +37,7 @@ $medicalAlerts=[
 ];
 ?>
 <section class="form-section registration-basics" aria-labelledby="patient-basics">
-    <header><h2 id="patient-basics"><?= esc(lang('Studio.patientIdentity')) ?></h2><?php if(!$studioEditing && has_permission('patients','view')): ?><button type="button" class="button secondary" data-dialog="search-dialog"><?= esc(lang('Studio.existingPatientSearch')) ?></button><?php endif; ?></header>
+    <header><h2 id="patient-basics"><?= esc(lang('Studio.patientIdentity')) ?></h2><?php if(!$studioEditing && $v4Can('patients','view')): ?><button type="button" class="button secondary" data-dialog="search-dialog"><?= esc(lang('Studio.existingPatientSearch')) ?></button><?php endif; ?></header>
     <div class="registration-fields">
         <?php foreach(['first_name'=>'patientFirstName','last_name'=>'patientLastName'] as $name=>$label): ?>
         <div class="form-field">

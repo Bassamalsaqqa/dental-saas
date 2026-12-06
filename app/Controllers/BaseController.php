@@ -247,7 +247,30 @@ abstract class BaseController extends Controller
         // View identity, rather than URL aliases, owns heavy optional vendor assets.
         $data['loadChartJs'] ??= in_array($name, ['dashboard/index', 'reports/index', 'finance/reports'], true);
         $data['loadFullCalendar'] ??= in_array($name, ['appointment/calendar', 'examination/calendar'], true);
-        return view($name, $data, $options);
+
+        $renderer = \Config\Services::renderer();
+        $previousData = method_exists($renderer, 'getData') ? $renderer->getData() : [];
+        $previousScope = $previousData['v4PermissionScope'] ?? null;
+        $previousCan = $previousData['v4Can'] ?? null;
+        $restoreScope = ($previousScope instanceof \App\Libraries\ViewPermissionScope && $previousScope->active)
+            ? $previousScope
+            : null;
+        $restoreCan = $restoreScope !== null ? $previousCan : null;
+
+        $scope = new \App\Libraries\ViewPermissionScope();
+        $scope->rendererId = spl_object_id($renderer);
+        $data['v4PermissionScope'] = $scope;
+        $data['v4Can'] = null;
+
+        try {
+            return view($name, $data, $options);
+        } finally {
+            $scope->active = false;
+            $scope->checker = null;
+            $scope->contextKey = null;
+            $renderer->setVar('v4PermissionScope', $restoreScope);
+            $renderer->setVar('v4Can', $restoreCan);
+        }
     }
 
     /**

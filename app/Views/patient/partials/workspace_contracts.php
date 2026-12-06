@@ -1,3 +1,10 @@
+<?php
+if (defined('APPPATH') && function_exists('session') && isset($this) && method_exists($this, 'getData')) {
+    include APPPATH . 'Views/layouts/partials/view_permissions.php';
+} elseif (!is_callable($v4Can ?? null)) {
+    $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
+}
+?>
 <div id="contracts-content" class="tab-content hidden">
                                 <section ><div ><div ></div><div ></div></div><div class="patient-form-stack">
                                 <?php if (session('success')): ?>
@@ -12,7 +19,7 @@
                                 <?php endif; ?>
 
                                 <div >
-                                    <?php if (has_permission('patients', 'edit')): ?>
+                                    <?php if ($v4Can('patients', 'edit')): ?>
                                         <a href="<?= workflow_context_url('contracts/create/' . $patient['id'], $patientContextReturnTo) ?>"
                                            >
                                             <?= esc(lang('UI.patientCreateTreatmentPlan')) ?>

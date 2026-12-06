@@ -258,6 +258,76 @@ class PermissionService
     }
 
     /**
+     * Build a presentation-only checker closure from one fresh canonical snapshot.
+     * Reuses existing isSuperAdmin(), isActiveClinic(), getUserPermissions(), and
+     * getActionCandidates() without caching across renders or requests.
+     * Never use for route filters, controllers, API enforcement, or mutations.
+     */
+    public function createPresentationChecker(int $userId): \Closure
+    {
+        $deny = static fn (string $module, string $action): bool => false;
+        if ($userId <= 0) {
+            return $deny;
+        }
+
+        try {
+            $isApi = (\App\Libraries\ApiRuntimeContext::getUserId() !== null || \App\Libraries\ApiRuntimeContext::getClinicId() !== null);
+            if (!$isApi) {
+                $session = service('session');
+                $isGlobal = $session && $session->get('global_mode') === true;
+                $clinicId = $session ? (int) ($session->get('active_clinic_id') ?? 0) : 0;
+                $isImpersonating = $session && $session->get('is_impersonating') === true;
+                $impersonatedClinicId = $session ? (int) ($session->get('impersonated_clinic_id') ?? 0) : 0;
+
+                if ($isGlobal) {
+                    $allowed = $this->isSuperAdmin($userId);
+                    return static fn (string $module, string $action): bool => $allowed;
+                }
+
+                if ($clinicId > 0 && $isImpersonating && $impersonatedClinicId === $clinicId) {
+                    if (!$this->isActiveClinic($clinicId)) {
+                        return $deny;
+                    }
+                    if ($this->isSuperAdmin($userId)) {
+                        return static fn (string $module, string $action): bool => true;
+                    }
+                }
+            }
+
+            $granted = [];
+            foreach ($this->getUserPermissions($userId) as $module => $actions) {
+                foreach ($actions as $action => $_permission) {
+                    $granted[$module][$action] = true;
+                }
+            }
+
+            if ($granted === []) {
+                return $deny;
+            }
+
+            $results = [];
+            return function (string $module, string $action) use ($granted, &$results): bool {
+                $key = $module . "\0" . $action;
+                if (array_key_exists($key, $results)) {
+                    return $results[$key];
+                }
+                if (!isset($granted[$module])) {
+                    return $results[$key] = false;
+                }
+                foreach ($this->getActionCandidates($action) as $candidate) {
+                    if (!empty($granted[$module][$candidate])) {
+                        return $results[$key] = true;
+                    }
+                }
+                return $results[$key] = false;
+            };
+        } catch (\Throwable $e) {
+            log_message('error', 'RBAC presentation checker failed: ' . $e->getMessage());
+            return $deny;
+        }
+    }
+
+    /**
      * Get user-specific permission overrides.
      * NOTE: Retained for documentation. Legacy user_permissions table lacks clinic_id
      * and is denied as tenant authority.

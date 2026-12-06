@@ -1,0 +1,792 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Unit;
+
+use App\Controllers\Appointment;
+use App\Controllers\Dashboard;
+use App\Controllers\Finance;
+use App\Models\AppointmentModel;
+use App\Models\ClinicUserModel;
+use App\Models\ExaminationModel;
+use App\Models\FileAttachmentModel;
+use App\Models\FinanceModel;
+use App\Models\FinancePaymentModel;
+use App\Models\PatientModel;
+use App\Models\SupplierModel;
+use App\Models\TreatmentModel;
+use App\Services\ClinicalChargeLineService;
+use App\Services\FinanceMutationService;
+use App\Services\FinanceSettlementService;
+use App\Services\FinanceTreasuryService;
+use App\Services\PlanGuard;
+use App\Services\ProviderDirectoryService;
+use App\Services\TodayRoutingService;
+use App\Services\WhatsAppWorkflowService;
+use CodeIgniter\Database\SQLite3\Connection as SQLite3Connection;
+use CodeIgniter\HTTP\IncomingRequest;
+use CodeIgniter\HTTP\SiteURI;
+use CodeIgniter\HTTP\UserAgent;
+use CodeIgniter\Test\CIUnitTestCase;
+use Config\App;
+use Config\Services;
+
+final class TestableBatch1FinanceController extends Finance
+{
+    public array $capturedView = [];
+
+    public function __construct(
+        FinanceModel $financeModel,
+        FinancePaymentModel $financePaymentModel,
+        FileAttachmentModel $attachmentModel,
+        ClinicUserModel $clinicUserModel,
+        SupplierModel $supplierModel,
+        PlanGuard $planGuard,
+        WhatsAppWorkflowService $whatsAppWorkflowService,
+        IncomingRequest $request
+    ) {
+        $this->financeModel = $financeModel;
+        $this->financePaymentModel = $financePaymentModel;
+        $this->attachmentModel = $attachmentModel;
+        $this->clinicUserModel = $clinicUserModel;
+        $this->supplierModel = $supplierModel;
+        $this->planGuard = $planGuard;
+        $this->whatsAppWorkflowService = $whatsAppWorkflowService;
+        $this->financeTreasuryService = new FinanceTreasuryService();
+        $this->chargeLineService = new ClinicalChargeLineService();
+        $this->request = $request;
+        Services::injectMock('request', $request);
+        $this->response = Services::response();
+        $this->validator = Services::validation();
+    }
+
+    protected function view(string $name, array $data = [], array $options = []): string
+    {
+        $this->capturedView = ['view' => $name, 'data' => $data];
+        return $name;
+    }
+}
+
+final class TestableBatch1AppointmentController extends Appointment
+{
+    public array $capturedView = [];
+
+    public function __construct(
+        SQLite3Connection $db,
+        AppointmentModel $appointmentModel,
+        PatientModel $patientModel,
+        ProviderDirectoryService $providerDirectoryService,
+        IncomingRequest $request
+    ) {
+        $this->db = $db;
+        $this->appointmentModel = $appointmentModel;
+        $this->patientModel = $patientModel;
+        $this->providerDirectoryService = $providerDirectoryService;
+        $this->request = $request;
+        Services::injectMock('request', $request);
+        $this->response = Services::response();
+        $this->validator = Services::validation();
+    }
+
+    protected function view(string $name, array $data = [], array $options = []): string
+    {
+        $this->capturedView = ['view' => $name, 'data' => $data];
+        return $name;
+    }
+
+    protected function getUserDataForView(): array
+    {
+        return ['user' => (object) ['id' => 1, 'first_name' => 'A', 'last_name' => 'B', 'email' => 'a@example.test']];
+    }
+}
+
+final class TestableBatch1DashboardController extends Dashboard
+{
+    public array $capturedView = [];
+
+    public function __construct(
+        PatientModel $patientModel,
+        ExaminationModel $examinationModel,
+        AppointmentModel $appointmentModel,
+        FinanceModel $financeModel,
+        TreatmentModel $treatmentModel,
+        TodayRoutingService $todayRoutingService,
+        IncomingRequest $request
+    ) {
+        $this->patientModel = $patientModel;
+        $this->examinationModel = $examinationModel;
+        $this->appointmentModel = $appointmentModel;
+        $this->financeModel = $financeModel;
+        $this->treatmentModel = $treatmentModel;
+        $this->todayRoutingService = $todayRoutingService;
+        $this->request = $request;
+        Services::injectMock('request', $request);
+        $this->response = Services::response();
+    }
+
+    protected function view(string $name, array $data = [], array $options = []): string
+    {
+        $this->capturedView = ['view' => $name, 'data' => $data];
+        return $name;
+    }
+}
+
+/**
+ * DB-free regression tests for Batch 1 unused hydration removal and lazy mini-odontogram SVG reads.
+ */
+final class Batch1UnusedHydrationAndMiniSvgTest extends CIUnitTestCase
+{
+    private ?SQLite3Connection $memoryDb = null;
+
+    protected function tearDown(): void
+    {
+        if ($this->memoryDb !== null) {
+            $this->memoryDb->close();
+            $this->memoryDb = null;
+        }
+        Services::reset(true);
+        session()->remove(['active_clinic_id', 'user_id', 'global_mode', 'is_impersonating', 'validation', 'error', 'errors']);
+        parent::tearDown();
+    }
+
+    private function makeGetRequest(string $path, array $query = []): IncomingRequest
+    {
+        $appConfig = new App();
+        $uri = new SiteURI($appConfig, $path . ($query !== [] ? '?' . http_build_query($query) : ''));
+        $request = new IncomingRequest($appConfig, $uri, null, new UserAgent());
+        $request->setMethod('GET');
+        if ($query !== []) {
+            $request->setGlobal('get', $query);
+        }
+        return $request;
+    }
+
+    private function injectSettingsStub(): void
+    {
+        $stub = new class {
+            public function get(string $key, mixed $default = null): mixed
+            {
+                return match ($key) {
+                    'currency' => 'ILS',
+                    'currency_position' => 'before',
+                    'timezone' => 'Asia/Hebron',
+                    'date_format' => 'Y-m-d',
+                    'time_format' => '24',
+                    default => $default,
+                };
+            }
+            public function getCurrencySymbol(): string { return '₪'; }
+            public function formatCurrency($amount, $showSymbol = true): string
+            {
+                return ($showSymbol ? '₪' : '') . number_format((float) $amount, 2);
+            }
+            public function formatDate($date, $format = null): string { return (string) $date; }
+            public function formatTime($time, $format = null): string { return (string) $time; }
+            public function formatDateTime($dt): string { return (string) $dt; }
+            public function getClinicInfo(): array { return ['id' => 7, 'name' => 'Synthetic Clinic']; }
+        };
+        Services::injectMock('settings', $stub);
+    }
+
+    private function runCliScript(string $phpBody): array
+    {
+        $script = tempnam(sys_get_temp_dir(), 'batch1_cli_');
+        if ($script === false) {
+            $this->fail('Unable to allocate temporary CLI test script.');
+        }
+
+        $root = rtrim(ROOTPATH, '/\\');
+        $app = rtrim(APPPATH, '/\\');
+        $preamble = <<<'PHP'
+<?php
+if (PHP_SAPI !== 'cli') exit(2);
+error_reporting(E_ALL);
+ini_set('display_errors', '1');
+PHP;
+        $code = $preamble . "\n"
+            . '$_BATCH1_ROOT = ' . var_export($root, true) . ";\n"
+            . '$_BATCH1_APP = ' . var_export($app, true) . ";\n"
+            . $phpBody;
+
+        file_put_contents($script, $code);
+        try {
+            $descriptors = [
+                1 => ['pipe', 'w'],
+                2 => ['pipe', 'w'],
+            ];
+            $proc = proc_open([PHP_BINARY, $script], $descriptors, $pipes, $root);
+            $this->assertIsResource($proc, 'Subprocess must start cleanly.');
+            $stdout = stream_get_contents($pipes[1]);
+            $stderr = stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            $exit = proc_close($proc);
+            $this->assertSame(0, $exit, "CLI harness failed (exit {$exit}). STDERR: {$stderr}\nSTDOUT: {$stdout}");
+            $decoded = json_decode((string) $stdout, true);
+            $this->assertIsArray($decoded, "CLI harness output must be JSON. Got: {$stdout}\nSTDERR: {$stderr}");
+            return $decoded;
+        } finally {
+            @unlink($script);
+        }
+    }
+
+    public function testFinanceIndexSkipsStatsQueryWhileStatsEndpointMethodRemains(): void
+    {
+        $this->injectSettingsStub();
+        session()->set('active_clinic_id', 7);
+
+        $financeModel = $this->createMock(FinanceModel::class);
+        $financeModel->expects($this->never())->method('getFinanceStatsByClinic');
+
+        $paymentModel = $this->createMock(FinancePaymentModel::class);
+        $attachmentModel = $this->createMock(FileAttachmentModel::class);
+        $clinicUserModel = $this->createMock(ClinicUserModel::class);
+        $clinicUserModel->expects($this->once())->method('getActiveUserDirectoryByClinic')->with(7)->willReturn([]);
+
+        $supplierModel = $this->createMock(SupplierModel::class);
+        $supplierModel->expects($this->once())->method('getActiveOptionsByClinic')->with(7)->willReturn([]);
+
+        $planGuard = $this->createMock(PlanGuard::class);
+        $planGuard->method('isFeatureEnabled')->willReturn(false);
+
+        $whatsApp = $this->createMock(WhatsAppWorkflowService::class);
+        $controller = new TestableBatch1FinanceController(
+            $financeModel,
+            $paymentModel,
+            $attachmentModel,
+            $clinicUserModel,
+            $supplierModel,
+            $planGuard,
+            $whatsApp,
+            $this->makeGetRequest('finance')
+        );
+
+        $result = $controller->index();
+        $this->assertSame('finance/index', $result);
+        $this->assertSame('finance/index', $controller->capturedView['view']);
+        $this->assertArrayNotHasKey('stats', $controller->capturedView['data']);
+        $this->assertArrayHasKey('expense_category_options', $controller->capturedView['data']);
+        $this->assertArrayHasKey('clinic_providers', $controller->capturedView['data']);
+
+        // Confirm independent stats/monthly-revenue endpoints remain intact and fail closed without clinic context
+        session()->remove('active_clinic_id');
+        $statsRes = $controller->getFinanceStats();
+        $this->assertSame(403, $statsRes->getStatusCode());
+        $revRes = $controller->getMonthlyRevenue();
+        $this->assertSame(403, $revRes->getStatusCode());
+    }
+
+    public function testAppointmentIndexSkipsStatsQueryAndPreservesSchedulingData(): void
+    {
+        $this->injectSettingsStub();
+        session()->set('active_clinic_id', 7);
+
+        $db = new SQLite3Connection([
+            'DBDriver' => 'SQLite3',
+            'database' => ':memory:',
+            'DBPrefix' => '',
+            'DBDebug' => true,
+        ]);
+        $db->initialize();
+        $db->query('CREATE TABLE settings (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER NULL, setting_key TEXT, setting_value TEXT, setting_type TEXT)');
+        $this->memoryDb = $db;
+
+        $appointmentModel = $this->createMock(AppointmentModel::class);
+        $appointmentModel->expects($this->never())->method('getAppointmentStatsByClinic');
+        $appointmentModel->expects($this->once())->method('getAppointmentsByDateByClinic')->with(7, '2026-12-06')->willReturn([]);
+
+        $patientModel = $this->createMock(PatientModel::class);
+        $directory = $this->createMock(ProviderDirectoryService::class);
+        $directory->expects($this->once())->method('getBookingContext')->with(7)->willReturn([
+            'enabled' => false,
+            'providers' => [],
+            'chair_options' => ['Doctor 1'],
+            'rooms' => [],
+        ]);
+
+        $controller = new TestableBatch1AppointmentController(
+            $db,
+            $appointmentModel,
+            $patientModel,
+            $directory,
+            $this->makeGetRequest('appointments', ['date' => '2026-12-06'])
+        );
+
+        $result = $controller->index();
+        $this->assertSame('appointment/index', $result);
+        $this->assertArrayNotHasKey('stats', $controller->capturedView['data']);
+        $this->assertSame('2026-12-06', $controller->capturedView['data']['selected_date']);
+        $this->assertSame(['Doctor 1'], $controller->capturedView['data']['chair_options']);
+        $this->assertIsArray($controller->capturedView['data']['booking_context']);
+    }
+
+    public function testDashboardGetStatsAndGetChartDataRemainOperational(): void
+    {
+        $this->injectSettingsStub();
+        session()->set('active_clinic_id', 7);
+
+        $patientModel = $this->createMock(PatientModel::class);
+        $patientModel->expects($this->once())->method('getPatientStatsByClinic')->with(7)->willReturn(['total_patients' => 14]);
+        $examModel = $this->createMock(ExaminationModel::class);
+        $examModel->expects($this->once())->method('getExaminationStatsByClinic')->with(7)->willReturn(['total_examinations' => 22, 'today_examinations' => 3]);
+        $aptModel = $this->createMock(AppointmentModel::class);
+        $aptModel->expects($this->once())->method('getAppointmentStatsByClinic')->with(7)->willReturn(['total_appointments' => 31, 'today_appointments' => 4]);
+        $aptModel->expects($this->once())->method('countFutureAppointmentsByClinic')->with(7)->willReturn(9);
+        $financeModel = $this->createMock(FinanceModel::class);
+        $financeModel->expects($this->once())->method('getFinanceStatsByClinic')->with(7)->willReturn(['total_revenue' => 4500, 'pending_payments' => 2, 'overdue_payments' => 1]);
+        $financeModel->expects($this->once())->method('getMonthlyRevenueByClinic')->with(7, date('Y'))->willReturn([['month' => 1, 'total_amount' => 1200]]);
+        $treatmentModel = $this->createMock(TreatmentModel::class);
+        $treatmentModel->expects($this->once())->method('getTreatmentStatsByClinic')->with(7)->willReturn(['active_treatments' => 5, 'completed_treatments' => 18]);
+        $treatmentModel->expects($this->once())->method('getTreatmentTypesStatsByClinic')->with(7)->willReturn([['treatment_type' => 'Cleaning', 'count' => 7]]);
+
+        $controller = new TestableBatch1DashboardController(
+            $patientModel,
+            $examModel,
+            $aptModel,
+            $financeModel,
+            $treatmentModel,
+            new TodayRoutingService(),
+            $this->makeGetRequest('dashboard')
+        );
+
+        $statsJson = json_decode((string) $controller->getStats()->getBody(), true);
+        $this->assertSame(14, $statsJson['total_patients']);
+        $this->assertSame(4500, $statsJson['total_revenue']);
+        $this->assertSame(9, $statsJson['upcoming_appointments']);
+
+        $chartJson = json_decode((string) $controller->getChartData()->getBody(), true);
+        $this->assertTrue($chartJson['success']);
+        $this->assertCount(12, $chartJson['monthly_revenue']);
+        $this->assertEquals(1200.0, $chartJson['monthly_revenue'][0]['total_amount']);
+        $this->assertSame(7, $chartJson['treatment_types'][0]['count']);
+    }
+
+    public function testDashboardIndexSkipsUnusedHydrationWhilePreservingQueues(): void
+    {
+        $cli = <<<'PHP'
+define('HOMEPATH', $_BATCH1_ROOT . '/');
+define('CONFIGPATH', $_BATCH1_APP . '/Config/');
+define('PUBLICPATH', $_BATCH1_ROOT . '/public/');
+define('APPPATH', $_BATCH1_APP . '/');
+define('ROOTPATH', $_BATCH1_ROOT . '/');
+define('SYSTEMPATH', $_BATCH1_ROOT . '/system/');
+define('WRITEPATH', $_BATCH1_ROOT . '/writable/');
+
+// Stub has_permission before auth_helper loads so IonAuth never connects to MySQL.
+function has_permission($module, $action) { return false; }
+
+require $_BATCH1_ROOT . '/system/Test/bootstrap.php';
+helper(['url', 'form', 'settings', 'navigation']);
+
+$session = new class {
+    private array $store = ['active_clinic_id' => 7];
+    public function get($k = null) { return $k === null ? $this->store : ($this->store[$k] ?? null); }
+    public function set($k, $v = null) { $this->store[$k] = $v; }
+};
+\Config\Services::injectMock('session', $session);
+
+final class SpyCounter { public int $forbiddenCalls = 0; public array $called = []; }
+$spy = new SpyCounter();
+
+$patientModel = new class($spy) extends \App\Models\PatientModel {
+    public function __construct(private SpyCounter $spy) {}
+    public function getPatientStatsByClinic($clinicId) { $this->spy->forbiddenCalls++; $this->spy->called[] = 'getPatientStatsByClinic'; return []; }
+    public function where($key = null, $value = null, ?bool $escape = null) { return $this; }
+    public function orderBy(string $orderBy, string $direction = '', ?bool $escape = null) { return $this; }
+    public function limit(?int $value = null, int $offset = 0) { return $this; }
+    public function findAll(?int $limit = null, int $offset = 0) { return [['id' => 11, 'first_name' => 'A', 'last_name' => 'B', 'patient_id' => 'P-11']]; }
+};
+$examModel = new class($spy) extends \App\Models\ExaminationModel {
+    public function __construct(private SpyCounter $spy) {}
+    public function getExaminationStatsByClinic($clinicId) { $this->spy->forbiddenCalls++; $this->spy->called[] = 'getExaminationStatsByClinic'; return []; }
+    public function getRecentExaminationsByClinic($clinicId, $limit = 10) { $this->spy->forbiddenCalls++; $this->spy->called[] = 'getRecentExaminationsByClinic'; return []; }
+};
+$aptModel = new class($spy) extends \App\Models\AppointmentModel {
+    public function __construct(private SpyCounter $spy) {}
+    public function getAppointmentStatsByClinic($clinicId) { $this->spy->forbiddenCalls++; $this->spy->called[] = 'getAppointmentStatsByClinic'; return []; }
+    public function countFutureAppointmentsByClinic($clinicId): int { $this->spy->forbiddenCalls++; $this->spy->called[] = 'countFutureAppointmentsByClinic'; return 0; }
+};
+$financeModel = new class($spy) extends \App\Models\FinanceModel {
+    public function __construct(private SpyCounter $spy) {}
+    public function getFinanceStatsByClinic($clinicId, $startDate = null, $endDate = null) { $this->spy->forbiddenCalls++; $this->spy->called[] = 'getFinanceStatsByClinic'; return []; }
+    public function getMonthlyRevenueByClinic($clinicId, $year = null) { $this->spy->forbiddenCalls++; $this->spy->called[] = 'getMonthlyRevenueByClinic'; return []; }
+};
+$treatmentModel = new class($spy) extends \App\Models\TreatmentModel {
+    public function __construct(private SpyCounter $spy) {}
+    public function getTreatmentStatsByClinic($clinicId) { $this->spy->forbiddenCalls++; $this->spy->called[] = 'getTreatmentStatsByClinic'; return []; }
+};
+
+$controller = new class($patientModel, $examModel, $aptModel, $financeModel, $treatmentModel) extends \App\Controllers\Dashboard {
+    public array $captured = [];
+    public function __construct($p, $e, $a, $f, $t) {
+        $this->patientModel = $p;
+        $this->examinationModel = $e;
+        $this->appointmentModel = $a;
+        $this->financeModel = $f;
+        $this->treatmentModel = $t;
+        $this->todayRoutingService = new \App\Services\TodayRoutingService();
+    }
+    protected function view(string $name, array $data = [], array $options = []): string {
+        $this->captured = ['view' => $name, 'keys' => array_keys($data), 'data' => $data];
+        return $name;
+    }
+};
+
+$controller->index();
+echo json_encode([
+    'view' => $controller->captured['view'] ?? null,
+    'keys' => $controller->captured['keys'] ?? [],
+    'forbiddenCalls' => $spy->forbiddenCalls,
+    'called' => $spy->called,
+    'recentPatientsCount' => count($controller->captured['data']['recent_patients'] ?? []),
+]);
+PHP;
+
+        $res = $this->runCliScript($cli);
+        $this->assertSame('dashboard/index', $res['view']);
+        $this->assertSame(0, $res['forbiddenCalls'], 'Unused Dashboard::index hydration called: ' . implode(', ', $res['called']));
+        $this->assertNotContains('stats', $res['keys']);
+        $this->assertNotContains('recent_examinations', $res['keys']);
+        $this->assertNotContains('monthly_revenue', $res['keys']);
+        $this->assertContains('today_routing', $res['keys']);
+        $this->assertContains('clinical_documentation_queue', $res['keys']);
+        $this->assertContains('appointment_recovery_queue', $res['keys']);
+        $this->assertContains('accepted_treatment_queue', $res['keys']);
+        $this->assertSame(1, $res['recentPatientsCount']);
+    }
+
+    public function testViewsRenderIdenticallyWithAndWithoutDroppedKeys(): void
+    {
+        $cli = <<<'PHP'
+define('HOMEPATH', $_BATCH1_ROOT . '/');
+define('CONFIGPATH', $_BATCH1_APP . '/Config/');
+define('PUBLICPATH', $_BATCH1_ROOT . '/public/');
+define('APPPATH', $_BATCH1_APP . '/');
+define('ROOTPATH', $_BATCH1_ROOT . '/');
+define('SYSTEMPATH', $_BATCH1_ROOT . '/system/');
+define('WRITEPATH', $_BATCH1_ROOT . '/writable/');
+
+function has_permission($module, $action) { return true; }
+function csrf_token() { return 'csrf_test_name'; }
+function csrf_hash() { return 'fixed_csrf_hash_for_parity'; }
+function csrf_header() { return 'X-CSRF-TOKEN'; }
+function csrf_field() { return '<input type="hidden" name="csrf_test_name" value="fixed_csrf_hash_for_parity">'; }
+
+require $_BATCH1_ROOT . '/system/Test/bootstrap.php';
+helper(['url', 'form', 'settings', 'navigation']);
+
+$session = new class {
+    private array $store = ['user_id' => 1, 'active_clinic_id' => 7, 'global_mode' => false, 'is_impersonating' => false];
+    public function get($k = null) { return $k === null ? $this->store : ($this->store[$k] ?? null); }
+    public function set($k, $v = null) { $this->store[$k] = $v; }
+    public function getFlashdata($k = null) { return null; }
+};
+\Config\Services::injectMock('session', $session);
+\Config\Services::injectMock('settings', new class {
+    public function get($k, $d = null) { return ['currency' => 'ILS', 'currency_position' => 'before', 'timezone' => 'Asia/Hebron', 'date_format' => 'Y-m-d', 'time_format' => '24'][$k] ?? $d; }
+    public function getCurrencySymbol() { return '₪'; }
+    public function formatCurrency($a, $s = true) { return ($s ? '₪' : '') . number_format((float)$a, 2); }
+    public function formatDate($d, $f = null) { return (string)$d; }
+    public function formatTime($t, $f = null) { return (string)$t; }
+    public function formatDateTime($dt, $df = null, $tf = null) { return (string)$dt; }
+    public function getClinicInfo() { return ['id' => 7, 'name' => 'Parity Clinic']; }
+    public function getBookingChairNames() { return ['Doctor 1']; }
+    public function getAppointmentDuration() { return 30; }
+    public function getWorkingHours() { return ['start' => '09:00', 'end' => '17:00', 'days' => ['monday']]; }
+});
+
+$appConfig = new \Config\App();
+$req = new \CodeIgniter\HTTP\IncomingRequest($appConfig, new \CodeIgniter\HTTP\SiteURI($appConfig, 'dashboard'), null, new \CodeIgniter\HTTP\UserAgent());
+$req->setLocale('en');
+\Config\Services::injectMock('request', $req);
+
+$render = static function (string $view, array $data): string {
+    $renderer = \Config\Services::renderer(APPPATH . 'Views/', null, false);
+    $renderer->setData($data);
+    $html = $renderer->render($view);
+    // Normalize per-render random checkout_request_key in finance create dialog
+    return preg_replace('/name="checkout_request_key" value="[a-f0-9]{48}"/', 'name="checkout_request_key" value="FIXED_KEY"', $html);
+};
+
+$common = [
+    'locale' => 'en',
+    'is_rtl' => false,
+    'clinic' => ['id' => 7, 'name' => 'Parity Clinic'],
+    'user' => (object)['id' => 1, 'first_name' => 'Dr', 'last_name' => 'Parity', 'email' => 'p@example.test'],
+    'user_memberships' => [['clinic_id' => 7, 'clinic_name' => 'Parity Clinic']],
+    'is_super_admin' => false,
+    'global_mode' => false,
+    'validation' => \Config\Services::validation(),
+];
+
+$dashBase = $common + [
+    'title' => 'Dental Management Dashboard',
+    'pageTitle' => 'Dashboard',
+    'recent_patients' => [['id' => 1, 'first_name' => 'Amal', 'last_name' => 'QA', 'patient_id' => 'P-001']],
+    'upcoming_appointments' => [],
+    'today_routing' => (new \App\Services\TodayRoutingService())->build([]),
+    'can_route_appointments' => true,
+    'clinical_documentation_queue' => ['ready_to_sign_count' => 1, 'overdue_draft_count' => 0, 'ready_to_sign' => [], 'overdue_drafts' => []],
+    'appointment_recovery_queue' => ['count' => 2, 'items' => []],
+    'accepted_treatment_queue' => ['count' => 3, 'items' => []],
+    'booking_context' => ['enabled' => false, 'providers' => [], 'chair_options' => ['Doctor 1'], 'rooms' => []],
+];
+$dashWithUnused = $dashBase + [
+    'stats' => ['total_patients' => 999, 'total_revenue' => 12345],
+    'recent_examinations' => [['id' => 55, 'examination_id' => 'EX-55']],
+    'monthly_revenue' => [['month' => 1, 'total_amount' => 9999]],
+];
+
+$finBase = $common + [
+    'title' => 'Finance Management',
+    'finances' => [],
+    'can_access_finance_reports' => true,
+    'disableDataTables' => true,
+    'currency_position' => 'before',
+    'currency_symbol' => '₪',
+    'patients' => [],
+    'clinic_providers' => [],
+    'loadSelect2' => true,
+    'base_currency' => 'ILS',
+    'currency_options' => ['ILS', 'USD'],
+    'liquidity_account_options' => ['safe_cash' => 'Safe Cash'],
+    'check_outgoing_liquidity_options' => ['bank' => 'Bank'],
+    'expense_category_options' => ['supplies' => 'Supplies'],
+    'supplier_directory' => [],
+    'selected_supplier_id' => 0,
+];
+$finWithUnused = $finBase + ['stats' => ['total_revenue' => 8888, 'pending_payments' => 4]];
+
+$aptBase = $common + [
+    'title' => 'Appointment Management',
+    'appointments' => [],
+    'dayboard_appointments' => [],
+    'view_mode' => '',
+    'selected_date' => '2026-12-06',
+    'selected_date_formatted' => '2026-12-06',
+    'selected_status' => '',
+    'search_term' => '',
+    'loadSelect2' => true,
+    'quick_create_patient' => null,
+    'chair_options' => ['Doctor 1'],
+    'booking_context' => ['enabled' => false, 'providers' => [], 'chair_options' => ['Doctor 1'], 'rooms' => []],
+    'pagination' => ['total_count' => 0, 'has_more' => false, 'current_page' => 1, 'limit' => null],
+];
+$aptWithUnused = $aptBase + ['stats' => ['total_appointments' => 77, 'today_appointments' => 5]];
+
+echo json_encode([
+    'dashboard_equal' => $render('dashboard/index', $dashWithUnused) === $render('dashboard/index', $dashBase),
+    'finance_equal'   => $render('finance/index', $finWithUnused) === $render('finance/index', $finBase),
+    'appointment_equal' => $render('appointment/index', $aptWithUnused) === $render('appointment/index', $aptBase),
+]);
+PHP;
+
+        $res = $this->runCliScript($cli);
+        $this->assertTrue($res['dashboard_equal'], 'dashboard/index HTML must be byte-identical with and without dropped keys.');
+        $this->assertTrue($res['finance_equal'], 'finance/index HTML must be byte-identical with and without dropped stats.');
+        $this->assertTrue($res['appointment_equal'], 'appointment/index HTML must be byte-identical with and without dropped stats.');
+    }
+
+    private function renderPatientShowInSubprocess(bool $withOdontogram): array
+    {
+        $cliHeader = '$_WITH_ODONTOGRAM = ' . ($withOdontogram ? 'true' : 'false') . ";\n";
+        $cli = $cliHeader . <<<'PHP'
+final class Batch1SpyFileStream
+{
+    public $context;
+    private $handle = null;
+    public static int $odontogramSvgOpens = 0;
+
+    private function toRealPath(string $uri): string
+    {
+        return substr($uri, strlen('spyfile://'));
+    }
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$opened_path): bool
+    {
+        $real = $this->toRealPath($path);
+        if (str_ends_with($real, 'Views/odontogram/odontogram.svg')) {
+            self::$odontogramSvgOpens++;
+        }
+        $this->handle = @fopen($real, $mode);
+        if ($this->handle === false) {
+            $this->handle = null;
+            return false;
+        }
+        $opened_path = $real;
+        return true;
+    }
+
+    public function stream_read(int $count): string|false { return fread($this->handle, $count); }
+    public function stream_eof(): bool { return feof($this->handle); }
+    public function stream_seek(int $offset, int $whence = SEEK_SET): bool { return fseek($this->handle, $offset, $whence) === 0; }
+    public function stream_stat(): array|false { return fstat($this->handle); }
+    public function stream_close(): void { if ($this->handle) fclose($this->handle); $this->handle = null; }
+    public function stream_set_option(int $option, int $arg1, int $arg2): bool { return false; }
+    public function url_stat(string $path, int $flags): array|false
+    {
+        $real = $this->toRealPath($path);
+        return ($flags & STREAM_URL_STAT_QUIET) ? @stat($real) : stat($real);
+    }
+}
+
+stream_wrapper_register('spyfile', Batch1SpyFileStream::class);
+
+define('HOMEPATH', $_BATCH1_ROOT . '/');
+define('CONFIGPATH', $_BATCH1_APP . '/Config/');
+define('PUBLICPATH', $_BATCH1_ROOT . '/public/');
+define('APPPATH', 'spyfile://' . $_BATCH1_APP . '/');
+define('ROOTPATH', $_BATCH1_ROOT . '/');
+define('SYSTEMPATH', $_BATCH1_ROOT . '/system/');
+define('WRITEPATH', $_BATCH1_ROOT . '/writable/');
+
+function has_permission($module, $action) { return true; }
+function csrf_token() { return 'csrf_test_name'; }
+function csrf_hash() { return 'fixed_csrf_hash_for_parity'; }
+function csrf_header() { return 'X-CSRF-TOKEN'; }
+function csrf_field() { return '<input type="hidden" name="csrf_test_name" value="fixed_csrf_hash_for_parity">'; }
+
+require $_BATCH1_ROOT . '/system/Test/bootstrap.php';
+helper(['url', 'form', 'settings', 'navigation']);
+
+$session = new class {
+    private array $store = ['user_id' => 1, 'active_clinic_id' => 7, 'global_mode' => false, 'is_impersonating' => false];
+    public function get($k = null) { return $k === null ? $this->store : ($this->store[$k] ?? null); }
+    public function set($k, $v = null) { $this->store[$k] = $v; }
+    public function getFlashdata($k = null) { return null; }
+};
+\Config\Services::injectMock('session', $session);
+\Config\Services::injectMock('settings', new class {
+    public function get($k, $d = null) { return ['currency' => 'ILS', 'currency_position' => 'before', 'timezone' => 'Asia/Hebron', 'date_format' => 'Y-m-d', 'time_format' => '24'][$k] ?? $d; }
+    public function getCurrencySymbol() { return '₪'; }
+    public function formatCurrency($a, $s = true) { return ($s ? '₪' : '') . number_format((float)$a, 2); }
+    public function formatDate($d, $f = null) { return (string)$d; }
+    public function formatTime($t, $f = null) { return (string)$t; }
+    public function formatDateTime($dt, $df = null, $tf = null) { return (string)$dt; }
+    public function getClinicInfo() { return ['id' => 7, 'name' => 'SVG Parity Clinic']; }
+    public function getBookingChairNames() { return ['Doctor 1']; }
+    public function getAppointmentDuration() { return 30; }
+    public function getWorkingHours() { return ['start' => '09:00', 'end' => '17:00', 'days' => ['monday']]; }
+});
+
+$appConfig = new \Config\App();
+$req = new \CodeIgniter\HTTP\IncomingRequest($appConfig, new \CodeIgniter\HTTP\SiteURI($appConfig, 'patient/1'), null, new \CodeIgniter\HTTP\UserAgent());
+$req->setLocale('en');
+\Config\Services::injectMock('request', $req);
+
+$data = [
+    'locale' => 'en',
+    'is_rtl' => false,
+    'clinic' => ['id' => 7, 'name' => 'SVG Parity Clinic'],
+    'user' => (object)['id' => 1, 'first_name' => 'Dr', 'last_name' => 'SVG', 'email' => 's@example.test'],
+    'user_memberships' => [['clinic_id' => 7, 'clinic_name' => 'SVG Parity Clinic']],
+    'is_super_admin' => false,
+    'global_mode' => false,
+    'validation' => \Config\Services::validation(),
+    'title' => 'Patient Details',
+    'patient' => [
+        'id' => 1, 'patient_id' => 'P-001', 'first_name' => 'Amal', 'last_name' => 'QA',
+        'gender' => 'female', 'status' => 'active', 'phone' => '0599000001', 'email' => '',
+        'city' => 'Ramallah', 'date_of_birth' => '1990-01-01', 'created_at' => '2026-01-01 10:00:00',
+        'medical_history' => '', 'allergies' => '', 'notes' => '',
+    ],
+    'workspace_history' => [
+        'query' => ['q' => '', 'start' => null, 'end' => null],
+        'pages' => [
+            'timeline' => ['items' => [], 'next' => null],
+            'examinations' => ['items' => [], 'next' => null],
+            'appointments' => ['items' => [], 'next' => null],
+            'treatments' => ['items' => [], 'next' => null],
+        ],
+        'rows' => [
+            'timeline' => ['examinations' => [], 'appointments' => [], 'treatments' => [], 'prescriptions' => [], 'finances' => [], 'finance_settlements' => [], 'attachments' => [], 'contracts' => [], 'odontogram_snapshots' => []],
+            'examinations' => ['examinations' => []],
+            'appointments' => ['appointments' => []],
+            'treatments' => ['treatments' => []],
+        ],
+        'summary' => [
+            'counts' => ['timeline' => 0, 'examinations' => 0, 'appointments' => 0, 'treatments' => 0, 'prescriptions' => 0, 'finances' => 0],
+            'next_appointment' => null,
+            'latest' => [],
+            'active_treatments' => 0,
+            'clinical_billing' => ['open_count' => 0, 'open_amount' => 0, 'paid_count' => 0, 'unpaid_count' => 0],
+        ],
+        'same_day' => [],
+    ],
+    'examinations' => [],
+    'appointments' => [],
+    'finances' => [],
+    'finance_settlements' => [],
+    'money_trail' => ['has_records' => false, 'summary' => ['provider_currency_summary' => \App\Services\ProviderCurrencySummary::summarize([])]],
+    'odontogram' => $_WITH_ODONTOGRAM
+        ? [['id' => 1, 'tooth_number' => 11, 'condition_type' => 'cavity', 'condition_description' => 'Synthetic caries', 'treatment_status' => 'pending']]
+        : [],
+    'odontogram_stats' => $_WITH_ODONTOGRAM
+        ? ['healthy_count' => 31, 'treated_count' => 0, 'needs_treatment_count' => 1]
+        : ['healthy_count' => 32, 'treated_count' => 0, 'needs_treatment_count' => 0],
+    'treatments' => [],
+    'prescriptions' => [],
+    'attachments_enabled' => false,
+    'attachments' => [],
+    'attachments_storage_usage_bytes' => 0,
+    'attachments_storage_limit_gb' => 1,
+    'attachments_max_file_mb' => 10,
+    'attachment_category_options' => [],
+    'patient_command_treatment_types' => [],
+    'patient_command_chair_options' => ['Doctor 1'],
+    'patient_command_base_currency' => 'ILS',
+    'patient_command_currency_options' => ['ILS'],
+    'patient_command_inventory_items' => [],
+    'patient_command_clinic_providers' => [],
+    'patient_command_clinical_charge_lines' => [],
+    'patient_command_liquidity_account_options' => [],
+    'latest_imaging_attachment' => null,
+    'latest_imaging_preview_src' => null,
+    'contracts_enabled' => false,
+    'contracts' => [],
+    'odontogram_snapshots' => [],
+    'patient_whatsapp' => null,
+    'patient_whatsapp_optout' => null,
+    'return_to' => null,
+    'loadSelect2' => false,
+];
+
+$renderer = \Config\Services::renderer($_BATCH1_APP . '/Views/', null, false);
+$renderer->setData($data);
+$html = $renderer->render('patient/show');
+
+$expectedSvg = preg_replace('/<\?xml.*?\?>/i', '', (string) file_get_contents($_BATCH1_APP . '/Views/odontogram/odontogram.svg'), 1);
+$actualMiniSvg = '';
+if (preg_match('/<div class="patient-odontogram-mini-svg">\s*(.*?)\s*<\/div>/s', $html, $m)) {
+    $actualMiniSvg = $m[1];
+}
+
+echo json_encode([
+    'opens' => Batch1SpyFileStream::$odontogramSvgOpens,
+    'hasMiniDiv' => str_contains($html, '<div class="patient-odontogram-mini-svg">'),
+    'hasNoPreviewText' => str_contains($html, lang('UI.patientNoOdontogramPreview')),
+    'exactSvgBytes' => ($actualMiniSvg === trim($expectedSvg) || str_contains($html, $expectedSvg)),
+    'expectedSvgLen' => strlen($expectedSvg),
+    'actualMiniSvgLen' => strlen($actualMiniSvg),
+]);
+PHP;
+
+        return $this->runCliScript($cli);
+    }
+
+    public function testPatientShowMiniOdontogramSkipsSvgReadWhenEmptyAndPreservesExactSvgBytesWhenPresent(): void
+    {
+        $empty = $this->renderPatientShowInSubprocess(false);
+        $this->assertArrayHasKey('opens', $empty, 'Unexpected CLI payload: ' . json_encode($empty));
+        $this->assertSame(0, $empty['opens'], 'patient/show must not read odontogram.svg when $odontogram is empty.');
+        $this->assertFalse($empty['hasMiniDiv']);
+        $this->assertTrue($empty['hasNoPreviewText']);
+
+        $populated = $this->renderPatientShowInSubprocess(true);
+        $this->assertArrayHasKey('opens', $populated, 'Unexpected CLI payload: ' . json_encode($populated));
+        $this->assertSame(1, $populated['opens'], 'patient/show must read odontogram.svg once when $odontogram is non-empty.');
+        $this->assertTrue($populated['hasMiniDiv']);
+        $this->assertTrue($populated['exactSvgBytes'], "Rendered mini SVG bytes must match odontogram.svg exactly (expected {$populated['expectedSvgLen']}, got {$populated['actualMiniSvgLen']}).");
+    }
+}

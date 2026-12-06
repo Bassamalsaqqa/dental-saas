@@ -1,6 +1,13 @@
+<?php
+if (defined('APPPATH') && function_exists('session') && isset($this) && method_exists($this, 'getData')) {
+    include APPPATH . 'Views/layouts/partials/view_permissions.php';
+} elseif (!is_callable($v4Can ?? null)) {
+    $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
+}
+?>
 <div id="treatments-content" class="tab-content hidden">
 <?= view('patient/partials/history_navigation',['history_page'=>$workspaceHistoryPages['treatments']??null,'history_navigation'=>$historyNavigation['treatments']??null]) ?>
-<section class="patient-tab-ambient patient-treatment-workspace"><header class="patient-section-header"><div><h3><?= esc(lang('UI.patientTreatments')) ?></h3><p><?= esc(lang('UI.patientBilling')) ?> / <?= esc(lang('UI.patientStatus')) ?> / <?= esc(lang('Finance.provider')) ?></p></div><?php if(has_permission('treatments','create')): ?><button type="button" data-app-drawer-open="patientTreatmentDrawer"><?= esc(lang('UI.patientCreateTreatmentPlan')) ?></button><?php endif; ?></header>
+<section class="patient-tab-ambient patient-treatment-workspace"><header class="patient-section-header"><div><h3><?= esc(lang('UI.patientTreatments')) ?></h3><p><?= esc(lang('UI.patientBilling')) ?> / <?= esc(lang('UI.patientStatus')) ?> / <?= esc(lang('Finance.provider')) ?></p></div><?php if($v4Can('treatments','create')): ?><button type="button" data-app-drawer-open="patientTreatmentDrawer"><?= esc(lang('UI.patientCreateTreatmentPlan')) ?></button><?php endif; ?></header>
 <dl class="patient-treatment-summary"><div><dt><?= esc(lang('UI.patientUnbilledWork')) ?></dt><dd><?= formatCurrency($openClinicalChargeTotal) ?></dd><small><?= esc($openClinicalChargeCount) ?> <?= esc(lang('UI.patientTreatments')) ?></small></div><div><dt><?= esc(lang('UI.patientBilledPaid')) ?></dt><dd><?= esc($paidBilledTreatmentCount) ?></dd></div><div><dt><?= esc(lang('UI.patientBilledWithBalance')) ?></dt><dd><?= esc($unpaidBilledTreatmentCount) ?></dd></div></dl>
 <?php if (!empty($treatments)): ?>
                                     <table class="patient-record-table studio-grid" data-record-type="treatments" data-grid-widths="12,25,15,15,21,12" aria-label="<?= esc(lang('UI.patientTreatments'),'attr') ?>"><thead><tr><?php foreach(['UI.patientDate','UI.patientTreatments','Finance.provider','UI.patientBilling','Finance.invoice','UI.patientActions'] as $key): ?><th scope="col"><?= esc(lang($key)) ?></th><?php endforeach; ?></tr></thead><tbody>
@@ -35,7 +42,7 @@
                                             $treatmentTypeLabel = isset(\App\Libraries\TreatmentCatalog::all()[$treatmentType]) ? ucfirst(str_replace('_', ' ', $treatmentType)) : lang('Treatment.historical_unknown_type');
                                             $billTreatmentFromPatientUrl = '';
                                             if (
-                                                has_permission('finance', 'create')
+                                                $v4Can('finance', 'create')
                                                 && !$rowBilling['is_billed']
                                                 && (int) ($rowBilling['charge_line_id'] ?? 0) > 0
                                                 && (float) ($rowBilling['amount_raw'] ?? 0) > 0

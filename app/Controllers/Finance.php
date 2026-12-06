@@ -894,7 +894,7 @@ class Finance extends BaseController
         $data = [
             'title' => 'Finance Management',
             'finances' => [], // Data will be loaded via AJAX
-            'stats' => $clinicId ? $this->financeModel->getFinanceStatsByClinic($clinicId) : [],
+            // Summary stats are loaded asynchronously via GET finance/stats.
             'can_access_finance_reports' => $clinicId ? $this->canAccessFinanceReports((int) $clinicId) : false,
             'disableDataTables' => true, // Disable DataTables scripts for custom implementation
             'currency_position' => settings()->get('currency_position', 'before'),

@@ -174,7 +174,7 @@ document.addEventListener('DOMContentLoaded', function() {
             openAppointmentDetailsModal(info.event, info.el);
         },
         dateClick: function(info) {
-            <?php if (!has_permission('appointments','create')): ?>return;<?php endif; ?>
+            <?php if (!$v4Can('appointments','create')): ?>return;<?php endif; ?>
             const rawDate = String(info.dateStr || '');
             const parts = rawDate.split('T');
             const appointmentDate = (parts[0] || rawDate).slice(0, 10);

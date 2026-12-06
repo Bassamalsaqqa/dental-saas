@@ -1,5 +1,6 @@
 <?= $this->extend('layouts/studio') ?>
 <?php
+include APPPATH . 'Views/layouts/partials/view_permissions.php';
 // Function to convert Universal numbering to FDI numbering
 function getFDINumber($universalNumber) {
     $fdiMap = [
@@ -523,7 +524,7 @@ foreach ($finances as $financeItem) {
         'method_label' => $financeMethodLabel($financeItem['payment_method'] ?? null),
         'status_label' => $financeStatusLabel($financeItem['payment_status'] ?? null),
         'status_key' => $paymentStatus !== '' ? $paymentStatus : 'recorded',
-        'payment_url' => $financeId > 0 && $transactionType === 'invoice' && $paymentStatus !== 'cancelled' && $balanceDue > 0.009 && has_permission('finance', 'edit')
+        'payment_url' => $financeId > 0 && $transactionType === 'invoice' && $paymentStatus !== 'cancelled' && $balanceDue > 0.009 && $v4Can('finance', 'edit')
             ? workflow_context_url('finance/' . $financeId, $patientContextReturnTo) . '#record-payment' : null,
         'action_url' => workflow_context_url('finance/' . $financeId, $patientContextReturnTo),
         'clinical_sources' => $clinicalSourcesByFinanceId[$financeId] ?? [],
@@ -642,7 +643,7 @@ $patientHeaderSnapshotCards = [
         'detail' => $outstandingBalanceSubLabel,
         'icon' => 'fas fa-wallet',
         'class' => $outstandingBalance > 0.009 ? 'patient-header-snapshot-card-due' : 'patient-header-snapshot-card-calm',
-        'target_tab' => has_permission('finance', 'view') ? 'finances' : null,
+        'target_tab' => $v4Can('finance', 'view') ? 'finances' : null,
     ],
 ];
 
@@ -721,7 +722,7 @@ $patientChartFacts = [
     ],
 ];
 
-$miniOdontogramInlineSvg = loadInlinePatientMiniOdontogramSvg();
+$miniOdontogramInlineSvg = !empty($odontogram) ? loadInlinePatientMiniOdontogramSvg() : '';
 $latestSnapshot = !empty($odontogram_snapshots) ? $odontogram_snapshots[0] : null;
 $snapshotSourceLabelMap = [
     'examination' => lang('UI.patientSnapshotSourceExamination'),
@@ -786,10 +787,10 @@ if (isset($workspace_history)) {
 
 <div class="patient-workspace patient-view" data-patient-return-base="<?= esc('patient/'.(int)$patient['id'],'attr') ?>">
     <div >
-        <header class="patient-identity"><div class="patient-identity-name"><span class="patient-identity-avatar"><?= esc(ui_initials($patient['first_name']??'',$patient['last_name']??'','P')) ?></span><div><h1><?= esc($fullName) ?></h1><p><?= esc($patient['patient_id']??'') ?> <span><?= esc($patientStatusLabel) ?></span></p></div></div><div class="patient-identity-actions"><?php if(has_permission('patients','edit')): ?><button type="button" class="button secondary" data-app-drawer-open="patientProfileEditDrawer"><?= esc(lang('UI.patientEditPatient')) ?></button><?php endif; ?><a class="button secondary" href="<?= esc(workflow_back('patients',$return_to??null)) ?>"><?= esc(lang('UI.back')) ?></a></div></header>
+        <header class="patient-identity"><div class="patient-identity-name"><span class="patient-identity-avatar"><?= esc(ui_initials($patient['first_name']??'',$patient['last_name']??'','P')) ?></span><div><h1><?= esc($fullName) ?></h1><p><?= esc($patient['patient_id']??'') ?> <span><?= esc($patientStatusLabel) ?></span></p></div></div><div class="patient-identity-actions"><?php if($v4Can('patients','edit')): ?><button type="button" class="button secondary" data-app-drawer-open="patientProfileEditDrawer"><?= esc(lang('UI.patientEditPatient')) ?></button><?php endif; ?><a class="button secondary" href="<?= esc(workflow_back('patients',$return_to??null)) ?>"><?= esc(lang('UI.back')) ?></a></div></header>
 <p class="medical-assessment-note" role="note"><?= esc(lang('Studio.medicalAssessmentNotice')) ?></p>
 <dl class="patient-identity-facts"><?php foreach($heroInfoCapsules as $capsule):$capsuleValue=(string)($capsule['value']??lang('UI.patientNotProvided'));$capsuleLabel=(string)($capsule['label']??''); ?><div><dt><?= esc($capsuleLabel) ?></dt><dd><?php if(!empty($capsule['is_button'])): ?><button type="button" onclick="openPatientWhatsAppIdentityModal('<?= esc($patientWhatsAppNumber,'js') ?>')"><?= esc($capsuleValue) ?></button><?php else: ?><?= esc($capsuleValue) ?><?php endif; ?></dd></div><?php endforeach; ?><?php foreach($patientHeaderSnapshotCards as $snapshotCard): ?><div><dt<?= !empty($snapshotCard['target_tab']) ? ' id="snapshot-card-label-'.esc($snapshotCard['target_tab'],'attr').'"' : '' ?>><?= esc($snapshotCard['label']) ?></dt><dd title="<?= esc($snapshotCard['detail'],'attr') ?>"><?php if(!empty($snapshotCard['target_tab'])): ?><button type="button" data-patient-tab="<?= esc($snapshotCard['target_tab']) ?>" class="patient-header-nav-action" id="snapshot-card-val-<?= esc($snapshotCard['target_tab'],'attr') ?>" title="<?= esc($snapshotCard['detail'],'attr') ?>" aria-labelledby="snapshot-card-label-<?= esc($snapshotCard['target_tab'],'attr') ?> snapshot-card-val-<?= esc($snapshotCard['target_tab'],'attr') ?>" aria-controls="<?= esc($snapshotCard['target_tab'] . '-content','attr') ?>"><?= esc($snapshotCard['value']) ?></button><?php else: ?><?= esc($snapshotCard['value']) ?><?php endif; ?></dd></div><?php endforeach; ?></dl>
-<?php if (has_permission('patients', 'edit')): ?>
+<?php if ($v4Can('patients', 'edit')): ?>
             <?php
             $patientEditDrawerId = 'patientProfileEditDrawer';
             $patientEditFormId = 'patientProfileEditDrawerForm';

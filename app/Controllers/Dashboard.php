@@ -89,13 +89,10 @@ class Dashboard extends BaseController
             $data = [
                 'title' => 'Dental Management Dashboard',
                 'pageTitle' => 'Dashboard',
-                'stats' => $this->getDashboardStatsByClinic($clinicId),
                 'recent_patients' => $this->getRecentPatientsByClinic($clinicId),
                 'upcoming_appointments' => $canViewAppointments ? $this->getUpcomingAppointmentsByClinic($clinicId) : [],
                 'today_routing' => $this->todayRoutingService->build($todayAppointments),
                 'can_route_appointments' => $canViewAppointments,
-                'recent_examinations' => $this->getRecentExaminationsByClinic($clinicId),
-                'monthly_revenue' => $this->getMonthlyRevenueByClinic($clinicId),
                 'clinical_documentation_queue' => has_permission('examinations', 'view')
                     ? (new ClinicalDocumentationQueueService())->summary((int) $clinicId, 4)
                     : ['ready_to_sign_count' => 0, 'overdue_draft_count' => 0, 'ready_to_sign' => [], 'overdue_drafts' => []],
@@ -114,13 +111,10 @@ class Dashboard extends BaseController
             $data = [
                 'title' => 'Dental Management Dashboard',
                 'pageTitle' => 'Dashboard',
-                'stats' => $this->getBasicStats(),
                 'recent_patients' => [],
                 'upcoming_appointments' => [],
                 'today_routing' => $this->todayRoutingService->build([]),
                 'can_route_appointments' => false,
-                'recent_examinations' => [],
-                'monthly_revenue' => [],
                 'clinical_documentation_queue' => ['ready_to_sign_count' => 0, 'overdue_draft_count' => 0, 'ready_to_sign' => [], 'overdue_drafts' => []],
                 'accepted_treatment_queue' => ['count' => 0, 'items' => []],
             ];

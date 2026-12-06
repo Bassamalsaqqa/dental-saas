@@ -1,4 +1,9 @@
 <?php
+if (defined('APPPATH') && function_exists('session') && isset($this) && method_exists($this, 'getData')) {
+    include APPPATH . 'Views/layouts/partials/view_permissions.php';
+} elseif (!is_callable($v4Can ?? null)) {
+    $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
+}
 $patientId = (int) ($patient['id'] ?? 0);
 $returnTo = 'patient/' . $patientId;
 $isRtl = !empty($is_rtl);
@@ -53,24 +58,24 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
             <h2 ><?= esc(lang('UI.patientCommandActions')) ?></h2>
         </div>
         <div>
-            <?php if (has_permission('examinations', 'create')): ?>
+            <?php if ($v4Can('examinations', 'create')): ?>
                 <button type="button" class="<?= esc($primaryButtonClass) ?>" data-app-drawer-open="patientExamDrawer">
                     <span><?= esc(lang('UI.addExamination')) ?></span>
                 </button>
             <?php endif; ?>
-            <?php if (has_permission('treatments', 'create')): ?>
+            <?php if ($v4Can('treatments', 'create')): ?>
                 <button type="button" class="<?= esc($buttonClass) ?>" data-app-drawer-open="patientTreatmentDrawer">
                     <span><?= esc(lang('UI.addTreatment')) ?></span>
                 </button>
             <?php endif; ?>
-            <?php if (has_permission('appointments', 'create')): ?>
+            <?php if ($v4Can('appointments', 'create')): ?>
                 <button type="button" class="<?= esc($buttonClass) ?>" data-app-drawer-open="patientAppointmentDrawer">
                     <span><?= esc(lang('UI.newAppointment')) ?></span>
                 </button>
             <?php endif; ?>
-            <?php if(has_permission('finance','create')||($attachmentsEnabled&&has_permission('patients','edit'))): ?>
+            <?php if($v4Can('finance','create')||($attachmentsEnabled&&$v4Can('patients','edit'))): ?>
             <div class="workspace-action-menu patient-more-actions"><button type="button" class="button secondary" popovertarget="patient-more-actions-panel"><?= esc(lang('Studio.patientMoreActions')) ?></button><nav id="patient-more-actions-panel" popover="auto" data-studio-menu-panel aria-label="<?= esc(lang('Studio.patientMoreActions'),'attr') ?>">
-            <?php if (has_permission('finance', 'create')): ?>
+            <?php if ($v4Can('finance', 'create')): ?>
                 <button type="button" class="<?= esc($buttonClass) ?>" data-app-drawer-open="patientPaymentDrawer">
                     <span><?= esc(lang('UI.recordPayment')) ?></span>
                 </button>
@@ -78,7 +83,7 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
                     <span><?= esc(lang('UI.addPatientCharge')) ?></span>
                 </button>
             <?php endif; ?>
-            <?php if ($attachmentsEnabled && has_permission('patients', 'edit')): ?>
+            <?php if ($attachmentsEnabled && $v4Can('patients', 'edit')): ?>
                 <button type="button" class="<?= esc($buttonClass) ?>" data-app-drawer-open="patientDocumentDrawer">
                     <span><?= esc(lang('UI.addDocument')) ?></span>
                 </button>
@@ -89,7 +94,7 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
     </div>
 </section>
 
-<?php if (has_permission('examinations', 'create')): ?>
+<?php if ($v4Can('examinations', 'create')): ?>
     <?php
     $examFormId = 'patientExamDrawerForm';
     $body = $formWrap($examFormId, base_url('examination/store'), view('examination/partials/form_fields', [
@@ -110,7 +115,7 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
     ]) ?>
 <?php endif; ?>
 
-<?php if (has_permission('appointments', 'create')): ?>
+<?php if ($v4Can('appointments', 'create')): ?>
     <?php
     $appointmentFormId = 'patientAppointmentDrawerForm';
     $body = $formWrap($appointmentFormId, base_url('appointment/store'), view('appointment/partials/form_fields', [
@@ -132,7 +137,7 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
     ]) ?>
 <?php endif; ?>
 
-<?php if (has_permission('treatments', 'create')): ?>
+<?php if ($v4Can('treatments', 'create')): ?>
     <?php
     $treatmentFormId = 'patientTreatmentDrawerForm';
     $body = $formWrap($treatmentFormId, base_url('treatment/store'), view('treatment/partials/form_fields', [
@@ -158,7 +163,7 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
     ]) ?>
 <?php endif; ?>
 
-<?php if (has_permission('finance', 'create')): ?>
+<?php if ($v4Can('finance', 'create')): ?>
     <?php foreach ([
         'patientPaymentDrawer' => ['payment', lang('UI.recordPayment')],
         'patientChargeDrawer' => ['invoice', lang('UI.addPatientCharge')],
@@ -194,7 +199,7 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
     <script src="<?= base_url('assets/js/finance-calc.js') ?>?v=<?= time() ?>"></script>
 <?php endif; ?>
 
-<?php if ($attachmentsEnabled && has_permission('patients', 'edit')): ?>
+<?php if ($attachmentsEnabled && $v4Can('patients', 'edit')): ?>
     <?php
     $documentFormId = 'patientDocumentDrawerForm';
     $body = $formWrap($documentFormId, base_url('patient/' . $patientId . '/attachments/upload'), view('patient/partials/attachment_form_fields', [

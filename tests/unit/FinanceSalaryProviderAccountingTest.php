@@ -532,19 +532,70 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $this->assertStringContainsString('<input type="hidden" name="return_to" value="finance">', $cancelHtml);
         $this->assertSame(base_url('finance'), workflow_cancel('finance', 'finance'));
 
-        $permContext = implode(':', [(int) session('user_id'), (int) session('active_clinic_id'), (int) (bool) session('global_mode'), (int) (bool) session('is_impersonating')]);
-        $dialogAllowedHtml = view('finance/partials/studio_create_dialog', array_merge($labData, [
-            'v4Can' => static fn (string $module, string $action): bool => ($module === 'finance' && $action === 'create'),
-            'v4PermissionContext' => $permContext,
-        ]));
-        $this->assertStringContainsString('id="finance-create-dialog"', $dialogAllowedHtml);
-        $this->assertStringContainsString('data-expense-full-page="' . base_url('finance/expenses/create?return_to=finance') . '"', $dialogAllowedHtml);
+        $dbInstancesProp = new \ReflectionProperty(\CodeIgniter\Database\Config::class, 'instances');
+        $prevInstances = $dbInstancesProp->getValue();
+        $sqliteDb = \Config\Database::connect(['DBDriver' => 'SQLite3', 'database' => ':memory:', 'DBPrefix' => '', 'DBDebug' => true], false);
+        $prevSession = [
+            'user_id' => session('user_id'),
+            'active_clinic_id' => session('active_clinic_id'),
+            'global_mode' => session('global_mode'),
+            'is_impersonating' => session('is_impersonating'),
+        ];
+        try {
+            foreach ([
+                'users (id INTEGER PRIMARY KEY, active INTEGER)',
+                'clinics (id INTEGER PRIMARY KEY, status TEXT)',
+                'roles (id INTEGER PRIMARY KEY, clinic_id INTEGER NULL, is_active INTEGER, slug TEXT, name TEXT)',
+                'permissions (id INTEGER PRIMARY KEY, module TEXT, action TEXT, sort_order INTEGER DEFAULT 0)',
+                'role_permissions (id INTEGER PRIMARY KEY, role_id INTEGER, permission_id INTEGER, granted INTEGER)',
+                'clinic_users (id INTEGER PRIMARY KEY, user_id INTEGER, clinic_id INTEGER, role_id INTEGER NULL, status TEXT)',
+                'user_roles (id INTEGER PRIMARY KEY, user_id INTEGER, role_id INTEGER, is_active INTEGER, expires_at TEXT NULL)',
+            ] as $tableDef) {
+                $sqliteDb->query('CREATE TABLE ' . $tableDef);
+            }
+            $sqliteDb->query('INSERT INTO users VALUES (1, 1), (2, 1)');
+            $sqliteDb->query("INSERT INTO clinics VALUES (1, 'active')");
+            $sqliteDb->query("INSERT INTO roles VALUES (1, 1, 1, 'creator', 'Creator'), (2, 1, 1, 'viewer', 'Viewer')");
+            $sqliteDb->query("INSERT INTO permissions (id, module, action, sort_order) VALUES (1, 'finance', 'create', 1)");
+            $sqliteDb->query('INSERT INTO role_permissions (id, role_id, permission_id, granted) VALUES (1, 1, 1, 1), (2, 2, 1, 0)');
+            $sqliteDb->query("INSERT INTO clinic_users (id, user_id, clinic_id, role_id, status) VALUES (1, 1, 1, 1, 'active'), (2, 2, 1, 2, 'active')");
 
-        $dialogDeniedHtml = view('finance/partials/studio_create_dialog', array_merge($labData, [
-            'v4Can' => static fn (string $module, string $action): bool => false,
-            'v4PermissionContext' => $permContext,
-        ]));
-        $this->assertStringNotContainsString('id="finance-create-dialog"', $dialogDeniedHtml);
+            $nextInstances = $prevInstances;
+            $nextInstances['tests'] = $sqliteDb;
+            $dbInstancesProp->setValue(null, $nextInstances);
+
+            $viewController = new class extends \App\Controllers\BaseController {
+                protected function isLoggedIn()
+                {
+                    return false;
+                }
+
+                public function renderView(string $name, array $data = []): string
+                {
+                    return $this->view($name, $data);
+                }
+            };
+            $dialogData = array_merge($labData, ['clinic' => ['id' => 1, 'name' => 'Synthetic Clinic']]);
+
+            session()->set(['user_id' => 1, 'active_clinic_id' => 1, 'global_mode' => false, 'is_impersonating' => false]);
+            $dialogAllowedHtml = $viewController->renderView('finance/partials/studio_create_dialog', $dialogData);
+            $this->assertStringContainsString('id="finance-create-dialog"', $dialogAllowedHtml);
+            $this->assertStringContainsString('data-expense-full-page="' . base_url('finance/expenses/create?return_to=finance') . '"', $dialogAllowedHtml);
+
+            session()->set(['user_id' => 2, 'active_clinic_id' => 1, 'global_mode' => false, 'is_impersonating' => false]);
+            $dialogDeniedHtml = $viewController->renderView('finance/partials/studio_create_dialog', $dialogData);
+            $this->assertStringNotContainsString('id="finance-create-dialog"', $dialogDeniedHtml);
+        } finally {
+            foreach ($prevSession as $sk => $sv) {
+                if ($sv === null) {
+                    session()->remove($sk);
+                } else {
+                    session()->set($sk, $sv);
+                }
+            }
+            $dbInstancesProp->setValue(null, $prevInstances);
+            $sqliteDb->close();
+        }
     }
 
     private function mockRequestWithSiteUri(string $path = 'finance', array $oldInput = []): IncomingRequest

@@ -1,3 +1,10 @@
+<?php
+if (defined('APPPATH') && function_exists('session') && isset($this) && method_exists($this, 'getData')) {
+    include APPPATH . 'Views/layouts/partials/view_permissions.php';
+} elseif (!is_callable($v4Can ?? null)) {
+    $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
+}
+?>
 <div id="examinations-content" class="tab-content hidden">
                             <?= view('patient/partials/history_navigation', ['history_page' => $workspaceHistoryPages['examinations'] ?? null, 'history_navigation' => $historyNavigation['examinations'] ?? null]) ?>
                             <section class="patient-tab-ambient patient-exam-workspace">
@@ -14,7 +21,7 @@
                                             <strong><?= (int) ($historyCounts['examinations'] ?? count($examinations)) ?></strong>
                                             <span><?= esc(lang('UI.patientTabExams')) ?></span>
                                         </div>
-                                        <?php if (has_permission('examinations', 'create')): ?>
+                                        <?php if ($v4Can('examinations', 'create')): ?>
                                             <button type="button" data-app-drawer-open="patientExamDrawer" class="patient-exam-create-action">
 
                                                 <span><?= esc(lang('UI.patientCreateExamination')) ?></span>

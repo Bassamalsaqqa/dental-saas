@@ -1,3 +1,10 @@
+<?php
+if (defined('APPPATH') && function_exists('session') && isset($this) && method_exists($this, 'getData')) {
+    include APPPATH . 'Views/layouts/partials/view_permissions.php';
+} elseif (!is_callable($v4Can ?? null)) {
+    $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
+}
+?>
 <div id="appointments-content" class="tab-content hidden">
                             <?= view('patient/partials/history_navigation', ['history_page' => $workspaceHistoryPages['appointments'] ?? null, 'history_navigation' => $historyNavigation['appointments'] ?? null]) ?>
                             <section >
@@ -19,7 +26,7 @@
                                                 <p ><?= esc(lang('UI.patientAppointmentsSubtitle')) ?></p>
                                             </div>
                                         </div>
-                                        <?php if (has_permission('appointments', 'create')): ?>
+                                        <?php if ($v4Can('appointments', 'create')): ?>
                                             <button type="button" data-app-drawer-open="patientAppointmentDrawer" class="patient-appointment-create-action">
 
                                                 <span><?= esc(lang('UI.patientScheduleAppointment')) ?></span>

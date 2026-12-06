@@ -1,3 +1,10 @@
+<?php
+if (defined('APPPATH') && function_exists('session') && isset($this) && method_exists($this, 'getData')) {
+    include APPPATH . 'Views/layouts/partials/view_permissions.php';
+} elseif (!is_callable($v4Can ?? null)) {
+    $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
+}
+?>
 <div id="prescriptions-content" class="tab-content hidden">
                             <section >
                                 <div >
@@ -18,7 +25,7 @@
                                                 <p ><?= esc(lang('UI.patientPrescriptionsSubtitle')) ?></p>
                                             </div>
                                         </div>
-                                        <?php if (has_permission('prescriptions', 'create')): ?>
+                                        <?php if ($v4Can('prescriptions', 'create')): ?>
                                             <a href="<?= workflow_context_url('prescription/create?patient_id=' . $patient['id'], $patientContextReturnTo) ?>"
                                                >
 
