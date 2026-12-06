@@ -9,12 +9,18 @@ if ($bookingContext === null && class_exists(\App\Services\ProviderDirectoryServ
     $activeClinicId = (int) (session('active_clinic_id') ?? 0);
     if ($activeClinicId > 0) {
         $pds = new \App\Services\ProviderDirectoryService();
-        $isDynamic = false;
         try {
-            $isDynamic = $pds->isEnabled($activeClinicId);
             $bookingContext = $pds->getBookingContext($activeClinicId);
         } catch (\Throwable $e) {
-            if ($isDynamic || (strpos($e->getMessage(), 'DYNAMIC_SCHEDULING') !== false)) {
+            $isDynamic = strpos($e->getMessage(), 'DYNAMIC_SCHEDULING') !== false;
+            if (!$isDynamic) {
+                try {
+                    $isDynamic = $pds->isEnabled($activeClinicId);
+                } catch (\Throwable) {
+                    $isDynamic = false;
+                }
+            }
+            if ($isDynamic) {
                 $bookingContext = [
                     'enabled' => true,
                     'schema_ready' => false,

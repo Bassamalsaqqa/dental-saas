@@ -37,22 +37,41 @@ final class ClinicRoomSchema
     public function preflight(): array
     {
         $this->db->resetDataCache();
-        foreach (['clinics', 'appointments'] as $parent) {
-            if (!$this->db->tableExists($parent)) throw new RuntimeException('Room schema parent missing.');
-            $catalog[$parent] = $this->catalog($parent);
+        $tables = ['clinics', 'appointments', 'clinic_rooms'];
+        $prefixed = [];
+        foreach ($tables as $table) {
+            $prefixed[$table] = $this->db->prefixTable($table);
         }
-        if ($this->db->tableExists('clinic_rooms')) $catalog['clinic_rooms'] = $this->catalog('clinic_rooms');
+        $names = array_values($prefixed);
+        $engines = [];
+        foreach ($this->rows('SELECT TABLE_NAME,ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (?,?,?)', $names) as $row) {
+            $engines[$row['TABLE_NAME']] = $row['ENGINE'] ?? null;
+        }
+        foreach (['clinics', 'appointments'] as $parent) {
+            if (!array_key_exists($prefixed[$parent], $engines)) throw new RuntimeException('Room schema parent missing.');
+        }
+        $columnsByTable = [];
+        foreach ($this->rows('SELECT TABLE_NAME,COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (?,?,?)', $names) as $row) {
+            $tableName = $row['TABLE_NAME'];
+            unset($row['TABLE_NAME']);
+            $columnsByTable[$tableName][$row['COLUMN_NAME']] = $row;
+        }
+        $constraintsByTable = [];
+        foreach ($this->rows('SELECT TABLE_NAME,CONSTRAINT_TYPE FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (?,?,?)', $names) as $row) {
+            $constraintsByTable[$row['TABLE_NAME']][] = ['CONSTRAINT_TYPE' => $row['CONSTRAINT_TYPE'] ?? null];
+        }
+        $catalog = [];
+        foreach ($tables as $table) {
+            $name = $prefixed[$table];
+            if (!array_key_exists($name, $engines)) continue;
+            $catalog[$table] = [
+                'engine' => $engines[$name],
+                'columns' => $columnsByTable[$name] ?? [],
+                'indexes' => $this->rows('SHOW INDEX FROM ' . $this->db->escapeIdentifiers($name)),
+                'constraints' => $constraintsByTable[$name] ?? [],
+            ];
+        }
         return self::validateCatalog($catalog);
-    }
-
-    private function catalog(string $table): array
-    {
-        $name = $this->db->prefixTable($table);
-        $engine = $this->rows('SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?', [$name]);
-        $columns = $this->rows('SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?', [$name]);
-        $indexes = $this->rows('SHOW INDEX FROM ' . $this->db->escapeIdentifiers($name));
-        $constraints = $this->rows('SELECT CONSTRAINT_TYPE FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?', [$name]);
-        return ['engine' => $engine[0]['ENGINE'] ?? null, 'columns' => array_column($columns, null, 'COLUMN_NAME'), 'indexes' => $indexes, 'constraints' => $constraints];
     }
 
     private function rows(string $sql, array $binds = []): array

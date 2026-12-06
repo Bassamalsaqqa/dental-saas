@@ -65,6 +65,11 @@ class ProviderDirectoryService
             throw new \RuntimeException('DYNAMIC_SCHEDULING_SCHEMA_NOT_READY: Dynamic doctor scheduling is enabled but database schema is missing.');
         }
 
+        return $this->fetchProvidersForClinic($clinicId, $schemaReady, $forUpdate, $onlyUserId);
+    }
+
+    private function fetchProvidersForClinic(int $clinicId, bool $schemaReady, bool $forUpdate = false, ?int $onlyUserId = null): array
+    {
         // Verify active clinic
         $clinic = $this->db->table('clinics')
             ->where('id', $clinicId)
@@ -207,11 +212,24 @@ class ProviderDirectoryService
      */
     public function getBookingContext(int $clinicId): array
     {
-        $enabled = $this->isEnabled($clinicId);
-        $mode = (new ClinicSchedulingSettings($this->db))->mode($clinicId);
-        $schemaReady = $mode === ClinicSchedulingSettings::MODE_CLINIC_ONLY ? $this->isSchemaReadyForMode($mode) : $this->isSchemaReady();
-        $rooms = $mode === ClinicSchedulingSettings::MODE_CLINIC_ONLY && $schemaReady ? (new ClinicRoomDirectoryService($this->db))->listActive($clinicId) : [];
-        $providers = ($enabled && $schemaReady && $clinicId > 0) ? array_values(array_filter($this->listForClinic($clinicId), static fn(array $provider): bool => $provider['is_bookable'] === true)) : [];
+        $settings = new ClinicSchedulingSettings($this->db);
+        $mode = $settings->implementedMode($clinicId);
+        $enabled = $mode !== ClinicSchedulingSettings::MODE_LEGACY;
+        $schemaReady = $this->isSchemaReady();
+        $rooms = [];
+        if ($mode === ClinicSchedulingSettings::MODE_CLINIC_ONLY && $schemaReady) {
+            try {
+                $rooms = (new ClinicRoomDirectoryService($this->db))->listActive($clinicId);
+            } catch (\DomainException $e) {
+                if ($e->getMessage() !== 'ROOM_SCHEMA_NOT_READY') {
+                    throw $e;
+                }
+                $schemaReady = false;
+            }
+        }
+        $providers = ($enabled && $schemaReady && $clinicId > 0)
+            ? array_values(array_filter($this->fetchProvidersForClinic($clinicId, $schemaReady), static fn(array $provider): bool => $provider['is_bookable'] === true))
+            : [];
 
         return [
             'enabled'       => $enabled,
@@ -219,15 +237,7 @@ class ProviderDirectoryService
             'rooms'         => $rooms,
             'schema_ready'  => $schemaReady,
             'providers'     => $providers,
-            'chair_options' => $enabled ? [] : $this->getLegacyChairOptions($clinicId),
+            'chair_options' => $enabled ? [] : $settings->chairs($clinicId),
         ];
-    }
-
-    /**
-     * Get configured legacy chair options for clinic strictly from DB.
-     */
-    private function getLegacyChairOptions(int $clinicId): array
-    {
-        return (new ClinicSchedulingSettings($this->db))->chairs($clinicId);
     }
 }
