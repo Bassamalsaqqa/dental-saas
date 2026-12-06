@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-06 — Issue #29 post-commit navigation & replay parity baseline published (not yet installed)
+
+- Published bounded Issue #29 P1/P2/P3 + replay-destination parity correctness baseline on `release/production-20261017` (exact commit identity recorded in Git history; supersedes `d2004111` as deployable candidate; live production remains **unchanged** at `447f00ce`, 70 tables / 82 migrations):
+  - Isolated post-commit navigation, lookup, and fallback from the monetary `try` block in `Finance::store()` via shared `redirectAfterFinanceStoreCommit()` across both initial checkout and idempotent replay (`Finance.checkoutAlreadyRecorded`), returning truthful success without `withInput()` on lookup/permission failures (`app/Controllers/Finance.php` SHA-256 `480a099597f83cbc5aa1b5d571337a151c652a386a561255801d6db7d028cd89`).
+  - Enforced singular/plural `return_to` destination parity (`patients?`, `appointments?`, `examinations?`, `treatments?`, `finance`) for RBAC/clinic/patient/record checks, rejected arbitrary descendants and foreign/mismatched targets, and preserved safe fallback for `create+edit` without `finance.view`.
+  - Updated line-only `docs/SaaS/guardrails/raw-tenant-queries.allowlist`, added `tests/unit/FinanceStorePostCommitNavigationTest.php` (SHA-256 `6005d5be14f677db72a3d8962d84061ff5b7e3693721fb93359cd399dab4c980`, isolated in-memory SQLite3), and added the focused PHP/JS suites to `package.json` canonical `npm test`. Pinned Tailwind CSS and other application/asset files preserved unchanged.
+- Verification: serial canonical `npm test` (`316` PHPUnit tests / `3,232` assertions + 5 JS suites), focused `6` tests / `194` assertions, `scripts/ci/saas_guardrails.sh`, and independent MariaDB/HTTP/browser QA (`issue29-postcommit-verify-20261206` and `issue29-replay-followup-20261206`, zero replay deltas; owned services stopped).
+- Status & next gates: saved genuine operator login works against live `https://denta.palsync.net` (no credential blocker). This commit serves as the measurable before-baseline for the Owner-requested 50–80% performance improvement (not yet measured; private prep ongoing). Release packet/checkpoint refresh and deployment remain pending until final performance acceptance.
+
 ## 2026-12-06 — Workflow candidate published, verified, and checkpointed (not yet installed)
 
 - Published application candidate `d2004111eb5419da5f3513fc6ab4cf56190699a3` (tree `5a0ce7b9f5317b4054db20eec5399db9f8b2e280`) on `release/production-20261017` (not yet installed; live production unchanged at `447f00ce`, 70 tables / 82 migrations; subsequent documentation-only commits advance HEAD without altering application `d2004111`):

@@ -45,6 +45,7 @@ class Finance extends BaseController
     protected ClinicalChargeLineService $chargeLineService;
     protected WhatsAppWorkflowService $whatsAppWorkflowService;
     protected ?AppointmentModel $appointmentModel = null;
+    protected ?\App\Models\TreatmentModel $treatmentModel = null;
 
     public function __construct()
     {
@@ -936,7 +937,7 @@ class Finance extends BaseController
             (int) $clinicId,
             $patientId
         );
-        if (!$returnTo && $patientId) {
+        if (!$returnTo && $patientId && $this->hasActorPermission('patients', 'view')) {
             $returnTo = 'patient/' . $patientId;
         }
         $selectedChargeLineIds = $this->normalizeClinicalChargeLineIdList(
@@ -954,7 +955,7 @@ class Finance extends BaseController
 
         $data = [
             'title' => 'New Financial Transaction',
-            'can_initial_receipt' => config('FinanceCheckout')->enabled && $this->permissionService->hasPermission($this->resolveActorUserId(), 'finance', 'edit'),
+            'can_initial_receipt' => config('FinanceCheckout')->enabled && $this->hasActorPermission('finance', 'edit'),
             'checkout_request_key' => bin2hex(random_bytes(24)),
             'patients' => $selectedPatient ? [$selectedPatient] : [], // S4-02f: No bulk preload
             'examinations' => [], // S4-02f: No bulk preload
@@ -1213,6 +1214,10 @@ class Finance extends BaseController
         $transactionStarted = false;
         $checkoutClaim = null;
         $checkoutService = null;
+        $committedFinanceId = 0;
+        $committedPatientId = null;
+        $committedBalanceDue = 0.0;
+        $committedTransactionType = '';
         try {
             if ($checkoutRequested) {
                 if (!$this->isTransactionContextSafe() || !$this->db->transBegin()) {
@@ -1234,8 +1239,12 @@ class Finance extends BaseController
                 if ($checkoutClaim['idempotent']) {
                     if (!$this->db->transCommit()) { throw new \RuntimeException('Unable to confirm prior checkout.'); }
                     $transactionStarted = false;
-                    return redirect()->to(base_url('finance/' . $checkoutClaim['finance_id']))
-                        ->with('success', lang('Finance.checkoutAlreadyRecorded'));
+                    return $this->redirectAfterFinanceStoreCommit(
+                        (int) $clinicId,
+                        (int) $checkoutClaim['finance_id'],
+                        $patientId > 0 ? $patientId : null,
+                        lang('Finance.checkoutAlreadyRecorded')
+                    );
                 }
                 $lockedOwnershipError = $this->validateOwnedFinanceReferences((int) $clinicId, $patientId ?: null, $examId ?: null);
                 if ($lockedOwnershipError !== null) { throw new \DomainException($lockedOwnershipError); }
@@ -1359,6 +1368,7 @@ class Finance extends BaseController
                 $validation = $this->validateCheckScan($checkFile);
                 if ($validation !== null) {
                     $this->db->transRollback();
+                    $transactionStarted = false;
                     return redirect()->back()->withInput()->with('error', $validation);
                 }
                 $financeRecord = $this->financeModel->find($financeId) ?: ['id' => $financeId, 'paid_date' => $paidDate];
@@ -1393,6 +1403,7 @@ class Finance extends BaseController
 
             if ($usingClinicalChargeLines && !$this->chargeLineService->markInvoiced((int) $clinicId, $selectedChargeLineIds, (int) $financeId, $clinicalChargeSelection['rows'])) {
                 $this->db->transRollback();
+                $transactionStarted = false;
                 return redirect()->back()->withInput()->with('error', 'Failed to link selected clinical charge lines to this invoice.');
             }
 
@@ -1428,38 +1439,10 @@ class Finance extends BaseController
                     : 'Unable to commit financial transaction.');
             }
             $transactionStarted = false;
-
-            if ($transactionType === 'invoice' && $balanceDue > 0) {
-                try {
-                    $this->whatsAppWorkflowService->queueInvoicePaymentReminder((int) $clinicId, (int) $financeId, $this->resolveActorUserId(), 'created');
-                } catch (\Throwable $e) {
-                    log_message('warning', 'WhatsApp invoice reminder enqueue failed for finance_id={finance_id}: {message}', [
-                        'finance_id' => $financeId,
-                        'message' => substr($e->getMessage(), 0, 255),
-                    ]);
-                }
-            }
-
-            $returnTo = $this->resolveTransactionReturnTo(
-                $this->request->getPost('return_to'),
-                (int) $clinicId,
-                !empty($financeData['patient_id']) ? (int) $financeData['patient_id'] : null
-            );
-            if ($returnTo !== null) {
-                return $this->redirectAfterWorkflow(
-                    $returnTo,
-                    ['patient', 'patients', 'finance', 'examination', 'treatment', 'treatments', 'appointment', 'appointments'],
-                    $returnTo,
-                    false
-                )->with('success', 'Financial transaction has been created successfully!');
-            }
-
-                return $this->redirectAfterWorkflow(
-                    'finance',
-                    ['patient', 'patients', 'finance', 'examination', 'treatment', 'treatments', 'appointment', 'appointments'],
-                    null,
-                    false
-                )->with('success', 'Financial transaction has been created successfully!');
+            $committedFinanceId = (int) $financeId;
+            $committedPatientId = !empty($financeData['patient_id']) ? (int) $financeData['patient_id'] : null;
+            $committedBalanceDue = (float) $balanceDue;
+            $committedTransactionType = (string) $transactionType;
             } else {
                 if ($transactionStarted && (int) $this->db->transDepth > 0) {
                     $this->db->transRollback();
@@ -1481,6 +1464,24 @@ class Finance extends BaseController
                 $this->db->transRollback();
             }
         }
+
+        if ($committedTransactionType === 'invoice' && $committedBalanceDue > 0) {
+            try {
+                $this->whatsAppWorkflowService->queueInvoicePaymentReminder((int) $clinicId, $committedFinanceId, $this->resolveActorUserId(), 'created');
+            } catch (\Throwable $e) {
+                log_message('warning', 'WhatsApp invoice reminder enqueue failed for finance_id={finance_id}: {message}', [
+                    'finance_id' => $committedFinanceId,
+                    'message' => substr($e->getMessage(), 0, 255),
+                ]);
+            }
+        }
+
+        return $this->redirectAfterFinanceStoreCommit(
+            (int) $clinicId,
+            $committedFinanceId,
+            $committedPatientId,
+            'Financial transaction has been created successfully!'
+        );
     }
 
     private function selectedClinicalChargeLineIds(): array
@@ -2087,6 +2088,7 @@ class Finance extends BaseController
                 $validation = $this->validateFinanceAttachment($attachmentFile);
                 if ($validation !== null) {
                     $this->db->transRollback();
+                    $transactionStarted = false;
                     return redirect()->back()->withInput()->with('error', $validation);
                 }
                 $financeRecord = $this->financeModel->find($id) ?: ['id' => $id, 'paid_date' => ($expensePaymentState['paid_date'] ?: date('Y-m-d'))];
@@ -4682,36 +4684,191 @@ class Finance extends BaseController
         return $preset;
     }
 
+    private function hasActorPermission(string $module, string $action): bool
+    {
+        $actorUserId = $this->resolveActorUserId();
+        if ($actorUserId <= 0) {
+            return false;
+        }
+
+        try {
+            $this->initPermissionService();
+            return (bool) $this->permissionService->hasPermission($actorUserId, $module, $action);
+        } catch (\Throwable $e) {
+            log_message('warning', 'Permission lookup failed during finance navigation check for {module}:{action}: {message}', [
+                'module' => $module,
+                'action' => $action,
+                'message' => substr($e->getMessage(), 0, 255),
+            ]);
+            return false;
+        }
+    }
+
+    private function resolvePostCommitFinanceFallback(int $financeId, ?int $patientId): string
+    {
+        if ($financeId > 0 && $this->hasActorPermission('finance', 'view')) {
+            return 'finance/' . $financeId;
+        }
+
+        if ($patientId !== null && $patientId > 0 && $this->hasActorPermission('patients', 'view')) {
+            return 'patient/' . $patientId;
+        }
+
+        if ($this->hasActorPermission('finance', 'view')) {
+            return 'finance';
+        }
+
+        if ($this->hasActorPermission('patients', 'view')) {
+            return 'patients';
+        }
+
+        if ($this->hasActorPermission('appointments', 'view')) {
+            return 'appointments';
+        }
+
+        if ($this->hasActorPermission('dashboard', 'view')) {
+            return 'dashboard';
+        }
+
+        return 'finance/create';
+    }
+
+    protected function redirectAfterFinanceStoreCommit(int $clinicId, int $financeId, ?int $patientId, string $successMessage)
+    {
+        $returnTo = null;
+        try {
+            $returnTo = $this->resolveTransactionReturnTo(
+                $this->request->getPost('return_to'),
+                $clinicId,
+                $patientId
+            );
+        } catch (\Throwable $e) {
+            log_message('warning', 'Post-commit return_to resolution failed for finance_id={finance_id}: {message}', [
+                'finance_id' => $financeId,
+                'message' => substr($e->getMessage(), 0, 255),
+            ]);
+            $returnTo = null;
+        }
+
+        $destination = 'finance/create';
+        try {
+            $destination = $returnTo ?? $this->resolvePostCommitFinanceFallback($financeId, $patientId);
+        } catch (\Throwable $e) {
+            log_message('warning', 'Post-commit fallback resolution failed for finance_id={finance_id}: {message}', [
+                'finance_id' => $financeId,
+                'message' => substr($e->getMessage(), 0, 255),
+            ]);
+            $destination = 'finance/create';
+        }
+
+        return $this->redirectAfterWorkflow(
+            $destination,
+            ['patient', 'patients', 'finance', 'examination', 'examinations', 'treatment', 'treatments', 'appointment', 'appointments'],
+            $destination,
+            false
+        )->with('success', $successMessage);
+    }
+
     private function resolveTransactionReturnTo($rawReturnTo, int $clinicId, ?int $patientId): ?string
     {
         if (!is_string($rawReturnTo)) {
             return null;
         }
+
+        $trimmedRaw = trim($rawReturnTo);
+        if ($trimmedRaw === '' || str_starts_with($trimmedRaw, '//')) {
+            return null;
+        }
+
         $returnTo = $this->sanitizeInternalReturnTo(
-            $rawReturnTo,
-            ['patient', 'patients', 'finance', 'examination', 'treatment', 'treatments', 'appointment', 'appointments']
+            $trimmedRaw,
+            ['patient', 'patients', 'finance', 'examination', 'examinations', 'treatment', 'treatments', 'appointment', 'appointments']
         );
         if ($returnTo === null) {
             return null;
         }
 
-        if ($patientId !== null && $patientId > 0 && preg_match('#^patient/(\d+)(?:/|\?|$)#', $returnTo, $matches)) {
-            if ((int) $matches[1] !== $patientId) {
-                return null;
+        [$path] = explode('?', $returnTo, 2);
+
+        $detailRules = [
+            'patients' => [
+                'pattern' => '#^patients?/(\d+)$#',
+                'permission' => ['patients', 'view'],
+                'resolve' => fn (): object => $this->patientModel ?? new PatientModel(),
+                'checkPatientOnColumn' => 'id',
+            ],
+            'appointments' => [
+                'pattern' => '#^appointments?/(\d+)$#',
+                'permission' => ['appointments', 'view'],
+                'resolve' => fn (): object => $this->appointmentModel ?? new AppointmentModel(),
+                'checkPatientOnColumn' => 'patient_id',
+            ],
+            'examinations' => [
+                'pattern' => '#^examinations?/(\d+)$#',
+                'permission' => ['examinations', 'view'],
+                'resolve' => fn (): object => $this->examinationModel ?? new ExaminationModel(),
+                'checkPatientOnColumn' => 'patient_id',
+            ],
+            'treatments' => [
+                'pattern' => '#^treatments?/(\d+)$#',
+                'permission' => ['treatments', 'view'],
+                'resolve' => fn (): object => $this->treatmentModel ?? new \App\Models\TreatmentModel(),
+                'checkPatientOnColumn' => 'patient_id',
+            ],
+            'finance' => [
+                'pattern' => '#^finance/(\d+)$#',
+                'permission' => ['finance', 'view'],
+                'resolve' => fn (): object => $this->financeModel ?? new FinanceModel(),
+                'checkPatientOnColumn' => 'patient_id',
+            ],
+        ];
+
+        foreach ($detailRules as $rule) {
+            if (preg_match($rule['pattern'], $path, $matches)) {
+                $targetId = (int) $matches[1];
+                if ($targetId <= 0) {
+                    return null;
+                }
+                if (!$this->hasActorPermission($rule['permission'][0], $rule['permission'][1])) {
+                    return null;
+                }
+                if ($rule['checkPatientOnColumn'] === 'id' && $patientId !== null && $patientId > 0 && $targetId !== $patientId) {
+                    return null;
+                }
+                try {
+                    $model = ($rule['resolve'])();
+                    $record = $model->where('clinic_id', $clinicId)->find($targetId);
+                } catch (\Throwable $e) {
+                    log_message('warning', 'Return target lookup failed for path={path}: {message}', [
+                        'path' => $path,
+                        'message' => substr($e->getMessage(), 0, 255),
+                    ]);
+                    return null;
+                }
+                if (!is_array($record) || (isset($record['clinic_id']) && (int) $record['clinic_id'] !== $clinicId)) {
+                    return null;
+                }
+                if ($patientId !== null && $patientId > 0 && (int) ($record[$rule['checkPatientOnColumn']] ?? 0) !== $patientId) {
+                    return null;
+                }
+                return $returnTo;
             }
         }
 
-        if (preg_match('#^appointment/(\d+)(?:/|\?|$)#', $returnTo, $matches)) {
-            $appointmentModel = $this->appointmentModel ?? new AppointmentModel();
-            $appointment = $appointmentModel->where('clinic_id', $clinicId)->find((int) $matches[1]);
-            if (!$appointment) {
-                return null;
-            }
-            if ($patientId !== null && $patientId > 0 && (int) ($appointment['patient_id'] ?? 0) !== $patientId) {
-                return null;
+        $listRules = [
+            '#^patients?$#' => ['patients', 'view'],
+            '#^appointments?$#' => ['appointments', 'view'],
+            '#^examinations?$#' => ['examinations', 'view'],
+            '#^treatments?$#' => ['treatments', 'view'],
+            '#^finance$#' => ['finance', 'view'],
+        ];
+
+        foreach ($listRules as $pattern => [$module, $action]) {
+            if (preg_match($pattern, $path)) {
+                return $this->hasActorPermission($module, $action) ? $returnTo : null;
             }
         }
 
-        return $returnTo;
+        return null;
     }
 }
