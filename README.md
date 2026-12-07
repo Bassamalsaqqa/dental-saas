@@ -29,7 +29,7 @@ Binding contracts are indexed in [docs/START_HERE.md](docs/START_HERE.md).
 
 For the complete incoming engineer onboarding guide, architecture boundaries, and synthetic test tiers, read [docs/DEVELOPER_ONBOARDING.md](docs/DEVELOPER_ONBOARDING.md).
 
-The authoritative branch is `release/production-20261017`, also the GitHub default. Historical `main` is not the current application. Repository housekeeping commits may advance documentation without changing the application installed in production; see [current state](docs/PROJECT_STATE.md).
+The authoritative branch is `release/production-20261017`, also the GitHub default. Historical `main` is not the current application. Installed production runs application SHA `38f8f12c71bff36498d41037c425d83d8a9c50d4` (tree `78a28b34ea3de9a9b1f43ef9b4e35eeac40ab39a`, 70 tables / 82 migrations, maintenance OFF); documentation-only housekeeping commits may advance repository `HEAD` on `release/production-20261017` without changing the installed application; see [current state](docs/PROJECT_STATE.md).
 
 Requirements: PHP 8.2+ with the extensions required by `composer.lock` (including `intl`, `mysqli`, XML and the documented polyfills), Composer, Node/npm, MySQL/MariaDB and a web server. Production was verified on PHP 8.3.37 / MariaDB 11.8.9. Docker is optional; this release has no authoritative Docker/Compose stack.
 
