@@ -122,7 +122,8 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
         'contextual' => true,
         'selected_patient' => $patient,
         'chair_options' => $chairOptions,
-        'requested_date' => date('Y-m-d'),
+        'clinic_today' => $clinic_today ?? null,
+        'requested_date' => $clinic_today ?? null,
         'is_rtl' => $isRtl,
     ]), $returnTo);
     ?>

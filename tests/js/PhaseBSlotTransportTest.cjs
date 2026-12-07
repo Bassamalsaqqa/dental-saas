@@ -15,10 +15,12 @@ async function verify(dir,dynamic,clinicOnly=false) {
   const date=new Element('2026-12-07'), duration=new Element('30'), resource=new Element(dynamic?'41':'Legacy room'), time=new Element();
   time.parentNode = timeParent;
   const room = clinicOnly ? new Element('31') : null;
-  const controls={'[data-appointment-room]':room,'[data-appointment-date]':date,'[data-appointment-duration]':duration,'[data-appointment-time]':time};
+  const pastHintEl = new Element();
+  pastHintEl.hidden = true;
+  const controls={'[data-appointment-room]':room,'[data-appointment-date]':date,'[data-appointment-duration]':duration,'[data-appointment-time]':time,'[data-past-date-hint-output]':pastHintEl};
   controls[dynamic?'[data-appointment-provider]':'[data-appointment-chair]']=resource;
   const proof = 'e'.repeat(64);
-  const wrap={dataset:{slotsUrl:'https://example.test/denta/appointment/available-time-slots',excludeId:'12',editContext:proof},querySelector:s=>s==='.slot-load-error'?(timeParent.children.find(c=>String(c.className||'').includes('slot-load-error'))||null):(controls[s]||null)};
+  const wrap={dataset:{slotsUrl:'https://example.test/denta/appointment/available-time-slots',excludeId:'12',editContext:proof,clinicToday:'2026-12-07',pastDateHint:'Past visits are recorded on their selected date.'},querySelector:s=>s==='.slot-load-error'?(timeParent.children.find(c=>String(c.className||'').includes('slot-load-error'))||null):(controls[s]||null)};
   const requests=[];
   const csrfMeta = { content: 'tok0' };
   const csrfNameMeta = { content: 'csrf_test_name' };
@@ -44,6 +46,7 @@ async function verify(dir,dynamic,clinicOnly=false) {
   assert.equal(url.searchParams.get('room_id'),clinicOnly?'31':null);
   assert.equal(url.searchParams.get('exclude_id'),'12');
   assert.equal(url.searchParams.get('edit_context'),proof);
+  assert.equal(url.searchParams.get('intent'),'edit');
   assert.equal(JSON.stringify(requests[0].options.headers),JSON.stringify({'X-Requested-With':'XMLHttpRequest'}));
 
   // Latest request wins & HH:mm:ss normalization + CSRF object wrapper refresh
@@ -58,14 +61,26 @@ async function verify(dir,dynamic,clinicOnly=false) {
   await new Promise(setImmediate);
   assert.equal(time.options[1].value,'11:00');
 
-  // Removing editContext must NOT send bare exclude_id
+  // Removing editContext must NOT send bare exclude_id; clearing excludeId enables past-date hint when date < clinicToday
   delete wrap.dataset.editContext;
+  delete wrap.dataset.excludeId;
+  assert.equal(pastHintEl.hidden, true);
+  date.value = '2026-12-06';
+  date.listeners.change();
+  assert.equal(pastHintEl.hidden, false);
+  assert.equal(pastHintEl.textContent, 'Past visits are recorded on their selected date.');
+  requests.pop().resolve({ok:true,json:async()=>[]});
+  await new Promise(setImmediate);
+  date.value = '2026-12-07';
+  assert.equal(pastHintEl.hidden, false);
   resource.value=''; resource.listeners.change();
+  assert.equal(pastHintEl.hidden, true);
   assert.equal(requests.length,2); assert.equal(time.options.length,1); assert.equal(time.value,'');
   resource.value=dynamic?'42':'Other room'; resource.listeners.change();
   const bareUrl = new URL(requests[2].url);
   assert.equal(bareUrl.searchParams.has('exclude_id'),false);
   assert.equal(bareUrl.searchParams.has('edit_context'),false);
+  assert.equal(bareUrl.searchParams.has('intent'),false);
   requests[2].reject(new Error('Synthetic failure')); await new Promise(setImmediate);
   assert.equal(time.disabled,true);
   assert.equal(time.options.length,1); assert.equal(time.value,'');

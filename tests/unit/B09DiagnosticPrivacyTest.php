@@ -1600,4 +1600,157 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
             $instancesRef->setValue(null, $savedInstances);
         }
     }
+
+    public function testFinancePostCommitAndRbacPresentationCatchesRedactRawExceptionsAndPreserveBehavior(): void
+    {
+        $sentinels = [
+            'SQL_SENTINEL_FIN_RETURN_TO_SECRET',
+            'SQL_SENTINEL_FIN_FALLBACK_SECRET',
+            'SQL_SENTINEL_FIN_PERM_SECRET',
+            'SQL_SENTINEL_RBAC_CHECKER_SECRET',
+            'SQL_SENTINEL_VIEW_DB_SECRET',
+            'SQL_SENTINEL_VIEW_UNWRAPPED_SECRET',
+            'SQL_SENTINEL_VIEW_INIT_SECRET',
+            'SECRET_HOST_CRED_9981',
+        ];
+
+        // 1. Finance::resolveTransactionReturnTo() and Finance::redirectAfterFinanceStoreCommit()
+        $financeController = new class extends \App\Controllers\Finance {
+            public function __construct() {}
+            public function callRedirectAfterCommit(int $clinicId, int $financeId, ?int $patientId, string $msg)
+            {
+                return $this->redirectAfterFinanceStoreCommit($clinicId, $financeId, $patientId, $msg);
+            }
+        };
+
+        $failingPatientModel = new class extends PatientModel {
+            public function __construct() {}
+            public function where($key = null, $value = null, ?bool $escape = null)
+            {
+                throw new \RuntimeException('SQL_SENTINEL_FIN_RETURN_TO_SECRET host=SECRET_HOST_CRED_9981');
+            }
+        };
+        $failingPermService = $this->createMock(\App\Services\PermissionService::class);
+        $failingPermService->method('hasPermission')->willThrowException(new \RuntimeException('SQL_SENTINEL_FIN_PERM_SECRET'));
+
+        $this->setProtected($financeController, \App\Controllers\Finance::class, 'patientModel', $failingPatientModel);
+        $this->setProtected($financeController, \App\Controllers\Finance::class, 'permissionService', $failingPermService);
+        $this->attachRequest($financeController, 'finance/store', [
+            'return_to' => 'patient/12',
+        ]);
+
+        $redirect = $financeController->callRedirectAfterCommit(7, 88, 12, 'Financial transaction has been created successfully!');
+        $this->assertInstanceOf(RedirectResponse::class, $redirect);
+        $this->assertSame('Financial transaction has been created successfully!', session()->getFlashdata('success'));
+        $this->assertStringContainsString('finance/create', (string) $redirect->getHeaderLine('Location'));
+        $this->assertNull(session()->getFlashdata('_ci_old_input'));
+        $this->assertCapturedLogMatches('warning', 'event=FINANCE_NAV_PERMISSION_CHECK_FAILED module=patients action=view exception=RuntimeException');
+        $this->assertNoSentinelInCapturedLogs($sentinels);
+
+        // Also exercise resolveTransactionReturnTo DB lookup catch directly
+        $this->clearCapturedLogs();
+        $permissiveService = $this->createMock(\App\Services\PermissionService::class);
+        $permissiveService->method('hasPermission')->willReturn(true);
+        $this->setProtected($financeController, \App\Controllers\Finance::class, 'permissionService', $permissiveService);
+        $this->attachRequest($financeController, 'finance/store', [
+            'return_to' => 'patient/12',
+        ]);
+        $redirectLookupFail = $financeController->callRedirectAfterCommit(7, 89, 12, 'Financial transaction has been created successfully!');
+        $this->assertInstanceOf(RedirectResponse::class, $redirectLookupFail);
+        $this->assertSame('Financial transaction has been created successfully!', session()->getFlashdata('success'));
+        $this->assertStringContainsString('finance/89', (string) $redirectLookupFail->getHeaderLine('Location'));
+        $this->assertCapturedLogMatches('warning', 'event=FINANCE_RETURN_TARGET_LOOKUP_FAILED path=patient/12 exception=RuntimeException');
+        $this->assertNoSentinelInCapturedLogs($sentinels);
+
+        // 2. PermissionService::createPresentationChecker() catch fails closed and redacts exception message
+        $this->clearCapturedLogs();
+        $dbFailPerm = $this->createMock(Database::connect()::class);
+        $permService = new class($dbFailPerm) extends \App\Services\PermissionService {
+            public function __construct($db) { $this->db = $db; }
+            public function getUserPermissions($userId)
+            {
+                throw new \RuntimeException('SQL_SENTINEL_RBAC_CHECKER_SECRET SELECT * FROM users');
+            }
+        };
+        $checker = $permService->createPresentationChecker(42);
+        $this->assertFalse($checker('finance', 'view'));
+        $this->assertCapturedLogMatches('error', 'event=RBAC_PRESENTATION_CHECKER_FAILED user_id=42 exception=RuntimeException');
+        $this->assertNoSentinelInCapturedLogs($sentinels);
+
+        // 3. view_permissions.php catches fail closed and redact exception messages (both unwrapped and DB connect failure)
+        $this->clearCapturedLogs();
+        $script = tempnam(sys_get_temp_dir(), 'b09_vp_');
+        $root = rtrim(ROOTPATH, '/\\');
+        $app = rtrim(APPPATH, '/\\');
+        $code = <<<'PHP'
+<?php
+define('HOMEPATH', __ROOT__ . '/');
+define('CONFIGPATH', __APP__ . '/Config/');
+define('PUBLICPATH', __ROOT__ . '/public/');
+define('APPPATH', __APP__ . '/');
+define('ROOTPATH', __ROOT__ . '/');
+define('SYSTEMPATH', __ROOT__ . '/system/');
+define('WRITEPATH', __ROOT__ . '/writable/');
+function has_permission($m, $a) { throw new \RuntimeException('SQL_SENTINEL_VIEW_UNWRAPPED_SECRET'); }
+require __ROOT__ . '/system/Test/bootstrap.php';
+$testLogger = new \CodeIgniter\Test\TestLogger(new \Config\Logger());
+\Config\Services::injectMock('logger', $testLogger);
+$session = new class {
+    public array $store = ['user_id' => 42, 'active_clinic_id' => 7, 'global_mode' => false, 'is_impersonating' => false];
+    public function get($k = null) { return $k === null ? $this->store : ($this->store[$k] ?? null); }
+};
+\Config\Services::injectMock('session', $session);
+$viewObj = new class {
+    public array $data = [];
+    public function getData(): array { return $this->data; }
+    public function setVar(string $k, $v): void { $this->data[$k] = $v; }
+};
+// Unwrapped check failure
+$fn1 = \Closure::bind(function() { include APPPATH . 'Views/layouts/partials/view_permissions.php'; }, $viewObj);
+$fn1();
+$unwrappedRes = ($viewObj->data['v4Can'])('patients', 'view');
+
+// Wrapped scope with failing DB connection
+$instancesProp = new \ReflectionProperty(\CodeIgniter\Database\Config::class, 'instances');
+$instancesProp->setValue(null, []);
+$dbConfig = config('Database');
+$dbConfig->defaultGroup = 'SQL_SENTINEL_VIEW_DB_SECRET_GROUP';
+$dbConfig->tests = ['DBDriver' => 'Invalid_SQL_SENTINEL_VIEW_DB_SECRET'];
+$scope = new \App\Libraries\ViewPermissionScope();
+$scope->active = true;
+$scope->rendererId = spl_object_id($viewObj);
+$viewObj->data = ['v4PermissionScope' => $scope];
+$fn2 = \Closure::bind(function() { include APPPATH . 'Views/layouts/partials/view_permissions.php'; }, $viewObj);
+$fn2();
+$wrappedDbFailRes = ($viewObj->data['v4Can'])('patients', 'view');
+
+$opLogs = (new \ReflectionProperty(\CodeIgniter\Test\TestLogger::class, 'op_logs'))->getValue(null);
+$messages = array_map(static fn ($e) => (string) ($e['message'] ?? ''), is_array($opLogs) ? $opLogs : []);
+echo "\n__B09_JSON__:" . json_encode(['unwrappedRes' => $unwrappedRes, 'wrappedDbFailRes' => $wrappedDbFailRes, 'logs' => $messages]) . "\n";
+PHP;
+        file_put_contents($script, str_replace(['__ROOT__', '__APP__'], [var_export($root, true), var_export($app, true)], $code));
+        try {
+            $proc = proc_open([PHP_BINARY, $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root);
+            $stdout = stream_get_contents($pipes[1]);
+            $stderr = stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            $exit = proc_close($proc);
+            $this->assertSame(0, $exit, "Subprocess failed: {$stderr}\n{$stdout}");
+            $pos = strpos((string) $stdout, '__B09_JSON__:');
+            $this->assertNotFalse($pos, "Missing JSON marker in stdout: {$stdout} stderr: {$stderr}");
+            $decoded = json_decode(trim(substr((string) $stdout, $pos + strlen('__B09_JSON__:'))), true);
+            $this->assertIsArray($decoded, "Failed decoding JSON: {$stdout}");
+            $this->assertFalse($decoded['unwrappedRes']);
+            $this->assertFalse($decoded['wrappedDbFailRes']);
+            $joined = implode("\n", $decoded['logs']);
+            $this->assertStringContainsString('event=RBAC_VIEW_UNWRAPPED_CHECK_FAILED', $joined);
+            $this->assertStringContainsString('event=RBAC_VIEW_DB_CONNECT_FAILED', $joined);
+            foreach ($sentinels as $s) {
+                $this->assertStringNotContainsString($s, $joined);
+            }
+        } finally {
+            @unlink($script);
+        }
+    }
 }

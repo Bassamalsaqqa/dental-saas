@@ -67,6 +67,9 @@ final class ClinicWorkflowClaimService
             $key = $trigger . ':' . $source['id'] . ':' . $source['appointment_date'] . ':' . $source['appointment_time'];
         }
         return ($source['status'] ?? '') === $status && ($payload['workflow_key'] ?? '') === $key
+            && ($trigger !== 'appointment_confirmation'
+                || $formatter->instant((string) $source['appointment_date'], (string) $source['appointment_time'])->getTimestamp()
+                    >= ($now ?? (class_exists(ClinicTemporalPolicyService::class) ? ClinicTemporalPolicyService::now($formatter->timezone) : new DateTimeImmutable('now')))->getTimestamp())
             && ($trigger !== 'appointment_reminder' || $formatter->reminderEligible($source, $leadMinutes, $now));
     }
 

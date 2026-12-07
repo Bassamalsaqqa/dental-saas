@@ -107,13 +107,14 @@ function parseBookingHtml(html) {
   const feedbackEl = new MockElement('booking-slot-feedback', '', { hidden: true });
   const retryEl = new MockElement('booking-slot-retry', '', { hidden: true });
   const noticeEl = new MockElement('booking-created-refresh', '', { hidden: true });
+  const pastHintEl = new MockElement('booking-past-date-hint', '', { hidden: true });
   const csrfMeta = { content: 'initial_csrf' };
   const csrfNameMeta = { content: 'csrf_test_name' };
   const csrfHidden = { name: 'csrf_test_name', value: 'initial_csrf' };
 
   return {
     html, config, configText, form, formEvents,
-    dateEl, durEl, resourceEl, roomEl, timeEl, feedbackEl, retryEl, noticeEl,
+    dateEl, durEl, resourceEl, roomEl, timeEl, feedbackEl, retryEl, noticeEl, pastHintEl,
     csrfMeta, csrfNameMeta, csrfHidden,
   };
 }
@@ -127,6 +128,7 @@ function mountStudioBooking(parsed, fetchImpl) {
     'booking-slot-feedback': parsed.feedbackEl,
     'booking-slot-retry': parsed.retryEl,
     'booking-created-refresh': parsed.noticeEl,
+    'booking-past-date-hint': parsed.pastHintEl,
   };
   const doc = {
     getElementById: (id) => elementsById[id] || null,
@@ -326,7 +328,7 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.equal(requests[0].url.searchParams.get('edit_context'), 'd'.repeat(64)); checks++;
     }
 
-    // 6. New booking: no edit proof, never injects originalTime
+    // 6. New booking: no edit proof, no intent=edit, never injects originalTime, toggles past-date hint when date < today
     {
       const parsed = parseBookingHtml(renderScenario(locale, 'create-dynamic'));
       assert.equal(parsed.config.editing, false); checks++;
@@ -335,11 +337,16 @@ const flush = () => new Promise(r => setImmediate(r));
       const requests = [];
       mountStudioBooking(parsed, (url) => new Promise((resolve) => requests.push({ url: new URL(url), resolve })));
       assert.equal(requests.length, 1); checks++;
+      assert.equal(requests[0].url.searchParams.has('intent'), false); checks++;
       assert.equal(requests[0].url.searchParams.has('exclude_id'), false); checks++;
       assert.equal(requests[0].url.searchParams.has('edit_context'), false); checks++;
       requests[0].resolve({ ok: true, json: async () => [] });
       await flush();
       assert.equal(parsed.timeEl.value, ''); checks++;
+      parsed.dateEl.value = '2020-01-01';
+      parsed.dateEl.listeners.change[0]();
+      assert.equal(parsed.pastHintEl.hidden, false); checks++;
+      assert.ok(parsed.pastHintEl.textContent.length > 0); checks++;
     }
 
 

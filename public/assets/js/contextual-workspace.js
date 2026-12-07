@@ -106,6 +106,7 @@
             const chairSelect = wrap.querySelector('[data-appointment-chair]');
             const providerSelect = wrap.querySelector('[data-appointment-provider]');
             const roomSelect = wrap.querySelector('[data-appointment-room]');
+            const pastHintEl = wrap.querySelector('[data-past-date-hint-output]');
             const isDynamic = Boolean(providerSelect);
             const slotsUrl = wrap.dataset.slotsUrl || '';
             const labels = {
@@ -151,11 +152,22 @@
             let currentSlotRequestId = 0;
             let currentSlotAbort = null;
 
+            function syncPastDateHint(isoDate) {
+                if (!pastHintEl) return;
+                const excludeId = String(wrap.dataset.excludeId || '').trim();
+                const clinicToday = String(wrap.dataset.clinicToday || '').trim();
+                const hintText = String(wrap.dataset.pastDateHint || '');
+                const show = !excludeId && clinicToday !== '' && /^\d{4}-\d{2}-\d{2}$/.test(isoDate) && isoDate < clinicToday && hintText !== '';
+                pastHintEl.textContent = show ? hintText : '';
+                pastHintEl.hidden = !show;
+            }
+
             function loadSlots() {
                 const requestId = ++currentSlotRequestId;
                 currentSlotAbort?.abort();
                 currentSlotAbort = typeof AbortController === 'function' ? new AbortController() : null;
                 const date = normalizeDate((dateInput?.value || '').trim());
+                syncPastDateHint(date);
                 const duration = durationSelect?.value || '';
                 const providerUserId = providerSelect ? (providerSelect.value || '').trim() : '';
                 const chairName = chairSelect ? (chairSelect.value || '').trim() : '';
@@ -195,6 +207,9 @@
                 targetUrl.searchParams.set('duration', duration);
                 const excludeId = String(wrap.dataset.excludeId || '').trim();
                 const editContext = String(wrap.dataset.editContext || '').trim();
+                if (wrap.dataset.intent === 'edit' || (/^[1-9]\d*$/.test(excludeId) && /^[a-f0-9]{64}$/.test(editContext))) {
+                    targetUrl.searchParams.set('intent', 'edit');
+                }
                 if (/^[1-9]\d*$/.test(excludeId) && /^[a-f0-9]{64}$/.test(editContext)) {
                     targetUrl.searchParams.set('exclude_id', excludeId);
                     targetUrl.searchParams.set('edit_context', editContext);

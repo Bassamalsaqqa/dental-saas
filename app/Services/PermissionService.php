@@ -322,7 +322,10 @@ class PermissionService
                 return $results[$key] = false;
             };
         } catch (\Throwable $e) {
-            log_message('error', 'RBAC presentation checker failed: ' . $e->getMessage());
+            log_message('error', 'RBAC presentation checker failed: event=RBAC_PRESENTATION_CHECKER_FAILED user_id={user_id} exception={exception}', [
+                'user_id' => $userId,
+                'exception' => get_class($e),
+            ]);
             return $deny;
         }
     }

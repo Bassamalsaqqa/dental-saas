@@ -948,4 +948,257 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             $instancesRef->setValue(null, $savedInstances);
         }
     }
+
+    public function testPastAppointmentSlotAdviceIntentStoreNavigationProcedureGuardAndCreatePrefill(): void
+    {
+        // Now is 2026-12-01 08:00:00 UTC; 2026-11-30 is yesterday.
+        $db = $this->buildInMemorySchedulingDb($this->legacySettingsRows(['Chair 1', 'Chair 2'], 2), []);
+        $directory = $this->createMock(ProviderDirectoryService::class);
+        $directory->method('isEnabled')->willReturn(false);
+        $directory->method('getBookingContext')->willReturn([
+            'enabled' => false,
+            'mode' => 'legacy',
+            'unavailable' => false,
+            'rooms' => [],
+            'schema_ready' => false,
+            'providers' => [],
+            'chair_options' => ['Chair 1', 'Chair 2'],
+        ]);
+        $scheduling = new AppointmentSchedulingService($db, directoryService: $directory);
+
+        $controller = (new \ReflectionClass(Appointment::class))->newInstanceWithoutConstructor();
+        $this->setProtected($controller, Appointment::class, 'db', $db);
+        $this->setProtected($controller, Appointment::class, 'providerDirectoryService', $directory);
+        $this->setProtected($controller, Appointment::class, 'schedulingService', $scheduling);
+
+        // 1. Create intent on yesterday returns valid slots; forged chair on yesterday still fails 422 INVALID_CHAIR
+        $this->attachRequest($controller, 'appointment/available-time-slots', [], [
+            'date' => '2026-11-30',
+            'duration' => '30',
+            'chair_name' => 'Chair 1',
+        ]);
+        $createSlotsResp = $controller->getAvailableTimeSlots();
+        $this->assertSame(200, $createSlotsResp->getStatusCode());
+        $createSlots = json_decode((string) $createSlotsResp->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertNotEmpty($createSlots);
+        $this->assertContains('09:00', array_column($createSlots, 'value'));
+
+        $this->attachRequest($controller, 'appointment/available-time-slots', [], [
+            'date' => '2026-11-30',
+            'duration' => '30',
+            'chair_name' => 'Forged Chair',
+        ]);
+        $badChairPastResp = $controller->getAvailableTimeSlots();
+        $this->assertSame(422, $badChairPastResp->getStatusCode());
+        $badChairPastBody = json_decode((string) $badChairPastResp->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('INVALID_CHAIR', $badChairPastBody['code'] ?? null);
+
+        // 2. Edit intent (intent=edit, exclude_id, or edit_context) on yesterday returns []
+        foreach ([
+            ['intent' => 'edit'],
+            ['exclude_id' => '15'],
+            ['edit_context' => str_repeat('a', 64)],
+        ] as $editParams) {
+            $this->attachRequest($controller, 'appointment/available-time-slots', [], array_merge([
+                'date' => '2026-11-30',
+                'duration' => '30',
+                'chair_name' => 'Chair 1',
+            ], $editParams));
+            $editSlotsResp = $controller->getAvailableTimeSlots();
+            $this->assertSame(200, $editSlotsResp->getStatusCode());
+            $this->assertSame([], json_decode((string) $editSlotsResp->getBody(), true, 512, JSON_THROW_ON_ERROR));
+        }
+
+        // 3. Appointment::store() redirects to created past date (unless view=all) & localizes PROCEDURE_REQUIRES_UPCOMING in EN/AR
+        $storeMockScheduling = $this->createMock(AppointmentSchedulingService::class);
+        $storeMockScheduling->method('createForClinic')->willReturnCallback(
+            static function (int $cid, array $data): array {
+                if (!empty($data['clinical_procedure_id'])) {
+                    return [
+                        'success' => false,
+                        'code' => 'PROCEDURE_REQUIRES_UPCOMING',
+                        'message' => lang('DoctorSchedulingOutcome.procedureRequiresUpcoming'),
+                    ];
+                }
+                return [
+                    'success' => true,
+                    'code' => 'CREATED',
+                    'id' => 91,
+                    'appointment' => ['id' => 91, 'appointment_date' => $data['appointment_date']],
+                ];
+            }
+        );
+        $this->setProtected($controller, Appointment::class, 'schedulingService', $storeMockScheduling);
+
+        foreach ([
+            ['return_to' => 'appointment/calendar', 'expected' => 'appointment/calendar?date=2026-11-30'],
+            ['return_to' => 'appointments?view=all', 'expected' => 'appointments?view=all'],
+            ['return_to' => '', 'expected' => 'appointment?date=2026-11-30'],
+        ] as $navCase) {
+            Services::resetSingle('validation');
+            $this->attachRequest($controller, 'appointment/store', [
+                'patient_id' => '5',
+                'appointment_date' => '2026-11-30',
+                'appointment_time' => '09:30',
+                'duration' => '30',
+                'appointment_type' => 'consultation',
+                'chair_name' => 'Chair 1',
+                'return_to' => $navCase['return_to'],
+            ]);
+            $resp = $controller->store();
+            $this->assertInstanceOf(RedirectResponse::class, $resp);
+            $this->assertStringContainsString($navCase['expected'], (string) $resp->getHeaderLine('Location'));
+        }
+
+        foreach (['en', 'ar'] as $locale) {
+            Services::resetSingle('validation');
+            $this->attachRequest($controller, 'appointment/store', [
+                'patient_id' => '5',
+                'appointment_date' => '2026-11-30',
+                'appointment_time' => '09:30',
+                'duration' => '30',
+                'appointment_type' => 'treatment',
+                'chair_name' => 'Chair 1',
+                'clinical_procedure_id' => '12',
+            ], [], true, $locale);
+            $procErrResp = $controller->store();
+            $this->assertSame(422, $procErrResp->getStatusCode());
+            $procBody = json_decode((string) $procErrResp->getBody(), true, 512, JSON_THROW_ON_ERROR);
+            $this->assertFalse($procBody['success']);
+            $this->assertSame('PROCEDURE_REQUIRES_UPCOMING', $procBody['code'] ?? null);
+            $this->assertSame(lang('DoctorSchedulingOutcome.procedureRequiresUpcoming', [], $locale), $procBody['message'] ?? null);
+        }
+
+        // 4. Appointment::create() forwards requested_time and clinic-local clinic_today to view
+        Services::language()->setLocale('en');
+        session()->remove('_ci_old_input');
+        Time::setTestNow('2026-12-01 22:30:00', 'UTC'); // 2026-12-02 00:30 in Asia/Jerusalem
+        $tzDb = $this->buildInMemorySchedulingDb([
+            ['clinic_id' => 7, 'setting_key' => 'timezone', 'setting_value' => 'Asia/Jerusalem', 'setting_type' => 'string'],
+        ], []);
+        $createController = new class extends Appointment {
+            public function __construct() {}
+            protected function getUserDataForView(): array
+            {
+                return ['user' => (object) ['id' => 42], 'user_groups' => [], 'user_memberships' => []];
+            }
+            protected function view(string $name, array $data = [], array $options = []): string
+            {
+                return view('appointment/partials/studio_booking_fields', ['editing' => false, 'appointment' => []] + $data);
+            }
+        };
+        $this->setProtected($createController, Appointment::class, 'db', $tzDb);
+        $this->setProtected($createController, Appointment::class, 'providerDirectoryService', $directory);
+        $this->setProtected($createController, Appointment::class, 'schedulingService', $scheduling);
+        $this->attachRequest($createController, 'appointment/create', [], [
+            'date' => '2026-12-01',
+            'appointment_time' => '10:15',
+        ]);
+        $createHtml = $createController->create();
+        $this->assertIsString($createHtml);
+        $this->assertSame(1, preg_match('/<script id="booking-config" type="application\/json">([\s\S]*?)<\/script>/', $createHtml, $m));
+        $cfg = json_decode($m[1], true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('2026-12-02', $cfg['today']);
+        $this->assertSame('10:15', $cfg['selectedTime']);
+    }
+
+    public function testPastDateApiCollectionVisibilityNextAppointmentCutoffAndWhatsAppSuppression(): void
+    {
+        Time::setTestNow('2026-12-07 11:00:00', 'UTC');
+        $sqlite = new \CodeIgniter\Database\SQLite3\Connection([
+            'DBDriver' => 'SQLite3',
+            'database' => ':memory:',
+        ]);
+        $sqlite->initialize();
+        $sqlite->query('CREATE TABLE settings (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER, setting_key TEXT, setting_value TEXT, setting_type TEXT)');
+        $sqlite->query('CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, first_name TEXT, last_name TEXT)');
+        $sqlite->query('CREATE TABLE patients (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER, patient_id TEXT, first_name TEXT, last_name TEXT, phone TEXT, status TEXT, deleted_at TEXT)');
+        $sqlite->query('CREATE TABLE appointments (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER, patient_id INTEGER, provider_user_id INTEGER, room_id INTEGER, room_name_snapshot TEXT, appointment_id TEXT, appointment_date TEXT, appointment_time TEXT, duration INTEGER, appointment_type TEXT, chair_name TEXT, status TEXT, notes TEXT, created_by INTEGER, created_at TEXT, updated_at TEXT)');
+        $sqlite->query('CREATE TABLE examinations (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER, patient_id INTEGER, appointment_id INTEGER, examination_id TEXT, examination_date TEXT, examination_type TEXT, chief_complaint TEXT, status TEXT, created_by INTEGER, created_at TEXT)');
+        $sqlite->query('CREATE TABLE treatments (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER, patient_id INTEGER, examination_id INTEGER, treatment_name TEXT, treatment_type TEXT, tooth_number TEXT, treatment_description TEXT, start_date TEXT, status TEXT, created_by INTEGER, created_at TEXT)');
+        $sqlite->query('CREATE TABLE clinical_charge_lines (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER, patient_id INTEGER, appointment_id INTEGER, treatment_id INTEGER, source_entity_type TEXT, net_production_amount REAL, finance_id INTEGER, status TEXT, currency TEXT, balance_due REAL)');
+        $sqlite->query('CREATE TABLE finances (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER, transaction_id TEXT, payment_status TEXT, total_amount REAL, amount_paid REAL, balance_due REAL)');
+        $sqlite->query('CREATE TABLE whatsapp_tenant_policies (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER, trigger_toggles_json TEXT, reminder_lead_time_minutes INTEGER)');
+        $sqlite->query('CREATE TABLE notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER, user_id INTEGER, recipient_type TEXT, recipient_id INTEGER, channel_type TEXT, payload_json TEXT, status TEXT, created_at TEXT)');
+
+        $sqlite->query("INSERT INTO settings (clinic_id, setting_key, setting_value, setting_type) VALUES (7, 'timezone', 'UTC', 'string'), (7, 'date_format', 'Y-m-d', 'string'), (7, 'time_format', '24', 'string')");
+        $sqlite->query("INSERT INTO patients (id, clinic_id, patient_id, first_name, last_name, phone, status) VALUES (5, 7, 'PAT-5', 'Sara', 'Noor', '0599000001', 'active')");
+        // 1: yesterday, 2: earlier today (09:00), 3: ongoing today (10:45, duration 30), 4: no_show later today (12:00), 5: valid upcoming today (13:00)
+        $sqlite->query("INSERT INTO appointments (id, clinic_id, patient_id, appointment_id, appointment_date, appointment_time, duration, appointment_type, chair_name, status, notes, created_at, updated_at) VALUES
+            (1, 7, 5, 'APT-Y', '2026-12-06', '09:30:00', 30, 'consultation', 'Chair 1', 'scheduled', 'Yesterday visit', '2026-12-07 11:00:00', '2026-12-07 11:00:00'),
+            (2, 7, 5, 'APT-E', '2026-12-07', '09:00:00', 30, 'consultation', 'Chair 1', 'scheduled', 'Earlier today', '2026-12-07 11:00:00', '2026-12-07 11:00:00'),
+            (3, 7, 5, 'APT-O', '2026-12-07', '10:45:00', 30, 'treatment', 'Chair 1', 'scheduled', 'Ongoing today', '2026-12-07 11:00:00', '2026-12-07 11:00:00'),
+            (4, 7, 5, 'APT-N', '2026-12-07', '12:00:00', 30, 'consultation', 'Chair 1', 'no_show', 'No show', '2026-12-07 11:00:00', '2026-12-07 11:00:00'),
+            (5, 7, 5, 'APT-U', '2026-12-07', '13:00:00', 30, 'follow_up', 'Chair 1', 'scheduled', 'Upcoming today', '2026-12-07 11:00:00', '2026-12-07 11:00:00')");
+
+        $instancesRef = new \ReflectionProperty(\Config\Database::class, 'instances');
+        $savedInstances = $instancesRef->getValue(null);
+
+        try {
+            $instancesRef->setValue(null, ['tests' => $sqlite, 'default' => $sqlite]);
+
+            // 1. AppointmentModel::getNextAppointmentForPatient and PatientWorkspaceHistoryService::summary ignore yesterday/earlier-today/ongoing/no_show
+            $model = new AppointmentModel($sqlite);
+            $nextModel = $model->getNextAppointmentForPatient(7, 5);
+            $this->assertSame(5, (int) ($nextModel['id'] ?? 0));
+
+            $history = new \App\Services\PatientWorkspaceHistoryService($sqlite);
+            $summary = $history->summary(7, 5, '2026-12-07', '11:00:00');
+            $this->assertSame(5, (int) ($summary['next_appointment']['id'] ?? 0));
+            $this->assertSame(5, $summary['counts']['appointments']);
+
+            // Without valid later-today upcoming visit, Next Appointment is null (never leaks earlier-today)
+            $sqlite->query('DELETE FROM appointments WHERE id = 5');
+            $this->assertNull($model->getNextAppointmentForPatient(7, 5));
+            $summaryNone = $history->summary(7, 5, '2026-12-07', '11:00:00');
+            $this->assertNull($summaryNone['next_appointment']);
+
+            // 2. Bearer GET /api/v1/appointments?date=2026-12-06 returns yesterday's appointment; invalid date fails validation
+            ApiRuntimeContext::setClinicId(7);
+            ApiRuntimeContext::setUserId(42);
+            $apiController = new \App\Controllers\Api\Appointment();
+            $this->attachRequest($apiController, 'api/v1/appointments', [], ['date' => '2026-12-06']);
+            $this->setProtected($apiController, \App\Controllers\Api\Appointment::class, 'model', $model);
+            $pastListResp = $apiController->index();
+            $this->assertSame(200, $pastListResp->getStatusCode());
+            $pastRows = json_decode((string) $pastListResp->getBody(), true, 512, JSON_THROW_ON_ERROR);
+            $this->assertCount(1, $pastRows);
+            $this->assertSame('APT-Y', $pastRows[0]['appointment_id']);
+
+            $this->attachRequest($apiController, 'api/v1/appointments', [], ['date' => 'not-a-date']);
+            $badDateResp = $apiController->index();
+            $this->assertSame(400, $badDateResp->getStatusCode());
+            $badDateJson = json_decode((string) $badDateResp->getBody(), true, 512, JSON_THROW_ON_ERROR);
+            $this->assertArrayHasKey('INVALID_DATE', $badDateJson['messages'] ?? []);
+
+            // 3. PROCEDURE_REQUIRES_UPCOMING maps to failValidationErrors in Api\Appointment::mapServiceFailure
+            $mapRef = new \ReflectionMethod(\App\Controllers\Api\Appointment::class, 'mapServiceFailure');
+            $mapped = $mapRef->invoke($apiController, [
+                'success' => false,
+                'code' => 'PROCEDURE_REQUIRES_UPCOMING',
+                'message' => 'Accepted treatment work can only be scheduled for an upcoming appointment.',
+            ]);
+            $this->assertSame(400, $mapped->getStatusCode());
+            $mappedJson = json_decode((string) $mapped->getBody(), true, 512, JSON_THROW_ON_ERROR);
+            $this->assertArrayHasKey('PROCEDURE_REQUIRES_UPCOMING', $mappedJson['messages'] ?? []);
+
+            // 4. WhatsAppWorkflowService::queueAppointmentConfirmation skips past and ongoing appointments
+            $sqlite->query("INSERT INTO whatsapp_tenant_policies (clinic_id, trigger_toggles_json, reminder_lead_time_minutes) VALUES (7, '{\"appointment_confirmation\":1}', 1440)");
+            $wa = new \App\Services\WhatsAppWorkflowService(new \DateTimeImmutable('2026-12-07 11:00:00', new \DateTimeZone('UTC')));
+            $mockPlanGuard = $this->createMock(\App\Services\PlanGuard::class);
+            $mockPlanGuard->method('isFeatureEnabled')->willReturn(true);
+            $mockRegistry = $this->createMock(\App\Services\WhatsAppTemplateRegistryService::class);
+            $mockRegistry->method('isGlobalTriggerEnabled')->willReturn(true);
+            $this->setProtected($wa, \App\Services\WhatsAppWorkflowService::class, 'planGuard', $mockPlanGuard);
+            $this->setProtected($wa, \App\Services\WhatsAppWorkflowService::class, 'templateRegistry', $mockRegistry);
+            foreach ([1, 2, 3] as $pastOrOngoingId) {
+                $res = $wa->queueAppointmentConfirmation(7, $pastOrOngoingId, 42);
+                $this->assertFalse($res['queued'] ?? false);
+                $this->assertSame('APPOINTMENT_IN_PAST', $res['reason'] ?? null);
+            }
+        } finally {
+            ApiRuntimeContext::clear();
+            $instancesRef->setValue(null, $savedInstances);
+        }
+    }
 }

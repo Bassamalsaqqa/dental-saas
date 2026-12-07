@@ -6,41 +6,17 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
 }
 $bookingContext = $booking_context ?? null;
 if ($bookingContext === null && class_exists(\App\Services\ProviderDirectoryService::class)) {
-    $activeClinicId = (int) (session('active_clinic_id') ?? 0);
-    if ($activeClinicId > 0) {
-        $pds = new \App\Services\ProviderDirectoryService();
-        try {
-            $bookingContext = $pds->getBookingContext($activeClinicId);
-        } catch (\Throwable $e) {
-            $isDynamic = strpos($e->getMessage(), 'DYNAMIC_SCHEDULING') !== false;
-            if (!$isDynamic) {
-                try {
-                    $isDynamic = $pds->isEnabled($activeClinicId);
-                } catch (\Throwable) {
-                    $isDynamic = false;
-                }
-            }
-            if ($isDynamic) {
-                $bookingContext = [
-                    'enabled' => true,
-                    'schema_ready' => false,
-                    'providers' => [],
-                    'chair_options' => [],
-                    'error' => $e->getMessage(),
-                ];
-            } else {
-                $bookingContext = null;
-            }
-        }
-    }
+    $activeClinicId = function_exists('session') ? (int) (session('active_clinic_id') ?? 0) : 0;
+    $bookingContext = \App\Services\ProviderDirectoryService::bookingContextForView($activeClinicId);
 }
 
+$modeUnavailable = !empty($bookingContext['unavailable']);
 $dynamicEnabled = !empty($bookingContext['enabled']);
-if (!$dynamicEnabled) {
+if (!$dynamicEnabled && !$modeUnavailable) {
     return;
 }
 
-$schemaReady = !isset($bookingContext['schema_ready']) || !empty($bookingContext['schema_ready']);
+$schemaReady = !$modeUnavailable && (!isset($bookingContext['schema_ready']) || !empty($bookingContext['schema_ready']));
 if (!$schemaReady) {
     ?>
     <section class="form-notice form-notice--error doctor-schema-notice"><h2><?= esc(lang('DoctorScheduling.schemaNotReadyTitle')) ?></h2><p><?= esc(lang('DoctorScheduling.schemaNotReady')) ?></p></section>

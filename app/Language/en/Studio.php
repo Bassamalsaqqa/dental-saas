@@ -1142,6 +1142,7 @@ return [
     'createUnconfirmed'=>'We could not confirm the result. Check the patient list before submitting again; do not repeat this request automatically.',
     'bookingUnconfirmed'=>'We could not confirm the result. Check the schedule before booking again; do not repeat this request automatically.',
     'bookingCreateContext'=>'Book without leaving your schedule. Availability and conflicts are checked by the clinic system.',
+    'bookingPastDateHint'=>'Past visits are recorded on their selected date as scheduled without sending confirmations.',
     'bookingCreatedInPlace'=>'Appointment booked',
     'refreshDayboardHelp'=>'Refresh the schedule to see the confirmed appointment. Your current date and filters will be kept.',
     'bookAnother'=>'Book another appointment',

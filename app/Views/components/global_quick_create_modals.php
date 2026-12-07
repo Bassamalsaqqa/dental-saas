@@ -27,7 +27,8 @@ $renderAppointmentCreate = !in_array($currentUri, ['appointment', 'appointments'
         'contextual' => false,
         'selected_patient' => null,
         'chair_options' => service('settings')->getBookingChairNames(),
-        'requested_date' => old('appointment_date', date('Y-m-d')),
+        'clinic_today' => $clinic_today ?? null,
+        'requested_date' => old('appointment_date', $clinic_today ?? null),
         'appointment_type_prefill' => old('appointment_type', ''),
     ]) ?>
 <?php endif; ?>

@@ -194,10 +194,10 @@ $lastVisitChipValue = $latestTimestamp !== null ? $lastVisitLabel : lang('UI.pat
 $nextAppointmentLabel = lang('UI.patientNoUpcomingAppointment');
 $nextAppointmentSubLabel = lang('UI.patientAppointmentScheduleState');
 $nextAppointmentTimestamp = null;
-$todayCutoff = strtotime($workspaceSummary['clinic_today'] ?? date('Y-m-d'));
+$todayCutoff = strtotime(($workspaceSummary['clinic_today'] ?? date('Y-m-d')) . ' ' . ($workspaceSummary['clinic_now_time'] ?? '00:00:00'));
 foreach (array_filter([$workspaceSummary['next_appointment']]) as $appointmentItem) {
     $status = strtolower((string) ($appointmentItem['status'] ?? ''));
-    if (in_array($status, ['cancelled', 'completed'], true)) {
+    if (in_array($status, ['cancelled', 'completed', 'no_show'], true)) {
         continue;
     }
     $dateValue = $appointmentItem['appointment_date'] ?? null;

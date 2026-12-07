@@ -98,34 +98,10 @@ $calendarWorkHoursLabel = substr($calendarWorkingStart, 0, 5) . ' - ' . substr($
 
 $bookingContext = $booking_context ?? null;
 if ($bookingContext === null && class_exists(\App\Services\ProviderDirectoryService::class)) {
-    $activeClinicId = (int) (session('active_clinic_id') ?? 0);
-    if ($activeClinicId > 0) {
-        $providerService = new \App\Services\ProviderDirectoryService();
-        try {
-            $bookingContext = $providerService->getBookingContext($activeClinicId);
-        } catch (\Throwable $e) {
-            $isDynamic = strpos($e->getMessage(), 'DYNAMIC_SCHEDULING') !== false;
-            if (!$isDynamic) {
-                try {
-                    $isDynamic = $providerService->isEnabled($activeClinicId);
-                } catch (\Throwable) {
-                    $isDynamic = false;
-                }
-            }
-            if ($isDynamic) {
-                $bookingContext = [
-                    'enabled' => true,
-                    'schema_ready' => false,
-                    'providers' => [],
-                    'chair_options' => [],
-                    'error' => $e->getMessage(),
-                ];
-            } else {
-                $bookingContext = null;
-            }
-        }
-    }
+    $activeClinicId = function_exists('session') ? (int) (session('active_clinic_id') ?? 0) : 0;
+    $bookingContext = \App\Services\ProviderDirectoryService::bookingContextForView($activeClinicId);
 }
+$modeUnavailable = !empty($bookingContext['unavailable']);
 $dynamicMode = !empty($bookingContext['enabled']);
 ?>
 <header class="page-title-row calendar-heading"><h1><?= esc(lang('UI.appointmentCalendarTitle')) ?></h1><nav><a class="button secondary" href="<?= base_url('appointments') ?>"><?= esc(lang('Studio.dayboard')) ?></a><?php if($v4Can('appointments','create')): ?><a class="button primary" data-booking-create-open href="<?= base_url('appointment/create?return_to=appointment%2Fcalendar') ?>"><?= $studioIcon('plus') ?><?= esc(lang('Studio.book')) ?></a><?php endif; ?></nav></header>
@@ -134,7 +110,7 @@ $dynamicMode = !empty($bookingContext['enabled']);
 <div class="calendar-feedback"><button type="button" id="calendar-refresh" class="button secondary"><?= esc(lang('Studio.calendarRefresh')) ?></button><span id="loading-indicator" class="hidden" role="status"><?= esc(lang('UI.appointmentLoadingAppointments')) ?></span><div id="calendar-error" class="form-notice form-notice--error" role="alert" hidden><span></span><button id="calendar-retry" type="button" class="button secondary"><?= esc(lang('Studio.calendarRetry')) ?></button></div></div>
 <div id="calendar" aria-label="<?= esc(lang('UI.appointmentCalendarTitle'),'attr') ?>"></div></section>
 <dialog id="appointmentCalendarDetailsModal" class="calendar-details" aria-labelledby="appointmentCalendarDetailsTitle"><header><div><h2 id="appointmentCalendarDetailsTitle"><?= esc(lang('UI.appointmentDetails')) ?></h2><p id="appointmentCalendarDetailsSubtitle"></p></div><button class="icon-button" type="button" data-calendar-details-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>"><?= $studioIcon('close') ?></button></header><div class="calendar-details-body"><section class="calendar-visit-time"><strong id="appointmentCalendarDetailsTime" dir="ltr"></strong><span id="appointmentCalendarDetailsDate"></span><span id="appointmentCalendarDetailsStatus"></span></section><dl class="calendar-details-facts"><?php foreach(['Patient'=>'appointmentPatientInfo','Type'=>'appointmentTypeLabel','Duration'=>'appointmentDurationLabel','Doctor'=>'appointmentDoctorLabel','BookedBy'=>'appointmentBookedByLabel'] as $key=>$label): ?><div><dt><?= esc(lang('UI.'.($key==='Doctor'&&!$dynamicMode?'appointmentChairLabel':$label))) ?></dt><dd id="appointmentCalendarDetails<?= $key ?>"></dd></div><?php endforeach; ?><div><dt><?= esc(lang('ClinicRooms.required')) ?></dt><dd id="appointmentCalendarDetailsRoom"></dd></div></dl></div><footer><a id="appointmentCalendarDetailsOpenLink" class="button primary" href="#"><?= esc(lang('UI.openFullPage')) ?></a><?php if(has_permission('patients','view')): ?><a id="appointmentCalendarDetailsPatientLink" class="button secondary" href="#"><?= esc(lang('UI.patientView')) ?></a><?php endif; ?><?php if(has_permission('appointments','edit')): ?><a id="appointmentCalendarDetailsEditLink" class="button secondary" href="#"><?= esc(lang('UI.appointmentEdit')) ?></a><?php endif; ?><button class="button secondary" type="button" data-calendar-details-close><?= esc(lang('Studio.close')) ?></button></footer></dialog>
-<?php if($dynamicMode): ?><?= view('appointment/partials/doctor_dayboard',['appointments'=>$dayboard_appointments??$appointments??[],'selected_date'=>$selected_date??date('Y-m-d'),'booking_context'=>$bookingContext??null]) ?><?php endif; ?>
-<?= view('appointment/partials/studio_create_dialog',array_merge($this->getData(),['studioIcon'=>$studioIcon])) ?>
+<?php if($dynamicMode || $modeUnavailable): ?><?= view('appointment/partials/doctor_dayboard',['appointments'=>$dayboard_appointments??$appointments??[],'selected_date'=>$selected_date??date('Y-m-d'),'booking_context'=>$bookingContext??null]) ?><?php endif; ?>
+<?= view('appointment/partials/studio_create_dialog',array_merge($this->getData(),['studioIcon'=>$studioIcon,'booking_context'=>$bookingContext])) ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?><script src="https://cdn.jsdelivr.net/npm/fullcalendar@5.11.3/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/fullcalendar@5.11.3/locales-all.min.js"></script><?php include APPPATH.'Views/appointment/partials/calendar_runtime.php'; ?><?= $this->endSection() ?>

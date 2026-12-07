@@ -1469,9 +1469,9 @@ class Finance extends BaseController
             try {
                 $this->whatsAppWorkflowService->queueInvoicePaymentReminder((int) $clinicId, $committedFinanceId, $this->resolveActorUserId(), 'created');
             } catch (\Throwable $e) {
-                log_message('warning', 'WhatsApp invoice reminder enqueue failed for finance_id={finance_id}: {message}', [
+                log_message('warning', 'WhatsApp invoice reminder enqueue failed: event=FINANCE_WHATSAPP_REMINDER_FAILED finance_id={finance_id} exception={exception}', [
                     'finance_id' => $committedFinanceId,
-                    'message' => substr($e->getMessage(), 0, 255),
+                    'exception' => get_class($e),
                 ]);
             }
         }
@@ -4695,10 +4695,10 @@ class Finance extends BaseController
             $this->initPermissionService();
             return (bool) $this->permissionService->hasPermission($actorUserId, $module, $action);
         } catch (\Throwable $e) {
-            log_message('warning', 'Permission lookup failed during finance navigation check for {module}:{action}: {message}', [
+            log_message('warning', 'Permission lookup failed during finance navigation check: event=FINANCE_NAV_PERMISSION_CHECK_FAILED module={module} action={action} exception={exception}', [
                 'module' => $module,
                 'action' => $action,
-                'message' => substr($e->getMessage(), 0, 255),
+                'exception' => get_class($e),
             ]);
             return false;
         }
@@ -4743,9 +4743,9 @@ class Finance extends BaseController
                 $patientId
             );
         } catch (\Throwable $e) {
-            log_message('warning', 'Post-commit return_to resolution failed for finance_id={finance_id}: {message}', [
+            log_message('warning', 'Post-commit return_to resolution failed: event=FINANCE_POST_COMMIT_RETURN_TO_FAILED finance_id={finance_id} exception={exception}', [
                 'finance_id' => $financeId,
-                'message' => substr($e->getMessage(), 0, 255),
+                'exception' => get_class($e),
             ]);
             $returnTo = null;
         }
@@ -4754,9 +4754,9 @@ class Finance extends BaseController
         try {
             $destination = $returnTo ?? $this->resolvePostCommitFinanceFallback($financeId, $patientId);
         } catch (\Throwable $e) {
-            log_message('warning', 'Post-commit fallback resolution failed for finance_id={finance_id}: {message}', [
+            log_message('warning', 'Post-commit fallback resolution failed: event=FINANCE_POST_COMMIT_FALLBACK_FAILED finance_id={finance_id} exception={exception}', [
                 'finance_id' => $financeId,
-                'message' => substr($e->getMessage(), 0, 255),
+                'exception' => get_class($e),
             ]);
             $destination = 'finance/create';
         }
@@ -4839,9 +4839,9 @@ class Finance extends BaseController
                     $model = ($rule['resolve'])();
                     $record = $model->where('clinic_id', $clinicId)->find($targetId);
                 } catch (\Throwable $e) {
-                    log_message('warning', 'Return target lookup failed for path={path}: {message}', [
+                    log_message('warning', 'Return target lookup failed: event=FINANCE_RETURN_TARGET_LOOKUP_FAILED path={path} exception={exception}', [
                         'path' => $path,
-                        'message' => substr($e->getMessage(), 0, 255),
+                        'exception' => get_class($e),
                     ]);
                     return null;
                 }

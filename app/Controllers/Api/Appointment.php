@@ -53,9 +53,43 @@ class Appointment extends ResourceController
             if ($db->fieldExists($field, 'appointments')) $fields[] = $field;
         }
 
-        $data = $this->model->select(implode(', ', $fields))
-            ->where('clinic_id', $clinicId)
-            ->where('appointment_date >=', date('Y-m-d'))
+        $date = $this->request->getGet('date');
+        $from = $this->request->getGet('from');
+        $to = $this->request->getGet('to');
+
+        foreach (['date' => $date, 'from' => $from, 'to' => $to] as $param => $val) {
+            if ($val !== null && $val !== '' && !\App\Services\ClinicSchedulingSettings::validDate($val)) {
+                return $this->failValidationErrors(['INVALID_DATE' => 'Valid ISO date (YYYY-MM-DD) required.']);
+            }
+        }
+        if ($from !== null && $from !== '' && $to !== null && $to !== '' && $from > $to) {
+            return $this->failValidationErrors(['INVALID_DATE' => 'Start date must not exceed end date.']);
+        }
+
+        $query = $this->model->select(implode(', ', $fields))
+            ->where('clinic_id', $clinicId);
+
+        if ($date !== null && $date !== '') {
+            $query->where('appointment_date', $date);
+        } elseif (($from !== null && $from !== '') || ($to !== null && $to !== '')) {
+            if ($from !== null && $from !== '') {
+                $query->where('appointment_date >=', $from);
+            }
+            if ($to !== null && $to !== '') {
+                $query->where('appointment_date <=', $to);
+            }
+        } else {
+            try {
+                $clinicToday = \App\Services\ClinicTemporalPolicyService::now(
+                    (new \App\Services\ClinicSchedulingSettings($db))->timezone((int) $clinicId)
+                )->format('Y-m-d');
+            } catch (\Throwable) {
+                $clinicToday = date('Y-m-d');
+            }
+            $query->where('appointment_date >=', $clinicToday);
+        }
+
+        $data = $query
             ->orderBy('appointment_date', 'ASC')
             ->orderBy('appointment_time', 'ASC')
             ->findAll(100);
@@ -226,6 +260,7 @@ class Appointment extends ResourceController
             case 'ROOM_REQUIRED':
             case 'INVALID_PROVIDER':
             case 'INVALID_PROCEDURE':
+            case 'PROCEDURE_REQUIRES_UPCOMING':
             case 'INVALID_APPOINTMENT_TYPE':
             case 'INVALID_NOTES':
             case 'PROVIDER_REQUIRED':

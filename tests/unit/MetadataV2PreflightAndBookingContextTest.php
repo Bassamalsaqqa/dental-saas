@@ -468,6 +468,16 @@ final class MetadataV2PreflightAndBookingContextTest extends CIUnitTestCase
                 if ($table === 'clinic_rooms' && isset($opts['roomsException'])) {
                     throw $opts['roomsException'];
                 }
+                if ($table === 'clinic_users' && isset($opts['providersException'])) {
+                    throw $opts['providersException'];
+                }
+                if ($table === 'settings' && isset($opts['settingsException'])) {
+                    $key = $where['setting_key'] ?? '';
+                    if (!is_callable($opts['settingsException'])) {
+                        throw $opts['settingsException'];
+                    }
+                    ($opts['settingsException'])($key);
+                }
 
                 $rows = [];
                 if ($table === 'settings') {
@@ -618,7 +628,7 @@ final class MetadataV2PreflightAndBookingContextTest extends CIUnitTestCase
         self::assertSame([], $noRoomCtx['rooms']);
         self::assertSame([], $noRoomCtx['providers']);
 
-        // Unrelated DomainException or RuntimeException from clinic_rooms MUST propagate uncaught
+        // Unrelated DomainException or RuntimeException from clinic_rooms MUST propagate uncaught from getBookingContext()
         foreach ([new DomainException('UNRELATED_ROOM_ERROR'), new RuntimeException('SQL_CONNECTION_LOST')] as $err) {
             [$errDb] = $this->providerDb([
                 'settings' => ['scheduling_mode' => ['setting_type' => 'string', 'setting_value' => 'clinic_only']],
@@ -631,6 +641,90 @@ final class MetadataV2PreflightAndBookingContextTest extends CIUnitTestCase
                 self::assertSame($err, $thrown);
             }
         }
+    }
+
+    public function testPresentationBookingContextPreservesResolvedModeWithoutSecondReadAndFailsClosedOnUnknownInitialMode(): void
+    {
+        // 1. Downstream fault in clinic_only (even if a second settings read would fail) preserves mode=clinic_only with 1 settings resolution
+        $settingsReadCalls = 0;
+        [$clinicOnlyErrDb, $clinicOnlyErrLog] = $this->providerDb([
+            'settings' => ['scheduling_mode' => ['setting_type' => 'string', 'setting_value' => 'clinic_only']],
+            'roomsException' => new RuntimeException('DOWNSTREAM_ROOM_FAULT'),
+            'settingsException' => static function (string $key) use (&$settingsReadCalls): void {
+                $settingsReadCalls++;
+                if ($settingsReadCalls > 2) {
+                    throw new RuntimeException('SECOND_SETTINGS_READ_UNAVAILABLE');
+                }
+            },
+        ]);
+        $clinicOnlyFallback = (new ProviderDirectoryService($clinicOnlyErrDb))->getBookingContextForPresentation(7);
+        self::assertTrue($clinicOnlyFallback['enabled']);
+        self::assertSame('clinic_only', $clinicOnlyFallback['mode']);
+        self::assertTrue($clinicOnlyFallback['unavailable']);
+        self::assertFalse($clinicOnlyFallback['schema_ready']);
+        self::assertSame([], $clinicOnlyFallback['rooms']);
+        self::assertSame([], $clinicOnlyFallback['providers']);
+        self::assertSame([], $clinicOnlyFallback['chair_options']);
+        self::assertSame(2, $settingsReadCalls, 'Must resolve mode exactly once (no second settings read on downstream failure).');
+
+        // 2. Downstream fault in advanced preserves mode=advanced with 1 settings resolution
+        $advSettingsCalls = 0;
+        [$advErrDb] = $this->providerDb([
+            'settings' => ['scheduling_mode' => ['setting_type' => 'string', 'setting_value' => 'advanced']],
+            'providersException' => new RuntimeException('DOWNSTREAM_PROVIDER_FAULT'),
+            'settingsException' => static function () use (&$advSettingsCalls): void {
+                $advSettingsCalls++;
+                if ($advSettingsCalls > 2) {
+                    throw new RuntimeException('SECOND_SETTINGS_READ_UNAVAILABLE');
+                }
+            },
+        ]);
+        $advFallback = (new ProviderDirectoryService($advErrDb))->getBookingContextForPresentation(7);
+        self::assertTrue($advFallback['enabled']);
+        self::assertSame('advanced', $advFallback['mode']);
+        self::assertTrue($advFallback['unavailable']);
+        self::assertFalse($advFallback['schema_ready']);
+        self::assertSame(2, $advSettingsCalls);
+
+        // 3. Downstream fault in legacy (chairs() fails) preserves mode=legacy and marks unavailable (no invented chairs)
+        $legacySettingsCalls = 0;
+        [$legacyErrDb] = $this->providerDb([
+            'settings' => ['scheduling_mode' => ['setting_type' => 'string', 'setting_value' => 'legacy']],
+            'settingsException' => static function (string $key) use (&$legacySettingsCalls): void {
+                $legacySettingsCalls++;
+                if ($key === 'default_booking_chair_max') {
+                    throw new RuntimeException('CHAIRS_DOWNSTREAM_FAULT');
+                }
+            },
+        ]);
+        $legacyFallback = (new ProviderDirectoryService($legacyErrDb))->getBookingContextForPresentation(7);
+        self::assertFalse($legacyFallback['enabled']);
+        self::assertSame('legacy', $legacyFallback['mode']);
+        self::assertTrue($legacyFallback['unavailable']);
+        self::assertFalse($legacyFallback['schema_ready']);
+        self::assertSame([], $legacyFallback['chair_options']);
+
+        // 4. Initial unknown mode (settings DB fault or conflicting mode) fails closed unavailable, never legacy
+        [$unknownErrDb] = $this->providerDb([
+            'settingsException' => new RuntimeException('INITIAL_SETTINGS_UNAVAILABLE'),
+        ]);
+        $unknownFallback = (new ProviderDirectoryService($unknownErrDb))->getBookingContextForPresentation(7);
+        self::assertFalse($unknownFallback['enabled']);
+        self::assertNull($unknownFallback['mode']);
+        self::assertTrue($unknownFallback['unavailable']);
+        self::assertFalse($unknownFallback['schema_ready']);
+        self::assertSame([], $unknownFallback['chair_options']);
+
+        [$conflictDb] = $this->providerDb([
+            'settings' => [
+                'scheduling_mode' => ['setting_type' => 'string', 'setting_value' => 'legacy'],
+                'dynamic_doctor_scheduling_enabled' => ['setting_type' => 'boolean', 'setting_value' => '1'],
+            ],
+        ]);
+        $conflictFallback = (new ProviderDirectoryService($conflictDb))->getBookingContextForPresentation(7);
+        self::assertNull($conflictFallback['mode']);
+        self::assertTrue($conflictFallback['unavailable']);
+        self::assertFalse($conflictFallback['schema_ready']);
     }
 
     public function testListForClinicRetainsGuardsForUpdateAndOnlyUserId(): void
@@ -752,11 +846,11 @@ $renderAll = static function () use ($sqlite): array {
 $sqlite->query("INSERT INTO settings (clinic_id, setting_key, setting_value, setting_type) VALUES (7, 'scheduling_mode', 'legacy', 'string'), (7, 'booking_chair_names', '[\"Legacy Chair A\"]', 'json')");
 $legacy = $renderAll();
 
-// 2. Mode conflict error -> $bookingContext = null -> renders legacy fallback, never schemaNotReady
+// 2. Mode conflict error (initial unknown mode) -> fails closed unavailable, NEVER legacy fallback
 $sqlite->query("INSERT INTO settings (clinic_id, setting_key, setting_value, setting_type) VALUES (7, 'dynamic_doctor_scheduling_enabled', '1', 'string')");
 $conflict = $renderAll();
 
-// 3. Dynamic enabled + corrupt provider availability JSON -> catch calls isEnabled() -> true -> schemaNotReady fallback
+// 3. Dynamic enabled + corrupt provider availability JSON -> preserves resolved mode without second settings read -> unavailable notice
 $sqlite->query('DELETE FROM settings');
 $sqlite->query("INSERT INTO settings (clinic_id, setting_key, setting_value, setting_type) VALUES (7, 'scheduling_mode', 'advanced', 'string')");
 $sqlite->query("INSERT INTO clinic_provider_profiles VALUES (1, 7, 11, 1, 1, '{bad-json', NULL)");
@@ -770,12 +864,17 @@ $dynOk = $renderAll();
 $sqlite->query("UPDATE settings SET setting_value = 'clinic_only' WHERE clinic_id = 7 AND setting_key = 'scheduling_mode'");
 $clinicOnlyUnready = $renderAll();
 
+// 6. clinic_only downstream fault (corrupt profile JSON) preserves clinic_only mode -> both provider and room disabled, not legacy
+$sqlite->query("UPDATE clinic_provider_profiles SET weekly_hours_json = '{bad-json' WHERE id = 1");
+$clinicOnlyDownstreamFail = $renderAll();
+
 echo json_encode([
     'legacy_has_chair' => str_contains($legacy['form_fields'], 'Legacy Chair A') && str_contains($legacy['studio_booking_fields'], 'Legacy Chair A') && !str_contains($legacy['doctor_dayboard'], 'data-doctor-dayboard') && !str_contains($legacy['calendar'], 'data-doctor-dayboard'),
-    'conflict_falls_back_null' => str_contains($conflict['form_fields'], 'name="chair_name"') && str_contains($conflict['studio_booking_fields'], 'name="chair_name"') && $conflict['doctor_dayboard'] === '' && !str_contains($conflict['calendar'], 'doctor-schema-notice'),
-    'dyn_fail_renders_schema_notice' => str_contains($dynFail['form_fields'], 'disabled') && str_contains($dynFail['studio_booking_fields'], 'disabled') && str_contains($dynFail['doctor_dayboard'], 'doctor-schema-notice') && str_contains($dynFail['calendar'], 'doctor-schema-notice'),
+    'conflict_fails_closed_unavailable' => !str_contains($conflict['form_fields'], 'name="chair_name"') && str_contains($conflict['form_fields'], 'disabled') && !str_contains($conflict['studio_booking_fields'], 'name="chair_name"') && str_contains($conflict['studio_booking_fields'], 'disabled') && str_contains($conflict['doctor_dayboard'], 'doctor-schema-notice') && str_contains($conflict['calendar'], 'doctor-schema-notice'),
+    'dyn_fail_renders_schema_notice' => str_contains($dynFail['form_fields'], 'disabled') && !str_contains($dynFail['form_fields'], 'name="chair_name"') && str_contains($dynFail['studio_booking_fields'], 'disabled') && !str_contains($dynFail['studio_booking_fields'], 'name="chair_name"') && str_contains($dynFail['doctor_dayboard'], 'doctor-schema-notice') && str_contains($dynFail['calendar'], 'doctor-schema-notice'),
     'dyn_ok_renders_provider' => str_contains($dynOk['form_fields'], 'Dr Ready') && str_contains($dynOk['studio_booking_fields'], 'Dr Ready') && str_contains($dynOk['doctor_dayboard'], 'data-provider-user-id="11"') && str_contains($dynOk['calendar'], 'data-provider-user-id="11"'),
     'clinic_only_room_unready' => str_contains($clinicOnlyUnready['form_fields'], 'name="room_id"') && str_contains($clinicOnlyUnready['form_fields'], 'disabled') && str_contains($clinicOnlyUnready['studio_booking_fields'], 'name="room_id"') && str_contains($clinicOnlyUnready['doctor_dayboard'], 'doctor-schema-notice') && str_contains($clinicOnlyUnready['calendar'], 'doctor-schema-notice'),
+    'clinic_only_downstream_preserves_mode' => str_contains($clinicOnlyDownstreamFail['form_fields'], 'name="room_id"') && str_contains($clinicOnlyDownstreamFail['form_fields'], 'disabled') && !str_contains($clinicOnlyDownstreamFail['form_fields'], 'name="chair_name"') && str_contains($clinicOnlyDownstreamFail['studio_booking_fields'], 'name="room_id"') && str_contains($clinicOnlyDownstreamFail['doctor_dayboard'], 'doctor-schema-notice') && str_contains($clinicOnlyDownstreamFail['calendar'], 'doctor-schema-notice'),
 ]);
 PHP;
         $code = str_replace(['__ROOT__', '__APP__'], [var_export($root, true), var_export($app, true)], $code);
@@ -793,10 +892,11 @@ PHP;
             $decoded = json_decode((string) $stdout, true);
             self::assertSame([
                 'legacy_has_chair' => true,
-                'conflict_falls_back_null' => true,
+                'conflict_fails_closed_unavailable' => true,
                 'dyn_fail_renders_schema_notice' => true,
                 'dyn_ok_renders_provider' => true,
                 'clinic_only_room_unready' => true,
+                'clinic_only_downstream_preserves_mode' => true,
             ], $decoded, $stdout);
         } finally {
             @unlink($script);

@@ -174,7 +174,7 @@ final class PatientWorkspaceHistoryService
     }
 
     /** Complete overview summaries do not depend on the currently visible history page. */
-    public function summary(int $clinicId, int $patientId, string $clinicToday): array
+    public function summary(int $clinicId, int $patientId, string $clinicToday, ?string $clinicNowTime = null): array
     {
         if ($clinicId <= 0 || $patientId <= 0 || !ClinicSchedulingSettings::validDate($clinicToday)) {
             throw new \InvalidArgumentException('Invalid workspace summary context.');
@@ -196,7 +196,20 @@ final class PatientWorkspaceHistoryService
             }
             $latest[$table] = $latestQuery->orderBy('h.id', 'DESC')->limit(1)->get()->getRowArray();
         }
-        $next = $this->clinicalQuery($clinicId, $patientId, 'appointment')->groupStart()->whereNotIn('h.status', ['cancelled','completed'])->orWhere('h.status', null)->groupEnd()->where('h.appointment_date >=', $clinicToday)->orderBy('h.appointment_date', 'ASC')->orderBy('h.appointment_time', 'ASC')->orderBy('h.id', 'ASC')->limit(1)->get()->getRowArray();
+        $nextQuery = $this->clinicalQuery($clinicId, $patientId, 'appointment')
+            ->groupStart()->whereNotIn('h.status', ['cancelled', 'completed', 'no_show'])->orWhere('h.status', null)->groupEnd();
+        if ($clinicNowTime !== null && preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$/D', $clinicNowTime) === 1) {
+            $nextQuery->groupStart()
+                ->where('h.appointment_date >', $clinicToday)
+                ->orGroupStart()
+                    ->where('h.appointment_date', $clinicToday)
+                    ->where('h.appointment_time >=', $clinicNowTime)
+                ->groupEnd()
+            ->groupEnd();
+        } else {
+            $nextQuery->where('h.appointment_date >=', $clinicToday);
+        }
+        $next = $nextQuery->orderBy('h.appointment_date', 'ASC')->orderBy('h.appointment_time', 'ASC')->orderBy('h.id', 'ASC')->limit(1)->get()->getRowArray();
         $active = $this->db->table('treatments h')->join('patients p', 'p.id=h.patient_id AND p.clinic_id=h.clinic_id')->where('h.clinic_id', $clinicId)->where('h.patient_id', $patientId)->groupStart()->whereNotIn('h.status', ['completed','cancelled'])->orWhere('h.status', null)->groupEnd();
         if ($this->db->fieldExists('deleted_at', 'patients')) {
             $active->where('p.deleted_at', null);

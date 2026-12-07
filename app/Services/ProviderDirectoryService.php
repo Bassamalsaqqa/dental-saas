@@ -212,8 +212,53 @@ class ProviderDirectoryService
      */
     public function getBookingContext(int $clinicId): array
     {
+        return $this->resolveBookingContext($clinicId);
+    }
+
+    /**
+     * Resolve booking context for presentation without a second settings read.
+     * Preserves an already-resolved mode on downstream failure and fails closed
+     * unavailable (never legacy) if initial mode resolution fails.
+     */
+    public function getBookingContextForPresentation(int $clinicId): array
+    {
+        $resolvedMode = null;
+
+        try {
+            return $this->resolveBookingContext($clinicId, $resolvedMode);
+        } catch (\Throwable $e) {
+            return self::unavailableBookingContext($resolvedMode, get_class($e));
+        }
+    }
+
+    public static function bookingContextForView(int $clinicId): array
+    {
+        try {
+            return (new self())->getBookingContextForPresentation($clinicId);
+        } catch (\Throwable $e) {
+            return self::unavailableBookingContext(null, get_class($e));
+        }
+    }
+
+    private static function unavailableBookingContext(?string $resolvedMode, string $errorType): array
+    {
+        return [
+            'enabled'       => $resolvedMode !== null && $resolvedMode !== ClinicSchedulingSettings::MODE_LEGACY,
+            'mode'          => $resolvedMode,
+            'unavailable'   => true,
+            'rooms'         => [],
+            'schema_ready'  => false,
+            'providers'     => [],
+            'chair_options' => [],
+            'error'         => $errorType,
+        ];
+    }
+
+    private function resolveBookingContext(int $clinicId, ?string &$resolvedMode = null): array
+    {
         $settings = new ClinicSchedulingSettings($this->db);
         $mode = $settings->implementedMode($clinicId);
+        $resolvedMode = $mode;
         $enabled = $mode !== ClinicSchedulingSettings::MODE_LEGACY;
         $schemaReady = $this->isSchemaReady();
         $rooms = [];
@@ -234,6 +279,7 @@ class ProviderDirectoryService
         return [
             'enabled'       => $enabled,
             'mode'          => $mode,
+            'unavailable'   => false,
             'rooms'         => $rooms,
             'schema_ready'  => $schemaReady,
             'providers'     => $providers,

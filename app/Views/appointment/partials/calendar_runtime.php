@@ -187,7 +187,10 @@ document.addEventListener('DOMContentLoaded', function() {
             if (appointmentTime) {
                 url.searchParams.set('appointment_time', appointmentTime);
             }
-            url.searchParams.set('return_to', <?= json_encode($returnToContext) ?>);
+            const returnTo = /^\d{4}-\d{2}-\d{2}$/.test(appointmentDate)
+                ? 'appointment/calendar?date=' + appointmentDate
+                : <?= json_encode($returnToContext) ?>;
+            url.searchParams.set('return_to', returnTo);
 
             window.location.assign(url.toString());
         },

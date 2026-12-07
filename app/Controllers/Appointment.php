@@ -55,7 +55,14 @@ class Appointment extends BaseController
         }
 
         $view = $this->request->getGet('view') ?? '';
-        $date = $this->request->getGet('date') ?? date('Y-m-d');
+        try {
+            $clinicToday = \App\Services\ClinicTemporalPolicyService::now(
+                (new \App\Services\ClinicSchedulingSettings($this->db))->timezone((int) $clinicId)
+            )->format('Y-m-d');
+        } catch (\Throwable) {
+            $clinicToday = date('Y-m-d');
+        }
+        $date = $this->request->getGet('date') ?? $clinicToday;
         $status = $this->request->getGet('status') ?? '';
         $search = $this->request->getGet('search') ?? '';
         $validation = session('validation');
@@ -129,6 +136,7 @@ class Appointment extends BaseController
             'appointments' => $appointments,
             'dayboard_appointments' => $dayboardAppointments,
             'view_mode' => $view,
+            'clinic_today' => $clinicToday,
             'selected_date' => $date,
             'selected_date_formatted' => formatDate($date),
             'selected_status' => $status,
@@ -238,6 +246,17 @@ class Appointment extends BaseController
 
         $rawDate = $this->request->getGet('appointment_date') ?? $this->request->getGet('date');
         $requestedDate = is_string($rawDate) ? $this->normalizeDateOnly($rawDate) : null;
+        $rawTime = $this->request->getGet('appointment_time');
+        $requestedTime = is_string($rawTime) && preg_match('/^((?:[01][0-9]|2[0-3]):[0-5][0-9])(?::00)?$/D', trim($rawTime), $timeMatch) === 1
+            ? $timeMatch[1]
+            : null;
+        try {
+            $clinicToday = \App\Services\ClinicTemporalPolicyService::now(
+                (new \App\Services\ClinicSchedulingSettings($this->db))->timezone((int) $clinicId)
+            )->format('Y-m-d');
+        } catch (\Throwable) {
+            $clinicToday = date('Y-m-d');
+        }
         $providerPrefill = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('provider_user_id'));
         if ($providerPrefill && !$this->providerDirectoryService->findBookable((int)$clinicId,$providerPrefill)) $providerPrefill=null;
 
@@ -261,7 +280,9 @@ class Appointment extends BaseController
             'appointment_type_prefill' => $appointmentType,
             'chair_options' => $this->getChairOptions(),
             'booking_context' => $this->providerDirectoryService->getBookingContext((int) $clinicId),
+            'clinic_today' => $clinicToday,
             'requested_date' => $requestedDate,
+            'requested_time' => $requestedTime,
             'provider_id_prefill' => $providerPrefill ?? '',
             'return_to' => $returnTo
         ];
@@ -362,17 +383,30 @@ class Appointment extends BaseController
 
         $returnTo = $this->resolveCreateReturnTo((int) $appointmentData['patient_id'], $this->request->getPost('examination_id'), $this->request->getPost('return_to'));
         if ($returnTo) {
-            return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'appointment', 'appointments', 'treatment', 'treatments'])
+            $createdDate = (string) ($appointmentData['appointment_date'] ?? '');
+            if ($createdDate !== ''
+                && preg_match('#^(appointment(?:/calendar)?|appointments(?:/calendar)?)(?:\?(.*))?$#', $returnTo, $rtMatch)) {
+                $rtPath = $rtMatch[1];
+                $rtQuery = $rtMatch[2] ?? '';
+                parse_str($rtQuery, $rtParams);
+                if (($rtParams['view'] ?? '') !== 'all') {
+                    $rtParams['date'] = $createdDate;
+                    $returnTo = $rtPath . '?' . http_build_query($rtParams);
+                }
+            }
+            return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'appointment', 'appointments', 'treatment', 'treatments'], $returnTo, false)
                 ->with('success', 'Appointment created successfully');
         }
 
         $examinationId = $this->request->getPost('examination_id');
         if (is_numeric($examinationId)) {
-            return $this->redirectAfterWorkflow('examination/' . (int) $examinationId, ['patient', 'patients', 'examination', 'appointment', 'appointments'])
+            return $this->redirectAfterWorkflow('examination/' . (int) $examinationId, ['patient', 'patients', 'examination', 'appointment', 'appointments'], null, false)
                 ->with('success', 'Follow-up appointment scheduled successfully');
         }
 
-        return $this->redirectAfterWorkflow('appointment', ['patient', 'patients', 'examination', 'appointment', 'appointments'])
+        $createdDate = (string) ($appointmentData['appointment_date'] ?? '');
+        $defaultDestination = $createdDate !== '' ? ('appointment?date=' . rawurlencode($createdDate)) : 'appointment';
+        return $this->redirectAfterWorkflow($defaultDestination, ['patient', 'patients', 'examination', 'appointment', 'appointments'], null, false)
             ->with('success', 'Appointment created successfully');
     }
 
@@ -383,7 +417,7 @@ class Appointment extends BaseController
             return null;
         }
 
-        if (preg_match('#^(patients|appointment|appointments|treatment|treatments)(\\?|$)#', $returnTo)) {
+        if (preg_match('#^(patients|appointment(?:/calendar)?|appointments(?:/calendar)?|treatment|treatments)(\\?|$)#', $returnTo)) {
             return $returnTo;
         }
 
@@ -1042,12 +1076,21 @@ class Appointment extends BaseController
             ]);
         }
         $chairName = is_string($rawChair) ? trim($rawChair) : '';
-        $editContextToken = $this->request->getGet('edit_context');
+        $rawEditContext = $this->request->getGet('edit_context');
+        $rawExcludeId = $this->request->getGet('exclude_id');
+        $rawIntent = $this->request->getGet('intent');
+        $adviceIntent = ($rawIntent === 'edit'
+            || ($rawExcludeId !== null && $rawExcludeId !== '')
+            || ($rawEditContext !== null && $rawEditContext !== ''))
+            ? 'edit'
+            : 'create';
+
+        $editContextToken = $rawEditContext;
         $providerUserId = $this->request->getGet('provider_user_id');
 
         $duration = \App\Services\ClinicSchedulingSettings::positiveInt($duration, 480);
         $providerUserId = $providerUserId === null || $providerUserId === '' ? null : \App\Services\ClinicSchedulingSettings::positiveInt($providerUserId);
-        $excludeId = $excludeId === null || $excludeId === '' ? null : \App\Services\ClinicSchedulingSettings::positiveInt($excludeId);
+        $excludeId = $rawExcludeId === null || $rawExcludeId === '' ? null : \App\Services\ClinicSchedulingSettings::positiveInt($rawExcludeId);
         if (!$duration) {
             return $this->response->setStatusCode(422)->setJSON(['error' => lang('DoctorSchedulingOutcome.invalid')]);
         }
@@ -1068,7 +1111,8 @@ class Appointment extends BaseController
                 $chairName !== '' ? $chairName : null,
                 is_string($editContextToken) ? $editContextToken : null,
                 $roomId,
-                requireBookableResources: true
+                requireBookableResources: true,
+                intent: $adviceIntent
             );
         } catch (\DomainException $e) {
             [$code, $key] = match ($e->getMessage()) {
@@ -1147,10 +1191,18 @@ class Appointment extends BaseController
             $workingHours = ['start' => '09:00', 'end' => '17:00', 'days' => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']];
         }
 
-        $selectedDate = $this->request->getGet('date') ?? (new \DateTimeImmutable('now',(new \App\Services\ClinicSchedulingSettings($this->db))->timezone((int)$clinicId)))->format('Y-m-d');
-        if (!\App\Services\ClinicSchedulingSettings::validDate($selectedDate)) $selectedDate=date('Y-m-d');
+        try {
+            $clinicToday = \App\Services\ClinicTemporalPolicyService::now(
+                (new \App\Services\ClinicSchedulingSettings($this->db))->timezone((int) $clinicId)
+            )->format('Y-m-d');
+        } catch (\Throwable) {
+            $clinicToday = date('Y-m-d');
+        }
+        $selectedDate = $this->request->getGet('date') ?? $clinicToday;
+        if (!\App\Services\ClinicSchedulingSettings::validDate($selectedDate)) $selectedDate = $clinicToday;
         $data = [
             'title' => 'Appointment Calendar',
+            'clinic_today' => $clinicToday,
             'selected_date' => $selectedDate,
             'dayboard_appointments' => $this->appointmentModel->getAppointmentsByDateByClinic($clinicId,$selectedDate),
             'booking_context' => $this->providerDirectoryService->getBookingContext((int)$clinicId),

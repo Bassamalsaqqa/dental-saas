@@ -14,7 +14,9 @@ if (!($v4Scope instanceof \App\Libraries\ViewPermissionScope)
             return function_exists('has_permission') ? (bool) has_permission($module, $action) : false;
         } catch (\Throwable $e) {
             if (function_exists('log_message')) {
-                log_message('error', 'RBAC unwrapped view permission check failed: ' . $e->getMessage());
+                log_message('error', 'RBAC unwrapped view permission check failed: event=RBAC_VIEW_UNWRAPPED_CHECK_FAILED exception={exception}', [
+                    'exception' => get_class($e),
+                ]);
             }
             return false;
         }
@@ -43,7 +45,9 @@ if (!($v4Scope instanceof \App\Libraries\ViewPermissionScope)
         } catch (\Throwable $e) {
             $dbFailed = true;
             if (function_exists('log_message')) {
-                log_message('error', 'RBAC view permission DB connect failed: ' . $e->getMessage());
+                log_message('error', 'RBAC view permission DB connect failed: event=RBAC_VIEW_DB_CONNECT_FAILED exception={exception}', [
+                    'exception' => get_class($e),
+                ]);
             }
         }
         $dbKey = $db instanceof \CodeIgniter\Database\BaseConnection
@@ -79,7 +83,10 @@ if (!($v4Scope instanceof \App\Libraries\ViewPermissionScope)
             return true;
         } catch (\Throwable $e) {
             if (function_exists('log_message')) {
-                log_message('error', 'RBAC view permission initialization failed: ' . $e->getMessage());
+                log_message('error', 'RBAC view permission initialization failed: event=RBAC_VIEW_INIT_FAILED user_id={user_id} exception={exception}', [
+                    'user_id' => $userId,
+                    'exception' => get_class($e),
+                ]);
             }
             $v4Scope->contextKey = null;
             $v4Scope->checker = static fn (string $module, string $action): bool => false;

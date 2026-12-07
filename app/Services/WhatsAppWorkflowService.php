@@ -78,8 +78,20 @@ class WhatsAppWorkflowService
             (string) ($appointment['appointment_time'] ?? '')
         );
 
-        try { $templateVars = $this->buildAppointmentTemplateVars($patient, $appointment); }
-        catch (\DomainException $e) { return $this->skipped('INVALID_CLINIC_SETTINGS_OR_DATE'); }
+        try {
+            $formatter = ClinicWorkflowFormatter::forClinic($this->db, $clinicId);
+            $instant = $formatter->instant(
+                (string) ($appointment['appointment_date'] ?? ''),
+                (string) ($appointment['appointment_time'] ?? '')
+            );
+            $now = $this->clock ?? ClinicTemporalPolicyService::now($formatter->timezone);
+            if ($instant->getTimestamp() < $now->getTimestamp()) {
+                return $this->skipped('APPOINTMENT_IN_PAST');
+            }
+            $templateVars = $formatter->appointmentVars($patient, $appointment, $this->buildClinicTemplateVars($clinicId));
+        } catch (\DomainException $e) {
+            return $this->skipped('INVALID_CLINIC_SETTINGS_OR_DATE');
+        }
         return $this->enqueueWorkflowTemplate(
             $clinicId,
             $patient,

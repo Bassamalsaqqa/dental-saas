@@ -46,6 +46,15 @@ check(Payload::matches($payload, $config, $vars), 'Canonical Meta payload accept
 foreach (['template_name', 'template_language', 'template_vars', 'template_components'] as $field) { $bad = $payload; $bad[$field] = 'tampered'; check(!Payload::matches($bad, $config, $vars), 'Tamper rejected: ' . $field); }
 foreach ([0, 1, 2] as $index) { $bad = $payload; $bad['template_components'][$index]['parameters'][0][array_key_exists('text', $bad['template_components'][$index]['parameters'][0]) ? 'text' : 'payload'] = 'tampered'; check(!Payload::matches($bad, $config, $vars), 'Actual transmitted header/body/button tamper'); }
 check(Claim::sourceMatches($note, $payload, $source, $patient, 1, $a, $now), 'Current source accepted');
+$pastSource = $source; $pastSource['appointment_date'] = '2026-06-09';
+$pastPayload = $payload; $pastPayload['workflow_key'] = 'appointment_confirmation:3:2026-06-09:13:05:00';
+$pastPayload['template_vars'] = $a->appointmentVars($patient, $pastSource, $clinic);
+check(!Claim::sourceMatches($note, $pastPayload, $pastSource, $patient, 1, $a, $now), 'Past appointment confirmation rejected');
+// Ongoing visit: $now is 2026-06-10T01:00:00Z = 04:00:00 Asia/Jerusalem; 03:45:00 started 15 min ago
+$ongoingSource = $source; $ongoingSource['appointment_time'] = '03:45:00';
+$ongoingPayload = $payload; $ongoingPayload['workflow_key'] = 'appointment_confirmation:3:2026-06-10:03:45:00';
+$ongoingPayload['template_vars'] = $a->appointmentVars($patient, $ongoingSource, $clinic);
+check(!Claim::sourceMatches($note, $ongoingPayload, $ongoingSource, $patient, 1, $a, $now), 'Ongoing appointment confirmation rejected');
 foreach (['patient_id' => 4, 'clinic_id' => 2, 'status' => 'cancelled', 'appointment_date' => '2026-06-11', 'appointment_time' => '14:00:00'] as $field => $value) { $bad = $source; $bad[$field] = $value; check(!Claim::sourceMatches($note, $payload, $bad, $patient, 1, $a, $now), 'Stale/foreign source ' . $field); }
 $badPatient = $patient; $badPatient['clinic_id'] = 2;
 check(!Claim::sourceMatches($note, $payload, $source, $badPatient, 1, $a, $now), 'Cross-clinic patient');
@@ -60,6 +69,8 @@ check(!Claim::sourceMatches($note, $reminder, $reminderSource, $patient, 1, $b, 
 $source['status'] = 'no_show';
 $noShow = ['workflow_trigger' => 'no_show_follow_up', 'workflow_key' => 'no_show_follow_up:3:2026-06-10'];
 check(Claim::sourceMatches($note, $noShow, $source, $patient, 1, $a, $now), 'Clinic-local no-show key');
+$agedNoShowSource = $source; $agedNoShowSource['appointment_date'] = '2026-02-10';
+check(Claim::sourceMatches($note, $noShow, $agedNoShowSource, $patient, 1, $a, $now), 'Explicit no-show follow-up has no arbitrary appointment age cutoff');
 $priorDay = $noShow; $priorDay['workflow_key'] = 'no_show_follow_up:3:2026-06-09';
 check(Claim::sourceMatches($note, $priorDay, $source, $patient, 1, $a, $now), 'Prior-day delayed no-show remains eligible');
 $futureDay = $noShow; $futureDay['workflow_key'] = 'no_show_follow_up:3:2026-06-11';

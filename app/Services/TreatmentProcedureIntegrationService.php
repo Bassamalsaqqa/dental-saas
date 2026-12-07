@@ -220,6 +220,16 @@ final class TreatmentProcedureIntegrationService
             throw new DomainException('Scheduled appointment was not found for this patient.');
         }
 
+        $tz = (new ClinicSchedulingSettings($this->db))->timezone($clinicId);
+        if (!ClinicTemporalPolicyService::isUpcoming(
+            (string) ($appointment['appointment_date'] ?? ''),
+            (string) ($appointment['appointment_time'] ?? ''),
+            max(1, (int) ($appointment['duration'] ?? 30)),
+            $tz
+        )) {
+            throw new DomainException('Accepted treatment work can only be scheduled for an upcoming appointment.');
+        }
+
         $this->db->table('clinical_procedures')
             ->where('clinic_id', $clinicId)
             ->where('id', $procedureId)

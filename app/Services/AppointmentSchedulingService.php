@@ -216,6 +216,7 @@ class AppointmentSchedulingService
         elseif (in_array($code,['PAST_APPOINTMENT_LOCKED','PATIENT_IMMUTABLE','STATUS_TRANSITION_FORBIDDEN'],true)) $key='locked';
         elseif ($code==='ROOM_NOT_AVAILABLE') $key='roomUnavailable';
         elseif ($code==='SLOT_UNAVAILABLE') $key=!empty($result['room_conflict_possible'])?'clinicOnlyUnavailable':'unavailable';
+        elseif ($code==='PROCEDURE_REQUIRES_UPCOMING') $key='procedureRequiresUpcoming';
         elseif (in_array($code,['PROVIDER_NOT_AVAILABLE','PROVIDER_NOT_WORKING','OUTSIDE_WORKING_HOURS','NON_WORKING_DAY'],true)) $key='unavailable';
         elseif (str_starts_with($code,'INVALID_') || str_ends_with($code,'_REQUIRED') || $code==='CROSS_MIDNIGHT' || $code==='AMBIGUOUS_DST_INTERVAL') $key='invalid';
         else $key='failed';
@@ -479,14 +480,30 @@ class AppointmentSchedulingService
                 return $dateTimeError;
             }
 
-            // Target interval must be upcoming (start >= now). Reject past or in-progress target writes.
+            // Valid intervals on create allow past, ongoing, and upcoming bookings; rescheduling remains upcoming-only.
             $targetState = ClinicTemporalPolicyService::classifyAppointment($date, $time, $duration, $tz, $now);
-            if ($targetState !== ClinicTemporalPolicyService::STATE_UPCOMING) {
+            if ($targetState === ClinicTemporalPolicyService::STATE_INVALID) {
+                $this->db->transRollback();
+                return [
+                    'success' => false,
+                    'code'    => 'INVALID_DATE',
+                    'message' => 'Valid appointment date and time required.',
+                ];
+            }
+            if ($id !== null && $targetState !== ClinicTemporalPolicyService::STATE_UPCOMING) {
                 $this->db->transRollback();
                 return [
                     'success' => false,
                     'code'    => 'PAST_APPOINTMENT_LOCKED',
                     'message' => 'Appointments cannot be scheduled or rescheduled to past or in-progress time intervals.',
+                ];
+            }
+            if ($id === null && ClinicSchedulingSettings::positiveInt($input['clinical_procedure_id'] ?? null) !== null && $targetState !== ClinicTemporalPolicyService::STATE_UPCOMING) {
+                $this->db->transRollback();
+                return [
+                    'success' => false,
+                    'code'    => 'PROCEDURE_REQUIRES_UPCOMING',
+                    'message' => 'Accepted treatment work can only be scheduled for an upcoming appointment.',
                 ];
             }
 
@@ -756,10 +773,15 @@ class AppointmentSchedulingService
             // 22. Post-commit operations (only after actual commit success)
             $freshAppointment = $this->db->table('appointments')->where('id', $appointmentId)->get()->getRowArray();
 
-            try {
-                $this->whatsAppWorkflowService->queueAppointmentConfirmation($validClinicId, $appointmentId, $validActorId);
-            } catch (\Throwable $e) {
-                log_message('warning', 'WhatsApp confirmation enqueue failed: ' . $e->getMessage());
+            if ($targetState === ClinicTemporalPolicyService::STATE_UPCOMING) {
+                try {
+                    $this->whatsAppWorkflowService->queueAppointmentConfirmation($validClinicId, $appointmentId, $validActorId);
+                } catch (\Throwable $e) {
+                    log_message('warning', 'WhatsApp confirmation enqueue failed: event=APPOINTMENT_WHATSAPP_CONFIRMATION_FAILED appointment_id={appointment_id} exception={exception}', [
+                        'appointment_id' => $appointmentId,
+                        'exception' => get_class($e),
+                    ]);
+                }
             }
 
             return [
@@ -797,7 +819,8 @@ class AppointmentSchedulingService
         ?string $chairName = null,
         ?string $editContextToken = null,
         ?int $roomId = null,
-        bool $requireBookableResources = false
+        bool $requireBookableResources = false,
+        string $intent = 'create'
     ): array {
         $validClinicId = ClinicSchedulingSettings::positiveInt($clinicId);
         $validDuration = ClinicSchedulingSettings::positiveInt($duration, 480);
@@ -809,8 +832,11 @@ class AppointmentSchedulingService
         $tz = $this->clinicSettings->timezone($validClinicId);
         $now = ClinicTemporalPolicyService::now($tz);
         $today = $now->format('Y-m-d');
+        $isEditAdvice = ($intent === 'edit')
+            || $excludeId !== null
+            || ($editContextToken !== null && trim($editContextToken) !== '');
 
-        if (!$requireBookableResources && $date < $today) {
+        if ($isEditAdvice && !$requireBookableResources && $date < $today) {
             return [];
         }
 
@@ -841,7 +867,7 @@ class AppointmentSchedulingService
             }
         }
 
-        if ($dynamicEnabled && $date < $today) {
+        if ($isEditAdvice && $dynamicEnabled && $date < $today) {
             return [];
         }
 
@@ -881,8 +907,8 @@ class AppointmentSchedulingService
                 for ($currMin = $wStartMin; ($currMin + $validDuration) <= $wEndMin; $currMin += $slotIncrement) {
                     $slotTime = sprintf('%02d:%02d', intdiv($currMin, 60), $currMin % 60);
 
-                    // Slots advice aligns with future write eligibility: skip past or ongoing slots today
-                    if ($date === $today && !ClinicTemporalPolicyService::isUpcoming($date, $slotTime, $validDuration, $tz, $now)) {
+                    // Rescheduling advice stays upcoming-only; new creation allows past and ongoing slots.
+                    if ($isEditAdvice && $date === $today && !ClinicTemporalPolicyService::isUpcoming($date, $slotTime, $validDuration, $tz, $now)) {
                         continue;
                     }
 
@@ -924,7 +950,7 @@ class AppointmentSchedulingService
             }
             return [];
         }
-        if ($date < $today) {
+        if ($isEditAdvice && $date < $today) {
             return [];
         }
 
@@ -961,8 +987,8 @@ class AppointmentSchedulingService
         for ($currMin = $wStartMin; ($currMin + $validDuration) <= $wEndMin; $currMin += $slotIncrement) {
             $slotTime = sprintf('%02d:%02d', intdiv($currMin, 60), $currMin % 60);
 
-            // Slots advice aligns with future write eligibility: skip past or ongoing slots today
-            if ($date === $today && !ClinicTemporalPolicyService::isUpcoming($date, $slotTime, $validDuration, $tz, $now)) {
+            // Rescheduling advice stays upcoming-only; new creation allows past and ongoing slots.
+            if ($isEditAdvice && $date === $today && !ClinicTemporalPolicyService::isUpcoming($date, $slotTime, $validDuration, $tz, $now)) {
                 continue;
             }
 

@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Services\TreatmentProcedureIntegrationService;
+use CodeIgniter\Database\Exceptions\DatabaseException;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\Database;
 use DomainException;
@@ -32,6 +33,7 @@ final class TreatmentProcedureIntegrationServiceTest extends CIUnitTestCase
             $this->deleteRows('treatments', 'id', $this->treatmentIds);
             $this->deleteRows('appointments', 'id', $this->appointmentIds);
             $this->deleteRows('patients', 'id', $this->patientIds);
+            $this->deleteRows('settings', 'clinic_id', $this->clinicIds);
             $this->deleteRows('clinics', 'id', $this->clinicIds);
         }
 
@@ -146,7 +148,7 @@ final class TreatmentProcedureIntegrationServiceTest extends CIUnitTestCase
         $accepted = $service->acceptForTreatment($clinicId, (int) $treatment['id'], 906);
         $this->assertSame('accepted', $accepted['status']);
 
-        $appointmentId = $this->createAppointment($clinicId, $patientId);
+        $appointmentId = $this->createAppointment($clinicId, $patientId, date('Y-m-d', strtotime('+1 day')));
         $scheduled = $service->scheduleAcceptedProcedure(
             $clinicId,
             (int) $procedure['id'],
@@ -162,6 +164,88 @@ final class TreatmentProcedureIntegrationServiceTest extends CIUnitTestCase
             ['proposed', 'accepted', 'scheduled'],
             array_column($this->history((int) $procedure['id']), 'to_status')
         );
+
+        // Past appointment cannot be linked as a scheduled future commitment
+        [$clinicId2, $patientId2, $treatment2] = $this->createTreatmentFixture($clinicId);
+        $proc2 = $service->createForTreatment($clinicId2, $treatment2, 'planned', 906);
+        $this->procedureIds[] = (int) $proc2['id'];
+        $service->acceptForTreatment($clinicId2, (int) $treatment2['id'], 906);
+        $pastAppointmentId = $this->createAppointment($clinicId2, $patientId2, date('Y-m-d', strtotime('-1 day')));
+        try {
+            $service->scheduleAcceptedProcedure($clinicId2, (int) $proc2['id'], $pastAppointmentId, $patientId2, 906);
+            $this->fail('Expected DomainException for past appointment linkage.');
+        } catch (DomainException $e) {
+            $this->assertStringContainsString('upcoming', $e->getMessage());
+        }
+
+        $unchangedPastProc = $this->db->table('clinical_procedures')->where('id', $proc2['id'])->get()->getRowArray();
+        $this->assertSame('accepted', $unchangedPastProc['status'] ?? null);
+        $this->assertNull($unchangedPastProc['scheduled_appointment_id'] ?? null);
+        $this->assertSame(['proposed', 'accepted'], array_column($this->history((int) $proc2['id']), 'to_status'));
+    }
+
+    public function testScheduleAcceptedProcedureFailsClosedOnInvalidTimezoneOrSettingsQueryFailure(): void
+    {
+        [$clinicId, $patientId, $treatment] = $this->createTreatmentFixture();
+        $service = new TreatmentProcedureIntegrationService($this->db);
+        $procedure = $service->createForTreatment($clinicId, $treatment, 'planned', 907);
+        $this->procedureIds[] = (int) $procedure['id'];
+        $service->acceptForTreatment($clinicId, (int) $treatment['id'], 907);
+
+        $futureAppointmentId = $this->createAppointment($clinicId, $patientId, date('Y-m-d', strtotime('+2 days')));
+
+        // 1. Invalid clinic timezone setting must fail closed without falling back to server timezone
+        $this->db->table('settings')->insert([
+            'clinic_id' => $clinicId,
+            'setting_key' => 'timezone',
+            'setting_value' => 'Invalid/Zone',
+            'setting_type' => 'string',
+        ]);
+
+        try {
+            $service->scheduleAcceptedProcedure($clinicId, (int) $procedure['id'], $futureAppointmentId, $patientId, 907);
+            $this->fail('Expected DomainException for invalid clinic timezone.');
+        } catch (DomainException $e) {
+            $this->assertSame('Invalid clinic timezone.', $e->getMessage());
+        }
+
+        $afterInvalidTz = $this->db->table('clinical_procedures')->where('id', $procedure['id'])->get()->getRowArray();
+        $this->assertSame('accepted', $afterInvalidTz['status'] ?? null);
+        $this->assertNull($afterInvalidTz['scheduled_appointment_id'] ?? null);
+        $this->assertSame(['proposed', 'accepted'], array_column($this->history((int) $procedure['id']), 'to_status'));
+
+        // 2. Settings query failure must fail closed and leave the accepted procedure unlinked and unchanged
+        $realDb = $this->db;
+        $failingSettingsDb = new class ($realDb) extends \CodeIgniter\Database\MySQLi\Connection {
+            private \CodeIgniter\Database\BaseConnection $inner;
+
+            public function __construct(\CodeIgniter\Database\BaseConnection $inner)
+            {
+                $this->inner = $inner;
+            }
+
+            public function table($tableName)
+            {
+                if ($tableName === 'settings') {
+                    throw new DatabaseException('Simulated clinic settings query failure.');
+                }
+
+                return $this->inner->table($tableName);
+            }
+        };
+
+        $failingService = new TreatmentProcedureIntegrationService($failingSettingsDb);
+        try {
+            $failingService->scheduleAcceptedProcedure($clinicId, (int) $procedure['id'], $futureAppointmentId, $patientId, 907);
+            $this->fail('Expected DatabaseException for clinic settings query failure.');
+        } catch (DatabaseException $e) {
+            $this->assertSame('Simulated clinic settings query failure.', $e->getMessage());
+        }
+
+        $afterQueryFail = $this->db->table('clinical_procedures')->where('id', $procedure['id'])->get()->getRowArray();
+        $this->assertSame('accepted', $afterQueryFail['status'] ?? null);
+        $this->assertNull($afterQueryFail['scheduled_appointment_id'] ?? null);
+        $this->assertSame(['proposed', 'accepted'], array_column($this->history((int) $procedure['id']), 'to_status'));
     }
 
     private function createTreatmentFixture(?int $clinicId = null): array
@@ -252,14 +336,14 @@ final class TreatmentProcedureIntegrationServiceTest extends CIUnitTestCase
         return $this->db->table('clinical_charge_lines')->where('id', $id)->get()->getRowArray();
     }
 
-    private function createAppointment(int $clinicId, int $patientId): int
+    private function createAppointment(int $clinicId, int $patientId, ?string $date = null): int
     {
         $token = $this->token();
         $this->db->table('appointments')->insert([
             'clinic_id' => $clinicId,
             'patient_id' => $patientId,
             'appointment_id' => 'ATP' . substr($token, -8),
-            'appointment_date' => '2026-08-01',
+            'appointment_date' => $date ?? '2026-08-01',
             'appointment_time' => '09:00:00',
             'duration' => 30,
             'appointment_type' => 'treatment',

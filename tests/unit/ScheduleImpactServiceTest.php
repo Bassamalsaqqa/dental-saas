@@ -35,19 +35,30 @@ final class ScheduleImpactServiceTest extends PhaseBFixture
         $today = \App\Services\ClinicTemporalPolicyService::now($tz)->format('Y-m-d');
 
         try {
-            // Preserve past-lock negative: once today's 10:00 slot is in the past, booking it must fail closed.
+            // Retrospective booking for yesterday succeeds as scheduled, while rescheduling an upcoming visit into the past fails closed.
             \CodeIgniter\I18n\Time::setTestNow($today . ' 11:00:00', $tz);
-            $pastAttempt = (new AppointmentSchedulingService($this->db))->createForClinic(
+            $yesterday = (new \DateTimeImmutable($today, $tz))->modify('-1 day')->format('Y-m-d');
+            $retroCreate = (new AppointmentSchedulingService($this->db))->createForClinic(
                 $this->clinic,
-                $this->payload(['appointment_date' => $today, 'appointment_time' => '10:00']),
+                $this->payload(['appointment_date' => $yesterday, 'appointment_time' => '09:30', 'provider_user_id' => $this->providers[1]]),
                 $this->actor
             );
-            $this->assertFalse($pastAttempt['success'], json_encode($pastAttempt));
-            $this->assertSame('PAST_APPOINTMENT_LOCKED', $pastAttempt['code'] ?? null);
+            $this->assertTrue($retroCreate['success'], json_encode($retroCreate));
+            $this->assertSame('scheduled', $retroCreate['appointment']['status'] ?? null);
 
             \CodeIgniter\I18n\Time::setTestNow($today . ' 08:00:00', $tz);
             $monday = $this->futureWorkingDate();
             $id1 = $this->book(['appointment_date' => $today, 'appointment_time' => '10:00']);
+            \CodeIgniter\I18n\Time::setTestNow($today . ' 11:00:00', $tz);
+            $pastReschedule = (new AppointmentSchedulingService($this->db))->updateForClinic(
+                $this->clinic,
+                $id1,
+                $this->payload(['appointment_date' => $today, 'appointment_time' => '09:00']),
+                $this->actor
+            );
+            $this->assertFalse($pastReschedule['success'], json_encode($pastReschedule));
+            $this->assertSame('PAST_APPOINTMENT_LOCKED', $pastReschedule['code'] ?? null);
+            \CodeIgniter\I18n\Time::setTestNow($today . ' 08:00:00', $tz);
 
             // 2. Confirmed future visit
             $id2 = $this->book(['appointment_date' => $monday, 'appointment_time' => '11:00']);

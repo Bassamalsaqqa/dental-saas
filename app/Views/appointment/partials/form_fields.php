@@ -22,37 +22,13 @@ if (!in_array($selectedDuration, $durationOptions, true) && $selectedDuration > 
 
 $bookingContext = $booking_context ?? null;
 if ($bookingContext === null && class_exists(\App\Services\ProviderDirectoryService::class)) {
-    $activeClinicId = (int) (session('active_clinic_id') ?? 0);
-    if ($activeClinicId > 0) {
-        $providerService = new \App\Services\ProviderDirectoryService();
-        try {
-            $bookingContext = $providerService->getBookingContext($activeClinicId);
-        } catch (\Throwable $e) {
-            $isDynamic = strpos($e->getMessage(), 'DYNAMIC_SCHEDULING') !== false;
-            if (!$isDynamic) {
-                try {
-                    $isDynamic = $providerService->isEnabled($activeClinicId);
-                } catch (\Throwable) {
-                    $isDynamic = false;
-                }
-            }
-            if ($isDynamic) {
-                $bookingContext = [
-                    'enabled' => true,
-                    'schema_ready' => false,
-                    'providers' => [],
-                    'chair_options' => [],
-                    'error' => $e->getMessage(),
-                ];
-            } else {
-                $bookingContext = null;
-            }
-        }
-    }
+    $activeClinicId = function_exists('session') ? (int) (session('active_clinic_id') ?? 0) : 0;
+    $bookingContext = \App\Services\ProviderDirectoryService::bookingContextForView($activeClinicId);
 }
 
+$modeUnavailable = !empty($bookingContext['unavailable']);
 $dynamicMode = !empty($bookingContext['enabled']);
-$schemaReady = !isset($bookingContext['schema_ready']) || !empty($bookingContext['schema_ready']);
+$schemaReady = !$modeUnavailable && (!isset($bookingContext['schema_ready']) || !empty($bookingContext['schema_ready']));
 
 $providers = is_array($bookingContext['providers'] ?? null) ? $bookingContext['providers'] : ($clinic_providers ?? ($providers ?? []));
 $chairOptions = is_array($bookingContext['chair_options'] ?? null) ? $bookingContext['chair_options'] : ($chair_options ?? []);
@@ -64,8 +40,24 @@ $selectedChair = old('chair_name', '');
 $rawSelectedProvider = old('provider_user_id', $provider_id_prefill ?? ($provider_user_id ?? ''));
 $selectedProviderId = ($rawSelectedProvider !== '' && is_numeric($rawSelectedProvider)) ? (int) $rawSelectedProvider : '';
 if ($clinicOnly && $selectedProviderId === '' && old('provider_user_id', null) === null && count($providers) === 1) $selectedProviderId = (int) $providers[0]['user_id'];
+$clinicToday = is_string($clinic_today ?? null) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $clinic_today) === 1 ? $clinic_today : null;
+if ($clinicToday === null) {
+    $clinicToday = date('Y-m-d');
+    if (function_exists('session') && class_exists(\App\Services\ClinicSchedulingSettings::class) && class_exists(\App\Services\ClinicTemporalPolicyService::class)) {
+        $todayClinicId = (int) (session('active_clinic_id') ?? 0);
+        if ($todayClinicId > 0) {
+            try {
+                $clinicToday = \App\Services\ClinicTemporalPolicyService::now(
+                    (new \App\Services\ClinicSchedulingSettings())->timezone($todayClinicId)
+                )->format('Y-m-d');
+            } catch (\Throwable) {
+                $clinicToday = date('Y-m-d');
+            }
+        }
+    }
+}
 ?>
-<div class="contextual-fields context-appointment-fields" data-contextual-appointment-form data-slots-url="<?= esc(base_url('appointment/available-time-slots')) ?>"<?= $prefillTime !== '' ? ' data-prefill-appointment-time="' . esc($prefillTime, 'attr') . '"' : '' ?>>
+<div class="contextual-fields context-appointment-fields" data-contextual-appointment-form data-slots-url="<?= esc(base_url('appointment/available-time-slots')) ?>" data-clinic-today="<?= esc($clinicToday, 'attr') ?>" data-past-date-hint="<?= esc(lang('Studio.bookingPastDateHint'), 'attr') ?>"<?= $prefillTime !== '' ? ' data-prefill-appointment-time="' . esc($prefillTime, 'attr') . '"' : '' ?>>
     <?php if ($contextual && !empty($selectedPatient['id'])): ?>
         <?= view('patient/partials/context_patient_badge', ['context_patient' => $selectedPatient]) ?>
         <input type="hidden" name="patient_id" value="<?= (int) $selectedPatient['id'] ?>">
@@ -90,7 +82,7 @@ if ($clinicOnly && $selectedProviderId === '' && old('provider_user_id', null) =
             </select>
             <?php if ($fieldError('appointment_type') !== ''): ?><p class="text-red-500 text-xs mt-1"><?= esc($fieldError('appointment_type')) ?></p><?php endif; ?>
         </div>
-        <?php if ($dynamicMode): ?>
+        <?php if ($dynamicMode || $modeUnavailable): ?>
             <div>
                 <label for="<?= esc($fieldPrefix) ?>providerSelect" ><?= esc(lang('DoctorScheduling.doctorRequired')) ?> *</label>
                 <?php if (!$schemaReady): ?>
@@ -145,7 +137,8 @@ if ($clinicOnly && $selectedProviderId === '' && old('provider_user_id', null) =
         </div><?php endif ?>
         <div>
             <label for="<?= esc($fieldPrefix) ?>appointmentDate" ><?= esc(lang('UI.appointmentDateRequired')) ?></label>
-            <input type="text" name="appointment_date" id="<?= esc($fieldPrefix) ?>appointmentDate" data-appointment-date data-clinic-date="1" value="<?= esc(old('appointment_date', $requested_date ?? date('Y-m-d'))) ?>" class="<?= esc($inputClass) ?> appointment-date-input" required<?= $fieldError('appointment_date') !== '' ? ' aria-invalid="true"' : '' ?>>
+            <input type="text" name="appointment_date" id="<?= esc($fieldPrefix) ?>appointmentDate" data-appointment-date data-clinic-date="1" value="<?= esc(old('appointment_date', $requested_date ?? $clinicToday)) ?>" class="<?= esc($inputClass) ?> appointment-date-input" required<?= $fieldError('appointment_date') !== '' ? ' aria-invalid="true"' : '' ?>>
+            <p class="field-help text-slate-600 text-xs mt-1" data-past-date-hint-output role="status" hidden></p>
             <?php if ($fieldError('appointment_date') !== ''): ?><p class="text-red-500 text-xs mt-1"><?= esc($fieldError('appointment_date')) ?></p><?php endif; ?>
         </div>
         <div>

@@ -934,9 +934,13 @@ class Patient extends BaseController
         $examinations = $historyRows['examinations']['examinations'];
         $appointments = $historyRows['appointments']['appointments'];
         $treatments = $historyRows['treatments']['treatments'];
-        $clinicToday = (new \DateTimeImmutable('now', (new \App\Services\ClinicSchedulingSettings($historyDb))->timezone((int) $clinicId)))->format('Y-m-d');
-        $historySummary = $historyService->summary((int) $clinicId, (int) $id, $clinicToday);
+        $clinicTimezone = (new \App\Services\ClinicSchedulingSettings($historyDb))->timezone((int) $clinicId);
+        $clinicNow = \App\Services\ClinicTemporalPolicyService::now($clinicTimezone);
+        $clinicToday = $clinicNow->format('Y-m-d');
+        $clinicNowTime = $clinicNow->format('H:i:s');
+        $historySummary = $historyService->summary((int) $clinicId, (int) $id, $clinicToday, $clinicNowTime);
         $historySummary['clinic_today'] = $clinicToday;
+        $historySummary['clinic_now_time'] = $clinicNowTime;
         $historyDates = [];
         foreach (array_merge($appointments, $historyRows['timeline']['appointments']) as $historyAppointment) {
             if (\App\Services\ClinicSchedulingSettings::validDate($historyAppointment['appointment_date'] ?? null)) {
@@ -972,6 +976,7 @@ class Patient extends BaseController
 
         $data = [
             'title' => 'Patient Details - ' . $patient['first_name'] . ' ' . $patient['last_name'],
+            'clinic_today' => $clinicToday,
             'patient' => $patient,
             'workspace_history' => ['query' => $historyQuery, 'pages' => $historyPages, 'rows' => $historyRows, 'summary' => $historySummary, 'same_day' => $historySameDay],
             'examinations' => $examinations,

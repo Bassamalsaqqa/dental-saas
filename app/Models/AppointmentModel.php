@@ -330,10 +330,26 @@ class AppointmentModel extends TenantAwareModel
 
     public function getNextAppointmentForPatient($clinicId, $patientId)
     {
+        try {
+            $tz = (new \App\Services\ClinicSchedulingSettings($this->db))->timezone((int) $clinicId);
+            $now = \App\Services\ClinicTemporalPolicyService::now($tz);
+            $today = $now->format('Y-m-d');
+            $nowTime = $now->format('H:i:s');
+        } catch (\Throwable) {
+            $today = date('Y-m-d');
+            $nowTime = date('H:i:s');
+        }
+
         return $this->select('appointments.*')
             ->where('appointments.clinic_id', $clinicId)
             ->where('appointments.patient_id', $patientId)
-            ->where('appointments.appointment_date >=', date('Y-m-d'))
+            ->groupStart()
+                ->where('appointments.appointment_date >', $today)
+                ->orGroupStart()
+                    ->where('appointments.appointment_date', $today)
+                    ->where('appointments.appointment_time >=', $nowTime)
+                ->groupEnd()
+            ->groupEnd()
             ->whereIn('appointments.status', ['scheduled', 'confirmed'])
             ->orderBy('appointments.appointment_date', 'ASC')
             ->orderBy('appointments.appointment_time', 'ASC')
