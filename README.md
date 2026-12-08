@@ -29,7 +29,7 @@ Binding contracts are indexed in [docs/START_HERE.md](docs/START_HERE.md).
 
 For the complete incoming engineer onboarding guide, architecture boundaries, and synthetic test tiers, read [docs/DEVELOPER_ONBOARDING.md](docs/DEVELOPER_ONBOARDING.md).
 
-The authoritative branch is `release/production-20261017`, also the GitHub default. Historical `main` is not the current application. Installed production runs application SHA `38f8f12c71bff36498d41037c425d83d8a9c50d4` (tree `78a28b34ea3de9a9b1f43ef9b4e35eeac40ab39a`, 70 tables / 82 migrations, maintenance OFF, now the compatible base/recovery tree for the next release); subsequent commits on `release/production-20261017` — including published pending-deploy candidates — advance repository `HEAD` ahead of the installed application; see [current state](docs/PROJECT_STATE.md).
+The authoritative branch is `release/production-20261017`, also the GitHub default. Historical `main` is not the current application. Installed production runs application SHA `95f76e5445940e2ce4051d953b985bd65a50b96f` (tree `1f1326d6c43fbec2b07da01e9edccf6bfb152b04`, 70 tables / 82 migrations, maintenance OFF, now the compatible base/recovery tree for any future release); subsequent documentation/housekeeping commits on `release/production-20261017` advance repository `HEAD` ahead of the installed application SHA without altering live production; see [current state](docs/PROJECT_STATE.md).
 
 Requirements: PHP 8.2+ with the extensions required by `composer.lock` (including `intl`, `mysqli`, XML and the documented polyfills), Composer, Node/npm, MySQL/MariaDB and a web server. Production was verified on PHP 8.3.37 / MariaDB 11.8.9. Docker is optional; this release has no authoritative Docker/Compose stack.
 
