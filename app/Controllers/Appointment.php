@@ -235,8 +235,7 @@ class Appointment extends BaseController
 
         $examinationId = $this->request->getGet('examination_id');
         $examinationId = is_numeric($examinationId) ? (int)$examinationId : null;
-        $clinicalProcedureId = $this->request->getGet('clinical_procedure_id');
-        $clinicalProcedureId = is_numeric($clinicalProcedureId) ? (int) $clinicalProcedureId : null;
+        $clinicalProcedureId = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('clinical_procedure_id'));
 
         $appointmentType = $this->request->getGet('appointment_type');
         $allowedTypes = ['consultation', 'treatment', 'follow_up', 'emergency', 'cleaning', 'checkup'];
@@ -354,7 +353,8 @@ class Appointment extends BaseController
 
         if (!$result['success']) {
             if ($this->request->isAJAX()) {
-                return $this->response->setStatusCode(422)->setJSON([
+                $statusCode = (($result['code'] ?? '') === 'EXECUTION_ERROR') ? 500 : 422;
+                return $this->response->setStatusCode($statusCode)->setJSON([
                     'success' => false,
                     'message' => $result['message'],
                     'code'    => $result['code'] ?? 'ERROR',
@@ -682,7 +682,8 @@ class Appointment extends BaseController
 
         if (!$result['success']) {
             if ($this->request->isAJAX()) {
-                return $this->response->setStatusCode(422)->setJSON([
+                $statusCode = (($result['code'] ?? '') === 'EXECUTION_ERROR') ? 500 : 422;
+                return $this->response->setStatusCode($statusCode)->setJSON([
                     'success' => false,
                     'message' => $result['message'],
                     'code'    => $result['code'] ?? 'ERROR',
@@ -1079,11 +1080,15 @@ class Appointment extends BaseController
         $rawEditContext = $this->request->getGet('edit_context');
         $rawExcludeId = $this->request->getGet('exclude_id');
         $rawIntent = $this->request->getGet('intent');
+        $rawProcedureId = $this->request->getGet('clinical_procedure_id');
+        $clinicalProcedureId = ($rawProcedureId === null || $rawProcedureId === '')
+            ? null
+            : \App\Services\ClinicSchedulingSettings::positiveInt($rawProcedureId);
         $adviceIntent = ($rawIntent === 'edit'
             || ($rawExcludeId !== null && $rawExcludeId !== '')
             || ($rawEditContext !== null && $rawEditContext !== ''))
             ? 'edit'
-            : 'create';
+            : (($rawIntent === 'upcoming' || $clinicalProcedureId !== null) ? 'upcoming' : 'create');
 
         $editContextToken = $rawEditContext;
         $providerUserId = $this->request->getGet('provider_user_id');
@@ -1099,6 +1104,9 @@ class Appointment extends BaseController
         $roomId = \App\Services\ClinicSchedulingSettings::positiveInt($rawRoom);
 
         try {
+            if ($rawProcedureId !== null && $rawProcedureId !== '' && $clinicalProcedureId === null) {
+                throw new \DomainException('INVALID_PROCEDURE');
+            }
             if ($rawRoom !== null && $roomId === null) {
                 throw new \DomainException('RESOURCE_UNAVAILABLE');
             }
@@ -1116,7 +1124,7 @@ class Appointment extends BaseController
             );
         } catch (\DomainException $e) {
             [$code, $key] = match ($e->getMessage()) {
-                'CHAIR_REQUIRED', 'INVALID_CHAIR' => [$e->getMessage(), 'invalid'],
+                'CHAIR_REQUIRED', 'INVALID_CHAIR', 'INVALID_PROCEDURE' => [$e->getMessage(), 'invalid'],
                 'SCHEMA_NOT_READY' => ['SCHEMA_NOT_READY', 'schema'],
                 'RESOURCE_UNAVAILABLE' => ['RESOURCE_UNAVAILABLE', 'resourceUnavailable'],
                 default => ['INVALID_SCHEDULING_CONFIG', 'invalid'],

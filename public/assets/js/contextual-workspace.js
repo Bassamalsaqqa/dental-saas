@@ -152,12 +152,18 @@
             let currentSlotRequestId = 0;
             let currentSlotAbort = null;
 
+            function getClinicalProcedureId() {
+                if (typeof wrap.closest !== 'function') return '';
+                const val = String(wrap.closest('form')?.querySelector?.('input[name="clinical_procedure_id"]')?.value || '').trim();
+                return /^[1-9]\d*$/.test(val) ? val : '';
+            }
+
             function syncPastDateHint(isoDate) {
                 if (!pastHintEl) return;
                 const excludeId = String(wrap.dataset.excludeId || '').trim();
                 const clinicToday = String(wrap.dataset.clinicToday || '').trim();
                 const hintText = String(wrap.dataset.pastDateHint || '');
-                const show = !excludeId && clinicToday !== '' && /^\d{4}-\d{2}-\d{2}$/.test(isoDate) && isoDate < clinicToday && hintText !== '';
+                const show = !excludeId && getClinicalProcedureId() === '' && clinicToday !== '' && /^\d{4}-\d{2}-\d{2}$/.test(isoDate) && isoDate < clinicToday && hintText !== '';
                 pastHintEl.textContent = show ? hintText : '';
                 pastHintEl.hidden = !show;
             }
@@ -207,8 +213,12 @@
                 targetUrl.searchParams.set('duration', duration);
                 const excludeId = String(wrap.dataset.excludeId || '').trim();
                 const editContext = String(wrap.dataset.editContext || '').trim();
+                const procId = getClinicalProcedureId();
                 if (wrap.dataset.intent === 'edit' || (/^[1-9]\d*$/.test(excludeId) && /^[a-f0-9]{64}$/.test(editContext))) {
                     targetUrl.searchParams.set('intent', 'edit');
+                } else if (procId !== '') {
+                    targetUrl.searchParams.set('intent', 'upcoming');
+                    targetUrl.searchParams.set('clinical_procedure_id', procId);
                 }
                 if (/^[1-9]\d*$/.test(excludeId) && /^[a-f0-9]{64}$/.test(editContext)) {
                     targetUrl.searchParams.set('exclude_id', excludeId);

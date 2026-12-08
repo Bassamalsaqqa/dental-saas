@@ -347,6 +347,38 @@ const flush = () => new Promise(r => setImmediate(r));
       parsed.dateEl.listeners.change[0]();
       assert.equal(parsed.pastHintEl.hidden, false); checks++;
       assert.ok(parsed.pastHintEl.textContent.length > 0); checks++;
+      assert.equal(parsed.pastHintEl.textContent, parsed.config.labels.pastHint); checks++;
+    }
+
+    // 6b. Procedure-linked booking: sends intent=upcoming + clinical_procedure_id without edit/exclusion params, and shows upcoming-only hint on past date
+    {
+      const parsed = parseBookingHtml(renderScenario(locale, 'create-procedure'));
+      assert.equal(parsed.config.editing, false); checks++;
+      assert.equal(parsed.config.requiresUpcoming, true); checks++;
+      assert.equal(parsed.config.clinicalProcedureId, 44); checks++;
+      assert.equal(parsed.config.slotEditContext, null); checks++;
+      parsed.resourceEl.value = '11';
+      const requests = [];
+      mountStudioBooking(parsed, (url) => new Promise((resolve) => requests.push({ url: new URL(url), resolve })));
+      assert.equal(requests.length, 1); checks++;
+      assert.equal(requests[0].url.searchParams.get('intent'), 'upcoming'); checks++;
+      assert.equal(requests[0].url.searchParams.get('clinical_procedure_id'), '44'); checks++;
+      assert.equal(requests[0].url.searchParams.has('exclude_id'), false); checks++;
+      assert.equal(requests[0].url.searchParams.has('edit_context'), false); checks++;
+      requests[0].resolve({ ok: true, json: async () => [] });
+      await flush();
+      assert.equal(parsed.pastHintEl.hidden, true); checks++;
+      parsed.dateEl.value = '2026-12-06';
+      parsed.dateEl.listeners.change[0]();
+      assert.equal(requests.length, 2); checks++;
+      assert.equal(requests[1].url.searchParams.get('date'), '2026-12-06'); checks++;
+      assert.equal(requests[1].url.searchParams.get('intent'), 'upcoming'); checks++;
+      assert.equal(requests[1].url.searchParams.get('clinical_procedure_id'), '44'); checks++;
+      assert.equal(requests[1].url.searchParams.has('exclude_id'), false); checks++;
+      assert.equal(requests[1].url.searchParams.has('edit_context'), false); checks++;
+      assert.equal(parsed.pastHintEl.hidden, false); checks++;
+      assert.equal(parsed.pastHintEl.textContent, parsed.config.labels.procedureRequiresUpcoming); checks++;
+      assert.notEqual(parsed.pastHintEl.textContent, parsed.config.labels.pastHint); checks++;
     }
 
 

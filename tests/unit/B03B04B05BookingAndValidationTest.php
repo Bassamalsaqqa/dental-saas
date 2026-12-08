@@ -1201,4 +1201,180 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             $instancesRef->setValue(null, $savedInstances);
         }
     }
+
+    public function testIssue29ControllerAdviceUncertaintyAndDialogInitialDate(): void
+    {
+        Time::setTestNow('2026-12-01 08:00:00', 'UTC');
+        $db = $this->buildInMemorySchedulingDb($this->legacySettingsRows(['Chair 1', 'Chair 2'], 2), []);
+        $directory = $this->createMock(ProviderDirectoryService::class);
+        $directory->method('isEnabled')->willReturn(false);
+        $directory->method('getBookingContext')->willReturn([
+            'enabled' => false,
+            'mode' => 'legacy',
+            'unavailable' => false,
+            'rooms' => [],
+            'schema_ready' => false,
+            'providers' => [],
+            'chair_options' => ['Chair 1', 'Chair 2'],
+        ]);
+
+        // 1. getAvailableTimeSlots passes intent=upcoming (without edit/exclusion privileges) when clinical_procedure_id is provided,
+        //    and fails 422 INVALID_PROCEDURE for malformed procedure IDs
+        $spyScheduling = $this->createMock(AppointmentSchedulingService::class);
+        $capturedCalls = [];
+        $spyScheduling->method('availableSlots')->willReturnCallback(
+            static function (
+                int $clinicId,
+                string $date,
+                int $duration,
+                ?int $providerUserId,
+                ?int $excludeId,
+                ?string $chairName,
+                ?string $editContextToken,
+                ?int $roomId,
+                bool $requireBookableResources,
+                string $intent
+            ) use (&$capturedCalls): array {
+                $capturedCalls[] = compact('clinicId', 'date', 'duration', 'providerUserId', 'excludeId', 'chairName', 'editContextToken', 'roomId', 'requireBookableResources', 'intent');
+                return [];
+            }
+        );
+
+        $controller = (new \ReflectionClass(Appointment::class))->newInstanceWithoutConstructor();
+        $this->setProtected($controller, Appointment::class, 'db', $db);
+        $this->setProtected($controller, Appointment::class, 'providerDirectoryService', $directory);
+        $this->setProtected($controller, Appointment::class, 'schedulingService', $spyScheduling);
+
+        $this->attachRequest($controller, 'appointment/available-time-slots', [], [
+            'date' => '2026-11-30',
+            'duration' => '30',
+            'chair_name' => 'Chair 1',
+            'clinical_procedure_id' => '44',
+        ]);
+        $procSlotsResp = $controller->getAvailableTimeSlots();
+        $this->assertSame(200, $procSlotsResp->getStatusCode());
+        $this->assertCount(1, $capturedCalls);
+        $this->assertSame('upcoming', $capturedCalls[0]['intent']);
+        $this->assertNull($capturedCalls[0]['excludeId']);
+        $this->assertNull($capturedCalls[0]['editContextToken']);
+
+        foreach (['abc', '0', '-3', ['1']] as $badProc) {
+            $this->attachRequest($controller, 'appointment/available-time-slots', [], [
+                'date' => '2026-12-01',
+                'duration' => '30',
+                'chair_name' => 'Chair 1',
+                'clinical_procedure_id' => $badProc,
+            ]);
+            $badProcResp = $controller->getAvailableTimeSlots();
+            $this->assertSame(422, $badProcResp->getStatusCode());
+            $badProcJson = json_decode((string) $badProcResp->getBody(), true, 512, JSON_THROW_ON_ERROR);
+            $this->assertSame('INVALID_PROCEDURE', $badProcJson['code'] ?? null);
+        }
+
+        // 2. Appointment::store() and update() return 500 on EXECUTION_ERROR (preserving uncertain-write lock)
+        //    while preserving 422 for domain/validation failures
+        $errScheduling = $this->createMock(AppointmentSchedulingService::class);
+        $errScheduling->method('createForClinic')->willReturn([
+            'success' => false,
+            'code' => 'EXECUTION_ERROR',
+            'message' => lang('DoctorSchedulingOutcome.failed'),
+        ]);
+        $errScheduling->method('updateForClinic')->willReturn([
+            'success' => false,
+            'code' => 'EXECUTION_ERROR',
+            'message' => lang('DoctorSchedulingOutcome.failed'),
+        ]);
+        $mockApptModel = $this->createMock(AppointmentModel::class);
+        $mockApptModel->method('findByClinic')->willReturn([
+            'id' => 15,
+            'clinic_id' => 7,
+            'patient_id' => 5,
+            'appointment_date' => '2026-12-02',
+            'appointment_time' => '10:00:00',
+            'duration' => 30,
+            'appointment_type' => 'consultation',
+            'chair_name' => 'Chair 1',
+            'status' => 'scheduled',
+        ]);
+        $this->setProtected($controller, Appointment::class, 'schedulingService', $errScheduling);
+        $this->setProtected($controller, Appointment::class, 'appointmentModel', $mockApptModel);
+
+        Services::resetSingle('validation');
+        $this->attachRequest($controller, 'appointment/store', [
+            'patient_id' => '5',
+            'appointment_date' => '2026-12-02',
+            'appointment_time' => '10:00',
+            'duration' => '30',
+            'appointment_type' => 'consultation',
+            'chair_name' => 'Chair 1',
+        ], [], true);
+        $storeErrResp = $controller->store();
+        $this->assertSame(500, $storeErrResp->getStatusCode());
+        $storeErrJson = json_decode((string) $storeErrResp->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('EXECUTION_ERROR', $storeErrJson['code'] ?? null);
+
+        Services::resetSingle('validation');
+        $this->attachRequest($controller, 'appointment/15/update', [
+            'patient_id' => '5',
+            'appointment_date' => '2026-12-02',
+            'appointment_time' => '10:00',
+            'duration' => '30',
+            'appointment_type' => 'consultation',
+            'chair_name' => 'Chair 1',
+            'notes' => 'Retry test',
+        ], [], true);
+        $updErrResp = $controller->update(15);
+        $this->assertSame(500, $updErrResp->getStatusCode());
+
+        // 3. Appointment::create() with clinical_procedure_id exposes requiresUpcoming=true in booking-config
+        $createController = new class extends Appointment {
+            public function __construct() {}
+            protected function getUserDataForView(): array
+            {
+                return ['user' => (object) ['id' => 42], 'user_groups' => [], 'user_memberships' => []];
+            }
+            protected function view(string $name, array $data = [], array $options = []): string
+            {
+                return view('appointment/partials/studio_booking_fields', ['editing' => false, 'appointment' => []] + $data);
+            }
+        };
+        $this->setProtected($createController, Appointment::class, 'db', $db);
+        $this->setProtected($createController, Appointment::class, 'providerDirectoryService', $directory);
+        $this->setProtected($createController, Appointment::class, 'schedulingService', $spyScheduling);
+        $this->attachRequest($createController, 'appointment/create', [], ['clinical_procedure_id' => '44']);
+        $procView = $createController->create();
+        $this->assertSame(1, preg_match('/<script id="booking-config" type="application\/json">([\s\S]*?)<\/script>/', $procView, $pm));
+        $procCfg = json_decode($pm[1], true, 512, JSON_THROW_ON_ERROR);
+        $this->assertTrue($procCfg['requiresUpcoming'] ?? false);
+        $this->assertSame(44, $procCfg['clinicalProcedureId'] ?? null);
+
+        // 4. studio_create_dialog.php binds validated ISO initial date on [data-create-reconcile] and falls back safely on invalid date
+        helper('asset');
+        Services::resetSingle('renderer');
+        $studioIcon = static fn (string $name): string => '<svg data-icon="' . $name . '"></svg>';
+        $bookingContext = $directory->getBookingContext(7);
+        $dialogHtmlPast = view('appointment/partials/studio_create_dialog', [
+            'studioCanCreateAppointment' => true,
+            'studioIcon' => $studioIcon,
+            'selected_date' => '2026-11-30',
+            'clinic_today' => '2026-12-01',
+            'booking_context' => $bookingContext,
+        ]);
+        $decodedPast = html_entity_decode($dialogHtmlPast, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $this->assertStringContainsString('data-create-reconcile', $decodedPast);
+        $this->assertMatchesRegularExpression('/data-reconcile-base="[^"]*appointments"/', $decodedPast);
+        $this->assertStringContainsString('appointments?date=2026-11-30', $decodedPast);
+
+        Services::resetSingle('renderer');
+        $dialogHtmlInvalid = view('appointment/partials/studio_create_dialog', [
+            'studioCanCreateAppointment' => true,
+            'studioIcon' => $studioIcon,
+            'selected_date' => '2026-02-31',
+            'clinic_today' => '2026-12-01',
+            'booking_context' => $bookingContext,
+        ]);
+        $decodedInvalid = html_entity_decode($dialogHtmlInvalid, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $this->assertStringContainsString('appointments?date=2026-12-01', $decodedInvalid);
+        $this->assertStringNotContainsString('2026-02-31', $decodedInvalid);
+    }
 }

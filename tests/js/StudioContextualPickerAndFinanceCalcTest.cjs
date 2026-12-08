@@ -129,6 +129,7 @@ class MockNode {
       if (s === '[data-intake-close]') return this.hasAttribute('data-intake-close');
       if (s === 'footer>a') return this.tagName === 'A' && this.parentElement?.tagName === 'FOOTER';
       if (s === 'button[type=submit]') return this.tagName === 'BUTTON' && this.type === 'submit';
+      if (s === 'input:not([type=hidden])') return this.tagName === 'INPUT' && this.type !== 'hidden';
       if (s === 'input:not([type=hidden]):not([disabled])') return this.tagName === 'INPUT' && this.type !== 'hidden' && !this.disabled;
       if (s === 'select:not([disabled])') return this.tagName === 'SELECT' && !this.disabled;
       if (s === 'textarea:not([disabled])') return this.tagName === 'TEXTAREA' && !this.disabled;
@@ -428,4 +429,180 @@ class MockNode {
   assert.ok(desktopClearOffsetIdx >= 0 && responsiveClearOffsetIdx > desktopClearOffsetIdx, 'Responsive clear-target offset must follow desktop offset so it is not overridden');
 }
 
-console.log('StudioContextualPickerAndFinanceCalcTest: finance-calc charge preservation, contextual booking non-auto-open, keyboard/manual search, and >=44px CSS touch-target rules passed.');
+// 4. Studio booking modal reconciliation link binds validated submitted ISO date BEFORE request
+(async () => {
+  const dialogSource = fs.readFileSync(path.join(root, 'public/assets/js/studio-create-dialog.js'), 'utf8');
+
+  function buildBookingModalHarness({ initialHref = 'https://example.test/appointments?date=2026-12-08', reconcileBase = 'https://example.test/appointments', kind = 'appointment', fetchImpl }) {
+    const doc = new MockNode('document');
+    doc.documentElement = { dir: 'ltr' };
+    doc.createElement = (tag) => { const n = new MockNode(tag); n.owner = doc; return n; };
+    const trigger = new MockNode('a', { [kind === 'patient' ? 'data-patient-create-open' : 'data-booking-create-open']: '' });
+    const dialog = new MockNode('dialog', { id: kind === 'patient' ? 'patient-intake-dialog' : 'booking-create-dialog', 'data-studio-create-dialog': '' });
+    dialog.dataset = {
+      createKind: kind,
+      recordBase: kind === 'patient' ? 'https://example.test/patient/' : 'https://example.test/appointment/',
+      bookBase: 'https://example.test/appointment/create',
+      returnContext: kind === 'patient' ? 'patients' : 'appointments?date=2026-12-08',
+      uncertain: 'Unconfirmed write',
+      failed: 'Check fields',
+      denied: 'Request denied',
+    };
+    const form = new MockNode('form', { action: kind === 'patient' ? 'https://example.test/patient/store' : 'https://example.test/appointment/store' });
+    form.action = kind === 'patient' ? 'https://example.test/patient/store' : 'https://example.test/appointment/store';
+    form.reportValidity = () => true;
+
+    const feedback = new MockNode('div', { 'data-create-feedback': '' });
+    feedback.hidden = true;
+    const feedbackP = new MockNode('p');
+    const feedbackUl = new MockNode('ul');
+    const reconcile = new MockNode('a', { 'data-create-reconcile': '', href: initialHref });
+    reconcile.href = initialHref;
+    if (reconcileBase) reconcile.dataset.reconcileBase = reconcileBase;
+    reconcile.hidden = true;
+    reconcile.owner = doc;
+    feedback.append(feedbackP, feedbackUl, reconcile);
+
+    const discard = new MockNode('section', { 'data-create-discard': '' });
+    discard.hidden = true;
+    discard.append(new MockNode('button', { 'data-intake-keep': '' }), new MockNode('button', { 'data-intake-discard': '' }));
+
+    const success = new MockNode('section', { 'data-create-success': '' });
+    success.hidden = true;
+    const savedNameNode = new MockNode('p', { 'data-intake-saved-name': '' });
+    const recordLink = new MockNode('a', { 'data-intake-record': '' });
+    const anotherBtn = new MockNode('button', { 'data-intake-another': '' });
+    success.append(savedNameNode, recordLink);
+    if (kind === 'patient') success.append(new MockNode('a', { 'data-intake-book': '' }));
+
+    const footer = new MockNode('footer');
+    const fallbackLink = new MockNode('a', { href: 'https://example.test/appointment/create' });
+    const submitBtn = new MockNode('button', { type: 'submit' });
+    footer.append(fallbackLink, submitBtn);
+
+    const dateInput = new MockNode('input', { id: 'appointmentDate', type: 'date', name: 'appointment_date', value: '2026-12-08' });
+    const timeSelect = new MockNode('select', { id: 'appointmentTime', name: 'appointment_time', value: '10:00' });
+    timeSelect.value = '10:00';
+    const firstName = new MockNode('input', { id: 'firstName', type: 'text', name: 'first_name', value: 'Test' });
+    if (kind === 'patient') form.append(feedback, firstName, footer);
+    else form.append(feedback, dateInput, timeSelect, footer);
+    Object.defineProperty(form, 'elements', { get() { return form.querySelectorAll('input,select,textarea,button'); } });
+
+    dialog.append(form, discard, success, anotherBtn);
+    doc.append(trigger, dialog);
+
+    const events = [];
+    const beforeUnloadListeners = [];
+    const sandbox = {
+      window: { addEventListener: (t, fn) => { if (t === 'beforeunload') beforeUnloadListeners.push(fn); } },
+      document: {
+        ...doc,
+        querySelector: (sel) => doc.querySelector(sel),
+        querySelectorAll: (sel) => doc.querySelectorAll(sel),
+        addEventListener: (type, fn) => doc.addEventListener(type, fn),
+        dispatchEvent: (ev) => events.push(ev),
+        get activeElement() { return doc.activeElement; },
+        set activeElement(v) { doc.activeElement = v; },
+      },
+      location: { origin: 'https://example.test' },
+      URL,
+      FormData: class {
+        constructor(f) {
+          this.map = new Map();
+          for (const el of f.elements) {
+            if (el.name) this.map.set(el.name, el.value);
+          }
+        }
+        get(k) { return this.map.has(k) ? this.map.get(k) : null; }
+        set(k, v) { this.map.set(k, String(v)); }
+      },
+      AbortSignal: { timeout: () => ({}) },
+      Event: class { constructor(type, opts = {}) { this.type = type; this.bubbles = !!opts.bubbles; } },
+      CustomEvent: class { constructor(type, opts = {}) { this.type = type; this.detail = opts.detail; } },
+      fetch: fetchImpl,
+    };
+
+    vm.runInNewContext(dialogSource, sandbox);
+    return { doc, trigger, dialog, form, feedback, feedbackP, reconcile, fallbackLink, success, recordLink, anotherBtn, dateInput, events };
+  }
+
+  // (a) Lost response after commit on yesterday binds reconcile link BEFORE fetch, keeps uncertain write lock, and focuses reconcile link
+  let hrefSeenBeforeFetch = null;
+  let fetchCalls = 0;
+  const lostHarness = buildBookingModalHarness({
+    fetchImpl: () => {
+      fetchCalls++;
+      hrefSeenBeforeFetch = lostHarness.reconcile.getAttribute('href');
+      return Promise.reject(new Error('network drop after commit'));
+    },
+  });
+  lostHarness.doc.fire('click', { button: 0, target: lostHarness.trigger });
+  lostHarness.dateInput.value = '2026-12-07';
+  lostHarness.form.fire('submit');
+  await new Promise(setImmediate);
+
+  assert.equal(fetchCalls, 1, 'No automatic retry on uncertain write');
+  assert.equal(hrefSeenBeforeFetch, 'https://example.test/appointments?date=2026-12-07', 'Reconciliation link must bind submitted yesterday ISO date BEFORE fetch');
+  assert.equal(lostHarness.reconcile.getAttribute('href'), 'https://example.test/appointments?date=2026-12-07');
+  assert.equal(lostHarness.reconcile.hidden, false, 'Reconciliation link must be visible/discoverable after lost response');
+  assert.equal(lostHarness.doc.activeElement, lostHarness.reconcile, 'Reconciliation link must receive focus');
+  assert.equal(lostHarness.dateInput.disabled, true, 'Uncertain write must keep form fields locked');
+  assert.equal(lostHarness.fallbackLink.hidden, true, 'Fallback link must stay hidden on uncertain write');
+
+  // Re-opening while uncertain preserves locked uncertain state and yesterday reconciliation link
+  lostHarness.dialog.close();
+  lostHarness.doc.fire('click', { button: 0, target: lostHarness.trigger });
+  assert.equal(lostHarness.reconcile.getAttribute('href'), 'https://example.test/appointments?date=2026-12-07');
+  assert.equal(lostHarness.reconcile.hidden, false);
+
+  // (b) Invalid submitted date (e.g. 2026-02-31) does NOT overwrite valid default reconciliation date, and EXECUTION_ERROR triggers uncertain lock
+  const invalidHarness = buildBookingModalHarness({
+    fetchImpl: async () => ({
+      ok: false,
+      status: 500,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ success: false, code: 'EXECUTION_ERROR', message: 'Failed' }),
+    }),
+  });
+  invalidHarness.doc.fire('click', { button: 0, target: invalidHarness.trigger });
+  invalidHarness.dateInput.value = '2026-02-31';
+  invalidHarness.form.fire('submit');
+  await new Promise(setImmediate);
+  assert.equal(invalidHarness.reconcile.getAttribute('href'), 'https://example.test/appointments?date=2026-12-08', 'Non-ISO calendar date must not corrupt reconcile link');
+  assert.equal(invalidHarness.reconcile.hidden, false, 'EXECUTION_ERROR must trigger uncertain reconciliation lock');
+  assert.equal(invalidHarness.dateInput.disabled, true);
+
+  // (c) Successful yesterday booking keeps detail navigation and "Book another" resets reconcile link back to default date
+  const okHarness = buildBookingModalHarness({
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ success: true, id: 247 }),
+    }),
+  });
+  okHarness.doc.fire('click', { button: 0, target: okHarness.trigger });
+  okHarness.dateInput.value = '2026-12-07';
+  okHarness.form.fire('submit');
+  await new Promise(setImmediate);
+  assert.equal(okHarness.success.hidden, false);
+  assert.equal(okHarness.recordLink.href, 'https://example.test/appointment/247?return_to=appointments%3Fdate%3D2026-12-08');
+  assert.equal(okHarness.events.at(-1).type, 'studio:appointment-created');
+  okHarness.anotherBtn.fire('click');
+  assert.equal(okHarness.reconcile.getAttribute('href'), 'https://example.test/appointments?date=2026-12-08');
+
+  // (d) Patient intake dialog retains /patients reconciliation link and patient->appointment booking link
+  const patientHarness = buildBookingModalHarness({
+    kind: 'patient',
+    initialHref: 'https://example.test/patients',
+    reconcileBase: '',
+    fetchImpl: () => Promise.reject(new Error('network drop')),
+  });
+  patientHarness.doc.fire('click', { button: 0, target: patientHarness.trigger });
+  patientHarness.form.fire('submit');
+  await new Promise(setImmediate);
+  assert.equal(patientHarness.reconcile.getAttribute('href'), 'https://example.test/patients');
+  assert.equal(patientHarness.reconcile.hidden, false);
+
+  console.log('StudioContextualPickerAndFinanceCalcTest: finance-calc charge preservation, contextual booking non-auto-open, keyboard/manual search, >=44px CSS touch-target rules, and modal reconciliation date binding passed.');
+})().catch(err => { console.error(err); process.exitCode = 1; });

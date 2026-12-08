@@ -143,6 +143,11 @@ if ($scenario === 'edit') {
 } elseif ($scenario === 'create-dynamic') {
     $requested_date = '2026-12-07';
     $booking_context = ['enabled'=>true,'schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],'chair_options'=>[]];
+} elseif ($scenario === 'create-procedure') {
+    $clinic_today = '2026-12-07';
+    $requested_date = '2026-12-07';
+    $clinical_procedure_id = 44;
+    $booking_context = ['enabled'=>true,'schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],'chair_options'=>[]];
 } elseif ($scenario === 'create-errors') {
     $requested_date = '2026-12-07';
     $booking_context = ['enabled'=>true,'schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],'chair_options'=>[]];

@@ -7,10 +7,11 @@ const normalizeValidTime=value=>{const raw=String(value??'').trim();const match=
 const originalTime=normalizeValidTime(config.originalTime);
 const initialSelectedTime=normalizeValidTime(config.selectedTime)||String(config.selectedTime||'');
 const markReady=()=>{if(!initialized){initialized=true;time.form?.dispatchEvent(new Event('studio:initial-values-ready'));}};
+const hasClinicalProcedure=()=>{if(config.requiresUpcoming||Number(config.clinicalProcedureId)>0)return true;const procInput=(time.form||date?.form)?.querySelector?.('input[name="clinical_procedure_id"]');return /^[1-9]\d*$/.test(String(procInput?.value??'').trim());};
 function refreshCsrf(data){if(!data||typeof data.csrf_token!=='string'||!data.csrf_token)return;if(typeof window.refreshCsrfToken==='function')window.refreshCsrfToken(data.csrf_token);const name=document.querySelector('meta[name=csrf-name]')?.content,meta=document.querySelector('meta[name=csrf-token]');if(meta)meta.content=data.csrf_token;if(name)document.querySelectorAll('input[type=hidden]').forEach(input=>{if(input.name===name)input.value=data.csrf_token;});}
 function extractSlots(data){if(Array.isArray(data))return data;if(data&&Array.isArray(data.slots))return data.slots;if(data&&typeof data==='object')return Object.values(data).filter(row=>row&&typeof row==='object'&&'value'in row&&('display'in row||'label'in row));return [];}
 function options(rows,selected=''){const normSelected=normalizeValidTime(selected)||String(selected||'');time.replaceChildren(...rows.map(row=>new Option(row.label||row.display||'',row.value||'',false,String(row.value)===normSelected)));}
-function syncPastDateHint(){if(!pastHint)return;const msg=(!config.editing&&date?.value&&config.today&&date.value<config.today)?String(config.labels?.pastHint||''):'';pastHint.textContent=msg;pastHint.hidden=msg==='';}
+function syncPastDateHint(){if(!pastHint)return;const isPast=Boolean(!config.editing&&date?.value&&config.today&&date.value<config.today);if(!isPast){pastHint.textContent='';pastHint.hidden=true;return;}const msg=hasClinicalProcedure()?String(config.labels?.procedureRequiresUpcoming||''):String(config.labels?.pastHint||'');pastHint.textContent=msg;pastHint.hidden=msg==='';}
 async function load(){
  const owner=node.closest('dialog');if(owner&&!owner.open)return;
  syncPastDateHint();
@@ -27,6 +28,7 @@ async function load(){
   const url=new URL(config.url,location.origin);url.searchParams.set('date',date.value);url.searchParams.set('duration',duration.value);url.searchParams.set(resource.hasAttribute('data-appointment-provider')?'provider_user_id':'chair_name',resource.value);
   if(room)url.searchParams.set('room_id',room.value);
   if(config.editing)url.searchParams.set('intent','edit');
+  else if(hasClinicalProcedure()){url.searchParams.set('intent','upcoming');const procInput=(time.form||date?.form)?.querySelector?.('input[name="clinical_procedure_id"]');const procVal=String(procInput?.value??config.clinicalProcedureId??'').trim();if(/^[1-9]\d*$/.test(procVal))url.searchParams.set('clinical_procedure_id',procVal);}
   if(config.editing&&Number(config.id)>0&&typeof config.slotEditContext==='string'&&/^[a-f0-9]{64}$/.test(config.slotEditContext)){url.searchParams.set('exclude_id',String(config.id));url.searchParams.set('edit_context',config.slotEditContext);}
   const response=await fetch(url,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'},signal:abort.signal});
   let data=null;try{data=await response.json();}catch(_){data=null;}

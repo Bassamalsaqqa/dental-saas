@@ -275,6 +275,13 @@ class AppointmentSchedulingService
             ];
         }
 
+        $committed = false;
+        $committedId = null;
+        $verifiedAppointment = null;
+        $shouldQueueConfirmation = false;
+        $successCode = 'UPDATED';
+        $successMessage = 'Appointment updated successfully.';
+
         try {
             if (!$this->db->transBegin()) { throw new \RuntimeException('Booking transaction could not start.'); }
             // 8. Safe coarse clinic serialization: Lock active clinic row FOR UPDATE FIRST
@@ -433,24 +440,21 @@ class AppointmentSchedulingService
                     $logMsg = "Appointment notes updated for {$patientName} on {$existing['appointment_date']}";
                     $this->writeActivityLog($validClinicId, $validActorId, 'update', $id, $logMsg, $now);
 
-                    if ($this->db->transStatus() === false || $this->db->transDepth !== 1) {
+                    $verifiedAppointment = $this->readTenantAppointment($validClinicId, $id);
+                    if ($verifiedAppointment === null || $this->db->transStatus() === false || $this->db->transDepth !== 1) {
                         $this->db->transRollback();
                         return ['success' => false, 'code' => 'COMMIT_FAILED', 'message' => 'Transaction commit failed.'];
                     }
 
                     if (!$this->db->transCommit()) { throw new \RuntimeException('Booking commit failed.'); }
-
-                    $freshAppointment = $this->db->table('appointments')->where('id', $id)->get()->getRowArray();
-                    return [
-                        'success'     => true,
-                        'code'        => 'UPDATED',
-                        'message'     => 'Appointment updated successfully.',
-                        'id'          => $id,
-                        'appointment' => $freshAppointment,
-                    ];
+                    $committed = true;
+                    $committedId = $id;
+                    $successCode = 'UPDATED';
+                    $successMessage = 'Appointment updated successfully.';
                 }
             }
 
+            if (!$committed) {
             // 14. Booking target fields (Create or Reschedulable Update)
             $date = ($id !== null && !isset($input['appointment_date']))
                 ? (string) $existing['appointment_date']
@@ -762,35 +766,21 @@ class AppointmentSchedulingService
 
             $this->writeActivityLog($validClinicId, $validActorId, $actionLog, $appointmentId, $logMsg, $now);
 
+            $verifiedAppointment = $this->readTenantAppointment($validClinicId, $appointmentId);
+
             // 21. Check transaction status and transDepth exactly 1 before commit
-            if ($this->db->transStatus() === false || $this->db->transDepth !== 1) {
+            if ($verifiedAppointment === null || $this->db->transStatus() === false || $this->db->transDepth !== 1) {
                 $this->db->transRollback();
                 return ['success' => false, 'code' => 'COMMIT_FAILED', 'message' => 'Transaction commit failed.'];
             }
 
             if (!$this->db->transCommit()) { throw new \RuntimeException('Booking commit failed.'); }
-
-            // 22. Post-commit operations (only after actual commit success)
-            $freshAppointment = $this->db->table('appointments')->where('id', $appointmentId)->get()->getRowArray();
-
-            if ($targetState === ClinicTemporalPolicyService::STATE_UPCOMING) {
-                try {
-                    $this->whatsAppWorkflowService->queueAppointmentConfirmation($validClinicId, $appointmentId, $validActorId);
-                } catch (\Throwable $e) {
-                    log_message('warning', 'WhatsApp confirmation enqueue failed: event=APPOINTMENT_WHATSAPP_CONFIRMATION_FAILED appointment_id={appointment_id} exception={exception}', [
-                        'appointment_id' => $appointmentId,
-                        'exception' => get_class($e),
-                    ]);
-                }
+            $committed = true;
+            $committedId = $appointmentId;
+            $shouldQueueConfirmation = ($targetState === ClinicTemporalPolicyService::STATE_UPCOMING);
+            $successCode = ($id === null) ? 'CREATED' : 'UPDATED';
+            $successMessage = ($id === null) ? 'Appointment created successfully.' : 'Appointment updated successfully.';
             }
-
-            return [
-                'success'     => true,
-                'code'        => ($id === null) ? 'CREATED' : 'UPDATED',
-                'message'     => ($id === null) ? 'Appointment created successfully.' : 'Appointment updated successfully.',
-                'id'          => $appointmentId,
-                'appointment' => $freshAppointment,
-            ];
 
         } catch (\Throwable $e) {
             log_message('error', 'Appointment scheduling transaction failed: {type}', ['type' => get_class($e)]);
@@ -803,6 +793,57 @@ class AppointmentSchedulingService
                 'message' => 'The appointment could not be saved. Please reload and try again.',
             ];
         }
+
+        // 22. Post-commit operations (only after actual commit success; never roll back or fail a committed write)
+        $freshAppointment = $verifiedAppointment;
+        try {
+            $postCommitRow = $this->readTenantAppointment($validClinicId, (int) $committedId);
+            if ($postCommitRow !== null) {
+                $freshAppointment = $postCommitRow;
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', 'Post-commit appointment read failed: event=APPOINTMENT_POST_COMMIT_READ_FAILED appointment_id={appointment_id} exception={exception}', [
+                'appointment_id' => $committedId,
+                'exception' => get_class($e),
+            ]);
+        }
+
+        if ($shouldQueueConfirmation) {
+            try {
+                $this->whatsAppWorkflowService->queueAppointmentConfirmation($validClinicId, (int) $committedId, $validActorId);
+            } catch (\Throwable $e) {
+                log_message('warning', 'WhatsApp confirmation enqueue failed: event=APPOINTMENT_WHATSAPP_CONFIRMATION_FAILED appointment_id={appointment_id} exception={exception}', [
+                    'appointment_id' => $committedId,
+                    'exception' => get_class($e),
+                ]);
+            }
+        }
+
+        return [
+            'success'     => true,
+            'code'        => $successCode,
+            'message'     => $successMessage,
+            'id'          => $committedId,
+            'appointment' => $freshAppointment,
+        ];
+    }
+
+    /**
+     * Read a tenant-scoped appointment row verified for clinic ownership.
+     */
+    protected function readTenantAppointment(int $clinicId, int $appointmentId): ?array
+    {
+        $row = $this->db->table('appointments')
+            ->where('id', $appointmentId)
+            ->where('clinic_id', $clinicId)
+            ->get()
+            ->getRowArray();
+
+        if (!is_array($row) || (int) ($row['id'] ?? 0) !== $appointmentId || (int) ($row['clinic_id'] ?? 0) !== $clinicId) {
+            return null;
+        }
+
+        return $row;
     }
 
     /**
@@ -835,8 +876,9 @@ class AppointmentSchedulingService
         $isEditAdvice = ($intent === 'edit')
             || $excludeId !== null
             || ($editContextToken !== null && trim($editContextToken) !== '');
+        $upcomingOnly = $isEditAdvice || ($intent === 'upcoming');
 
-        if ($isEditAdvice && !$requireBookableResources && $date < $today) {
+        if ($upcomingOnly && !$requireBookableResources && $date < $today) {
             return [];
         }
 
@@ -867,11 +909,13 @@ class AppointmentSchedulingService
             }
         }
 
-        if ($isEditAdvice && $dynamicEnabled && $date < $today) {
+        if ($upcomingOnly && $dynamicEnabled && $date < $today) {
             return [];
         }
 
-        $validExcludeId = (new AppointmentSlotEditContext($this->db))->resolve($validClinicId, $excludeId, $editContextToken, $now);
+        $validExcludeId = $isEditAdvice
+            ? (new AppointmentSlotEditContext($this->db))->resolve($validClinicId, $excludeId, $editContextToken, $now)
+            : null;
         if ($dynamicEnabled) {
             $effectiveWindows = $clinicOnly
                 ? ClinicScheduleAvailabilityService::resolveClinicOnlyWindows($date, $this->clinicSettings->hours($validClinicId), $this->scheduleService->getProfile($validClinicId, $validProvId), true)[0]
@@ -907,8 +951,8 @@ class AppointmentSchedulingService
                 for ($currMin = $wStartMin; ($currMin + $validDuration) <= $wEndMin; $currMin += $slotIncrement) {
                     $slotTime = sprintf('%02d:%02d', intdiv($currMin, 60), $currMin % 60);
 
-                    // Rescheduling advice stays upcoming-only; new creation allows past and ongoing slots.
-                    if ($isEditAdvice && $date === $today && !ClinicTemporalPolicyService::isUpcoming($date, $slotTime, $validDuration, $tz, $now)) {
+                    // Rescheduling and procedure-linked creation advice stay upcoming-only; ordinary creation allows past and ongoing slots.
+                    if ($upcomingOnly && $date === $today && !ClinicTemporalPolicyService::isUpcoming($date, $slotTime, $validDuration, $tz, $now)) {
                         continue;
                     }
 
@@ -950,7 +994,7 @@ class AppointmentSchedulingService
             }
             return [];
         }
-        if ($isEditAdvice && $date < $today) {
+        if ($upcomingOnly && $date < $today) {
             return [];
         }
 
@@ -987,8 +1031,8 @@ class AppointmentSchedulingService
         for ($currMin = $wStartMin; ($currMin + $validDuration) <= $wEndMin; $currMin += $slotIncrement) {
             $slotTime = sprintf('%02d:%02d', intdiv($currMin, 60), $currMin % 60);
 
-            // Rescheduling advice stays upcoming-only; new creation allows past and ongoing slots.
-            if ($isEditAdvice && $date === $today && !ClinicTemporalPolicyService::isUpcoming($date, $slotTime, $validDuration, $tz, $now)) {
+            // Rescheduling and procedure-linked creation advice stay upcoming-only; ordinary creation allows past and ongoing slots.
+            if ($upcomingOnly && $date === $today && !ClinicTemporalPolicyService::isUpcoming($date, $slotTime, $validDuration, $tz, $now)) {
                 continue;
             }
 
