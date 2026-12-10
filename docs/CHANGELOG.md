@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-10 — Accepted schema-metadata latency correction; activation held
+
+The reviewed two stages installed 73 tables / 84 migration records with the original 10,205 rows and old history preserved. Native postflight exposed a slow metadata JOIN; service was safely reopened with both new features OFF while a targeted fix was prepared. Root accepted two scoped catalog reads retaining the same validation rules: canonical 353 PHP tests / 4,688 assertions and five JS suites passed, with 28 isolated SQL tests / 440 assertions and root 5/646 independent checks. Native full validation measured about 1.3–1.9ms per store rather than roughly one second. The query fix still needs publication, a fresh 73/84-compatible packet/checkpoint, live HTTP speed checks and conditional activation. No business-data rewrite or new feature scope.
+
 ## 2026-12-10 — Accepted native parent compatibility correction
 
 The exact unsigned finance tenant parent can be historically nullable or stricter NOT NULL; new child schemas remain strict and malformed nullability is rejected. This source-only fix adds captured MariaDB 12.3.4 metadata coverage, with 348 PHP tests / 4,042 assertions plus five JS suites passing. Both isolated SQL parent variants preserved original records through staged migration/reentry. The previous attempt stopped before DDL and normal operation was restored unchanged; publication and the new exact source release precede a controlled retry. No customer-column alteration or history rewrite.

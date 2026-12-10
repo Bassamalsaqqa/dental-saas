@@ -167,18 +167,33 @@ final class StagedEvidenceSchema
             }
         }
 
-        $foreign = [];
+        // Separate scoped catalog reads avoid the expensive metadata join on MariaDB.
+        $name = $this->db->prefixTable($table);
+        $parts = $this->db->query(
+            'SELECT CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME,
+                REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE
+             WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND REFERENCED_TABLE_NAME IS NOT NULL
+             ORDER BY ORDINAL_POSITION', [$name]
+        )->getResultArray();
+        $rules = [];
         foreach ($this->db->query(
-            'SELECT k.CONSTRAINT_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_SCHEMA, k.REFERENCED_TABLE_NAME,
-                k.REFERENCED_COLUMN_NAME, r.DELETE_RULE, r.UPDATE_RULE
-             FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r
-             ON r.CONSTRAINT_SCHEMA=k.CONSTRAINT_SCHEMA AND r.TABLE_NAME=k.TABLE_NAME AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME
-             WHERE k.TABLE_SCHEMA=DATABASE() AND k.TABLE_NAME=? ORDER BY k.ORDINAL_POSITION',
-            [$this->db->prefixTable($table)]
-        )->getResultArray() as $part) {
-            $foreign[$part['CONSTRAINT_NAME']][] = $part;
+            'SELECT CONSTRAINT_NAME, DELETE_RULE, UPDATE_RULE FROM information_schema.REFERENTIAL_CONSTRAINTS
+             WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME=?', [$name]
+        )->getResultArray() as $rule) {
+            if (isset($rules[$rule['CONSTRAINT_NAME']])) {
+                throw new RuntimeException("Duplicate foreign key rule on {$table}.");
+            }
+            $rules[$rule['CONSTRAINT_NAME']] = $rule;
         }
-        if (count($foreign) !== count($definition['foreign'])) {
+        $foreign = [];
+        foreach ($parts as $part) {
+            $rule = $rules[$part['CONSTRAINT_NAME']] ?? null;
+            if ($rule === null) {
+                throw new RuntimeException("Missing foreign key rule on {$table}.");
+            }
+            $foreign[$part['CONSTRAINT_NAME']][] = $part + $rule;
+        }
+        if (count($foreign) !== count($definition['foreign']) || count($foreign) !== count($rules)) {
             throw new RuntimeException("Unexpected foreign keys on {$table}.");
         }
         foreach ($definition['foreign'] as $key => [$parent, $owner, $child]) {
