@@ -19,8 +19,15 @@ async function load(){
  const desiredTime=initialized?(normalizeValidTime(time.value)||initialSelectedTime):initialSelectedTime;
  const version=++request;abort?.abort();abort=new AbortController();feedback.hidden=true;retry.hidden=true;
  const unchangedContext=Boolean(config.editing&&config.reschedulable===true&&originalTime!==''&&date.value===config.originalDate&&Number(duration.value)===Number(config.originalDuration)&&String(resource?.value??'')===String(config.originalResource??'')&&(!room||String(room.value)===String(config.originalRoom??'')));
+ const currentSlot={value:originalTime,display:originalTime+' ('+config.labels.current+')'};
+ function showAvailabilityError(message,resourceUnavailable=false){
+  const preserveSavedTime=unchangedContext&&resourceUnavailable;
+  options(preserveSavedTime?[currentSlot]:[{value:'',label:message}],preserveSavedTime?originalTime:'');
+  time.disabled=!preserveSavedTime;feedback.textContent=message;feedback.hidden=false;retry.hidden=false;
+  if(preserveSavedTime)markReady();
+ }
  if(!date.value||!duration.value||!resource?.value||resource.disabled||(room&&(!room.value||room.disabled))){
-  if(unchangedContext){options([{value:'',label:config.labels.select},{value:originalTime,display:originalTime+' ('+config.labels.current+')'}],desiredTime||originalTime);time.disabled=false;markReady();return;}
+  if(unchangedContext){options([{value:'',label:config.labels.select},currentSlot],desiredTime||originalTime);time.disabled=false;markReady();return;}
   options([{value:'',label:config.labels.prerequisites}]);time.disabled=true;return;
  }
  options([{value:'',label:config.labels.loading}]);time.disabled=true;
@@ -35,13 +42,13 @@ async function load(){
   if(version!==request)return;
   if(data===null||typeof data!=='object')throw new Error('Invalid availability response');
   refreshCsrf(data);
-  if(!response.ok||(data&&typeof data.error==='string'&&data.error!=='')){const msg=(data&&typeof data.error==='string'&&data.error)?data.error:config.labels.failed;options([{value:'',label:msg}]);feedback.textContent=msg;feedback.hidden=false;retry.hidden=false;time.disabled=true;return;}
+  if(!response.ok||(data&&typeof data.error==='string'&&data.error!=='')){const msg=(data&&typeof data.error==='string'&&data.error)?data.error:config.labels.failed;showAvailabilityError(msg,data.code==='RESOURCE_UNAVAILABLE');return;}
   const slots=extractSlots(data).map(row=>{const norm=normalizeValidTime(row.value);return norm?{...row,value:norm}:row;});
-  if(unchangedContext&&!slots.some(row=>normalizeValidTime(row.value)===originalTime))slots.push({value:originalTime,display:originalTime+' ('+config.labels.current+')'});
+  if(unchangedContext&&!slots.some(row=>normalizeValidTime(row.value)===originalTime))slots.push(currentSlot);
   options([{value:'',label:slots.length?config.labels.select:config.labels.empty},...slots],desiredTime);time.disabled=false;markReady();
  }catch(error){
   if(error.name==='AbortError'||version!==request)return;
-  options([{value:'',label:config.labels.failed}]);feedback.textContent=config.labels.failed;feedback.hidden=false;retry.hidden=false;time.disabled=true;
+  showAvailabilityError(config.labels.failed);
  }
 }
 node.closest('dialog')?.addEventListener('studio:create-open',load);document.addEventListener('studio:appointment-created',()=>{const notice=document.getElementById('booking-created-refresh');if(notice)notice.hidden=false;});

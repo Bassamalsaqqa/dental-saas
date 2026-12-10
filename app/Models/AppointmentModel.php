@@ -94,9 +94,14 @@ class AppointmentModel extends TenantAwareModel
         return $data;
     }
 
+    public function scheduleBuilder(?int $clinicId = null, ?string $start = null, ?string $end = null): \CodeIgniter\Database\BaseBuilder
+    {
+        return (new \App\Services\AppointmentEffectiveSchedule($this->db))->builder(clinicId: $clinicId, start: $start, end: $end);
+    }
+
     public function getAppointmentsByClinic($clinicId, $limit = 10, $offset = 0, $search = '', $status = '')
     {
-        $query = $this->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
+        $query = $this->scheduleBuilder()->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
             ->join('patients', 'patients.id = appointments.patient_id')
             ->where('appointments.clinic_id', $clinicId)
             ->where('patients.clinic_id', $clinicId); // Extra join guard
@@ -121,7 +126,7 @@ class AppointmentModel extends TenantAwareModel
         return $query->orderBy('appointment_date', 'DESC')
             ->orderBy('appointment_time', 'ASC')
             ->limit($limit, $offset)
-            ->findAll();
+            ->get()->getResultArray();
     }
 
     public function countAppointmentsByClinic($clinicId, $search = '', $status = '')
@@ -155,7 +160,7 @@ class AppointmentModel extends TenantAwareModel
     public function getAppointmentStatsByClinic($clinicId)
     {
         try {
-            $base = $this->db->table('appointments')
+            $base = $this->scheduleBuilder()
                 ->where('clinic_id', $clinicId);
 
             return [
@@ -180,7 +185,7 @@ class AppointmentModel extends TenantAwareModel
     public function getUpcomingAppointmentsByClinic($clinicId, $limit = 10)
     {
         try {
-            return $this->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
+            return $this->scheduleBuilder()->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
                 ->join('patients', 'patients.id = appointments.patient_id')
                 ->where('appointments.clinic_id', $clinicId)
                 ->where('patients.clinic_id', $clinicId)
@@ -189,7 +194,7 @@ class AppointmentModel extends TenantAwareModel
                 ->orderBy('appointments.appointment_date', 'ASC')
                 ->orderBy('appointments.appointment_time', 'ASC')
                 ->limit($limit)
-                ->findAll();
+                ->get()->getResultArray();
         } catch (\Exception $e) {
             log_message('error', 'Upcoming appointments error: ' . $e->getMessage());
             return [];
@@ -198,18 +203,18 @@ class AppointmentModel extends TenantAwareModel
 
     public function getAppointmentsByDateByClinic($clinicId, $date)
     {
-        return $this->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
+        return $this->scheduleBuilder((int) $clinicId, $date, $date)->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
             ->join('patients', 'patients.id = appointments.patient_id')
             ->where('appointments.clinic_id', $clinicId)
             ->where('patients.clinic_id', $clinicId) // Join guard
             ->where('appointments.appointment_date', $date)
             ->orderBy('appointment_time', 'ASC')
-            ->findAll();
+            ->get()->getResultArray();
     }
 
     public function getFutureAppointmentsByClinic($clinicId, $limit = 5)
     {
-        return $this->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
+        return $this->scheduleBuilder()->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
             ->join('patients', 'patients.id = appointments.patient_id')
             ->where('appointments.clinic_id', $clinicId)
             ->where('patients.clinic_id', $clinicId)
@@ -218,12 +223,12 @@ class AppointmentModel extends TenantAwareModel
             ->orderBy('appointments.appointment_date', 'ASC')
             ->orderBy('appointments.appointment_time', 'ASC')
             ->limit($limit)
-            ->findAll();
+            ->get()->getResultArray();
     }
 
     public function countFutureAppointmentsByClinic($clinicId): int
     {
-        return $this->where('clinic_id', $clinicId)
+        return $this->scheduleBuilder()->where('clinic_id', $clinicId)
             ->where('appointment_date >', date('Y-m-d'))
             ->whereIn('status', ['scheduled', 'confirmed'])
             ->countAllResults();
@@ -231,7 +236,7 @@ class AppointmentModel extends TenantAwareModel
 
     public function getCalendarAppointmentsByClinic($clinicId, $startDate, $endDate)
     {
-        return $this->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email, users.first_name as creator_first_name, users.last_name as creator_last_name')
+        return $this->scheduleBuilder((int) $clinicId, $startDate, $endDate)->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email, users.first_name as creator_first_name, users.last_name as creator_last_name')
             ->join('patients', 'patients.id = appointments.patient_id')
             ->join('users', 'users.id = appointments.created_by', 'left')
             ->where('appointments.clinic_id', $clinicId)
@@ -240,7 +245,7 @@ class AppointmentModel extends TenantAwareModel
             ->where('appointment_date <=', $endDate)
             ->orderBy('appointment_date', 'ASC')
             ->orderBy('appointment_time', 'ASC')
-            ->findAll();
+            ->get()->getResultArray();
     }
 
     public function getAppointmentWithPatient($appointmentId, $clinicId = null)
@@ -340,7 +345,7 @@ class AppointmentModel extends TenantAwareModel
             $nowTime = date('H:i:s');
         }
 
-        return $this->select('appointments.*')
+        return $this->scheduleBuilder((int) $clinicId, $today)->select('appointments.*')
             ->where('appointments.clinic_id', $clinicId)
             ->where('appointments.patient_id', $patientId)
             ->groupStart()
@@ -353,7 +358,7 @@ class AppointmentModel extends TenantAwareModel
             ->whereIn('appointments.status', ['scheduled', 'confirmed'])
             ->orderBy('appointments.appointment_date', 'ASC')
             ->orderBy('appointments.appointment_time', 'ASC')
-            ->first();
+            ->limit(1)->get()->getRowArray();
     }
 
     public function getUpcomingAppointments($limit = 10)
@@ -443,10 +448,11 @@ class AppointmentModel extends TenantAwareModel
             return PHP_INT_MAX;
         }
 
-        $builder = $this->db->table('appointments');
+        $schedule = new \App\Services\AppointmentEffectiveSchedule($this->db);
+        $builder = $schedule->builder(clinicId: (int) $clinicId, start: $date, end: $date);
         $builder->where('clinic_id', $clinicId);
         $builder->where('appointments.appointment_date', $date);
-        $builder->where('status !=', 'cancelled');
+        $builder->where($schedule->participates(), null, false);
         if ($chairName !== '') {
             $builder->where('chair_name', $chairName);
         }

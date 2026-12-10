@@ -132,6 +132,8 @@
     const syncClinicalChargePicker = () => {
       const transactionType = transactionTypeSelect?.value || form.querySelector('[name="transaction_type"][type="hidden"]')?.value || '';
       const isInvoice = transactionType === 'invoice';
+      const invoiceHelp = field('[data-invoice-only]');
+      if (invoiceHelp) invoiceHelp.hidden = !isInvoice;
       if (chargePicker) {
         chargePicker.classList.toggle('hidden', !isInvoice);
       }

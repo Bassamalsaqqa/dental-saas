@@ -365,89 +365,6 @@ class Reports extends BaseController
         return $rows;
     }
 
-    private function summarizePatientBalances(array $rows): array
-    {
-        $summary = [
-            'balance_due_total' => 0.0,
-            'open_invoices' => 0,
-            'patients_with_balance' => 0,
-            'overdue_balance_total' => 0.0,
-        ];
-
-        $patientBuckets = [];
-
-        foreach ($rows as $row) {
-            $balanceDue = (float) ($row['balance_due'] ?? 0);
-            if ($balanceDue <= 0) {
-                continue;
-            }
-
-            $summary['balance_due_total'] += $balanceDue;
-            $summary['open_invoices']++;
-
-            if (((int) ($row['days_past_due'] ?? 0)) > 0) {
-                $summary['overdue_balance_total'] += $balanceDue;
-            }
-
-            $patientId = (int) ($row['patient_id'] ?? 0);
-            if ($patientId > 0) {
-                $patientBuckets[$patientId] = true;
-            }
-        }
-
-        $summary['patients_with_balance'] = count($patientBuckets);
-
-        return $summary;
-    }
-
-    private function buildTopBalancePatients(array $rows, int $limit = 8): array
-    {
-        $grouped = [];
-
-        foreach ($rows as $row) {
-            $patientId = (int) ($row['patient_id'] ?? 0);
-            if ($patientId <= 0) {
-                continue;
-            }
-
-            if (!isset($grouped[$patientId])) {
-                $fullName = trim((string) (($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? '')));
-                $grouped[$patientId] = [
-                    'patient_id' => $patientId,
-                    'patient_number' => (string) ($row['patient_number'] ?? ''),
-                    'full_name' => $fullName !== '' ? $fullName : ('Patient #' . $patientId),
-                    'open_invoices' => 0,
-                    'balance_due' => 0.0,
-                    'overdue_balance' => 0.0,
-                    'max_days_past_due' => 0,
-                    'row_href' => base_url('patient/' . $patientId),
-                ];
-            }
-
-            $balanceDue = (float) ($row['balance_due'] ?? 0);
-            $daysPastDue = max(0, (int) ($row['days_past_due'] ?? 0));
-            $grouped[$patientId]['open_invoices']++;
-            $grouped[$patientId]['balance_due'] += $balanceDue;
-            $grouped[$patientId]['max_days_past_due'] = max($grouped[$patientId]['max_days_past_due'], $daysPastDue);
-
-            if ($daysPastDue > 0) {
-                $grouped[$patientId]['overdue_balance'] += $balanceDue;
-            }
-        }
-
-        $rows = array_values($grouped);
-        usort($rows, static function (array $a, array $b): int {
-            $balanceComparison = ($b['balance_due'] <=> $a['balance_due']);
-            if ($balanceComparison !== 0) {
-                return $balanceComparison;
-            }
-
-            return $b['max_days_past_due'] <=> $a['max_days_past_due'];
-        });
-
-        return array_slice($rows, 0, $limit);
-    }
-
     private function buildDetailTables(string $reportType, array $reports): array
     {
         $patientLabelMap = $this->buildPatientLabelMap(array_merge(
@@ -466,13 +383,14 @@ class Reports extends BaseController
                 $overviewExamRows = $this->applyPatientLabels($reports['detail_rows']['examinations'] ?? [], $patientLabelMap);
                 $overviewAppointmentRows = $this->applyPatientLabels($reports['detail_rows']['appointments'] ?? [], $patientLabelMap);
                 return [
-                    $this->makeDetailTable('overview_finance_transactions', lang('TenantMisc.overviewRevenueTransactions'), [
+                    $this->makeDetailTable('overview_finance_transactions', lang('Finance.moneyReceived'), [
                         ['key' => 'month_label', 'label' => lang('TenantMisc.month')],
                         ['key' => 'transaction_id', 'label' => lang('TenantMisc.transaction')],
                         ['key' => 'patient_id', 'label' => lang('TenantMisc.patient')],
                         ['key' => 'payment_method', 'label' => lang('TenantMisc.paymentMethodFinance')],
                         ['key' => 'payment_status', 'label' => lang('TenantMisc.status')],
                         ['key' => 'total_amount', 'label' => lang('TenantMisc.totalAmount')],
+                        ['key' => 'report_date', 'label' => lang('TenantMisc.reportDate')],
                         ['key' => 'created_at', 'label' => lang('TenantMisc.created')],
                     ], $overviewFinanceRows),
                     $this->makeDetailTable('overview_examinations', lang('TenantMisc.overviewExaminations'), [
@@ -897,25 +815,19 @@ class Reports extends BaseController
             return $this->getBasicReports();
         }
 
-        $monthlyRevenueData = $this->getMonthlyRevenueData($startDate, $endDate);
+        $cash = new \App\Services\FinanceCashReadService($this->db);
+        $closingReceipts = $cash::filterEvents($cash->ledger((int) $clinicId, null, $endDate)['rows'], '', 'in');
+        $periodReceipts = array_values(array_filter(
+            $closingReceipts, static fn(array $row): bool => $row['report_date'] >= $startDate
+        ));
+        $monthlyRevenueData = $this->groupFinanceCashLedgerByMonth($periodReceipts);
         $examinationTypesData = $this->getExaminationTypesData($startDate, $endDate);
         $appointmentStatusData = $this->getAppointmentStatusData($startDate, $endDate);
-        
-        $totalRevenueStats = $this->financeModel->getFinanceStatsByClinic($clinicId);
-        $periodRevenueStats = $this->financeModel->getFinanceStatsByClinic($clinicId, $startDate, $endDate);
-        $startDateTime = $startDate . ' 00:00:00';
-        $endDateTime = $endDate . ' 23:59:59';
-
-        $overviewFinanceTransactions = $this->financeModel
-            ->where('clinic_id', $clinicId)
-            ->where('created_at >=', $startDateTime)
-            ->where('created_at <=', $endDateTime)
-            ->orderBy('created_at', 'DESC')
-            ->findAll(250);
-        foreach ($overviewFinanceTransactions as &$txn) {
-            $txn['month_label'] = !empty($txn['created_at']) ? date('M Y', strtotime((string) $txn['created_at'])) : '';
-        }
-        unset($txn);
+        $overviewFinanceTransactions = array_map(static fn(array $row): array => $row + [
+            'transaction_id' => $row['reference'],
+            'total_amount' => $row['signed_amount_base'],
+            'month_label' => date('M Y', strtotime($row['report_date'])),
+        ], array_slice($periodReceipts, 0, 250));
 
         $overviewExaminations = $this->examinationModel
             ->where('clinic_id', $clinicId)
@@ -924,12 +836,12 @@ class Reports extends BaseController
             ->orderBy('examination_date', 'DESC')
             ->findAll(250);
 
-        $overviewAppointments = $this->appointmentModel
+        $overviewAppointments = $this->appointmentModel->scheduleBuilder((int) $clinicId, $startDate, $endDate)
             ->where('clinic_id', $clinicId)
             ->where('appointment_date >=', $startDate)
             ->where('appointment_date <=', $endDate)
             ->orderBy('appointment_date', 'DESC')
-            ->findAll(250);
+            ->limit(250)->get()->getResultArray();
 
         $result = [
             'summary' => [
@@ -938,9 +850,9 @@ class Reports extends BaseController
                 'total_examinations' => $this->examinationModel->where('clinic_id', $clinicId)->countAllResults(),
                 'examinations_this_period' => $this->examinationModel->where('clinic_id', $clinicId)->where('examination_date >=', $startDate)->where('examination_date <=', $endDate)->countAllResults(),
                 'total_appointments' => $this->appointmentModel->where('clinic_id', $clinicId)->countAllResults(),
-                'appointments_this_period' => $this->appointmentModel->where('clinic_id', $clinicId)->where('appointment_date >=', $startDate)->where('appointment_date <=', $endDate)->countAllResults(),
-                'total_revenue' => $totalRevenueStats['total_revenue'] ?? 0,
-                'revenue_this_period' => $periodRevenueStats['total_revenue'] ?? 0,
+                'appointments_this_period' => $this->appointmentModel->scheduleBuilder()->where('clinic_id', $clinicId)->where('appointment_date >=', $startDate)->where('appointment_date <=', $endDate)->countAllResults(),
+                'total_revenue' => round(array_sum(array_column($closingReceipts, 'signed_amount_base')), 2),
+                'revenue_this_period' => round(array_sum(array_column($periodReceipts, 'signed_amount_base')), 2),
             ],
             'charts' => [
                 'monthly_patients' => $this->getMonthlyPatientsData($startDate, $endDate),
@@ -958,14 +870,14 @@ class Reports extends BaseController
         if ($compareWindow && !empty($compareWindow['start_date']) && !empty($compareWindow['end_date'])) {
             $compareStart = (string) $compareWindow['start_date'];
             $compareEnd = (string) $compareWindow['end_date'];
-            $compareRevenueStats = $this->financeModel->getFinanceStatsByClinic($clinicId, $compareStart, $compareEnd);
+            $compareCash = $cash->ledger((int) $clinicId, $compareStart, $compareEnd)['summary'];
             $result['comparison'] = [
                 'label' => $compareStart . ' to ' . $compareEnd,
                 'summary' => [
                     'new_patients' => $this->patientModel->where('clinic_id', $clinicId)->where('created_at >=', $compareStart . ' 00:00:00')->where('created_at <=', $compareEnd . ' 23:59:59')->countAllResults(),
                     'examinations_this_period' => $this->examinationModel->where('clinic_id', $clinicId)->where('examination_date >=', $compareStart)->where('examination_date <=', $compareEnd)->countAllResults(),
-                    'appointments_this_period' => $this->appointmentModel->where('clinic_id', $clinicId)->where('appointment_date >=', $compareStart)->where('appointment_date <=', $compareEnd)->countAllResults(),
-                    'revenue_this_period' => $compareRevenueStats['total_revenue'] ?? 0,
+                    'appointments_this_period' => $this->appointmentModel->scheduleBuilder()->where('clinic_id', $clinicId)->where('appointment_date >=', $compareStart)->where('appointment_date <=', $compareEnd)->countAllResults(),
+                    'revenue_this_period' => $compareCash['inflow_total'],
                 ],
             ];
         }
@@ -993,21 +905,23 @@ class Reports extends BaseController
             $patientsQuery->where('id', (int) $filters['patient_id']);
         }
 
-        $balanceRows = $this->getHistoricalAccountsReceivableAgingDetail((int) $clinicId, $endDate, 250);
-        if (!empty($filters['patient_id'])) {
-            $selectedPatientId = (int) $filters['patient_id'];
-            $balanceRows = array_values(array_filter($balanceRows, static function (array $row) use ($selectedPatientId): bool {
-                return (int) ($row['patient_id'] ?? 0) === $selectedPatientId;
-            }));
+        $snapshot = (new \App\Services\FinanceObligationReadService($this->db))->patientSnapshot(
+            (int) $clinicId,
+            $endDate,
+            isset($filters['patient_id']) ? (int) $filters['patient_id'] : null
+        );
+        foreach ($snapshot['top'] as &$row) {
+            $row['row_href'] = base_url('patient/' . (int) $row['patient_id']);
         }
+        unset($row);
 
         return [
             'patients' => $patientsQuery->findAll(),
             'age_groups' => $this->getAgeGroupData($filters),
             'gender_distribution' => $this->getGenderDistributionData($startDate, $endDate, $filters),
             'new_vs_returning' => $this->getNewVsReturningData($startDate, $endDate, $filters),
-            'financial_snapshot' => $this->summarizePatientBalances($balanceRows),
-            'top_balance_patients' => $this->buildTopBalancePatients($balanceRows, 8),
+            'financial_snapshot' => $snapshot['summary'],
+            'top_balance_patients' => $snapshot['top'],
         ];
     }
 
@@ -1054,7 +968,7 @@ class Reports extends BaseController
             ];
         }
 
-        $appointmentsQuery = $this->appointmentModel
+        $appointmentsQuery = $this->appointmentModel->scheduleBuilder((int) $clinicId, $startDate, $endDate)
             ->where('clinic_id', $clinicId)
             ->where('appointment_date >=', $startDate)
             ->where('appointment_date <=', $endDate);
@@ -1069,7 +983,7 @@ class Reports extends BaseController
         }
 
         return [
-            'appointments' => $appointmentsQuery->findAll(),
+            'appointments' => $appointmentsQuery->get()->getResultArray(),
             'appointment_types' => $this->getAppointmentTypesData($startDate, $endDate, $filters),
             'monthly_appointments' => $this->getMonthlyAppointmentsData($startDate, $endDate, $filters),
             'status_distribution' => $this->getAppointmentStatusData($startDate, $endDate, $filters),
@@ -1091,20 +1005,24 @@ class Reports extends BaseController
 
         $transactions = $this->buildFinanceCashLedger((int) $clinicId, $startDate, $endDate, $filters);
         $ledgerSummary = $this->summarizeFinanceCashLedger($transactions);
-        $arAgingDetail = $this->getHistoricalAccountsReceivableAgingDetail((int) $clinicId, $endDate, 100);
-        $arAgingSummary = $this->summarizeAccountsReceivableBuckets($arAgingDetail, $endDate);
+        $type = (string) ($filters['transaction_type'] ?? '');
+        $undated = empty($filters['patient_id']) && in_array($type, ['', 'expense'], true)
+            && (new \App\Services\FinanceCashReadService($this->db))->hasUndatedExpenseCash(
+                (int) $clinicId, null, (string) ($filters['payment_method'] ?? '')
+            );
+        $arAgingDetail = $this->financeModel->getAccountsReceivableAgingDetailByClinic((int) $clinicId, $endDate);
+        $arAgingSummary = $this->financeModel->getAccountsReceivableAgingSummaryByClinic((int) $clinicId, $endDate);
         $apAgingDetail = $this->financeModel->getAccountsPayableAgingDetailByClinic((int) $clinicId, $endDate, 100);
         $apAgingSummary = $this->financeModel->getAccountsPayableAgingSummaryByClinic((int) $clinicId, $endDate);
-        $providerPayoutStats = $this->providerPayoutModel->getStatsByClinic((int) $clinicId, null, $endDate);
+        $providerPayoutStats = $this->providerPayoutModel->getClosingBalancesByClinic((int) $clinicId, $endDate);
 
-        $moneyIn = (float) ($ledgerSummary['gross_collections'] ?? 0);
-        $moneyOut = (float) (($ledgerSummary['refund_total'] ?? 0) + ($ledgerSummary['expense_total'] ?? 0) + ($ledgerSummary['provider_paid_cash'] ?? 0));
-        $customersOweUs = (float) ($arAgingSummary['total_balance_due'] ?? 0);
-        $expensePayables = (float) ($apAgingSummary['total_balance_due'] ?? 0);
+        $moneyIn = $ledgerSummary['external_inflow'];
+        $moneyOut = $undated ? null : $ledgerSummary['external_outflow'];
+        $customersOweUs = $arAgingSummary['total_balance_due'];
+        $expensePayables = $apAgingSummary['total_balance_due'];
         $providerCompatible = \App\Services\ProviderCurrencySummary::baseCompatible($providerPayoutStats, (string) settings()->get('currency', 'ILS'));
-        $providerPayables = $providerCompatible ? (float) ($providerPayoutStats['total_provider_balance'] ?? 0) : null;
-        $weOweOthers = $providerPayables !== null ? $expensePayables + $providerPayables : null;
-        $netPosition = $weOweOthers !== null && !($ledgerSummary['provider_currency_unavailable'] ?? false) ? $moneyIn - $moneyOut + $customersOweUs - $weOweOthers : null;
+        $providerPayables = $providerCompatible ? $providerPayoutStats['total_provider_balance'] : null;
+        $weOweOthers = $providerPayables !== null && $expensePayables !== null ? $expensePayables + $providerPayables : null;
 
         $result = [
             'transactions' => $transactions,
@@ -1125,7 +1043,7 @@ class Reports extends BaseController
                 'total_expenses' => (float) ($ledgerSummary['expense_total'] ?? 0),
                 'operating_result_cash' => (float) (($ledgerSummary['gross_collections'] ?? 0) - ($ledgerSummary['provider_paid_cash'] ?? 0) - ($ledgerSummary['expense_total'] ?? 0)),
                 'net_clinic_revenue_cash' => (float) (($ledgerSummary['gross_collections'] ?? 0) - ($ledgerSummary['provider_paid_cash'] ?? 0)),
-                'pending_invoice_amount' => (float) ($arAgingSummary['total_balance_due'] ?? 0),
+                'pending_invoice_amount' => $arAgingSummary['total_balance_due'],
                 'outstanding_invoices_count' => (int) ($arAgingSummary['invoice_count'] ?? 0),
                 'provider_balance_due' => $weOweOthers,
                 'total_transactions' => (int) ($ledgerSummary['count'] ?? count($transactions)),
@@ -1133,13 +1051,12 @@ class Reports extends BaseController
                 'refund_total' => (float) ($ledgerSummary['refund_total'] ?? 0),
                 'discount_total' => 0.0,
                 'report_basis' => 'cash',
-                'money_in' => round($moneyIn, 2),
-                'money_out' => round($moneyOut, 2),
-                'customers_owe_us' => round($customersOweUs, 2),
+                'money_in' => $moneyIn === null ? null : round($moneyIn, 2),
+                'money_out' => $moneyOut,
+                'customers_owe_us' => $customersOweUs,
                 'we_owe_others' => $weOweOthers !== null ? round($weOweOthers, 2) : null,
-                'expense_payables' => round($expensePayables, 2),
+                'expense_payables' => $expensePayables,
                 'provider_payables' => $providerPayables !== null ? round($providerPayables, 2) : null,
-                'net_position' => $netPosition !== null ? round($netPosition, 2) : null,
                 'as_of_date' => $endDate,
             ],
         ];
@@ -1149,338 +1066,75 @@ class Reports extends BaseController
             $cEnd = (string) $compareWindow['end_date'];
             $compareTransactions = $this->buildFinanceCashLedger((int) $clinicId, $cStart, $cEnd, $filters);
             $compareSummary = $this->summarizeFinanceCashLedger($compareTransactions);
-            $compareAr = $this->summarizeAccountsReceivableBuckets(
-                $this->getHistoricalAccountsReceivableAgingDetail((int) $clinicId, $cEnd, 100),
-                $cEnd
-            );
+            $compareAr = $this->financeModel->getAccountsReceivableAgingSummaryByClinic((int) $clinicId, $cEnd);
             $compareAp = $this->financeModel->getAccountsPayableAgingSummaryByClinic((int) $clinicId, $cEnd);
-            $compareProviderStats = $this->providerPayoutModel->getStatsByClinic((int) $clinicId, null, $cEnd);
-            $compareMoneyIn = (float) ($compareSummary['gross_collections'] ?? 0);
-            $compareMoneyOut = (float) (($compareSummary['refund_total'] ?? 0) + ($compareSummary['expense_total'] ?? 0) + ($compareSummary['provider_paid_cash'] ?? 0));
-            $compareCustomersOweUs = (float) ($compareAr['total_balance_due'] ?? 0);
-            $compareWeOweOthers = (float) ($compareAp['total_balance_due'] ?? 0) + (float) ($compareProviderStats['total_provider_balance'] ?? 0);
+            $compareProviderStats = $this->providerPayoutModel->getClosingBalancesByClinic((int) $clinicId, $cEnd);
+            $compareMoneyIn = $compareSummary['external_inflow'];
+            $compareMoneyOut = $undated ? null : $compareSummary['external_outflow'];
+            $compareCustomersOweUs = $compareAr['total_balance_due'];
+            $compareWeOweOthers = $compareAp['total_balance_due'] !== null
+                && $compareProviderStats['total_provider_balance'] !== null
+                && \App\Services\ProviderCurrencySummary::baseCompatible($compareProviderStats, (string) settings()->get('currency', 'ILS'))
+                ? round($compareAp['total_balance_due'] + $compareProviderStats['total_provider_balance'], 2)
+                : null;
             $result['comparison'] = [
                 'label' => $cStart . ' to ' . $cEnd,
                 'summary' => [
-                    'money_in' => round($compareMoneyIn, 2),
-                    'money_out' => round($compareMoneyOut, 2),
-                    'customers_owe_us' => round($compareCustomersOweUs, 2),
-                    'we_owe_others' => round($compareWeOweOthers, 2),
-                    'net_position' => round($compareMoneyIn - $compareMoneyOut + $compareCustomersOweUs - $compareWeOweOthers, 2),
+                    'money_in' => $compareMoneyIn === null ? null : round($compareMoneyIn, 2),
+                    'money_out' => $compareMoneyOut,
+                    'customers_owe_us' => $compareCustomersOweUs,
+                    'we_owe_others' => $compareWeOweOthers,
                     'total_transactions' => (int) ($compareSummary['count'] ?? 0),
                 ],
             ];
         }
 
+        $result['undated_expense_cash'] = $undated;
+        if ($undated) {
+            $result['summary']['total_expenses'] = $result['summary']['operating_result_cash'] = null;
+            $result['transaction_type_mix'] = [];
+        }
         $result['provider_currency_summary'] = $providerPayoutStats;
         if ($ledgerSummary['provider_currency_unavailable']) {
-            foreach (['provider_paid_cash', 'operating_result_cash', 'net_clinic_revenue_cash', 'money_out', 'net_position'] as $key) { $result['summary'][$key] = null; }
+            foreach (['provider_paid_cash', 'operating_result_cash', 'net_clinic_revenue_cash', 'money_out'] as $key) { $result['summary'][$key] = null; }
             $result['monthly_revenue'] = []; $result['transaction_type_mix'] = [];
         }
         if (isset($result['comparison']) && (!\App\Services\ProviderCurrencySummary::baseCompatible($compareProviderStats, (string) settings()->get('currency', 'ILS')) || $compareSummary['provider_currency_unavailable'])) {
-            foreach (['money_out', 'we_owe_others', 'net_position'] as $key) { $result['comparison']['summary'][$key] = null; }
+            foreach (['money_out', 'we_owe_others'] as $key) { $result['comparison']['summary'][$key] = null; }
         }
         return $result;
     }
 
     private function buildFinanceCashLedger(int $clinicId, string $startDate, string $endDate, array $filters = []): array
     {
-        $baseCurrency = settings()->get('currency', 'ILS');
-        $directReportDateExpr = "CASE WHEN f.transaction_type = 'expense' THEN COALESCE(f.paid_date, f.transaction_date, DATE(f.created_at)) ELSE COALESCE(f.transaction_date, f.paid_date, DATE(f.created_at)) END";
-        $selectedPatientId = (int) ($filters['patient_id'] ?? 0);
-        $selectedTransactionType = (string) ($filters['transaction_type'] ?? '');
-        $selectedPaymentMethod = (string) ($filters['payment_method'] ?? '');
-        $financeAmountExpr = $this->db->fieldExists('total_amount', 'finances')
-            ? 'f.total_amount'
-            : '(f.amount - COALESCE(f.discount_amount, 0) + COALESCE(f.tax_amount, 0))';
+        $ledger = (new \App\Services\FinanceCashReadService($this->db))->ledger($clinicId, $startDate, $endDate);
+        $patient = (int) ($filters['patient_id'] ?? 0);
+        $type = (string) ($filters['transaction_type'] ?? '');
+        $method = (string) ($filters['payment_method'] ?? '');
         $rows = [];
-
-        $financeRows = $this->db->table('finances f')
-            ->select("
-                f.id,
-                f.transaction_id,
-                f.patient_id,
-                f.transaction_type,
-                f.payment_method,
-                f.payment_status,
-                f.description,
-                f.created_at,
-                f.paid_date,
-                f.transaction_date,
-                f.currency,
-                f.exchange_rate,
-                f.amount_original,
-                f.amount_paid,
-                f.counterparty_name,
-                {$financeAmountExpr} AS amount_base,
-                (
-                    SELECT COUNT(*)
-                    FROM finance_payments fp_exists
-                    WHERE fp_exists.clinic_id = f.clinic_id
-                      AND fp_exists.finance_id = f.id
-                ) AS settlement_count,
-                p.first_name AS patient_first_name,
-                p.last_name AS patient_last_name,
-                p.patient_id AS patient_number
-            ", false)
-            ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')
-            ->where('f.clinic_id', $clinicId)
-            ->whereIn('f.transaction_type', ['payment', 'refund', 'expense'])
-            ->where($directReportDateExpr . ' >= ' . $this->db->escape($startDate), null, false)
-            ->where($directReportDateExpr . ' <= ' . $this->db->escape($endDate), null, false)
-            ->orderBy($directReportDateExpr, 'DESC', false)
-            ->orderBy('f.id', 'DESC')
-            ->get()
-            ->getResultArray();
-
-        foreach ($financeRows as $row) {
-            $type = (string) ($row['transaction_type'] ?? '');
-            $patientId = (int) ($row['patient_id'] ?? 0);
-            if ($selectedPatientId > 0 && $patientId !== $selectedPatientId) {
+        foreach ($ledger['rows'] as $row) {
+            if ($row['event_source'] === 'liquidity_transfer') {
                 continue;
             }
-            if ($selectedTransactionType !== '' && $selectedTransactionType !== $type) {
+            $payout = $row['event_source'] === 'provider_payout_payment';
+            $event = $payout ? 'provider_payout' : $row['event_type'];
+            $expenseRefund = $event === 'vendor_refund' && $type === 'expense';
+            if (($patient > 0 && $row['patient_id'] !== $patient)
+                || ($type !== '' && $type !== $event && !$expenseRefund)
+                || ($method !== '' && $method !== $row['payment_method'])) {
                 continue;
             }
-            $method = (string) ($row['payment_method'] ?? '');
-            if ($selectedPaymentMethod !== '' && $selectedPaymentMethod !== $method) {
-                continue;
+            if ($payout) {
+                $row['event_source'] = 'provider_payout';
             }
-
-            $amountBase = floatval($row['amount_base'] ?? 0);
-            if ($type === 'expense') {
-                $settlementCount = (int) ($row['settlement_count'] ?? 0);
-                $legacyPaidAmount = round(floatval($row['amount_paid'] ?? 0), 2);
-                if ($settlementCount > 0 || $legacyPaidAmount <= 0) {
-                    continue;
-                }
-                $amountBase = min($amountBase, $legacyPaidAmount);
-            }
-            $signedAmount = in_array($type, ['refund', 'expense'], true) ? -$amountBase : $amountBase;
-            $patientName = trim((string) (($row['patient_first_name'] ?? '') . ' ' . ($row['patient_last_name'] ?? '')));
-            $reportDate = $type === 'expense'
-                ? (!empty($row['paid_date']) ? (string) $row['paid_date'] : (!empty($row['transaction_date']) ? (string) $row['transaction_date'] : substr((string) ($row['created_at'] ?? ''), 0, 10)))
-                : (!empty($row['transaction_date']) ? (string) $row['transaction_date'] : (!empty($row['paid_date']) ? (string) $row['paid_date'] : substr((string) ($row['created_at'] ?? ''), 0, 10)));
-
-            $rows[] = [
-                'id' => (int) ($row['id'] ?? 0),
-                'finance_id' => (int) ($row['id'] ?? 0),
-                'provider_payout_id' => null,
-                'transaction_id' => (string) ($row['transaction_id'] ?? ('F-' . ($row['id'] ?? ''))),
-                'patient_id' => $patientId,
-                'patient_name' => $patientName,
-                'patient_number' => $row['patient_number'] ?? null,
-                'transaction_type' => $type,
-                'event_source' => 'direct_transaction',
-                'source_label' => 'Direct transaction',
-                'payment_method' => $method,
-                'payment_status' => $row['payment_status'] ?? null,
-                'notes' => $row['description'] ?? null,
-                'counterparty_name' => $row['counterparty_name'] ?? null,
-                'currency' => $row['currency'] ?: $baseCurrency,
-                'exchange_rate' => floatval($row['exchange_rate'] ?? 1),
-                'amount_original' => isset($row['amount_original']) ? floatval($row['amount_original']) : $amountBase,
-                'amount_base' => $amountBase,
-                'signed_amount_base' => $signedAmount,
-                'report_date' => $reportDate,
-                'created_at' => (string) ($row['created_at'] ?? ''),
-                'event_at' => $reportDate . ' 00:00:00',
+            $rows[] = $row + [
+                'transaction_id' => $row['reference'],
+                'patient_name' => $row['patient_label'],
+                'counterparty_name' => $row['counterparty'],
+                'transaction_type' => $event,
             ];
+
         }
-
-        $paymentFxSelect = $this->supportsFinancePaymentExchangeFields()
-            ? "
-                fp.currency AS settlement_currency,
-                fp.amount_original AS settlement_amount_original,
-                fp.exchange_rate AS settlement_exchange_rate,
-            "
-            : "
-                NULL AS settlement_currency,
-                NULL AS settlement_amount_original,
-                NULL AS settlement_exchange_rate,
-            ";
-
-        $invoicePaymentRows = $this->db->table('finance_payments fp')
-            ->select("
-                fp.id,
-                fp.type,
-                fp.payment_method,
-                fp.payment_date,
-                fp.notes,
-                fp.amount,
-                f.transaction_type AS finance_transaction_type,
-                f.counterparty_name,
-                {$paymentFxSelect}
-                f.id AS finance_id,
-                f.patient_id,
-                f.transaction_id AS invoice_transaction_id,
-                f.currency,
-                p.first_name AS patient_first_name,
-                p.last_name AS patient_last_name,
-                p.patient_id AS patient_number
-            ")
-            ->join('finances f', 'f.id = fp.finance_id AND f.clinic_id = fp.clinic_id', 'inner')
-            ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')
-            ->where('fp.clinic_id', $clinicId)
-            ->where('fp.payment_date >=', $startDate)
-            ->where('fp.payment_date <=', $endDate)
-            ->whereIn('f.transaction_type', ['invoice', 'expense'])
-            ->whereIn('fp.type', ['payment', 'refund', 'void', 'adjustment'])
-            ->orderBy('fp.payment_date', 'DESC')
-            ->orderBy('fp.id', 'DESC')
-            ->get()
-            ->getResultArray();
-
-        foreach ($invoicePaymentRows as $row) {
-            $type = (string) ($row['type'] ?? '');
-            $financeTransactionType = (string) ($row['finance_transaction_type'] ?? 'invoice');
-            $patientId = (int) ($row['patient_id'] ?? 0);
-            if ($selectedPatientId > 0 && $patientId !== $selectedPatientId) {
-                continue;
-            }
-            $method = (string) ($row['payment_method'] ?? '');
-            if ($selectedPaymentMethod !== '' && $selectedPaymentMethod !== $method) {
-                continue;
-            }
-
-            $amountBase = floatval($row['amount'] ?? 0);
-            $patientName = trim((string) (($row['patient_first_name'] ?? '') . ' ' . ($row['patient_last_name'] ?? '')));
-
-            if ($financeTransactionType === 'expense') {
-                $normalizedType = 'expense';
-                if ($selectedTransactionType !== '' && $selectedTransactionType !== $normalizedType) {
-                    continue;
-                }
-                $signedAmount = in_array($type, ['refund', 'void'], true) ? $amountBase : -$amountBase;
-                $eventSource = 'expense_settlement';
-                $sourceLabel = 'Expense settlement';
-                $transactionId = (string) (($row['invoice_transaction_id'] ?? 'Expense') . ' / EXP-' . ($row['id'] ?? ''));
-                $patientName = '';
-                $patientNumber = null;
-                $counterparty = $row['counterparty_name'] ?? null;
-            } else {
-                $normalizedType = $type === 'void' ? 'void' : $type;
-                if ($selectedTransactionType !== '' && $selectedTransactionType !== $normalizedType) {
-                    continue;
-                }
-                $signedAmount = in_array($type, ['refund', 'void'], true) ? -$amountBase : $amountBase;
-                $eventSource = 'invoice_settlement';
-                $sourceLabel = 'Invoice settlement';
-                $transactionId = (string) (($row['invoice_transaction_id'] ?? 'Invoice') . ' / PMT-' . ($row['id'] ?? ''));
-                $patientNumber = $row['patient_number'] ?? null;
-                $counterparty = null;
-            }
-
-            $rows[] = [
-                'id' => (int) ($row['id'] ?? 0),
-                'finance_id' => (int) ($row['finance_id'] ?? 0),
-                'provider_payout_id' => null,
-                'transaction_id' => $transactionId,
-                'patient_id' => $patientId,
-                'patient_name' => $patientName,
-                'patient_number' => $patientNumber,
-                'transaction_type' => $normalizedType,
-                'event_source' => $eventSource,
-                'source_label' => $sourceLabel,
-                'payment_method' => $method,
-                'payment_status' => null,
-                'notes' => $row['notes'] ?? null,
-                'counterparty_name' => $counterparty,
-                'currency' => $row['settlement_currency'] ?: ($row['currency'] ?: $baseCurrency),
-                'exchange_rate' => floatval($row['settlement_exchange_rate'] ?? 1),
-                'amount_original' => isset($row['settlement_amount_original']) ? floatval($row['settlement_amount_original']) : $amountBase,
-                'amount_base' => $amountBase,
-                'signed_amount_base' => $signedAmount,
-                'report_date' => (string) ($row['payment_date'] ?? ''),
-                'created_at' => ((string) ($row['payment_date'] ?? '')) . ' 00:00:00',
-                'event_at' => ((string) ($row['payment_date'] ?? '')) . ' 00:00:00',
-            ];
-        }
-
-        $providerPaymentRows = $this->db->table('provider_payout_payments ppp')
-            ->select("
-                ppp.id,
-                ppp.provider_payout_id,
-                ppp.amount,
-                ppp.payment_method,
-                ppp.paid_date,
-                ppp.notes,
-                pp.patient_id,
-                pp.currency AS provider_currency,
-                pp.provider_user_id,
-                pp.provider_name_snapshot,
-                pp.finance_id,
-                f.transaction_id,
-                p.first_name AS patient_first_name,
-                p.last_name AS patient_last_name,
-                p.patient_id AS patient_number,
-                u.first_name AS provider_first_name,
-                u.last_name AS provider_last_name
-            ")
-            ->join('provider_payouts pp', 'pp.id = ppp.provider_payout_id AND pp.clinic_id = ppp.clinic_id', 'inner')
-            ->join('finances f', 'f.id = pp.finance_id AND f.clinic_id = pp.clinic_id', 'left')
-            ->join('patients p', 'p.id = pp.patient_id AND p.clinic_id = pp.clinic_id', 'left')
-            ->join('users u', 'u.id = pp.provider_user_id', 'left')
-            ->where('ppp.clinic_id', $clinicId)
-            ->where('ppp.paid_date >=', $startDate)
-            ->where('ppp.paid_date <=', $endDate)
-            ->orderBy('ppp.paid_date', 'DESC')
-            ->orderBy('ppp.id', 'DESC')
-            ->get()
-            ->getResultArray();
-
-        foreach ($providerPaymentRows as $row) {
-            $patientId = (int) ($row['patient_id'] ?? 0);
-            if ($selectedPatientId > 0 && $patientId !== $selectedPatientId) {
-                continue;
-            }
-            if ($selectedTransactionType !== '' && $selectedTransactionType !== 'provider_payout') {
-                continue;
-            }
-            $method = (string) ($row['payment_method'] ?? '');
-            if ($selectedPaymentMethod !== '' && $selectedPaymentMethod !== $method) {
-                continue;
-            }
-
-            $providerLabel = trim((string) (($row['provider_first_name'] ?? '') . ' ' . ($row['provider_last_name'] ?? '')));
-            if ($providerLabel === '') {
-                $providerLabel = (string) ($row['provider_name_snapshot'] ?? ('Provider #' . (string) ($row['provider_user_id'] ?? '0')));
-            }
-            $patientName = trim((string) (($row['patient_first_name'] ?? '') . ' ' . ($row['patient_last_name'] ?? '')));
-            $nativeAmount = floatval($row['amount'] ?? 0);
-            $nativeCurrency = \App\Services\ProviderCurrencySummary::currency($row['provider_currency'] ?? null);
-            $amountBase = $nativeCurrency === \App\Services\ProviderCurrencySummary::currency($baseCurrency) ? $nativeAmount : null;
-
-            $rows[] = [
-                'id' => (int) ($row['id'] ?? 0),
-                'finance_id' => (int) ($row['finance_id'] ?? 0),
-                'provider_payout_id' => (int) ($row['provider_payout_id'] ?? 0),
-                'transaction_id' => (string) (($row['transaction_id'] ?? 'Finance') . ' / PYP-' . ($row['id'] ?? '')),
-                'patient_id' => $patientId,
-                'patient_name' => $patientName,
-                'patient_number' => $row['patient_number'] ?? null,
-                'transaction_type' => 'provider_payout',
-                'event_source' => 'provider_payout',
-                'source_label' => 'Provider payout',
-                'payment_method' => $method,
-                'payment_status' => null,
-                'notes' => $row['notes'] ?? 'Provider payout cash payment',
-                'counterparty_name' => $providerLabel,
-                'currency' => $nativeCurrency,
-                'exchange_rate' => $amountBase !== null ? 1.0 : null,
-                'amount_original' => $nativeAmount,
-                'amount_base' => $amountBase,
-                'signed_amount_base' => $amountBase !== null ? -$amountBase : null,
-                'report_date' => (string) ($row['paid_date'] ?? ''),
-                'created_at' => ((string) ($row['paid_date'] ?? '')) . ' 00:00:00',
-                'event_at' => ((string) ($row['paid_date'] ?? '')) . ' 00:00:00',
-            ];
-        }
-
-        usort($rows, static function (array $a, array $b): int {
-            return strcmp((string) ($b['event_at'] ?? ''), (string) ($a['event_at'] ?? ''));
-        });
-
         return $rows;
     }
 
@@ -1493,17 +1147,31 @@ class Reports extends BaseController
         $refundTotal = 0.0;
         $safeCashIn = 0.0;
         $safeCashOut = 0.0;
+        $externalInflow = 0.0;
+        $externalOutflow = 0.0;
+        $unknownIn = $unknownOut = false;
 
         foreach ($rows as $row) {
             $type = (string) ($row['transaction_type'] ?? '');
+            if ($row['signed_amount_base'] === null && $type !== 'adjustment') {
+                if (in_array($type, ['payment', 'vendor_refund'], true)) {
+                    $unknownIn = true;
+                } else {
+                    $unknownOut = true;
+                }
+            }
             $signed = floatval($row['signed_amount_base'] ?? 0);
+            if ($type !== 'adjustment') {
+                $externalInflow += max(0, $signed);
+                $externalOutflow += max(0, -$signed);
+            }
             $method = strtolower((string) ($row['payment_method'] ?? ''));
 
             if (in_array($type, ['payment', 'refund', 'void'], true)) {
                 $grossCollections += $signed;
             }
-            if ($type === 'expense') {
-                $expenseTotal += abs($signed);
+            if (in_array($type, ['expense', 'vendor_refund'], true)) {
+                $expenseTotal -= $signed;
             }
             if ($type === 'provider_payout') {
                 $providerPaidCash += abs($signed);
@@ -1529,6 +1197,8 @@ class Reports extends BaseController
         return [
             'provider_currency_unavailable' => (bool) $unconverted,
             'provider_cash_summary' => $nativeCash,
+            'external_inflow' => $unknownIn ? null : round($externalInflow, 2),
+            'external_outflow' => $unknownOut ? null : round($externalOutflow, 2),
             'count' => count($rows),
             'gross_collections' => round($grossCollections, 2),
             'expense_total' => round($expenseTotal, 2),
@@ -1599,119 +1269,6 @@ class Reports extends BaseController
         return array_values($types);
     }
 
-    private function getHistoricalAccountsReceivableAgingDetail(int $clinicId, string $asOfDate, int $limit = 100): array
-    {
-        $limit = max(1, min($limit, 10000));
-        $asOfDateTime = $asOfDate . ' 23:59:59';
-        $sumField = $this->db->fieldExists('total_amount', 'finances')
-            ? 'f.total_amount'
-            : '(f.amount - COALESCE(f.discount_amount, 0) + COALESCE(f.tax_amount, 0))';
-
-        $rows = $this->db->table('finances f')
-            ->select("
-                f.id,
-                f.patient_id,
-                f.transaction_id,
-                {$sumField} AS total_amount,
-                f.due_date,
-                f.transaction_date,
-                f.created_at,
-                p.first_name,
-                p.last_name,
-                p.patient_id AS patient_number,
-                COALESCE((
-                    SELECT SUM(
-                        CASE
-                            WHEN fp.type IN ('payment','adjustment') THEN fp.amount
-                            WHEN fp.type IN ('refund','void') THEN -fp.amount
-                            ELSE 0
-                        END
-                    )
-                    FROM finance_payments fp
-                    WHERE fp.clinic_id = f.clinic_id
-                      AND fp.finance_id = f.id
-                      AND fp.payment_date <= " . $this->db->escape($asOfDate) . "
-                ), 0) AS paid_total
-            ", false)
-            ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')
-            ->where('f.clinic_id', $clinicId)
-            ->where('f.transaction_type', 'invoice')
-            ->where('f.created_at <=', $asOfDateTime)
-            ->having('total_amount - paid_total >', 0, false)
-            ->orderBy('f.due_date', 'ASC')
-            ->limit($limit)
-            ->get()
-            ->getResultArray();
-
-        foreach ($rows as &$row) {
-            $totalAmount = floatval($row['total_amount'] ?? 0);
-            $paidTotal = floatval($row['paid_total'] ?? 0);
-            $balanceDue = max(0, $totalAmount - $paidTotal);
-            $dueDate = !empty($row['due_date'])
-                ? (string) $row['due_date']
-                : (!empty($row['transaction_date']) ? (string) $row['transaction_date'] : substr((string) ($row['created_at'] ?? $asOfDate), 0, 10));
-            $row['due_date'] = $dueDate;
-            $daysPastDue = (int) floor((strtotime($asOfDate) - strtotime($dueDate)) / 86400);
-            $row['balance_due'] = round($balanceDue, 2);
-            $row['days_past_due'] = max(0, $daysPastDue);
-            $row['aging_bucket'] = $this->mapAgingBucket($daysPastDue);
-        }
-        unset($row);
-
-        return $rows;
-    }
-
-    private function summarizeAccountsReceivableBuckets(array $rows, string $asOfDate): array
-    {
-        $summary = [
-            'current' => 0.0,
-            'days_1_30' => 0.0,
-            'days_31_60' => 0.0,
-            'days_61_90' => 0.0,
-            'days_91_plus' => 0.0,
-            'total_balance_due' => 0.0,
-            'invoice_count' => 0,
-            'as_of_date' => $asOfDate,
-        ];
-
-        foreach ($rows as $row) {
-            $balance = (float) ($row['balance_due'] ?? 0);
-            $bucket = (string) ($row['aging_bucket'] ?? 'current');
-            if (!array_key_exists($bucket, $summary)) {
-                $bucket = 'current';
-            }
-            $summary[$bucket] += $balance;
-            $summary['total_balance_due'] += $balance;
-            $summary['invoice_count']++;
-        }
-
-        return $summary;
-    }
-
-    private function mapAgingBucket(int $daysPastDue): string
-    {
-        if ($daysPastDue <= 0) {
-            return 'current';
-        }
-        if ($daysPastDue <= 30) {
-            return 'days_1_30';
-        }
-        if ($daysPastDue <= 60) {
-            return 'days_31_60';
-        }
-        if ($daysPastDue <= 90) {
-            return 'days_61_90';
-        }
-        return 'days_91_plus';
-    }
-
-    private function supportsFinancePaymentExchangeFields(): bool
-    {
-        return $this->db->fieldExists('currency', 'finance_payments')
-            && $this->db->fieldExists('amount_original', 'finance_payments')
-            && $this->db->fieldExists('exchange_rate', 'finance_payments');
-    }
-
     private function getTreatmentReports($startDate, $endDate, array $filters = [])
     {
         $clinicId = session()->get('active_clinic_id');
@@ -1780,45 +1337,13 @@ class Reports extends BaseController
             ->where($dateColumn . ' <=', date('Y-m-t', strtotime($months[count($months) - 1])) . ($timestamp ? ' 23:59:59' : ''));
         foreach ($predicates as $column => $value) { $query->where($column, $value); }
         $counts = [];
-        foreach ($query->groupBy($monthKey, false)->findAll() as $row) { $counts[$row['month_key']] = (int) $row['count']; }
+        foreach ($query->groupBy($monthKey, false)->get()->getResultArray() as $row) { $counts[$row['month_key']] = (int) $row['count']; }
         return array_map(static fn(string $month): array => ['month' => date('M Y', strtotime($month)), 'count' => $counts[substr($month, 0, 7)] ?? 0], $months);
     }
 
     private function getMonthlyPatientsData(?string $startDate = null, ?string $endDate = null)
     {
         return $this->monthlyCounts($this->patientModel, 'created_at', $startDate, $endDate, [], true);
-    }
-
-    private function getMonthlyRevenueData(?string $startDate = null, ?string $endDate = null)
-    {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-            return [];
-        }
-
-        if ($startDate && $endDate) {
-            return $this->financeModel->getMonthlyRevenueByClinicRange((int) $clinicId, $startDate, $endDate);
-        }
-
-        $year = date('Y');
-        $monthlyRevenue = $this->financeModel->getMonthlyRevenueByClinic($clinicId, $year);
-        $existingData = [];
-
-        foreach ($monthlyRevenue as $row) {
-            $existingData[(int) $row['month']] = floatval($row['total_amount'] ?? 0);
-        }
-
-        $data = [];
-        for ($i = 11; $i >= 0; $i--) {
-            $date = date('Y-m-01', strtotime("-{$i} months"));
-            $monthIndex = (int) date('n', strtotime($date));
-            $data[] = [
-                'month' => date('M Y', strtotime($date)),
-                'amount' => $existingData[$monthIndex] ?? 0
-            ];
-        }
-
-        return $data;
     }
 
     private function getExaminationTypesData(?string $startDate = null, ?string $endDate = null, array $filters = [])
@@ -1843,7 +1368,7 @@ class Reports extends BaseController
 
     private function getAppointmentStatusData(?string $startDate = null, ?string $endDate = null, array $filters = [])
     {
-        $query = $this->appointmentModel->select('status, COUNT(*) as count')
+        $query = $this->appointmentModel->scheduleBuilder()->select('status, COUNT(*) as count')
                                           ->where('clinic_id', session()->get('active_clinic_id'));
         if ($startDate) {
             $query->where('appointment_date >=', $startDate);
@@ -1860,7 +1385,7 @@ class Reports extends BaseController
         if (!empty($filters['appointment_type'])) {
             $query->where('appointment_type', (string) $filters['appointment_type']);
         }
-        $statuses = $query->groupBy('status')->findAll();
+        $statuses = $query->groupBy('status')->get()->getResultArray();
         return $statuses;
     }
 
@@ -1973,7 +1498,7 @@ class Reports extends BaseController
 
     private function getAppointmentTypesData(?string $startDate = null, ?string $endDate = null, array $filters = [])
     {
-        $query = $this->appointmentModel->select('appointment_type, COUNT(*) as count')
+        $query = $this->appointmentModel->scheduleBuilder()->select('appointment_type, COUNT(*) as count')
                                      ->where('clinic_id', session()->get('active_clinic_id'));
         if ($startDate) {
             $query->where('appointment_date >=', $startDate);
@@ -1990,7 +1515,7 @@ class Reports extends BaseController
         if (!empty($filters['appointment_type'])) {
             $query->where('appointment_type', (string) $filters['appointment_type']);
         }
-        return $query->groupBy('appointment_type')->findAll();
+        return $query->groupBy('appointment_type')->get()->getResultArray();
     }
 
     private function getMonthlyAppointmentsData(?string $startDate = null, ?string $endDate = null, array $filters = [])
@@ -1999,7 +1524,7 @@ class Reports extends BaseController
         if (!empty($filters['patient_id'])) { $predicates['patient_id'] = (int) $filters['patient_id']; }
         if (!empty($filters['appointment_status'])) { $predicates['status'] = (string) $filters['appointment_status']; }
         if (!empty($filters['appointment_type'])) { $predicates['appointment_type'] = (string) $filters['appointment_type']; }
-        return $this->monthlyCounts($this->appointmentModel, 'appointment_date', $startDate, $endDate, $predicates);
+        return $this->monthlyCounts($this->appointmentModel->scheduleBuilder(), 'appointment_date', $startDate, $endDate, $predicates);
     }
 
     private function getPaymentMethodsData(?string $startDate = null, ?string $endDate = null)
@@ -2267,6 +1792,8 @@ class Reports extends BaseController
                             <th>ID</th>
                             <th>Patient ID</th>
                             <th>Appointment Date</th>
+                            <th>Time</th>
+                            <th>Schedule Revision</th>
                             <th>Appointment Type</th>
                             <th>Status</th>
                             <th>Notes</th>
@@ -2279,6 +1806,8 @@ class Reports extends BaseController
                     <td>' . $this->html((string) ($appointment['id'] ?? '')) . '</td>
                     <td>' . $this->html((string) ($appointment['patient_id'] ?? '')) . '</td>
                     <td>' . $this->html((string) ($appointment['appointment_date'] ?? '')) . '</td>
+                    <td>' . $this->html((string) ($appointment['appointment_time'] ?? '')) . '</td>
+                    <td>' . (int) ($appointment['schedule_revision'] ?? 0) . '</td>
                     <td>' . $this->html((string) ($appointment['appointment_type'] ?? '')) . '</td>
                     <td>' . $this->html((string) ($appointment['status'] ?? '')) . '</td>
                     <td>' . $this->html((string) ($appointment['notes'] ?? '')) . '</td>
@@ -2385,13 +1914,15 @@ class Reports extends BaseController
 
         if (isset($data['reports']['appointments']) && is_array($data['reports']['appointments'])) {
             $csv .= "\n" . $this->csvLine(['APPOINTMENTS']);
-            $csv .= $this->csvLine(['ID', 'Patient ID', 'Appointment Date', 'Appointment Type', 'Status', 'Notes']);
+            $csv .= $this->csvLine(['ID', 'Patient ID', 'Appointment Date', 'Time', 'Schedule Revision', 'Appointment Type', 'Status', 'Notes']);
             
             foreach ($data['reports']['appointments'] as $appointment) {
                 $csv .= $this->csvLine([
                     $appointment['id'] ?? '',
                     $appointment['patient_id'] ?? '',
                     $appointment['appointment_date'] ?? '',
+                    $appointment['appointment_time'] ?? '',
+                    (int) ($appointment['schedule_revision'] ?? 0),
                     $appointment['appointment_type'] ?? '',
                     $appointment['status'] ?? '',
                     $appointment['notes'] ?? '',
@@ -2442,7 +1973,7 @@ class Reports extends BaseController
                 'days_91_plus' => lang('TenantMisc.days91Plus'),
                 'total_balance_due' => lang('TenantMisc.totalAmount'),
             ] as $key => $label) {
-                $csv .= $this->csvLine([$label, (float) ($s[$key] ?? 0)]);
+                $csv .= $this->csvLine([$label, $s[$key] ?? lang('Finance.historicalBalanceUnavailable')]);
             }
         }
 

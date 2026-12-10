@@ -6,4 +6,6 @@ namespace Config;
 class ClinicOperations extends \CodeIgniter\Config\BaseConfig
 {
     public bool $manualAppointmentContacts = false;
+    public bool $linkedScheduleAmendments = false;
+    public bool $employeeSalaryPayees = false;
 }

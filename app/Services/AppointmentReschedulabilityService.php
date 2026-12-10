@@ -21,8 +21,7 @@ final class AppointmentReschedulabilityService
      * Invariants:
      * 1. Belongs to active clinic.
      * 2. Active patient in clinic (required for proof and rescheduling).
-     * 3. Upcoming temporal state: start >= now in clinic-local timezone.
-     *    In-progress (start < now < end) and elapsed (end <= now) visits are locked and NEVER reschedulable.
+     * 3. Valid stored interval in the clinic timezone.
      * 4. Scheduled or confirmed status.
      * 5. When dynamic doctor scheduling is disabled, populated provider assignment is notes-only.
      * 6. No encounter links: examinations, clinical_procedures.appointment_id, or clinical_charge_lines.
@@ -81,7 +80,7 @@ final class AppointmentReschedulabilityService
             }
         }
 
-        // Temporal boundary check: MUST be upcoming (start >= now in clinic timezone)
+        // Keep malformed stored intervals out of the ordinary correction workflow.
         /** @var DateTimeZone $tz */
         $tz = $batchContext['timezone'] ?? (new ClinicSchedulingSettings($db))->timezone($clinicId);
         $appointmentDate = (string) ($row['appointment_date'] ?? '');
@@ -93,7 +92,7 @@ final class AppointmentReschedulabilityService
         }
 
         $temporalState = ClinicTemporalPolicyService::classifyAppointment($appointmentDate, $appointmentTime, $duration, $tz, $now);
-        if ($temporalState !== ClinicTemporalPolicyService::STATE_UPCOMING) {
+        if ($temporalState === ClinicTemporalPolicyService::STATE_INVALID) {
             return false;
         }
 
@@ -159,6 +158,14 @@ final class AppointmentReschedulabilityService
         }
 
         return true;
+    }
+
+    public static function hasScheduledTreatment(BaseConnection $db, int $clinicId, int $appointmentId): bool
+    {
+        return $db->query(
+            "SELECT id FROM clinical_procedures WHERE clinic_id = ? AND scheduled_appointment_id = ? AND status IN ('accepted', 'scheduled') LIMIT 1",
+            [$clinicId, $appointmentId]
+        )->getRowArray() !== null;
     }
 
     /**

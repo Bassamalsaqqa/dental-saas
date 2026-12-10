@@ -1,0 +1,106 @@
+<?php helper('asset'); ?>
+<?= $this->extend('layouts/studio') ?>
+<?= $this->section('styles') ?>
+<link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>">
+<link rel="stylesheet" href="<?= base_url('assets/css/studio-money.css') ?>?v=<?= esc(asset_version('assets/css/studio-money.css')) ?>">
+<?= $this->endSection() ?>
+<?= $this->section('content') ?>
+<?php
+$url = static fn(array $change = [], string $suffix = ''): string =>
+    site_url('finance/statements' . $suffix) . '?' . http_build_query(array_replace($filters, $change));
+?>
+<div class="money-workspace analysis-workspace">
+    <header class="money-heading">
+        <div><h1><?= esc($title) ?></h1></div>
+        <?php if ($account): ?>
+            <div class="money-export-actions">
+                <a class="button secondary" href="<?= esc($url([], '/print'), 'attr') ?>"><?= esc(lang('Studio.printPage')) ?></a>
+                <?php if ($can_export_statement): ?>
+                    <a class="button secondary" href="<?= esc($url([], '/export'), 'attr') ?>"><?= esc(lang('Finance.exportCsv')) ?></a>
+                <?php endif ?>
+            </div>
+        <?php endif ?>
+    </header>
+    <?= view('components/studio_workflow_navigation', ['workflowArea' => 'money']) ?>
+    <form class="analysis-period" method="get" action="<?= site_url('finance/statements') ?>">
+        <?php if ($account): ?>
+            <input type="hidden" name="kind" value="<?= esc($kind, 'attr') ?>">
+            <input type="hidden" name="account" value="<?= (int) $account['id'] ?>">
+            <input type="hidden" name="q" value="<?= esc($q, 'attr') ?>">
+        <?php else: ?>
+            <div class="form-field">
+                <label for="statement-kind"><?= esc(lang('Finance.statementAccountType')) ?></label>
+                <select id="statement-kind" name="kind">
+                    <?php foreach (['patient' => 'Patient', 'supplier' => 'Supplier', 'provider' => 'Provider', 'salary' => 'Salary'] + ($has_employee_statements ? ['employee' => 'Employee'] : []) as $value => $label): ?>
+                        <option value="<?= $value ?>" <?= $value === $kind ? 'selected' : '' ?>><?= esc(lang('Finance.statement' . $label)) ?></option>
+                    <?php endforeach ?>
+                </select>
+            </div>
+            <div class="form-field">
+                <label for="statement-q"><?= esc(lang($kind === 'patient' ? 'Finance.statementSearch' : 'Finance.statementSearchName')) ?></label>
+                <input id="statement-q" name="q" type="search" maxlength="100" value="<?= esc($q, 'attr') ?>">
+            </div>
+        <?php endif ?>
+        <?php foreach (['start_date' => [$start, 'startDate'], 'end_date' => [$end, 'endDate']] as $name => [$value, $label]): ?>
+            <div class="form-field">
+                <label for="<?= $name ?>"><?= esc(lang('Finance.' . $label)) ?></label>
+                <input type="date" name="<?= $name ?>" id="<?= $name ?>" value="<?= esc($value, 'attr') ?>" required dir="ltr">
+            </div>
+        <?php endforeach ?>
+        <?php if ($account && $kind === 'provider' && ($statement_currencies || $statement_currency !== '')): ?>
+            <div class="form-field">
+                <label for="statement-currency"><?= esc(lang('Finance.currency')) ?></label>
+                <select id="statement-currency" name="currency">
+                    <option value=""><?= esc(lang('Finance.statementAllCurrencies')) ?></option>
+                    <?php foreach (array_unique(array_filter([...$statement_currencies, $statement_currency])) as $currency): ?>
+                        <option value="<?= esc($currency, 'attr') ?>" <?= $currency === $statement_currency ? 'selected' : '' ?>>
+                            <?= esc($currency === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $currency) ?>
+                        </option>
+                    <?php endforeach ?>
+                </select>
+            </div>
+        <?php endif ?>
+        <button class="button primary" type="submit"><?= esc(lang('Finance.filter')) ?></button>
+        <?php if ($account): ?>
+            <a class="button secondary" href="<?= esc($url(['account' => '', 'currency' => '']), 'attr') ?>"><?= esc(lang('Finance.statementChooseAccount')) ?></a>
+        <?php endif ?>
+    </form>
+    <?php if ($account): ?>
+        <?= view('finance/partials/statement_results', array_merge($this->getData(), [
+            'rows' => array_slice($statement['rows'], ($page - 1) * 50, 50),
+            'interactive' => true,
+            'events' => array_slice($statement['events'], ($event_page - 1) * 50, 50),
+            'statement_return' => 'finance/statements?' . http_build_query(array_replace($filters, ['q' => '', 'page' => $page, 'event_page' => $event_page])),
+        ])) ?>
+        <?php if ($page > 1 || count($statement['rows']) > $page * 50): ?>
+            <nav class="money-export-actions" aria-label="<?= esc(lang('Studio.pageSize'), 'attr') ?>">
+                <?php if ($page > 1): ?><a class="button secondary" href="<?= esc($url(['page' => $page - 1]), 'attr') ?>"><?= esc(lang('Finance.previous')) ?></a><?php endif ?>
+                <?php if (count($statement['rows']) > $page * 50): ?><a class="button secondary" href="<?= esc($url(['page' => $page + 1]), 'attr') ?>"><?= esc(lang('Finance.next')) ?></a><?php endif ?>
+            </nav>
+        <?php endif ?>
+        <?php if ($event_page > 1 || count($statement['events']) > $event_page * 50): ?>
+            <nav class="money-export-actions" aria-label="<?= esc(lang('Finance.statementEvents'), 'attr') ?>">
+                <?php if ($event_page > 1): ?><a class="button secondary" href="<?= esc($url(['event_page' => $event_page - 1, 'page' => $page]) . '#statement-events', 'attr') ?>"><?= esc(lang('Finance.previous')) ?></a><?php endif ?>
+                <?php if (count($statement['events']) > $event_page * 50): ?><a class="button secondary" href="<?= esc($url(['event_page' => $event_page + 1, 'page' => $page]) . '#statement-events', 'attr') ?>"><?= esc(lang('Finance.next')) ?></a><?php endif ?>
+            </nav>
+        <?php endif ?>
+    <?php else: ?>
+        <section class="record-panel">
+            <h2><?= esc(lang('Finance.statementChooseAccount')) ?></h2>
+            <?php if ($kind === 'employee' && $can_manage_employees): ?>
+                <a class="button secondary" href="<?= site_url('finance/employees') ?>"><?= esc(lang('Finance.employees')) ?></a>
+            <?php endif; ?>
+            <?php if (!$accounts): ?><p><?= esc(lang('Finance.statementNoAccounts')) ?></p><?php endif ?>
+            <?php if ($accounts): ?>
+                <ul class="money-export-actions">
+                    <?php foreach ($accounts as $entry): ?>
+                        <li><a class="button secondary" href="<?= esc($url(['account' => (int) $entry['id']]), 'attr') ?>"><?= esc($entry['name'] . (isset($entry['code']) ? ' · ' . $entry['code'] : '')) ?></a></li>
+                    <?php endforeach ?>
+                </ul>
+                <?php if (count($accounts) === 50): ?><p><?= esc(lang('Finance.statementSearchNarrow')) ?></p><?php endif ?>
+            <?php endif ?>
+            <?php if ($kind === 'salary'): ?><p><?= esc(lang('Finance.statementSalaryHistory')) ?></p><?php endif ?>
+        </section>
+    <?php endif ?>
+</div>
+<?= $this->endSection() ?>

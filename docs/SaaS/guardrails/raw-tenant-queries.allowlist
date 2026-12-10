@@ -16,28 +16,17 @@ app/Controllers/FileController.php:316:            $setting = $db->table('settin
 app/Controllers/FileController.php:387:        return $db->table('patients')
 
 # Scoped report/history projections and clinic-id-bound settlement locks/updates under routed finance view/edit authority and checked transactions.
-app/Controllers/Finance.php:1579:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')
-app/Controllers/Finance.php:1647:        $rows = $this->db->table('provider_payout_payments ppp')
-app/Controllers/Finance.php:2374:        $financeRowsBuilder = $this->db->table('finances f')
-app/Controllers/Finance.php:2478:        $invoicePaymentRowsBuilder = $this->db->table('finance_payments fp')
-app/Controllers/Finance.php:2580:        $payoutPaymentRowsBuilder = $this->db->table('provider_payout_payments ppp')
-app/Controllers/Finance.php:2651:        $transferRowsBuilder = $this->db->table('finance_liquidity_transfers ft')
-app/Controllers/Finance.php:2924:        $rows = $this->db->table('finances f')
-app/Controllers/Finance.php:3323:        return $this->db->query(
-app/Controllers/Finance.php:3565:            $finance = $this->db->query(
-app/Controllers/Finance.php:3735:            $finance = $this->db->query(
-app/Controllers/Finance.php:4065:        return (bool) $this->db->table('finances')
+app/Controllers/Finance.php:1788:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')
+app/Controllers/Finance.php:1859:        $rows = $this->db->table('provider_payout_payments ppp')
+app/Controllers/Finance.php:3207:        return $this->db->query(
+app/Controllers/Finance.php:3450:            $finance = $this->db->query(
+app/Controllers/Finance.php:3620:            $finance = $this->db->query(
+app/Controllers/Finance.php:3950:        return (bool) $this->db->table('finances')
 
 # Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
-app/Controllers/Inventory.php:483:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
-app/Controllers/Inventory.php:489:                $history = $this->db->query(
-app/Controllers/Inventory.php:643:        $paymentRows = $this->db->table('finance_payments fp')
-
-# Report authority; every base query and tenant-bearing join/subquery correlates clinic.
-app/Controllers/Reports.php:1198:        $financeRows = $this->db->table('finances f')
-app/Controllers/Reports.php:1303:        $invoicePaymentRows = $this->db->table('finance_payments fp')
-app/Controllers/Reports.php:1400:        $providerPaymentRows = $this->db->table('provider_payout_payments ppp')
-app/Controllers/Reports.php:1610:        $rows = $this->db->table('finances f')
+app/Controllers/Inventory.php:493:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
+app/Controllers/Inventory.php:499:                $history = $this->db->query(
+app/Controllers/Inventory.php:657:        $paymentRows = $this->db->table('finance_payments fp')
 
 # Settings authority; canonical active clinic roster and clinic-scoped profiles.
 app/Controllers/Settings.php:613:        $rows = $db->table('clinic_users cu')->select('u.id AS user_id, u.first_name, u.last_name, u.email, r.slug AS role_slug')

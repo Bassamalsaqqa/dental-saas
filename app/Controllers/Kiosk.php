@@ -184,15 +184,16 @@ class Kiosk extends BaseController
         $allowedIds = [];
         if (!empty($allowedPatients)) {
             $today = $this->clinicToday($settings);
-            $appointments = $this->appointmentModel
+            $appointments = $this->appointmentModel->scheduleBuilder()
                 ->select('appointments.id, appointments.appointment_date, appointments.appointment_time, appointments.appointment_type, appointments.status, patients.id as patient_id, patients.first_name, patients.last_name, patients.phone, patients.email')
                 ->join('patients', 'patients.id = appointments.patient_id')
+                ->where('appointments.clinic_id', (int) $clinic['id'])
                 ->where('patients.clinic_id', (int) $clinic['id'])
                 ->whereIn('appointments.patient_id', $allowedPatients)
                 ->where('appointments.appointment_date >=', $today)
                 ->orderBy('appointments.appointment_date', 'ASC')
                 ->orderBy('appointments.appointment_time', 'ASC')
-                ->findAll();
+                ->get()->getResultArray();
 
             foreach ($appointments as $appointment) {
                 $formatted = $this->formatAppointmentCard($appointment, $settings);
@@ -318,14 +319,15 @@ class Kiosk extends BaseController
         }
 
         $today = $this->clinicToday($settings);
-        $appointment = $this->appointmentModel
+        $appointment = $this->appointmentModel->scheduleBuilder()
             ->select('appointments.id, appointments.status, appointments.appointment_date, appointments.appointment_time, appointments.appointment_type, appointments.patient_id, patients.phone, patients.first_name, patients.last_name')
             ->join('patients', 'patients.id = appointments.patient_id')
+            ->where('appointments.clinic_id', (int) $clinic['id'])
             ->where('appointments.id', $appointmentId)
             ->where('appointments.appointment_date', $today)
             ->where('appointments.status', 'scheduled')
             ->where('patients.clinic_id', (int) $clinic['id'])
-            ->first();
+            ->get()->getRowArray();
 
         if (!$appointment) {
             return redirect()->back()->with('error', $this->tr('msgAppointmentNotFound'));

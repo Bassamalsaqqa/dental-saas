@@ -36,11 +36,11 @@ final class ScheduleImpactIndependentBoundaryTest extends PhaseBFixture
         $this->assertSame('Completed visit administrative note',$after['notes']);
     }
 
-    public function testProofRejectsPastInactivePatientAndFeatureOffAssignedVisits(): void
+    public function testProofRejectsInvalidIntervalsInactivePatientAndFeatureOffAssignedVisits(): void
     {
         $id=$this->book(); $proofs=new AppointmentSlotEditContext($this->db);
         foreach([
-            ['appointments',['appointment_date'=>'2001-01-01']],
+            ['appointments',['appointment_time'=>'10:00:01']],
             ['patients',['status'=>'inactive']],
             ['settings',['setting_value'=>'0']],
         ] as [$table,$change]){
@@ -49,7 +49,7 @@ final class ScheduleImpactIndependentBoundaryTest extends PhaseBFixture
             $this->db->table($table)->where($where)->update($change);
             $this->assertNull($proofs->resolve($this->clinic,$id,$proof),$table);
             $this->assertNull($proofs->issue($this->clinic,$id),$table);
-            $restore=$table==='appointments'?['appointment_date'=>$this->futureWorkingDate()]:($table==='patients'?['status'=>'active']:['setting_value'=>'1']);
+            $restore=$table==='appointments'?['appointment_time'=>'10:00:00']:($table==='patients'?['status'=>'active']:['setting_value'=>'1']);
             $this->db->table($table)->where($where)->update($restore);
         }
     }
@@ -63,6 +63,12 @@ final class ScheduleImpactIndependentBoundaryTest extends PhaseBFixture
         $procedure=(int)$this->db->insertID();
         $proof=$proofs->issue($this->clinic,$id); $this->assertIsString($proof);
         $this->assertSame($id,$proofs->resolve($this->clinic,$id,$proof));
+        $before = $this->db->table('clinical_procedures')->where('id', $procedure)->get()->getRowArray();
+        $past = (new AppointmentSchedulingService($this->db))->updateForClinic(
+            $this->clinic, $id, ['appointment_date' => '2001-01-01'], $this->actor
+        );
+        $this->assertSame('PROCEDURE_REQUIRES_UPCOMING', $past['code']);
+        $this->assertSame($before, $this->db->table('clinical_procedures')->where('id', $procedure)->get()->getRowArray());
         $this->db->table('clinical_procedures')->where(['id'=>$procedure,'clinic_id'=>$this->clinic])->update(['appointment_id'=>$id]);
         $this->assertNull($proofs->resolve($this->clinic,$id,$proof));
         $this->assertNull($proofs->issue($this->clinic,$id));

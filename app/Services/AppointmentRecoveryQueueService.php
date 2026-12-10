@@ -12,7 +12,7 @@ final class AppointmentRecoveryQueueService
         $tz=(new ClinicSchedulingSettings($this->db))->timezone($clinicId);
         $today=($now ?? ClinicTemporalPolicyService::now($tz))->setTimezone($tz)->setTime(0,0);
         $from=$today->modify('-29 days')->format('Y-m-d');$through=$today->format('Y-m-d');
-        $base=$this->db->table('appointments a')->join('patients p','p.id=a.patient_id AND p.clinic_id=a.clinic_id','inner')
+        $base=(new AppointmentEffectiveSchedule($this->db))->builder('a')->join('patients p','p.id=a.patient_id AND p.clinic_id=a.clinic_id','inner')
             ->where('a.clinic_id',$clinicId)->whereIn('a.status',['cancelled','no_show'])
             ->where('a.appointment_date >=',$from)->where('a.appointment_date <=',$through);
         // Legacy schemas differ; apply soft-delete predicates only where supported.

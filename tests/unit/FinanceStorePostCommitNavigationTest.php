@@ -506,7 +506,7 @@ final class FinanceStorePostCommitNavigationTest extends CIUnitTestCase
         $activityLogger = new class extends ActivityLogger {
             public array $calls = [];
             public function __construct() {}
-            public function logFinanceActivity($action, $financeId, $description = '')
+            public function logFinanceActivity($action, $financeId, $description = '', ?array $metadata = null)
             {
                 $this->calls[] = ['action' => $action, 'finance_id' => (int) $financeId, 'description' => (string) $description];
                 return true;

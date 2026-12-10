@@ -51,7 +51,7 @@ class LegacyChairReconciliationService
         }
 
         // Query distinct chair labels with counts from appointments where provider_user_id IS NULL
-        $chairQuery = $this->db->table('appointments')
+        $chairQuery = (new AppointmentEffectiveSchedule($this->db))->builder()
             ->select('chair_name, COUNT(*) as appointment_count, MIN(appointment_date) as earliest_date, MAX(appointment_date) as latest_date')
             ->where('clinic_id', $clinicId)
             ->groupStart()

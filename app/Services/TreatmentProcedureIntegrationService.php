@@ -210,7 +210,7 @@ final class TreatmentProcedureIntegrationService
             throw new DomainException('This treatment work already has a scheduled appointment.');
         }
 
-        $appointment = $this->db->table('appointments')
+        $appointment = (new AppointmentEffectiveSchedule($this->db))->builder()
             ->where('clinic_id', $clinicId)
             ->where('id', $appointmentId)
             ->where('patient_id', $patientId)

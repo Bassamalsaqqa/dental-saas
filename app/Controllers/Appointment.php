@@ -383,17 +383,7 @@ class Appointment extends BaseController
 
         $returnTo = $this->resolveCreateReturnTo((int) $appointmentData['patient_id'], $this->request->getPost('examination_id'), $this->request->getPost('return_to'));
         if ($returnTo) {
-            $createdDate = (string) ($appointmentData['appointment_date'] ?? '');
-            if ($createdDate !== ''
-                && preg_match('#^(appointment(?:/calendar)?|appointments(?:/calendar)?)(?:\?(.*))?$#', $returnTo, $rtMatch)) {
-                $rtPath = $rtMatch[1];
-                $rtQuery = $rtMatch[2] ?? '';
-                parse_str($rtQuery, $rtParams);
-                if (($rtParams['view'] ?? '') !== 'all') {
-                    $rtParams['date'] = $createdDate;
-                    $returnTo = $rtPath . '?' . http_build_query($rtParams);
-                }
-            }
+            $returnTo = $this->appointmentDateReturnTo($returnTo, (string) ($appointmentData['appointment_date'] ?? ''));
             return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'appointment', 'appointments', 'treatment', 'treatments'], $returnTo, false)
                 ->with('success', 'Appointment created successfully');
         }
@@ -528,6 +518,8 @@ class Appointment extends BaseController
         $data = [
             'title' => 'Appointment Details - ' . $appointment['appointment_id'],
             'appointment' => $appointment,
+            'schedule_amendment' => ($schedule = new \App\Services\AppointmentEffectiveSchedule($this->db))->ready()
+                ? $schedule->head((int) $clinicId, (int) $id) : null,
             'contact_history' => $contactHistory,
             'contact_history_enabled' => config('ClinicOperations')->manualAppointmentContacts,
             'contact_request_key' => bin2hex(random_bytes(24)),
@@ -606,15 +598,30 @@ class Appointment extends BaseController
 
         $slotEditContext = (new \App\Services\AppointmentSlotEditContext($this->db))->issue((int) $clinicId, (int) $appointment['id']);
         $isReschedulable = \App\Services\AppointmentReschedulabilityService::isReschedulable($this->db, (int) $clinicId, $appointment);
+        $schedule = new \App\Services\AppointmentEffectiveSchedule($this->db);
+        $canAmend = $schedule->eligible((int) $clinicId, $appointment);
+        $amending = $this->request->getGet('correct_schedule') === '1';
+        $originalAppointment = $appointment;
+        if ($amending) {
+            if (!$canAmend) {
+                throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            }
+            $head = $schedule->head((int) $clinicId, (int) $id);
+            $appointment = array_replace($appointment, array_intersect_key($head ?? [], array_flip(\App\Services\AppointmentEffectiveSchedule::FIELDS)));
+        }
 
         $data = [
             'title' => 'Edit Appointment - ' . $appointment['appointment_id'],
             'appointment' => $appointment,
             'slot_edit_context' => $slotEditContext,
-            'is_reschedulable' => $isReschedulable,
-            'patients' => [$patient], // Only emit the current patient as option
+            'is_reschedulable' => $amending || $isReschedulable,
+            'can_amend_schedule' => $canAmend,
+            'amending_schedule' => $amending,
+            'amendment_key' => $amending ? bin2hex(random_bytes(16)) : null,
+            'amendment_revision' => (int) ($head['revision'] ?? 0),
+            'original_appointment' => $originalAppointment,
+            'selected_patient' => $patient,
             'validation' => \Config\Services::validation(),
-            'loadSelect2' => true,
             'chair_options' => $this->getChairOptions(),
             'booking_context' => $this->providerDirectoryService->getBookingContext((int) $clinicId),
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'appointment', 'appointments'])
@@ -674,6 +681,11 @@ class Appointment extends BaseController
 
         if (!array_key_exists('provider_user_id',(array)$this->request->getPost())) unset($appointmentData['provider_user_id']);
         if (!array_key_exists('room_id',(array)$this->request->getPost())) unset($appointmentData['room_id']);
+        if ($this->request->getPost('amendment_key') !== null) {
+            foreach (['amendment_key', 'amendment_revision', 'amendment_reason'] as $field) {
+                $appointmentData[$field] = $this->request->getPost($field);
+            }
+        }
 
         $currentUser = $this->getCurrentUser();
         $actorUserId = $currentUser ? (int) $currentUser->id : (session()->get('user_id') ? (int) session()->get('user_id') : 0);
@@ -681,21 +693,40 @@ class Appointment extends BaseController
         $result = $this->schedulingService->updateForClinic((int) $clinicId, (int) $id, $appointmentData, $actorUserId, 'session');
 
         if (!$result['success']) {
+            $message = match ($result['code'] ?? '') {
+                'PAST_APPOINTMENT_LOCKED' => lang('DoctorSchedulingOutcome.locked'),
+                'PROCEDURE_REQUIRES_UPCOMING' => lang('DoctorSchedulingOutcome.procedureRequiresUpcoming'),
+                'AMENDMENT_REASON_REQUIRED' => lang('DoctorSchedulingOutcome.amendmentReasonRequired'),
+                'AMENDMENT_CONFLICT' => lang('DoctorSchedulingOutcome.amendmentConflict'),
+                'SCHEMA_NOT_READY' => lang('DoctorSchedulingOutcome.schema'),
+                default => $result['message'] ?? lang('DoctorSchedulingOutcome.failed'),
+            };
             if ($this->request->isAJAX()) {
-                $statusCode = (($result['code'] ?? '') === 'EXECUTION_ERROR') ? 500 : 422;
+                $statusCode = match ($result['code'] ?? '') {
+                    'AMENDMENT_CONFLICT' => 409,
+                    'SCHEMA_NOT_READY' => 503,
+                    'EXECUTION_ERROR' => 500,
+                    default => 422,
+                };
                 return $this->response->setStatusCode($statusCode)->setJSON([
                     'success' => false,
-                    'message' => $result['message'],
+                    'message' => $message,
                     'code'    => $result['code'] ?? 'ERROR',
                 ]);
             }
-            return redirect()->back()->withInput()->with('error', $result['message']);
+            if (($result['code'] ?? '') === 'AMENDMENT_CONFLICT') {
+                // Reopen the newest revision explicitly before accepting new terms.
+                $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'appointment', 'appointments']);
+                return redirect()->to(workflow_context_url('appointment/' . (int) $id . '/edit?correct_schedule=1', $returnTo))
+                    ->with('error', $message);
+            }
+            return redirect()->back()->withInput()->with('error', $message);
         }
 
         if ($this->request->isAJAX()) {
             return $this->response->setJSON([
                 'success'     => true,
-                'message'     => 'Appointment updated successfully',
+                'message'     => lang('DoctorSchedulingOutcome.updated'),
                 'id'          => $id,
                 'appointment' => $result['appointment'] ?? null,
             ]);
@@ -703,12 +734,28 @@ class Appointment extends BaseController
 
         $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'appointment', 'appointments']);
         if ($returnTo) {
-            return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'appointment', 'appointments'])
-                ->with('success', 'Appointment updated successfully');
+            $returnTo = $this->appointmentDateReturnTo($returnTo, (string) ($result['appointment']['appointment_date'] ?? ''));
+            return $this->redirectAfterWorkflow($returnTo, returnToOverride: $returnTo, readPostedReturnTo: false)
+                ->with('success', lang('DoctorSchedulingOutcome.updated'));
         }
 
         return $this->redirectAfterWorkflow('appointment/' . $id, ['patient', 'patients', 'examination', 'appointment', 'appointments'])
-            ->with('success', 'Appointment updated successfully');
+            ->with('success', lang('DoctorSchedulingOutcome.updated'));
+    }
+
+    private function appointmentDateReturnTo(string $returnTo, string $date): string
+    {
+        if ($date === '' || !preg_match('#^(appointments?(?:/calendar)?)(?:\?(.*))?$#', $returnTo, $matches)) {
+            return $returnTo;
+        }
+
+        parse_str($matches[2] ?? '', $params);
+        if (($params['view'] ?? '') === 'all') {
+            return $returnTo;
+        }
+
+        $params['date'] = $date;
+        return $matches[1] . '?' . http_build_query($params);
     }
 
     public function delete($id)
@@ -730,6 +777,12 @@ class Appointment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Appointment not found');
         }
 
+        $schedule = new \App\Services\AppointmentEffectiveSchedule($this->db);
+        if ($schedule->ready() && $schedule->head((int) $clinicId, (int) $id)) {
+            $message = lang('DoctorSchedulingOutcome.amendmentPreserved');
+            return $this->request->isAJAX() ? $this->response->setStatusCode(409)->setJSON(['success' => false, 'message' => $message])
+                : redirect()->back()->with('error', $message);
+        }
         if ($this->appointmentModel->delete($id)) {
             // Get patient name for the activity log
             $patient = $this->patientModel->where('clinic_id', $clinicId)->find($appointment['patient_id']);
@@ -1068,7 +1121,6 @@ class Appointment extends BaseController
         }
 
         $duration = $this->request->getGet('duration') ?? getAppointmentDuration();
-        $excludeId = $this->request->getGet('exclude_id');
         $rawChair = $this->request->getGet('chair_name');
         if ($rawChair !== null && !is_string($rawChair)) {
             return $this->response->setStatusCode(422)->setJSON([
@@ -1084,18 +1136,21 @@ class Appointment extends BaseController
         $clinicalProcedureId = ($rawProcedureId === null || $rawProcedureId === '')
             ? null
             : \App\Services\ClinicSchedulingSettings::positiveInt($rawProcedureId);
-        $adviceIntent = ($rawIntent === 'edit'
+        $hasEditSignal = $rawIntent === 'edit'
             || ($rawExcludeId !== null && $rawExcludeId !== '')
-            || ($rawEditContext !== null && $rawEditContext !== ''))
-            ? 'edit'
-            : (($rawIntent === 'upcoming' || $clinicalProcedureId !== null) ? 'upcoming' : 'create');
+            || ($rawEditContext !== null && $rawEditContext !== '');
+        $adviceIntent = match (true) {
+            $clinicalProcedureId !== null, $rawIntent === 'upcoming' => 'upcoming',
+            $hasEditSignal => 'edit',
+            default => 'create',
+        };
 
-        $editContextToken = $rawEditContext;
+        $editContextToken = $adviceIntent === 'edit' && is_string($rawEditContext) ? $rawEditContext : null;
         $providerUserId = $this->request->getGet('provider_user_id');
 
         $duration = \App\Services\ClinicSchedulingSettings::positiveInt($duration, 480);
         $providerUserId = $providerUserId === null || $providerUserId === '' ? null : \App\Services\ClinicSchedulingSettings::positiveInt($providerUserId);
-        $excludeId = $rawExcludeId === null || $rawExcludeId === '' ? null : \App\Services\ClinicSchedulingSettings::positiveInt($rawExcludeId);
+        $excludeId = $adviceIntent === 'edit' ? \App\Services\ClinicSchedulingSettings::positiveInt($rawExcludeId) : null;
         if (!$duration) {
             return $this->response->setStatusCode(422)->setJSON(['error' => lang('DoctorSchedulingOutcome.invalid')]);
         }
@@ -1117,7 +1172,7 @@ class Appointment extends BaseController
                 $providerUserId,
                 $excludeId,
                 $chairName !== '' ? $chairName : null,
-                is_string($editContextToken) ? $editContextToken : null,
+                $editContextToken,
                 $roomId,
                 requireBookableResources: true,
                 intent: $adviceIntent
@@ -1151,8 +1206,13 @@ class Appointment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Appointment not found');
         }
 
+        $schedule = new \App\Services\AppointmentEffectiveSchedule($this->db);
+        $head = $schedule->ready() ? $schedule->head((int) $clinicId, (int) $id) : null;
         $data = [
-            'appointment' => $appointment,
+            'appointment' => $head
+                ? array_replace($appointment, array_intersect_key($head, array_flip(\App\Services\AppointmentEffectiveSchedule::FIELDS)))
+                : $appointment,
+            'original_appointment' => $head ? $appointment : null,
             'clinic' => settings()->getClinicInfo()
         ];
 
@@ -1233,13 +1293,25 @@ class Appointment extends BaseController
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
-            $start = $this->request->getGet('start');
-            $end = $this->request->getGet('end');
-
-            if (empty($start) || empty($end)) {
-                return $this->response->setJSON([
-                    'error' => 'Start and end dates are required',
-                    'events' => []
+            $rangeDate = static function ($value): ?string {
+                if (!is_string($value) || !preg_match('/^(\d{4}-\d{2}-\d{2})(?:T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})?)?$/D', $value, $match)) {
+                    return null;
+                }
+                return \App\Services\ClinicSchedulingSettings::validDate($match[1]) ? $match[1] : null;
+            };
+            $startRaw = $this->request->getGet('start');
+            $endRaw = $this->request->getGet('end');
+            $start = $rangeDate($startRaw);
+            $end = $rangeDate($endRaw);
+            // FullCalendar sends an exclusive timestamp end. The date-only endpoint
+            // also serves existing consumers that send an inclusive end date.
+            if ($end !== null && strlen($endRaw) > 10) {
+                $end = (new \DateTimeImmutable($end))->modify('-1 day')->format('Y-m-d');
+            }
+            if ($start === null || $end === null || $start > $end) {
+                return $this->response->setStatusCode(422)->setJSON([
+                    'error' => lang('DoctorSchedulingOutcome.invalid'),
+                    'events' => [],
                 ]);
             }
 

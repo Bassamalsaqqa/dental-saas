@@ -13,13 +13,28 @@ window.initStudioFinanceEntry=(root=document)=>{
     supplier=form.elements.supplier_id,
     payee=form.elements.counterparty_name,
     category=form.elements.expense_category,
+    employee=form.elements.employee_id,
+    employeeField=form.querySelector('[data-employee-selection]'),
     payeeLabel=form.querySelector('#expenseCounterpartyLabel'),
     payeeHelp=form.querySelector('#expensePayeeHelp'),
     supplierDetails=form.querySelector('.finance-optional-supplier'),
     totalLive=form.querySelector('[data-finance-total]'),
     submitBtn=form.querySelector('button[data-entry-submit]'),
     heading=document.querySelector('.finance-entry-workspace .money-heading h1'),
-    methodHelp=form.querySelector('[data-expense-method-help]');
+    methodHelp=form.querySelector('[data-expense-method-help]'),
+    paidAmountField=form.querySelector('[data-expense-paid-amount]'),
+    paidDate=form.elements.paid_date,
+    newBill=Boolean(status && !form.hasAttribute('data-expense-edit'));
+
+  function syncNewBillPayment() {
+    if (!newBill) return;
+    const paidNow = status.value !== 'pending';
+    paidAmountField.hidden = !paidNow;
+    paid.disabled = !paidNow;
+    paid.required = paidNow;
+    method.required = paidNow;
+    paidDate.required = paidNow;
+  }
 
   function isPaidLocked(){
     return !paid||paid.readOnly||paid.disabled||form.hasAttribute('data-settlement-edit');
@@ -28,6 +43,14 @@ window.initStudioFinanceEntry=(root=document)=>{
   function syncCategory(){
     if(!category)return;
     const isSal=category.value==='salaries';
+    if(employee){
+      const linked=isSal&&Boolean(employee.value);
+      employee.disabled=!isSal;
+      employeeField.hidden=!isSal;
+      payee.disabled=linked;
+      payee.required=!linked;
+      if(supplier)supplier.disabled=linked;
+    }
     if(payeeLabel)payeeLabel.textContent=isSal?(L.staffPayee||payeeLabel.dataset.labelSalary||payeeLabel.textContent):(L.vendorPayee||payeeLabel.dataset.labelPayee||payeeLabel.textContent);
     if(payee)payee.placeholder=isSal?(L.staffPayeePlaceholder||payee.dataset.placeholderSalary||''):(L.vendorPayeePlaceholder||payee.dataset.placeholderPayee||'');
     if(payeeHelp)payeeHelp.textContent=isSal?(L.staffPayeeHelp||payeeHelp.dataset.helpSalary||''):'';
@@ -40,10 +63,11 @@ window.initStudioFinanceEntry=(root=document)=>{
     }
   }
   category?.addEventListener('change',syncCategory);
+  employee?.addEventListener('change',syncCategory);
   syncCategory();
 
   function syncPaid(){
-    if(isPaidLocked()||!status)return;
+    if(newBill||isPaidLocked()||!status)return;
     if(status.value==='paid'&&totalLive){
       paid.value=totalLive.value;
     }else if(status.value==='pending'){
@@ -52,7 +76,7 @@ window.initStudioFinanceEntry=(root=document)=>{
   }
 
   form.addEventListener('finance:totalsUpdated',()=>{
-    if(!isPaidLocked()&&status?.value==='paid'&&totalLive){
+    if(!newBill&&!isPaidLocked()&&status?.value==='paid'&&totalLive){
       paid.value=totalLive.value;
     }
   });
@@ -77,10 +101,11 @@ window.initStudioFinanceEntry=(root=document)=>{
     }
   }
   method?.addEventListener('change',liquidity);
-  status?.addEventListener('change',()=>{liquidity();syncPaid();syncStatusHelp();});
+  status?.addEventListener('change',()=>{liquidity();syncPaid();syncStatusHelp();syncNewBillPayment();});
   paid?.addEventListener('input',liquidity);
   liquidity();
   syncStatusHelp();
+  syncNewBillPayment();
 
   let lastSupplier='';
   supplier?.addEventListener('change',()=>{

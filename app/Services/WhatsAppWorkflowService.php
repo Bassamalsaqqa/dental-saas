@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\AppointmentModel;
 use App\Models\ClinicModel;
 use App\Models\ExaminationModel;
 use App\Models\FinanceModel;
@@ -15,7 +14,6 @@ class WhatsAppWorkflowService
 {
     protected NotificationService $notificationService;
     protected NotificationModel $notificationModel;
-    protected AppointmentModel $appointmentModel;
     protected ExaminationModel $examinationModel;
     protected FinanceModel $financeModel;
     protected PatientModel $patientModel;
@@ -34,7 +32,6 @@ class WhatsAppWorkflowService
         $this->clock = $clock;
         $this->notificationService = new NotificationService();
         $this->notificationModel = new NotificationModel();
-        $this->appointmentModel = new AppointmentModel();
         $this->examinationModel = new ExaminationModel();
         $this->financeModel = new FinanceModel();
         $this->patientModel = new PatientModel();
@@ -53,9 +50,9 @@ class WhatsAppWorkflowService
             return $this->skipped('TRIGGER_DISABLED');
         }
 
-        $appointment = $this->appointmentModel->withoutTenantScope()
+        $appointment = (new AppointmentEffectiveSchedule($this->db))->builder()
             ->where('clinic_id', $clinicId)
-            ->find($appointmentId);
+            ->where('id', $appointmentId)->get()->getRowArray();
         if (!$appointment) {
             return $this->skipped('APPOINTMENT_NOT_FOUND');
         }
@@ -71,12 +68,7 @@ class WhatsAppWorkflowService
             return $this->skipped('PATIENT_NOT_FOUND');
         }
 
-        $workflowKey = sprintf(
-            'appointment_confirmation:%d:%s:%s',
-            $appointmentId,
-            (string) ($appointment['appointment_date'] ?? ''),
-            (string) ($appointment['appointment_time'] ?? '')
-        );
+        $workflowKey = ClinicWorkflowClaimService::scheduleKey('appointment_confirmation', $appointment);
 
         try {
             $formatter = ClinicWorkflowFormatter::forClinic($this->db, $clinicId);
@@ -146,9 +138,9 @@ class WhatsAppWorkflowService
             return $this->skipped('TRIGGER_DISABLED');
         }
 
-        $appointment = $this->appointmentModel->withoutTenantScope()
+        $appointment = (new AppointmentEffectiveSchedule($this->db))->builder()
             ->where('clinic_id', $clinicId)
-            ->find($appointmentId);
+            ->where('id', $appointmentId)->get()->getRowArray();
         if (!$appointment) {
             return $this->skipped('APPOINTMENT_NOT_FOUND');
         }
@@ -265,14 +257,15 @@ class WhatsAppWorkflowService
                 [$windowStart, $windowEnd] = $formatter->discoveryDates($leadMinutes, $this->clock);
             } catch (\DomainException $e) { $summary['skipped']++; continue; }
 
-            $rows = $this->db->query(
-                'SELECT id, clinic_id, patient_id, appointment_date, appointment_time, status
-                 FROM appointments
-                 WHERE clinic_id = ?
-                   AND status = ?
-                   AND appointment_date BETWEEN ? AND ?',
-                [$currentClinicId, 'scheduled', $windowStart, $windowEnd]
-            )->getResultArray();
+            $schedule = new AppointmentEffectiveSchedule($this->db);
+            $fields = 'id, clinic_id, patient_id, appointment_date, appointment_time, status';
+            if ($schedule->ready()) {
+                $fields .= ', schedule_revision';
+            }
+            $rows = $schedule->builder(clinicId: $currentClinicId, start: $windowStart, end: $windowEnd)->select($fields)
+                ->where('clinic_id', $currentClinicId)->where('status', 'scheduled')
+                ->where('appointment_date >=', $windowStart)->where('appointment_date <=', $windowEnd)
+                ->get()->getResultArray();
 
             foreach ($rows as $row) {
                 $summary['scanned']++;
@@ -287,12 +280,7 @@ class WhatsAppWorkflowService
                     continue;
                 }
 
-                $workflowKey = sprintf(
-                    'appointment_reminder:%d:%s:%s',
-                    (int) ($row['id'] ?? 0),
-                    (string) ($row['appointment_date'] ?? ''),
-                    (string) ($row['appointment_time'] ?? '')
-                );
+                $workflowKey = ClinicWorkflowClaimService::scheduleKey('appointment_reminder', $row);
 
                 $result = $this->enqueueWorkflowTemplate(
                     $currentClinicId,

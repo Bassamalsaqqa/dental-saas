@@ -43,6 +43,13 @@ final class ClinicWorkflowClaimService
     }
     private function table(string $table): string { return $this->db->escapeIdentifiers($this->db->prefixTable($table)); }
 
+    public static function scheduleKey(string $trigger, array $appointment): string
+    {
+        $key = $trigger . ':' . $appointment['id'] . ':' . $appointment['appointment_date'] . ':' . $appointment['appointment_time'];
+        $revision = (int) ($appointment['schedule_revision'] ?? 0);
+        return $revision > 0 ? $key . ':r' . $revision : $key;
+    }
+
     public static function sourceMatches(array $note, array $payload, array $source, array $patient, int $clinicId, ClinicWorkflowFormatter $formatter, ?DateTimeImmutable $now = null, int $leadMinutes = 1440): bool
     {
         $trigger = $payload['workflow_trigger'] ?? '';
@@ -64,7 +71,7 @@ final class ClinicWorkflowClaimService
             // The enqueue day is idempotency metadata, never an implicit message expiry.
             if ($enqueueDay > $formatter->currentDate($now)) { return false; }
         } else {
-            $key = $trigger . ':' . $source['id'] . ':' . $source['appointment_date'] . ':' . $source['appointment_time'];
+            $key = self::scheduleKey($trigger, $source);
         }
         return ($source['status'] ?? '') === $status && ($payload['workflow_key'] ?? '') === $key
             && ($trigger !== 'appointment_confirmation'
@@ -95,6 +102,15 @@ final class ClinicWorkflowClaimService
             $source = !$hintSource ? null : $this->query('SELECT ' . $columns . ' FROM ' . $this->table($isExam ? 'examinations' : 'appointments') . ' WHERE id = ? AND clinic_id = ? FOR UPDATE NOWAIT', [$id, $clinicId])->getRowArray();
             // Current locked identity, not the discovery snapshot, is authoritative.
             if ($source && (int) $source['patient_id'] !== (int) $hintSource['patient_id']) { $source = null; }
+            if ($source && !$isExam) {
+                $schedule = new AppointmentEffectiveSchedule($this->db);
+                $head = $schedule->ready() ? $schedule->head($clinicId, $id) : null;
+                if ($head) {
+                    $source['schedule_revision'] = (int) $head['revision'];
+                    $source['appointment_date'] = $head['appointment_date'];
+                    $source['appointment_time'] = $head['appointment_time'];
+                }
+            }
             $note = $this->query('SELECT *, (locked_at IS NULL OR locked_at < DATE_SUB(NOW(), INTERVAL ' . max(1, $staleMinutes) . ' MINUTE)) AS claim_lock_available FROM ' . $this->table('notifications') . ' WHERE id = ? AND clinic_id = ? AND channel_type = ? FOR UPDATE NOWAIT', [(int) $discovered['id'], $clinicId, $channelType])->getRowArray();
             $claimed = false;
             if ($note && in_array($note['status'], ['pending', 'processing'], true) && (int) $note['claim_lock_available'] === 1

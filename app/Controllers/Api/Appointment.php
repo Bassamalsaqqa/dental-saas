@@ -66,7 +66,12 @@ class Appointment extends ResourceController
             return $this->failValidationErrors(['INVALID_DATE' => 'Start date must not exceed end date.']);
         }
 
-        $query = $this->model->select(implode(', ', $fields))
+        if ((new \App\Services\AppointmentEffectiveSchedule($db))->ready()) {
+            $fields[] = 'schedule_revision';
+        }
+        $rangeStart = $date ?: ($from ?: null);
+        $rangeEnd = $date ?: ($to ?: null);
+        $query = $this->model->scheduleBuilder($clinicId, $rangeStart, $rangeEnd)->select(implode(', ', $fields))
             ->where('clinic_id', $clinicId);
 
         if ($date !== null && $date !== '') {
@@ -92,7 +97,7 @@ class Appointment extends ResourceController
         $data = $query
             ->orderBy('appointment_date', 'ASC')
             ->orderBy('appointment_time', 'ASC')
-            ->findAll(100);
+            ->limit(100)->get()->getResultArray();
 
         return $this->respond($data);
     }
@@ -131,14 +136,21 @@ class Appointment extends ResourceController
             if ($db->fieldExists($field, 'appointments')) $fields[] = $field;
         }
 
-        $data = $this->model->select(implode(', ', $fields))
+        if ((new \App\Services\AppointmentEffectiveSchedule($db))->ready()) {
+            $fields[] = 'schedule_revision';
+        }
+        $data = $this->model->scheduleBuilder()->select(implode(', ', $fields))
             ->where('clinic_id', $clinicId)
-            ->find((int) $id);
+            ->where('id', (int) $id)->get()->getRowArray();
 
         if (!$data) {
             return $this->failNotFound('Appointment not found');
         }
 
+        if (!empty($data['schedule_revision'])) {
+            $original = $this->model->findByClinic($clinicId, (int) $id);
+            $data['original_schedule'] = array_intersect_key($original ?? [], array_flip(\App\Services\AppointmentEffectiveSchedule::FIELDS));
+        }
         return $this->respond($data);
     }
 
@@ -248,7 +260,14 @@ class Appointment extends ResourceController
             case 'OUTSIDE_WORKING_HOURS':
             case 'NON_WORKING_DAY':
             case 'PAST_APPOINTMENT_LOCKED':
+            case 'AMENDMENT_CONFLICT':
                 return $this->fail($message, 409, $code);
+            case 'SCHEMA_NOT_READY':
+                return $this->fail($message, 503, $code);
+            case 'EXECUTION_ERROR':
+                return $this->fail($message, 500, $code);
+            case 'AMENDMENT_SCHEDULE_ONLY':
+            case 'AMENDMENT_REASON_REQUIRED':
             case 'INVALID_DST_INTERVAL':
             case 'AMBIGUOUS_DST_INTERVAL':
             case 'CROSS_MIDNIGHT':

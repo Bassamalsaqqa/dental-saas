@@ -224,6 +224,12 @@ final class TreatmentProcedureIntegrationServiceTest extends CIUnitTestCase
                 $this->inner = $inner;
             }
 
+            public function tableExists(string $tableName, bool $cached = true): bool
+            {
+                // The settings fault is isolated to the old-schema booking path.
+                return false;
+            }
+
             public function table($tableName)
             {
                 if ($tableName === 'settings') {

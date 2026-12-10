@@ -38,17 +38,17 @@ final class PR3IndependentTemporalTest extends PhaseBFixture
         $this->assertTrue($byId[$exact]['reschedulable']);$this->assertTrue($byId[$later]['reschedulable']);
         $this->assertSame($before,$this->db->table('appointments')->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray());
         $proofs=new AppointmentSlotEditContext($this->db);
-        foreach([$past,$ended,$ongoing] as $id)$this->assertNull($proofs->issue($this->clinic,$id));
+        foreach([$past,$ended,$ongoing] as $id)$this->assertIsString($proofs->issue($this->clinic,$id));
         $this->assertIsString($proofs->issue($this->clinic,$exact));
     }
-    public function testProofAndMutationRecheckSecondsAfterStartWhileNotesRemainAllowed():void
+    public function testProofAndMutationRemainAvailableAfterStart():void
     {
         $id=$this->seed('12:30');$proofs=new AppointmentSlotEditContext($this->db);$token=$proofs->issue($this->clinic,$id);$this->assertIsString($token);
         Time::setTestNow('2030-01-07 10:30:01','UTC');
-        $this->assertNull($proofs->resolve($this->clinic,$id,$token));
-        $before=$this->db->table('appointments')->where('id',$id)->get()->getRowArray();$service=new AppointmentSchedulingService($this->db);
-        $result=$service->updateForClinic($this->clinic,$id,['appointment_time'=>'14:00'],$this->actor);$this->assertFalse($result['success'],json_encode($result));
-        $this->assertSame($before,$this->db->table('appointments')->where('id',$id)->get()->getRowArray());
+        $this->assertSame($id,$proofs->resolve($this->clinic,$id,$token));
+        $service=new AppointmentSchedulingService($this->db);
+        $result=$service->updateForClinic($this->clinic,$id,['appointment_time'=>'14:00'],$this->actor);$this->assertTrue($result['success'],json_encode($result));
+        $before=$this->db->table('appointments')->where('id',$id)->get()->getRowArray();
         $notes=$service->updateForClinic($this->clinic,$id,['notes'=>'Preserved ongoing visit annotation'],$this->actor);$this->assertTrue($notes['success'],json_encode($notes));
         $after=$this->db->table('appointments')->where('id',$id)->get()->getRowArray();unset($before['notes'],$before['updated_at'],$after['notes'],$after['updated_at']);$this->assertSame($before,$after);
         foreach(['11:00','12:30'] as $time){
@@ -67,10 +67,9 @@ final class PR3IndependentTemporalTest extends PhaseBFixture
             $this->assertNotNull($auditRow);
             $this->assertSame($this->actor, (int) ($auditRow['user_id'] ?? 0));
             $this->assertSame($createdAt, $auditRow['created_at'] ?? null);
-            $this->assertNull($proofs->issue($this->clinic,$createdId),'Newly entered past/ongoing booking must immediately stay non-reschedulable.');
-            $rebook=$service->updateForClinic($this->clinic,$createdId,['appointment_time'=>'15:00'],$this->actor);
-            $this->assertFalse($rebook['success'],json_encode($rebook));
-            $this->assertSame('PAST_APPOINTMENT_LOCKED',$rebook['code']);
+            $this->assertIsString($proofs->issue($this->clinic,$createdId));
+            $rebook=$service->updateForClinic($this->clinic,$createdId,['appointment_time'=>$time === '11:00' ? '11:30' : '12:45'],$this->actor);
+            $this->assertTrue($rebook['success'],json_encode($rebook));
         }
     }
     public function testPreviewRemainsValidWithinPhaseButRejectsCrossingIntoOngoing():void
@@ -93,7 +92,7 @@ final class PR3IndependentTemporalTest extends PhaseBFixture
             $past=$this->seed('23:30',30,'2030-01-07');$ongoing=$this->seed('00:00',30,'2030-01-08');$upcoming=$this->seed('00:30',30,'2030-01-08');
             $report=(new ScheduleImpactService($this->db))->generateReport($this->db,$this->clinic,'clinic_hours',$this->hours());$ids=array_column($report['items'],'appointment_id');
             $this->assertNotContains($past,$ids);$this->assertContains($ongoing,$ids);$this->assertContains($upcoming,$ids);
-            $proof=new AppointmentSlotEditContext($this->db);$this->assertNull($proof->issue($this->clinic,$ongoing));$this->assertIsString($proof->issue($this->clinic,$upcoming));
+            $proof=new AppointmentSlotEditContext($this->db);$this->assertIsString($proof->issue($this->clinic,$ongoing));$this->assertIsString($proof->issue($this->clinic,$upcoming));
         }finally{date_default_timezone_set($previous);}
     }
     public function testEnglishArabicRecheckMarksOngoingAndNeverOffersItsReschedule():void
@@ -154,15 +153,15 @@ final class PR3IndependentTemporalTest extends PhaseBFixture
             $this->assertContains('12:00',$createAtStart);$this->assertContains('11:45',$createAtStart);
             $createYesterday=array_column($service->availableSlots($this->clinic,'2030-01-06',30,$dynamic?$this->providers[0]:null,null,'Legacy room'),'value');
             $this->assertContains('10:00',$createYesterday);
-            // Edit intent (reschedule with valid proof or edit signal) stays strictly upcoming using clinic seconds
+            // An authorized edit can choose past, ongoing and upcoming times.
             $atStart=array_column($service->availableSlots($this->clinic,'2030-01-07',30,$dynamic?$this->providers[0]:null,$editId,'Legacy room',$editToken),'value');
-            $this->assertContains('12:00',$atStart);$this->assertNotContains('11:45',$atStart);
+            $this->assertContains('12:00',$atStart);$this->assertContains('11:45',$atStart);
             Time::setTestNow('2030-01-07 10:00:01','UTC');
             $createAfterStart=array_column($service->availableSlots($this->clinic,'2030-01-07',30,$dynamic?$this->providers[0]:null,null,'Legacy room'),'value');
             $this->assertContains('12:00',$createAfterStart);$this->assertContains('12:15',$createAfterStart);
             $afterStart=array_column($service->availableSlots($this->clinic,'2030-01-07',30,$dynamic?$this->providers[0]:null,$editId,'Legacy room',$editToken),'value');
-            $this->assertNotContains('12:00',$afterStart);$this->assertContains('12:15',$afterStart);
-            $this->assertSame([],$service->availableSlots($this->clinic,'2030-01-06',30,$dynamic?$this->providers[0]:null,$editId,'Legacy room',$editToken));
+            $this->assertContains('12:00',$afterStart);$this->assertContains('12:15',$afterStart);
+            $this->assertContains('10:00',array_column($service->availableSlots($this->clinic,'2030-01-06',30,$dynamic?$this->providers[0]:null,$editId,'Legacy room',$editToken),'value'));
             $this->assertSame([],$service->availableSlots($this->clinic,'2030-01-06',30,$dynamic?$this->providers[0]:null,null,'Legacy room',null,null,false,'edit'));
             $this->db->table('appointments')->where('id',$editId)->delete();
         }

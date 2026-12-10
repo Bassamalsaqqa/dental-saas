@@ -35,7 +35,7 @@ final class ScheduleImpactServiceTest extends PhaseBFixture
         $today = \App\Services\ClinicTemporalPolicyService::now($tz)->format('Y-m-d');
 
         try {
-            // Retrospective booking for yesterday succeeds as scheduled, while rescheduling an upcoming visit into the past fails closed.
+            // Retrospective booking and ordinary corrections use real clinic working hours.
             \CodeIgniter\I18n\Time::setTestNow($today . ' 11:00:00', $tz);
             $yesterday = (new \DateTimeImmutable($today, $tz))->modify('-1 day')->format('Y-m-d');
             $retroCreate = (new AppointmentSchedulingService($this->db))->createForClinic(
@@ -56,8 +56,7 @@ final class ScheduleImpactServiceTest extends PhaseBFixture
                 $this->payload(['appointment_date' => $today, 'appointment_time' => '09:00']),
                 $this->actor
             );
-            $this->assertFalse($pastReschedule['success'], json_encode($pastReschedule));
-            $this->assertSame('PAST_APPOINTMENT_LOCKED', $pastReschedule['code'] ?? null);
+            $this->assertTrue($pastReschedule['success'], json_encode($pastReschedule));
             \CodeIgniter\I18n\Time::setTestNow($today . ' 08:00:00', $tz);
 
             // 2. Confirmed future visit

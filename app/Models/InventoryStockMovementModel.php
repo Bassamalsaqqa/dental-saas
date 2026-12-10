@@ -42,6 +42,31 @@ class InventoryStockMovementModel extends TenantAwareModel
         'notes' => 'permit_empty|max_length[255]',
     ];
 
+    /** Called inside the bill transaction before checking for an existing handoff. */
+    public function lockReceipt(int $clinicId, int $movementId): bool
+    {
+        $table = $this->db->escapeIdentifiers($this->db->prefixTable($this->table));
+        return $this->db->query(
+            "SELECT id FROM {$table} WHERE clinic_id = ? AND id = ?
+                AND movement_type = 'receive_stock' AND reference_type = 'inventory_receive' FOR UPDATE",
+            [$clinicId, $movementId]
+        )->getRowArray() !== null;
+    }
+
+    public function findReceipt(int $clinicId, int $movementId): ?array
+    {
+        if ($clinicId <= 0 || $movementId <= 0) {
+            return null;
+        }
+        return $this->select('inventory_stock_movements.*, inventory.item_name')
+            ->join('inventory', 'inventory.id = inventory_stock_movements.inventory_id AND inventory.clinic_id = inventory_stock_movements.clinic_id')
+            ->where('inventory_stock_movements.clinic_id', $clinicId)
+            ->where('inventory_stock_movements.id', $movementId)
+            ->where('inventory_stock_movements.movement_type', 'receive_stock')
+            ->where('inventory_stock_movements.reference_type', 'inventory_receive')
+            ->first();
+    }
+
     public function getRecentByInventory(int $clinicId, int $inventoryId, int $limit = 50): array
     {
         return $this->select('inventory_stock_movements.*, users.first_name as actor_first_name, users.last_name as actor_last_name, inventory_batches.lot_number as batch_lot_number, inventory_batches.expiry_date as batch_expiry_date')

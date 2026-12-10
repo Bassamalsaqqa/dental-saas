@@ -23,6 +23,9 @@ $showOptionalDetails = old('examination_id') !== null
     || trim((string) old('notes', '')) !== '';
 ?>
 <div class="contextual-fields context-money-fields" data-finance-calc data-provider-split data-base-currency="<?= esc($baseCurrency) ?>">
+    <?php if ($contextual && ($transaction_type_preset ?? '') === 'invoice'): ?>
+        <p class="form-help"><?= esc(lang('Finance.invoiceCreatesBalance')) ?></p>
+    <?php endif ?>
     <?php if ($contextual && !empty($selectedPatient['id'])): ?>
         <?= view('patient/partials/context_patient_badge', ['context_patient' => $selectedPatient]) ?>
         <input type="hidden" name="patient_id" value="<?= (int) $selectedPatient['id'] ?>">

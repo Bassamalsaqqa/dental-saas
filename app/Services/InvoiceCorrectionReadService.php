@@ -22,12 +22,29 @@ final class InvoiceCorrectionReadService
         return $day;
     }
     /** Caller-supplied dates are validated and escaped; identifiers are fixed source constants. */
-    private function sql(int $clinic, ?string $asOf = null, ?string $start = null, ?string $end = null, array $ids = []): string
+    private function sql(int $clinic, ?string $asOf = null, ?string $start = null, ?string $end = null, array $ids = [], bool $aging = false): string
     {
         if ($clinic <= 0) { throw new \DomainException('Invalid accounting clinic.'); }
         $asOf = $this->day($asOf); $start = $this->day($start); $end = $this->day($end);
         $f = $this->table('finances'); $p = $this->table('finance_payments');
         $c = $this->table('invoice_corrections'); $a = $this->table('invoice_credit_applications'); $r = $this->table('invoice_credit_application_reversals');
+        $partialCorrectionSchema = false;
+        if ($aging) {
+            $hasCorrections = $this->db->tableExists('invoice_corrections');
+            $hasApplications = $this->db->tableExists('invoice_credit_applications');
+            $hasReversals = $this->db->tableExists('invoice_credit_application_reversals');
+            $partialCorrectionSchema = ($hasCorrections || $hasApplications || $hasReversals)
+                && !($hasCorrections && $hasApplications && $hasReversals);
+            if (!$hasCorrections) {
+                $c = '(SELECT NULL id, NULL clinic_id, NULL finance_id, NULL amount_base, NULL issued_at WHERE 1=0)';
+            }
+            if (!$hasApplications) {
+                $a = '(SELECT NULL id, NULL clinic_id, NULL source_finance_id, NULL target_finance_id, NULL amount_base, NULL created_at WHERE 1=0)';
+            }
+            if (!$hasReversals) {
+                $r = '(SELECT NULL clinic_id, NULL application_id, NULL created_at WHERE 1=0)';
+            }
+        }
         $cut = $asOf === null ? null : $this->db->escape($asOf . ' 23:59:59');
         $paymentCut = $cut === null ? '' : ' AND payment_date <= ' . $cut;
         $creditCut = $cut === null ? '' : ' AND issued_at <= ' . $cut;
@@ -55,29 +72,56 @@ final class InvoiceCorrectionReadService
         // All amount columns below are persisted base-currency amounts, never original currencies.
         $historyAppCut = $cut === null ? '' : ' AND history_a.created_at <= ' . $cut;
         $activeApps = "SELECT a.* FROM {$a} a WHERE a.clinic_id={$clinic}{$applicationSelection}{$appCut} AND NOT EXISTS (SELECT 1 FROM {$r} r WHERE r.clinic_id=a.clinic_id AND r.application_id=a.id{$returnCut})";
-        $raw = "SELECT f.id,f.patient_id,f.transaction_id,f.payment_status,f.due_date,{$transactionDate} transaction_date,f.created_at,COALESCE(f.balance_due,0) cached_balance,COALESCE(f.amount_paid,0) cached_paid,{$gross} gross,
+        $reportFields = $aging
+            ? 'f.updated_at,' . (new FinanceBookedCurrency($this->db))->document($clinic, 'f.id', 'f.created_at') . ' booked_currency,'
+            : '';
+        $editedAfterCutoff = '0';
+        $currencyGap = '0';
+        if ($aging && $cut !== null) {
+            $currency = new FinanceBookedCurrency($this->db);
+            $documentCurrency = $currency->document($clinic, 'f.id', 'f.created_at');
+            $paidCurrency = $currency->receipt($clinic, 'fp');
+            $currencyGap = "EXISTS (SELECT 1 FROM {$p} fp
+                WHERE fp.clinic_id={$clinic} AND fp.finance_id=f.id AND fp.payment_date<={$cut} AND fp.amount<>0
+                    AND NOT ({$paidCurrency} <=> {$documentCurrency}))";
+            $audit = $this->table('activity_logs');
+            $changed = FinanceHistoryAudit::receivableChanged('audit');
+            $editedAfterCutoff = "EXISTS (SELECT 1 FROM {$audit} audit
+                WHERE audit.clinic_id=f.clinic_id AND audit.entity_type='finance'
+                    AND audit.entity_id=f.id AND audit.action='update' AND audit.created_at>{$cut}
+                    AND ({$changed}))";
+        }
+        $raw = "SELECT f.id,f.patient_id,f.transaction_id,f.payment_status,{$reportFields}{$editedAfterCutoff} edited_after_cutoff,{$currencyGap} currency_gap,f.due_date,{$transactionDate} transaction_date,f.created_at,COALESCE(f.balance_due,0) cached_balance,COALESCE(f.amount_paid,0) cached_paid,{$gross} gross,
             COALESCE(p.n,0) payment_count,COALESCE(allp.n,0) all_payment_count,COALESCE(p.cash,0) cash,COALESCE(p.adjustments,0) adjustments,COALESCE(p.invalid,0) payment_invalid,
             COALESCE(c.n,0) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.source_finance_id=f.id{$historyAppCut}) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.target_finance_id=f.id{$historyAppCut}) affected,COALESCE(c.credits,0) credits,COALESCE(c.invalid,0) credit_invalid,
             COALESCE(o.amount,0) outgoing,COALESCE(i.amount,0) incoming,COALESCE(o.invalid,0)+COALESCE(i.invalid,0) application_invalid
             FROM {$f} f
             LEFT JOIN (SELECT finance_id,COUNT(*) n,SUM(CASE WHEN type='payment' THEN amount WHEN type IN ('refund','void') THEN -amount ELSE 0 END) cash,SUM(CASE WHEN type='adjustment' THEN amount ELSE 0 END) adjustments,SUM(amount<0 OR amount>9999999999.99 OR type NOT IN ('payment','refund','void','adjustment')) invalid FROM {$p} WHERE clinic_id={$clinic}{$financeSelection}{$paymentCut} GROUP BY finance_id) p ON p.finance_id=f.id
             LEFT JOIN (SELECT finance_id,COUNT(*) n FROM {$p} WHERE clinic_id={$clinic}{$financeSelection} GROUP BY finance_id) allp ON allp.finance_id=f.id
-            LEFT JOIN (SELECT finance_id,COUNT(*) n,SUM(amount_base) credits,SUM(amount_base<0 OR amount_base>9999999999.99) invalid FROM {$c} WHERE clinic_id={$clinic}{$financeSelection}{$creditCut} GROUP BY finance_id) c ON c.finance_id=f.id
+            LEFT JOIN (SELECT finance_id,COUNT(*) n,SUM(amount_base) credits,SUM(amount_base<0 OR amount_base>9999999999.99) invalid FROM {$c} correction_rows WHERE clinic_id={$clinic}{$financeSelection}{$creditCut} GROUP BY finance_id) c ON c.finance_id=f.id
             LEFT JOIN (SELECT source_finance_id,COUNT(*) n,SUM(amount_base) amount,SUM(amount_base<0 OR amount_base>9999999999.99) invalid FROM ({$activeApps}) a GROUP BY source_finance_id) o ON o.source_finance_id=f.id
             LEFT JOIN (SELECT target_finance_id,COUNT(*) n,SUM(amount_base) amount,SUM(amount_base<0 OR amount_base>9999999999.99) invalid FROM ({$activeApps}) a GROUP BY target_finance_id) i ON i.target_finance_id=f.id
             WHERE {$where}";
         $legacy = $asOf === null ? "CASE WHEN all_payment_count=0 AND cached_paid>0 AND cached_paid>=gross AND payment_status='paid' THEN cached_paid ELSE 0 END" : '0';
         $legacyInvalid = $asOf === null
             ? "(all_payment_count=0 AND NOT (cached_paid=0 AND payment_status IN ('pending','overdue','unpaid','cancelled')) AND NOT (cached_paid>0 AND cached_paid>=gross AND payment_status='paid') AND NOT (cached_paid=0 AND payment_status='paid' AND affected>0))"
-            : '(all_payment_count=0 AND cached_paid>0)';
+            : ($aging
+                ? "(all_payment_count=0 AND (cached_paid<>0 OR COALESCE(payment_status,'') IN ('paid','partial')) AND gross<>0)"
+                : '(all_payment_count=0 AND cached_paid>0)');
         $project = $asOf === null ? 'affected>0' : '1=1';
+        $missingEvidence = $partialCorrectionSchema ? 1 : 0;
         $normalized = "SELECT x.*,adjustments+({$legacy}) effective_adjustments,({$project}) projected,
-            CASE WHEN ({$project}) THEN (gross IS NULL OR gross<0 OR gross>9999999999.99 OR cached_paid<0 OR cached_paid>9999999999.99 OR incoming>9999999999.99 OR outgoing>9999999999.99 OR cash<0 OR cash+adjustments>gross OR credits<0 OR credits>gross OR outgoing>cash OR payment_invalid>0 OR credit_invalid>0 OR application_invalid>0 OR ({$legacyInvalid})) ELSE 0 END invalid
+            CASE WHEN ({$project}) THEN ({$missingEvidence}=1 OR edited_after_cutoff=1 OR currency_gap=1 OR gross IS NULL OR gross<0 OR gross>9999999999.99 OR cached_paid<0 OR cached_paid>9999999999.99 OR incoming>9999999999.99 OR outgoing>9999999999.99 OR cash<0 OR cash+adjustments>gross OR credits<0 OR credits>gross OR outgoing>cash OR payment_invalid>0 OR credit_invalid>0 OR application_invalid>0 OR ({$legacyInvalid})) ELSE 0 END invalid
             FROM ({$raw}) x";
         return "SELECT n.*,CASE WHEN projected THEN GREATEST(0,gross-credits-cash-effective_adjustments+outgoing-incoming) ELSE cached_balance END remaining,
             CASE WHEN projected THEN LEAST(GREATEST(0,cash-outgoing+incoming),GREATEST(0,cash+effective_adjustments-outgoing+incoming-gross+credits)) ELSE 0 END patient_credit,
             cash+effective_adjustments ledger_settled FROM ({$normalized}) n";
     }
+    public function datedReceivableProjection(int $clinic, string $asOf): string
+    {
+        return $this->sql($clinic, $asOf, aging: true);
+    }
+
     private function assertValid(array $row): void
     {
         if ((int)($row['invalid'] ?? 0)>0) { throw new \DomainException('Invoice correction report requires reconciliation; historical unledgered settlements cannot be dated implicitly.'); }

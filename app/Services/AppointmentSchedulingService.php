@@ -213,6 +213,8 @@ class AppointmentSchedulingService
         if ($result['success']??false) $key=$code==='CREATED'?'created':'updated';
         elseif (in_array($code,['FORBIDDEN','SUBSCRIPTION_INACTIVE','CLINIC_INACTIVE'],true)) $key='forbidden';
         elseif ($code==='SCHEMA_NOT_READY') $key='schema';
+        elseif ($code==='AMENDMENT_REASON_REQUIRED') $key='amendmentReasonRequired';
+        elseif ($code==='AMENDMENT_CONFLICT') $key='amendmentConflict';
         elseif (in_array($code,['PAST_APPOINTMENT_LOCKED','PATIENT_IMMUTABLE','STATUS_TRANSITION_FORBIDDEN'],true)) $key='locked';
         elseif ($code==='ROOM_NOT_AVAILABLE') $key='roomUnavailable';
         elseif ($code==='SLOT_UNAVAILABLE') $key=!empty($result['room_conflict_possible'])?'clinicOnlyUnavailable':'unavailable';
@@ -265,6 +267,20 @@ class AppointmentSchedulingService
         if ($preValidationError !== null) {
             return $preValidationError;
         }
+        $effective = new AppointmentEffectiveSchedule($this->db);
+        $amending = array_key_exists('amendment_key', $input);
+        $reason = $input['amendment_reason'] ?? null;
+        $key = $input['amendment_key'] ?? null;
+        $priorRevision = $input['amendment_revision'] ?? null;
+        if ($amending && ($id === null || !$effective->writable())) {
+            return ['success' => false, 'code' => 'SCHEMA_NOT_READY', 'message' => lang('DoctorSchedulingOutcome.schema')];
+        }
+        if ($amending && (!is_string($key) || !preg_match('/^[a-f0-9]{32}$/D', $key)
+            || !is_scalar($priorRevision) || !preg_match('/^(?:0|[1-9][0-9]{0,9})$/D', (string) $priorRevision)
+            || !is_string($reason) || preg_match('//u', $reason) !== 1 || trim($reason) === ''
+            || mb_strlen(trim($reason)) > 500 || preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $reason))) {
+            return ['success' => false, 'code' => 'AMENDMENT_REASON_REQUIRED', 'message' => lang('DoctorSchedulingOutcome.amendmentReasonRequired')];
+        }
 
         // 7. Ensure transDepth property is 0 before starting owned transaction
         if ($this->db->transDepth !== 0) {
@@ -299,7 +315,10 @@ class AppointmentSchedulingService
             $providerId = ClinicSchedulingSettings::positiveInt($input['provider_user_id'] ?? null);
             if ($providerId === null && $id !== null && $this->db->fieldExists('provider_user_id', 'appointments')) {
                 $providerRow = $this->db->query('SELECT provider_user_id FROM appointments WHERE id = ? AND clinic_id = ? FOR UPDATE', [$id, $validClinicId])->getRowArray();
-                $providerId = ClinicSchedulingSettings::positiveInt($providerRow['provider_user_id'] ?? null);
+                $candidate = $amending ? $effective->head($validClinicId, $id) : null;
+                $providerId = ClinicSchedulingSettings::positiveInt(
+                    ($candidate ?? $providerRow)['provider_user_id'] ?? null
+                );
             }
             SchedulingAuthorityLocks::acquire($this->db, $validClinicId, array_filter([$validActorId, $providerId]), [], true);
 
@@ -317,6 +336,8 @@ class AppointmentSchedulingService
 
             // 12. If updating, retrieve and lock existing appointment
             $existing = null;
+            $revision = 0;
+            $reservesSlot = true;
             if ($id !== null) {
                 $existing = $this->db->query(
                     'SELECT * FROM appointments WHERE id = ? AND clinic_id = ? FOR UPDATE',
@@ -345,6 +366,38 @@ class AppointmentSchedulingService
                         'code'    => 'STATUS_TRANSITION_FORBIDDEN',
                         'message' => 'Appointment status can only be modified through visit stage transitions.',
                     ];
+                }
+
+                if ($amending) {
+                    if ((isset($input['appointment_type']) && $input['appointment_type'] !== $existing['appointment_type'])
+                        || (isset($input['notes']) && (string) $input['notes'] !== (string) $existing['notes'])) {
+                        $this->db->transRollback();
+                        return ['success' => false, 'code' => 'AMENDMENT_SCHEDULE_ONLY',
+                            'message' => lang('DoctorSchedulingOutcome.amendmentScheduleOnly')];
+                    }
+                    $terms = array_intersect_key($input, array_flip(AppointmentEffectiveSchedule::FIELDS));
+                    ksort($terms);
+                    $fingerprint = hash('sha256', json_encode([$validActorId, (int) $priorRevision, trim($reason), $terms], JSON_THROW_ON_ERROR));
+                    $replay = $effective->priorRequest($validClinicId, $id, $key);
+                    if ($replay) {
+                        $this->db->transRollback();
+                        return hash_equals($replay['request_fingerprint'], $fingerprint)
+                            ? ['success' => true, 'code' => 'UPDATED', 'appointment' => array_replace($existing, array_intersect_key($replay, array_flip(AppointmentEffectiveSchedule::FIELDS)), ['schedule_revision' => (int) $replay['revision']])]
+                            : ['success' => false, 'code' => 'AMENDMENT_CONFLICT', 'message' => lang('DoctorSchedulingOutcome.amendmentConflict')];
+                    }
+                    if (!$effective->eligible($validClinicId, $existing)) {
+                        $this->db->transRollback();
+                        return ['success' => false, 'code' => 'PAST_APPOINTMENT_LOCKED', 'message' => lang('DoctorSchedulingOutcome.locked')];
+                    }
+                    $head = $effective->head($validClinicId, $id);
+                    $revision = (int) ($head['revision'] ?? 0);
+                    if ((int) $priorRevision !== $revision) {
+                        $this->db->transRollback();
+                        return ['success' => false, 'code' => 'AMENDMENT_CONFLICT', 'message' => lang('DoctorSchedulingOutcome.amendmentConflict')];
+                    }
+                    $original = $existing;
+                    $existing = array_replace($existing, array_intersect_key($head ?? [], array_flip(AppointmentEffectiveSchedule::FIELDS)));
+                    $reservesSlot = $original['status'] !== 'completed';
                 }
             }
 
@@ -377,7 +430,7 @@ class AppointmentSchedulingService
             $dynamicEnabled = $this->directoryService->isEnabled($validClinicId);
             $schemaReady = $clinicOnly ? $this->directoryService->isSchemaReadyForMode($mode) : $this->directoryService->isSchemaReady();
 
-            if ($id !== null) {
+            if ($id !== null && !$amending) {
                 $isReschedulable = AppointmentReschedulabilityService::isReschedulable($this->db, $validClinicId, $existing, null, $now);
 
                 // Evaluate requested changes
@@ -403,11 +456,11 @@ class AppointmentSchedulingService
                     || $reqTime !== substr((string) $existing['appointment_time'], 0, 5)
                     || $reqDuration !== (int) $existing['duration']
                     || $reqProviderId !== $existingProviderId
+                    || (!$dynamicEnabled && $reqChairName !== $existingChairName)
                     || (array_key_exists('room_id', $input)
                         && ClinicSchedulingSettings::positiveInt($input['room_id']) !== ClinicSchedulingSettings::positiveInt($existing['room_id'] ?? null)));
 
-                $metaChanged = ($reqType !== (string) $existing['appointment_type']
-                    || (!$dynamicEnabled && $reqChairName !== $existingChairName));
+                $metaChanged = $reqType !== (string) $existing['appointment_type'];
 
                 if (!$isReschedulable || (!$scheduleChanged && !$metaChanged) || (!$dynamicEnabled && $existingProviderId !== null)) {
                     // Locked visit: reject changed schedule, type, provider, or chair
@@ -416,7 +469,7 @@ class AppointmentSchedulingService
                         return [
                             'success' => false,
                             'code'    => 'PAST_APPOINTMENT_LOCKED',
-                            'message' => 'Schedule and details for past or clinically locked visits cannot be modified.',
+                            'message' => 'This visit’s scheduling details are locked. Notes can still be updated.',
                         ];
                     }
 
@@ -452,6 +505,8 @@ class AppointmentSchedulingService
                     $successCode = 'UPDATED';
                     $successMessage = 'Appointment updated successfully.';
                 }
+            } elseif ($amending) {
+                $scheduleChanged = true;
             }
 
             if (!$committed) {
@@ -484,7 +539,6 @@ class AppointmentSchedulingService
                 return $dateTimeError;
             }
 
-            // Valid intervals on create allow past, ongoing, and upcoming bookings; rescheduling remains upcoming-only.
             $targetState = ClinicTemporalPolicyService::classifyAppointment($date, $time, $duration, $tz, $now);
             if ($targetState === ClinicTemporalPolicyService::STATE_INVALID) {
                 $this->db->transRollback();
@@ -494,15 +548,11 @@ class AppointmentSchedulingService
                     'message' => 'Valid appointment date and time required.',
                 ];
             }
-            if ($id !== null && $targetState !== ClinicTemporalPolicyService::STATE_UPCOMING) {
-                $this->db->transRollback();
-                return [
-                    'success' => false,
-                    'code'    => 'PAST_APPOINTMENT_LOCKED',
-                    'message' => 'Appointments cannot be scheduled or rescheduled to past or in-progress time intervals.',
-                ];
-            }
-            if ($id === null && ClinicSchedulingSettings::positiveInt($input['clinical_procedure_id'] ?? null) !== null && $targetState !== ClinicTemporalPolicyService::STATE_UPCOMING) {
+            if ($reservesSlot && $targetState !== ClinicTemporalPolicyService::STATE_UPCOMING
+                && ($id === null
+                    ? ClinicSchedulingSettings::positiveInt($input['clinical_procedure_id'] ?? null) !== null
+                    : $scheduleChanged && AppointmentReschedulabilityService::hasScheduledTreatment($this->db, $validClinicId, $id))
+            ) {
                 $this->db->transRollback();
                 return [
                     'success' => false,
@@ -535,8 +585,8 @@ class AppointmentSchedulingService
             // 17. Dynamic scheduling vs Legacy mode validation
             $providerUserId = null;
             $chairNameSnapshot = '';
-            $roomId = null;
-            $roomNameSnapshot = null;
+            $roomId = $amending ? ClinicSchedulingSettings::positiveInt($existing['room_id'] ?? null) : null;
+            $roomNameSnapshot = $amending ? ($existing['room_name_snapshot'] ?? null) : null;
 
             if ($dynamicEnabled) {
                 if (!$schemaReady) {
@@ -632,7 +682,7 @@ class AppointmentSchedulingService
                 }
 
                 // Overlap check FOR UPDATE: includes same doctor + NULL provider legacy appointments
-                $hasConflict = $this->checkDynamicOverlapsForUpdate($validClinicId, $date, $time, $duration, $providerUserId, $id, $roomId);
+                $hasConflict = $reservesSlot && $this->checkDynamicOverlapsForUpdate($validClinicId, $date, $time, $duration, $providerUserId, $id, $roomId);
                 if ($hasConflict) {
                     $this->db->transRollback();
                     return [
@@ -677,7 +727,7 @@ class AppointmentSchedulingService
                     : null;
 
                 // Legacy overlap check FOR UPDATE
-                $hasLegacyConflict = $this->checkLegacyOverlapsForUpdate($validClinicId, $date, $time, $duration, $chairNameSnapshot, $id);
+                $hasLegacyConflict = $reservesSlot && $this->checkLegacyOverlapsForUpdate($validClinicId, $date, $time, $duration, $chairNameSnapshot, $id);
                 if ($hasLegacyConflict) {
                     $this->db->transRollback();
                     return [
@@ -742,6 +792,33 @@ class AppointmentSchedulingService
                         );
                     }
                 }
+            } elseif ($amending) {
+                $start = new \DateTimeImmutable($date . ' ' . $time, $tz);
+                $end = $start->modify('+' . $duration . ' minutes');
+                $prior = array_intersect_key($existing, array_flip(AppointmentEffectiveSchedule::FIELDS));
+                $prior['legacy_chair_name'] = $head !== null
+                    ? $head['legacy_chair_name']
+                    : (empty($original['provider_user_id']) && empty($original['room_id']) ? ($original['chair_name'] ?? null) : null);
+                $prior['status'] = $original['status'];
+                $record = [
+                    'clinic_id' => $validClinicId, 'appointment_id' => $id,
+                    'revision' => $revision + 1, 'previous_revision' => $revision,
+                    'actor_user_id' => $validActorId, 'reason' => trim($reason),
+                    'request_key' => $key, 'request_fingerprint' => $fingerprint,
+                    'recorded_at' => gmdate('Y-m-d H:i:s'),
+                    'prior_schedule' => json_encode($prior, JSON_THROW_ON_ERROR),
+                    'appointment_date' => $date, 'appointment_time' => $time, 'duration' => $duration,
+                    'provider_user_id' => $providerUserId, 'chair_name' => $chairNameSnapshot,
+                    'legacy_chair_name' => $dynamicEnabled ? null : $chairNameSnapshot,
+                    'room_id' => $roomId, 'room_name_snapshot' => $roomNameSnapshot,
+                    'timezone' => $tz->getName(),
+                    'start_utc' => gmdate('Y-m-d H:i:s', $start->getTimestamp()),
+                    'end_utc' => gmdate('Y-m-d H:i:s', $end->getTimestamp()),
+                ];
+                if (!$this->db->table(AppointmentEffectiveSchedule::TABLE)->insert($record)) {
+                    throw new \RuntimeException('Unable to append schedule amendment.');
+                }
+                $appointmentId = $id;
             } else {
                 // Update existing appointment
                 $updated = $this->db->table('appointments')
@@ -758,26 +835,37 @@ class AppointmentSchedulingService
             }
 
             // 20. Mandatory activity audit injected DB in transaction
-            $actionLog = ($id === null) ? 'create' : 'update';
+            $actionLog = $amending ? 'schedule_amendment' : (($id === null) ? 'create' : 'update');
             $patientName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')) ?: 'Patient';
             $logMsg = ($id === null)
                 ? "New {$appointmentType} appointment scheduled for {$patientName} on {$date} at {$time}"
                 : "Appointment updated for {$patientName} - {$appointmentType} on {$date} at {$time}";
 
-            $this->writeActivityLog($validClinicId, $validActorId, $actionLog, $appointmentId, $logMsg, $now);
-
-            $verifiedAppointment = $this->readTenantAppointment($validClinicId, $appointmentId);
-
-            // 21. Check transaction status and transDepth exactly 1 before commit
+            $verifiedAppointment = $amending
+                ? $effective->builder()->where('clinic_id', $validClinicId)->where('id', $appointmentId)->get()->getRowArray()
+                : $this->readTenantAppointment($validClinicId, $appointmentId);
             if ($verifiedAppointment === null || $this->db->transStatus() === false || $this->db->transDepth !== 1) {
                 $this->db->transRollback();
                 return ['success' => false, 'code' => 'COMMIT_FAILED', 'message' => 'Transaction commit failed.'];
             }
 
-            if (!$this->db->transCommit()) { throw new \RuntimeException('Booking commit failed.'); }
+            $metadata = null;
+            if ($existing !== null) {
+                $scheduleFields = array_flip([
+                    'appointment_date', 'appointment_time', 'duration', 'appointment_type',
+                    'provider_user_id', 'chair_name', 'room_id', 'room_name_snapshot',
+                ]);
+                $metadata = [
+                    'before' => array_intersect_key($existing, $scheduleFields),
+                    'after' => array_intersect_key($verifiedAppointment, $scheduleFields),
+                ];
+            }
+            $this->writeActivityLog($validClinicId, $validActorId, $actionLog, $appointmentId, $logMsg, $now, $metadata);
+
+            if ($this->db->transStatus() === false || !$this->db->transCommit()) { throw new \RuntimeException('Booking commit failed.'); }
             $committed = true;
             $committedId = $appointmentId;
-            $shouldQueueConfirmation = ($targetState === ClinicTemporalPolicyService::STATE_UPCOMING);
+            $shouldQueueConfirmation = $reservesSlot && ($targetState === ClinicTemporalPolicyService::STATE_UPCOMING);
             $successCode = ($id === null) ? 'CREATED' : 'UPDATED';
             $successMessage = ($id === null) ? 'Appointment created successfully.' : 'Appointment updated successfully.';
             }
@@ -797,7 +885,7 @@ class AppointmentSchedulingService
         // 22. Post-commit operations (only after actual commit success; never roll back or fail a committed write)
         $freshAppointment = $verifiedAppointment;
         try {
-            $postCommitRow = $this->readTenantAppointment($validClinicId, (int) $committedId);
+            $postCommitRow = $amending ? $verifiedAppointment : $this->readTenantAppointment($validClinicId, (int) $committedId);
             if ($postCommitRow !== null) {
                 $freshAppointment = $postCommitRow;
             }
@@ -876,7 +964,13 @@ class AppointmentSchedulingService
         $isEditAdvice = ($intent === 'edit')
             || $excludeId !== null
             || ($editContextToken !== null && trim($editContextToken) !== '');
-        $upcomingOnly = $isEditAdvice || ($intent === 'upcoming');
+        $validExcludeId = $isEditAdvice && $intent !== 'upcoming'
+            ? (new AppointmentSlotEditContext($this->db))->resolve($validClinicId, $excludeId, $editContextToken, $now)
+            : null;
+        $upcomingOnly = $intent === 'upcoming' || ($isEditAdvice && (
+            $validExcludeId === null
+            || AppointmentReschedulabilityService::hasScheduledTreatment($this->db, $validClinicId, $validExcludeId)
+        ));
 
         if ($upcomingOnly && !$requireBookableResources && $date < $today) {
             return [];
@@ -913,9 +1007,6 @@ class AppointmentSchedulingService
             return [];
         }
 
-        $validExcludeId = $isEditAdvice
-            ? (new AppointmentSlotEditContext($this->db))->resolve($validClinicId, $excludeId, $editContextToken, $now)
-            : null;
         if ($dynamicEnabled) {
             $effectiveWindows = $clinicOnly
                 ? ClinicScheduleAvailabilityService::resolveClinicOnlyWindows($date, $this->clinicSettings->hours($validClinicId), $this->scheduleService->getProfile($validClinicId, $validProvId), true)[0]
@@ -925,16 +1016,17 @@ class AppointmentSchedulingService
             }
 
             // Fetch blocking appointments for this provider + legacy unassigned
-            $builder = $this->db->table('appointments')
+            $schedule = new AppointmentEffectiveSchedule($this->db);
+            $builder = $schedule->builder(clinicId: $validClinicId, start: $date, end: $date)
                 ->select('appointment_time, duration')
                 ->where('clinic_id', $validClinicId)
                 ->where('appointment_date', $date)
-                ->whereNotIn('status', ['cancelled', 'no_show'])
                 ->groupStart()
                     ->where('provider_user_id', $validProvId)
                     ->orWhere('provider_user_id IS NULL', null, false);
             if ($clinicOnly) $builder->orWhere('room_id', $roomId)->orWhere('room_id IS NULL', null, false);
             $builder->groupEnd();
+            $schedule->restrictParticipation($builder);
 
             if ($validExcludeId !== null) {
                 $builder->where('id !=', $validExcludeId);
@@ -951,7 +1043,7 @@ class AppointmentSchedulingService
                 for ($currMin = $wStartMin; ($currMin + $validDuration) <= $wEndMin; $currMin += $slotIncrement) {
                     $slotTime = sprintf('%02d:%02d', intdiv($currMin, 60), $currMin % 60);
 
-                    // Rescheduling and procedure-linked creation advice stay upcoming-only; ordinary creation allows past and ongoing slots.
+                    // Future treatment commitments require upcoming slots.
                     if ($upcomingOnly && $date === $today && !ClinicTemporalPolicyService::isUpcoming($date, $slotTime, $validDuration, $tz, $now)) {
                         continue;
                     }
@@ -1011,11 +1103,12 @@ class AppointmentSchedulingService
 
         $chairCount = ($cleanChairName !== '') ? 1 : max(1, count($configuredSet));
 
-        $builder = $this->db->table('appointments')
+        $schedule = new AppointmentEffectiveSchedule($this->db);
+        $builder = $schedule->builder(clinicId: $validClinicId, start: $date, end: $date)
             ->select('appointment_time, duration, chair_name')
             ->where('clinic_id', $validClinicId)
-            ->where('appointment_date', $date)
-            ->whereNotIn('status', ['cancelled', 'no_show']);
+            ->where('appointment_date', $date);
+        $schedule->restrictParticipation($builder);
 
         if ($cleanChairName !== '') {
             $builder->where('chair_name', $cleanChairName);
@@ -1031,7 +1124,7 @@ class AppointmentSchedulingService
         for ($currMin = $wStartMin; ($currMin + $validDuration) <= $wEndMin; $currMin += $slotIncrement) {
             $slotTime = sprintf('%02d:%02d', intdiv($currMin, 60), $currMin % 60);
 
-            // Rescheduling and procedure-linked creation advice stay upcoming-only; ordinary creation allows past and ongoing slots.
+            // Future treatment commitments require upcoming slots.
             if ($upcomingOnly && $date === $today && !ClinicTemporalPolicyService::isUpcoming($date, $slotTime, $validDuration, $tz, $now)) {
                 continue;
             }
@@ -1093,12 +1186,12 @@ class AppointmentSchedulingService
         ?int $excludeId,
         ?int $roomId = null
     ): bool {
-        $sql = 'SELECT id, appointment_time, duration, provider_user_id
-                FROM appointments
-                WHERE clinic_id = ?
-                  AND appointment_date = ?
-                  AND status NOT IN (\'cancelled\', \'no_show\')
-                  AND (provider_user_id = ? OR provider_user_id IS NULL)';
+        $schedule = new AppointmentEffectiveSchedule($this->db);
+        $source = $schedule->source($clinicId, $date, $date);
+        $participates = $schedule->participates();
+        $sql = "SELECT id, appointment_time, duration, provider_user_id
+                FROM {$source} WHERE clinic_id = ? AND appointment_date = ?
+                  AND {$participates} AND (provider_user_id = ? OR provider_user_id IS NULL)";
 
         if ($roomId !== null) {
             $sql = substr($sql, 0, -1) . ' OR room_id = ? OR room_id IS NULL)';
@@ -1133,12 +1226,12 @@ class AppointmentSchedulingService
         $reqStartSec = $startMin * 60;
         $reqEndSec = ($startMin + $duration) * 60;
 
-        $sql = 'SELECT id, appointment_time, duration, chair_name
-                FROM appointments
-                WHERE clinic_id = ?
-                  AND appointment_date = ?
-                  AND chair_name = ?
-                  AND status NOT IN (\'cancelled\', \'no_show\')';
+        $schedule = new AppointmentEffectiveSchedule($this->db);
+        $source = $schedule->source($clinicId, $date, $date);
+        $participates = $schedule->participates();
+        $sql = "SELECT id, appointment_time, duration, chair_name
+                FROM {$source} WHERE clinic_id = ? AND appointment_date = ? AND chair_name = ?
+                  AND {$participates}";
 
         $params = [$clinicId, $date, $chairName];
 
@@ -1366,7 +1459,8 @@ class AppointmentSchedulingService
         string $action,
         int $appointmentId,
         string $description,
-        string $now
+        string $now,
+        ?array $metadata = null
     ): void {
         $saved = $this->db->table('activity_logs')->insert([
             'clinic_id'   => $clinicId,
@@ -1375,6 +1469,7 @@ class AppointmentSchedulingService
             'entity_type' => 'appointment',
             'entity_id'   => $appointmentId,
             'description' => mb_substr($description, 0, 255),
+            'metadata'    => $metadata === null ? null : json_encode($metadata, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE),
             'created_at'  => $now,
         ]);
         if (!$saved) { throw new \RuntimeException('Required appointment audit failed.'); }

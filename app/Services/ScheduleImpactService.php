@@ -357,10 +357,13 @@ class ScheduleImpactService
         $now = ($referenceNow !== null ? $referenceNow->setTimezone($tz) : ClinicTemporalPolicyService::now($tz));
         $today = $now->format('Y-m-d');
 
+        $schedule = new AppointmentEffectiveSchedule($this->db);
+        $source = $schedule->source($clinicId, $today);
+        $participates = $schedule->participates();
         $candidates = $this->db->query(
             "SELECT id, appointment_date, appointment_time, duration
-             FROM appointments
-             WHERE clinic_id = ? AND status NOT IN ('cancelled', 'no_show') AND appointment_date >= ?
+             FROM {$source}
+             WHERE clinic_id = ? AND {$participates} AND appointment_date >= ?
              ORDER BY id ASC",
             [$clinicId, $today]
         )->getResultArray();
@@ -403,10 +406,13 @@ class ScheduleImpactService
         $roomColSql = $db->fieldExists('room_id', 'appointments') ? 'room_id' : 'NULL AS room_id';
         $roomColSql .= $db->fieldExists('room_name_snapshot', 'appointments') ? ', room_name_snapshot' : ', NULL AS room_name_snapshot';
 
+        $schedule = new AppointmentEffectiveSchedule($db);
+        $source = $schedule->source($clinicId, $today);
+        $participates = $schedule->participates();
         $rawAppointments = $db->query(
             "SELECT id, clinic_id, patient_id, appointment_date, appointment_time, duration, status, chair_name, {$provColSql}, {$roomColSql}, notes, created_at, updated_at
-             FROM appointments
-             WHERE clinic_id = ? AND appointment_date >= ? AND status NOT IN ('cancelled', 'no_show')
+             FROM {$source}
+             WHERE clinic_id = ? AND appointment_date >= ? AND {$participates}
              ORDER BY id ASC",
             [$clinicId, $today]
         )->getResultArray();
@@ -534,9 +540,12 @@ class ScheduleImpactService
         $roomColSql = $db->fieldExists('room_id', 'appointments') ? 'room_id' : 'NULL AS room_id';
         $roomColSql .= $db->fieldExists('room_name_snapshot', 'appointments') ? ', room_name_snapshot' : ', NULL AS room_name_snapshot';
 
+        $schedule = new AppointmentEffectiveSchedule($db);
+        $source = $schedule->source($clinicId, $today);
+        $participates = $schedule->participates();
         $sql = "SELECT id, clinic_id, patient_id, appointment_date, appointment_time, duration, status, chair_name, {$provColSql}, {$roomColSql}, notes
-                FROM appointments
-                WHERE clinic_id = ? AND appointment_date >= ? AND status NOT IN ('cancelled', 'no_show')
+                FROM {$source}
+                WHERE clinic_id = ? AND appointment_date >= ? AND {$participates}
                 ORDER BY appointment_date ASC, appointment_time ASC, id ASC";
 
 
@@ -700,7 +709,8 @@ class ScheduleImpactService
                 $resolvedConflictsCount++;
             }
 
-            $reschedulable = $reschedulableMap[$aptId] ?? false;
+            $reschedulable = $apt['temporal_state'] === ClinicTemporalPolicyService::STATE_UPCOMING
+                && ($reschedulableMap[$aptId] ?? false);
 
             // PHI Protection: omit patient_id on settings-only outward report items
             $items[] = [
@@ -1253,7 +1263,9 @@ class ScheduleImpactService
         if ($review === null || !hash_equals((string)($review['configuration_digest']??''),$this->configurationDigest($clinicId))) return [];
         $tz=$this->clinicSettings->timezone($clinicId);$now=ClinicTemporalPolicyService::now($tz);$today=$now->format('Y-m-d');
         $ids=[];foreach($review['affected_items']??[] as $item){$id=ClinicSchedulingSettings::positiveInt($item['appointment_id']??null);if($id!==null)$ids[]=$id;}
-        $rows=[];if($ids){$placeholders=implode(',',array_fill(0,count($ids),'?'));$rows=array_column($this->db->query("SELECT * FROM appointments WHERE clinic_id=? AND id IN ($placeholders)",array_merge([$clinicId],$ids))->getResultArray(),null,'id');}
+        $schedule = new AppointmentEffectiveSchedule($this->db);
+        $rows = $ids ? array_column($schedule->builder()->where('clinic_id', $clinicId)->whereIn('id', $ids)
+            ->where($schedule->participates(), null, false)->get()->getResultArray(), null, 'id') : [];
         $result=[];
         foreach ($review['affected_items']??[] as $item) {
             $id=ClinicSchedulingSettings::positiveInt($item['appointment_id']??null);

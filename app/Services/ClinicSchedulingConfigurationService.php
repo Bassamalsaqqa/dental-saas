@@ -45,12 +45,22 @@ class ClinicSchedulingConfigurationService
             $enabled = ($data['dynamic_doctor_scheduling_enabled'] === '1');
 
             $schemaReady = $db->tableExists('clinic_provider_profiles') && $db->fieldExists('provider_user_id', 'appointments');
+            $schedule = new AppointmentEffectiveSchedule($db);
+            $hasAssignment = static function (string $field) use ($db, $clinicId, $schedule): bool {
+                $original = $db->table('appointments')->where('clinic_id', $clinicId)
+                    ->where($field . ' IS NOT NULL', null, false)->limit(1)->get()->getRowArray();
+                if ($original || !$schedule->ready()) {
+                    return (bool) $original;
+                }
+                return $schedule->builder()->where('clinic_id', $clinicId)
+                    ->where($field . ' IS NOT NULL', null, false)->limit(1)->get()->getRowArray() !== null;
+            };
             if ($proposedMode !== ClinicSchedulingSettings::MODE_CLINIC_ONLY && $db->fieldExists('room_id', 'appointments')
-                && $db->table('appointments')->where('clinic_id', $clinicId)->where('room_id IS NOT NULL', null, false)->countAllResults() > 0) {
+                && $hasAssignment('room_id')) {
                 throw new \DomainException('cannotDisable');
             }
             if ($enabled && (!$schemaReady || !$this->isSchemaReadyForMode($proposedMode))) throw new \DomainException('schemaMissing');
-            if (!$enabled && $schemaReady && $db->table('appointments')->where('clinic_id', $clinicId)->where('provider_user_id IS NOT NULL', null, false)->countAllResults() > 0) {
+            if (!$enabled && $schemaReady && $hasAssignment('provider_user_id')) {
                 throw new \DomainException('cannotDisable');
             }
 
@@ -193,6 +203,9 @@ class ClinicSchedulingConfigurationService
             foreach ($data as $key=>$value) {
                 if (!is_scalar($value)) throw new \DomainException('invalidInput');
                 $existing=$db->table('settings')->where(['clinic_id'=>$clinicId,'setting_key'=>$key])->get()->getRowArray();
+                if ($key === 'currency' && $existing && $existing['setting_value'] === $value) {
+                    continue;
+                }
                 $payload=['clinic_id'=>$clinicId,'setting_key'=>$key,'setting_value'=>(string)$value,'setting_type'=>'string','updated_at'=>date('Y-m-d H:i:s')];
                 if($existing) $saved=$db->table('settings')->where('id',$existing['id'])->where('clinic_id',$clinicId)->update($payload);
                 else { $payload['created_at']=$payload['updated_at']; $saved=$db->table('settings')->insert($payload); }

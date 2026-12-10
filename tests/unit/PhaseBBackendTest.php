@@ -75,12 +75,11 @@ final class PhaseBBackendTest extends PhaseBFixture
         $this->assertSame(0, $this->db->table('appointments')->where('clinic_id', $this->clinic)->countAllResults());
     }
 
-    public function testReschedulingEligibilityAndLockedPastVisitRules(): void
+    public function testReschedulingEligibilityAndPastVisitCorrections(): void
     {
         $service = new AppointmentSchedulingService($this->db);
 
         $futureDate = $this->futureWorkingDate();
-        $nextDate = $this->futureWorkingDate(1);
 
         // 1. Create a future appointment
         $future = $service->createForClinic($this->clinic, $this->payload([
@@ -115,12 +114,16 @@ final class PhaseBBackendTest extends PhaseBFixture
         // 5. Backdate to past visit
         $this->db->table('appointments')->where('id', $aptId)->update(['appointment_date' => '2020-01-01']);
 
-        // 6. Changing schedule on past visit must fail
+        // 6. Move the elapsed visit to another elapsed working date
         $modifyPastSchedule = $service->updateForClinic($this->clinic, $aptId, $this->payload([
-            'appointment_date' => $nextDate,
+            'appointment_date' => '2020-01-02',
         ]), $this->actor);
-        $this->assertFalse($modifyPastSchedule['success']);
-        $this->assertSame('PAST_APPOINTMENT_LOCKED', $modifyPastSchedule['code']);
+        $this->assertTrue($modifyPastSchedule['success'], json_encode($modifyPastSchedule));
+        $audit = $this->db->table('activity_logs')->where(['clinic_id' => $this->clinic, 'entity_id' => $aptId, 'entity_type' => 'appointment', 'action' => 'update'])->orderBy('id', 'DESC')->get()->getRowArray();
+        $metadata = json_decode($audit['metadata'], true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('2020-01-01', $metadata['before']['appointment_date']);
+        $this->assertSame('2020-01-02', $metadata['after']['appointment_date']);
+        $this->assertSame($this->actor, (int) $audit['user_id']);
 
         // 7. Modifying notes on past visit succeeds without changing schedule
         $updatePastNotes = $service->updateForClinic($this->clinic, $aptId, [
@@ -128,7 +131,7 @@ final class PhaseBBackendTest extends PhaseBFixture
         ], $this->actor);
         $this->assertTrue($updatePastNotes['success'], json_encode($updatePastNotes));
         $this->assertSame('Updated clinical notes for past visit', $updatePastNotes['appointment']['notes']);
-        $this->assertSame('2020-01-01', $updatePastNotes['appointment']['appointment_date']);
+        $this->assertSame('2020-01-02', $updatePastNotes['appointment']['appointment_date']);
     }
 
     public function testAtomicAcceptedProcedureLinkage(): void

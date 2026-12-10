@@ -111,6 +111,96 @@ class ProviderPayoutModel extends TenantAwareModel
         return ProviderCurrencySummary::summarize($allocationRows, $cashRows);
     }
 
+    public function datedBalanceProjection(int $clinicId, string $asOf, ?int $providerId = null): string
+    {
+        $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $asOf);
+        if ($clinicId <= 0 || !$day || $day->format('Y-m-d') !== $asOf) {
+            throw new \DomainException('Invalid provider balance scope.');
+        }
+        $date = $this->db->escape($asOf);
+        $cutoff = $this->db->escape($asOf . ' 23:59:59');
+        $payments = $this->db->escapeIdentifiers($this->db->prefixTable('provider_payout_payments'));
+        $finances = $this->db->escapeIdentifiers($this->db->prefixTable('finances'));
+        $payouts = $this->db->escapeIdentifiers($this->db->prefixTable('provider_payouts'));
+        $providerScope = $providerId === null ? '' : ' AND pp.provider_user_id=' . $providerId;
+        $legacyDate = $this->financeDocumentDateExpr('f');
+        $documentDate = "CASE WHEN f.transaction_type='invoice' THEN COALESCE(f.transaction_date,DATE(f.created_at)) ELSE {$legacyDate} END";
+        return "SELECT pp.id, pp.finance_id, f.transaction_id, {$documentDate} document_date, pp.currency, GREATEST(0, pp.provider_share_amount-COALESCE(p.settled,0)) remaining,
+                    CASE WHEN pp.status='void' THEN pp.updated_at IS NULL OR pp.updated_at>{$cutoff}
+                         ELSE (COALESCE(pp.provider_paid_amount,0)<>COALESCE(p.all_paid,0)
+                            OR COALESCE(p.invalid,0)>0 OR pp.provider_share_amount IS NULL
+                            OR COALESCE(p.settled,0)<0 OR COALESCE(p.all_paid,0)>pp.provider_share_amount
+                            OR pp.provider_share_amount<0
+                            OR (pp.created_at>{$cutoff} AND pp.created_at>f.created_at)
+                            OR (pp.updated_at>{$cutoff}
+                                AND NOT EXISTS (SELECT 1 FROM {$payments} event
+                                    WHERE event.clinic_id=pp.clinic_id AND event.provider_payout_id=pp.id
+                                        AND event.created_at BETWEEN pp.updated_at - INTERVAL 1 SECOND AND pp.updated_at))) END unknown
+                FROM {$payouts} pp
+                JOIN {$finances} f ON f.clinic_id=pp.clinic_id AND f.id=pp.finance_id
+                LEFT JOIN (SELECT provider_payout_id, SUM(amount) all_paid,
+                    SUM(CASE WHEN paid_date<={$date} THEN amount ELSE 0 END) settled,
+                    SUM(paid_date IS NULL OR amount IS NULL OR amount<0) invalid
+                    FROM {$payments} WHERE clinic_id={$clinicId} GROUP BY provider_payout_id
+                ) p ON p.provider_payout_id=pp.id
+                WHERE pp.clinic_id={$clinicId}{$providerScope} AND {$documentDate}<={$date}
+                    AND (COALESCE(pp.status,'')<>'void' OR pp.updated_at IS NULL OR pp.updated_at>{$cutoff})";
+    }
+
+    public function countPossibleHistoricalAllocationEdits(int $clinicId, string $asOf, ?int $providerId = null): int
+    {
+        $cutoff = $this->db->escape($asOf . ' 23:59:59');
+        $date = $this->db->escape($asOf);
+        $finances = $this->db->escapeIdentifiers($this->db->prefixTable('finances'));
+        $audit = $this->db->escapeIdentifiers($this->db->prefixTable('activity_logs'));
+        $payouts = $this->db->escapeIdentifiers($this->db->prefixTable('provider_payouts'));
+        $legacyDate = $this->financeDocumentDateExpr('f');
+        $documentDate = "CASE WHEN f.transaction_type='invoice' THEN COALESCE(f.transaction_date,DATE(f.created_at)) ELSE {$legacyDate} END";
+        $evidence = \App\Services\FinanceHistoryAudit::class;
+        $oldDate = $evidence::value('a', 'before', 'transaction_date');
+        $hasBefore = $evidence::hasSnapshot('a', 'before');
+        $hasAfter = $evidence::hasSnapshot('a', 'after');
+        $changed = $evidence::receivableChanged('a');
+        // Legacy edit messages do not identify removed allocations. Audited API
+        // updates retain the document terms and never change allocation identities.
+        $scope = $providerId === null ? '' : "AND (NOT {$hasBefore} OR NOT {$hasAfter} OR EXISTS (
+            SELECT 1 FROM {$payouts} pp WHERE pp.clinic_id=f.clinic_id AND pp.finance_id=f.id
+                AND pp.provider_user_id={$providerId}
+        ))";
+        return (int) $this->db->query("SELECT COUNT(DISTINCT f.id) n FROM {$audit} a
+            JOIN {$finances} f ON f.clinic_id=a.clinic_id AND f.id=a.entity_id
+            WHERE a.clinic_id={$clinicId} AND a.entity_type='finance' AND a.action='update'
+                AND a.created_at>{$cutoff} AND ({$documentDate}<={$date} OR {$oldDate}<={$date} OR NOT {$hasBefore})
+                AND ({$changed}) {$scope} AND f.transaction_type IN ('invoice','payment')")->getRow('n');
+    }
+
+    public function getClosingBalancesByClinic(int $clinicId, string $asOf): array
+    {
+        $projection = $this->datedBalanceProjection($clinicId, $asOf);
+        $rows = $this->db->query("SELECT currency, SUM(remaining) balance, SUM(unknown) unknown_count
+            FROM ({$projection}) balances GROUP BY currency")->getResultArray();
+        $edited = $this->countPossibleHistoricalAllocationEdits($clinicId, $asOf);
+
+        $summary = ProviderCurrencySummary::summarize([]);
+        $unknown = $edited;
+        foreach ($rows as $row) {
+            $currency = ProviderCurrencySummary::currency($row['currency']);
+            $unknown += (int) $row['unknown_count'] + (int) ($currency === 'UNKNOWN');
+            $summary['currency_buckets'][$currency]['total_provider_balance'] = (float) $row['balance'];
+        }
+        $summary['unknown_count'] = $unknown;
+        $summary['total_provider_balance'] = $unknown || count($rows) > 1
+            ? null
+            : (float) ($rows[0]['balance'] ?? 0);
+        if ($unknown) {
+            foreach ($summary['currency_buckets'] as &$bucket) {
+                $bucket['total_provider_balance'] = null;
+            }
+            unset($bucket);
+        }
+        return $summary;
+    }
+
     public function getDataTableByClinic(int $clinicId, int $start, int $length, string $search = '', string $statusFilter = ''): array
     {
         $start = max(0, $start);

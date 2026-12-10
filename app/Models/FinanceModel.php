@@ -7,6 +7,15 @@ use App\Libraries\ApiRuntimeContext;
 
 class FinanceModel extends TenantAwareModel
 {
+    public function stockReceiptBills(int $clinicId, int $receiptId, bool $lock = false): array
+    {
+        $query = $this->db->table('finances')->select('id, transaction_id')
+            ->where('clinic_id', $clinicId)->where('transaction_type', 'expense')
+            ->where('source_entity_type', 'inventory_receive')->where('source_entity_id', $receiptId)
+            ->orderBy('id', 'DESC');
+        return ($lock ? $this->db->query($query->getCompiledSelect() . ' FOR UPDATE') : $query->get())->getResultArray();
+    }
+
     protected $table = 'finances';
     protected $primaryKey = 'id';
     protected $useAutoIncrement = true;
@@ -530,6 +539,9 @@ class FinanceModel extends TenantAwareModel
                 ->orLike('patients.last_name', $search)
                 ->orLike('patients.phone', $search)
                 ->orLike('finances.description', $search)
+                ->orLike('finances.transaction_id', $search)
+                ->orLike('finances.counterparty_name', $search)
+                ->orLike('finances.expense_category', $search)
                 ->orLike('finances.transaction_type', $search)
                 ->orLike('finances.payment_status', $search)
                 ->groupEnd();
@@ -555,6 +567,9 @@ class FinanceModel extends TenantAwareModel
                 ->orLike('patients.last_name', $search)
                 ->orLike('patients.phone', $search)
                 ->orLike('finances.description', $search)
+                ->orLike('finances.transaction_id', $search)
+                ->orLike('finances.counterparty_name', $search)
+                ->orLike('finances.expense_category', $search)
                 ->orLike('finances.transaction_type', $search)
                 ->orLike('finances.payment_status', $search)
                 ->groupEnd();
@@ -1084,167 +1099,26 @@ class FinanceModel extends TenantAwareModel
 
     public function getAccountsReceivableAgingSummaryByClinic(int $clinicId, ?string $asOfDate = null): array
     {
-        if ($this->hasInvoiceCorrections($clinicId)) {
-            $reader = new \App\Services\InvoiceCorrectionReadService($this->db);
-            $today = $reader->currentDate($clinicId);
-            $asOfDate = $asOfDate ?: $today;
-            $aggregate = $reader->summary($clinicId, $asOfDate === $today ? null : $asOfDate);
-            $summary = ['as_of_date' => $asOfDate, 'invoice_count' => (int) $aggregate['invoice_count'], 'total_balance_due' => (float) $aggregate['pending_amount']];
-            foreach (['current','days_1_30','days_31_60','days_61_90','days_91_plus'] as $bucket) { $summary[$bucket] = (float) $aggregate[$bucket]; }
-            return $summary;
-        }
-        $asOfDate = $asOfDate ?: date('Y-m-d');
-        $rows = $this->getAccountsReceivableAgingDetailByClinic($clinicId, $asOfDate, 10000);
-
-        $summary = [
-            'current' => 0.0,
-            'days_1_30' => 0.0,
-            'days_31_60' => 0.0,
-            'days_61_90' => 0.0,
-            'days_91_plus' => 0.0,
-            'total_balance_due' => 0.0,
-            'invoice_count' => 0,
-            'as_of_date' => $asOfDate,
-        ];
-
-        foreach ($rows as $row) {
-            $balance = (float) ($row['balance_due'] ?? 0);
-            $bucket = (string) ($row['aging_bucket'] ?? 'current');
-            if (!isset($summary[$bucket])) {
-                $bucket = 'current';
-            }
-            $summary[$bucket] += $balance;
-            $summary['total_balance_due'] += $balance;
-            $summary['invoice_count']++;
-        }
-
-        return $summary;
+        return (new \App\Services\FinanceObligationReadService($this->db))
+            ->summary($clinicId, $asOfDate ?? date('Y-m-d'), true);
     }
 
-    public function getAccountsReceivableAgingDetailByClinic(int $clinicId, ?string $asOfDate = null, int $limit = 100): array
+    public function getAccountsReceivableAgingDetailByClinic(int $clinicId, ?string $asOfDate = null, int $limit = 100, int $offset = 0): array
     {
-        $limit = max(1, min($limit, 10000));
-
-        if ($this->hasInvoiceCorrections($clinicId)) {
-            $reader = new \App\Services\InvoiceCorrectionReadService($this->db);
-            $today = $reader->currentDate($clinicId);
-            $asOfDate = $asOfDate ?: $today;
-            $rows = $reader->agingDetail($clinicId, $asOfDate === $today ? null : $asOfDate, $limit);
-        } else {
-            $asOfDate = $asOfDate ?: date('Y-m-d');
-            $rows = $this->db->table('finances')
-                ->select('finances.id, finances.patient_id, finances.transaction_id, finances.total_amount, finances.balance_due, finances.payment_status, finances.due_date, finances.transaction_date, finances.created_at, patients.first_name, patients.last_name, patients.patient_id as patient_number')
-                ->join('patients', 'patients.id = finances.patient_id AND patients.clinic_id = finances.clinic_id', 'left')
-                ->where('finances.clinic_id', $clinicId)->where('finances.transaction_type', 'invoice')
-                ->where('finances.balance_due >', 0)->whereNotIn('finances.payment_status', ['cancelled'])
-                ->orderBy('finances.due_date', 'ASC')->limit($limit)->get()->getResultArray();
-        }
-
-        foreach ($rows as &$row) {
-            $dueDate = !empty($row['due_date']) ? (string) $row['due_date'] : (string) ($row['transaction_date'] ?? substr((string) ($row['created_at'] ?? $asOfDate), 0, 10));
-            $calendarZone = new \DateTimeZone('UTC');
-            $daysPastDue = (int) (new \DateTimeImmutable(substr($dueDate, 0, 10), $calendarZone))
-                ->diff(new \DateTimeImmutable($asOfDate, $calendarZone))->format('%r%a');
-            $row['days_past_due'] = max(0, $daysPastDue);
-            $row['aging_bucket'] = $this->mapAgingBucket($daysPastDue);
-        }
-        unset($row);
-
-        return $rows;
+        return (new \App\Services\FinanceObligationReadService($this->db))
+            ->detail($clinicId, $asOfDate ?? date('Y-m-d'), true, $limit, $offset);
     }
 
     public function getAccountsPayableAgingSummaryByClinic(int $clinicId, ?string $asOfDate = null): array
     {
-        $asOfDate = $asOfDate ?: date('Y-m-d');
-        $rows = $this->getAccountsPayableAgingDetailByClinic($clinicId, $asOfDate, 10000);
-
-        $summary = [
-            'current' => 0.0,
-            'days_1_30' => 0.0,
-            'days_31_60' => 0.0,
-            'days_61_90' => 0.0,
-            'days_91_plus' => 0.0,
-            'total_balance_due' => 0.0,
-            'expense_count' => 0,
-            'as_of_date' => $asOfDate,
-        ];
-
-        foreach ($rows as $row) {
-            $balance = (float) ($row['balance_due'] ?? 0);
-            $bucket = (string) ($row['aging_bucket'] ?? 'current');
-            if (!isset($summary[$bucket])) {
-                $bucket = 'current';
-            }
-            $summary[$bucket] += $balance;
-            $summary['total_balance_due'] += $balance;
-            $summary['expense_count']++;
-        }
-
-        return $summary;
+        return (new \App\Services\FinanceObligationReadService($this->db))
+            ->summary($clinicId, $asOfDate ?? date('Y-m-d'), false);
     }
 
-    public function getAccountsPayableAgingDetailByClinic(int $clinicId, ?string $asOfDate = null, int $limit = 100): array
+    public function getAccountsPayableAgingDetailByClinic(int $clinicId, ?string $asOfDate = null, int $limit = 100, int $offset = 0): array
     {
-        $asOfDate = $asOfDate ?: date('Y-m-d');
-        $limit = max(1, min($limit, 10000));
-        $sumField = $this->db->fieldExists('total_amount', 'finances')
-            ? 'finances.total_amount'
-            : '(finances.amount - COALESCE(finances.discount_amount, 0) + COALESCE(finances.tax_amount, 0))';
-
-        $rows = $this->db->table('finances')
-            ->select("
-                finances.id,
-                finances.transaction_id,
-                {$sumField} AS total_amount,
-                finances.balance_due,
-                finances.payment_status,
-                finances.supplier_id,
-                suppliers.name AS supplier_name,
-                suppliers.contact_person AS supplier_contact_person,
-                suppliers.phone AS supplier_phone,
-                suppliers.email AS supplier_email,
-                finances.counterparty_name,
-                finances.expense_category,
-                finances.due_date,
-                finances.transaction_date,
-                finances.created_at
-            ", false)
-            ->join('suppliers', 'suppliers.id = finances.supplier_id AND suppliers.clinic_id = finances.clinic_id', 'left')
-            ->where('finances.clinic_id', $clinicId)
-            ->where('finances.transaction_type', 'expense')
-            ->where('finances.balance_due >', 0)
-            ->whereNotIn('finances.payment_status', ['cancelled'])
-            ->orderBy('finances.due_date', 'ASC')
-            ->limit($limit)
-            ->get()
-            ->getResultArray();
-
-        foreach ($rows as &$row) {
-            $dueDate = !empty($row['due_date']) ? (string) $row['due_date'] : (string) ($row['transaction_date'] ?? substr((string) ($row['created_at'] ?? $asOfDate), 0, 10));
-            $daysPastDue = (int) floor((strtotime($asOfDate) - strtotime($dueDate)) / 86400);
-            $row['days_past_due'] = max(0, $daysPastDue);
-            $row['aging_bucket'] = $this->mapAgingBucket($daysPastDue);
-        }
-        unset($row);
-
-        return $rows;
-    }
-
-    private function mapAgingBucket(int $daysPastDue): string
-    {
-        if ($daysPastDue <= 0) {
-            return 'current';
-        }
-        if ($daysPastDue <= 30) {
-            return 'days_1_30';
-        }
-        if ($daysPastDue <= 60) {
-            return 'days_31_60';
-        }
-        if ($daysPastDue <= 90) {
-            return 'days_61_90';
-        }
-        return 'days_91_plus';
+        return (new \App\Services\FinanceObligationReadService($this->db))
+            ->detail($clinicId, $asOfDate ?? date('Y-m-d'), false, $limit, $offset);
     }
 
     public function getMonthlyRevenue($year = null, $clinicId = null)

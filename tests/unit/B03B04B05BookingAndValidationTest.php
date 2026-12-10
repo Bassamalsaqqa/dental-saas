@@ -552,7 +552,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
                 'appointment_type' => 'consultation',
                 'chair_name' => $storedChair,
                 'provider_user_id' => null,
-                'status' => 'scheduled',
+                'status' => 'completed',
             ];
 
             $appointmentModel = $this->createMock(AppointmentModel::class);

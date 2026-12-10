@@ -352,9 +352,15 @@ $routes->group('finance', ['filter' => ['auth', 'tenant', 'subscription']], func
     $routes->post('store', 'Finance::store', ['filter' => 'permission:finance,create']);
     $routes->get('expenses/create', 'Finance::createExpense', ['filter' => 'permission:finance,create']);
     $routes->post('expenses/store', 'Finance::storeExpense', ['filter' => 'permission:finance,create']);
+    $routes->get('employees', 'Finance::employees', ['filter' => 'permission:finance,edit']);
+    $routes->post('employees', 'Finance::createEmployee', ['filter' => 'permission:finance,edit']);
+    $routes->post('employees/(:num)/status', 'Finance::setEmployeeStatus/$1', ['filter' => 'permission:finance,edit']);
     $routes->get('reports', 'Finance::reports', ['filter' => 'permission:finance,reports']);
     $routes->get('transfers', 'Finance::transfers', ['filter' => 'permission:finance,view']);
     $routes->post('transfers/store', 'Finance::storeTransfer', ['filter' => 'permission:finance,create']);
+    $routes->get('statements', 'Finance::statements', ['filter' => 'permission:finance,view']);
+    $routes->get('statements/print', 'Finance::printStatement', ['filter' => 'permission:finance,view']);
+    $routes->get('statements/export', 'Finance::exportStatement', ['filter' => 'permission:finance,export']);
     $routes->get('payables', 'Finance::payables', ['filter' => 'permission:finance,view']);
     // Operational corrections are also fail-closed behind InvoiceCorrections::enabled.
     $routes->get('(:num)/corrections', 'InvoiceCorrections::index/$1', ['filter' => 'permission:finance,view']);

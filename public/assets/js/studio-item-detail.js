@@ -18,6 +18,13 @@ if(action==='receive'||action==='adjust'){headers['Content-Type']='application/j
 const response=await fetch(form.action,{method:action==='delete'?'DELETE':'POST',credentials:'same-origin',headers,body});const result=await response.json();
 if(typeof result.csrf_token==='string'){const meta=document.querySelector('meta[name=csrf-token]');if(meta)meta.content=result.csrf_token;document.querySelectorAll('input').forEach(input=>{if(input.name===name)input.value=result.csrf_token;});}
 if(!response.ok||result.success!==true)throw Error(typeof result.message==='string'?result.message:typeof result.error==='string'?result.error:config.failed);
+if (action === 'receive' && Number.isSafeInteger(result.movement_id) && result.movement_id > 0) {
+    const target = new URL(location.href);
+    target.searchParams.set('received', String(result.movement_id));
+    target.hash = 'stock-received';
+    location.assign(target.href);
+    return;
+}
 if(action==='delete'){location.assign(config.inventoryUrl);return;}if(action==='reorder'){const feedback=document.getElementById('stock-feedback');feedback.textContent=result.message||config.reorderDone;feedback.hidden=false;form.closest('dialog').close();feedback.scrollIntoView({block:'nearest'});return;}location.reload();
 }catch(failure){error.textContent=failure.message||config.failed;error.hidden=false;}finally{button.disabled=false;}
 });});

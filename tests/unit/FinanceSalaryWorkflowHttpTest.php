@@ -28,6 +28,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission['id'],'granted'=>1]);
         }
         $this->setting('currency','ILS');
+        $this->db->table('settings')->where(['clinic_id' => $this->clinic, 'setting_key' => 'currency'])
+            ->update(['created_at' => '2026-01-01 00:00:00', 'updated_at' => '2026-01-01 00:00:00']);
         $this->setting('dynamic_doctor_scheduling_enabled',false);
         $this->login();
     }
@@ -35,7 +37,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     protected function tearDown(): void
     {
         if (isset($this->clinic)) {
-            foreach (['finance_settlement_requests','provider_payout_payments','provider_payouts','finance_liquidity_transfers','finance_payments','finances','plan_audits','plan_usage'] as $table) {
+            foreach (['finance_employee_payees','clinic_employees','finance_settlement_requests','provider_payout_payments','provider_payouts','finance_liquidity_transfers','invoice_corrections','finance_payments','finances','suppliers','plan_audits','plan_usage'] as $table) {
                 if ($this->db->tableExists($table) && $this->db->fieldExists('clinic_id',$table)) $this->db->table($table)->whereIn('clinic_id',[$this->clinic,$this->otherClinic])->delete();
             }
         }
@@ -50,22 +52,34 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
 
     private function salary(string $name,string $status,string $paid): array
     {
-        $response=$this->postFinance('/finance/expenses/store',['counterparty_name'=>$name,'expense_category'=>'salaries','amount_original'=>'1000.00','currency'=>'ILS','exchange_rate'=>'1','payment_method'=>'cash','payment_status'=>$status,'amount_paid'=>$paid,'transaction_date'=>'2026-11-01','paid_date'=>'2026-11-02','due_date'=>'2026-11-30']);
+        $response=$this->postFinance('/finance/expenses/store',['counterparty_name'=>$name,'expense_category'=>'salaries','amount_original'=>'1000.00','currency'=>'ILS','exchange_rate'=>'1','payment_method'=>'cash','payment_status'=>$status,'amount_paid'=>$paid,'transaction_date'=>'2026-11-01','paid_date'=>'2026-11-02','due_date'=>date('Y-m-d', strtotime('+1 day'))]);
         $response->assertRedirect();
-        $row=$this->db->table('finances')->where(['clinic_id'=>$this->clinic,'counterparty_name'=>$name])->get()->getRowArray();
-        self::assertNotEmpty($row,'Registered expense writer must persist the synthetic salary.');
+        $row=$this->db->table('finances')->where('clinic_id', $this->clinic)
+            ->where('BINARY counterparty_name = BINARY ' . $this->db->escape($name), null, false)->get()->getRowArray();
+        self::assertNotEmpty($row, 'Registered expense writer must persist the synthetic salary. '
+            . json_encode([session()->getFlashdata('error'), session()->getFlashdata('errors')]));
         return $row;
     }
 
-    public function testSalaryInitialStatesPersistWithDatedReceipts(): void
+    public static function initialSalaryStates(): iterable
     {
-        foreach ([['pending','0.00',1000.0,0],['partial','400.00',600.0,1],['paid','1000.00',0.0,1]] as [$status,$paid,$due,$count]) {
-            $row=$this->salary('Synthetic '.$status,$status,$paid);
-            self::assertSame($status,$row['payment_status']);
-            self::assertSame($due,(float)$row['balance_due']);
-            $payments=$this->db->table('finance_payments')->where(['clinic_id'=>$this->clinic,'finance_id'=>$row['id']])->get()->getResultArray();
-            self::assertCount($count,$payments);
-            if ($count) {self::assertSame((float)$paid,(float)$payments[0]['amount']);self::assertSame('2026-11-02',$payments[0]['payment_date']);}
+        yield 'unpaid' => ['pending', '0.00', 1000.0, 0];
+        yield 'partial' => ['partial', '400.00', 600.0, 1];
+        yield 'paid' => ['paid', '1000.00', 0.0, 1];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('initialSalaryStates')]
+    public function testSalaryInitialStatesPersistWithDatedReceipts(string $status, string $paid, float $due, int $count): void
+    {
+        $row = $this->salary('Synthetic ' . $status, $status, $paid);
+        self::assertSame($status, $row['payment_status']);
+        self::assertSame($due, (float) $row['balance_due']);
+        $payments = $this->db->table('finance_payments')
+            ->where(['clinic_id' => $this->clinic, 'finance_id' => $row['id']])->get()->getResultArray();
+        self::assertCount($count, $payments);
+        if ($count) {
+            self::assertSame((float) $paid, (float) $payments[0]['amount']);
+            self::assertSame('2026-11-02', $payments[0]['payment_date']);
         }
     }
 
@@ -198,9 +212,616 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $controller=(new \ReflectionClass(\App\Controllers\Finance::class))->newInstanceWithoutConstructor();
         (new \ReflectionProperty(\App\Controllers\Finance::class,'db'))->setValue($controller,$this->db);
         $ledger=(new \ReflectionMethod(\App\Controllers\Finance::class,'buildFinancialLedger'))->invoke($controller,$this->clinic,'2026-11-01','2026-11-30');
-        self::assertSame(500.0,(float)$ledger['summary']['inflow_total']);self::assertSame(300.0,(float)$ledger['summary']['outflow_total']);self::assertSame(200.0,(float)$ledger['summary']['net_total'],'Refund/provider outflows count once; internal transfer is neutral.');
+        $markedPaidInNovember = date('Y-m-d') >= '2026-11-01' && date('Y-m-d') <= '2026-11-30';
+        $expectedOutflow = $markedPaidInNovember ? 300.0 : 200.0;
+        self::assertSame(500.0, (float) $ledger['summary']['inflow_total']);
+        self::assertSame($expectedOutflow, (float) $ledger['summary']['outflow_total']);
+        self::assertSame(500.0 - $expectedOutflow, (float) $ledger['summary']['net_total'], 'Refund/provider outflows count once; internal transfer is neutral.');
         $this->login();$history=$this->withSession(session()->get())->get('/finance/'.$finance['id']);$history->assertOK();
         self::assertStringContainsString('id="provider-payouts"',(string)$history->getBody());
         self::assertStringContainsString('Synthetic outside provider',(string)$history->getBody());
+    }
+
+    public function testRecordingBillWithoutPaymentDetailsKeepsItOpen(): void
+    {
+        $terms = [
+            'counterparty_name' => 'Synthetic open bill',
+            'expense_category' => 'salaries',
+            'amount_original' => '120.00',
+            'currency' => 'ILS',
+            'exchange_rate' => '1',
+            'transaction_date' => '2026-11-22',
+        ];
+        $this->postFinance('/finance/expenses/store', $terms)->assertRedirect();
+        $bill = $this->db->table('finances')->where([
+            'clinic_id' => $this->clinic, 'counterparty_name' => $terms['counterparty_name'],
+        ])->get()->getRowArray();
+        self::assertSame('pending', $bill['payment_status']);
+        self::assertSame(120.0, (float) $bill['balance_due']);
+        self::assertNull($bill['paid_date']);
+        self::assertSame(0, $this->db->table('finance_payments')->where('clinic_id', $this->clinic)->countAllResults());
+
+        $terms['counterparty_name'] = 'Synthetic incomplete payment';
+        $this->postFinance('/finance/expenses/store', $terms + ['payment_status' => 'paid', 'payment_method' => 'cash'])
+            ->assertRedirect();
+        self::assertSame(0, $this->db->table('finances')->where([
+            'clinic_id' => $this->clinic, 'counterparty_name' => $terms['counterparty_name'],
+        ])->countAllResults());
+    }
+
+    public function testHistoricalBalancesAgainstIndependentExpectedDocumentsAndEvents(): void
+    {
+        $db = $this->db;
+        $asOf = '2026-11-30';
+        $insert = function (array $row): int {
+            $this->db->table('finances')->insert($row + [
+                'clinic_id'=>$this->clinic,'patient_id'=>$this->patient,'transaction_id'=>'H'.bin2hex(random_bytes(8)),
+                'transaction_type'=>'invoice','amount'=>10,'total_amount'=>10,'balance_due'=>10,'currency'=>'ILS',
+                'amount_original'=>10,'payment_method'=>'cash','payment_status'=>'pending','service_type'=>'other',
+                'transaction_date'=>'2026-11-25','created_at'=>'2026-11-25 10:00:00','due_date'=>'2026-11-29','created_by'=>$this->actor,
+            ]);
+            return (int) $this->db->insertID();
+        };
+        for ($i=0;$i<101;$i++) $insert([]);
+        $finance = new \App\Models\FinanceModel($db);
+        $isolated = $finance->getAccountsReceivableAgingSummaryByClinic($this->clinic, $asOf);
+        $this->assertSame(1010.0, $isolated['total_balance_due']);
+        $this->assertSame(101, $isolated['invoice_count']);
+        $this->assertCount(100,$finance->getAccountsReceivableAgingDetailByClinic($this->clinic,$asOf,100));
+        $this->assertCount(1,$finance->getAccountsReceivableAgingDetailByClinic($this->clinic,$asOf,100,100));
+        $this->assertSame(0.0,$finance->getAccountsReceivableAgingSummaryByClinic($this->otherClinic,$asOf)['total_balance_due']);
+        $lateRecorded = $insert(['created_at'=>'2026-12-03 10:00:00']);
+        $futureDocument = $insert(['transaction_date'=>'2026-12-03']);
+        $historicalAR = $finance->getAccountsReceivableAgingDetailByClinic($this->clinic, $asOf, 200);
+        $arIds = array_map('intval', array_column($historicalAR,'id'));
+        $this->assertSame(1020.0, $finance->getAccountsReceivableAgingSummaryByClinic($this->clinic, $asOf)['total_balance_due']);
+        $priorBill = $insert(['patient_id'=>null,'transaction_type'=>'expense','transaction_date'=>'2026-11-28','amount'=>300,'total_amount'=>300,'amount_paid'=>300,'balance_due'=>0,'payment_status'=>'paid','paid_date'=>'2026-12-05']);
+        $laterBill = $insert(['patient_id'=>null,'transaction_type'=>'expense','transaction_date'=>'2026-12-03','created_at'=>'2026-12-03 10:00:00','amount'=>200,'total_amount'=>200,'balance_due'=>200]);
+        $db->table('finance_payments')->insert(['clinic_id'=>$this->clinic,'finance_id'=>$priorBill,'amount'=>300,'currency'=>'ILS','payment_method'=>'cash','payment_date'=>'2026-12-05','created_by'=>$this->actor,'created_at'=>'2026-12-05 10:00:00','updated_at'=>'2026-12-05 10:00:00']);
+        $actualAP = (new \App\Models\FinanceModel($db))->getAccountsPayableAgingDetailByClinic($this->clinic,$asOf);
+        $apIds = array_map('intval',array_column($actualAP,'id'));
+        $parent = $insert(['transaction_date'=>$asOf,'amount'=>1000,'total_amount'=>1000,'balance_due'=>1000]);
+        $db->table('provider_payouts')->insert(['clinic_id'=>$this->clinic,'finance_id'=>$parent,'patient_id'=>$this->patient,'provider_user_id'=>$this->providers[0],'provider_type'=>'user','split_value'=>40,'gross_amount'=>1000,'provider_share_amount'=>400,'clinic_share_amount'=>600,'provider_paid_amount'=>400,'provider_balance_due'=>0,'status'=>'paid','currency'=>'ILS','created_at'=>'2026-11-30 10:00:00']);
+        $payout = $db->insertID();
+        $db->table('provider_payout_payments')->insert(['clinic_id'=>$this->clinic,'provider_payout_id'=>$payout,'amount'=>400,'payment_method'=>'cash','paid_date'=>'2026-12-05']);
+        $payouts = new \App\Models\ProviderPayoutModel($db);
+        $stats = $payouts->getClosingBalancesByClinic($this->clinic,$asOf);
+        $fullAR = $db->query("SELECT COUNT(*) AS n, SUM(total_amount) AS amount FROM finances WHERE clinic_id=? AND transaction_type='invoice' AND transaction_date<=? AND id<>?",[$this->clinic,$asOf,$parent])->getRowArray();
+        $expectedAP = $db->query("SELECT SUM(f.total_amount - COALESCE((SELECT SUM(amount) FROM finance_payments WHERE clinic_id=f.clinic_id AND finance_id=f.id AND payment_date<=?),0)) AS due FROM finances f WHERE clinic_id=? AND transaction_type='expense' AND transaction_date<=?",[$asOf,$this->clinic,$asOf])->getRow('due');
+        $expectedProvider = $db->query("SELECT pp.provider_share_amount - COALESCE((SELECT SUM(amount) FROM provider_payout_payments WHERE clinic_id=pp.clinic_id AND provider_payout_id=pp.id AND paid_date<=?),0) AS due FROM provider_payouts pp JOIN finances f ON f.clinic_id=pp.clinic_id AND f.id=pp.finance_id WHERE pp.clinic_id=? AND f.transaction_date<=?",[$asOf,$this->clinic,$asOf])->getRow('due');
+        $this->assertSame(1020.0,(float)$fullAR['amount']);
+        $this->assertContains($lateRecorded,$arIds);
+        $this->assertNotContains($futureDocument,$arIds);
+        $this->assertContains($priorBill,$apIds);
+        $this->assertNotContains($laterBill,$apIds);
+        $this->assertSame(300.0,(float)$expectedAP);
+        $this->assertSame(300.0,$finance->getAccountsPayableAgingSummaryByClinic($this->clinic,$asOf)['total_balance_due']);
+        $this->assertSame(400.0,(float)$expectedProvider);
+        $this->assertSame(400.0,$stats['total_provider_balance']);
+        $this->assertSame(0.0,$payouts->getClosingBalancesByClinic($this->clinic,'2026-12-05')['total_provider_balance']);
+        $this->assertSame(200.0,$finance->getAccountsPayableAgingSummaryByClinic($this->clinic,'2026-12-05')['total_balance_due']);
+        $db->table('provider_payouts')->where('id',$payout)->update(['status'=>'void','updated_at'=>'2026-12-07 10:00:00']);
+        $this->assertNull($payouts->getClosingBalancesByClinic($this->clinic,$asOf)['total_provider_balance']);
+        $this->assertSame(0.0,$payouts->getClosingBalancesByClinic($this->clinic,'2026-12-07')['total_provider_balance']);
+        $db->table('provider_payouts')->where('id', $payout)->update(['status' => 'paid', 'updated_at' => null]);
+        $db->table('provider_payouts')->insert([
+            'clinic_id' => $this->clinic, 'finance_id' => $parent, 'patient_id' => $this->patient,
+            'provider_type' => 'guest', 'provider_name_snapshot' => 'Synthetic dollar provider',
+            'split_mode' => 'fixed', 'split_value' => 20, 'gross_amount' => 100,
+            'provider_share_amount' => 20, 'clinic_share_amount' => 80,
+            'provider_paid_amount' => 0, 'provider_balance_due' => 20, 'status' => 'unpaid',
+            'currency' => 'USD', 'created_at' => '2026-11-30 11:00:00',
+        ]);
+        $mixed = $payouts->getClosingBalancesByClinic($this->clinic, $asOf);
+        self::assertNull($mixed['total_provider_balance']);
+        self::assertSame(400.0, $mixed['currency_buckets']['ILS']['total_provider_balance']);
+        self::assertSame(20.0, $mixed['currency_buckets']['USD']['total_provider_balance']);
+
+    }
+
+    public function testStatementsShareUnpaginatedDatedPositionsAndCurrencyEvidence(): void
+    {
+        $db = $this->db;
+        $db->table('suppliers')->insert(['clinic_id'=>$this->clinic,'name'=>'Synthetic Statement Supplier','is_active'=>1]);
+        $supplier = (int) $db->insertID();
+        $base = [
+            'clinic_id'=>$this->clinic,'transaction_type'=>'expense','supplier_id'=>$supplier,
+            'amount'=>300,'total_amount'=>300,'amount_original'=>100,'currency'=>'USD','exchange_rate'=>3,
+            'payment_method'=>'cash','payment_status'=>'paid','amount_paid'=>300,'balance_due'=>0,
+            'service_type'=>'other','transaction_date'=>'2026-10-25','created_at'=>'2026-10-25 09:00:00','created_by'=>$this->actor,
+        ];
+        $db->table('finances')->insert(['transaction_id'=>'ST'.bin2hex(random_bytes(6)), 'paid_date'=>'2026-11-09'] + $base);
+        $bill = (int) $db->insertID();
+        $db->table('finances')->insert([
+            'transaction_id'=>'ST'.bin2hex(random_bytes(6)), 'transaction_date'=>'2026-12-01',
+            'amount'=>50,'total_amount'=>50,'amount_original'=>50,'exchange_rate'=>1,'currency'=>'ILS',
+            'payment_status'=>null,'amount_paid'=>0,'balance_due'=>50,
+        ] + $base);
+        self::assertSame(50.0, (new \App\Models\FinanceModel($db))->getAccountsPayableAgingSummaryByClinic($this->clinic, '2026-12-01')['total_balance_due']);
+        $first = new \App\Services\FinanceStatementReadService($db);
+        self::assertSame($supplier, (int) $first->accounts($this->clinic, 'supplier', 'Statement')[0]['id']);
+        self::assertSame([], $first->accounts($this->otherClinic, 'supplier', '', $supplier));
+        self::assertSame($this->patient, (int) $first->accounts($this->clinic, 'patient', 'Synthetic Patient')[0]['id']);
+        $statement = $first->statement($this->clinic, 'supplier', $supplier, '2026-11-01', '2026-11-30', 'ILS');
+        self::assertSame(['opening'=>300.0,'movement'=>-300.0,'closing'=>0.0], $statement['totals']['ILS']);
+        self::assertSame([$bill], array_column($statement['rows'], 'finance_id'));
+        self::assertCount(1, $statement['events']);
+        self::assertSame(-300.0, $statement['events'][0]['signed_amount_base']);
+        self::assertSame(100.0, $statement['events'][0]['amount_original']);
+        self::assertSame('USD', $statement['events'][0]['currency']);
+        $path = '?kind=supplier&account='.$supplier.'&start_date=2026-11-01&end_date=2026-11-30';
+        $screen = $this->withSession(session()->get())->get('/finance/statements'.$path);
+        $screen->assertOK();
+        self::assertStringContainsString('300.00', (string) $screen->getBody());
+        self::assertStringNotContainsString('#record-payment', (string) $screen->getBody(), 'The legacy bill is fully settled now.');
+        $open = $this->withSession(session()->get())->get('/finance/statements?kind=supplier&account='.$supplier.'&start_date=2026-12-01&end_date=2026-12-10');
+        $open->assertOK();
+        self::assertStringContainsString('#record-payment', (string) $open->getBody(), 'A NULL status with an open legacy balance remains payable.');
+        $print = $this->withSession(session()->get())->get('/finance/statements/print'.$path);
+        $print->assertOK();
+        self::assertStringContainsString('-300.00', (string) $print->getBody());
+        self::assertStringNotContainsString('Prepare supplier bill', (string) $print->getBody());
+
+        $db->table('activity_logs')->insert([
+            'clinic_id'=>$this->clinic,'user_id'=>$this->actor,'entity_type'=>'finance','entity_id'=>$bill,
+            'action'=>'update','description'=>'Synthetic legacy bill edited after cutoff','created_at'=>'2026-12-03 09:00:00',
+        ]);
+        $changed = $first->statement($this->clinic, 'supplier', $supplier, '2026-11-01', '2026-11-30', 'ILS');
+        self::assertSame(['opening'=>null,'movement'=>null,'closing'=>null], $changed['totals']['ILS']);
+        $print = $this->withSession(session()->get())->get('/finance/statements/print'.$path);
+        self::assertStringContainsString(lang('Finance.historicalBalanceUnavailable'), (string) $print->getBody());
+        $deleted = $base;
+        $deleted['id'] = 999999;
+        $db->table('activity_logs')->insert([
+            'clinic_id'=>$this->clinic, 'user_id'=>$this->actor, 'entity_type'=>'finance',
+            'entity_id'=>$deleted['id'], 'action'=>'delete', 'created_at'=>'2026-12-05 09:00:00',
+            'description'=>'Synthetic deleted bill', 'metadata'=>json_encode(['finance_before'=>$deleted]),
+        ]);
+        $obligations = new \App\Services\FinanceObligationReadService($db);
+        self::assertSame(2, $obligations->missingPayableHistory($this->clinic, '2026-12-01', 'supplier', $supplier));
+        self::assertSame(1, $obligations->missingPayableHistory($this->clinic, '2026-12-01', 'supplier', $supplier + 1));
+        self::assertNull($obligations->summary($this->clinic, '2026-12-01', false)['total_balance_due']);
+    }
+
+    public function testUnlinkedSalaryStatementUsesExactPayeeTextAndTenant(): void
+    {
+        $bill = $this->salary('Synthetic Payee', 'partial', '400.00');
+        $other = $this->salary('synthetic payee', 'pending', '0.00');
+        $service = new \App\Services\FinanceStatementReadService($this->db);
+        $accounts = $service->accounts($this->clinic, 'salary', 'Synthetic');
+        self::assertCount(2, $accounts);
+        self::assertSame([], $service->accounts($this->otherClinic, 'salary', '', (int) $bill['id']));
+        $statement = $service->statement($this->clinic, 'salary', 'Synthetic Payee', '2026-11-02', '2026-11-30', 'ILS');
+        self::assertSame(['opening' => 1000.0, 'movement' => -400.0, 'closing' => 600.0], $statement['totals']['ILS']);
+        self::assertSame([(int) $bill['id']], array_column($statement['rows'], 'finance_id'));
+        self::assertSame([(int) $bill['id']], array_column($statement['events'], 'finance_id'));
+        $raw = array_diff_key($other, ['id' => true]);
+        foreach (["Synthetic Payee ", "Synthetic Payée", "Synthetic Paye\u{0301}e"] as $index => $legacyName) {
+            $this->db->table('finances')->insert([
+                'transaction_id' => 'L' . bin2hex(random_bytes(7)),
+                'counterparty_name' => $legacyName, 'amount' => 75 + $index, 'total_amount' => 75 + $index,
+                'amount_original' => 75 + $index, 'balance_due' => 75 + $index,
+            ] + $raw);
+            $legacy = $service->statement($this->clinic, 'salary', $legacyName, '2026-11-01', '2026-11-30', 'ILS');
+            self::assertSame(75.0 + $index, $legacy['totals']['ILS']['closing']);
+        }
+        self::assertCount(5, $service->accounts($this->clinic, 'salary', 'Synthetic', asOf: '2026-11-30'));
+        $path = '?kind=salary&account=' . $bill['id'] . '&start_date=2026-11-02&end_date=2026-11-30';
+        foreach (['/finance/statements', '/finance/statements/print'] as $route) {
+            $response = $this->withSession(session()->get())->get($route . $path);
+            $response->assertOK();
+            self::assertStringContainsString(lang('Finance.statementSalaryHistory'), (string) $response->getBody());
+            self::assertStringNotContainsString('/finance/' . $other['id'] . '?', (string) $response->getBody());
+        }
+    }
+
+    public function testInternalNoteLeavesReceivableAndUnrelatedProviderBalancesIntact(): void
+    {
+        $db = $this->db;
+        $insertInvoice = function (string $suffix): int {
+            $this->db->table('finances')->insert([
+                'clinic_id' => $this->clinic, 'patient_id' => $this->patient,
+                'transaction_id' => 'NT' . bin2hex(random_bytes(5)) . $suffix, 'transaction_type' => 'invoice',
+                'transaction_date' => '2026-11-03', 'created_at' => '2026-11-03 10:00:00',
+                'amount' => 100, 'amount_original' => 100, 'exchange_rate' => 1, 'currency' => 'ILS',
+                'total_amount' => 100, 'amount_paid' => 0, 'balance_due' => 100, 'payment_status' => 'pending',
+            ]);
+            return (int) $this->db->insertID();
+        };
+        $invoice = $insertInvoice('A');
+        $other = $insertInvoice('B');
+        foreach ([[$invoice, 30, $this->providers[0]], [$other, 45, $this->providers[1]]] as [$id, $share, $provider]) {
+            $db->table('provider_payouts')->insert([
+                'clinic_id' => $this->clinic, 'finance_id' => $id, 'patient_id' => $this->patient,
+                'provider_user_id' => $provider, 'currency' => 'ILS', 'created_at' => '2026-11-03 10:00:00',
+                'updated_at' => '2026-11-03 10:00:00', 'split_mode' => 'fixed', 'split_value' => $share,
+                'gross_amount' => 100, 'provider_share_amount' => $share, 'clinic_share_amount' => 100 - $share,
+                'provider_paid_amount' => 0, 'provider_balance_due' => $share, 'status' => 'unpaid',
+            ]);
+        }
+        (new \App\Services\FinanceApiMutationService($db))->updateFinance(
+            $this->clinic, $invoice, ['internal_note' => 'Synthetic note entered after the report period'], $this->actor, true
+        );
+        $reader = new \App\Services\FinanceStatementReadService($db);
+        foreach ([['patient', $this->patient, 200.0], ['provider', $this->providers[0], 30.0],
+            ['provider', $this->providers[1], 45.0]] as [$kind, $account, $expected]) {
+            $result = $reader->statement($this->clinic, $kind, $account, '2026-11-01', '2026-11-30', 'ILS');
+            self::assertSame($expected, $result['totals']['ILS']['closing']);
+        }
+    }
+
+    public function testAuditedBillDateAndPayeeEditPreservesHistoricalCutoff(): void
+    {
+        $bill = $this->salary('Payee before', 'pending', '0.00');
+        $id = (int) $bill['id'];
+        $context = $this->withSession(session()->get())->get('/finance/settlement-context?operation=update&targets=' . $id);
+        $context->assertOK();
+        $wire = json_decode($context->getJSON(), true, flags: JSON_THROW_ON_ERROR)['context'];
+        $response = $this->postFinance('/finance/' . $id . '/update', [
+            'counterparty_name' => 'Payee after', 'expense_category' => 'salaries', 'currency' => 'ILS',
+            'exchange_rate' => '1', 'payment_method' => 'cash', 'payment_status' => 'pending',
+            'amount_original' => '800.00', 'transaction_date' => '2026-12-03', 'amount_paid' => '0',
+        ] + array_intersect_key($wire, array_flip(['request_key', 'settlement_revision'])));
+        $response->assertRedirect();
+        $this->assertSame('2026-12-03', $this->db->table('finances')->where('id', $id)->get()->getRow('transaction_date'));
+        $entry = $this->db->table('activity_logs')->where(['clinic_id' => $this->clinic, 'entity_id' => $id, 'entity_type' => 'finance', 'action' => 'update'])->get()->getRowArray();
+        $audit = json_decode($entry['metadata'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame('Payee before', $audit['finance_before']['counterparty_name']);
+        self::assertSame('Payee after', $audit['finance_after']['counterparty_name']);
+        $read = new \App\Services\FinanceStatementReadService($this->db);
+        $old = $read->statement($this->clinic, 'salary', 'Payee before', '2026-11-01', '2026-11-30', 'ILS');
+        self::assertSame(1000.0, $old['totals']['ILS']['closing']);
+        $later = $read->statement($this->clinic, 'salary', 'Payee after', '2026-12-01', '2026-12-31', 'ILS');
+        self::assertSame(800.0, $later['totals']['ILS']['closing']);
+        self::assertSame('Payee before', $read->accounts($this->clinic, 'salary', '', $id, '2026-11-30')[0]['name']);
+
+        $this->db->table('suppliers')->insert(['clinic_id' => $this->clinic, 'name' => 'Supplier before', 'is_active' => 1]);
+        $supplier = (int) $this->db->insertID();
+        $this->postFinance('/finance/expenses/store', [
+            'counterparty_name' => 'Supplier before', 'supplier_id' => (string) $supplier,
+            'expense_category' => 'supplies', 'currency' => 'ILS', 'exchange_rate' => '1', 'payment_status' => 'pending',
+            'amount_original' => '125.00', 'transaction_date' => '2026-11-20',
+        ])->assertRedirect();
+        $supplierBill = (int) $this->db->table('finances')->where(['clinic_id' => $this->clinic, 'supplier_id' => $supplier])->get()->getRow('id');
+        $wire = json_decode($this->withSession(session()->get())->get('/finance/settlement-context?operation=update&targets=' . $supplierBill)
+            ->getJSON(), true, flags: JSON_THROW_ON_ERROR)['context'];
+        $this->postFinance('/finance/' . $supplierBill . '/update', [
+            'counterparty_name' => 'Salary after supplier', 'expense_category' => 'salaries', 'currency' => 'ILS',
+            'exchange_rate' => '1', 'payment_method' => 'cash', 'payment_status' => 'pending',
+            'amount_original' => '125.00', 'transaction_date' => '2026-12-03', 'amount_paid' => '0',
+        ] + array_intersect_key($wire, array_flip(['request_key', 'settlement_revision'])))->assertRedirect();
+        self::assertSame(125.0, $read->statement($this->clinic, 'supplier', $supplier, '2026-11-01', '2026-11-30', 'ILS')['totals']['ILS']['closing']);
+        self::assertSame(125.0, $read->statement($this->clinic, 'salary', 'Salary after supplier', '2026-12-01', '2026-12-31', 'ILS')['totals']['ILS']['closing']);
+    }
+
+    public function testEmployeeSelectionIsExplicitAndSurvivesDeactivation(): void
+    {
+        $employees = new \App\Services\FinanceEmployeePayees($this->db);
+        if (!$employees->ready()) {
+            self::markTestSkipped('This case requires the separately staged employee schema.');
+        }
+        config('ClinicOperations')->employeeSalaryPayees = true;
+        try {
+            foreach ([$this->clinic, $this->clinic, $this->otherClinic] as $clinic) {
+                self::assertTrue($employees->create($clinic, $this->actor, 'Same synthetic name'));
+                $ids[] = (int) $this->db->insertID();
+            }
+            [$employee, $sameName, $foreign] = $ids;
+            $terms = [
+                'employee_id' => (string) $employee, 'employee_request_key' => str_repeat('a', 32),
+                'expense_category' => 'salaries', 'currency' => 'ILS', 'exchange_rate' => '1',
+                'amount_original' => '100.00', 'payment_status' => 'partial', 'payment_method' => 'cash',
+                'amount_paid' => '40.00', 'paid_date' => '2026-11-03', 'transaction_date' => '2026-11-01',
+            ];
+            $this->postFinance('/finance/expenses/store', $terms)->assertRedirect();
+            $this->postFinance('/finance/expenses/store', $terms)->assertRedirect();
+            $this->postFinance('/finance/expenses/store', ['employee_id' => (string) $foreign, 'employee_request_key' => str_repeat('b', 32)] + $terms)->assertRedirect();
+            $this->postFinance('/finance/expenses/store', ['employee_id' => (string) $sameName, 'employee_request_key' => str_repeat('c', 32), 'amount_original' => '180.00'] + $terms)->assertRedirect();
+            $assoc = $this->db->table('finance_employee_payees')->where('clinic_id', $this->clinic)->orderBy('finance_id')->get()->getResultArray();
+            self::assertSame([$employee, $sameName], array_map('intval', array_column($assoc, 'employee_id')));
+            $this->postFinance('/finance/employees/' . $employee . '/status', ['is_active' => '0'])->assertRedirect();
+            self::assertSame(0, (int) $employees->directory($this->clinic)->where('employee_id', $employee)->get()->getRow('is_active'));
+            $this->postFinance('/finance/expenses/store', ['employee_request_key' => str_repeat('d', 32)] + $terms)->assertRedirect();
+            $this->postFinance('/finance/expenses/store', $terms)->assertRedirect();
+            self::assertSame(2, $this->db->table('finance_employee_payees')->where('clinic_id', $this->clinic)->countAllResults());
+            self::assertSame(2, $this->db->table('finance_payments')->where('clinic_id', $this->clinic)->countAllResults());
+            $service = new \App\Services\FinanceStatementReadService($this->db);
+            $this->salary('Same synthetic name', 'pending', '0.00');
+            $linked = $service->statement($this->clinic, 'employee', $employee, '2026-11-01', '2026-11-30', 'ILS');
+            self::assertSame(60.0, $linked['totals']['ILS']['closing']);
+            self::assertSame([40.0], array_column($linked['events'], 'amount_base'));
+            self::assertSame(140.0, $service->statement($this->clinic, 'employee', $sameName, '2026-11-01', '2026-11-30', 'ILS')['totals']['ILS']['closing']);
+            self::assertSame(1000.0, $service->statement($this->clinic, 'salary', 'Same synthetic name', '2026-11-01', '2026-11-30', 'ILS')['totals']['ILS']['closing']);
+            $path = '?kind=employee&account=' . $employee . '&start_date=2026-11-01&end_date=2026-11-30';
+            $this->withSession(session()->get())->get('/finance/statements' . $path)->assertOK();
+            $this->withSession(session()->get())->get('/finance/statements/export' . $path)->assertStatus(403);
+            $this->expectException(\CodeIgniter\Exceptions\PageNotFoundException::class);
+            $this->withSession(session()->get())->get('/finance/statements?kind=employee&account=' . $foreign);
+        } finally {
+            config('ClinicOperations')->employeeSalaryPayees = false;
+        }
+    }
+
+    public function testStatementUsesOneSnapshotWhileAnotherConnectionPostsCash(): void
+    {
+        $bill = $this->salary('Snapshot test payee', 'pending', '0.00');
+        $writer = \Config\Database::connect('tests', false);
+        $wrote = false;
+        $callback = function ($query) use ($writer, $bill, &$wrote): void {
+            if ($wrote || !str_contains((string) $query, 'positions WHERE')) {
+                return;
+            }
+            $wrote = true;
+            self::assertTrue($writer->table('finance_payments')->insert([
+                'clinic_id' => $this->clinic, 'finance_id' => $bill['id'], 'type' => 'payment',
+                'amount' => '25.00', 'payment_method' => 'cash', 'liquidity_account' => 'safe_cash',
+                'currency' => 'ILS', 'amount_original' => '25.00', 'exchange_rate' => 1,
+                'payment_date' => '2026-11-14', 'created_at' => '2026-12-01 14:00:00', 'created_by' => $this->actor,
+            ]));
+        };
+        \CodeIgniter\Events\Events::on('DBQuery', $callback);
+        try {
+            $read = new \App\Services\FinanceStatementReadService($this->db);
+            $frozen = $read->statement($this->clinic, 'salary', 'Snapshot test payee', '2026-11-01', '2026-11-30', 'ILS');
+            self::assertTrue($wrote);
+            self::assertSame([], $frozen['events']);
+            self::assertSame(1000.0, $frozen['totals']['ILS']['closing']);
+            $live = $read->statement($this->clinic, 'salary', 'Snapshot test payee', '2026-11-01', '2026-11-30', 'ILS');
+            self::assertSame(975.0, $live['totals']['ILS']['closing']);
+            self::assertSame([-25.0], array_column($live['events'], 'signed_amount_base'));
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery', $callback);
+            $writer->close();
+        }
+    }
+
+    public function testPreferenceChangeDoesNotRelabelRecordedBookingCurrency(): void
+    {
+        $bill = $this->salary('Currency evidence payee', 'pending', '0.00');
+        $read = new \App\Services\FinanceStatementReadService($this->db);
+        $change = (new \App\Services\ClinicSchedulingConfigurationService($this->db))->configureSystem(
+            $this->clinic, ['timezone' => 'Asia/Hebron', 'currency' => 'USD'], $this->actor
+        );
+        self::assertTrue($change['success'], json_encode($change));
+        $after = $read->statement($this->clinic, 'salary', 'Currency evidence payee', '2026-11-01', '2026-11-30', 'USD');
+        self::assertArrayNotHasKey('USD', $after['totals']);
+        self::assertSame(1000.0, $after['totals']['ILS']['closing']);
+        self::assertSame((int) $bill['id'], $after['rows'][0]['finance_id']);
+        $this->db->table('settings')->where(['clinic_id' => $this->clinic, 'setting_key' => 'currency'])
+            ->update(['updated_at' => '2026-12-01 00:00:00']);
+        $this->db->table('finance_payments')->insert([
+            'clinic_id' => $this->clinic, 'finance_id' => $bill['id'], 'type' => 'payment',
+            'amount' => 20, 'currency' => null, 'amount_original' => null, 'exchange_rate' => null,
+            'payment_method' => 'cash', 'liquidity_account' => 'safe_cash',
+            'payment_date' => '2026-12-02', 'created_at' => '2026-12-02 12:00:00', 'created_by' => $this->actor,
+        ]);
+        $mixed = $read->statement($this->clinic, 'salary', 'Currency evidence payee', '2026-12-01', '2026-12-31', 'USD');
+        self::assertSame(1000.0, $mixed['totals']['ILS']['opening']);
+        self::assertNull($mixed['totals']['ILS']['closing']);
+        self::assertSame('USD', $mixed['events'][0]['base_currency']);
+        self::assertSame(20.0, $mixed['events'][0]['amount_base']);
+        self::assertSame('UNKNOWN', $mixed['events'][0]['currency']);
+        self::assertNull($mixed['events'][0]['exchange_rate']);
+    }
+
+    public function testStockReceiptBillHandoffDoesNotCreateDuplicateDocuments(): void
+    {
+        $db = $this->db;
+        $inventoryAccess = $db->table('permissions')->where(['module' => 'inventory', 'action' => 'view'])->get()->getRow('id');
+        $db->table('role_permissions')->insert(['role_id' => $this->role, 'permission_id' => $inventoryAccess, 'granted' => 1]);
+        $this->login();
+        $db->table('suppliers')->insert(['clinic_id' => $this->clinic, 'name' => 'Synthetic bill supplier', 'is_active' => 1]);
+        $supplier = (int) $db->insertID();
+        $db->table('inventory')->insert([
+            'clinic_id' => $this->clinic, 'item_name' => 'Synthetic receipt stock', 'category' => 'supplies',
+            'quantity' => 5, 'unit' => 'pieces', 'min_quantity' => 1, 'unit_price' => 8,
+            'status' => 'active', 'created_by' => $this->actor,
+        ]);
+        $item = (int) $db->insertID();
+        try {
+            $db->table('inventory_stock_movements')->insert([
+                'clinic_id' => $this->clinic, 'inventory_id' => $item, 'movement_type' => 'receive_stock',
+                'quantity_change' => 3, 'quantity_before' => 2, 'quantity_after' => 5, 'unit_cost' => 8,
+                'reference_type' => 'inventory_receive', 'reference_id' => $item, 'created_by' => $this->actor,
+            ]);
+            $receipt = (int) $db->insertID();
+            $terms = [
+                'stock_receipt' => (string) $receipt, 'supplier_id' => (string) $supplier,
+                'counterparty_name' => 'Synthetic bill supplier', 'expense_category' => 'inventory_purchase',
+                'amount_original' => '24.00', 'currency' => 'ILS', 'exchange_rate' => '1',
+                'transaction_date' => '2026-12-01', 'payment_status' => 'partial',
+                'amount_paid' => '8.00', 'payment_method' => 'cash', 'paid_date' => '2026-12-02',
+            ];
+            $this->withRoutes([['post', 'finance/expenses/store',
+                '\\Tests\\unit\\FinalizedExpenseCommitFault::storeExpense',
+                ['filter' => ['auth', 'tenant', 'subscription', 'permission:finance,create']]]]);
+            try {
+                $uncertain = $this->postFinance('/finance/expenses/store', $terms);
+                $uncertain->assertRedirect();
+                self::assertStringContainsString('?stock_receipt=' . $receipt, $uncertain->response()->getHeaderLine('Location'));
+                self::assertSame(lang('Finance.receiptBillUnconfirmed'), session()->getFlashdata('error'));
+            } finally {
+                $this->withRoutes(null);
+            }
+            $this->postFinance('/finance/expenses/store', $terms)->assertRedirect();
+            self::assertSame(409, $this->postFinance('/finance/expenses/store', ['amount_original' => '999.00'] + $terms)->response()->getStatusCode());
+            $bills = (new \App\Models\FinanceModel($db))->stockReceiptBills($this->clinic, $receipt);
+            self::assertCount(1, $bills);
+            $get = $this->withSession(session()->get())->get('/finance/expenses/create?stock_receipt=' . $receipt);
+            $get->assertRedirect();
+            self::assertStringContainsString('/finance/' . $bills[0]['id'], (string) $get->response()->getHeaderLine('Location'));
+            self::assertSame(409, $this->postFinance('/finance/expenses/store', ['amount_paid' => '9.00'] + $terms)->response()->getStatusCode());
+            $receipts = $db->table('finance_payments')->where([
+                'clinic_id' => $this->clinic, 'finance_id' => $bills[0]['id'],
+            ])->get()->getResultArray();
+            self::assertCount(1, $receipts);
+            self::assertSame(8.0, (float) $receipts[0]['amount']);
+            self::assertSame('2026-12-02', $receipts[0]['payment_date']);
+        } finally {
+            $db->table('inventory_stock_movements')->where(['clinic_id' => $this->clinic, 'inventory_id' => $item])->delete();
+            $db->table('inventory')->where(['clinic_id' => $this->clinic, 'id' => $item])->delete();
+        }
+    }
+
+    public function testCashConsumersUseDatedLegacyReceiptsRefundVoidAndExcludeNoncashAndTransfers(): void
+    {
+        $db = $this->db;
+        $base = [
+            'clinic_id'=>$this->clinic,'patient_id'=>$this->patient,'amount'=>100,'total_amount'=>100,
+            'currency'=>'USD','amount_original'=>25,'exchange_rate'=>4,'payment_method'=>'cash',
+            'payment_status'=>'pending','transaction_date'=>'2026-10-03','created_at'=>'2026-12-01 09:00:00',
+            'service_type'=>'other','created_by'=>$this->actor,
+        ];
+        $add = static function (array $change) use ($db, $base): int {
+            $db->table('finances')->insert(['transaction_id'=>'ST'.bin2hex(random_bytes(6))]+$change+$base);
+            return (int) $db->insertID();
+        };
+        $invoice = $add(['transaction_type'=>'invoice','amount_paid'=>40,'balance_due'=>60]);
+        $legacy = $add(['transaction_type'=>'expense','patient_id'=>null,'paid_date'=>'2026-11-01',
+            'amount_paid'=>30,'payment_status'=>'partial','balance_due'=>70]);
+        $cogs = $add(['transaction_type'=>'expense','patient_id'=>null,'paid_date'=>'2026-11-01',
+            'amount_paid'=>100,'payment_status'=>'paid','expense_category'=>'inventory_cogs']);
+        $usage = $add(['transaction_type'=>'expense','patient_id'=>null,'paid_date'=>'2026-11-01','amount_paid'=>100,
+            'payment_status'=>'paid','expense_category'=>'inventory_cogs','source_entity_type'=>'inventory_usage','source_entity_id'=>987654]);
+        $direct = $add(['transaction_type'=>'payment','transaction_date'=>'2026-10-06','paid_date'=>'2026-11-06']);
+        $types = $db->query("SHOW COLUMNS FROM finance_payments LIKE 'type'")->getRowArray();
+        $supportsAdjustment = str_contains($types['Type'], "'adjustment'");
+        foreach ([
+            [$invoice,'payment',60,'2026-11-02'],
+            [$invoice,'refund',10,'2026-11-03'],
+            [$invoice,'void',10,'2026-11-04'],
+            [$invoice,'adjustment',5,'2026-11-05'],
+            [$invoice,'payment',25,'2026-12-02'],
+            [$cogs,'payment',100,'2026-11-01'],
+        ] as [$id,$type,$amount,$date]) {
+            if ($type === 'adjustment' && !$supportsAdjustment) {
+                continue;
+            }
+            $db->table('finance_payments')->insert(['clinic_id'=>$this->clinic, 'finance_id'=>$id,
+                'amount'=>$amount,'type'=>$type,'payment_method'=>'cash','payment_date'=>$date,
+                'created_at'=>'2026-12-01 09:00:00','created_by'=>$this->actor]);
+        }
+        $this->postFinance('/finance/transfers/store',['from_account'=>'safe_cash','to_account'=>'bank',
+            'amount'=>'5.00','transfer_date'=>'2026-11-07','transfer_type'=>'cash_deposit_to_bank'])->assertRedirect();
+        $window = [$this->clinic, '2026-11-01', '2026-11-30'];
+        $finance = (new \App\Services\FinanceCashReadService($db))->ledger(...$window);
+        self::assertSame(160.0, $finance['summary']['inflow_total']);
+        self::assertSame(150.0, $finance['summary']['outflow_total']);
+        self::assertSame(10.0, $finance['summary']['net_total']);
+        $legacyEvent = array_values(array_filter($finance['rows'], static fn(array $row): bool => $row['finance_id'] === $legacy))[0];
+        self::assertNull($legacyEvent['amount_original'], 'Do not copy the document original amount onto a partial legacy payment.');
+        self::assertContains($cogs, array_column($finance['rows'], 'finance_id'));
+        self::assertNotContains($usage, array_column($finance['rows'], 'finance_id'));
+        self::assertSame('2026-11-06', array_column($finance['rows'], 'report_date', 'finance_id')[$direct]);
+        $reports = (new \ReflectionClass(\App\Controllers\Reports::class))->newInstanceWithoutConstructor();
+        (new \ReflectionProperty(\App\Controllers\Reports::class,'db'))->setValue($reports,$db);
+        $reportRows = (new \ReflectionMethod($reports, 'buildFinanceCashLedger'))->invoke($reports, ...$window);
+        $report = (new \ReflectionMethod($reports, 'summarizeFinanceCashLedger'))->invoke($reports, $reportRows);
+        self::assertSame(160.0, $report['external_inflow']);
+        self::assertSame(150.0, $report['external_outflow']);
+        $types = $supportsAdjustment ? ['payment','adjustment','void','refund','payment','expense','expense']
+            : ['payment','void','refund','payment','expense','expense'];
+        self::assertSame($types, array_column($reportRows, 'transaction_type'));
+        $patientRows = (new \ReflectionMethod($reports, 'buildFinanceCashLedger'))
+            ->invoke($reports, ...[...$window, ['patient_id'=>$this->patient]]);
+        self::assertContains($direct, array_column($patientRows, 'finance_id'));
+        self::assertNotContains($legacy, array_column($patientRows, 'finance_id'));
+
+        $undated = $add(['transaction_type'=>'expense', 'patient_id'=>null, 'amount_paid'=>30,
+            'payment_status'=>'partial', 'balance_due'=>70, 'paid_date'=>null]);
+        $incomplete = (new \App\Services\FinanceCashReadService($db))->ledger(...$window);
+        self::assertNotContains($undated, array_column($incomplete['rows'], 'finance_id'));
+        self::assertTrue($incomplete['summary']['undated_expense_cash']);
+        self::assertSame(160.0, $incomplete['summary']['inflow_total']);
+        self::assertNull($incomplete['summary']['outflow_total']);
+        self::assertNull($incomplete['summary']['net_total']);
+        $treasury = new \App\Services\FinanceTreasuryService();
+        $closing = $treasury->summarizeClosingBalances($incomplete['treasury_rows'], $incomplete['summary']['undated_expense_accounts']);
+        self::assertNull($closing['total_liquid_funds']);
+        self::assertNull($closing['safe_cash']);
+
+        $reportsView = $db->table('permissions')->where(['module' => 'reports', 'action' => 'view'])->get()->getRow('id');
+        $db->table('role_permissions')->insert(['role_id' => $this->role, 'permission_id' => $reportsView, 'granted' => 1]);
+        $this->login();
+        $overview = $this->withSession(session()->get())->get(
+            '/reports?report_type=overview&date_mode=custom&custom_from=2026-11-01&custom_to=2026-11-30'
+        );
+        $overview->assertOK();
+        self::assertStringContainsString(lang('Finance.moneyReceived'), (string) $overview->getBody());
+        self::assertStringContainsString('160.00', (string) $overview->getBody());
+
+    }
+
+    public function testReceivableUsesDatedRefundVoidAndCreditEvidence(): void
+    {
+        $this->db->table('finances')->insert([
+            'clinic_id' => $this->clinic,
+            'patient_id' => $this->patient,
+            'transaction_id' => $this->prefix,
+            'transaction_type' => 'invoice',
+            'amount' => '120.00',
+            'amount_original' => '30.00',
+            'exchange_rate' => '4.00',
+            'total_amount' => '120.00',
+            'balance_due' => '95.00',
+            'amount_paid' => '25.00',
+            'currency' => 'USD',
+            'payment_status' => 'partial',
+            'payment_method' => 'cash',
+            'transaction_date' => '2026-11-21',
+            'created_at' => '2026-11-21 10:00:00',
+        ]);
+        $id = (int) $this->db->insertID();
+        $first = null;
+        $second = null;
+        foreach ([
+            ['payment', 50, '2026-11-23', null],
+            ['payment', 70, '2026-11-25', null],
+            ['refund', 25, '2026-12-02', 'first'],
+            ['void', 70, '2026-12-05', 'second'],
+        ] as [$type, $amount, $day, $related]) {
+            $this->db->table('finance_payments')->insert([
+                'clinic_id' => $this->clinic, 'finance_id' => $id, 'type' => $type,
+                'amount' => $amount, 'amount_original' => $amount, 'currency' => 'ILS',
+                'exchange_rate' => 1, 'payment_date' => $day, 'payment_method' => 'cash',
+                'created_at' => $day . ' 12:00:00',
+                'related_payment_id' => match ($related) {'first' => $first, 'second' => $second, default => null},
+            ]);
+            if ($type === 'payment') {
+                if ($first === null) {
+                    $first = (int) $this->db->insertID();
+                } else {
+                    $second = (int) $this->db->insertID();
+                }
+            }
+        }
+        $this->db->table('invoice_corrections')->insert([
+            'clinic_id' => $this->clinic, 'finance_id' => $id, 'patient_id' => $this->patient,
+            'document_number' => 'C-' . $this->prefix, 'amount_base' => 20, 'amount_original' => 5,
+            'currency' => 'USD', 'exchange_rate' => 4, 'reason' => 'Synthetic credit',
+            'idempotency_key' => $this->prefix, 'request_hash' => str_repeat('a',64),
+            'source_hash' => str_repeat('b',64), 'snapshot_json' => '{}',
+            'document_mode' => 'internal', 'created_by' => $this->actor,
+            'issued_at' => '2026-12-08 14:00:00', 'created_at' => '2026-12-08 14:00:00',
+        ]);
+
+        $finance = new \App\Models\FinanceModel($this->db);
+        foreach (['2026-11-30' => 0.0, '2026-12-02' => 25.0, '2026-12-05' => 95.0, '2026-12-08' => 75.0] as $day => $expected) {
+            self::assertSame($expected, $finance->getAccountsReceivableAgingSummaryByClinic($this->clinic, $day)['total_balance_due']);
+        }
+        self::assertSame(0.0, $finance->getAccountsReceivableAgingSummaryByClinic($this->otherClinic, '2026-12-08')['total_balance_due']);
+    }
+}
+
+
+/** The transaction commits, but the caller loses confirmation of its outcome. */
+final class FinalizedExpenseCommitFault extends \App\Controllers\Finance
+{
+    protected function commitExpenseCreation(): bool
+    {
+        if (!parent::commitExpenseCreation()) {
+            return false;
+        }
+        throw new \RuntimeException('Synthetic lost commit confirmation.');
     }
 }

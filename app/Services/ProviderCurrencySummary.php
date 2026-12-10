@@ -85,7 +85,8 @@ final class ProviderCurrencySummary
     /** A base-currency summary cannot omit a retained native provider cash row. */
     public static function guardBaseSummary(array $summary, array $rows): array
     {
-        $unknown = array_filter($rows, static fn(array $r): bool => ($r['event_source'] ?? '') === 'provider_payout_payment' && $r['amount_base'] === null);
+        $unknown = array_filter($rows, static fn(array $r): bool => array_key_exists('amount_base', $r)
+            && $r['amount_base'] === null && ($r['event_type'] ?? '') !== 'adjustment');
         if (!$unknown) { return $summary; }
         $nullAmounts = static function (array $values) use (&$nullAmounts): array {
             foreach ($values as $key => &$value) {

@@ -402,6 +402,24 @@ const flush = () => new Promise(r => setImmediate(r));
       }
     }
 
+    // Failed availability leaves the saved slot usable for notes on the original schedule only.
+    {
+      const parsed = parseBookingHtml(renderScenario(locale, 'clinic-edit'));
+      const requests = [];
+      mountStudioBooking(parsed, () => new Promise(resolve => requests.push(resolve)));
+      const unavailable = { ok: false, json: async () => ({error: 'Resource unavailable', code: 'RESOURCE_UNAVAILABLE'}) };
+      requests[0](unavailable);
+      await flush();
+      assert.equal(parsed.timeEl.value, '10:00'); checks++;
+      assert.equal(parsed.timeEl.disabled, false); checks++;
+      parsed.roomEl.value = '32';
+      parsed.roomEl.dispatchEvent({type: 'change'});
+      requests[1](unavailable);
+      await flush();
+      assert.equal(parsed.timeEl.value, ''); checks++;
+      assert.equal(parsed.timeEl.disabled, true); checks++;
+    }
+
     // 7. Create with validation errors & old input: aria-invalid and preserved old values
     {
       const parsed = parseBookingHtml(renderScenario(locale, 'create-errors'));

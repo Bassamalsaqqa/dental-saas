@@ -146,7 +146,7 @@ class ActivityLogger
     /**
      * Log finance activities
      */
-    public function logFinanceActivity($action, $financeId, $description = '')
+    public function logFinanceActivity($action, $financeId, $description = '', ?array $metadata = null)
     {
         $userId = session()->get('user_id');
         if (!$userId) return false;
@@ -164,7 +164,8 @@ class ActivityLogger
             $action,
             'finance',
             $financeId,
-            $description
+            $description,
+            $metadata
         );
     }
 

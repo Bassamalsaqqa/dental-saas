@@ -36,3 +36,9 @@
 .money-native-amount{white-space:nowrap}
 .money-record-balance{flex-wrap:wrap}
 .money-record-balance dd{overflow-wrap:normal;word-break:normal}
+
+.analysis-workspace .money-partner-summary dt .button { min-block-size: 44px; }
+
+.statement-scroll { max-inline-size: 100%; overflow-x: auto; }
+.statement-documents th, .statement-documents td { padding-inline: 12px; }
+.statement-documents th a { display: inline-flex; align-items: center; min-block-size: 44px; }

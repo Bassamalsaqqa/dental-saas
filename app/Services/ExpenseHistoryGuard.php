@@ -82,6 +82,7 @@ class ExpenseHistoryGuard
             throw new \DomainException('This entry has financial or payment status and cannot be modified. An authorized audited correction is required.');
         }
 
+        $this->assertEmployeePayeePreserved($clinicId, $lockedExpense, $payload);
         // 5. Compare changed canonical history fields via InvoiceLifecyclePolicy::sameValue
         $hasActualHistoryChange = false;
         foreach (InvoiceLifecyclePolicy::EXPENSE_HISTORY_SENSITIVE_FIELDS as $field) {
@@ -130,6 +131,17 @@ class ExpenseHistoryGuard
         }
         if ($this->hasLinkedAttachment($clinicId, $id)) {
             throw new \DomainException('This entry has attached files and cannot be modified.');
+        }
+    }
+
+    public function assertEmployeePayeePreserved(int $clinicId, array $before, array $payload): void
+    {
+        foreach (['supplier_id', 'expense_category', 'counterparty_name'] as $field) {
+            if (array_key_exists($field, $payload)
+                && !InvoiceLifecyclePolicy::sameValue($field, $payload[$field], $before[$field] ?? null)
+                && (new FinanceEmployeePayees($this->db))->bill($clinicId, (int) $before['id'])) {
+                throw new \DomainException(lang('Finance.employeePayeePreserved'));
+            }
         }
     }
 }

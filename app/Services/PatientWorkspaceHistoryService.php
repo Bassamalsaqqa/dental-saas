@@ -121,7 +121,7 @@ final class PatientWorkspaceHistoryService
         $last = $items === [] ? null : $items[count($items) - 1];
         return ['items' => $items, 'next' => $more && $last !== null ? ['event_at' => $last['event_at'],'source_rank' => $last['source_rank'],'source_order' => $last['source_order'],'id' => $last['id']] : null];
     }
-    private function clinicalQuery(int $clinicId, int $patientId, string $type, ?string $projection = null)
+    private function clinicalQuery(int $clinicId, int $patientId, string $type, ?string $projection = null, bool $effectiveSchedule = false)
     {
         $table = ['examination' => 'examinations', 'appointment' => 'appointments', 'treatment' => 'treatments'][$type];
         $fields = [
@@ -136,7 +136,8 @@ final class PatientWorkspaceHistoryService
                 }
             }
         }
-        $query = $this->db->table($table . ' h')->select($projection ?? ($fields . ',u.first_name AS doctor_first_name,u.last_name AS doctor_last_name'), $projection === null)
+        $builder = $effectiveSchedule ? (new AppointmentEffectiveSchedule($this->db))->builder('h') : $this->db->table($table . ' h');
+        $query = $builder->select($projection ?? ($fields . ',u.first_name AS doctor_first_name,u.last_name AS doctor_last_name'), $projection === null)
             ->join('patients p', 'p.id=h.patient_id AND p.clinic_id=h.clinic_id')
             ->join('users u', 'u.id=h.created_by', 'left')->where('h.clinic_id', $clinicId)->where('h.patient_id', $patientId);
         if ($this->db->fieldExists('deleted_at', 'patients')) {
@@ -196,7 +197,7 @@ final class PatientWorkspaceHistoryService
             }
             $latest[$table] = $latestQuery->orderBy('h.id', 'DESC')->limit(1)->get()->getRowArray();
         }
-        $nextQuery = $this->clinicalQuery($clinicId, $patientId, 'appointment')
+        $nextQuery = $this->clinicalQuery($clinicId, $patientId, 'appointment', effectiveSchedule: true)
             ->groupStart()->whereNotIn('h.status', ['cancelled', 'completed', 'no_show'])->orWhere('h.status', null)->groupEnd();
         if ($clinicNowTime !== null && preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$/D', $clinicNowTime) === 1) {
             $nextQuery->groupStart()

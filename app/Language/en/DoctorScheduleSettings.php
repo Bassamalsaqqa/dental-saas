@@ -76,7 +76,7 @@ return [
     'invalidIntervalReason' => 'The recorded appointment interval or availability configuration is invalid. Review this visit.',
     'recordedLabel' => 'Recorded doctor label',
     'visit' => 'Visit',
-    'inProgressVisit' => 'In progress: scheduling is locked; notes remain editable.',
+    'inProgressVisit' => 'In progress',
     'pageTitle' => 'Clinic hours & booking',
     'pageHelp' => 'Set clinic working days, opening hours and booking columns. Review the impact before applying changes.',
     'workflowHelp' => 'Edit the settings, preview the proposed changes, then confirm to apply. Previewing does not save settings or move appointments.',

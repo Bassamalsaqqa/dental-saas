@@ -1,6 +1,14 @@
 <?php
 
 return [
+    'amendSchedule' => 'Correct schedule',
+    'originalSchedule' => 'Original appointment',
+    'effectiveSchedule' => 'Corrected schedule',
+    'amendmentPreserved' => 'This appointment has a schedule correction in its history.',
+    'amendmentReason' => 'Reason for the schedule correction',
+    'amendmentReasonRequired' => 'Enter a reason for the correction, up to 500 characters.',
+    'amendmentScheduleOnly' => 'A schedule correction can only change the date, time, duration or assigned resources.',
+    'amendmentConflict' => 'The schedule correction conflicts with a saved revision. Reload the appointment before trying again.',
     'resourceUnavailable' => 'The selected doctor or room is unavailable. Select an available doctor and, if required, a room.',
     'roomUnavailable' => 'The selected room is unavailable. Please choose another room.',
     'clinicOnlyUnavailable' => 'The selected doctor or room is unavailable at this time. Please choose another time or resource.',
@@ -9,6 +17,7 @@ return [
     'invalid' => 'Please check the appointment details and try again.',
     'forbidden' => 'You are not authorized to schedule appointments in this clinic.',
     'unavailable' => 'The selected doctor or time is unavailable. Please choose another slot.',
+    'updated' => 'Appointment updated successfully.',
     'locked' => 'These visit details cannot be changed. Notes can still be updated.',
     'schema' => 'Doctor scheduling is unavailable until the required schema is installed.',
     'procedureRequiresUpcoming' => 'Planned treatment scheduling requires an upcoming appointment date and time.',

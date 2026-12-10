@@ -272,7 +272,7 @@ class ClinicOnlyBookingHarness extends AppointmentSchedulingService
     protected function validateContextAuth(int $clinicId,int $actorId,string $context): ?array { return null; }
     protected function revalidateActorUnderLock(int $clinicId,int $actorId,string $action): ?array { return null; }
     protected function checkSubscriptionStanding(int $clinicId): ?array { return null; }
-    protected function writeActivityLog(int $clinicId,int $actorId,string $action,int $recordId,string $description,string $now): void {}
+    protected function writeActivityLog(int $clinicId,int $actorId,string $action,int $recordId,string $description,string $now, ?array $metadata = null): void {}
 }
 
 class ClinicOnlyMemoryConnection extends \CodeIgniter\Database\MySQLi\Connection

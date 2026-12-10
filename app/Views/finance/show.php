@@ -561,7 +561,7 @@
                                     $providerTypeLabel = $providerTypeKey === 'user' ? lang('Finance.clinicUser') : lang('Finance.guestProvider');
                                     $providerUserId = (int) ($providerPayout['provider_user_id'] ?? 0);
                                 ?>
-                                <div class="fr-provider-record">
+                                <div class="fr-provider-record" id="provider-allocation-<?= (int) $providerPayout['id'] ?>" tabindex="-1">
                                     <div >
                                         <div>
                                             <div >
@@ -649,7 +649,7 @@
                                                 <p ><?= esc($providerPayoutUi['balanceReady']) ?></p>
                                                 <p ><?= esc(\App\Services\ProviderCurrencySummary::native($providerPayout['provider_balance_due'] ?? 0, $providerPayout['currency'] ?? null)) ?></p>
                                             </div>
-                                            <button type="button" data-finance-open="<?= esc($providerPayoutModalId) ?>" class="button secondary">
+                                            <button type="button" id="record-provider-payment-<?= (int) $providerPayout['id'] ?>" data-finance-open="<?= esc($providerPayoutModalId) ?>" class="button secondary">
                                                 <?php if ($isRtl): ?>
                                                     <span><?= esc($providerPayoutUi['action']) ?></span>
                                                 <?php else: ?>
@@ -676,11 +676,14 @@
                     </div>
                 </div>
                 <?php endif; ?>
-</div><aside class="fr-side"><section class="fr-panel fr-settlement"><h2><?= esc($settlementCardTitle) ?></h2><dl class="fr-position"><div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($baseCurrency) ?></dd></div><div><dt><?= esc(lang('Finance.paidToDate')) ?></dt><dd dir="ltr"><?= number_format($paidSoFar,2) ?> <?= esc($baseCurrency) ?></dd></div><div><dt><?= esc(lang('Finance.balanceDue')) ?></dt><dd dir="ltr"><?= number_format($balanceDue,2) ?> <?= esc($baseCurrency) ?></dd></div></dl><div class="fr-actions fr-actions--stack">
-<?php if($showFinanceForms && $showSettlementSummary && floatval($finance['balance_due']??0)>0): ?><button type="button" class="button primary" data-finance-open="paymentModal"><?= esc($ui['recordPayment']) ?></button><?php endif; ?>
+</div><aside class="fr-side"><section id="finance-settlement" class="fr-panel fr-settlement" tabindex="-1"><h2><?= esc($settlementCardTitle) ?></h2><dl class="fr-position"><div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($baseCurrency) ?></dd></div><div><dt><?= esc(lang('Finance.paidToDate')) ?></dt><dd dir="ltr"><?= number_format($paidSoFar,2) ?> <?= esc($baseCurrency) ?></dd></div><div><dt><?= esc(lang('Finance.balanceDue')) ?></dt><dd dir="ltr"><?= number_format($balanceDue,2) ?> <?= esc($baseCurrency) ?></dd></div></dl><div class="fr-actions fr-actions--stack">
+<?php if($showFinanceForms && $showSettlementSummary && ($finance['payment_status'] ?? '') !== 'cancelled' && floatval($finance['balance_due']??0)>0): ?><button type="button" id="record-payment" class="button primary" data-finance-open="paymentModal"><?= esc($ui['recordPayment']) ?></button><?php endif; ?>
 <?php if($showFinanceForms && $isInvoice): ?><button type="button" class="button secondary" data-finance-open="refundModal"><?= esc($ui['recordRefund']) ?></button><?php endif; ?>
 <a class="button secondary" href="<?= workflow_context_url('finance/'.$finance['id'].'/edit',$return_to??null) ?>"><?= esc($ui['edit']) ?></a>
 <?php if($isInvoice && config('InvoiceCorrections')->enabled===true): ?><a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id'].'/corrections'),'attr') ?>"><?= esc(lang('InvoiceCorrections.title')) ?></a><?php endif; ?>
+<?php if (!empty($stock_receipt)): ?>
+<a class="button secondary" href="<?= esc(site_url('inventory/' . (int) $stock_receipt['inventory_id'] . '?received=' . (int) $stock_receipt['id']), 'attr') ?>"><?= esc(lang('Finance.receiptBillContext', ['id' => $stock_receipt['id'], 'item' => $stock_receipt['item_name'], 'quantity' => $stock_receipt['quantity_change']])) ?></a>
+<?php endif ?>
 <a class="button secondary" href="<?= base_url('finance/'.$finance['id'].'/invoice') ?>"><?= esc($ui['exportPdf']) ?></a></div></section>                    <?php if ($patient): ?>
                     <div class="fr-panel">
                         <h2 >

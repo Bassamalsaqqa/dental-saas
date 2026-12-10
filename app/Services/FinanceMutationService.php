@@ -124,6 +124,9 @@ class FinanceMutationService
                 $status = (string) ($row['payment_status'] ?? '');
 
                 $isDraftExpense = ($type === 'expense' && $status === 'pending');
+                if ((new FinanceEmployeePayees($this->db))->bill($clinicId, $id)) {
+                    throw new \DomainException(lang('Finance.employeePayeePreserved'));
+                }
 
                 if (!$isDraftExpense
                     || (float) ($row['amount_paid'] ?? 0) != 0.0

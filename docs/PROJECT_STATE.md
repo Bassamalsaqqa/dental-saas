@@ -2,6 +2,10 @@
 
 Live production is verified as installed December 8, 2026 after zero-DDL cutover (`95f76e5445940e2ce4051d953b985bd65a50b96f`, tree `1f1326d6c43fbec2b07da01e9edccf6bfb152b04`, `70` tables / `82` migrations, maintenance OFF, `NORMAL_OPERATION`). Installed source includes the Issue #29 browser/checkout fixes (`d2004111`), post-commit navigation & replay parity (`6b490da7`), Batch 1/2/3 view/permission optimization (`b9938478`), bounded `metadata-v2` optimization (`4c147808`), December 7 retrospective appointment entry & fail-closed reconciliation (`38f8f12c`), and December 8 Issue #29 P2/P3 correctness reconciliation (`95f76e54`). Subsequent documentation/housekeeping-only commits on `release/production-20261017` advance repository `HEAD` ahead of installed `95f76e54` without altering the installed application. Current work and recovery rules: [WORK_PROGRAM](WORK_PROGRAM.md). Contracts: [START_HERE](START_HERE.md).
 
+## December 10 accepted source awaiting controlled release
+
+The local candidate adds auditable appointment schedule corrections, dated financial statements and explicit supplier bills and salary employee associations. Both additive storage changes were exercised on owned synthetic data. The new writes default to disabled. Root accepted the exact frozen source after independent hash, canonical/focused SQL, raw-record and EN/AR read-only verification. Owner authorized source publication and exact packet/checkpoint preparation on `release/production-20261017`; production source apply, maintenance entry, staged DDL and flag activation remain controlled gates. Published source must not be described as installed. See [the work register and release gates](WORK_PROGRAM.md).
+
 ## Installed production (live 95f76e54)
 
 - Canonical origin: `https://denta.palsync.net`.
@@ -43,4 +47,4 @@ Live production is verified as installed December 8, 2026 after zero-DDL cutover
 
 ## Authority
 
-Owner authorized the `38f8f12c` and `95f76e54` deployments, the three completed migrations (`70/82`), preservation-checked cleanup, docs closure commit/push, and conditional clinic `19`/`21`/`26` activation with doctor/room readiness and visit-impact checks. Unresolved clinics remain `legacy` as the only remaining Owner items. No guessed visit mapping, identity-policy widening, destructive down/restore, signed evidence rewrite or financial history rewrite is authorized. Preserve tenant/RBAC/Control Plane separation and entitlements. Full rewrite and GitHub Actions remain out of scope. Historical chronology is available in Git history.
+Owner authorized the `38f8f12c` and `95f76e54` deployments, the three completed migrations (`70/82`), preservation-checked cleanup, docs closure commit/push, and conditional clinic `19`/`21`/`26` activation with doctor/room readiness and visit-impact checks. The three unresolved scheduling clinics remain `legacy`. The December 10 candidate has its own acceptance and release gates. No guessed visit mapping, identity-policy widening, destructive down/restore, signed evidence rewrite or financial history rewrite is authorized. Preserve tenant/RBAC/Control Plane separation and entitlements. Full rewrite and GitHub Actions remain out of scope. Historical chronology is available in Git history.

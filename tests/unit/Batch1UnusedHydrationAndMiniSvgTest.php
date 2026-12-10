@@ -262,7 +262,15 @@ PHP;
             $this->makeGetRequest('finance')
         );
 
-        $result = $controller->index();
+        // This index test runs against the deployed, disabled feature state.
+        $operations = config('ClinicOperations');
+        $employeePayees = $operations->employeeSalaryPayees;
+        $operations->employeeSalaryPayees = false;
+        try {
+            $result = $controller->index();
+        } finally {
+            $operations->employeeSalaryPayees = $employeePayees;
+        }
         $this->assertSame('finance/index', $result);
         $this->assertSame('finance/index', $controller->capturedView['view']);
         $this->assertArrayNotHasKey('stats', $controller->capturedView['data']);

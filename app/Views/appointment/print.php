@@ -16,6 +16,11 @@
                     <div class="text-right text-sm">
                         <p>Date: <?= formatDate($appointment['appointment_date']) ?></p>
                         <p>Time: <?= formatTime($appointment['appointment_time']) ?></p>
+                        <?php if (!empty($original_appointment)): ?>
+                            <p><?= esc(lang('DoctorSchedulingOutcome.originalSchedule')) ?>
+                                <bdi><?= esc(formatDate($original_appointment['appointment_date']) . ' · ' . formatTime($original_appointment['appointment_time'])) ?></bdi>
+                            </p>
+                        <?php endif ?>
                     </div>
                 </div>
             </div>

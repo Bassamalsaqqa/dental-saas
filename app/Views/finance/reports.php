@@ -1,17 +1,122 @@
-<?php helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php';$money=static fn($amount)=>$amount===null?lang('Finance.providerCurrencyUnavailable'):formatCurrency((float)$amount);$owner=$owner_summary??[];$movement=$treasury_movement??[];$closing=$treasury_closing??[];$liquidityLabels=$liquidity_account_labels??[];$buckets=['current'=>'currentBucket','days_1_30'=>'days1To30','days_31_60'=>'days31To60','days_61_90'=>'days61To90','days_91_plus'=>'days91Plus']; ?>
+<?php helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php';$currencyCode=(string)settings()->get('currency','ILS');$money=static fn($amount)=>$amount===null?lang('Finance.historicalBalanceUnavailable'):\App\Services\ProviderCurrencySummary::native($amount,$currencyCode);$owner=$owner_summary??[];$movement=$treasury_movement??[];$closing=$treasury_closing??[];$liquidityLabels=$liquidity_account_labels??[];$buckets=['current'=>'currentBucket','days_1_30'=>'days1To30','days_31_60'=>'days31To60','days_61_90'=>'days61To90','days_91_plus'=>'days91Plus']; ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-money.css') ?>?v=<?= esc(asset_version('assets/css/studio-money.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
-<div class="money-workspace analysis-workspace"><header class="money-heading"><div><h1><?= esc(lang('Studio.financialAnalysis')) ?></h1><p><?= esc(formatDate($start_date).' · '.formatDate($end_date)) ?></p></div><div class="money-export-actions"><?php if(has_permission('finance','export')): ?><a class="button secondary" href="<?= esc(base_url('finance/export?'.http_build_query(['format'=>'csv','start_date'=>$start_date,'end_date'=>$end_date,'include_all_events'=>'1'])),'attr') ?>"><?= esc(lang('Finance.exportCsv')) ?></a><?php endif; ?><button class="button secondary" type="button" data-analysis-print><?= $studioIcon('print') ?><?= esc(lang('Studio.printPage')) ?></button></div></header>
+<div class="money-workspace analysis-workspace"><header class="money-heading"><div><h1><?= esc(lang('Studio.financialAnalysis')) ?></h1><p><?= esc(formatDate($start_date).' · '.formatDate($end_date)) ?></p></div><div class="money-export-actions"><?php if(!empty($can_export_finance)&&has_permission('finance','export')): ?><a class="button secondary" href="<?= esc(base_url('finance/export?'.http_build_query(['format'=>'csv','start_date'=>$start_date,'end_date'=>$end_date,'include_all_events'=>'1','event_q'=>$event_query ?? '','event_direction'=>$event_direction ?? ''])),'attr') ?>"><?= esc(lang('Finance.exportCsv')) ?></a><?php endif; ?><button class="button secondary" type="button" data-analysis-print><?= $studioIcon('print') ?><?= esc(lang('Studio.printPage')) ?></button></div></header>
 <?= view('components/studio_workflow_navigation',['workflowArea'=>'insights','can_access_finance_reports'=>true]) ?>
 <form class="analysis-period" method="get" action="<?= base_url('finance/reports') ?>"><?php foreach(['start_date'=>'startDate','end_date'=>'endDate'] as $name=>$label): ?><div class="form-field"><label for="analysis-<?= $name ?>"><?= esc(lang('Finance.'.$label)) ?></label><input type="date" name="<?= $name ?>" id="analysis-<?= $name ?>" value="<?= esc($$name,'attr') ?>" required dir="ltr"></div><?php endforeach; ?><button class="button primary" type="submit"><?= esc(lang('Finance.filter')) ?></button><a class="button secondary" href="<?= base_url('finance/reports') ?>"><?= esc(lang('Finance.reset')) ?></a></form>
+<?php
+$periodUrl = base_url('finance/reports?' . http_build_query(['start_date' => $start_date, 'end_date' => $end_date]));
+$periodLabel = formatDate($start_date) . ' · ' . formatDate($end_date);
+$closeLabel = lang('Finance.asOfDate') . ' ' . formatDate($end_date);
+$clinicOwes = $owner['clinic_owes_by_currency'] ?? null;
+$clinicOwesLabel = $money(null);
+if ($clinicOwes !== null) {
+    $amounts = [];
+    foreach ($clinicOwes as $code => $balance) {
+        $amounts[] = \App\Services\ProviderCurrencySummary::native($balance, $code);
+    }
+    $clinicOwesLabel = implode(' / ', $amounts);
+}
+?>
+<section class="money-partner-summary">
+    <dl>
+        <?php foreach ([
+            ['moneyReceived', $owner['money_in'] ?? null, $periodLabel, $periodUrl . '&event_direction=in#analysis-events', ''],
+            ['moneyPaid', $owner['money_out'] ?? null, $periodLabel, $periodUrl . '&event_direction=out#analysis-events', ''],
+            ['recordedFunds', $closing['total_liquid_funds'] ?? null, $closeLabel, '#analysis-treasury', 'cash'],
+            ['patientsOwe', $owner['customers_owe_us'] ?? null, $closeLabel, '#analysis-ar', 'balances'],
+            ['clinicOwes', $owner['we_owe_others'] ?? null, $closeLabel, '#analysis-balances', 'balances'],
+        ] as [$label, $amount, $date, $href, $target]): ?>
+            <div>
+                <dt>
+                    <a class="button secondary" href="<?= esc($href, 'attr') ?>" <?= $target !== '' ? 'data-analysis-target="' . esc($target, 'attr') . '"' : '' ?>><?= esc(lang('Finance.' . $label)) ?></a>
+                    <small class="block"><?= esc($date) ?></small>
+                </dt>
+                <dd dir="ltr"><?= esc($label === 'clinicOwes' ? $clinicOwesLabel : $money($amount)) ?></dd>
+            </div>
+        <?php endforeach; ?>
+    </dl>
+</section>
 <nav class="analysis-task-navigation" aria-label="<?= esc(lang('Studio.financialAnalysis'),'attr') ?>"><?php foreach(['cash'=>'analysisCashQuestion','balances'=>'analysisBalancesQuestion','events'=>'analysisEventsQuestion'] as $key=>$label): ?><a href="#analysis-<?= $key ?>" data-analysis-target="<?= $key ?>"><?= esc(lang('Studio.'.$label)) ?></a><?php endforeach; ?></nav>
-<section id="analysis-cash" data-analysis-panel="cash" class="analysis-panel"><header class="analysis-question"><h2><?= esc(lang('Studio.analysisCashQuestion')) ?></h2><p><?= esc(lang('Finance.clinicCashSummaryHelp')) ?></p></header><div class="analysis-cash-layout"><section class="analysis-cash-result"><dl><?php foreach(['money_in'=>'moneyIn','money_out'=>'moneyOut'] as $key=>$label): ?><div><dt><?= esc(lang('Finance.'.$label)) ?></dt><dd><?= esc($money($owner[$key]??null)) ?></dd></div><?php endforeach; ?></dl><p><?= esc(lang('Finance.moneyOutHelp')) ?></p></section><section class="record-panel analysis-cash-breakdown"><h3><?= esc(lang('Finance.clinicCashSummaryTitle')) ?></h3><dl><?php foreach(['gross_collections'=>'grossCollections','refunds_total'=>'refunds','expenses_paid'=>'expensesPaid','provider_paid_cash_total'=>'providerPaidCash','net_clinic_cash'=>'netClinicCash'] as $key=>$label): ?><div><dt><?= esc(lang('Finance.'.$label)) ?></dt><dd><?= esc($key==='provider_paid_cash_total'?\App\Services\ProviderCurrencySummary::format($stats['provider_cash_summary']??[],'total_provider_paid_cash'):$money($stats[$key]??null)) ?></dd></div><?php endforeach; ?></dl></section></div>
-<section class="record-panel"><header class="analysis-section-heading"><div><h2><?= esc(lang('Finance.treasuryOverviewTitle')) ?></h2><p><?= esc(lang('Finance.treasuryOverviewHelp',['date'=>formatDate($end_date)])) ?></p></div><a class="button secondary" href="<?= base_url('finance/transfers') ?>"><?= esc(lang('Finance.treasuryTransfers')) ?></a></header><table class="studio-grid analysis-treasury-table" data-grid-widths="26,19,18,18,19"><thead><tr><?php foreach(['liquidityAccount','asOfEndDate','inflow','outflow','net'] as $key): ?><th scope="col"><?= esc(lang('Finance.'.$key)) ?></th><?php endforeach; ?></tr></thead><tbody><?php foreach(['safe_cash','bank','undeposited_checks','totals'] as $account):$part=$movement[$account]??[];$balance=$account==='totals'?($closing['total_liquid_funds']??null):($closing[$account]??null); ?><tr><td><strong><?= esc($account==='totals'?lang('Finance.totalLiquidFunds'):($liquidityLabels[$account]??lang('Finance.liquidityAccount.'.$account))) ?></strong></td><td><?= esc($money($balance)) ?></td><td><?= esc($money($part['in']??null)) ?></td><td><?= esc($money($part['out']??null)) ?></td><td><?= esc($money($part['net']??null)) ?></td></tr><?php endforeach; ?></tbody></table><p class="money-context-note"><?= esc(lang('Finance.treasuryMovementHelp')) ?></p></section>
+<section id="analysis-cash" data-analysis-panel="cash" class="analysis-panel"><header class="analysis-question"><h2><?= esc(lang('Studio.analysisCashQuestion')) ?></h2><p><?= esc(lang('Finance.clinicCashSummaryHelp')) ?></p></header><section class="record-panel analysis-cash-breakdown"><h3><?= esc(lang('Finance.clinicCashSummaryTitle')) ?></h3><dl><?php foreach(['gross_collections'=>'grossCollections','refunds_total'=>'refunds','expenses_paid'=>'expensesPaid','provider_paid_cash_total'=>'providerPaidCash','net_clinic_cash'=>'netClinicCash'] as $key=>$label): ?><div><dt><?= esc(lang('Finance.'.$label)) ?></dt><dd><?= esc($key==='provider_paid_cash_total'?\App\Services\ProviderCurrencySummary::format($stats['provider_cash_summary']??[],'total_provider_paid_cash'):$money($stats[$key]??null)) ?></dd></div><?php endforeach; ?></dl></section>
+<section id="analysis-treasury" class="record-panel"><header class="analysis-section-heading"><div><h2><?= esc(lang('Finance.recordedFunds')) ?></h2><p><?= esc(lang('Finance.treasuryOverviewHelp',['date'=>formatDate($end_date)])) ?></p></div><a class="button secondary" href="<?= base_url('finance/transfers') ?>"><?= esc(lang('Finance.treasuryTransfers')) ?></a></header><table class="studio-grid analysis-treasury-table" data-grid-widths="26,19,18,18,19"><thead><tr><?php foreach(['liquidityAccount','asOfEndDate','inflow','outflow','net'] as $key): ?><th scope="col"><?= esc(lang('Finance.'.$key)) ?></th><?php endforeach; ?></tr></thead><tbody><?php foreach(['safe_cash','bank','undeposited_checks','totals'] as $account):$part=$movement[$account]??[];$balance=$account==='totals'?($closing['total_liquid_funds']??null):($closing[$account]??null); ?><tr><td><strong><?= esc($account==='totals'?lang('Finance.totalLiquidFunds'):($liquidityLabels[$account]??lang('Finance.liquidityAccount.'.$account))) ?></strong></td><td><?= esc($money($balance)) ?></td><td><?= esc($money($part['in']??null)) ?></td><td><?= esc($money($part['out']??null)) ?></td><td><?= esc($money($part['net']??null)) ?></td></tr><?php endforeach; ?></tbody></table><p class="money-context-note"><?= esc(lang('Finance.treasuryMovementHelp')) ?></p></section>
 <section class="record-panel"><h2><?= esc(lang('Finance.monthlyCollectionsTrend')) ?></h2><div class="analysis-monthly-series" role="region" tabindex="0" aria-label="<?= esc(lang('Finance.monthlyCollectionsTrend'),'attr') ?>"><?php $peak=max(1,...array_map(static fn($v)=>abs((float)$v),$monthly_revenue_values??[]));foreach($monthly_revenue_labels??[] as $index=>$label):$value=$monthly_revenue_values[$index]??0; ?><div><span><?= esc($label) ?></span><strong><?= esc($money($value)) ?></strong><span class="analysis-trend-track" aria-hidden="true"><span style="width:<?= round(abs((float)$value)/$peak*100,2) ?>%"></span></span></div><?php endforeach; ?><?php if(empty($monthly_revenue_labels)): ?><p><?= esc(lang('Finance.noDataAvailable')) ?></p><?php endif; ?></div></section></section>
-<section id="analysis-balances" data-analysis-panel="balances" class="analysis-panel"><header class="analysis-question"><h2><?= esc(lang('Studio.analysisBalancesQuestion')) ?></h2><p><?= esc(lang('Finance.ownerSummaryHelp',['date'=>formatDate($end_date)])) ?></p></header><div class="analysis-balance-layout"><section class="analysis-position"><h3><?= esc(lang('Finance.netPosition')) ?></h3><strong><?= esc($money($owner['net_position']??null)) ?></strong><p><?= esc(lang('Finance.netPositionHelp')) ?></p></section><section class="record-panel analysis-cash-breakdown"><dl><?php foreach(['customers_owe_us'=>'customersOweUs','we_owe_others'=>'weOweOthers','expense_payables'=>'expensePayables'] as $key=>$label): ?><div><dt><?= esc(lang('Finance.'.$label)) ?></dt><dd><?= esc($money($owner[$key]??null)) ?></dd></div><?php endforeach; ?><div><dt><?= esc(lang('Finance.providerPayables')) ?></dt><dd><?= esc(\App\Services\ProviderCurrencySummary::format($owner['provider_currency_summary']??[],'total_provider_balance')) ?></dd></div></dl><a class="button secondary" href="<?= base_url('finance/payouts') ?>"><?= esc(lang('Studio.providerBalances')) ?></a></section></div>
-<?php foreach([['ar',$ar_aging_summary??[],$ar_aging_detail??[]],['ap',$ap_aging_summary??[],$ap_aging_detail??[]]] as [$kind,$aging,$rows]): ?><section class="record-panel"><header class="analysis-section-heading"><div><h2><?= esc(lang('Finance.'.($kind==='ar'?'accountsReceivableAging':'accountsPayableAging'))) ?></h2><p><?= esc(lang('Finance.'.($kind==='ar'?'openInvoicesTop':'openPayablesTop'),['count'=>count($rows)])) ?></p></div><?php if($kind==='ap'): ?><a class="button secondary" href="<?= base_url('finance/payables') ?>"><?= esc(lang('Studio.supplierBills')) ?></a><?php endif; ?></header><dl class="analysis-aging"><?php foreach($buckets as $key=>$label): ?><div><dt><?= esc(lang('Finance.'.$label)) ?></dt><dd><?= esc($money($aging[$key]??0)) ?></dd></div><?php endforeach; ?></dl><table class="studio-grid analysis-aging-table" data-grid-widths="21,23,16,12,14,14"><thead><tr><?php foreach([$kind==='ar'?'invoice':'expense',$kind==='ar'?'patient':'vendor','dueDate','daysPastDue','status','balanceDueLabel'] as $label): ?><th scope="col"><?= esc(lang('Finance.'.$label)) ?></th><?php endforeach; ?></tr></thead><tbody><?php foreach($rows as $row):$href=workflow_context_url('finance/'.(int)$row['id']); ?><tr data-href="<?= esc($href,'attr') ?>"><td><a href="<?= esc($href,'attr') ?>"><?= esc($row['transaction_id']??'#'.$row['id']) ?></a></td><td><?= esc($kind==='ar'?trim(($row['first_name']??'').' '.($row['last_name']??'')):($row['counterparty_name']??'—')) ?><?php if($kind==='ar'&&!empty($row['patient_number'])): ?><small><?= esc($row['patient_number']) ?></small><?php endif; ?></td><td><?= esc($row['due_date']??'—') ?></td><td><?= (int)($row['days_past_due']??0) ?></td><td><?= esc(isset($buckets[$row['aging_bucket']??'current'])?lang('Finance.'.$buckets[$row['aging_bucket']??'current']):($row['aging_bucket']??'—')) ?></td><td><?= esc($money($row['balance_due']??0)) ?></td></tr><?php endforeach; ?><?php if(!$rows): ?><tr><td colspan="6"><?= esc(lang('Finance.'.($kind==='ar'?'noOutstandingInvoicesForDate':'noOutstandingPayablesForDate'))) ?></td></tr><?php endif; ?></tbody></table></section><?php endforeach; ?></section>
-<section id="analysis-events" data-analysis-panel="events" class="analysis-panel"><header class="analysis-question"><h2><?= esc(lang('Studio.analysisEventsQuestion')) ?></h2><p><?= esc(lang('Finance.externalInflow')).': '.esc($money($ledger_summary['inflow_total']??0)).' · '.esc(lang('Finance.externalOutflow')).': '.esc($money($ledger_summary['outflow_total']??null)) ?></p></header><?= view('finance/partials/studio_analysis_ledger',array_merge($this->getData(),['liquidityLabels'=>$liquidityLabels])) ?></section>
+<section id="analysis-balances" data-analysis-panel="balances" class="analysis-panel"><header class="analysis-question"><h2><?= esc(lang('Studio.analysisBalancesQuestion')) ?></h2><p><?= esc(lang('Finance.ownerSummaryHelp',['date'=>formatDate($end_date)])) ?></p></header><section class="record-panel analysis-cash-breakdown"><dl><div><dt><?= esc(lang('Finance.expensePayables')) ?></dt><dd><?= esc($money($owner['expense_payables'] ?? null)) ?></dd></div><div><dt><?= esc(lang('Finance.providerPayables')) ?></dt><dd><?= esc(!empty($owner['provider_currency_summary']['unknown_count'])
+    ? lang('Finance.historicalBalanceUnavailable')
+    : (empty($owner['provider_currency_summary']['currency_buckets'])
+        ? $money(0)
+        : \App\Services\ProviderCurrencySummary::format($owner['provider_currency_summary'],'total_provider_balance'))) ?></dd></div></dl><a class="button secondary" href="<?= base_url('finance/payouts') ?>"><?= esc(lang('Studio.providerBalances')) ?></a></section>
+<?php foreach ([
+    ['ar', $ar_aging_summary ?? [], $ar_aging_detail ?? [], 'invoice_count'],
+    ['ap', $ap_aging_summary ?? [], $ap_aging_detail ?? [], 'expense_count'],
+] as [$kind, $aging, $rows, $countKey]):
+    $receivable = $kind === 'ar';
+    $count = (int) ($aging[$countKey] ?? 0);
+    $page = $aging_pages[$kind] ?? 1;
+    $pageUrl = static fn(int $target): string => base_url('finance/reports?' . http_build_query([
+        'start_date' => $start_date,
+        'end_date' => $end_date,
+        'ar_page' => $receivable ? $target : ($aging_pages['ar'] ?? 1),
+        'ap_page' => $receivable ? ($aging_pages['ap'] ?? 1) : $target,
+    ])) . '#analysis-balances';
+    ?>
+    <section id="analysis-<?= esc($kind, 'attr') ?>" class="record-panel">
+        <header class="analysis-section-heading">
+            <div>
+                <h2><?= esc(lang($receivable ? 'Finance.accountsReceivableAging' : 'Finance.accountsPayableAging')) ?></h2>
+                <p><?= esc(lang('Finance.agingPageRange', ['shown' => count($rows), 'total' => $count])) ?></p>
+            </div>
+            <?php if (!$receivable): ?>
+                <a class="button secondary" href="<?= esc(base_url('finance/payables?as_of=' . rawurlencode($end_date)), 'attr') ?>"><?= esc(lang('Studio.supplierBills')) ?></a>
+            <?php endif; ?>
+        </header>
+        <?php if (!empty($aging['unknown_count'])): ?>
+            <p class="money-warning"><?= esc(lang('Finance.historicalBalanceEvidenceGap')) ?></p>
+        <?php endif; ?>
+        <dl class="analysis-aging">
+            <?php foreach ($buckets as $key => $label): ?>
+                <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><?= esc($money($aging[$key] ?? null)) ?></dd></div>
+            <?php endforeach; ?>
+        </dl>
+        <table class="studio-grid analysis-aging-table" data-grid-widths="21,23,16,12,14,14">
+            <thead><tr>
+                <?php foreach ([$receivable ? 'invoice' : 'expense', $receivable ? 'patient' : 'vendor', 'dueDate', 'daysPastDue', 'status', 'balanceDueLabel'] as $label): ?>
+                    <th scope="col"><?= esc(lang('Finance.' . $label)) ?></th>
+                <?php endforeach; ?>
+            </tr></thead>
+            <tbody>
+                <?php foreach ($rows as $row):
+                    $href = workflow_context_url('finance/' . (int) $row['id']);
+                    $subject = $receivable
+                        ? trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''))
+                        : ($row['supplier_name'] ?? $row['counterparty_name'] ?? '—');
+                    ?>
+                    <tr data-href="<?= esc($href, 'attr') ?>">
+                        <td><a href="<?= esc($href, 'attr') ?>"><?= esc($row['transaction_id']) ?></a></td>
+                        <td><?= esc($subject) ?><?php if ($receivable && !empty($row['patient_number'])): ?><small><?= esc($row['patient_number']) ?></small><?php endif; ?></td>
+                        <td><?= esc($row['due_date'] ?? '—') ?></td>
+                        <td><?= (int) $row['days_past_due'] ?></td>
+                        <td><?= esc(lang('Finance.' . $buckets[$row['aging_bucket']])) ?></td>
+                        <td><?= esc($money($row['balance_due'])) ?></td>
+                    </tr>
+                <?php endforeach; ?>
+                <?php if (!$rows): ?>
+                    <tr><td colspan="6"><?= esc(lang(!empty($aging['unknown_count']) ? 'Finance.historicalBalanceUnavailable' : ($receivable ? 'Finance.noOutstandingInvoicesForDate' : 'Finance.noOutstandingPayablesForDate'))) ?></td></tr>
+                <?php endif; ?>
+            </tbody>
+        </table>
+        <?php if ($page > 1): ?>
+            <a class="button secondary" href="<?= esc($pageUrl($page - 1), 'attr') ?>"><?= esc(lang('Finance.previous')) ?></a>
+        <?php endif; ?>
+        <?php if ($page * 100 < $count): ?>
+            <a class="button secondary" href="<?= esc($pageUrl($page + 1), 'attr') ?>"><?= esc(lang('Finance.next')) ?></a>
+        <?php endif; ?>
+    </section>
+<?php endforeach; ?>
+</section>
+<section id="analysis-events" data-analysis-panel="events" class="analysis-panel"><header class="analysis-question"><h2><?= esc(lang('Studio.analysisEventsQuestion')) ?></h2><p><?= esc(lang('Finance.externalInflow')).': '.esc($money($ledger_summary['inflow_total']??null)).' · '.esc(lang('Finance.externalOutflow')).': '.esc($money($ledger_summary['outflow_total']??null)) ?></p></header><?= view('finance/partials/studio_analysis_ledger',array_merge($this->getData(),['liquidityLabels'=>$liquidityLabels])) ?></section>
+<?php if (!empty($ledger_summary['undated_expense_cash'])): ?><p class="money-warning"><?= esc(lang('Finance.undatedExpenseCash')) ?></p><?php endif ?>
 <details class="money-accounting-note"><summary><?= esc(lang('Studio.financialContext')) ?></summary><p><?= esc(lang('Finance.providerCurrencyWarning')) ?></p><p><?= esc(lang('Finance.providerVoidBalanceHelp')) ?></p></details></div>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?><script src="<?= base_url('assets/js/studio-analysis.js') ?>?v=<?= esc(asset_version('assets/js/studio-analysis.js')) ?>" defer></script><?= $this->endSection() ?>

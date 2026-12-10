@@ -335,10 +335,20 @@ class Inventory extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Item not found');
         }
 
+        $movementModel = new InventoryStockMovementModel();
+        $receiptId = $this->request->getGet('received');
+        $receipt = is_string($receiptId) && ctype_digit($receiptId)
+            ? $movementModel->findReceipt((int) $clinicId, (int) $receiptId) : null;
+        $receipt = (int) ($receipt['inventory_id'] ?? 0) === (int) $id ? $receipt : null;
+        $receiptBills = $receipt && (has_permission('finance', 'view') || has_permission('finance', 'create'))
+            ? (new \App\Models\FinanceModel($this->db))->stockReceiptBills((int) $clinicId, (int) $receipt['id'])
+            : [];
         $data = [
+            'received_stock' => $receipt,
+            'receipt_bills' => $receiptBills,
             'title' => 'Item Details',
             'item' => $item,
-            'movements' => (new InventoryStockMovementModel())->getRecentByInventory((int) $clinicId, (int) $id, 100),
+            'movements' => $movementModel->getRecentByInventory((int) $clinicId, (int) $id, 100),
             'supplier_links' => $this->supplierLinkModel->getByInventory((int) $clinicId, (int) $id),
             'supplier_directory' => $this->supplierModel->getActiveOptionsByClinic((int) $clinicId),
             'reorder_items' => $this->reorderItemModel->where('clinic_id', (int) $clinicId)->where('inventory_id', (int) $id)->orderBy('created_at', 'DESC')->findAll(),
@@ -624,6 +634,10 @@ class Inventory extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Supplier not found');
         }
 
+        if (!has_permission('finance', 'view')) {
+            return $this->view('inventory/supplier_show', ['title' => 'Supplier Details', 'supplier' => $supplier]);
+        }
+
         $financeModel = new \App\Models\FinanceModel();
         $paymentModel = new \App\Models\FinancePaymentModel();
 
@@ -665,11 +679,15 @@ class Inventory extends BaseController
 
         foreach ($expenses as &$expense) {
             $settled = $paymentModel->getNetSettledAmount($clinicId, (int) $expense['id']);
+            $gross = (float) ($expense['total_amount'] ?? ($expense['amount'] - ($expense['discount_amount'] ?? 0) + ($expense['tax_amount'] ?? 0)));
+            if (!$paymentModel->hasSettlementEntries($clinicId, (int) $expense['id'])) {
+                $settled = (float) ($expense['amount_paid'] ?? 0);
+            }
             $expense['settled_total'] = $settled;
-            $expense['open_balance'] = max(0, round((float) ($expense['amount'] ?? 0) - $settled, 2));
+            $expense['open_balance'] = ($expense['payment_status'] ?? '') === 'cancelled' ? 0.0 : max(0, round($gross - $settled, 2));
             $expense['can_record_payment'] = $expense['open_balance'] > 0.0001;
 
-            $totalBills += (float) ($expense['amount'] ?? 0);
+            $totalBills += $gross;
             $totalPaid += $settled;
             $openPayables += $expense['open_balance'];
 
@@ -1071,7 +1089,7 @@ class Inventory extends BaseController
                     }
                 }
                 $this->activityLogger->logInventoryActivity('receive_stock',$id,"Stock received for '{$row['item_name']}' - Qty: {$quantity}, Unit Cost: ".settings()->getCurrencySymbol().number_format($cost,2).($reason!==''?", Ref: {$reason}":''));
-                return ['new_quantity'=>$after,'batch_id'=>$batchId];
+                return ['new_quantity'=>$after,'batch_id'=>$batchId,'movement_id'=>$movement];
             });
             return $this->response->setJSON(array_merge(['success'=>true,'message'=>'Stock received successfully'],$result));
         } catch (\Throwable $e) {

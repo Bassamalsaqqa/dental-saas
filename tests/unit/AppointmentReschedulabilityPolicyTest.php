@@ -44,7 +44,7 @@ final class AppointmentReschedulabilityPolicyTest extends PhaseBFixture
         $this->assertNull($context->resolve($this->clinic, $id, $token));
     }
 
-    public function testPastAppointmentDeniesReschedulingAndEditProofFailsClosed(): void
+    public function testPastAppointmentRemainsEligibleForCorrectionAndEditProof(): void
     {
         $id = $this->book();
         $context = new AppointmentSlotEditContext($this->db);
@@ -55,9 +55,9 @@ final class AppointmentReschedulabilityPolicyTest extends PhaseBFixture
         $yesterday = date('Y-m-d', strtotime('-1 day'));
         $this->db->table('appointments')->where('id', $id)->update(['appointment_date' => $yesterday]);
 
-        $this->assertFalse(AppointmentReschedulabilityService::isReschedulable($this->db, $this->clinic, $id));
-        $this->assertNull($context->issue($this->clinic, $id));
-        $this->assertNull($context->resolve($this->clinic, $id, $token));
+        $this->assertTrue(AppointmentReschedulabilityService::isReschedulable($this->db, $this->clinic, $id));
+        $this->assertSame($id, $context->resolve($this->clinic, $id, $token));
+        $this->assertNotNull($context->issue($this->clinic, $id));
     }
 
     public function testInactivePatientDeniesReschedulingAndEditProofFailsClosed(): void

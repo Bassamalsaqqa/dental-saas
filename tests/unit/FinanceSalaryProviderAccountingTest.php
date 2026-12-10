@@ -408,9 +408,9 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $this->assertStringContainsString('data-label-salary="', $html);
         $this->assertStringContainsString('<label for="expenseSupplierSelect">', $html);
         $this->assertStringContainsString('"salarySubmit":"' . lang('Finance.recordSalary') . '"', $html);
-        $this->assertStringContainsString('"expenseSubmit":"' . lang('Finance.recordExpense') . '"', $html);
+        $this->assertStringContainsString('"expenseSubmit":"' . lang('Finance.recordBill') . '"', $html);
         $this->assertStringContainsString('"salaryTitle":"' . lang('Finance.recordSalary') . '"', $html);
-        $this->assertStringContainsString('"expenseTitle":"' . lang('Finance.newExpense') . '"', $html);
+        $this->assertStringContainsString('"expenseTitle":"' . lang('Finance.recordBill') . '"', $html);
 
         // The actual view must retain a corrected category/payee after failed validation.
         $oldInput = ['expense_category' => 'rent', 'counterparty_name' => 'Synthetic landlord'];
@@ -483,8 +483,8 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $this->assertStringContainsString('selected>Laboratory</option>', $labHtml);
         $this->assertStringContainsString('data-label-payee="', $labHtml);
         $this->assertStringContainsString('>' . lang('Finance.payeeVendorRequired') . '</label>', $labHtml);
-        $this->assertStringContainsString('"expenseSubmit":"' . lang('Finance.recordExpense') . '"', $labHtml);
-        $this->assertStringContainsString('"expenseTitle":"' . lang('Finance.newExpense') . '"', $labHtml);
+        $this->assertStringContainsString('"expenseSubmit":"' . lang('Finance.recordBill') . '"', $labHtml);
+        $this->assertStringContainsString('"expenseTitle":"' . lang('Finance.recordBill') . '"', $labHtml);
 
         // 4b: Old input rent beats lab GET preset
         $oldInput = ['expense_category' => 'rent'];
@@ -739,14 +739,14 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
             'liquidity_account_options' => ['safe_cash' => 'Safe Cash', 'bank' => 'Bank'],
         ];
 
-        // 1. Initial default state (paid)
-        $htmlPaid = view('finance/partials/studio_transaction_form', $baseData);
-        $this->assertStringContainsString('id="expensePaymentMethodHelp"', $htmlPaid);
-        $this->assertStringContainsString('data-expense-method-help', $htmlPaid);
-        $this->assertStringContainsString(lang('Finance.expensePaidMethodHelp'), $htmlPaid);
-        $this->assertStringContainsString('data-help-pending="' . esc(lang('Finance.expensePendingMethodHelp'), 'attr') . '"', $htmlPaid);
+        // The default bill starts unpaid and can be switched to an actual payment.
+        $htmlDefault = view('finance/partials/studio_transaction_form', $baseData);
+        $this->assertStringContainsString('id="expensePaymentMethodHelp"', $htmlDefault);
+        $this->assertStringContainsString('data-expense-method-help', $htmlDefault);
+        $this->assertStringContainsString('value="pending" selected', $htmlDefault);
+        $this->assertStringContainsString('data-help-pending="' . esc(lang('Finance.expensePendingMethodHelp'), 'attr') . '"', $htmlDefault);
         $labelsDoc = new \DOMDocument();
-        @$labelsDoc->loadHTML($htmlPaid);
+        @$labelsDoc->loadHTML($htmlDefault);
         $labels = json_decode($labelsDoc->getElementById('finance-entry-labels')->textContent, true, 512, JSON_THROW_ON_ERROR);
         $this->assertSame(lang('Finance.expensePendingMethodHelp'), $labels['pendingMethodHelp'] ?? null);
         $this->assertSame(lang('Finance.expensePaidMethodHelp'), $labels['paidMethodHelp'] ?? null);

@@ -13,6 +13,23 @@ $field=static function(string $name,string $label,string $type='text',string $at
 <?= $this->section('content') ?>
 <div class="record-workspace item-workspace"><header class="record-heading"><div><h1><?= esc($item['item_name']) ?></h1><p><?= esc(lang('Studio.recordId')) ?> #<?= $id ?> · <?= esc($stockLabel) ?></p></div><div class="detail-actions"><a class="button secondary" href="<?= esc(workflow_back('inventory',$return_to??null),'attr') ?>"><?= esc($tr('backToInventory')) ?></a><?php if($canEdit): ?><a class="button primary" href="<?= esc(workflow_context_url('inventory/'.$id.'/edit','inventory/'.$id),'attr') ?>"><?= esc($tr('edit')) ?></a><?php endif; ?></div></header>
 <?php foreach(['error'] as $flash):if(session($flash)): ?><p role="<?= $flash==='error'?'alert':'status' ?>" class="form-notice <?= $flash==='error'?'form-notice--error':'' ?>"><?= esc(session($flash)) ?></p><?php endif;endforeach; ?>
+<?php if (!empty($received_stock) && ($v4Can('finance', 'view') || $v4Can('finance', 'create'))): ?>
+<section class="record-panel" id="stock-received" tabindex="-1">
+    <h2><?= esc(lang('Finance.receiptBillContext', ['id' => $received_stock['id'], 'item' => $received_stock['item_name'], 'quantity' => $received_stock['quantity_change']])) ?></h2>
+    <?php if (!empty($receipt_bills) && $v4Can('finance', 'view')): ?>
+        <ul class="detail-actions">
+            <?php foreach ($receipt_bills as $bill): ?>
+                <li><a class="button secondary" href="<?= esc(site_url('finance/' . (int) $bill['id']), 'attr') ?>"><?= esc($bill['transaction_id']) ?></a></li>
+            <?php endforeach ?>
+        </ul>
+    <?php elseif (empty($receipt_bills)): ?>
+        <p role="status"><?= esc(lang('Finance.receiptBillCreated')) ?></p>
+    <?php endif ?>
+    <?php if (empty($receipt_bills) && $v4Can('finance', 'create')): ?>
+        <a class="button secondary" href="<?= esc(site_url('finance/expenses/create?stock_receipt=' . (int) $received_stock['id']), 'attr') ?>"><?= esc(lang('Finance.receiptBillLink')) ?></a>
+    <?php endif ?>
+</section>
+<?php endif ?>
 <p id="stock-feedback" class="form-notice" role="status" hidden></p>
 <section class="record-stock-band" aria-label="<?= esc($tr('stockDetails'),'attr') ?>">
 <?php foreach([[$tr('current'),(string)$item['quantity'].' '.lang('Inventory.unit'.ucfirst($item['unit']??'pieces'))],[$tr('minimum'),$item['min_quantity']],[$tr('unitPrice'),formatCurrency($item['unit_price'])],[$tr('totalValue'),formatCurrency($item['quantity']*$item['unit_price'])]] as [$label,$value]): ?><div><span><?= esc($label) ?></span><strong><?= $display($value) ?></strong></div><?php endforeach; ?>
@@ -37,8 +54,8 @@ $field=static function(string $name,string $label,string $type='text',string $at
 $tables=[['movementsTitle',$movements??[],['created_at'=>'date','movement_type'=>'status','quantity_change'=>'change','quantity_before'=>'Studio.quantityBefore','quantity_after'=>'Studio.quantityAfter','unit_cost'=>'cost','reference'=>'reference','actor'=>'actor']],['batchesLotsFoundation',$batches??[],['lot_number'=>'lot','expiry_date'=>'expiry','received_qty'=>'receivedQty','remaining_qty'=>'remainingQty','unit_cost'=>'cost','created_at'=>'created']]];
 foreach($tables as [$title,$records,$columns]): ?>
 <section class="record-panel detail-records"><header><h2><?= esc($tr($title)) ?></h2></header><?php if(!$records): ?><p><?= esc($tr($title==='movementsTitle'?'noStockMovementsYet':'noBatchesYet')) ?></p><?php else: ?><div class="detail-table-wrap"><table class="studio-grid"><thead><tr><?php foreach($columns as $label): ?><th scope="col"><?= esc(str_contains($label,'.')?lang($label):$tr($label)) ?></th><?php endforeach; ?></tr></thead><tbody>
-<?php foreach($records as $record): ?><tr><?php foreach($columns as $key=>$label):$value=$record[$key]??'';if($key==='created_at'&&$value)$value=formatDateTime($value);if($key==='expiry_date'&&$value)$value=formatDate($value);if($key==='movement_type')$value=ucwords(str_replace('_',' ',$value));if($key==='quantity_change'&&(int)$value>0)$value='+'.$value;if($key==='unit_cost'&&$value!==null&&$value!=='')$value=$title==='batchesLotsFoundation'?($record['currency']??'ILS').' '.number_format((float)$value,2):formatCurrency($value);if($key==='reference')$value=trim(($record['reference_type']??'').' '.($record['reference_id']??''));if($key==='actor')$value=trim(($record['actor_first_name']??'').' '.($record['actor_last_name']??'')); ?>
-<td data-label="<?= esc(str_contains($label,'.')?lang($label):$tr($label),'attr') ?>"><?= $display($value) ?><?php if($key==='created_at'&&!empty($record['notes'])): ?><small><?= esc($record['notes']) ?></small><?php endif; ?></td><?php endforeach; ?></tr><?php endforeach; ?>
+<?php foreach($records as $record): ?><tr><?php foreach($columns as $key=>$label):$value=$record[$key]??'';if($key==='created_at'&&$value)$value=formatDateTime($value);if($key==='expiry_date'&&$value)$value=formatDate($value);if($key==='movement_type')$value=ucwords(str_replace('_',' ',$value));if($key==='quantity_change'&&(int)$value>0)$value='+'.$value;if($key==='unit_cost'&&$value!==null&&$value!=='')$value=$title==='batchesLotsFoundation'?($record['currency']??'ILS').' '.number_format((float)$value,2):formatCurrency($value);if($key==='reference')$value=trim(($record['reference_type']??'').' '.($record['reference_id']??''));if($key==='reference'&& ($record['movement_type']??'')==='receive_stock')$value='#'.(int)$record['id'];if($key==='actor')$value=trim(($record['actor_first_name']??'').' '.($record['actor_last_name']??'')); ?>
+<td data-label="<?= esc(str_contains($label,'.')?lang($label):$tr($label),'attr') ?>"><?php if ($key === 'reference' && ($record['movement_type'] ?? '') === 'receive_stock'): ?><a href="<?= esc(site_url('inventory/' . $id . '?received=' . (int) $record['id'] . '#stock-received'), 'attr') ?>"><?= $display($value) ?></a><?php else: ?><?= $display($value) ?><?php endif ?><?php if($key==='created_at'&&!empty($record['notes'])): ?><small><?= esc($record['notes']) ?></small><?php endif; ?></td><?php endforeach; ?></tr><?php endforeach; ?>
 </tbody></table></div><?php endif; ?></section><?php endforeach; ?>
 <?php if($canEdit): ?>
 <?php foreach(['receive'=>'receiveStock','adjust'=>'adjustStock','reorder'=>'addToReorderList','mapping'=>'addUpdateMapping'] as $action=>$label): $fieldPrefix='stock-'.$action; ?>

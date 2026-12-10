@@ -67,7 +67,7 @@ class ContactSqlService extends App\Services\AppointmentSchedulingService
     {
         return$this->deny ? ['success' => false] : null;
     }
-    protected function writeActivityLog(int$clinicId, int$actorId, string$action, int$appointmentId, string$description, string$now): void
+    protected function writeActivityLog(int$clinicId, int$actorId, string$action, int$appointmentId, string$description, string$now, ?array $metadata = null): void
     {
         if ($this->failAudit) {
             throw new RuntimeException('Injected audit failure');
