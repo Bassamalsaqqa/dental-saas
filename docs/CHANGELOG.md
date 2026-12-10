@@ -1,8 +1,14 @@
 # Changelog
 
-## 2026-12-10 — Accepted schema-metadata latency correction; activation held
+## 2026-12-10 — Finance summary access regression and release closure
 
-The reviewed two stages installed 73 tables / 84 migration records with the original 10,205 rows and old history preserved. Native postflight exposed a slow metadata JOIN; service was safely reopened with both new features OFF while a targeted fix was prepared. Root accepted two scoped catalog reads retaining the same validation rules: canonical 353 PHP tests / 4,688 assertions and five JS suites passed, with 28 isolated SQL tests / 440 assertions and root 5/646 independent checks. Native full validation measured about 1.3–1.9ms per store rather than roughly one second. The query fix still needs publication, a fresh 73/84-compatible packet/checkpoint, live HTTP speed checks and conditional activation. No business-data rewrite or new feature scope.
+The simple five-figure Finance overview remains available under `finance:view`; detailed Reports retain their permission and plan gates. Two regressions verify nonzero same-clinic totals, Reports-disabled denial, no settlement/export authority and foreign-tenant protection (24 SQL HTTP tests / 433 assertions passed). No application code, production configuration or business records changed in this documentation/test-only closure.
+
+## 2026-12-10 — Released metadata correction and approved feature activation (`f3849e74`)
+
+Installed `f3849e74` / `3b5618f5`, normal operation, 73 tables / 84 migration records. Both linked appointment amendments and optional employee salary accounts are enabled under existing permissions; manual appointment contacts stay OFF. Completed visits remain completed, original signed/clinician/receipt evidence is preserved, and historical salary names remain unlinked.
+
+Two scoped metadata reads remove the native JOIN slowdown without weakening validation. Bounded authenticated EN/AR checks returned affected pages to about 0.23–0.26 seconds from 1.22–2.19 seconds. Canonical 353 PHP tests / 4,688 assertions plus five JS suites, 28 SQL tests / 440 assertions and 100 private generator checks passed; root independently passed 5/646 and verified the sealed packet/recovery/ENV controls. Genuine final postflight preserved all 10,207 current rows, DDL, history, settings and protected files. EN desktop/AR mobile employee-directory/salary-picker checks passed; no eligible linked visit was available in the operator’s authorized clinic, and no production forms were submitted. No extra DDL or customer-data rewrite occurred in the source correction. Recovery, current-state documentation and preservation-checked cleanup are recorded in WORK_PROGRAM.
 
 ## 2026-12-10 — Accepted native parent compatibility correction
 

@@ -100,6 +100,90 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertCount(2,$payments);self::assertSame(1000.0,array_sum(array_map('floatval',array_column($payments,'amount'))));
     }
 
+    public function testFinanceViewOnlyOverviewWithReportsDisabledKeepsOtherAuthoritiesDenied(): void
+    {
+        $bill = $this->salary('Synthetic overview salary', 'partial', '400.00');
+        $this->db->table('finances')->insert([
+            'clinic_id'=>$this->clinic, 'patient_id'=>$this->patient,
+            'transaction_id'=>'OV'.bin2hex(random_bytes(7)), 'transaction_type'=>'invoice',
+            'amount'=>500, 'total_amount'=>500, 'amount_original'=>500, 'currency'=>'ILS', 'exchange_rate'=>1,
+            'amount_paid'=>200, 'balance_due'=>300, 'payment_status'=>'partial', 'payment_method'=>'cash',
+            'transaction_date'=>'2026-11-01', 'created_at'=>'2026-11-01 10:00:00', 'created_by'=>$this->actor,
+        ]);
+        $invoice = (int) $this->db->insertID();
+        $this->db->table('finance_payments')->insert([
+            'clinic_id'=>$this->clinic, 'finance_id'=>$invoice, 'amount'=>200, 'type'=>'payment', 'currency'=>'ILS',
+            'liquidity_account'=>'safe_cash', 'created_at'=>'2026-11-02 10:00:00',
+            'payment_method'=>'cash', 'payment_date'=>'2026-11-02', 'created_by'=>$this->actor,
+        ]);
+        $this->db->table('provider_payouts')->insert([
+            'clinic_id'=>$this->clinic, 'finance_id'=>$invoice, 'patient_id'=>$this->patient,
+            'provider_user_id'=>$this->providers[0], 'currency'=>'ILS', 'split_mode'=>'fixed', 'split_value'=>50,
+            'gross_amount'=>500, 'provider_share_amount'=>50, 'clinic_share_amount'=>450,
+            'provider_paid_amount'=>0, 'provider_balance_due'=>50, 'status'=>'unpaid',
+            'created_at'=>'2026-11-01 10:00:00',
+        ]);
+        $foreign = array_diff_key($bill, ['id'=>true]);
+        $this->db->table('finances')->insert([
+            'clinic_id'=>$this->otherClinic, 'transaction_id'=>'FO'.bin2hex(random_bytes(7)),
+            'amount'=>9999, 'total_amount'=>9999, 'amount_original'=>9999,
+            'amount_paid'=>0, 'balance_due'=>9999, 'payment_status'=>'pending', 'paid_date'=>null,
+        ] + $foreign);
+        $foreignId = (int) $this->db->insertID();
+
+        $view = $this->db->table('permissions')->where(['module'=>'finance', 'action'=>'view'])->get()->getRow('id');
+        $this->db->table('role_permissions')->where('role_id', $this->role)->delete();
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role, 'permission_id'=>$view, 'granted'=>1]);
+        $this->db->table('plans')->where('id', $this->plan)->update([
+            'features_json'=>'{"finance_reports":{"enabled":false},"reports":false,"exports":{"enabled":true}}',
+        ]);
+        $this->login();
+        $period = '?start_date=2026-11-01&end_date=2026-11-30';
+        $page = $this->withSession(session()->get())->get('/finance'.$period);
+        $page->assertOK();
+        $stats = $this->withSession(session()->get())->get('/finance/stats'.$period);
+        $stats->assertOK();
+        $values = json_decode($stats->getJSON(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame('2026-11-01', $values['start_date']);
+        self::assertSame('2026-11-30', $values['end_date']);
+        foreach (['money_received'=>200.0, 'money_paid'=>400.0, 'recorded_funds'=>-200.0,
+            'patients_owe'=>300.0, 'clinic_owes'=>650.0] as $key=>$expected) {
+            self::assertSame($expected, (float) $values[$key], $key.' must use only the authorized clinic.');
+            self::assertStringContainsString('data-money-stat="'.$key.'_formatted"', (string) $page->getBody());
+        }
+        self::assertSame(['ILS'=>650], $values['clinic_owes_by_currency']);
+        // A supplied clinic selector cannot replace the server-owned active clinic.
+        $scoped = $this->withSession(session()->get())->get('/finance/stats'.$period.'&clinic_id='.$this->otherClinic);
+        $scoped->assertOK();
+        $scopedValues = json_decode($scoped->getJSON(), true, flags: JSON_THROW_ON_ERROR);
+        unset($values['csrf_token'], $scopedValues['csrf_token']);
+        self::assertSame($values, $scopedValues);
+
+        foreach (['/finance/reports', '/reports', '/reports/chart-data', '/reports/detail-data',
+            '/finance/export', '/finance/statements/export?kind=salary&account='.$bill['id'], '/reports/export',
+            '/finance/settlement-context?operation=payment&targets='.$bill['id']] as $route) {
+            $this->withSession(session()->get())->withHeaders(['Accept'=>'application/json'])->get($route)->assertStatus(403);
+        }
+        $this->postFinance('/finance/'.$bill['id'].'/payments', ['amount'=>'600.00', 'payment_date'=>'2026-11-03'])->assertStatus(403);
+        $this->postFinance('/finance/expenses/store', ['counterparty_name'=>'Forbidden overview writer', 'amount_original'=>'25.00'])->assertStatus(403);
+        self::assertSame($bill, $this->db->table('finances')->where('id', $bill['id'])->get()->getRowArray());
+        self::assertSame(1, $this->db->table('finance_payments')->where('finance_id', $bill['id'])->countAllResults());
+        self::assertSame(2, $this->db->table('finances')->where('clinic_id', $this->clinic)->countAllResults());
+        $this->expectException(\CodeIgniter\Exceptions\PageNotFoundException::class);
+        $this->withSession(session()->get())->withHeaders(['Accept'=>'application/json'])->get('/finance/'.$foreignId);
+    }
+
+    public function testDetailedFinanceReportPermissionDoesNotOverrideDisabledPlan(): void
+    {
+        // setUp grants finance:reports: this denial must come from the plan guard.
+        $this->db->table('plans')->where('id', $this->plan)->update([
+            'features_json'=>'{"finance_reports":{"enabled":false},"reports":false}',
+        ]);
+        $this->login();
+        $this->expectException(\CodeIgniter\Exceptions\PageNotFoundException::class);
+        $this->withSession(session()->get())->get('/finance/reports');
+    }
+
     public function testSalaryCreationRejectsMissingPermissionWithoutWriting(): void
     {
         $permission=$this->db->table('permissions')->where(['module'=>'finance','action'=>'create'])->get()->getRowArray();
