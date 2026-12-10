@@ -1,12 +1,12 @@
 # Changelog
 
-## 2026-12-10 — Accepted Finance homepage and summary consistency follow-up
+## 2026-12-10 — Released Finance homepage and summary consistency follow-up (`567821b0`)
 
 - Addresses Issue #29 review7581853843 using shared dated cash/obligation services and an explicit unknown-date rule. Finance displays the same five owner positions as Reports with clear period/as-of labels.
 - Receive payment finds current invoices even from a historical overview. Standalone receipts are secondary and explicitly do not settle invoices; invoice/bill drawers expose existing settlement actions. Guest statement scope remains honest without name-based identity inference.
-- Root verification:344PHP/3,982assertions+fiveJS;22isolatedSQL/389assertions; actual ENdesktop20ILS and ARmobile15ILS receipts, four viewport/language checks, statement/report/raw-source reconciliation, keyboard/focus and44px mobile controls. Source cutover remains pending; no staged schema or global activation is included.
+- Root verification: 344 PHP tests / 3,982 assertions plus five JS suites; 22 isolated SQL tests / 389 assertions. Actual EN desktop and AR mobile receipts, four language/viewport checks, statement/report/raw-source reconciliation, keyboard/focus and 44px mobile controls passed. Source-only cutover installed `567821b0` / `3459e980` with 70/82 unchanged; no staged schema or global activation is included.
 
-## 2026-12-10 — Financial and appointment source release `6e869e85`
+## 2026-12-10 — Earlier financial and appointment source release `6e869e85` (superseded by `567821b0`)
 
 Installed production is `6e869e85ab5e9872bc8a88e0c468458593422ba9` (tree `e5a074fd5c2214a87513fbb135dfbcc12569adcb`), released December 10, 2026 by source-only cutover. Maintenance is OFF (`NORMAL_OPERATION`); the database remains 70 tables / 82 migration records. PHP is 8.3.37; the current observed MariaDB version is 12.3.4. Both `linkedScheduleAmendments` and `employeeSalaryPayees` remain OFF, and their three staged tables are absent. Financial corrections, ordinary appointment editing and unlinked statements are live; linked-visit amendments and employee salary associations are implemented and synthetically verified but not activated.
 
@@ -195,3 +195,5 @@ Cutover evidence: `/home/t3dev/.denta-release-6e869e85/CUTOVER_HANDBACK_6e869e85
 - Added indexed `examinations.appointment_id` and fail-closed clinical appointment context service, propagating validated appointment context across Examination and Treatment workflows without duplicate forms.
 
 Older implementation history is preserved in Git history. Current state is summarized in `PROJECT_STATE.md` and active module contracts.
+
+December 10 Finance follow-up cutover proof: `/home/t3dev/.denta-release-567821b0/CUTOVER_HANDBACK_567821b0.md`. Live EN/AR read-only acceptance, 19-path postflight, served-asset verification after one CDN purge, gate/cookie retirement and root final-status check passed. Fresh checkpoint restored 70/82, 10,205 exact rows and 104 durable files. No DDL, activation or test business entries in production. Local stopped follow-up fixture was archived and verified before retirement; all proof and recovery material retained.
