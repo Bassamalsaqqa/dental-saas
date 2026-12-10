@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-10 — Accepted native parent compatibility correction
+
+The exact unsigned finance tenant parent can be historically nullable or stricter NOT NULL; new child schemas remain strict and malformed nullability is rejected. This source-only fix adds captured MariaDB 12.3.4 metadata coverage, with 348 PHP tests / 4,042 assertions plus five JS suites passing. Both isolated SQL parent variants preserved original records through staged migration/reentry. The previous attempt stopped before DDL and normal operation was restored unchanged; publication and the new exact source release precede a controlled retry. No customer-column alteration or history rewrite.
+
 ## 2026-12-10 — Released Finance homepage and summary consistency follow-up (`567821b0`)
 
 - Addresses Issue #29 review7581853843 using shared dated cash/obligation services and an explicit unknown-date rule. Finance displays the same five owner positions as Reports with clear period/as-of labels.

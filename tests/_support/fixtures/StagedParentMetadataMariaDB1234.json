@@ -1,0 +1,165 @@
+{
+  "source": "Native MariaDB12.3.4 production read-only information_schema/SHOW INDEX capture, 2026-12-10; metadata only, no customer rows",
+  "version": "12.3.4-MariaDB-log",
+  "tables": {
+    "clinics": {
+      "engine": "InnoDB",
+      "columns": [
+        {
+          "COLUMN_NAME": "id",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": "auto_increment"
+        }
+      ],
+      "indexes": [
+        {
+          "Non_unique": "0",
+          "Key_name": "PRIMARY",
+          "Seq_in_index": "1",
+          "Column_name": "id",
+          "Collation": "A",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        }
+      ]
+    },
+    "finances": {
+      "engine": "InnoDB",
+      "columns": [
+        {
+          "COLUMN_NAME": "id",
+          "COLUMN_TYPE": "int(11)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": "auto_increment"
+        },
+        {
+          "COLUMN_NAME": "clinic_id",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        }
+      ],
+      "indexes": [
+        {
+          "Non_unique": "0",
+          "Key_name": "PRIMARY",
+          "Seq_in_index": "1",
+          "Column_name": "id",
+          "Collation": "A",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        }
+      ]
+    },
+    "appointments": {
+      "engine": "InnoDB",
+      "columns": [
+        {
+          "COLUMN_NAME": "id",
+          "COLUMN_TYPE": "int(11)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": "auto_increment"
+        },
+        {
+          "COLUMN_NAME": "clinic_id",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "provider_user_id",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "YES",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": "NULL",
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "appointment_date",
+          "COLUMN_TYPE": "date",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "appointment_time",
+          "COLUMN_TYPE": "time",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "duration",
+          "COLUMN_TYPE": "int(11)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": "30",
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "chair_name",
+          "COLUMN_TYPE": "varchar(100)",
+          "IS_NULLABLE": "YES",
+          "COLLATION_NAME": "utf8mb4_general_ci",
+          "COLUMN_DEFAULT": "NULL",
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "room_id",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "YES",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": "NULL",
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "room_name_snapshot",
+          "COLUMN_TYPE": "varchar(100)",
+          "IS_NULLABLE": "YES",
+          "COLLATION_NAME": "utf8mb4_general_ci",
+          "COLUMN_DEFAULT": "NULL",
+          "EXTRA": ""
+        }
+      ],
+      "indexes": [
+        {
+          "Non_unique": "0",
+          "Key_name": "PRIMARY",
+          "Seq_in_index": "1",
+          "Column_name": "id",
+          "Collation": "A",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        }
+      ]
+    }
+  }
+}

@@ -123,7 +123,11 @@ final class StagedEvidenceSchema
         if ($index === '') {
             return true;
         }
-        $this->requireColumn($table, $columns, 'clinic_id', $table === 'finances' ? '?int unsigned' : 'int unsigned', true);
+        // Historical finance parents may be nullable; a stricter NOT NULL parent
+        // is equally compatible with the tenant-scoped foreign key.
+        $clinicType = $table === 'finances' && ($columns['clinic_id']['IS_NULLABLE'] ?? null) === 'YES'
+            ? '?int unsigned' : 'int unsigned';
+        $this->requireColumn($table, $columns, 'clinic_id', $clinicType, true);
         if ($table === 'appointments') {
             foreach ([
                 'appointment_date' => 'date', 'appointment_time' => 'time', 'duration' => 'int',
@@ -226,6 +230,9 @@ final class StagedEvidenceSchema
     private function requireColumn(string $table, array $columns, string $field, string $wanted, bool $parent = false): void
     {
         $row = $columns[$field] ?? [];
+        if (!in_array($row['IS_NULLABLE'] ?? null, ['YES', 'NO'], true)) {
+            throw new RuntimeException("Column {$field} has invalid nullability on {$table}.");
+        }
         $actual = preg_replace('/\b(bigint|int|tinyint)\([0-9]+\)/', '$1', strtolower($row['COLUMN_TYPE'] ?? ''));
         if (($row['IS_NULLABLE'] ?? '') === 'YES') {
             $actual = '?' . $actual;
