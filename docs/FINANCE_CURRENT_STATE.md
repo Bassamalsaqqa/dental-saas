@@ -25,7 +25,7 @@ Provider payouts and supplier payables follow their own obligation and settlemen
 
 ## December 10 accepted source
 
-Root accepted the frozen source; Owner authorized publication and release preparation. Production installation, staged schema execution and global new-write activation remain controlled gates. [PROJECT_STATE.md](PROJECT_STATE.md) remains the authority for installed behavior.
+Root accepted the frozen source and installed `6e869e85` by verified source-only cutover. Financial read/write improvements and unlinked statements are live. Staged schema execution and global new-write activation for employee associations and linked scheduling remain controlled gates. [PROJECT_STATE.md](PROJECT_STATE.md) remains the authority for installed behavior.
 
 - Finance analysis groups money received and money paid for the selected period. Recorded funds, patients owe and clinic owes show positions at the ending date. There is no profit or equity headline.
 - Dates on documents establish obligations and dated receipts, payouts and corrections establish movement. Summary queries use the full set of records. Detail pagination has no effect on totals. The Reports overview and legacy Finance report entry follow the same cash evidence. The Reports patient snapshot uses the same receivable projection.
