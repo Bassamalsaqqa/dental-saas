@@ -220,6 +220,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->login();$history=$this->withSession(session()->get())->get('/finance/'.$finance['id']);$history->assertOK();
         self::assertStringContainsString('id="provider-payouts"',(string)$history->getBody());
         self::assertStringContainsString('Synthetic outside provider',(string)$history->getBody());
+        $directory = new \App\Services\FinanceStatementReadService($this->db);
+        self::assertSame([], $directory->accounts($this->clinic, 'provider', 'Synthetic outside provider'), 'A guest name must not become a guessed user identity.');
+        $providerStatements = $this->withSession(session()->get())->get('/finance/statements?kind=provider');
+        $providerStatements->assertOK();
+        self::assertStringContainsString(lang('Finance.providerStatementScope'), (string) $providerStatements->getBody());
+        self::assertStringContainsString('/finance/payouts', (string) $providerStatements->getBody());
     }
 
     public function testRecordingBillWithoutPaymentDetailsKeepsItOpen(): void
@@ -727,6 +733,32 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertContains($direct, array_column($patientRows, 'finance_id'));
         self::assertNotContains($legacy, array_column($patientRows, 'finance_id'));
 
+        $this->login();
+        $period = '?start_date=2026-11-01&end_date=2026-11-30';
+        $landingStats = $this->withSession(session()->get())->get('/finance/stats' . $period);
+        $landingStats->assertOK();
+        $known = json_decode($landingStats->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(160.0, (float) $known['money_received']);
+        self::assertSame(150.0, (float) $known['money_paid']);
+        self::assertSame(10.0, (float) $known['net_clinic_cash']);
+        self::assertSame('2026-11-01', $known['start_date']);
+        self::assertSame('2026-11-30', $known['end_date']);
+        $landing = $this->withSession(session()->get())->get('/finance' . $period);
+        $landing->assertOK();
+        $html = (string) $landing->getBody();
+        foreach (['money_received_formatted', 'money_paid_formatted', 'recorded_funds_formatted', 'patients_owe_formatted', 'clinic_owes_formatted'] as $key) {
+            self::assertStringContainsString('data-money-stat="' . $key . '"', $html);
+        }
+        self::assertStringContainsString(lang('Finance.receiveInvoicePayment'), $html);
+        self::assertStringContainsString('finance/statements?kind=patient', $html);
+        $landingDom = new \DOMDocument();
+        @$landingDom->loadHTML($html);
+        $receive = (new \DOMXPath($landingDom))->query('//a[contains(@class,"money-task-choice") and contains(@href,"kind=patient")]')->item(0);
+        self::assertNotNull($receive);
+        $receiveQuery = parse_url($receive->getAttribute('href'), PHP_URL_QUERY);
+        self::assertSame('kind=patient', $receiveQuery, 'Receiving money uses current invoice balances, even while the overview shows an older period.');
+        self::assertStringContainsString(lang('Finance.otherMoneyReceived'), $html);
+
         $undated = $add(['transaction_type'=>'expense', 'patient_id'=>null, 'amount_paid'=>30,
             'payment_status'=>'partial', 'balance_due'=>70, 'paid_date'=>null]);
         $incomplete = (new \App\Services\FinanceCashReadService($db))->ledger(...$window);
@@ -739,6 +771,22 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $closing = $treasury->summarizeClosingBalances($incomplete['treasury_rows'], $incomplete['summary']['undated_expense_accounts']);
         self::assertNull($closing['total_liquid_funds']);
         self::assertNull($closing['safe_cash']);
+        $landingStats = $this->withSession(session()->get())->get('/finance/stats' . $period);
+        $landingStats->assertOK();
+        $unknown = json_decode($landingStats->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(160.0, (float) $unknown['money_received'], 'Missing expense dates do not erase known inflows.');
+        self::assertSame(160.0, (float) $unknown['gross_collections']);
+        foreach (['expenses_paid', 'net_clinic_cash', 'money_paid', 'recorded_funds'] as $key) {
+            self::assertNull($unknown[$key], $key . ' cannot be shown as a number when a cash date is unproven.');
+        }
+        $this->db->table('plans')->where('id', $this->plan)->update(['features_json' => '{"finance_reports":{"enabled":true}}']);
+        $reportsPage = $this->withSession(session()->get())->get('/finance/reports' . $period);
+        $reportsPage->assertOK();
+        self::assertStringContainsString(lang('Finance.historicalBalanceUnavailable'), (string) $reportsPage->getBody());
+        $summaryController = (new \ReflectionClass(\App\Controllers\Finance::class))->newInstanceWithoutConstructor();
+        $financeStats = (new \ReflectionMethod($summaryController, 'summarizeLedgerCashReport'))->invoke($summaryController, $incomplete);
+        self::assertSame($unknown['expenses_paid'], $financeStats['expenses_paid']);
+        self::assertSame($unknown['net_clinic_cash'], $financeStats['net_clinic_cash']);
 
         $reportsView = $db->table('permissions')->where(['module' => 'reports', 'action' => 'view'])->get()->getRow('id');
         $db->table('role_permissions')->insert(['role_id' => $this->role, 'permission_id' => $reportsView, 'granted' => 1]);

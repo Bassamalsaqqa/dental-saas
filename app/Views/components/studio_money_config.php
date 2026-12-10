@@ -8,6 +8,12 @@ $moneyConfig=['mode'=>$moneyMode,'dataUrl'=>base_url($moneyMode==='ledger'?'fina
 foreach(['payment'=>'payment','invoice'=>'invoice','refund'=>'refund','adjustment'=>'adjustment','expense'=>'expenseTransaction'] as $key=>$label)$moneyConfig['types'][$key]=lang('Finance.'.$label);
 foreach(['paid','pending','partial','overdue','cancelled','unpaid','void'] as $key)$moneyConfig['statuses'][$key]=lang('Finance.'.$key);
 $moneyConfig['expenseCategories']=[];foreach(array_unique(array_filter(array_column($rows??[],'expense_category'))) as $category){$key='Finance.expenseCategory.'.$category;$label=lang($key);if($label!==$key)$moneyConfig['expenseCategories'][$category]=$label;}
+if ($moneyMode === 'ledger') {
+    $moneyConfig['statsUrl'] = base_url('finance/stats?' . http_build_query([
+        'start_date' => $overview_start ?? date('Y-m-01'),
+        'end_date' => $overview_end ?? date('Y-m-d'),
+    ]));
+}
 $moneyConfig['detailsLabel']=lang('Finance.transactionDetails');
 $moneyConfig['permissions']['supplier']=$v4Can('inventory','view');
 ?>

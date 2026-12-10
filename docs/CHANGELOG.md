@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10 — Accepted Finance homepage and summary consistency follow-up
+
+- Addresses Issue #29 review7581853843 using shared dated cash/obligation services and an explicit unknown-date rule. Finance displays the same five owner positions as Reports with clear period/as-of labels.
+- Receive payment finds current invoices even from a historical overview. Standalone receipts are secondary and explicitly do not settle invoices; invoice/bill drawers expose existing settlement actions. Guest statement scope remains honest without name-based identity inference.
+- Root verification:344PHP/3,982assertions+fiveJS;22isolatedSQL/389assertions; actual ENdesktop20ILS and ARmobile15ILS receipts, four viewport/language checks, statement/report/raw-source reconciliation, keyboard/focus and44px mobile controls. Source cutover remains pending; no staged schema or global activation is included.
+
 ## 2026-12-10 — Financial and appointment source release `6e869e85`
 
 Installed production is `6e869e85ab5e9872bc8a88e0c468458593422ba9` (tree `e5a074fd5c2214a87513fbb135dfbcc12569adcb`), released December 10, 2026 by source-only cutover. Maintenance is OFF (`NORMAL_OPERATION`); the database remains 70 tables / 82 migration records. PHP is 8.3.37; the current observed MariaDB version is 12.3.4. Both `linkedScheduleAmendments` and `employeeSalaryPayees` remain OFF, and their three staged tables are absent. Financial corrections, ordinary appointment editing and unlinked statements are live; linked-visit amendments and employee salary associations are implemented and synthetically verified but not activated.

@@ -2,6 +2,10 @@
 
 Installed production is `6e869e85ab5e9872bc8a88e0c468458593422ba9` (tree `e5a074fd5c2214a87513fbb135dfbcc12569adcb`), released December 10, 2026 by source-only cutover. Maintenance is OFF (`NORMAL_OPERATION`); the database remains 70 tables / 82 migration records. PHP is 8.3.37; the current observed MariaDB version is 12.3.4. Both `linkedScheduleAmendments` and `employeeSalaryPayees` remain OFF, and their three staged tables are absent. Financial corrections, ordinary appointment editing and unlinked statements are live; linked-visit amendments and employee salary associations are implemented and synthetically verified but not activated.
 
+## Accepted focused Finance follow-up
+
+The next source-only patch addresses Issue #29 comment7581853843: one uncertainty rule and dated five-part owner overview on Finance and Reports, invoice-first receipt navigation independent of historical filters, direct existing settlement links, and clear guest-provider statement scope. Root verified canonical344/3,982+fiveJS, isolatedFinance22/389 and actual EN/AR desktop/mobile plus raw-record reconciliation. It awaits exact source publication/cutover. Staged migrations and global flags remain separately controlled. See [WORK_PROGRAM](WORK_PROGRAM.md).
+
 ## Current release and verification
 
 Root independently passed 344 canonical PHP tests / 3,982 assertions, five JS suites and 28 focused MariaDB tests / 408 assertions; raw-record reconciliation and EN desktop/AR mobile statement, print/CSV, foreign-account 404 and corrected-calendar checks passed. Huda separately preserved 80 focused SQL tests / 984 assertions, actual saves, concurrency, commit-fault and schema-drift evidence. Production acceptance was authenticated read-only GET, with gated six-route EN/AR checks and exact served assets; no fabricated customer entries. All 98 released paths and unchanged schema/history/settings/protected hashes passed postflight.

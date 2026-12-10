@@ -1,6 +1,16 @@
 <?php
 
 return [
+    'balanceAsOf' => 'As of {date}',
+    'clinicOverview' => 'Clinic finances',
+    'overviewScopeHelp' => 'Received and paid cover the selected period. Funds and outstanding balances are as of the ending date. The transaction list below includes all dates.',
+    'receiveInvoicePayment' => 'Receive payment',
+    'receiveInvoicePaymentHelp' => 'Choose a patient, then open an unpaid invoice to record the payment. An existing invoice should be settled rather than recording a separate receipt.',
+    'otherMoneyReceivedHelp' => 'This records money received without settling an invoice. For an existing patient invoice, use Receive payment from Finance.',
+    'otherMoneyReceived' => 'Other money received',
+    'moreMoneyActions' => 'More actions',
+    'providerStatementScope' => 'Statements are available for clinic doctors. Visiting-provider payments remain separate entries in Provider balances; names are not combined into accounts.',
+
     'allCashEvents' => 'All events',
     'cashPageRange' => '{shown} of {total} events on this page',
     'recordBill' => 'Record bill',

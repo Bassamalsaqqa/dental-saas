@@ -65,6 +65,8 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
             <a class="button secondary" href="<?= esc($url(['account' => '', 'currency' => '']), 'attr') ?>"><?= esc(lang('Finance.statementChooseAccount')) ?></a>
         <?php endif ?>
     </form>
+    <?php if ($kind === 'patient' && !$account): ?><p class="money-context-note"><?= esc(lang('Finance.receiveInvoicePaymentHelp')) ?></p><?php endif ?>
+    <?php if ($kind === 'provider'): ?><p class="money-context-note"><?= esc(lang('Finance.providerStatementScope')) ?> <a href="<?= base_url('finance/payouts') ?>"><?= esc(lang('Studio.providerBalances')) ?></a></p><?php endif ?>
     <?php if ($account): ?>
         <?= view('finance/partials/statement_results', array_merge($this->getData(), [
             'rows' => array_slice($statement['rows'], ($page - 1) * 50, 50),

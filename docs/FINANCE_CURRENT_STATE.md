@@ -34,6 +34,10 @@ Root accepted the frozen source and installed `6e869e85` by verified source-only
 - An expense is recorded unpaid by default. Initial payments require an explicit amount, method and date. The amount must agree with the selected payment status. The stock receipt records only quantity, movement and cost. The operator can use its reference to prepare one supplier bill against the receipt. The bill transaction locks the receipt and resolves an exact retry to the existing bill. Changed terms return a conflict. Unconfirmed commits lead to the source receipt for reconciliation. Actual settlement receipts count as cash, including receipts on COGS-category expenses. Source-linked usage without a settlement is noncash.
 - An optional tenant employee association can be recorded when creating a salary bill. Identity and display-name snapshot persist with the bill, including after deactivation. A historical free-text bill stays unlinked. The staged association schema and new-write flag have separate rollout gates.
 
+## Focused Finance homepage follow-up (accepted; deployment recorded in PROJECT_STATE)
+
+The Finance homepage uses the same dated owner position and undated-cash uncertainty rule as Reports, with five labelled figures: received, paid, recorded funds, patients owe and clinic owes. The overview defaults to the clinic-local current month; closing balances include all qualifying history through the ending date. The transaction list remains explicitly labelled as all dates. Receive payment uses current patient statements rather than an analytical cutoff, opens an unpaid invoice, and uses the existing locked settlement dialog. Standalone receipts are clearly separated and do not settle an invoice. Invoice/bill record drawers expose the same payment path. Named visiting-provider payouts remain separate source allocations; unified provider account statements use durable clinic-user identities and do not guess that matching guest names identify one person. No additional guest identity system or historical salary association was introduced.
+
 ## Clinical Traceability
 
 - Treatments may explicitly capture a clinical charge line.
@@ -66,4 +70,4 @@ Salaries use the existing expense writer, category `salaries` and a free-text pa
 
 Provider shares are entered on their patient transaction as fixed amounts or percentages of its total in base currency. The financial selector lists active clinic members; named outside providers are supported separately. It is not the scheduling doctor directory. There is no verified automatic compensation agreement/default: the deployed interface leaves new rates blank and requires explicit entry, preserving stored/validation values. Pay a share through Provider balances; dated history is on transaction detail `#provider-payouts` and the existing user payout view. Do not enter the same outflow again as a salary expense. Existing no-automatic-clawback policy is unchanged.
 
-The installed cash-reporting entry point is Finance analysis. Current candidate evidence and limits are recorded in [WORK_PROGRAM.md](WORK_PROGRAM.md).
+The homepage and Finance analysis share the dated owner summary; detailed cash reporting remains in Finance analysis. Current candidate evidence and limits are recorded in [WORK_PROGRAM.md](WORK_PROGRAM.md).

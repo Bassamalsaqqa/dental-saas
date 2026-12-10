@@ -42,3 +42,8 @@
 .statement-scroll { max-inline-size: 100%; overflow-x: auto; }
 .statement-documents th, .statement-documents td { padding-inline: 12px; }
 .statement-documents th a { display: inline-flex; align-items: center; min-block-size: 44px; }
+
+.money-summary-date{display:block;margin-block-start:4px;color:var(--color-ink-muted);font-size:var(--studio-font-12,12px)}
+.money-overview-period{margin-block:12px;gap:10px}.money-overview-period :is(input,button){min-block-size:44px}
+.money-more-actions summary{cursor:pointer;min-block-size:44px;display:flex;align-items:center;padding:9px 12px;border:1px solid var(--color-line);border-radius:8px}.money-more-actions>div{display:flex;flex-wrap:wrap;gap:8px;padding-block-start:8px}
+@media(max-width:650px){.money-overview .money-summary-panel dl>div:last-child{display:block}.money-overview .money-summary-panel dl>div:last-child dd{margin-block-start:8px}.money-overview-period{display:grid;grid-template-columns:1fr}.money-overview-period>button{grid-column:1/-1}}
