@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-12 — Patient access and supplier balances (`a63d33c1`)
+
+Clinical staff without Finance access can use the patient workspace without seeing billing history. Large ledgers open on demand and support full search and sorting. Supplier balances reflect discounts, tax and cancellations. Both appointment lists support full names. Staff profiles show availability links for eligible doctors.
+
 ## 2026-12-12 — Clinic workflow and performance release (`a247a023`)
 
 Staff can reach a doctor’s availability from the profile. Reception can search daily appointments by name or patient number and find linked schedule corrections. The patient workspace separates invoice payments from other receipts. Supplier selection restores manual entry when cleared. Shared forms replace duplicate page implementations. The provider directory checks access once per type, and settings loads the selected section. The scaled synthetic directory request fell from 656 ms to 39 ms median. Other results and verification limits are in [the work program](WORK_PROGRAM.md). No schema or configuration changes.
