@@ -29,9 +29,9 @@ Binding contracts are indexed in [docs/START_HERE.md](docs/START_HERE.md).
 
 For the complete incoming engineer onboarding guide, architecture boundaries, and synthetic test tiers, read [docs/DEVELOPER_ONBOARDING.md](docs/DEVELOPER_ONBOARDING.md).
 
-The authoritative branch is `release/production-20261017`, also the GitHub default. Historical `main` is not the current application. Installed production is `bc28dca5571ffec7cd93e687c89ede58586f4a8a` (tree `f7f1884e71e069019e6a505377d4333e1550f2b0`), with 73 tables / 84 migration records and maintenance OFF (`NORMAL_OPERATION`). `linkedScheduleAmendments` and `employeeSalaryPayees` are ON; `manualAppointmentContacts` remains false. PHP is 8.3.37; observed MariaDB is 12.3.4. The dated Finance workspace, account statements, reasoned linked-visit corrections and optional employee salary accounts are live under existing permissions. Original signed records, treating-clinician attribution and financial receipts remain unchanged; historical salary names are never linked automatically. See [current state](docs/PROJECT_STATE.md).
+Use the GitHub default branch `release/production-20261017`. Check [installed source and activation](docs/PROJECT_STATE.md) and [open work](docs/WORK_PROGRAM.md) before starting. Historical `main` is preserved.
 
-Requirements: PHP 8.2+ with the extensions required by `composer.lock` (including `intl`, `mysqli`, XML and the documented polyfills), Composer, Node/npm, MySQL/MariaDB and a web server. Production was verified on PHP 8.3.37 / MariaDB 11.8.9. Docker is optional; this release has no authoritative Docker/Compose stack.
+Local prerequisites include PHP 8.2+ with the extensions required by `composer.lock` (including `intl`, `mysqli` and XML), Composer, Node/npm, MySQL/MariaDB and a web server. See [runtime versions](docs/PROJECT_STATE.md). Docker is optional. There is no authoritative Docker/Compose stack.
 
 ```powershell
 git clone --branch release/production-20261017 https://github.com/Bassamalsaqqa/dental-saas.git

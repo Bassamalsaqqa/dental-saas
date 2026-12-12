@@ -5,7 +5,8 @@
 
 This guide is a practical companion to [`README.md`](../README.md), [`docs/START_HERE.md`](START_HERE.md), and [`docs/OPERATIONS_RUNBOOK.md`](OPERATIONS_RUNBOOK.md). It outlines stack boundaries, release truth, environment setup, test tiers, domain invariants, and operational procedures for engineers taking over development of DentaCare SaaS.
 
-**Transfer checkpoint (2026-11-10):** The Owner ended development/design work in the prior environment to continue in T3. For authoritative current release status and active baselines, consult [`docs/PROJECT_STATE.md`](PROJECT_STATE.md). Transfer source through Git; provide environment secrets, recovery keys, and approved data separately through private channels. Do not copy browser profiles, customer dumps, or ignored `writable/` wholesale into T3.
+Start with [the document map](START_HERE.md#fresh-thread). Use the installed state and work register instead of historical transfer notes.
+
 ---
 
 ## 1. Stack & Architecture Boundaries
@@ -13,7 +14,7 @@ This guide is a practical companion to [`README.md`](../README.md), [`docs/START
 - **Backend:** CodeIgniter 4 (PHP 8.2+; production runs PHP 8.3.37; accepted local CLI checks used PHP 8.4.28).
 - **Presentation:** Native server-rendered PHP views (`app/Views`) with shadcn-inspired Studio components ([`docs/UI_STUDIO_COMPONENTS.md`](UI_STUDIO_COMPONENTS.md)) and Tailwind CSS 3.
 - **Enhanced UI Controls:** jQuery 3.7.1, Select2, and Font Awesome Free 6.4.0 vendored under `public/assets/vendor/fontawesome` (CDN loading prohibited by [DECISIONS.md](DECISIONS.md)).
-- **Database:** Production was verified on MariaDB 11.8.9; the latest isolated migration/restore rehearsal used MariaDB 11.8.6. These checkpoints do not certify every database version.
+- **Database:** Check the [installed runtime](PROJECT_STATE.md). Local synthetic MariaDB 11.8.6 evidence does not imply cross-version schema parity.
 - **Authentication & RBAC:** IonAuth handles session identity; `PermissionService` enforces tenant and platform permissions.
 - **Session Management:** CodeIgniter FileHandler defaults to `writable/session/`, with cookie name `ci_session_saas`; verify runtime cookie settings and deployment overrides.
 - **Pinned Stylesheet:** `public/assets/css/tailwind.css` is a reviewed, prebuilt artifact with exact SHA256:
@@ -29,13 +30,8 @@ This guide is a practical companion to [`README.md`](../README.md), [`docs/START
 
 ## 2. Release Truth & Git Reference
 
-- **Installed Production Commit:** Installed production is `bc28dca5571ffec7cd93e687c89ede58586f4a8a` (tree `f7f1884e71e069019e6a505377d4333e1550f2b0`), with 73 tables / 84 migration records and maintenance OFF (`NORMAL_OPERATION`). `linkedScheduleAmendments` and `employeeSalaryPayees` are ON; `manualAppointmentContacts` remains false. PHP is 8.3.37; observed MariaDB is 12.3.4. The dated Finance workspace, account statements, reasoned linked-visit corrections and optional employee salary accounts are live under existing permissions. Original signed records, treating-clinician attribution and financial receipts remain unchanged; historical salary names are never linked automatically.
+Use [PROJECT_STATE](PROJECT_STATE.md) for GitHub and Hostinger identities and [WORK_PROGRAM](WORK_PROGRAM.md) for open findings. A documentation commit can advance the release branch without an application deployment.
 - **Post-DDL Recovery Boundary:** Historical recovery ref `refs/recovery/447f00ce` (`fbfffc446b415a2d687f4b51ce1288b346b8be98`, old tree `49b45c80`) is preserved evidence only. After the completed 73/84 expansion, pre-expansion source is unsafe. Preserve all evidence and use compatible 73/84 readers, the current ENV guard and a fresh verified checkpoint.
-- **Repository HEAD vs Installed Production:** `release/production-20261017` is authoritative. Documentation-only commits may advance beyond installed application `bc28dca5571ffec7cd93e687c89ede58586f4a8a` without deploying source. See [PROJECT_STATE](PROJECT_STATE.md).
-- **Authoritative Branch:** `release/production-20261017` is the GitHub default and deployment ref. Historical `main` remains preserved (`485a19824d08e35fcd1a2a68923c63ec265867ca`); do not deploy historical main.
-- **GitHub State:** Zero open pull requests on last verified check.
-- **Production Git Working Copy:** Hostinger remains `main` tracking historical `origin/main`, installed `bc28dca5571ffec7cd93e687c89ede58586f4a8a` / `f7f1884e71e069019e6a505377d4333e1550f2b0`, with known `M .htaccess` overlay, protected `.env`, normal front controller and storage preserved. Do not pull or rename production.
-- Consult [`docs/PROJECT_STATE.md`](PROJECT_STATE.md) for authoritative release state and [`docs/WORK_PROGRAM.md`](WORK_PROGRAM.md) for active assignments.
 
 ---
 
@@ -117,8 +113,8 @@ npm test
 `php scripts/DeveloperSandboxBootstrap.php --dry-run` prints an offline proposal derived from source. Confined worker, executor, and connection bridge (`scripts/DeveloperSandboxWorker.php`, `scripts/DeveloperSandboxExecutor.php`, `scripts/DeveloperSandboxConnectionBootstrap.php`) are merged for offline tool preservation; all apply/reset refusal and fail-closed security guards remain active. Execution requires separately reviewed explicit isolated-target authorization. Do not treat these tools as routine install steps.
 
 - **Merged Source vs Runtime Verified:** Tooling source is merged into the repository for preservation. Clean-slate developer bootstrap trial on 127.0.0.1:3307 verified 69 tables (18 foundation + 50 migrated + 1 marker), 77 applied migrations (out of 85 repository migration classes), and dynamic RBAC checks with 0 mutations to repo `writable/`. Relational metadata check: 26 physical FK rows inventoried; 11 specific orphan relational queries checked (0 orphans across those 11 checked pairs; non-exhaustive constraint comparison). Stopped dev harness (360MB) retained on disk.
-- **Release tests** at `bc28dca5` passed 361 canonical PHP tests / 4,783 assertions and five JS suites. The separate Finance HTTP suite passed 25 tests / 454 assertions on an isolated synthetic database. Use the repository preflight for database tests. See [verification limits](WORK_PROGRAM.md).
-- **Target Separation & Safety:** Developer schema `democa_dental_saas_dev` is distinct from automated test schema `democa_dental_saas_test`. Port 3306 remains OFF by policy; loopback ports 3307 and 38747 were gracefully stopped after test execution and are FREE. Test proofs and recovery vaults are preserved. A stopped synthetic datadir may be retired only after ownership/reference checks and a verified preservation archive. Never run blanket `php spark migrate` or import customer recovery dumps. Consult [`docs/WORK_PROGRAM.md`](WORK_PROGRAM.md).
+- **Verification:** [Release evidence and coverage limits](WORK_PROGRAM.md#verification-and-cleanup). Run repository preflight before any SQL or HTTP writes.
+- **Target Separation & Safety:** Developer schema `democa_dental_saas_dev` is distinct from automated test schema `democa_dental_saas_test`. Port 3306 remains OFF by policy; check loopback ports and ownership before starting a runtime. Test proofs and recovery vaults are preserved. A stopped synthetic datadir may be retired only after ownership/reference checks and a verified preservation archive. Never run blanket `php spark migrate` or import customer recovery dumps. Consult [`docs/WORK_PROGRAM.md`](WORK_PROGRAM.md).
 
 ---
 
@@ -133,7 +129,7 @@ npm test
   - Preserve signed clinical evidence, original receipts, journal history, and authoritative calculations. Editing/correction rules differ by record type; use clinical and finance contracts rather than treating all ordinary records as immutable.
   - Provider compensation allocations and supplier payables belong to distinct ledgers and must never be merged.
   - Guardrails allow 28 reviewed raw tenant queries in controllers; new raw queries require explicit review.
-- **Dormant Features:** Deployed feature states are recorded in `PROJECT_STATE.md`. Provider scheduling, treatment rooms, and nullable kiosk actor migrations are installed (70 tables / 82 migrations), while evaluated clinics remain legacy/off until authorized readiness and activation; Theme Studio persistence and WhatsApp remain OFF. Do not infer that delivery is mocked or safe to invoke.
+- **Feature controls:** See [installed state](PROJECT_STATE.md). A deployed schema does not authorize clinic transitions, theme changes or message delivery. Never assume delivery is mocked.
 - **Security & Evidence Governance:**
   - Dev-dependency advisories were repaired through a compatible `sucrase` update while preserving `package.json` and pinned Tailwind bytes (`npm audit` and GitHub alerts were zero at the last verified check).
   - UI evidence in `docs/ui-evidence/` is retained as operational and audit verification.
@@ -143,7 +139,7 @@ npm test
 ## 7. Release, Maintenance & Recovery Procedures
 
 - **Release Deployment:** Applied via pinned `git merge --ff-only` under controlled maintenance mode. Protected overlays (`.env`, root `.htaccess`, `public/.htaccess`, `public/uploads/`, `writable/`) are preserved. Deployment does not swap application archives.
-- **Owner Authorization:** Owner authorized the `bc28dca5` source release after QA and recovery verification; any future release or clinic activation remains bound to reviewed candidate, runbook preflight, and clinic-readiness gates.
+- **Owner authorization:** Obtain separate explicit approval for publication, deployment, migrations and feature changes. Earlier completed releases do not authorize another.
 - **Schema Migrations:** Releases with schema migrations require their own reviewed migration procedure; do not assume all releases are source-only.
 - **Recovery & Rollback:** On failure, retain maintenance and fix forward on compatible 73/84 source and current ENV guards (pre-expansion source rollback is unsafe). Encrypted backups and isolated restore proofs provide separate operational recovery evidence; restoring a database is not part of routine source recovery. See [`docs/OPERATIONS_RUNBOOK.md`](OPERATIONS_RUNBOOK.md).
 

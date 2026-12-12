@@ -1,6 +1,6 @@
 # Finance Current State
 
-Installed workflows and the December 10, 2026 accepted source are documented below. Installed release and activation authority: [PROJECT_STATE.md](PROJECT_STATE.md). Current usability findings and work: [WORK_PROGRAM.md](WORK_PROGRAM.md).
+Installed release and activation authority: [PROJECT_STATE.md](PROJECT_STATE.md). Current usability findings and work: [WORK_PROGRAM.md](WORK_PROGRAM.md).
 
 ## User Surfaces
 
@@ -23,14 +23,14 @@ Installed workflows and the December 10, 2026 accepted source are documented bel
 
 Provider payouts and supplier payables follow their own obligation and settlement records. Internal transfers only change the location of recorded funds.
 
-## December 10 accepted source
+## Dated balances and statements
 
-Root accepted the December 10 baseline and installed its focused Finance follow-up at `567821b0` by verified source-only cutover. Financial read/write improvements and unlinked statements are live. Both reviewed staged migrations and conditional activations subsequently completed at `f3849e74` (73/84); optional employee salary associations are live under existing Finance access. [PROJECT_STATE.md](PROJECT_STATE.md) remains the authority for installed behavior.
+Statements default to complete history with optional date bounds. Account lists and document and event pages use 100 rows by default. The current screen slices the full statement in memory. Print, CSV and totals use the full selected account and period. See [open findings](WORK_PROGRAM.md#open-review--issue-29) for the account selector and performance gaps.
 
 - Finance analysis groups money received and money paid for the selected period. Recorded funds, patients owe and clinic owes show positions at the ending date. There is no profit or equity headline.
 - Dates on documents establish obligations and dated receipts, payouts and corrections establish movement. Summary queries use the full set of records. Detail pagination has no effect on totals. The Reports overview and legacy Finance report entry follow the same cash evidence. The Reports patient snapshot uses the same receivable projection.
 - Invoices and supplier/salary bill balances use the proven booked currency. Provider positions retain native units. A stored receipt uses its booked unit and payment date. Legacy direct transactions prefer the paid date, then document date and row date. A later currency preference cannot relabel historical amounts. Undated expense cash and unprovable accounting history leave affected totals unavailable, including recorded funds when custody is affected.
-- Account statements search patients, suppliers, clinic providers and unlinked salary payees. Opening, closing and cash detail use one read snapshot over the dated projections. Rows show net balance movement and dated receipts separately. Print and CSV apply the selected account, date window and provider currency. Statement settlement actions open the canonical current-balance writer and its replay controls. Reports and statements use existing tenant and permission rules.
+- Account statements search patients, suppliers, clinic providers, employees and unlinked salary payees. Opening, closing and cash detail use one read snapshot over the dated projections. Rows show net balance movement and dated receipts separately. Print and CSV apply the selected account, date window and provider currency. Statement settlement actions open the canonical current-balance writer and its replay controls. Reports and statements use existing tenant and permission rules.
 - An expense is recorded unpaid by default. Initial payments require an explicit amount, method and date. The amount must agree with the selected payment status. The stock receipt records only quantity, movement and cost. The operator can use its reference to prepare one supplier bill against the receipt. The bill transaction locks the receipt and resolves an exact retry to the existing bill. Changed terms return a conflict. Unconfirmed commits lead to the source receipt for reconciliation. Actual settlement receipts count as cash, including receipts on COGS-category expenses. Source-linked usage without a settlement is noncash.
 - An optional tenant employee association can be recorded when creating a salary bill. Identity and display-name snapshot persist with the bill, including after deactivation. A historical free-text bill stays unlinked. The reviewed association schema and new-write flag are deployed and enabled; existing Finance authorization still applies.
 

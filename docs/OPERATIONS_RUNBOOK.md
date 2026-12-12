@@ -1,6 +1,6 @@
 # Operations Runbook
 
-**Current expanded baseline: installed `bc28dca5` / `f7f1884e`, 73 tables / 84 history records, normal operation; both reviewed new-write flags ON, manual appointment contacts OFF.** Use [PROJECT_STATE](PROJECT_STATE.md). The metadata slowdown is corrected. Use only a fresh current-base phase73/84 packet and the matching current ENV guards; old70/82 helpers, blanket migration, down/drop and pre-expansion recovery are unsafe.
+Check [installed production and recovery](PROJECT_STATE.md) first. Do not repeat completed migrations. Earlier release helpers and pre-expansion source are unsafe for the expanded database.
 
 ## Database
 
@@ -65,10 +65,10 @@ Use `.env` as runtime truth.
 ## Hostinger Deployment
 
 ### Connection & Environment
-- **SSH Endpoint**: `ssh -p 65002 u556956644@89.116.192.222` (or via configured SSH alias `hostinger-dalel`)
+- **SSH** Use the verified operator alias `hostinger-accounting` on the original operator machine. On another machine verify host identity, user and destination independently.
 - **Remote Repository Path**: `~/domains/palsync.net/public_html/denta`
 - **Branch**: `release/production-20261017` (exact approved SHA/tree; `main` is not deployment authority)
-- **Observed checkout (2026-11-05)**: installed SHA/tree matches the approved release, but its local branch is `main` tracking `origin/main`. Do not pull historical main or change production tracking during inspection; use the exact approved source.
+- **Live checkout** Historical `main` tracks `origin/main`. Never pull, rename or reconfigure it. Verify the exact installed SHA, tree and protected overlay before any operation.
 - **Framework**: CodeIgniter 4 (use `php spark`, **never** `php artisan`)
 - **Credentials Policy**: Never store passwords, private keys, or API secrets in repository files, logs, or commits.
 
@@ -78,16 +78,15 @@ Owner authorizes source integration and production deployment separately. Do not
 
 1. Reconcile exact live SHA/tree with the approved release ref. Inspect hooks and deployment triggers read-only; do not assume a push is harmless.
 2. Confirm explicit Hostinger PHP runtime `/opt/alt/php83/usr/bin/php`, actual 73 tables / 84 migration records, current ENV flags and exact installed schema/history. The two staged evidence migrations are already applied; do not rerun them. Evaluated clinics remain legacy/off until authorized activation. No blanket `spark migrate`, dependency installation or GitHub Actions.
-3. Verify fresh recoverable off-host backup and prior isolated restore evidence. DB/files backups are not atomic; report that limitation. Save private source preimages with mode0700 directories/mode0600 files.
-4. Execute only the reviewed exact-SHA deployment helper with its release-specific authorization flag. Source checkout needs umask0022; restore private umask0077 afterward. No archive overwrite, Git reset, protected-file replacement or local SQL import.
-5. Preserve `.env`, root/public `.htaccess`, writable storage, uploads and customer records. Check source hashes and exact HEAD/tree/ref. The historical PR24 transition from 9e1f8558 allowed exactly the known root `.htaccess` overlay plus the three intentional tracked quarantine deletions (`_debug_diff.txt`, `index_public.php`, `redirect.php`), pinned to verified hashes and private recovery receipts; reject every other change. After PR24 integration at 6505bac3, those deletions are committed and only the known `.htaccess` overlay remains dirty. Future preflight must use the actual installed baseline, not reuse the old deletion allowance.
-6. Essential postflight: authenticated tenant workflow, EN/AR critical pages, HTTP200 for JS/CSS (including `select2-init.js` and `contextual-workspace.js`), mode0644 for changed web assets, protected hashes and schema/data-preservation evidence. Do not broadly chmod unrelated files.
-
-While controlled maintenance is active, missing legacy URLs may correctly return 503. Verify their physical absence and probe them through the reviewed private verification path; require 403/404 again after reopening. Never interpret a closed maintenance response as completed public containment.
+3. Adapt a private generator copy and regression suite for the actual base, approved candidate, compatible recovery tree and current guards. Verify ref, manifest, checksums, source hashes, native PHP lint, ownership and destination preflight. Require a fresh candidate-bound off-host checkpoint (at most 24 hours old) and a verified socket-only restore including plaintext teardown. SQL and file streams are sequential. Keep preimages in private 0700 directories with 0600 files.
+4. Preserve `.env`, both rewrite files, writable storage, uploads, data and quarantine. Only the known root `.htaccess` overlay is expected. The PR24 quarantine deletions are already committed. Never reuse their former deletion allowance. Authenticate privately. Verify public 503 and admitted requests, check visible workers and capture the current baseline under maintenance.
+5. Execute only the reviewed exact-SHA helper with release-specific authorization. Use umask 0022 for source checkout and restore 0077 for private work. No archive overwrite, Git reset, protected-file replacement, broad chmod or local SQL import. Verify HEAD, tree, source bytes and 0644 web assets.
+6. On source-only releases compare all rows, definitions, migration history, settings and protected files before and after authenticated EN/AR checks. Require verified postflight before releasing maintenance. Check HTTP 200 and served JS/CSS hashes including `select2-init.js` and `contextual-workspace.js`. Compare origin and served bytes before a scoped CDN purge and recheck.
+7. Confirm normal operation, gate revocation and API denial semantics. Require physical absence of `_debug_diff.txt`, `index_public.php` and `redirect.php` plus public 403/404 after reopening. A 503 during maintenance proves only the gate. Retire disposable cookies and retain evidence.
 
 ### Rollback Guidance
 
-Future packets must pin installed `bc28dca5` / `f7f1884e`, actual 73/84 fingerprints and the current ENV SHA-256 `63c03dab2bf6ca9e231e35392681337c6188419fbed15c04e355e31a9985dd24` (0600). The shared workflow release used `~/.denta-release-next-bc28dca5/` and `~/.denta-release-bc28dca5/`. The verified private recovery ref `refs/recovery/bc28dca5` points to the previous tree `7377b7b3`. Adapt the base and recovery pins to the actual installed tree before generating another packet. These are exact-release tools, not permission to reuse stale attestations. Preserve compatible readers and all evidence; prefer fix forward. Never restore an older business database over subsequent activity. Keep protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable; bounded visible-connection/process observations and two unrelated cron jobs do not certify global inactivity.
+Future packets must pin the installed commit and tree in [PROJECT_STATE](PROJECT_STATE.md), actual 73/84 fingerprints and the current ENV SHA-256 `63c03dab2bf6ca9e231e35392681337c6188419fbed15c04e355e31a9985dd24` (0600). The shared workflow release used `~/.denta-release-next-bc28dca5/` and `~/.denta-release-bc28dca5/`. The verified private recovery ref `refs/recovery/bc28dca5` points to the previous tree `7377b7b3`. Adapt the base and recovery pins to the actual installed tree before generating another packet. These are exact-release tools, not permission to reuse stale attestations. Preserve compatible readers and all evidence; prefer fix forward. Never restore an older business database over subsequent activity. Keep protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable. Bounded observations cannot establish global inactivity.
 
 ## Troubleshooting
 

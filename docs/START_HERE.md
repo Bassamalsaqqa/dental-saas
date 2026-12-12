@@ -9,8 +9,8 @@ Read the [permanent product and workflow specification](../PRODUCT.md) before ch
 | Need | Source |
 |---|---|
 | Developer Onboarding & Architecture Boundaries | `DEVELOPER_ONBOARDING.md` |
-| Current implementation, release authority & active campaign | `PROJECT_STATE.md` |
-| Current Owner task scope, findings and next checkpoint | `WORK_PROGRAM.md` |
+| Current implementation and deployment | `PROJECT_STATE.md` |
+| Open findings and next bounded task | `WORK_PROGRAM.md` |
 | Durable journey guidance and component architecture | `UI_STUDIO_COMPONENTS.md` |
 | Historical Owner design reference (read-only; not a restart gate) | Owner-supplied `DentaPlus_StateOfTheArt_UX_Workflow_Theme_System_Codex_Master.md` (read-only original checkout asset; not a tracked file here) |
 | Recent implementation history | `CHANGELOG.md` |
@@ -21,12 +21,11 @@ Read the [permanent product and workflow specification](../PRODUCT.md) before ch
 | First-party React App API contract | `APP_API_CONTRACT.md`, `refactor/APP_API_ROUTE_INVENTORY.md` |
 | Modernization program & architecture index | `refactor/README.md`, `refactor/DENTA_PLUS_HARDENING_PERFORMANCE_PROGRAM.md` |
 
-## Current release and maintenance
+## Fresh thread
 
-Installed production is `bc28dca5571ffec7cd93e687c89ede58586f4a8a` (tree `f7f1884e71e069019e6a505377d4333e1550f2b0`), with 73 tables / 84 migration records and maintenance OFF (`NORMAL_OPERATION`). `linkedScheduleAmendments` and `employeeSalaryPayees` are ON; `manualAppointmentContacts` remains false. PHP is 8.3.37; observed MariaDB is 12.3.4. The dated Finance workspace, account statements, reasoned linked-visit corrections and optional employee salary accounts are live under existing permissions. Original signed records, treating-clinician attribution and financial receipts remain unchanged; historical salary names are never linked automatically. See [PROJECT_STATE](PROJECT_STATE.md) and [WORK_PROGRAM](WORK_PROGRAM.md) for verification and current recovery boundaries.
-
-The live Hostinger checkout remains historical `main` tracking `origin/main`; do not pull or reconfigure it. Deployment ref is `release/production-20261017`. After the completed additive schema changes, old-source rollback is unsafe: preserve additive data and fix forward. Historical source/recovery refs remain evidence, not current rollback authority.
-
+1. Read [the shared guide](../AGENTS.md), [the product contract](../PRODUCT.md), [the work register](WORK_PROGRAM.md) and [the installed state](PROJECT_STATE.md). Treat old roadmaps as background, not authorization.
+2. Run `git status -sb --untracked-files=all`, `git log -1 --oneline`, `git worktree list` and `git ls-remote --symref origin HEAD`. Verify the release ref and compare HEAD with the installed SHA. Preserve unrelated changes. Do not recreate this thread’s agents or reuse expired sessions.
+3. Use [local setup](../README.md#local-setup-and-continuing-on-another-machine) and [test tiers](DEVELOPER_ONBOARDING.md#4-test-tiers--execution-rules). Read the [runbook](OPERATIONS_RUNBOOK.md) before any operations. Private tools and recovery material do not travel with a clone.
 
 ## Module State
 
