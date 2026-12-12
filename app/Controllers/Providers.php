@@ -69,7 +69,7 @@ class Providers extends BaseController
             // Scope both totals and details before loading any directory records.
             $suppliers = $canViewInventory && $typeFilter !== 'clinical_provider';
             $providers = $canViewFinance && $typeFilter !== 'supplier';
-            $supplierRows = $suppliers ? $this->supplierModel->getDirectoryDataByClinic($clinicId, $search) : [];
+            $supplierRows = $suppliers ? $this->supplierModel->getDirectoryDataByClinic($clinicId, $search, $canViewFinance) : [];
             $providerRows = $providers ? $this->providerPayoutModel->getDirectoryProvidersByClinic($clinicId) : [];
             $supplierTotal = $suppliers && $search !== ''
                 ? $this->supplierModel->where('clinic_id', $clinicId)->countAllResults()
@@ -113,7 +113,7 @@ class Providers extends BaseController
             $contact = $this->bestContact($s['whatsapp'] ?? '', $s['phone'] ?? '', $s['email'] ?? '');
             $itemCount = (int) ($s['item_count'] ?? 0);
             $billCount = (int) ($s['bill_count'] ?? 0);
-            $openBalance = (float) ($s['open_balance'] ?? 0);
+            $openBalance = isset($s['open_balance']) ? (float) $s['open_balance'] : null;
 
             $merged[] = [
                 'id' => (int) $s['id'],
@@ -122,12 +122,15 @@ class Providers extends BaseController
                 'name' => (string) ($s['name'] ?? ''),
                 'contact' => $contact,
                 'activity_count' => $itemCount + $billCount,
-                'activity_label' => lang('Provider.supplierActivity', ['items' => $itemCount, 'bills' => $billCount]),
+                'activity_label' => array_key_exists('bill_count', $s)
+                    ? lang('Provider.supplierActivity', ['items' => $itemCount, 'bills' => $billCount])
+                    : lang('Provider.itemActivity', ['items' => $itemCount]),
                 'outstanding' => $openBalance,
-                'outstanding_label' => number_format($openBalance, 2),
+                'outstanding_label' => !array_key_exists('open_balance', $s) ? '—'
+                    : ($openBalance === null ? lang('Finance.historicalBalanceUnavailable') : number_format($openBalance, 2)),
                 'status' => (int) ($s['is_active'] ?? 1) === 1 ? 'active' : 'inactive',
                 'status_label' => (int) ($s['is_active'] ?? 1) === 1 ? lang('Provider.statusActive') : lang('Provider.statusInactive'),
-                'last_activity' => $s['last_activity'] ?: ($s['created_at'] ?? ''),
+                'last_activity' => ($s['last_activity'] ?? null) ?: ($s['created_at'] ?? ''),
                 'link' => base_url('inventory/suppliers/' . (int) $s['id']),
                 'link_label' => lang('Provider.viewSupplier'),
                 'show_link' => true,

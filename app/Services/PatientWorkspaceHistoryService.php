@@ -9,7 +9,7 @@ final class PatientWorkspaceHistoryService
 {
     public const TYPES = ['examination', 'appointment', 'treatment', 'prescription', 'contract', 'imaging', 'finance', 'finance_payment', 'provider_payout', 'inventory_usage'];
 
-    public function __construct(private BaseConnection $db)
+    public function __construct(private BaseConnection $db, private bool $includeFinance = false)
     {
     }
 
@@ -75,13 +75,15 @@ final class PatientWorkspaceHistoryService
                     . ($this->db->fieldExists('deleted_at', 'patients') ? ' AND p.deleted_at IS NULL' : '')
                     . ' AND h.category IN (' . implode(',', array_fill(0, count($imagingCategories), '?')) . ')', $imagingCategories];
             }
-            $definitions['finance'] = [$table('finances') . ' h' . $patientJoin, 'h.created_at', $where . " AND (h.expense_category IS NULL OR h.expense_category!='inventory_cogs')", []];
-            $financeJoin = ' JOIN ' . $table('finances') . ' f ON f.id=h.finance_id AND f.clinic_id=h.clinic_id JOIN ' . $table('patients') . ' p ON p.id=f.patient_id AND p.clinic_id=f.clinic_id';
-            $financeWhere = 'h.clinic_id=? AND f.patient_id=?' . ($this->db->fieldExists('deleted_at', 'patients') ? ' AND p.deleted_at IS NULL' : '');
-            $definitions['finance_payment'] = [$table('finance_payments') . ' h' . $financeJoin, 'COALESCE(h.payment_date,h.created_at)', $financeWhere, []];
-            $definitions['provider_payout'] = [$table('provider_payouts') . ' h' . $financeJoin, 'h.created_at', $financeWhere . ' AND h.patient_id=f.patient_id', []];
-            $definitions['inventory_usage'] = [$table('inventory_usage') . ' h JOIN ' . $table('treatments') . ' t ON t.id=h.treatment_id AND t.clinic_id=h.clinic_id JOIN ' . $table('patients') . ' p ON p.id=t.patient_id AND p.clinic_id=t.clinic_id',
-                'COALESCE(h.usage_date,h.created_at)', 'h.clinic_id=? AND t.patient_id=?' . ($this->db->fieldExists('deleted_at', 'patients') ? ' AND p.deleted_at IS NULL' : ''), []];
+            if ($this->includeFinance) {
+                $definitions['finance'] = [$table('finances') . ' h' . $patientJoin, 'h.created_at', $where . " AND (h.expense_category IS NULL OR h.expense_category!='inventory_cogs')", []];
+                $financeJoin = ' JOIN ' . $table('finances') . ' f ON f.id=h.finance_id AND f.clinic_id=h.clinic_id JOIN ' . $table('patients') . ' p ON p.id=f.patient_id AND p.clinic_id=f.clinic_id';
+                $financeWhere = 'h.clinic_id=? AND f.patient_id=?' . ($this->db->fieldExists('deleted_at', 'patients') ? ' AND p.deleted_at IS NULL' : '');
+                $definitions['finance_payment'] = [$table('finance_payments') . ' h' . $financeJoin, 'COALESCE(h.payment_date,h.created_at)', $financeWhere, []];
+                $definitions['provider_payout'] = [$table('provider_payouts') . ' h' . $financeJoin, 'h.created_at', $financeWhere . ' AND h.patient_id=f.patient_id', []];
+                $definitions['inventory_usage'] = [$table('inventory_usage') . ' h JOIN ' . $table('treatments') . ' t ON t.id=h.treatment_id AND t.clinic_id=h.clinic_id JOIN ' . $table('patients') . ' p ON p.id=t.patient_id AND p.clinic_id=t.clinic_id',
+                    'COALESCE(h.usage_date,h.created_at)', 'h.clinic_id=? AND t.patient_id=?' . ($this->db->fieldExists('deleted_at', 'patients') ? ' AND p.deleted_at IS NULL' : ''), []];
+            }
         }
         $parts = [];
         $binds = [];
@@ -92,7 +94,7 @@ final class PatientWorkspaceHistoryService
             $rank = array_search($type, self::TYPES, true);
             $sourceOrder = match ($type) {
                 'appointment' => 'COALESCE(TIME_TO_SEC(h.appointment_time),-1)',
-                'treatment' => '-COALESCE((SELECT MAX(c.id) FROM ' . $table('clinical_charge_lines') . " c WHERE c.treatment_id=h.id AND c.clinic_id=h.clinic_id AND c.source_entity_type='treatment' AND c.status!='voided'),0)",
+                'treatment' => !$this->includeFinance ? '0' : '-COALESCE((SELECT MAX(c.id) FROM ' . $table('clinical_charge_lines') . " c WHERE c.treatment_id=h.id AND c.clinic_id=h.clinic_id AND c.source_entity_type='treatment' AND c.status!='voided'),0)",
                 'finance' => '-COALESCE(TO_DAYS(h.transaction_date),0)',
                 default => '0',
             };
@@ -127,7 +129,7 @@ final class PatientWorkspaceHistoryService
         $fields = [
             'examination' => 'h.id,h.examination_id,h.examination_date,h.examination_type,h.chief_complaint,h.status',
             'appointment' => 'h.id,h.appointment_date,h.appointment_time,h.appointment_type,h.chair_name,h.duration,h.notes,h.status',
-            'treatment' => 'h.id,h.start_date,h.treatment_name,h.treatment_type,h.tooth_number,h.treatment_description,h.status,ccl.id AS clinical_charge_line_id,ccl.status AS clinical_charge_status,ccl.net_production_amount AS clinical_charge_amount,ccl.currency AS clinical_charge_currency,ccl.finance_id AS clinical_charge_finance_id,f.transaction_id AS clinical_charge_invoice_number,f.payment_status AS clinical_charge_invoice_status,f.total_amount AS clinical_charge_invoice_total,f.amount_paid AS clinical_charge_invoice_paid,f.balance_due AS clinical_charge_invoice_balance',
+            'treatment' => 'h.id,h.start_date,h.treatment_name,h.treatment_type,h.tooth_number,h.treatment_description,h.status' . ($this->includeFinance ? ',ccl.id AS clinical_charge_line_id,ccl.status AS clinical_charge_status,ccl.net_production_amount AS clinical_charge_amount,ccl.currency AS clinical_charge_currency,ccl.finance_id AS clinical_charge_finance_id,f.transaction_id AS clinical_charge_invoice_number,f.payment_status AS clinical_charge_invoice_status,f.total_amount AS clinical_charge_invoice_total,f.amount_paid AS clinical_charge_invoice_paid,f.balance_due AS clinical_charge_invoice_balance' : ''),
         ][$type];
         if ($type === 'appointment' && $projection === null) {
             foreach (['provider_user_id', 'room_id', 'room_name_snapshot'] as $field) {
@@ -143,7 +145,7 @@ final class PatientWorkspaceHistoryService
         if ($this->db->fieldExists('deleted_at', 'patients')) {
             $query->where('p.deleted_at', null);
         }
-        if ($type === 'treatment') {
+        if ($type === 'treatment' && $this->includeFinance) {
             $latest = $this->db->escapeIdentifiers($this->db->prefixTable('clinical_charge_lines'));
             $query->join($latest . ' ccl', "ccl.id=(SELECT cl.id FROM " . $latest . " cl WHERE cl.treatment_id=h.id AND cl.clinic_id=h.clinic_id AND cl.source_entity_type='treatment' AND cl.status!='voided' ORDER BY cl.id DESC LIMIT 1)", 'left', false)
                 ->join('finances f', 'f.id=ccl.finance_id AND f.clinic_id=ccl.clinic_id', 'left');
@@ -192,7 +194,7 @@ final class PatientWorkspaceHistoryService
             if ($type === 'appointment') {
                 $latestQuery->orderBy('h.appointment_time', 'ASC');
             }
-            if ($type === 'treatment') {
+            if ($type === 'treatment' && $this->includeFinance) {
                 $latestQuery->orderBy('ccl.id', 'DESC');
             }
             $latest[$table] = $latestQuery->orderBy('h.id', 'DESC')->limit(1)->get()->getRowArray();
@@ -216,7 +218,7 @@ final class PatientWorkspaceHistoryService
             $active->where('p.deleted_at', null);
         }
         $activeCount = $active->countAllResults();
-        $row = $this->clinicalQuery($clinicId, $patientId, 'treatment', "SUM(CASE WHEN NOT(COALESCE(ccl.status,'')='invoiced' AND COALESCE(ccl.finance_id,0)>0) AND ccl.net_production_amount>0 THEN 1 ELSE 0 END) AS open_count,SUM(CASE WHEN NOT(COALESCE(ccl.status,'')='invoiced' AND COALESCE(ccl.finance_id,0)>0) AND ccl.net_production_amount>0 THEN ccl.net_production_amount ELSE 0 END) AS open_amount,SUM(CASE WHEN ccl.status='invoiced' AND ccl.finance_id>0 AND COALESCE(f.balance_due,0)>0.009 THEN 1 ELSE 0 END) AS unpaid_count,SUM(CASE WHEN ccl.status='invoiced' AND ccl.finance_id>0 AND COALESCE(f.balance_due,0)<=0.009 THEN 1 ELSE 0 END) AS paid_count")->get()->getRowArray();
+        $row = !$this->includeFinance ? [] : $this->clinicalQuery($clinicId, $patientId, 'treatment', "SUM(CASE WHEN NOT(COALESCE(ccl.status,'')='invoiced' AND COALESCE(ccl.finance_id,0)>0) AND ccl.net_production_amount>0 THEN 1 ELSE 0 END) AS open_count,SUM(CASE WHEN NOT(COALESCE(ccl.status,'')='invoiced' AND COALESCE(ccl.finance_id,0)>0) AND ccl.net_production_amount>0 THEN ccl.net_production_amount ELSE 0 END) AS open_amount,SUM(CASE WHEN ccl.status='invoiced' AND ccl.finance_id>0 AND COALESCE(f.balance_due,0)>0.009 THEN 1 ELSE 0 END) AS unpaid_count,SUM(CASE WHEN ccl.status='invoiced' AND ccl.finance_id>0 AND COALESCE(f.balance_due,0)<=0.009 THEN 1 ELSE 0 END) AS paid_count")->get()->getRowArray();
         return ['counts' => $counts,'latest' => $latest,'next_appointment' => $next,'active_treatments' => $activeCount,'clinical_billing' => ['open_count' => (int)($row['open_count'] ?? 0),'open_amount' => (float)($row['open_amount'] ?? 0),'paid_count' => (int)($row['paid_count'] ?? 0),'unpaid_count' => (int)($row['unpaid_count'] ?? 0)]];
     }
 
@@ -237,8 +239,8 @@ final class PatientWorkspaceHistoryService
         }
         $result = [];
         foreach (['examination' => ['examination_date','examination_id','examinations'],'treatment' => ['start_date','treatment_name','treatments']] as $type => [$dateField,$labelField,$plural]) {
-            $order = $type === 'treatment' ? 'ccl.id DESC,h.id DESC' : 'h.id ASC';
-            $amount = $type === 'treatment' ? 'COALESCE(ccl.net_production_amount,0)' : '0';
+            $order = $type === 'treatment' && $this->includeFinance ? 'ccl.id DESC,h.id DESC' : 'h.id ASC';
+            $amount = $type === 'treatment' && $this->includeFinance ? 'COALESCE(ccl.net_production_amount,0)' : '0';
             $projection = 'h.id,h.'.$dateField.' AS clinical_date,h.'.$labelField.' AS label,COUNT(*) OVER(PARTITION BY h.'.$dateField.') AS record_count,SUM('.$amount.') OVER(PARTITION BY h.'.$dateField.') AS captured_amount,ROW_NUMBER() OVER(PARTITION BY h.'.$dateField.' ORDER BY '.$order.') AS rn';
             $inner = $this->clinicalQuery($clinicId, $patientId, $type, $projection)->whereIn('h.'.$dateField, $dates)->getCompiledSelect();
             $read = $this->db->query('SELECT * FROM ('.$inner.') same_day_records WHERE rn=1');

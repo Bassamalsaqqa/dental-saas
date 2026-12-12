@@ -21,7 +21,7 @@ function old($key, $default = null) {
     return $default;
 }
 function getAppointmentDuration() { return 30; }
-function has_permission($module, $action) { return in_array($GLOBALS['scenario'],['settings','user-show'],true); }
+function has_permission($module, $action) { return in_array($GLOBALS['scenario'],['settings','user-show','user-paused','user-staff'],true); }
 function base_url($path) { return 'http://synthetic.invalid/'.$path; }
 function csrf_field() { return '<input type="hidden" name="csrf_test" value="synthetic">'; }
 function view($name, $data = []) {
@@ -38,8 +38,9 @@ function formatDateTime($date) { return (string)$date; }
 function settings() { return new class { public function get($k, $d = null) { return $k === 'timezone' ? 'Asia/Jerusalem' : ($k === 'currency' ? 'ILS' : ($d ?? 'ILS')); } public function getCurrencySymbol() { return '₪'; } }; }
 require_once APPPATH.'Services/ProviderCurrencySummary.php';
 
-if ($scenario === 'user-show') {
-    $renderer = function() use ($locale) {
+if (in_array($scenario, ['user-show', 'user-paused', 'user-staff'], true)) {
+    $renderer = function() use ($locale, $scenario) {
+        $schedule_provider = $scenario === 'user-staff' ? null : ['user_id' => 15, 'is_bookable' => $scenario === 'user-show'];
         $viewed_user = (object)['id' => 15, 'first_name' => 'Ahmad', 'last_name' => 'Doctor', 'email' => 'ahmad@denta.local', 'phone' => '0599112233', 'active' => 1, 'membership_status' => 'active'];
         $viewed_user_roles = [['id' => 2, 'name' => 'Doctor']];
         $current_user = (object)['id' => 1];

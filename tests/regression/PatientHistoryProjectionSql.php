@@ -10,7 +10,7 @@ if ($db->hostname !== '127.0.0.1' || $identity['db'] !== 'm2c_finance_acceptance
     || !str_contains(str_replace('\\', '/', $identity['datadir']), 'denta-m2c-20261021/disposable-mariadb/data')) {
     throw new RuntimeException('Owned synthetic MariaDB required');
 }
-$historyService = new App\Services\PatientWorkspaceHistoryService($db);
+$historyService = new App\Services\PatientWorkspaceHistoryService($db, true);
 $clinicalQuery = new ReflectionMethod($historyService, 'clinicalQuery');
 $view = file_get_contents(__DIR__ . '/../../app/Views/patient/show.php') . file_get_contents(__DIR__ . '/../../app/Services/PatientWorkspaceTimelinePresenter.php');
 $n = 0;

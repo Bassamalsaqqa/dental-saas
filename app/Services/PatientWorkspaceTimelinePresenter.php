@@ -126,32 +126,34 @@ final class PatientWorkspaceTimelinePresenter
                     'text' => (string) $treatment['tooth_number'],
                 ];
             }
-            $treatmentBilling = $treatmentBillingMeta($treatment);
-            if ($treatmentBilling['amount_text'] !== lang('UI.patientNotBilledYet')) {
+            if ($canViewFinance ?? false) {
+                $treatmentBilling = $treatmentBillingMeta($treatment);
+                if ($treatmentBilling['amount_text'] !== lang('UI.patientNotBilledYet')) {
+                    $treatmentMeta[] = [
+                        'icon' => 'fas fa-dollar-sign',
+                        'text' => $treatmentBilling['amount_text'],
+                    ];
+                }
                 $treatmentMeta[] = [
-                    'icon' => 'fas fa-dollar-sign',
-                    'text' => $treatmentBilling['amount_text'],
+                    'icon' => $treatmentBilling['is_billed'] ? 'fas fa-file-invoice-dollar' : 'fas fa-receipt',
+                    'text' => $treatmentBilling['status_text'],
                 ];
-            }
-            $treatmentMeta[] = [
-                'icon' => $treatmentBilling['is_billed'] ? 'fas fa-file-invoice-dollar' : 'fas fa-receipt',
-                'text' => $treatmentBilling['status_text'],
-            ];
-            if ($treatmentBilling['is_billed'] && $treatmentBilling['invoice_number'] !== '') {
-                $treatmentMeta[] = [
-                    'icon' => 'fas fa-hashtag',
-                    'text' => $treatmentBilling['invoice_number'],
-                ];
-            }
-            if ($treatmentBilling['is_billed']) {
-                $treatmentMeta[] = [
-                    'icon' => 'fas fa-hand-holding-dollar',
-                    'text' => lang('UI.patientPaidShort') . ': ' . $treatmentBilling['paid_text'],
-                ];
-                $treatmentMeta[] = [
-                    'icon' => 'fas fa-scale-balanced',
-                    'text' => lang('UI.patientBalanceShort') . ': ' . $treatmentBilling['balance_text'],
-                ];
+                if ($treatmentBilling['is_billed'] && $treatmentBilling['invoice_number'] !== '') {
+                    $treatmentMeta[] = [
+                        'icon' => 'fas fa-hashtag',
+                        'text' => $treatmentBilling['invoice_number'],
+                    ];
+                }
+                if ($treatmentBilling['is_billed']) {
+                    $treatmentMeta[] = [
+                        'icon' => 'fas fa-hand-holding-dollar',
+                        'text' => lang('UI.patientPaidShort') . ': ' . $treatmentBilling['paid_text'],
+                    ];
+                    $treatmentMeta[] = [
+                        'icon' => 'fas fa-scale-balanced',
+                        'text' => lang('UI.patientBalanceShort') . ': ' . $treatmentBilling['balance_text'],
+                    ];
+                }
             }
             $treatmentInventoryCost = 0.0;
             foreach (($inventoryUsageByTreatmentId[$treatmentId] ?? []) as $usageRow) {

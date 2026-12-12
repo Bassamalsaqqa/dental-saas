@@ -508,15 +508,16 @@ class Treatment extends BaseController
             $totalUsageCost += (float) ($usage['total_cost'] ?? 0);
         }
 
+        $canViewFinance = has_permission('finance', 'view');
         $data = [
             'title' => 'Treatment Details',
             'loadSelect2' => true,
             'treatment' => $treatment,
             'usage_records' => $usageRecords,
             'usage_total_cost' => $totalUsageCost,
-            'charge_line' => $this->chargeLineService->getActiveForTreatment((int) $clinicId, (int) $id),
+            'charge_line' => ($canViewFinance || has_permission('finance', 'create')) ? $this->chargeLineService->getActiveForTreatment((int) $clinicId, (int) $id) : null,
             'procedure_lifecycle' => $this->treatmentProcedureService->getForTreatment((int) $clinicId, (int) $id),
-            'money_trail' => (new MoneyTrailService())->forTreatment((int) $clinicId, (int) $id),
+            'money_trail' => $canViewFinance ? (new MoneyTrailService())->forTreatment((int) $clinicId, (int) $id) : [],
             'clinic_providers' => $this->getClinicProviders((int) $clinicId),
             'treatment_finance_base_currency' => settings()->get('currency', 'ILS'),
             'treatment_finance_currency_options' => ['ILS', 'USD', 'JOD', 'EUR', 'GBP'],

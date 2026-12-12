@@ -383,6 +383,28 @@ PHP;
         $this->assertIsArray($controller->capturedView['data']['booking_context']);
     }
 
+    public function testDirectorySearchMatchesFullNamesAndCountsInBothLanguages(): void
+    {
+        $db = $this->memoryDb = new SQLite3Connection(['database' => ':memory:', 'DBPrefix' => '', 'DBDebug' => true]);
+        $db->initialize();
+        $db->query('CREATE TABLE appointments (id INTEGER, clinic_id INTEGER, patient_id INTEGER, appointment_date TEXT, appointment_time TEXT, status TEXT, notes TEXT, appointment_type TEXT)');
+        $db->query('CREATE TABLE patients (id INTEGER, clinic_id INTEGER, first_name TEXT, last_name TEXT, gender TEXT, patient_id TEXT, phone TEXT, email TEXT)');
+        $model = new class($db) extends AppointmentModel {
+            public function scheduleBuilder(?int $clinicId = null, ?string $start = null, ?string $end = null): \CodeIgniter\Database\BaseBuilder
+            {
+                return $this->db->table('appointments');
+            }
+        };
+        foreach ([[1,7,'Hala','Ahmad'], [2,7,'هالة','أحمد'], [3,8,'Hala','Ahmad']] as [$id,$clinic,$first,$last]) {
+            $db->query('INSERT INTO patients (id,clinic_id,first_name,last_name) VALUES (?,?,?,?)', [$id,$clinic,$first,$last]);
+            $db->query("INSERT INTO appointments (id,clinic_id,patient_id,status) VALUES (?,?,?,'scheduled')", [$id,$clinic,$id]);
+        }
+        foreach ([' Hala Ahmad ' => [1], 'هالة أحمد' => [2], 'Ahmad' => [1], 'absent' => []] as $search => $ids) {
+            self::assertSame($ids, array_column($model->getAppointmentsByClinic(7, 10, 0, $search, 'scheduled'), 'id'));
+            self::assertSame(count($ids), (int) $model->countAppointmentsByClinic(7, $search, 'scheduled'));
+        }
+    }
+
     public function testCalendarCountersUseOneEffectiveScheduleAndRespectClinicBoundaries(): void
     {
         $db = $this->memoryDb = new SQLite3Connection(['database' => ':memory:', 'DBPrefix' => '', 'DBDebug' => true]);
@@ -560,8 +582,8 @@ $directory = new class extends \App\Controllers\Providers {
     public function __construct() {
         $this->supplierModel = new class extends \App\Models\SupplierModel {
             public function __construct() {}
-            public function getDirectoryDataByClinic(int $clinicId, string $search = ''): array {
-                $GLOBALS['sources'][] = ['suppliers', $clinicId];
+            public function getDirectoryDataByClinic(int $clinicId, string $search = '', bool $includeFinance = false): array {
+                $GLOBALS['sources'][] = ['suppliers', $clinicId, $includeFinance];
                 return array_fill(0, 100, ['id'=>1, 'name'=>'Supply', 'last_activity'=>null]);
             }
         };
@@ -595,10 +617,10 @@ PHP);
         $permissions = [['inventory', 'view'], ['finance', 'view']];
         self::assertSame([
             [[403, 0, 0, 0], $permissions, []],
-            [[200, 100, 100, 5], $permissions, [['suppliers', 7]]],
+            [[200, 100, 100, 5], $permissions, [['suppliers', 7, false]]],
             [[200, 1, 0, 0], $permissions, [['doctors', 7]]],
             [[200, 1, 1, 1], $permissions, [['doctors', 7]]],
-            [[200, 101, 101, 5], $permissions, [['suppliers', 7], ['doctors', 7]]],
+            [[200, 101, 101, 5], $permissions, [['suppliers', 7, true], ['doctors', 7]]],
         ], $actual);
     }
 
@@ -747,9 +769,12 @@ PHP;
         $this->assertTrue($res['appointment_equal'], 'appointment/index HTML must be byte-identical with and without dropped stats.');
     }
 
-    private function renderPatientShowInSubprocess(bool $withOdontogram): array
+    private function renderPatientShowInSubprocess(bool $withOdontogram, bool $finance = true, bool $large = false, bool $ledgerTab = false): array
     {
         $cliHeader = '$_WITH_ODONTOGRAM = ' . ($withOdontogram ? 'true' : 'false') . ";\n";
+        $cliHeader .= '$_LARGE = ' . var_export($large, true) . ";\n";
+        $cliHeader .= '$_LEDGER_TAB = ' . var_export($ledgerTab, true) . ";\n";
+        $cliHeader .= '$_FINANCE = ' . ($finance ? 'true' : 'false') . ";\n";
         $cli = $cliHeader . <<<'PHP'
 final class Batch1SpyFileStream
 {
@@ -800,7 +825,7 @@ define('ROOTPATH', $_BATCH1_ROOT . '/');
 define('SYSTEMPATH', $_BATCH1_ROOT . '/system/');
 define('WRITEPATH', $_BATCH1_ROOT . '/writable/');
 
-function has_permission($module, $action) { return true; }
+function has_permission($module, $action) { return $module !== 'finance' || $GLOBALS['_FINANCE']; }
 function csrf_token() { return 'csrf_test_name'; }
 function csrf_hash() { return 'fixed_csrf_hash_for_parity'; }
 function csrf_header() { return 'X-CSRF-TOKEN'; }
@@ -875,7 +900,7 @@ $data = [
     ],
     'examinations' => [],
     'appointments' => [],
-    'finances' => [],
+    'finances' => [['id' => 123, 'transaction_id' => 'PRIVATE-LEDGER-123', 'transaction_date' => '2026-01-23', 'transaction_type' => 'invoice', 'amount' => 150, 'payment_status' => 'unpaid', 'balance_due' => 150]],
     'finance_settlements' => [],
     'money_trail' => ['has_records' => false, 'summary' => ['provider_currency_summary' => \App\Services\ProviderCurrencySummary::summarize([])]],
     'odontogram' => $_WITH_ODONTOGRAM
@@ -911,6 +936,10 @@ $data = [
     'loadSelect2' => false,
 ];
 
+if ($_LARGE) {
+    $data['finances'] = array_fill(0, 101, $data['finances'][0]);
+    $data['workspace_history']['query']['tab'] = $_LEDGER_TAB ? 'finances' : 'details';
+}
 $renderer = \Config\Services::renderer($_BATCH1_APP . '/Views/', null, false);
 $renderer->setData($data);
 $html = $renderer->render('patient/show');
@@ -922,6 +951,11 @@ if (preg_match('/<div class="patient-odontogram-mini-svg">\s*(.*?)\s*<\/div>/s',
 }
 
 echo json_encode([
+    'deferred' => str_contains($html, 'id="finances-tab" data-deferred-ledger'),
+    'pager' => str_contains($html, 'id="ledger-pages"'),
+    'ledger' => str_contains($html, 'PRIVATE-LEDGER-123'),
+    'financeTab' => str_contains($html, 'id="finances-tab"'),
+    'billingSummary' => str_contains($html, 'class="patient-treatment-summary"'),
     'opens' => Batch1SpyFileStream::$odontogramSvgOpens,
     'hasMiniDiv' => str_contains($html, '<div class="patient-odontogram-mini-svg">'),
     'hasNoPreviewText' => str_contains($html, lang('UI.patientNoOdontogramPreview')),
@@ -932,6 +966,30 @@ echo json_encode([
 PHP;
 
         return $this->runCliScript($cli);
+    }
+
+    public function testLargeLedgerLoadsOnlyOnExplicitFinanceTab(): void
+    {
+        $details = $this->renderPatientShowInSubprocess(false, true, true);
+        self::assertTrue($details['deferred']);
+        self::assertFalse($details['ledger']);
+        $ledger = $this->renderPatientShowInSubprocess(false, true, true, true);
+        self::assertFalse($ledger['deferred']);
+        self::assertTrue($ledger['ledger']);
+        self::assertTrue($ledger['pager']);
+        $denied = $this->renderPatientShowInSubprocess(false, false, true, true);
+        self::assertFalse($denied['financeTab']);
+        self::assertFalse($denied['ledger']);
+    }
+
+    public function testPatientViewAloneCannotRenderInjectedFinancialHistory(): void
+    {
+        foreach ([false, true] as $allowed) {
+            $page = $this->renderPatientShowInSubprocess(false, $allowed);
+            foreach (['ledger', 'financeTab', 'billingSummary'] as $field) {
+                self::assertSame($allowed, $page[$field], $field);
+            }
+        }
     }
 
     public function testPatientShowMiniOdontogramSkipsSvgReadWhenEmptyAndPreservesExactSvgBytesWhenPresent(): void

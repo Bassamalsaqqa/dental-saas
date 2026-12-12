@@ -1,6 +1,10 @@
 <?= $this->extend('layouts/studio') ?>
 <?php
 include APPPATH . 'Views/layouts/partials/view_permissions.php';
+$canViewFinance = $v4Can('finance', 'view');
+if (!$canViewFinance) {
+    $finances = $finance_settlements = $money_trail = [];
+}
 // Function to convert Universal numbering to FDI numbering
 function getFDINumber($universalNumber) {
     $fdiMap = [
@@ -470,6 +474,13 @@ foreach (($moneyTrailForPatient['provider_payouts'] ?? []) as $payoutRow) {
     ];
 }
 
+// Large ledgers can dominate a clinical page. Keep the full balance and payment
+// shortcut here, but render the searchable table only when its tab is opened.
+$ledgerCount = count($finances) + count($finance_settlements ?? []);
+$deferLedger = $ledgerCount > 100 && ($workspace_history['query']['tab'] ?? '') !== 'finances';
+$canEditFinance = $canViewFinance && $v4Can('finance', 'edit');
+$openInvoiceId = null;
+$ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
 foreach ($finances as $financeItem) {
     $financeId = (int) ($financeItem['id'] ?? 0);
     if ($financeId > 0) {
@@ -480,6 +491,22 @@ foreach ($finances as $financeItem) {
     $paymentStatus = strtolower((string) ($financeItem['payment_status'] ?? ''));
     $totalAmount = (float) ($financeItem['total_amount'] ?? (($financeItem['amount'] ?? 0) - ($financeItem['discount_amount'] ?? 0) + ($financeItem['tax_amount'] ?? 0)));
     $balanceDue = isset($financeItem['balance_due']) ? max(0, (float) $financeItem['balance_due']) : 0.0;
+    if ($transactionType === 'invoice' && $paymentStatus !== 'cancelled') {
+        $totalCharges += $totalAmount;
+        $outstandingBalance += $balanceDue;
+        if ($balanceDue > 0.009) {
+            $openInvoicesCount++;
+            $openInvoiceId = $financeId;
+        }
+    } elseif (in_array($transactionType, ['payment', 'adjustment'], true)) {
+        $totalCollected += $totalAmount;
+    } elseif ($transactionType === 'refund') {
+        $totalRefunded += $totalAmount;
+    }
+
+    if ($deferLedger) {
+        continue;
+    }
     $documentDate = $financeItem['transaction_date'] ?? $financeItem['paid_date'] ?? $financeItem['created_at'] ?? null;
     $descriptionParts = [];
 
@@ -490,18 +517,6 @@ foreach ($finances as $financeItem) {
         $descriptionParts[] = $financeTypeLabel((string) $financeItem['service_type']);
     } elseif (!empty($financeItem['payment_method'])) {
         $descriptionParts[] = $financeMethodLabel((string) $financeItem['payment_method']);
-    }
-
-    if ($transactionType === 'invoice' && $paymentStatus !== 'cancelled') {
-        $totalCharges += $totalAmount;
-        $outstandingBalance += $balanceDue;
-        if ($balanceDue > 0.009) {
-            $openInvoicesCount++;
-        }
-    } elseif (in_array($transactionType, ['payment', 'adjustment'], true)) {
-        $totalCollected += $totalAmount;
-    } elseif ($transactionType === 'refund') {
-        $totalRefunded += $totalAmount;
     }
 
     $signedAmount = $totalAmount;
@@ -524,15 +539,15 @@ foreach ($finances as $financeItem) {
         'method_label' => $financeMethodLabel($financeItem['payment_method'] ?? null),
         'status_label' => $financeStatusLabel($financeItem['payment_status'] ?? null),
         'status_key' => $paymentStatus !== '' ? $paymentStatus : 'recorded',
-        'payment_url' => $financeId > 0 && $transactionType === 'invoice' && $paymentStatus !== 'cancelled' && $balanceDue > 0.009 && $v4Can('finance', 'edit')
-            ? workflow_context_url('finance/' . $financeId, $patientContextReturnTo) . '#record-payment' : null,
-        'action_url' => workflow_context_url('finance/' . $financeId, $patientContextReturnTo),
+        'payment_url' => $financeId > 0 && $transactionType === 'invoice' && $paymentStatus !== 'cancelled' && $balanceDue > 0.009 && $canEditFinance
+            ? workflow_context_url('finance/' . $financeId, $ledgerReturnTo) . '#record-payment' : null,
+        'action_url' => workflow_context_url('finance/' . $financeId, $ledgerReturnTo),
         'clinical_sources' => $clinicalSourcesByFinanceId[$financeId] ?? [],
         'provider_payouts' => $providerPayoutsByFinanceId[$financeId] ?? [],
     ];
 }
 
-foreach (($finance_settlements ?? []) as $settlement) {
+foreach (($deferLedger ? [] : ($finance_settlements ?? [])) as $settlement) {
     $financeId = (int) ($settlement['finance_id'] ?? 0);
     $settlementType = strtolower((string) ($settlement['type'] ?? 'payment'));
     $amount = max(0, (float) ($settlement['amount'] ?? 0));
@@ -568,7 +583,7 @@ foreach (($finance_settlements ?? []) as $settlement) {
         'method_label' => $financeMethodLabel($settlement['payment_method'] ?? null),
         'status_label' => $financeTypeLabel($settlementType),
         'status_key' => 'recorded',
-        'action_url' => workflow_context_url('finance/' . $financeId, $patientContextReturnTo),
+        'action_url' => workflow_context_url('finance/' . $financeId, $ledgerReturnTo),
         'clinical_sources' => $clinicalSourcesByFinanceId[$financeId] ?? [],
         'provider_payouts' => $providerPayoutsByFinanceId[$financeId] ?? [],
     ];
@@ -576,13 +591,10 @@ foreach (($finance_settlements ?? []) as $settlement) {
 
 // Only a single outstanding invoice is an unambiguous payment destination.
 $patientPaymentUrl = null;
-if ($v4Can('finance', 'view') && $v4Can('finance', 'edit')) {
-    $openInvoices = array_values(array_filter(array_column($financialLedgerRows, 'payment_url')));
-    $patientPaymentUrl = match (count($openInvoices)) {
-        0 => null,
-        1 => $openInvoices[0],
-        default => site_url('finance/statements?kind=patient&account=' . (int) $patient['id']),
-    };
+if ($canEditFinance && $openInvoiceId > 0) {
+    $patientPaymentUrl = $openInvoicesCount === 1
+        ? workflow_context_url('finance/' . $openInvoiceId, $patientContextReturnTo) . '#record-payment'
+        : site_url('finance/statements?kind=patient&account=' . (int) $patient['id']);
 }
 
 usort($financialLedgerRows, static function (array $a, array $b): int {
@@ -648,14 +660,14 @@ $patientHeaderSnapshotCards = [
         'icon' => 'fas fa-calendar-check',
         'class' => 'patient-header-snapshot-card-blue',
     ],
-    [
+    ...($canViewFinance ? [[
         'label' => lang('UI.patientOutstandingBalanceShort'),
         'value' => $outstandingBalanceChipValue,
         'detail' => $outstandingBalanceSubLabel,
         'icon' => 'fas fa-wallet',
         'class' => $outstandingBalance > 0.009 ? 'patient-header-snapshot-card-due' : 'patient-header-snapshot-card-calm',
-        'target_tab' => $v4Can('finance', 'view') ? 'finances' : null,
-    ],
+        'target_tab' => 'finances',
+    ]] : []),
 ];
 
 $patientOverviewFacts = [
@@ -919,6 +931,7 @@ if (isset($workspace_history)) {
             'patient_command_currency_options' => $patient_command_currency_options ?? [],
             'patient_command_inventory_items' => $patient_command_inventory_items ?? [],
             'patient_command_clinic_providers' => $patient_command_clinic_providers ?? [],
+            'patient_command_clinical_charge_lines' => $canViewFinance ? ($patient_command_clinical_charge_lines ?? []) : [],
             'patient_command_liquidity_account_options' => $patient_command_liquidity_account_options ?? [],
             'attachments_max_file_mb' => $attachments_max_file_mb ?? null,
         ]) ?>
@@ -1052,15 +1065,17 @@ if (isset($workspace_history)) {
                                         <span ><?= esc(lang('UI.patientTabContracts')) ?></span> <span class="tab-count"><?= count($contracts ?? []) ?></span>
                                     </button>
                                 <?php endif; ?>
+                                <?php if ($canViewFinance): ?>
                                 <button type="button" data-patient-tab="finances"
-                                        id="finances-tab" 
+                                        id="finances-tab"<?= $deferLedger ? ' data-deferred-ledger' : '' ?>
                                         role="tab"
                                         aria-selected="false"
                                         aria-controls="finances-content"
                                         tabindex="-1"
                                         class="tab-button">
-                                    <span ><?= esc(lang('UI.patientTabFinancials')) ?></span> <span class="tab-count"><?= count($financialLedgerRows) ?></span>
+                                    <span ><?= esc(lang('UI.patientTabFinancials')) ?></span> <span class="tab-count"><?= $ledgerCount ?></span>
                                 </button>
+                                <?php endif; ?>
                             </nav>
 
                             <!-- Search and Filter Controls -->
@@ -1118,7 +1133,7 @@ if (isset($workspace_history)) {
                         <!-- Prescriptions Tab -->
                         <?php include APPPATH.'Views/patient/partials/workspace_prescriptions.php'; ?>
                         <!-- Financials Tab -->
-                        <?php include APPPATH.'Views/patient/partials/workspace_finances.php'; ?>
+                        <?php if ($canViewFinance && !$deferLedger) include APPPATH.'Views/patient/partials/workspace_finances.php'; ?>
 
                         <!-- Tooth Modal -->
                         <div id="toothModal" class="hidden">

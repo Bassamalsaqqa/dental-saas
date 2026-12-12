@@ -12,8 +12,8 @@
 </h1>
 </div>
 <div class="management-actions">
-<?php if ($membershipActive && !$globallyDisabled && $v4Can('settings', 'view')): ?>
-<a class="button secondary" href="<?= esc(base_url('settings?tab=hours&provider_user_id=' . (int)$viewedUser->id . '#provider-' . (int)$viewedUser->id), 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.providers')) ?></a>
+<?php if (!empty($schedule_provider) && $membershipActive && !$globallyDisabled && $v4Can('settings', 'view')): ?>
+<a class="button secondary" href="<?= esc(base_url('settings?tab=hours&provider_user_id=' . (int)$viewedUser->id . '#provider-' . (int)$viewedUser->id), 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.providers')) ?> · <?= esc(lang($schedule_provider['is_bookable'] ? 'DoctorScheduleSettings.bookable' : 'DoctorScheduleSettings.paused')) ?></a>
 <?php endif ?>
 <a class="button secondary" href="<?= esc(workflow_back('users',$return_to??null)) ?>">
 <?= esc(lang('UserRole.backToUsers')) ?>

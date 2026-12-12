@@ -4,6 +4,16 @@
 
 Installed production is `a247a0239c3e0ce9891246bf17cb3394909ad24d` (tree `7b39fb00029cfde1e021a129d4c4447f4a6f7a51`), with 73 tables / 84 migration records and maintenance OFF (`NORMAL_OPERATION`). `linkedScheduleAmendments` and `employeeSalaryPayees` are ON; `manualAppointmentContacts` remains false. PHP is 8.3.37; observed MariaDB is 12.3.4. The dated Finance workspace, account statements, reasoned linked-visit corrections and optional employee salary accounts are live under existing permissions. Original signed records, treating-clinician attribution and financial receipts remain unchanged; historical salary names are never linked automatically.
 
+## Issue 29 follow-up — December 12
+
+[Review 7644937755](https://github.com/Bassamalsaqqa/dental-saas/issues/29#issuecomment-7644937755). Patient and clinical pages require Finance access for financial history. Supplier balances use posted obligations, and inventory-only readers avoid financial lookups. Appointment search matches full names across both lists. Staff availability links follow doctor eligibility. Large patient ledgers defer detail until Finance opens, then show 50 rows at a time with full search and sort.
+
+Verified 361 PHP tests / 4,783 assertions, five JS suites, 25 isolated Finance tests / 445 assertions and guardrails. Six synthetic roles covered access checks, including HTTP 200 for clinical readers without invoice data. All eight bilingual daily/all search cases passed. Browser checks included examination and treatment saves, availability, supplier payment preview and patient ledger navigation across English and Arabic desktop, tablet and mobile layouts. Supplier totals matched cancelled, discounted, taxed and scaled bills at 0, 80, 110 and 3,000 ILS respectively.
+
+Warm loopback medians in ms against 4bb26822, 30 alternating pairs per path. The 300-bill supplier detail improved from 318.5 to 82.9 (928 to 28 SQL calls). A 1,206-row patient overview improved from 267.6 to 90.4 (4.53 MB to 334 KB) and patient-only access from 192.8 to 51.7. Opening Finance explicitly took 250.6 versus 266.2 and still transferred 3.22 MB. Patient queries rose from 94 to 105 for the Finance reader. These measurements precede the standalone partial count fix and do not establish production latency. Private QA evidence is in ~/.denta-dec12-perf-qa-cy6y0y24.
+
+Next step is the approved source-only release after fresh recovery verification. Preserve schema, clinic settings and activation state.
+
 ## December 12 release — measured against `f6ace786`
 
 Merged `52f75fe5` into the GitHub default release branch at `a247a023`. Production reopened on that exact source at 05:02:21 UTC with the original front controller and unchanged configuration. The 92-path release included 24 verified removals. There was no DDL. Huda reviewed the source changes independently. Hostinger PHP 8.3 lint passed for 54 installed PHP files and six controls.

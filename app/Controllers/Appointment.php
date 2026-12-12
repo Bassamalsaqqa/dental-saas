@@ -109,7 +109,7 @@ class Appointment extends BaseController
             }
             
             // Apply search filter for daily view
-            if (!empty($search)) {
+            if ($search !== '') {
                 $appointments = array_filter($appointments, static function (array $row) use ($search): bool {
                     $name = trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''));
                     foreach ([$name, $row['patient_name'] ?? '', $row['patient_number'] ?? '', $row['phone'] ?? '',
