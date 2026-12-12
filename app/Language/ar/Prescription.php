@@ -92,7 +92,7 @@ return [
     'dt_zero_records' => 'لا توجد وصفات',
     'dt_info' => 'عرض _START_ إلى _END_ من أصل _TOTAL_ وصفة',
     'dt_info_empty' => 'لا توجد وصفات متاحة',
-    'dt_info_filtered' => '(تمت التصفية من أصل _MAX_ وصفة)',
+    'dt_info_filtered' => '(تمت الفلترة من أصل _MAX_ وصفة)',
     'dt_search_placeholder' => 'ابحث في الوصفات...',
     'dt_first' => 'الأول',
     'dt_last' => 'الأخير',

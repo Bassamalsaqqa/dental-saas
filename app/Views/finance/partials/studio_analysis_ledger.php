@@ -48,7 +48,7 @@ $eventQuery = $event_query ?? '';
 $eventDirection = $event_direction ?? '';
 $eventCount = $event_count ?? count($analysisRows);
 $eventPage = $event_page ?? 1;
-$eventSize = $event_size ?? 25;
+$eventSize = $event_size ?? 100;
 $eventUrl = static fn(int $page): string => base_url('finance/reports?' . http_build_query([
     'start_date' => $start_date, 'end_date' => $end_date,
     'event_q' => $eventQuery, 'event_direction' => $eventDirection, 'event_page' => $page, 'event_size' => $eventSize,

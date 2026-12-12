@@ -83,7 +83,7 @@ class Appointment extends BaseController
         if ($view === 'all') {
             // Get all appointments with pagination (scoped)
             $page = $this->request->getGet('page') ?? 1;
-            $limit = 10;
+            $limit = 100;
             $offset = ($page - 1) * $limit;
             
             $appointments = $this->appointmentModel->getAppointmentsByClinic($clinicId, $limit, $offset, $search, $status);
@@ -156,7 +156,7 @@ class Appointment extends BaseController
                 'total_count' => $totalCount,
                 'has_more' => $hasMore,
                 'current_page' => $view === 'all' ? ($this->request->getGet('page') ?? 1) : 1,
-                'limit' => $view === 'all' ? 10 : null
+                'limit' => $view === 'all' ? 100 : null
             ]
         ];
 
@@ -175,7 +175,7 @@ class Appointment extends BaseController
             $search = $this->request->getGet('search') ?? '';
             $status = $this->request->getGet('status') ?? '';
             
-            $limit = 10;
+            $limit = 100;
             $offset = ($page - 1) * $limit;
             
             $appointments = $this->appointmentModel->getAppointmentsByClinic($clinicId, $limit, $offset, $search, $status);

@@ -44,15 +44,23 @@
   bindPanel(panel, trigger);
   panel.addEventListener('click', event => { if (event.target.closest('a,button') && open(panel)) panel.hidePopover(); });
  }
+ const icons = document.getElementById('studio-action-icons')?.content;
+ const iconSelector = '[data-studio-icon],[data-registry-print],[data-money-print],[data-records-print],[data-registry-csv],[data-records-csv],[data-money-export],button[data-dialog$="-create-dialog"]';
  function bindIcon(button) {
-  if(decorated.has(button))return;
-  const shapes={eye:[['path',{d:'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z'}],['circle',{cx:'12',cy:'12',r:'3'}]],more:[['circle',{cx:'5',cy:'12',r:'1'}],['circle',{cx:'12',cy:'12',r:'1'}],['circle',{cx:'19',cy:'12',r:'1'}]]};
-  const paths=shapes[button.dataset.studioIcon];if(!paths)return;
-  decorated.add(button);const label=button.getAttribute('aria-label')||button.textContent.trim();
-  button.setAttribute('aria-label',label);button.title=label;button.classList.add('studio-icon-action');
-  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
-  for(const[key,value]of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.7','aria-hidden':'true'}))svg.setAttribute(key,value);
-  for(const[tag,attributes]of paths){const node=document.createElementNS(ns,tag);for(const[k,v]of Object.entries(attributes))node.setAttribute(k,v);svg.append(node);}button.replaceChildren(svg);
+  if (decorated.has(button) || button.querySelector('svg')) return;
+  const compact = !!button.dataset.studioIcon;
+  const key = button.dataset.studioIcon || (button.hasAttribute('data-dialog') ? 'plus'
+   : button.matches('[data-registry-print],[data-money-print],[data-records-print]') ? 'print' : 'export');
+  const icon = icons?.querySelector('.si-' + key)?.cloneNode(true);
+  const label = button.getAttribute('aria-label') || button.textContent.trim();
+  if (!icon || !label) return;
+  decorated.add(button);
+  if (compact) {
+   button.setAttribute('aria-label',label);
+   button.title=label;
+   button.classList.add('studio-icon-action');
+   button.replaceChildren(icon);
+  } else button.prepend(icon);
  }
  function bindDate(input) {
   if (dates.has(input) || typeof input.showPicker !== 'function' || input.closest('.studio-date-field,.studio-time-field')) return;
@@ -96,7 +104,7 @@
   if (root.nodeType !== 1 && root !== document) return;
   if(root.matches?.('[data-native-errors],.form-notice--error'))bindErrorSummary(root);root.querySelectorAll?.('[data-native-errors],.form-notice--error').forEach(bindErrorSummary);
   if(root.matches?.('input[type=time]'))bindTime(root);root.querySelectorAll?.('input[type=time]').forEach(bindTime);
-  if(root.matches?.('button[data-studio-icon]'))bindIcon(root);root.querySelectorAll?.('button[data-studio-icon]').forEach(bindIcon);
+  if(root.matches?.(iconSelector))bindIcon(root);root.querySelectorAll?.(iconSelector).forEach(bindIcon);
   if (root.matches?.('.workspace-action-menu')) bindRow(root);
   root.querySelectorAll?.('.workspace-action-menu').forEach(bindRow);
   if (root.matches?.('input[type=date]')) bindDate(root);

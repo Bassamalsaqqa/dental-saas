@@ -470,6 +470,16 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(-300.0, $statement['events'][0]['signed_amount_base']);
         self::assertSame(100.0, $statement['events'][0]['amount_original']);
         self::assertSame('USD', $statement['events'][0]['currency']);
+        $history = $first->statement($this->clinic, 'supplier', $supplier, '', '9999-12-31', 'ILS');
+        self::assertSame(['opening'=>0.0,'movement'=>50.0,'closing'=>50.0], $history['totals']['ILS']);
+        self::assertCount(2, $history['rows']);
+        self::assertCount(1, $history['events']);
+        foreach (['', '/print'] as $format) {
+            $all = $this->withSession(session()->get())->get('/finance/statements'.$format.'?kind=supplier&account='.$supplier);
+            $all->assertOK();
+            self::assertStringContainsString('300.00', (string) $all->getBody());
+            self::assertStringContainsString('50.00', (string) $all->getBody());
+        }
         $path = '?kind=supplier&account='.$supplier.'&start_date=2026-11-01&end_date=2026-11-30';
         $screen = $this->withSession(session()->get())->get('/finance/statements'.$path);
         $screen->assertOK();

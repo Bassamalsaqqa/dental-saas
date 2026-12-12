@@ -7,3 +7,18 @@ The app is deployed and working. This campaign improves correctness, discoverabi
 Question every task flow and default against actual user needs and canonical source. An older nontechnical operator should find the task, understand what will happen, finish it and find its history. Preserve supported capabilities, tenant/RBAC enforcement, calculations, signed records and payment history. Source services and settings own facts and mutations. Missing rules require an explicit decision, not fabricated defaults.
 
 Existing layouts and historical acceptance describe their source/time. They do not compel new work to preserve confusing navigation or composition. Deployment, migrations and feature activation retain their separate authorization gates; see [AGENTS](AGENTS.md).
+
+## Permanent workflow contract
+
+This is the single product specification. Preserve these decisions across modules and record an explicit owner decision here before changing them. Component documentation explains implementation. Security, clinical, financial and release contracts continue to govern their domains.
+
+- Let people start from the patient, schedule, bill or stock record they are working on. Show frequent permitted actions directly, secondary actions under a labelled control. Preserve filters, selected date, focus and return destination. Keep one navigation level and avoid reloading the current section or discarding edits.
+- Set up clinic hours once. Doctors follow them unless an override is needed. Keep staff, rooms and hours within reach. Save routine changes directly. Show conflicts and require a clear choice when visits are affected. Preserve existing appointments, evidence and clinician attribution. Never silently assign resources or change a clinic’s booking policy.
+- Use familiar icons and meaningful accessible names. Pair ambiguous actions with text. Support keyboard, touch, dark and light surfaces, RTL and LTR. Keep focus, input boundaries, disabled states and errors distinguishable. Keep dates and statuses compact and let names and descriptions wrap.
+- Start paged lists at 100 records. Bound server reads, preserve sorting and offer previous and next. Browse authorized choices before typing and search in either language. Retain selections through validation. Show distinct loading, empty and retry states.
+- Start account statements with all recorded history. Dates are optional. Screen, print and export use the same account, currency, scope and totals across pages. Distinguish an obligation from a payment and recorded funds from profit. Never infer employee identity from a name.
+- Use short actionable English and natural Palestinian Arabic, including فلترة for filtering. Explain what the user can do next. Keep technical implementation terms out of ordinary tasks.
+
+### Acceptance
+
+Use the inspected canonical tests and isolated SQL preflight. On populated synthetic data, exercise receptionist, clinician, administrator and restricted roles in English and Arabic at phone, tablet and desktop widths. Browse, search, select, save, reopen and check persisted values and denials. Reconcile statements against dated source rows and print/export. Evaluate [the Studio browser check](tests/regression/StudioWorkflowBrowser.js) on each relevant loopback page after loading. Investigate every returned failure and record coverage gaps in [WORK_PROGRAM](docs/WORK_PROGRAM.md).

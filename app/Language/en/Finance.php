@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'allHistory' => 'All dates',
     'balanceAsOf' => 'As of {date}',
     'clinicOverview' => 'Clinic finances',
     'overviewScopeHelp' => 'Received and paid cover the selected period. Funds and outstanding balances are as of the ending date. The transaction list below includes all dates.',

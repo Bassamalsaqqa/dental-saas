@@ -44,6 +44,8 @@ php spark routes | findstr /I "controlplane api/v1 api/search"
 
 ## UI and workflows
 
+- Read [PRODUCT.md](PRODUCT.md) first. Its permanent workflow contract applies to every feature. Preserve accepted behavior and include the listed regression evidence when changing shared controls.
+
 - Read `C:/Users/bassa/.agents/skills/ui-design-defaults/SKILL.md` and its BoardUI/shadcn routing. Detect the actual stack before installation; this app uses native CI4/PHP views, Tailwind 3 and Studio components. Do not introduce React/BoardUI into PHP views.
 - Read DESIGN.md and inspect the actual route, forms, scripts and permissions before editing. Preserve semantic tokens, readable type and shared components while questioning task architecture and misleading defaults.
 - Verify relevant desktop/tablet/mobile, EN/AR and RTL, keyboard/focus, dialogs, validation, loading/empty/error and recovery states. Historical coverage claims do not certify new changes.

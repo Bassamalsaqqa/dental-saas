@@ -224,7 +224,7 @@ document.addEventListener('DOMContentLoaded', async function() {
                 ? select.dataset.allowClear !== 'false'
                 : !select.required;
             const minimumInputLength = Number.isNaN(parseInt(select.dataset.minimumInputLength, 10))
-                ? 1
+                ? 0
                 : parseInt(select.dataset.minimumInputLength, 10);
             const delay = parseInt(select.dataset.delay) || 300;
             const limit = parseInt(select.dataset.limit) || null;
@@ -378,15 +378,6 @@ document.addEventListener('DOMContentLoaded', async function() {
             // Initialize Select2
             $(select).select2(select2Options);
             hideRedundantSelectChevron(select);
-
-            if (searchUrl && minimumInputLength === 0) {
-                $(select).on('select2:open', function() {
-                    const instance = $(this).data('select2');
-                    if (instance) {
-                        instance.trigger('query', { term: '', page: 1 });
-                    }
-                });
-            }
 
             if (dependsOnId) {
                 const depEl = document.getElementById(dependsOnId);
@@ -829,7 +820,7 @@ window.initAppSelects = async function initAppSelects(root) {
             const valueField = select.dataset.valueField || 'id';
             const textField = select.dataset.textField || 'text';
             const minimumInputLength = Number.isNaN(parseInt(select.dataset.minimumInputLength, 10))
-                ? 1
+                ? 0
                 : parseInt(select.dataset.minimumInputLength, 10);
             const dependsOnId = select.dataset.dependsOn || '';
             const dependsParam = select.dataset.dependsParam || 'parent_id';

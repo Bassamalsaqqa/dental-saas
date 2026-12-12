@@ -1,5 +1,9 @@
 # Work Program
 
+## Shared workflow correction — December 12
+
+[PRODUCT.md](../PRODUCT.md) governs the shared defaults. Current scope covers scheduling saves, visible actions, lists, bilingual browsing and full-history statements. Owner authorized publication and a source-only release after checks and fresh verified recovery. No database, clinic configuration or activation changes. Synthetic checks include routine hours, room creation, reviewed conflicts, restricted roles and a 1,200-invoice reconciliation. The operator lacked prescription access. A complete human Arabic review and every theme/role combination remain unverified.
+
 ## Current installed release — December 12
 
 Installed production is `a63d33c1215c1757bdb78607df87d44577c7a9d3` (tree `7377b7b32139ae902c983515b2bd775126d298fe`), with 73 tables / 84 migration records and maintenance OFF (`NORMAL_OPERATION`). `linkedScheduleAmendments` and `employeeSalaryPayees` are ON; `manualAppointmentContacts` remains false. PHP is 8.3.37; observed MariaDB is 12.3.4. The dated Finance workspace, account statements, reasoned linked-visit corrections and optional employee salary accounts are live under existing permissions. Original signed records, treating-clinician attribution and financial receipts remain unchanged; historical salary names are never linked automatically.

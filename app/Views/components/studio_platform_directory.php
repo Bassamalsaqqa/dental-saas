@@ -139,13 +139,7 @@
 <label for="platform-directory-length">
 <?= esc(lang('ActivityLog.show')) ?>
 </label>
-<select id="platform-directory-length">
-<?php foreach([10,25,50,100] as $count): ?>
-<option value="<?= $count ?>">
-<?= $count ?>
-</option>
-<?php endforeach; ?>
-</select>
+<select id="platform-directory-length"><?php include APPPATH . 'Views/components/page_sizes.php'; ?></select>
 </div>
 </footer>
 </section>
