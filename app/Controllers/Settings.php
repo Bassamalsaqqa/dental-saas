@@ -378,6 +378,16 @@ class Settings extends BaseController
 
     public function previewScheduleImpact()
     {
+        return $this->reviewSchedule(false);
+    }
+
+    public function saveSchedule()
+    {
+        return $this->reviewSchedule(true);
+    }
+
+    private function reviewSchedule(bool $saveIfClear)
+    {
         $clinicId = (int) session('active_clinic_id');
         $actorId = (int) ((new \App\Libraries\IonAuth())->getUserId() ?: 0);
         $input = (array) $this->request->getPost();
@@ -423,6 +433,22 @@ class Settings extends BaseController
             if ($db->transDepth!==0 || !$db->transBegin()) throw new \RuntimeException('Preview transaction failed.');
             $report = $impact->generateReport($db, $clinicId, $targetType, $dto, $targetId, true);
             if (!$db->transStatus() || !$db->transCommit()) throw new \RuntimeException('Preview transaction failed.');
+            // The preview route never writes. For a normal save, both writers check again
+            // under the clinic lock. A new conflict cannot be saved without its proof.
+            $routine = $targetType === 'provider_profile'
+                || ($targetType === 'clinic_hours' && ($dto['scheduling_mode'] ?? null)
+                    === (new \App\Services\ClinicSchedulingSettings($db))->mode($clinicId));
+            if ($saveIfClear && $routine && $report['after_conflicts_count'] === 0) {
+                $result = $targetType === 'provider_profile'
+                    ? (new \App\Services\ProviderScheduleService())->configureProfile($clinicId, $targetId, $dto, $actorId)
+                    : (new \App\Services\ClinicSchedulingConfigurationService())->configureHours($clinicId, $dto, $actorId);
+                $back = base_url('settings?tab=hours' . ($targetId ? '&provider_user_id=' . $targetId . '#provider-' . $targetId : ''));
+                if (empty($result['success'])) {
+                    return redirect()->to($back)->withInput()->with('error', $result['message'] ?? lang('DoctorScheduleSettings.saveFailed'));
+                }
+                $this->settingsService->reloadSettings();
+                return redirect()->to($back)->with('success', lang('DoctorScheduleSettings.saved'));
+            }
             $token = $impact->issueProof($clinicId, $actorId, $targetType, $dto, $report, $targetId);
             return $this->view('settings/schedule_impact_preview', [
                 'title' => lang('DoctorScheduleSettings.impactReport'), 'report' => $report,

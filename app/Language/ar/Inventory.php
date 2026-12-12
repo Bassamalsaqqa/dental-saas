@@ -140,7 +140,7 @@ return [
     'importSelected' => 'استيراد المحدد',
     'selectAll' => 'تحديد الكل',
     'clear' => 'مسح',
-    'filter' => 'تصفية',
+    'filter' => 'فلترة',
     'reset' => 'إعادة ضبط',
     'apply' => 'تطبيق',
     'openLowStock' => 'فتح نقص المخزون',
@@ -170,7 +170,7 @@ return [
     'totalMaterialCost' => 'إجمالي تكلفة المواد',
     'max' => 'الحد الأقصى',
     'insufficientStockAvailable' => 'المخزون المتاح غير كافٍ',
-    'pleaseSelectAtLeastOneItem' => 'يرجى اختيار صنف واحد على الأقل.',
+    'pleaseSelectAtLeastOneItem' => 'اختار صنف واحد على الأقل.',
     'recording' => 'جارٍ التسجيل...',
 
     // صفحة التفاصيل
@@ -267,11 +267,11 @@ return [
     // الجداول
     'processing' => 'جارٍ تحميل البيانات...',
     'emptyTable' => 'لا توجد سجلات',
-    'zeroRecords' => 'لا توجد نتائج مطابقة',
+    'zeroRecords' => 'ما في نتائج مطابقة',
     'lengthMenu' => '_MENU_',
     'info' => 'عرض _START_ إلى _END_ من أصل _TOTAL_ سجل',
     'infoEmpty' => 'لا توجد سجلات متاحة',
-    'infoFiltered' => '(تمت التصفية من أصل _MAX_ سجل)',
+    'infoFiltered' => '(تمت الفلترة من أصل _MAX_ سجل)',
     'search' => '',
     'searchPlaceholder' => 'بحث...',
     'paginate' => [
@@ -298,8 +298,8 @@ return [
     'itemDeletedSuccessfully' => 'تم حذف الصنف بنجاح.',
     'errorDeletingItem' => 'حدث خطأ أثناء حذف الصنف.',
     'noExpiredItems' => 'لا توجد أصناف منتهية.',
-    'noTemplatesMatched' => 'لا توجد قوالب مطابقة لعوامل التصفية.',
-    'movementsEmpty' => 'لا توجد حركات مطابقة لعوامل التصفية الحالية.',
+    'noTemplatesMatched' => 'لا توجد قوالب مطابقة لالفلاتر.',
+    'movementsEmpty' => 'لا توجد حركات مطابقة لالفلاتر الحالية.',
     'deleteInventoryConfirm' => 'هل أنت متأكد من حذف هذا الصنف؟ لا يمكن التراجع عن هذا الإجراء.',
     'requestedReorderQuantity' => 'الكمية المطلوبة:',
     'failedToAddToReorderList' => 'تعذر الإضافة إلى قائمة إعادة الطلب.',
@@ -308,7 +308,7 @@ return [
     'reorderQtyLabel' => 'الكمية المطلوبة',
     'reorderQtyHelp' => 'اختر عدد الوحدات التي تريد شراءها.',
     'saveToReorderList' => 'حفظ في قائمة إعادة الطلب',
-    'enterValidQuantity' => 'يرجى إدخال كمية صحيحة.',
+    'enterValidQuantity' => 'أدخل كمية صحيحة.',
     'removeSupplierMappingConfirm' => 'هل تريد إزالة بيانات هذا المورد؟',
     'removeReorderLineConfirm' => 'هل تريد إزالة هذا السطر من إعادة الطلب؟',
     'lotBatchNumberOptional' => 'رقم التشغيلة أو الدفعة (اختياري):',
@@ -317,8 +317,8 @@ return [
     'quantityCannotBeNegative' => 'لا يمكن أن تكون الكمية أقل من صفر.',
     'minimumQuantityCannotBeNegative' => 'لا يمكن أن يكون الحد الأدنى أقل من صفر.',
     'unitPriceCannotBeNegative' => 'لا يمكن أن يكون سعر الوحدة أقل من صفر.',
-    'enterValidQuantities' => 'يرجى إدخال كميات صحيحة.',
-    'enterValidUnitPrice' => 'يرجى إدخال سعر وحدة صحيح.',
+    'enterValidQuantities' => 'أدخل كميات صحيحة.',
+    'enterValidUnitPrice' => 'أدخل سعر وحدة صحيح.',
 
     // متفرقات
     'date' => 'التاريخ',

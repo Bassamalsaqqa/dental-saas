@@ -8,6 +8,8 @@ use CodeIgniter\Database\BaseConnection;
 /** Composes two dated positions over the same obligations used by Finance reports. */
 final class FinanceStatementReadService
 {
+    public const PAGE_SIZE = 100;
+
     public function __construct(private BaseConnection $db)
     {
     }
@@ -28,7 +30,8 @@ final class FinanceStatementReadService
             ->where("TRIM(COALESCE(counterparty_name, '')) <> ''", null, false);
     }
 
-    public function accounts(int $clinic, string $kind, string $query, ?int $id = null, ?string $asOf = null): array
+    public function accounts(int $clinic, string $kind, string $query, ?int $id = null, ?string $asOf = null,
+        int $offset = 0, int $limit = self::PAGE_SIZE): array
     {
         if ($kind === 'employee') {
             if (!(new FinanceEmployeePayees($this->db))->ready()) {
@@ -44,7 +47,7 @@ final class FinanceStatementReadService
             if ($query !== '') {
                 $builder->groupStart()->like('e.display_name', $query)->orLike('e.reference_code', $query)->groupEnd();
             }
-            return $builder->orderBy('e.display_name')->orderBy('e.employee_id')->limit(50)->get()->getResultArray();
+            return $builder->orderBy('e.display_name')->orderBy('e.employee_id')->limit($limit, $offset)->get()->getResultArray();
         }
         if ($kind === 'salary') {
             if ($asOf !== null) {
@@ -62,7 +65,7 @@ final class FinanceStatementReadService
                 }
                 ksort($found, SORT_STRING);
                 if ($found) {
-                    return array_slice(array_values($found), 0, 50);
+                    return array_slice(array_values($found), $offset, $limit);
                 }
                 // A later salary can be the selected account even when its period has no documents.
             }
@@ -75,7 +78,7 @@ final class FinanceStatementReadService
             }
             return $builder->select('MIN(id) id, MIN(counterparty_name) name', false)
                 ->groupBy('BINARY counterparty_name', false)->orderBy('name')->orderBy('id')
-                ->limit(50)->get()->getResultArray();
+                ->limit($limit, $offset)->get()->getResultArray();
         }
 
         $name = "TRIM(CONCAT_WS(' ', first_name, last_name))";
@@ -106,7 +109,7 @@ final class FinanceStatementReadService
             }
         }
         return $builder->orderBy('name')->orderBy($kind === 'provider' ? 'users.id' : 'id')
-            ->limit(50)->get()->getResultArray();
+            ->limit($limit, $offset)->get()->getResultArray();
     }
 
     private function positions(int $clinic, string $kind, int|string $account, string $date, string $baseCurrency): array
@@ -176,8 +179,14 @@ final class FinanceStatementReadService
 
     private function readStatement(int $clinic, string $kind, int|string $account, string $start, string $end, string $baseCurrency): array
     {
-        $previous = (new \DateTimeImmutable($start))->modify('-1 day')->format('Y-m-d');
-        [$opening, $openingGap] = $this->positions($clinic, $kind, $account, $previous, $baseCurrency);
+        // Without a lower bound every document belongs to the statement, including settled ones.
+        [$opening, $openingGap] = [[], false];
+        if ($start === '' || $start === '1000-01-01') {
+            $start = '1000-01-01';
+        } else {
+            $previous = (new \DateTimeImmutable($start))->modify('-1 day')->format('Y-m-d');
+            [$opening, $openingGap] = $this->positions($clinic, $kind, $account, $previous, $baseCurrency);
+        }
         [$closing, $closingGap] = $this->positions($clinic, $kind, $account, $end, $baseCurrency);
         $cash = new FinanceCashReadService($this->db);
         $events = $cash->accountEvents($clinic, $start, $end, $kind, $account);

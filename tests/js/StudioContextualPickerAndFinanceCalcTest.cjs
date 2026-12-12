@@ -640,3 +640,14 @@ class MockNode {
 
   console.log('StudioContextualPickerAndFinanceCalcTest: finance-calc charge preservation, contextual booking non-auto-open, keyboard/manual search, >=44px CSS touch-target rules, and modal reconciliation date binding passed.');
 })().catch(err => { console.error(err); process.exitCode = 1; });
+
+// The shared list control renders a single 100-row default for all consumers.
+{
+  const { execFileSync } = require('node:child_process');
+  const sizes = execFileSync('php', [path.join(root, 'app/Views/components/page_sizes.php')], { encoding: 'utf8' });
+  assert.equal((sizes.match(/selected/g) || []).length, 1);
+  assert.match(sizes, /value="100" selected/);
+  for (const view of ['patient/index', 'examination/index', 'treatment/index', 'prescription/index', 'components/studio_money_table']) {
+    assert.ok(fs.readFileSync(path.join(root, 'app/Views', view + '.php'), 'utf8').includes('components/page_sizes'), view);
+  }
+}

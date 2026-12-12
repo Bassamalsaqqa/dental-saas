@@ -598,7 +598,7 @@
     const ledgerTemplate = document.getElementById('ledger-rows');
     const ledgerRows = ledgerTemplate ? Array.from(ledgerTemplate.content.querySelectorAll('tr')) : null;
     const ledgerPages = document.getElementById('ledger-pages');
-    const ledgerPageSize = 50;
+    const ledgerPageSize = 100;
     let ledgerOffset = 0;
     function drawLedger(offset) {
         const matches = ledgerRows.filter(row => row.style.display !== 'none');

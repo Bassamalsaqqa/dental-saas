@@ -16,12 +16,12 @@ app/Controllers/FileController.php:316:            $setting = $db->table('settin
 app/Controllers/FileController.php:387:        return $db->table('patients')
 
 # Scoped report/history projections and clinic-id-bound settlement locks/updates under routed finance view/edit authority and checked transactions.
-app/Controllers/Finance.php:1791:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')
-app/Controllers/Finance.php:1862:        $rows = $this->db->table('provider_payout_payments ppp')
-app/Controllers/Finance.php:3252:        return $this->db->query(
-app/Controllers/Finance.php:3495:            $finance = $this->db->query(
-app/Controllers/Finance.php:3665:            $finance = $this->db->query(
-app/Controllers/Finance.php:3995:        return (bool) $this->db->table('finances')
+app/Controllers/Finance.php:1793:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')
+app/Controllers/Finance.php:1864:        $rows = $this->db->table('provider_payout_payments ppp')
+app/Controllers/Finance.php:3261:        return $this->db->query(
+app/Controllers/Finance.php:3504:            $finance = $this->db->query(
+app/Controllers/Finance.php:3674:            $finance = $this->db->query(
+app/Controllers/Finance.php:4004:        return (bool) $this->db->table('finances')
 
 # Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
 app/Controllers/Inventory.php:485:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
@@ -29,8 +29,8 @@ app/Controllers/Inventory.php:491:                $history = $this->db->query(
 app/Controllers/Inventory.php:639:        $paymentRows = $this->db->table('finance_payments fp')
 
 # Settings authority; canonical active clinic roster and clinic-scoped profiles.
-app/Controllers/Settings.php:627:        $rows = $db->table('clinic_users cu')->select('u.id AS user_id, u.first_name, u.last_name, u.email, r.slug AS role_slug')
-app/Controllers/Settings.php:632:        if ($ready) foreach ($db->table('clinic_provider_profiles')->where('clinic_id', $clinicId)->get()->getResultArray() as $profile) $profiles[(int) $profile['user_id']] = $profile;
+app/Controllers/Settings.php:653:        $rows = $db->table('clinic_users cu')->select('u.id AS user_id, u.first_name, u.last_name, u.email, r.slug AS role_slug')
+app/Controllers/Settings.php:658:        if ($ready) foreach ($db->table('clinic_provider_profiles')->where('clinic_id', $clinicId)->get()->getResultArray() as $profile) $profiles[(int) $profile['user_id']] = $profile;
 
 # Treatments-edit authority; checked parent-lock transaction and clinic/id-bound NOWAIT current identity validation.
 app/Controllers/Treatment.php:694:            $lockedQuery = $this->db->query(

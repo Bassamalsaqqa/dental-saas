@@ -128,7 +128,7 @@ return [
     'datatable_no_examinations_found' => 'لم يتم العثور على فحوصات',
     'datatable_info' => 'عرض _START_ إلى _END_ من أصل _TOTAL_ فحص',
     'datatable_info_empty' => 'لا توجد فحوصات متاحة',
-    'datatable_info_filtered' => '(مصفاة من أصل _MAX_ فحص)',
+    'datatable_info_filtered' => '(بعد الفلترة من أصل _MAX_ فحص)',
     'datatable_search_placeholder' => 'ابحث في الفحوصات...',
     'first' => 'الأول',
     'last' => 'الأخير',

@@ -44,7 +44,7 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
         <?php foreach (['start_date' => [$start, 'startDate'], 'end_date' => [$end, 'endDate']] as $name => [$value, $label]): ?>
             <div class="form-field">
                 <label for="<?= $name ?>"><?= esc(lang('Finance.' . $label)) ?></label>
-                <input type="date" name="<?= $name ?>" id="<?= $name ?>" value="<?= esc($value, 'attr') ?>" required dir="ltr">
+                <input type="date" name="<?= $name ?>" id="<?= $name ?>" value="<?= esc($value, 'attr') ?>" dir="ltr">
             </div>
         <?php endforeach ?>
         <?php if ($account && $kind === 'provider' && ($statement_currencies || $statement_currency !== '')): ?>
@@ -61,6 +61,9 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
             </div>
         <?php endif ?>
         <button class="button primary" type="submit"><?= esc(lang('Finance.filter')) ?></button>
+        <?php if ($start !== '' || $end !== ''): ?>
+            <a class="button secondary" href="<?= esc($url(['start_date' => '', 'end_date' => '']), 'attr') ?>"><?= esc(lang('Finance.allHistory')) ?></a>
+        <?php endif ?>
         <?php if ($account): ?>
             <a class="button secondary" href="<?= esc($url(['account' => '', 'currency' => '']), 'attr') ?>"><?= esc(lang('Finance.statementChooseAccount')) ?></a>
         <?php endif ?>
@@ -69,21 +72,21 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
     <?php if ($kind === 'provider'): ?><p class="money-context-note"><?= esc(lang('Finance.providerStatementScope')) ?> <a href="<?= base_url('finance/payouts') ?>"><?= esc(lang('Studio.providerBalances')) ?></a></p><?php endif ?>
     <?php if ($account): ?>
         <?= view('finance/partials/statement_results', array_merge($this->getData(), [
-            'rows' => array_slice($statement['rows'], ($page - 1) * 50, 50),
+            'rows' => array_slice($statement['rows'], ($page - 1) * $page_size, $page_size),
             'interactive' => true,
-            'events' => array_slice($statement['events'], ($event_page - 1) * 50, 50),
+            'events' => array_slice($statement['events'], ($event_page - 1) * $page_size, $page_size),
             'statement_return' => 'finance/statements?' . http_build_query(array_replace($filters, ['q' => '', 'page' => $page, 'event_page' => $event_page])),
         ])) ?>
-        <?php if ($page > 1 || count($statement['rows']) > $page * 50): ?>
+        <?php if ($page > 1 || count($statement['rows']) > $page * $page_size): ?>
             <nav class="money-export-actions" aria-label="<?= esc(lang('Studio.pageSize'), 'attr') ?>">
-                <?php if ($page > 1): ?><a class="button secondary" href="<?= esc($url(['page' => $page - 1]), 'attr') ?>"><?= esc(lang('Finance.previous')) ?></a><?php endif ?>
-                <?php if (count($statement['rows']) > $page * 50): ?><a class="button secondary" href="<?= esc($url(['page' => $page + 1]), 'attr') ?>"><?= esc(lang('Finance.next')) ?></a><?php endif ?>
+                <?php if ($page > 1): ?><a class="button secondary" href="<?= esc($url(['event_page' => $event_page, 'page' => $page - 1]), 'attr') ?>"><?= esc(lang('Finance.previous')) ?></a><?php endif ?>
+                <?php if (count($statement['rows']) > $page * $page_size): ?><a class="button secondary" href="<?= esc($url(['event_page' => $event_page, 'page' => $page + 1]), 'attr') ?>"><?= esc(lang('Finance.next')) ?></a><?php endif ?>
             </nav>
         <?php endif ?>
-        <?php if ($event_page > 1 || count($statement['events']) > $event_page * 50): ?>
+        <?php if ($event_page > 1 || count($statement['events']) > $event_page * $page_size): ?>
             <nav class="money-export-actions" aria-label="<?= esc(lang('Finance.statementEvents'), 'attr') ?>">
                 <?php if ($event_page > 1): ?><a class="button secondary" href="<?= esc($url(['event_page' => $event_page - 1, 'page' => $page]) . '#statement-events', 'attr') ?>"><?= esc(lang('Finance.previous')) ?></a><?php endif ?>
-                <?php if (count($statement['events']) > $event_page * 50): ?><a class="button secondary" href="<?= esc($url(['event_page' => $event_page + 1, 'page' => $page]) . '#statement-events', 'attr') ?>"><?= esc(lang('Finance.next')) ?></a><?php endif ?>
+                <?php if (count($statement['events']) > $event_page * $page_size): ?><a class="button secondary" href="<?= esc($url(['event_page' => $event_page + 1, 'page' => $page]) . '#statement-events', 'attr') ?>"><?= esc(lang('Finance.next')) ?></a><?php endif ?>
             </nav>
         <?php endif ?>
     <?php else: ?>
@@ -99,7 +102,12 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
                         <li><a class="button secondary" href="<?= esc($url(['account' => (int) $entry['id']]), 'attr') ?>"><?= esc($entry['name'] . (isset($entry['code']) ? ' · ' . $entry['code'] : '')) ?></a></li>
                     <?php endforeach ?>
                 </ul>
-                <?php if (count($accounts) === 50): ?><p><?= esc(lang('Finance.statementSearchNarrow')) ?></p><?php endif ?>
+            <?php endif ?>
+            <?php if ($account_page > 1 || $has_more_accounts): ?>
+                <nav class="money-export-actions" aria-label="<?= esc(lang('Finance.statementChooseAccount'), 'attr') ?>">
+                    <?php if ($account_page > 1): ?><a class="button secondary" href="<?= esc($url(['account_page' => $account_page - 1]), 'attr') ?>"><?= esc(lang('Finance.previous')) ?></a><?php endif ?>
+                    <?php if ($has_more_accounts): ?><a class="button secondary" href="<?= esc($url(['account_page' => $account_page + 1]), 'attr') ?>"><?= esc(lang('Finance.next')) ?></a><?php endif ?>
+                </nav>
             <?php endif ?>
             <?php if ($kind === 'salary'): ?><p><?= esc(lang('Finance.statementSalaryHistory')) ?></p><?php endif ?>
         </section>

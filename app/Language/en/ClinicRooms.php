@@ -8,7 +8,7 @@ return [
     'bookingHelp' => 'Clinic hours apply. Choose the doctor and room separately.',
 
     'title' => 'Treatment rooms',
-    'help' => 'Room names are separate from legacy booking labels. Existing appointments keep their recorded names.',
+    'help' => 'Name each room so staff can recognize it. Existing bookings keep their original names.',
     'name' => 'Room name', 'newName' => 'New room name',
     'active' => 'Active', 'retired' => 'Retired', 'rename' => 'Save name',
     'reactivate' => 'Reactivate', 'create' => 'Add room',

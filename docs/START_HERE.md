@@ -4,6 +4,8 @@ This is the authoritative active document map for Denta+. Read only the document
 
 ## Start Here
 
+Read the [permanent product and workflow specification](../PRODUCT.md) before changing any workflow.
+
 | Need | Source |
 |---|---|
 | Developer Onboarding & Architecture Boundaries | `DEVELOPER_ONBOARDING.md` |

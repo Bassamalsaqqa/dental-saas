@@ -2,6 +2,8 @@
 
 namespace App\Controllers;
 
+use App\Services\FinanceStatementReadService;
+
 use App\Models\{AppointmentModel, FinanceModel};
 use App\Models\FinancePaymentModel;
 use App\Models\FileAttachmentModel;
@@ -2406,7 +2408,7 @@ class Finance extends BaseController
         $eventQuery = $this->cashEventQuery();
         $eventDirection = $this->cashEventDirection();
         $eventSize = (int) $this->request->getGet('event_size');
-        $eventSize = in_array($eventSize, [25, 50, 100], true) ? $eventSize : 25;
+        $eventSize = in_array($eventSize, [25, 50, 100], true) ? $eventSize : 100;
         $events = \App\Services\FinanceCashReadService::filterEvents($ledger['rows'], $eventQuery, $eventDirection);
         $eventCount = count($events);
         $eventPage = max(1, min((int) ceil($eventCount / $eventSize), (int) $this->request->getGet('event_page')));
@@ -2463,14 +2465,16 @@ class Finance extends BaseController
         if ($clinic <= 0 || !$this->hasActorPermission('finance', 'view')) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
-        $today = new \DateTimeImmutable('now', new \DateTimeZone(settings()->get('timezone', 'Asia/Hebron')));
         $read = fn(string $key): string => is_string($this->request->getGet($key)) ? $this->request->getGet($key) : '';
         $kind = $read('kind') ?: 'patient';
         $accountId = $read('account');
         $currency = $read('currency');
         $query = mb_substr(trim($read('q')), 0, 100);
-        $start = $read('start_date') ?: $today->format('Y-m-01');
-        $end = $read('end_date') ?: $today->format('Y-m-d');
+        $start = $read('start_date');
+        $end = $read('end_date');
+        $through = $end !== '' ? $end : '9999-12-31';
+        $accountPage = max(1, min(1000000, (int) $this->request->getGet('account_page')));
+        $pageSize = FinanceStatementReadService::PAGE_SIZE;
         $validDate = static function (string $date): bool {
             $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
             return $day && $day->format('Y-m-d') === $date;
@@ -2480,18 +2484,18 @@ class Finance extends BaseController
             || ($kind === 'employee' && !$employeeDirectory->ready())
             || ($accountId !== '' && !ctype_digit($accountId))
             || ($currency !== '' && ($kind !== 'provider' || !preg_match('/^(?:[A-Z]{3}|UNKNOWN)$/D', $currency)))
-            || !$validDate($start) || $start < '1000-01-02'
-            || !$validDate($end) || $start > $end) {
+            || ($start !== '' && (!$validDate($start) || $start < '1000-01-01'))
+            || !$validDate($through) || $through < '1000-01-01' || $start > $through) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException(lang('Finance.statementInvalidFilters'));
         }
         $service = new \App\Services\FinanceStatementReadService($this->db);
-        $account = $accountId !== '' ? ($service->accounts($clinic, $kind, '', (int) $accountId, $end)[0] ?? null) : null;
+        $account = $accountId !== '' ? ($service->accounts($clinic, $kind, '', (int) $accountId, $through)[0] ?? null) : null;
         if ($accountId !== '' && $account === null) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
         $base = \App\Services\ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
         $scope = $kind === 'salary' ? ($account['name'] ?? '') : (int) ($account['id'] ?? 0);
-        $statement = $account ? $service->statement($clinic, $kind, $scope, $start, $end, $base) : null;
+        $statement = $account ? $service->statement($clinic, $kind, $scope, $start, $through, $base) : null;
 
         $statementCurrencies = array_values(array_unique(array_merge(
             array_keys($statement['totals'] ?? []),
@@ -2506,7 +2510,12 @@ class Finance extends BaseController
             }
         }
 
+        $accounts = $account ? [] : $service->accounts($clinic, $kind, $query, asOf: $through,
+            offset: ($accountPage - 1) * $pageSize, limit: $pageSize + 1);
         return [
+            'page_size' => $pageSize,
+            'account_page' => $accountPage,
+            'has_more_accounts' => count($accounts) > $pageSize,
             'title' => lang('Finance.accountStatements'),
             'statement_currency' => $currency,
             'statement_currencies' => $statementCurrencies,
@@ -2516,7 +2525,7 @@ class Finance extends BaseController
             'end' => $end,
             'account' => $account,
             'account_scope' => $scope,
-            'accounts' => $account ? [] : $service->accounts($clinic, $kind, $query, asOf: $end),
+            'accounts' => array_slice($accounts, 0, $pageSize),
             'filters' => ['kind' => $kind, 'account' => $accountId, 'q' => $query, 'start_date' => $start, 'end_date' => $end, 'currency' => $currency],
             'statement' => $statement,
             'base_currency' => $base,
@@ -2532,8 +2541,8 @@ class Finance extends BaseController
     public function statements()
     {
         $data = $this->statementData();
-        $data['page'] = max(1, min((int) ceil(count($data['statement']['rows'] ?? []) / 50), (int) $this->request->getGet('page')));
-        $data['event_page'] = max(1, min((int) ceil(count($data['statement']['events'] ?? []) / 50), (int) $this->request->getGet('event_page')));
+        $data['page'] = max(1, min((int) ceil(count($data['statement']['rows'] ?? []) / $data['page_size']), (int) $this->request->getGet('page')));
+        $data['event_page'] = max(1, min((int) ceil(count($data['statement']['events'] ?? []) / $data['page_size']), (int) $this->request->getGet('event_page')));
         $data['current_settlements'] = $data['account'] && $this->hasActorPermission('finance', 'edit')
             ? (new \App\Services\FinanceStatementReadService($this->db))->currentSettlements(
                 (int) session()->get('active_clinic_id'), $data['kind'], $data['account_scope'], $data['base_currency']

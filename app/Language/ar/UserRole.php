@@ -125,7 +125,7 @@ return [
     'rolesAndPermissions' => 'الأدوار والصلاحيات',
     'rolesColon' => 'الأدوار:',
     'searchDepartments' => 'البحث في الأقسام',
-    'searchFilterUsers' => 'البحث وتصفية المستخدمين',
+    'searchFilterUsers' => 'البحث وفلترة المستخدمين',
     'searchRoles' => 'البحث في الأدوار',
     'searchUsers' => 'ابحث عن المستخدمين...',
     'selectDepartment' => 'اختر القسم',
@@ -254,5 +254,5 @@ return [
     'membershipOperationDenied' => 'تعذر تغيير الوصول إلى العيادة. تحقق من صلاحياتك وحالة العضوية الحالية.',
     'removeClinicAccess' => 'إزالة الوصول إلى العيادة',
     'confirmRemoveClinicAccess' => 'هل تريد إزالة الوصول إلى هذه العيادة؟ سيُحفظ الحساب والسجل السابق.',
-    'membershipClinicRoleRequired' => 'يرجى اختيار عيادة ودور صالحين.',
+    'membershipClinicRoleRequired' => 'اختار عيادة ودور صالحين.',
 ];

@@ -5,7 +5,9 @@ $amount = static fn(?float $value): string => $value === null
 ?>
 <section class="record-panel">
     <h2><?= esc($account['name'] . (isset($account['code']) ? ' · ' . $account['code'] : '')) ?></h2>
-    <p><bdi dir="ltr"><?= esc($start . ' – ' . $end) ?></bdi>
+    <p><?php if (!$start && !$end): ?><?= esc(lang('Finance.allHistory')) ?><?php endif ?>
+        <?php if ($start): ?><?= esc(lang('Finance.startDate')) ?> <bdi><?= esc($start) ?></bdi><?php endif ?>
+        <?php if ($end): ?><?= esc(lang('Finance.endDate')) ?> <bdi><?= esc($end) ?></bdi><?php endif ?>
         <?php if ($statement_currency !== ''): ?>
             · <bdi><?= esc($statement_currency === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $statement_currency) ?></bdi>
         <?php endif ?>

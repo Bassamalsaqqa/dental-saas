@@ -130,13 +130,7 @@
 <label for="pageSize">
 <?= esc(lang('ActivityLog.show')) ?>
 </label>
-<select id="pageSize">
-<?php foreach([10,25,50,100] as $size): ?>
-<option value="<?= $size ?>" <?= $size===50?'selected':'' ?>>
-<?= $size ?>
-</option>
-<?php endforeach; ?>
-</select>
+<select id="pageSize"><?php include APPPATH . 'Views/components/page_sizes.php'; ?></select>
 </div>
 </footer>
 </section>

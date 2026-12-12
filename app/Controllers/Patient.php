@@ -457,7 +457,7 @@ class Patient extends BaseController
                     'phone' => $patient['phone'] ?? '',
                     'status' => $patient['status'] ?? 'active',
                     'examinations' => $examinationCount,
-                    'date_of_birth' => $dateOfBirth ? formatDate($dateOfBirth) : '',
+                    'date_of_birth' => $dateOfBirth && $dateOfBirth !== '0000-00-00' ? formatDate($dateOfBirth) : '',
                     'created_at' => $createdAt ? formatDateTime($createdAt) : ''
                 ];
             }
