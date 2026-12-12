@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-12 — Clinic workflow and performance release (`a247a023`)
+
+Staff can reach a doctor’s availability from the profile. Reception can search daily appointments by name or patient number and find linked schedule corrections. The patient workspace separates invoice payments from other receipts. Supplier selection restores manual entry when cleared. Shared forms replace duplicate page implementations. The provider directory checks access once per type, and settings loads the selected section. The scaled synthetic directory request fell from 656 ms to 39 ms median. Other results and verification limits are in [the work program](WORK_PROGRAM.md). No schema or configuration changes.
+
 ## 2026-12-10 — Finance summary access regression and release closure
 
 The simple five-figure Finance overview remains available under `finance:view`; detailed Reports retain their permission and plan gates. Two regressions verify nonzero same-clinic totals, Reports-disabled denial, no settlement/export authority and foreign-tenant protection (24 SQL HTTP tests / 433 assertions passed). No application code, production configuration or business records changed in this documentation/test-only closure.

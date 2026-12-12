@@ -1,12 +1,16 @@
 # Work Program
 
-## Current installed release — December 10
+## Current installed release — December 12
 
-Installed production is `f3849e74cfccc91146766b609c6fbf9e3cf48bb5` (tree `3b5618f5a9c87f4a71b803a8c96cdb8fe5968b22`), with 73 tables / 84 migration records and maintenance OFF (`NORMAL_OPERATION`). `linkedScheduleAmendments` and `employeeSalaryPayees` are ON; `manualAppointmentContacts` remains false. PHP is 8.3.37; observed MariaDB is 12.3.4. The dated Finance workspace, account statements, reasoned linked-visit corrections and optional employee salary accounts are live under existing permissions. Original signed records, treating-clinician attribution and financial receipts remain unchanged; historical salary names are never linked automatically.
+Installed production is `a247a0239c3e0ce9891246bf17cb3394909ad24d` (tree `7b39fb00029cfde1e021a129d4c4447f4a6f7a51`), with 73 tables / 84 migration records and maintenance OFF (`NORMAL_OPERATION`). `linkedScheduleAmendments` and `employeeSalaryPayees` are ON; `manualAppointmentContacts` remains false. PHP is 8.3.37; observed MariaDB is 12.3.4. The dated Finance workspace, account statements, reasoned linked-visit corrections and optional employee salary accounts are live under existing permissions. Original signed records, treating-clinician attribution and financial receipts remain unchanged; historical salary names are never linked automatically.
 
-## December 12 development — local candidate against `f6ace786`
+## December 12 release — measured against `f6ace786`
 
-This work has no release, migration or configuration change. The December 10 installed state above is the last verified release.
+Merged `52f75fe5` into the GitHub default release branch at `a247a023`. Production reopened on that exact source at 05:02:21 UTC with the original front controller and unchanged configuration. The 92-path release included 24 verified removals. There was no DDL. Huda reviewed the source changes independently. Hostinger PHP 8.3 lint passed for 54 installed PHP files and six controls.
+
+Checkpoint `denta-checkpoint-20261212T045917Z` passed an isolated restore of 73 tables, 84 migrations, 10,236 rows and 97 durable files. Database and file streams were sequential. Fresh comparisons under maintenance verified all 10,236 rows, table definitions, history and settings after application and after authenticated checks. Six routes passed in both languages. After reopening, 13 authenticated Arabic pages returned HTTP 200, four JS assets matched their source, the unauthenticated appointments API returned JSON 401, and three quarantined paths returned 404. The gate was revoked and disposable session files were retired.
+
+The installed release and all vaults remain available. Retired 436,156 KiB of redundant Hostinger checkouts and bundles for four superseded stages after checking ancestry, references and off-host copies. Verified the local QA archive against 7,099 files before retiring the working copies. The interrupted QA runtime was already stopped. The private release receipt is at `~/.denta-release-a247a023/release-receipt.json`.
 
 - Staff onboarding now explains doctor eligibility and links the selected clinician to availability. The existing role and provider profile rules decide bookability. Pauses and clinic scheduling mode still apply. Appointment search uses the returned patient fields. Calendar counts and report groups share the effective schedule. Eligible linked visits expose the correction action.
 - The patient workspace directs a single outstanding invoice to payment and multiple invoices to the account statement. Other receipts remain separate. Choosing a supplier displays the linked name and clearing it restores manual entry. Provider splits use one cacheable script. Financial cutoff dates remain distinct.
@@ -43,7 +47,7 @@ Only the scaled directory crossed 80% median reduction (94.1%). Patient HTML fel
 - The historical frontend rebuild guard against `29dce746` reports 89 source differences. They include changes to Providers and Odontogram from this work. No views remain unregistered. Keep the historical pins intact.
 - Settings loads subscription, kiosk, availability and channel data only for the selected tab. All 20 paired settings links returned HTTP 200. After port, token and asset timestamp normalization, 19 matched and hours showed the planned doctor controls.
 - Browser checks covered English and Arabic desktop, tablet and mobile before the final search and count changes. Both split drawers calculated correctly. Directory filters, payment targets, booking forms, inventory and selected doctor settings were inspected. Final paired HTTP checks covered the updated sources. The fixture lacked dashboard, clinical creation, staff profile and view-only coverage. A separate PHP rendering probe with stubbed nested views compared controller-facing form controls and scripts for all six pairs and linked correction mode, allowing explicit non-submit button types. The availability partial disabled view-only controls and omitted submission. The first QA runtime exited unexpectedly and its processes were verified absent. A fresh isolated run completed, stopped cleanly and archived its synthetic database with file verification.
-- Private settings and repeat evidence lives in `/home/t3dev/.denta-dec12-perf-settings-CcXYh95D`. Initial evidence lives in `~/.denta-dec12-perf-root-0kdHQG9Y` and `~/.denta-dec12-perf-0p5rr925/QA_HANDOFF.md`. Before release, exercise staff, clinical and view-only paths with appropriate synthetic roles and profile report detail and statement latency with a larger ledger.
+- Private settings and repeat evidence lives in `/home/t3dev/.denta-dec12-perf-settings-CcXYh95D`. Initial evidence lives in `~/.denta-dec12-perf-root-0kdHQG9Y` and `~/.denta-dec12-perf-0p5rr925/QA_HANDOFF.md`. Next verification should exercise staff, clinical and view-only paths with appropriate synthetic roles and profile report detail and statement latency with a larger ledger.
 
 ## December 10 campaign completed
 
@@ -52,7 +56,7 @@ Only the scaled directory crossed 80% median reduction (94.1%). Patient HTML fel
 - Searchable dated patient, supplier, provider and salary statements reuse existing payment services with print/CSV. Optional explicit employees and salary links are enabled; old free-text payees remain unlinked. Inventory receipt-to-bill reuse prevents duplicate bills without turning stock receipt into a payment.
 - The exact two additive migrations completed once: 73 tables / 84 history records. The native parent compatibility and metadata JOIN performance blockers were resolved without changing customer parent columns or weakening validation. Both global flags passed separate activation checks; manual appointment contacts remain OFF. No further performance campaign, speculative accounting features or broad redesign is open.
 
-## Verification and operating limits
+## December 10 verification and operating limits
 
 Root independently reviewed the source diff, metadata fixtures, 127 sealed preparation artifacts, packet checksums, physical recovery, exact ENV variants and single-pin guards. Root passed 5 tests / 646 assertions; Huda preserved 353 canonical PHP tests / 4,688 assertions, five JS suites, 28 isolated SQL tests / 440 assertions and 100 private release-generator checks. Earlier independent financial raw-record reconciliation, actual synthetic saves, concurrency/commit-fault tests and EN/AR desktop/mobile journeys remain preserved evidence.
 
@@ -62,9 +66,9 @@ Normal EN desktop/AR mobile full-navigation employee-directory and optional sala
 
 ## Current recovery and evidence
 
-Use installed `f3849e74` / `3b5618f5`, actual 73/84 schema/history and the matching current ENV guard for future exact-source packets. Both staged migrations are already applied. Old 70/82 helpers and pre-expansion source rollback must not be used. Preserve evidence tables and compatible readers; fix forward without rewriting clinical/financial history.
+Use installed `a247a023` / `7b39fb00`, actual 73/84 schema/history and the matching current ENV guard for future exact-source packets. Both staged migrations are already applied. Old 70/82 helpers and pre-expansion source rollback must not be used. Preserve evidence tables and compatible readers; fix forward without rewriting clinical/financial history.
 
-Private 0600 evidence: `/home/t3dev/.denta-release-f3849e74-phase73_84/` (root GO, review inventory, preparation/source and activation receipts); `/home/t3dev/recovery-backup-dental-f3849e74/` (candidate-bound encrypted checkpoint); separate `/home/t3dev/recovery-keys-dental-f3849e74/`; `/home/t3dev/.denta-restore-verify-f3849e74-phase73_84/` (actual 73/84/10,207 rows/125 durable files restore and plaintext teardown). Original DDL preservation and stopped-attempt receipts remain in `/home/t3dev/.denta-release-97b1cb6f/ddl-execution/`. Never commit credentials, records, dumps, cookies or recovery keys.
+December 10 private evidence: `/home/t3dev/.denta-release-f3849e74-phase73_84/` (root GO, review inventory, preparation/source and activation receipts); `/home/t3dev/recovery-backup-dental-f3849e74/` (candidate-bound encrypted checkpoint); separate `/home/t3dev/recovery-keys-dental-f3849e74/`; `/home/t3dev/.denta-restore-verify-f3849e74-phase73_84/` (actual 73/84/10,207 rows/125 durable files restore and plaintext teardown). Original DDL preservation and stopped-attempt receipts remain in `/home/t3dev/.denta-release-97b1cb6f/ddl-execution/`. Never commit credentials, records, dumps, cookies or recovery keys.
 
 ## December 10 housekeeping and remaining work
 

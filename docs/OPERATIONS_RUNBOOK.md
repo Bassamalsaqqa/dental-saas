@@ -1,6 +1,6 @@
 # Operations Runbook
 
-**Current expanded baseline: installed `f3849e74` / `3b5618f5`, 73 tables / 84 history records, normal operation; both reviewed new-write flags ON, manual appointment contacts OFF.** Use [PROJECT_STATE](PROJECT_STATE.md). The metadata slowdown is corrected. Use only a fresh current-base phase73/84 packet and the matching current ENV guards; old70/82 helpers, blanket migration, down/drop and pre-expansion recovery are unsafe.
+**Current expanded baseline: installed `a247a023` / `7b39fb00`, 73 tables / 84 history records, normal operation; both reviewed new-write flags ON, manual appointment contacts OFF.** Use [PROJECT_STATE](PROJECT_STATE.md). The metadata slowdown is corrected. Use only a fresh current-base phase73/84 packet and the matching current ENV guards; old70/82 helpers, blanket migration, down/drop and pre-expansion recovery are unsafe.
 
 ## Database
 
@@ -87,7 +87,7 @@ While controlled maintenance is active, missing legacy URLs may correctly return
 
 ### Rollback Guidance
 
-Future packets must pin installed `f3849e74` / `3b5618f5`, actual 73/84 fingerprints and the current ENV SHA-256 `63c03dab2bf6ca9e231e35392681337c6188419fbed15c04e355e31a9985dd24` (0600). Current private generator: `/home/t3dev/.denta-release-next-f3849e74-phase73_84/`; current packet and recovery proofs: `/home/t3dev/.denta-release-f3849e74-phase73_84/`. These are exact-release tools, not permission to reuse stale attestations. Preserve compatible readers and all evidence; prefer fix forward. Never restore an older business database over subsequent activity. Keep protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable; bounded visible-connection/process observations and two unrelated cron jobs do not certify global inactivity.
+Future packets must pin installed `a247a023` / `7b39fb00`, actual 73/84 fingerprints and the current ENV SHA-256 `63c03dab2bf6ca9e231e35392681337c6188419fbed15c04e355e31a9985dd24` (0600). December 12 used `~/.denta-release-next-a247a023/` and `~/.denta-release-a247a023/`. The verified private recovery ref `refs/recovery/a247a023` points to the previous tree `3b5618f5`. Adapt the base and recovery pins to the actual installed tree before generating another packet. These are exact-release tools, not permission to reuse stale attestations. Preserve compatible readers and all evidence; prefer fix forward. Never restore an older business database over subsequent activity. Keep protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable; bounded visible-connection/process observations and two unrelated cron jobs do not certify global inactivity.
 
 ## Troubleshooting
 

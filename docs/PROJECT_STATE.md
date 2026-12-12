@@ -1,8 +1,12 @@
 # Project State
 
-Installed production is `f3849e74cfccc91146766b609c6fbf9e3cf48bb5` (tree `3b5618f5a9c87f4a71b803a8c96cdb8fe5968b22`), with 73 tables / 84 migration records and maintenance OFF (`NORMAL_OPERATION`). `linkedScheduleAmendments` and `employeeSalaryPayees` are ON; `manualAppointmentContacts` remains false. PHP is 8.3.37; observed MariaDB is 12.3.4. The dated Finance workspace, account statements, reasoned linked-visit corrections and optional employee salary accounts are live under existing permissions. Original signed records, treating-clinician attribution and financial receipts remain unchanged; historical salary names are never linked automatically.
+Installed production is `a247a0239c3e0ce9891246bf17cb3394909ad24d` (tree `7b39fb00029cfde1e021a129d4c4447f4a6f7a51`), with 73 tables / 84 migration records and maintenance OFF (`NORMAL_OPERATION`). `linkedScheduleAmendments` and `employeeSalaryPayees` are ON; `manualAppointmentContacts` remains false. PHP is 8.3.37; observed MariaDB is 12.3.4. The dated Finance workspace, account statements, reasoned linked-visit corrections and optional employee salary accounts are live under existing permissions. Original signed records, treating-clinician attribution and financial receipts remain unchanged; historical salary names are never linked automatically.
 
-## Released performance correction and activation
+## December 12 clinic workflow release
+
+The default release branch integrated the clinic changes at `a247a023`. The source-only deployment preserved the 10,236 rows in the maintenance baseline, all 73 tables and the 84 migration records. Recovery was tested before applying source. The gate is revoked. Six authenticated routes passed in English and Arabic, followed by 13 normal Arabic page checks. See [measurements and coverage limits](WORK_PROGRAM.md). Future deployments need a new packet based on the installed commit and a fresh verified checkpoint.
+
+## December 10 performance correction and activation
 
 The source-only `f3849e74` cutover executed zero additional DDL. Two scoped foreign-key catalog reads retain strict schema validation while removing the native MariaDB metadata JOIN overhead. Bounded authenticated EN/AR checks returned appointments/calendar and patient statements to approximately 0.23–0.26 seconds, from 1.22–2.19 seconds. This is a small network-inclusive sample, not a capacity benchmark.
 
@@ -38,7 +42,7 @@ Issue #29 review `7589192596` is resolved with the selected simple-workspace pol
 
 ## Recovery and genuine remaining blockers
 
-The reviewed two stages and both feature activations are complete. Future packets must use installed `f3849e74` / `3b5618f5`, actual 73/84 schema/history and the current reviewed ENV fingerprint. Use the phase73/84 generator and a fresh candidate-bound checkpoint; old 70/82 helpers, pre-expansion rollback and repeating the staged migrations are unsafe. Preserve all amendments, employee associations, signed evidence and settlement records; fix forward with compatible readers. The preserved installed97 recovery is schema-compatible but reintroduces the known slowdown and is a controlled fallback only.
+The reviewed two stages and both feature activations are complete. Future packets must use installed `a247a023` / `7b39fb00`, actual 73/84 schema/history and the current reviewed ENV fingerprint. Use the phase73/84 generator and a fresh candidate-bound checkpoint; old 70/82 helpers, pre-expansion rollback and repeating the staged migrations are unsafe. Preserve all amendments, employee associations, signed evidence and settlement records; fix forward with compatible readers. The preserved installed97 recovery is schema-compatible but reintroduces the known slowdown and is a controlled fallback only.
 
 Clinic scheduling activation for 19/21/26 still requires genuine doctors, rooms, membership and resolution of future visits; these are separate from the two enabled global features. Live Git remains historical `main` tracking `origin/main` with the known `.htaccess` overlay. Do not pull, rename or reconfigure it. Documentation-only commits may advance repository HEAD beyond installed source.
 
