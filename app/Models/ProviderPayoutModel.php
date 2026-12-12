@@ -457,6 +457,11 @@ class ProviderPayoutModel extends TenantAwareModel
         return $rows;
     }
 
+    public static function matchesDirectorySearch(array $identity, string $search): bool
+    {
+        return $search === '' || stripos(implode(' ', [$identity['provider_name_snapshot'], $identity['first_name'], $identity['last_name'], $identity['phone'], $identity['email']]), $search) !== false;
+    }
+
     public function getDirectoryProvidersByClinic(int $clinicId, string $search = ''): array
     {
         $providerKey = "CASE WHEN pp.provider_type='user' AND pp.provider_user_id IS NOT NULL THEN CONCAT('user:', pp.provider_user_id) ELSE CONCAT('guest:', LOWER(TRIM(COALESCE(NULLIF(pp.provider_name_snapshot,''),'Guest Provider')))) END";
@@ -478,7 +483,7 @@ class ProviderPayoutModel extends TenantAwareModel
         $result = [];
         foreach ($groups as $key => $allocations) {
             $identity = $allocations[0];
-            if ($search !== '' && stripos(implode(' ', [$identity['provider_name_snapshot'], $identity['first_name'], $identity['last_name'], $identity['phone'], $identity['email']]), $search) === false) { continue; }
+            if (!self::matchesDirectorySearch($identity, $search)) { continue; }
             $summary = ProviderCurrencySummary::summarize($allocations);
             $result[] = $summary + ['directory_key' => $key, 'latest_payout_date' => max(array_column($allocations, 'created_at'))] + $identity;
         }

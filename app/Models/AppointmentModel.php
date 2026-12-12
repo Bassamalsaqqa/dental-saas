@@ -101,28 +101,9 @@ class AppointmentModel extends TenantAwareModel
 
     public function getAppointmentsByClinic($clinicId, $limit = 10, $offset = 0, $search = '', $status = '')
     {
-        $query = $this->scheduleBuilder()->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
-            ->join('patients', 'patients.id = appointments.patient_id')
-            ->where('appointments.clinic_id', $clinicId)
-            ->where('patients.clinic_id', $clinicId); // Extra join guard
-        
-        // Apply search filter
-        if (!empty($search)) {
-            $query->groupStart()
-                ->like('patients.first_name', $search)
-                ->orLike('patients.last_name', $search)
-                ->orLike('patients.phone', $search)
-                ->orLike('patients.email', $search)
-                ->orLike('appointments.appointment_type', $search)
-                ->orLike('appointments.notes', $search)
-                ->groupEnd();
-        }
-        
-        // Apply status filter
-        if (!empty($status)) {
-            $query->where('appointments.status', $status);
-        }
-        
+        $query = $this->scheduleBuilder()->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email');
+        $this->filterDirectory($query, $clinicId, $search, $status);
+
         return $query->orderBy('appointment_date', 'DESC')
             ->orderBy('appointment_time', 'ASC')
             ->limit($limit, $offset)
@@ -131,45 +112,52 @@ class AppointmentModel extends TenantAwareModel
 
     public function countAppointmentsByClinic($clinicId, $search = '', $status = '')
     {
-        $query = $this->select('COUNT(*) as total')
+        // Schedule amendments never change patient, status, notes or type.
+        $query = $this->select('COUNT(*) as total');
+        $this->filterDirectory($query, $clinicId, $search, $status);
+        $result = $query->get()->getRow();
+        return $result ? $result->total : 0;
+    }
+
+    private function filterDirectory($query, $clinicId, $search, $status): void
+    {
+        $query
             ->join('patients', 'patients.id = appointments.patient_id')
             ->where('appointments.clinic_id', $clinicId)
             ->where('patients.clinic_id', $clinicId); // Extra join guard
-        
+
         // Apply search filter
         if (!empty($search)) {
             $query->groupStart()
                 ->like('patients.first_name', $search)
                 ->orLike('patients.last_name', $search)
+                ->orLike('patients.patient_id', $search)
                 ->orLike('patients.phone', $search)
                 ->orLike('patients.email', $search)
                 ->orLike('appointments.appointment_type', $search)
                 ->orLike('appointments.notes', $search)
                 ->groupEnd();
         }
-        
+
         // Apply status filter
         if (!empty($status)) {
             $query->where('appointments.status', $status);
         }
-        
-        $result = $query->get()->getRow();
-        return $result ? $result->total : 0;
     }
 
     public function getAppointmentStatsByClinic($clinicId)
     {
         try {
-            $base = $this->scheduleBuilder()
-                ->where('clinic_id', $clinicId);
+            $today = $this->db->escape(date('Y-m-d'));
+            $row = $this->scheduleBuilder()->where('clinic_id', $clinicId)
+                ->select("COUNT(*) AS total_appointments,
+                    COUNT(CASE WHEN appointment_date = {$today} THEN 1 END) AS today_appointments,
+                    COUNT(CASE WHEN appointment_date >= {$today} AND status = 'scheduled' THEN 1 END) AS upcoming_appointments,
+                    COUNT(CASE WHEN status = 'completed' THEN 1 END) AS completed_appointments,
+                    COUNT(CASE WHEN status = 'cancelled' THEN 1 END) AS cancelled_appointments", false)
+                ->get()->getRowArray();
 
-            return [
-                'total_appointments' => (clone $base)->countAllResults(),
-                'today_appointments' => (clone $base)->where('appointments.appointment_date', date('Y-m-d'))->countAllResults(),
-                'upcoming_appointments' => (clone $base)->where('appointment_date >=', date('Y-m-d'))->where('status', 'scheduled')->countAllResults(),
-                'completed_appointments' => (clone $base)->where('status', 'completed')->countAllResults(),
-                'cancelled_appointments' => (clone $base)->where('status', 'cancelled')->countAllResults()
-            ];
+            return array_map('intval', $row);
         } catch (\Exception $e) {
             log_message('error', 'Appointment stats error: ' . $e->getMessage());
             return [

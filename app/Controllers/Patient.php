@@ -974,6 +974,7 @@ class Patient extends BaseController
                 ->findAll();
         }
 
+        $odontogram = $this->odontogramModel->getOdontogramByPatient($id);
         $data = [
             'title' => 'Patient Details - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'clinic_today' => $clinicToday,
@@ -984,8 +985,8 @@ class Patient extends BaseController
             'finances' => $finances,
             'finance_settlements' => $financeSettlements,
             'money_trail' => $moneyTrail,
-            'odontogram' => $this->odontogramModel->getOdontogramByPatient($id),
-            'odontogram_stats' => $this->odontogramModel->getOdontogramStats($id),
+            'odontogram' => $odontogram,
+            'odontogram_stats' => $this->odontogramModel->buildStatsFromRows($odontogram),
             'treatments' => $treatments,
             'prescriptions' => $this->prescriptionModel->getPrescriptionsByPatient($id),
             'attachments_enabled' => $attachmentsEnabled,
@@ -1095,11 +1096,12 @@ class Patient extends BaseController
             $selectedSnapshot = $snapshots[0];
         }
 
+        $odontogram = $this->odontogramModel->getOdontogramByPatient($id);
         $data = [
             'title' => 'Odontogram Versions - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'patient' => $patient,
-            'odontogram' => $this->odontogramModel->getOdontogramByPatient($id),
-            'odontogram_stats' => $this->odontogramModel->getOdontogramStats($id),
+            'odontogram' => $odontogram,
+            'odontogram_stats' => $this->odontogramModel->buildStatsFromRows($odontogram),
             'odontogram_snapshots' => $snapshots,
             'selected_snapshot' => $selectedSnapshot,
             'return_to' => $this->sanitizeInternalReturnTo(

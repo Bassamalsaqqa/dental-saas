@@ -231,6 +231,55 @@ PHP;
         }
     }
 
+    public function testBasicSettingsDoNotOpenOtherModulesAndCommunicationAliasesResolve(): void
+    {
+        session()->set('active_clinic_id', 7);
+        foreach (['clinic', 'backup', 'system'] as $tab) {
+            $controller = new class($this->makeGetRequest('settings', ['tab' => $tab])) extends \App\Controllers\Settings {
+                public array $data;
+                public function __construct(IncomingRequest $request)
+                {
+                    $this->request = $request;
+                    $this->settingsModel = new class {
+                        public function getAllSettings(): array { return ['clinic_name' => 'Sample']; }
+                    };
+                }
+                protected function view(string $name, array $data = [], array $options = []): string
+                {
+                    $this->data = $data;
+                    return $name;
+                }
+            };
+            self::assertSame('settings/index', $controller->index());
+            self::assertSame($tab, $controller->data['active_tab']);
+            self::assertSame('Sample', $controller->data['settings']['clinic_name']);
+            self::assertEmpty(array_intersect(['channels', 'plans', 'email_config', 'provider_settings'], array_keys($controller->data)));
+        }
+        $resolve = new \ReflectionMethod(\App\Controllers\Settings::class, 'resolveSection');
+        foreach (['channels', 'email', 'sms', 'whatsapp', 'alerts', 'notifications'] as $alias) {
+            $expected = ['communications', $alias === 'notifications' ? 'alerts' : $alias];
+            self::assertSame($expected, $resolve->invoke(null, $alias, null));
+            self::assertSame($expected, $resolve->invoke(null, 'communications', $alias));
+        }
+        self::assertSame(['communications', 'channels'], $resolve->invoke(null, 'communications', '../system'));
+    }
+
+    public function testProviderScheduleViewOnlyKeepsSelectedDoctorAndDisablesWrites(): void
+    {
+        helper(['url', 'form']);
+        $context = ['schema_ready' => true, 'selected' => 17, 'members' => [
+            ['user_id' => 17, 'profile' => [], 'role_slug' => 'doctor', 'name' => 'Doctor', 'bookable' => true],
+        ]];
+        foreach ([false, true] as $canEdit) {
+            $html = view('settings/partials/provider_schedules', [
+                'provider_settings' => $context, 'settingsEdit' => $canEdit, 'clinicOnly' => true,
+            ], ['saveData' => false]);
+            self::assertMatchesRegularExpression('/id="provider-17"\s+open/', $html);
+            self::assertSame(!$canEdit, str_contains($html, '<fieldset disabled>'));
+            self::assertSame($canEdit, str_contains($html, 'type="submit"'));
+        }
+    }
+
     public function testFinanceIndexSkipsStatsQueryWhileStatsEndpointMethodRemains(): void
     {
         $this->injectSettingsStub();
@@ -302,7 +351,10 @@ PHP;
 
         $appointmentModel = $this->createMock(AppointmentModel::class);
         $appointmentModel->expects($this->never())->method('getAppointmentStatsByClinic');
-        $appointmentModel->expects($this->once())->method('getAppointmentsByDateByClinic')->with(7, '2026-12-06')->willReturn([]);
+        $appointmentModel->expects($this->once())->method('getAppointmentsByDateByClinic')->with(7, '2026-12-06')->willReturn([
+            ['id' => 1, 'first_name' => 'هالة', 'last_name' => 'أحمد'],
+            ['id' => 2, 'first_name' => 'Another', 'patient_number' => 'P-25'],
+        ]);
 
         $patientModel = $this->createMock(PatientModel::class);
         $directory = $this->createMock(ProviderDirectoryService::class);
@@ -318,15 +370,43 @@ PHP;
             $appointmentModel,
             $patientModel,
             $directory,
-            $this->makeGetRequest('appointments', ['date' => '2026-12-06'])
+            $this->makeGetRequest('appointments', ['date' => '2026-12-06', 'search' => 'هالة أحمد'])
         );
 
         $result = $controller->index();
         $this->assertSame('appointment/index', $result);
+        self::assertSame([1], array_column($controller->capturedView['data']['appointments'], 'id'));
+        self::assertCount(2, $controller->capturedView['data']['dayboard_appointments']);
         $this->assertArrayNotHasKey('stats', $controller->capturedView['data']);
         $this->assertSame('2026-12-06', $controller->capturedView['data']['selected_date']);
         $this->assertSame(['Doctor 1'], $controller->capturedView['data']['chair_options']);
         $this->assertIsArray($controller->capturedView['data']['booking_context']);
+    }
+
+    public function testCalendarCountersUseOneEffectiveScheduleAndRespectClinicBoundaries(): void
+    {
+        $db = $this->memoryDb = new SQLite3Connection(['database' => ':memory:', 'DBPrefix' => '', 'DBDebug' => true]);
+        $db->initialize();
+        $db->query('CREATE TABLE appointments (clinic_id INTEGER, appointment_date TEXT, status TEXT)');
+        $model = new class($db) extends AppointmentModel {
+            public int $reads = 0;
+            public function scheduleBuilder(?int $clinicId = null, ?string $start = null, ?string $end = null): \CodeIgniter\Database\BaseBuilder
+            {
+                ++$this->reads;
+                return $this->db->table('appointments');
+            }
+        };
+        $today = date('Y-m-d');
+        foreach ([[7,$today,'scheduled'], [7,$today,'completed'], [7,'2000-01-01','cancelled'],
+                  [7,'2000-01-01','scheduled'], [7,'2099-12-31','scheduled'], [8,$today,'scheduled']] as $row) {
+            $db->query('INSERT INTO appointments VALUES (?, ?, ?)', $row);
+        }
+        self::assertSame([
+            'total_appointments' => 5, 'today_appointments' => 2, 'upcoming_appointments' => 2,
+            'completed_appointments' => 1, 'cancelled_appointments' => 1,
+        ], $model->getAppointmentStatsByClinic(7));
+        self::assertSame(1, $model->reads);
+        self::assertSame([0, 0, 0, 0, 0], array_values($model->getAppointmentStatsByClinic(9)));
     }
 
     public function testDashboardGetStatsAndGetChartDataRemainOperational(): void
@@ -462,6 +542,77 @@ PHP;
         $this->assertContains('appointment_recovery_queue', $res['keys']);
         $this->assertContains('accepted_treatment_queue', $res['keys']);
         $this->assertSame(1, $res['recentPatientsCount']);
+    }
+
+    public function testDirectoryChecksEachPermissionOnceAndSkipsDeniedSources(): void
+    {
+        $actual = $this->runCliScript(<<<'PHP'
+function has_permission($module, $action) {
+    $GLOBALS['checks'][] = [$module, $action];
+    return in_array($module, $GLOBALS['allowed'], true);
+}
+require $_BATCH1_ROOT . '/system/Test/bootstrap.php';
+helper('url');
+\Config\Services::injectMock('session', new class {
+    public function get($key) { return $key === 'active_clinic_id' ? 7 : null; }
+});
+$directory = new class extends \App\Controllers\Providers {
+    public function __construct() {
+        $this->supplierModel = new class extends \App\Models\SupplierModel {
+            public function __construct() {}
+            public function getDirectoryDataByClinic(int $clinicId, string $search = ''): array {
+                $GLOBALS['sources'][] = ['suppliers', $clinicId];
+                return array_fill(0, 100, ['id'=>1, 'name'=>'Supply', 'last_activity'=>null]);
+            }
+        };
+        $this->providerPayoutModel = new class extends \App\Models\ProviderPayoutModel {
+            public function __construct() {}
+            public function getDirectoryProvidersByClinic(int $clinicId, string $search = ''): array {
+                $GLOBALS['sources'][] = ['doctors', $clinicId];
+                return [['provider_user_id'=>2, 'provider_type'=>'user', 'provider_name_snapshot'=>'Doctor',
+                    'first_name'=>'Doctor', 'last_name'=>'', 'phone'=>'', 'email'=>'',
+                    'provider_balance_total'=>0, 'currency_buckets'=>[]]];
+            }
+        };
+        $this->request = service('request');
+    }
+    public function page($type, $search) {
+        $this->request->setGlobal('post', ['type'=>$type, 'length'=>5, 'search'=>['value'=>$search]]);
+        $this->response = new \CodeIgniter\HTTP\Response(config('App'));
+        $response = $this->getData();
+        $json = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        return [$response->getStatusCode(), $json['recordsTotal'], $json['recordsFiltered'], count($json['data'])];
+    }
+};
+$out = [];
+foreach ([[[], '', ''], [['inventory'], '', ''], [['finance'], '', 'none'],
+          [['finance','inventory'], 'clinical_provider', 'Doc'], [['finance','inventory'], '', '']] as [$allowed, $type, $search]) {
+    $checks = $sources = [];
+    $out[] = [$directory->page($type, $search), $checks, $sources];
+}
+echo json_encode($out);
+PHP);
+        $permissions = [['inventory', 'view'], ['finance', 'view']];
+        self::assertSame([
+            [[403, 0, 0, 0], $permissions, []],
+            [[200, 100, 100, 5], $permissions, [['suppliers', 7]]],
+            [[200, 1, 0, 0], $permissions, [['doctors', 7]]],
+            [[200, 1, 1, 1], $permissions, [['doctors', 7]]],
+            [[200, 101, 101, 5], $permissions, [['suppliers', 7], ['doctors', 7]]],
+        ], $actual);
+    }
+
+    public function testChartSummaryCountsTheDisplayedTeethWithoutAnotherQuery(): void
+    {
+        $model = (new \ReflectionClass(\App\Models\OdontogramModel::class))->newInstanceWithoutConstructor();
+        self::assertSame(32, $model->buildStatsFromRows([])['healthy_count']);
+        $types = ['healthy', 'cavity', 'extracted', 'crown', 'bridge', 'filling', 'implant', 'root_canal', 'cavity'];
+        $rows = array_map(static fn(string $type) => ['condition_type' => $type], $types);
+        self::assertSame([
+            'total_conditions' => 9, 'total_teeth' => 32, 'healthy_count' => 24,
+            'treated_count' => 4, 'needs_treatment_count' => 3, 'cavities' => 2,
+            'fillings' => 1, 'crowns' => 1, 'extracted' => 1, 'root_canals' => 1,
+        ], $model->buildStatsFromRows($rows));
     }
 
     public function testViewsRenderIdenticallyWithAndWithoutDroppedKeys(): void

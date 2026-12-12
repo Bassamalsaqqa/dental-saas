@@ -139,15 +139,16 @@ class Odontogram extends BaseController
             }
         }
 
+        $odontogram = $examinationId
+            ? $this->odontogramModel->getEffectiveOdontogramForExamination((int) $patientId, $examinationId)
+            : $this->odontogramModel->getOdontogramByPatient($patientId);
         $data = [
             'title' => 'Odontogram - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'patient' => $patient,
-            'odontogram' => $examinationId
-                ? $this->odontogramModel->getEffectiveOdontogramForExamination((int) $patientId, $examinationId)
-                : $this->odontogramModel->getOdontogramByPatient($patientId),
+            'odontogram' => $odontogram,
             'condition_types' => $this->odontogramModel->getConditionTypes(),
             'tooth_positions' => $this->odontogramModel->getToothPositions(),
-            'stats' => $this->odontogramModel->getOdontogramStats($patientId, $examinationId),
+            'stats' => $this->odontogramModel->buildStatsFromRows($odontogram),
             'examination_id' => $examinationId,
             'examination' => $examinationId ? $exam : null,
             'return_to' => $this->sanitizeInternalReturnTo(
@@ -254,7 +255,7 @@ class Odontogram extends BaseController
         }
 
         $odontogram = $this->odontogramModel->getOdontogramByPatient($patientId);
-        $stats = $this->odontogramModel->getOdontogramStats($patientId);
+        $stats = $this->odontogramModel->buildStatsFromRows($odontogram);
         
         $data = [
             'odontogram' => $odontogram,
@@ -443,7 +444,7 @@ class Odontogram extends BaseController
         }
 
         $odontogram = $this->odontogramModel->getOdontogramByPatient($patientId);
-        $stats = $this->odontogramModel->getOdontogramStats($patientId);
+        $stats = $this->odontogramModel->buildStatsFromRows($odontogram);
 
         $data = [
             'patient' => $patient,
@@ -486,7 +487,7 @@ class Odontogram extends BaseController
         }
 
         $odontogram = $this->odontogramModel->getOdontogramByPatient($patientId);
-        $stats = $this->odontogramModel->getOdontogramStats($patientId);
+        $stats = $this->odontogramModel->buildStatsFromRows($odontogram);
 
         $data = [
             'patient' => $patient,
@@ -521,7 +522,7 @@ class Odontogram extends BaseController
         }
 
         $odontogram = $this->odontogramModel->getOdontogramByPatient($patientId);
-        $stats = $this->odontogramModel->getOdontogramStats($patientId);
+        $stats = $this->odontogramModel->buildStatsFromRows($odontogram);
 
         $data = [
             'patient' => $patient,
@@ -564,7 +565,7 @@ class Odontogram extends BaseController
         }
 
         $odontogram = $this->odontogramModel->getOdontogramByPatient($patientId);
-        $stats = $this->odontogramModel->getOdontogramStats($patientId);
+        $stats = $this->odontogramModel->buildStatsFromRows($odontogram);
 
         $data = [
             'patient' => $patient,

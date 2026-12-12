@@ -1,4 +1,4 @@
-<?php helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php';$viewedUser=$viewed_user;$name=trim(($viewedUser->first_name??'').' '.($viewedUser->last_name??''))?:lang('UserRole.user');$membershipActive=($membership_status??$viewedUser->membership_status??'active')==='active';$globallyDisabled=(int)($viewedUser->active??0)!==1;$isSelf=!empty($is_self)||(int)$viewedUser->id===(int)($current_user->id??0);$canEditUsers=has_permission('users','edit');$canDeleteUsers=has_permission('users','delete');$canViewFinance=has_permission('finance','view');$canEditFinance=has_permission('finance','edit');$providerSummary=$provider_finance_summary??[];$providerRows=$provider_payout_rows??[];$paymentRows=$provider_payment_rows??[];$providerFormat=static fn($key)=>\App\Services\ProviderCurrencySummary::format($providerSummary,$key);$nativeMoney=static fn($amount,$currency)=>\App\Services\ProviderCurrencySummary::native($amount,$currency); ?>
+<?php helper('asset');include APPPATH.'Views/layouts/partials/view_permissions.php';include APPPATH.'Views/layouts/partials/studio_icons.php';$viewedUser=$viewed_user;$name=trim(($viewedUser->first_name??'').' '.($viewedUser->last_name??''))?:lang('UserRole.user');$membershipActive=($membership_status??$viewedUser->membership_status??'active')==='active';$globallyDisabled=(int)($viewedUser->active??0)!==1;$isSelf=!empty($is_self)||(int)$viewedUser->id===(int)($current_user->id??0);$canEditUsers=$v4Can('users','edit');$canDeleteUsers=$v4Can('users','delete');$canViewFinance=$v4Can('finance','view');$canEditFinance=$v4Can('finance','edit');$providerSummary=$provider_finance_summary??[];$providerRows=$provider_payout_rows??[];$paymentRows=$provider_payment_rows??[];$providerFormat=static fn($key)=>\App\Services\ProviderCurrencySummary::format($providerSummary,$key);$nativeMoney=static fn($amount,$currency)=>\App\Services\ProviderCurrencySummary::native($amount,$currency); ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>">
@@ -12,6 +12,9 @@
 </h1>
 </div>
 <div class="management-actions">
+<?php if ($membershipActive && !$globallyDisabled && $v4Can('settings', 'view')): ?>
+<a class="button secondary" href="<?= esc(base_url('settings?tab=hours&provider_user_id=' . (int)$viewedUser->id . '#provider-' . (int)$viewedUser->id), 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.providers')) ?></a>
+<?php endif ?>
 <a class="button secondary" href="<?= esc(workflow_back('users',$return_to??null)) ?>">
 <?= esc(lang('UserRole.backToUsers')) ?>
 </a>

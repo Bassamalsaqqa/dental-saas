@@ -1,5 +1,8 @@
 <?php
 return [
+    'paused' => 'Booking paused',
+    'notDoctor' => 'Not a clinician',
+    'roleHelp' => 'Active doctors qualify automatically for doctor booking. Review availability in Settings → Hours.',
     'advancedSettings' => 'Advanced doctor settings',
     'advancedIgnored' => 'Individual weekly hours and date exceptions are retained for advanced mode. Clinic-only booking uses clinic hours; explicit doctor bookability still applies.',
     'enabled' => 'Book appointments by clinic doctor',

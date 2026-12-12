@@ -2,6 +2,7 @@
 $scheduleContext = $provider_settings ?? ['schema_ready' => false, 'members' => []];
 $days = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
 $inputClass = 'settings-window-input';
+$mayEdit = $settingsEdit ?? has_permission('settings', 'edit');
 ?>
 <section class="form-section provider-schedules" aria-labelledby="providerScheduleHeading">
     <h4 id="providerScheduleHeading" class="settings-section-title"><?= esc(lang('DoctorScheduleSettings.providers')) ?></h4>
@@ -23,18 +24,25 @@ $inputClass = 'settings-window-input';
             $exceptionRows[] = ['date' => '', 'windows' => []];
             $providerId = (int) $member['user_id'];
             ?>
-            <details class="settings-provider" data-provider-settings-id="<?= $providerId ?>">
-                <summary class="settings-provider-summary"><?= esc($member['name']) ?> <span class="settings-provider-meta" dir="ltr">#<?= $providerId ?> · <?= esc($member['role_slug']) ?></span></summary>
+            <details id="provider-<?= $providerId ?>" <?= ($scheduleContext['selected'] ?? null) === $providerId ? 'open' : '' ?> class="settings-provider"  data-provider-settings-id="<?= $providerId ?>">
+                <summary class="settings-provider-summary"><?= esc($member['name']) ?> <span class="settings-provider-meta" dir="ltr">#<?= $providerId ?> · <?= esc($member['role_slug']) ?></span>
+                    <span><?= esc(lang('DoctorScheduleSettings.' . match ($member['bookable'] ?? null) {
+                        true => 'bookable', false => 'paused', default => 'notDoctor',
+                    })) ?></span>
+                </summary>
                 <form action="<?= esc(base_url('settings/preview-schedule-impact'), 'attr') ?>" method="post" data-settings-form class="settings-provider-form">
                     <?= csrf_field() ?>
                     <input type="hidden" name="target_type" value="provider_profile">
                     <input type="hidden" name="provider_user_id" value="<?= $providerId ?>">
+                    <?php if (!$mayEdit): ?><fieldset disabled><?php endif ?>
                     <div class="settings-provider-options">
-                        <label class="settings-inline-check"><input type="checkbox" name="is_bookable" value="1" <?= (int) ($profile['is_bookable'] ?? 1) === 1 ? 'checked' : '' ?>><?= esc(lang('DoctorScheduleSettings.bookable')) ?></label>
+                        <label class="settings-inline-check"><input type="checkbox" name="is_bookable" value="1" <?= (int) ($profile['is_bookable'] ?? $member['bookable'] ?? 0) === 1 ? 'checked' : '' ?>><?= esc(lang('DoctorScheduleSettings.bookable')) ?></label>
                         <label class="settings-inline-check"><input type="checkbox" name="is_clinician" value="1" <?= (int) ($profile['is_clinician'] ?? 0) === 1 ? 'checked' : '' ?>><?= esc(lang('DoctorScheduleSettings.qualified')) ?></label>
-                        <label class="settings-inline-check"><input type="checkbox" name="weekly_override" value="1" <?= is_array($weekly) ? 'checked' : '' ?>><?= esc(lang('DoctorScheduleSettings.weeklyOverride')) ?></label>
+
                     </div>
                     <p class="settings-help"><?= esc(lang('DoctorScheduleSettings.qualificationHelp')) ?></p>
+                    <?php if ($clinicOnly ?? false): ?><details><summary><?= esc(lang('DoctorScheduleSettings.advancedSettings')) ?></summary><?php endif ?>
+                        <label class="settings-inline-check"><input type="checkbox" name="weekly_override" value="1" <?= is_array($weekly) ? 'checked' : '' ?>><?= esc(lang('DoctorScheduleSettings.weeklyOverride')) ?></label>
                     <fieldset class="settings-window-group"><legend class="settings-section-title"><?= esc(lang('DoctorScheduleSettings.weeklyHours')) ?></legend>
                         <p class="settings-help"><?= esc(lang('DoctorScheduleSettings.windowsHelp')) ?></p>
                         <?php foreach ($days as $day): ?>
@@ -69,7 +77,9 @@ $inputClass = 'settings-window-input';
                             </div>
                         <?php endforeach; ?>
                     </fieldset>
-                    <?php if (has_permission('settings', 'edit')): ?><button class="button primary" type="submit"><?= esc(lang('DoctorScheduleSettings.previewProvider')) ?></button><?php endif; ?>
+                    <?php if ($clinicOnly ?? false): ?></details><?php endif ?>
+                    <?php if (!$mayEdit): ?></fieldset><?php endif ?>
+                    <?php if ($mayEdit): ?><button class="button primary" type="submit"><?= esc(lang('DoctorScheduleSettings.previewProvider')) ?></button><?php endif; ?>
                 </form>
             </details>
         <?php endforeach; ?>

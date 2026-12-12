@@ -61,32 +61,86 @@ class Settings extends BaseController
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) return redirect()->to('/dashboard');
 
-        // Plan Guard for feature checks
-        $planGuard = new PlanGuard();
-
-        $clinicModel = new ClinicModel();
-        $clinic = $clinicModel->find($clinicId);
-
-        $planModel = new PlanModel();
-        $subscriptionModel = new ClinicSubscriptionModel();
-        $subscription = $subscriptionModel->where('clinic_id', $clinicId)->where('status', 'active')->first();
-        $subscriptionPlan = $subscription ? $planModel->find($subscription['plan_id']) : null;
-
-        $requestModel = new PlanRequestModel();
-        $latestRequest = $requestModel->where('clinic_id', $clinicId)->orderBy('created_at', 'DESC')->first();
-
-        $backups = $this->getBackups();
-        $appConfig = config('App');
-
+        [$tab, $subtab] = self::resolveSection(
+            $this->request->getGet('tab') ?? $activeTab,
+            $this->request->getGet('subtab')
+        );
         $settings = $this->getSettings();
-        $maxBookingChairCount = $this->getMaxBookingChairs();
-        $kioskPinSet = !empty($settings['kiosk_pin_hash'] ?? '');
-        $kioskFeatureEnabled = $planGuard->isFeatureEnabled($clinicId, 'kiosk.enabled', false);
+        $data = match ($tab) {
+            'hours' => [
+                'max_booking_chair_count' => $this->getMaxBookingChairs(),
+                'provider_settings' => $this->providerSettingsContext((int) $clinicId),
+                'room_settings' => (new \App\Services\ClinicRoomLifecycleService())->context((int) $clinicId),
+            ],
+            'kiosk' => [
+                'clinic_uuid' => (new ClinicModel())->find($clinicId)['uuid'] ?? '',
+                'kiosk_pin_set' => !empty($settings['kiosk_pin_hash'] ?? ''),
+                'kiosk_feature_enabled' => (new PlanGuard())->isFeatureEnabled($clinicId, 'kiosk.enabled', false),
+            ],
+            'subscription' => $this->subscriptionContext((int) $clinicId),
+            'communications' => $this->communicationsContext((int) $clinicId, $subtab),
+            default => [],
+        };
 
-        // Fetch Notification Channels for Consolidated Settings (P5-09a-Tabs)
+        return $this->view('settings/index', $data + [
+            'title' => 'System Settings',
+            'settings' => $settings,
+            'active_tab' => $tab,
+            'active_subtab' => $subtab,
+        ]);
+    }
+
+    private static function resolveSection(mixed $tab, mixed $subtab): array
+    {
+        // Legacy links and the settings navigation must select the same data and partial.
+        $channels = ['channels', 'email', 'sms', 'whatsapp', 'alerts', 'notifications'];
+        if (in_array($tab, $channels, true)) {
+            $subtab = $tab;
+            $tab = 'communications';
+        }
+        if (!in_array($subtab, $channels, true)) {
+            $subtab = 'channels';
+        }
+        return [is_string($tab) ? $tab : 'clinic', $subtab === 'notifications' ? 'alerts' : $subtab];
+    }
+
+    private function subscriptionContext(int $clinicId): array
+    {
+        $plans = new PlanModel();
+        $subscription = (new ClinicSubscriptionModel())->where('clinic_id', $clinicId)->where('status', 'active')->first();
+        return [
+            'subscription' => $subscription,
+            'subscription_plan' => $subscription ? $plans->find($subscription['plan_id']) : null,
+            'plans' => $plans->where('status', 'active')->orderBy('name', 'ASC')->findAll(),
+            'latest_plan_request' => (new PlanRequestModel())->where('clinic_id', $clinicId)->orderBy('created_at', 'DESC')->first(),
+        ];
+    }
+
+    private function communicationsContext(int $clinicId, string $subtab): array
+    {
+        if ($subtab === 'alerts') {
+            return ['notification_settings' => $this->getNotificationSettings()];
+        }
+
         $channelModel = new \App\Models\ClinicNotificationChannelModel();
+        if ($subtab === 'email') {
+            $config = $channelModel->getConfig($clinicId, 'email') ?? [];
+            unset($config['smtp_pass']);
+            return ['email_config' => $config];
+        }
+        if ($subtab === 'sms') {
+            return ['sms_config' => $channelModel->getConfig($clinicId, 'sms') ?? []];
+        }
+        if ($subtab === 'whatsapp') {
+            return [
+                'wa_config' => $this->normalizeWhatsAppChannelConfig($channelModel->getConfig($clinicId, 'whatsapp') ?? []),
+                'wa_policy' => $this->getWhatsAppPolicySettings($clinicId),
+                'wa_trigger_catalog' => $this->whatsAppTriggerCatalog->all(),
+            ];
+        }
+
         $allChannels = $channelModel->where('clinic_id', $clinicId)->findAll();
-        
+
         // Fill gaps for UI consistency
         $types = ['email', 'sms', 'whatsapp'];
         $existingTypes = array_column($allChannels, 'channel_type');
@@ -102,57 +156,17 @@ class Settings extends BaseController
                 ];
             }
         }
-        
-        $emailConfig = $channelModel->getConfig($clinicId, 'email') ?? [];
-        unset($emailConfig['smtp_pass']); // Write-only
 
-        $smsConfig = $channelModel->getConfig($clinicId, 'sms') ?? [];
-        
-        $waConfig = $this->normalizeWhatsAppChannelConfig($channelModel->getConfig($clinicId, 'whatsapp') ?? []);
-        $waFeatureEnabled = $planGuard->isFeatureEnabled($clinicId, 'notifications.whatsapp.enabled', false);
-        $waPolicy = $this->getWhatsAppPolicySettings($clinicId);
-
-        // Support for Superadmin Registry View
         $clinics = [];
         $isGlobal = (bool) session()->get('global_mode');
         if ($isGlobal) {
-            $clinics = $clinicModel->findAll();
-            foreach ($clinics as &$c) {
-                $c['channels'] = $channelModel->where('clinic_id', $c['id'])->findAll();
+            $clinics = (new ClinicModel())->findAll();
+            foreach ($clinics as &$clinic) {
+                $clinic['channels'] = $channelModel->where('clinic_id', $clinic['id'])->findAll();
             }
+            unset($clinic);
         }
-
-        $data = [
-            'title' => 'System Settings',
-            'settings' => $settings,
-            'provider_settings' => $this->providerSettingsContext((int) $clinicId),
-            'room_settings' => (service('request')->getGet('tab') === 'hours' || $activeTab === 'hours')
-                ? (new \App\Services\ClinicRoomLifecycleService())->context((int) $clinicId) : ['ready' => false, 'rooms' => []],
-            'schedule_impact_audit' => (new \App\Services\ScheduleImpactService())->getLatestAuditRecord((int) $clinicId),
-            'active_tab' => $activeTab,
-            'max_booking_chair_count' => $maxBookingChairCount,
-            'backups' => $backups,
-            'demo' => $appConfig->demo,
-            'plans' => $planModel->where('status', 'active')->orderBy('name', 'ASC')->findAll(),
-            'subscription' => $subscription,
-            'subscription_plan' => $subscriptionPlan,
-            'latest_plan_request' => $latestRequest,
-            'clinic_uuid' => $clinic['uuid'] ?? '',
-            'kiosk_pin_set' => $kioskPinSet,
-            'kiosk_feature_enabled' => $kioskFeatureEnabled,
-            'channels' => $allChannels,
-            'clinics' => $clinics, // For superadmin
-            'email_config' => $emailConfig,
-            'sms_config' => $smsConfig,
-            'wa_config' => $waConfig,
-            'wa_feature_enabled' => $waFeatureEnabled,
-            'wa_policy' => $waPolicy,
-            'wa_trigger_catalog' => $this->whatsAppTriggerCatalog->all(),
-            'notification_settings' => $this->getNotificationSettings(),
-            'is_global' => $isGlobal
-        ];
-
-        return $this->view('settings/index', $data);
+        return ['channels' => $allChannels, 'clinics' => $clinics, 'is_global' => $isGlobal];
     }
 
     public function requestPlan()
@@ -616,12 +630,23 @@ class Settings extends BaseController
             ->groupStart()->where('r.clinic_id', null)->orWhere('r.clinic_id', $clinicId)->groupEnd()->orderBy('u.first_name', 'ASC')->get()->getResultArray();
         $profiles = [];
         if ($ready) foreach ($db->table('clinic_provider_profiles')->where('clinic_id', $clinicId)->get()->getResultArray() as $profile) $profiles[(int) $profile['user_id']] = $profile;
+        // Match the booking picker, including role defaults and explicit pauses.
+        $providers = $ready ? (new \App\Services\ProviderDirectoryService($db))->listForClinic($clinicId) : [];
+        $booking = array_column($providers, 'is_bookable', 'user_id');
         foreach ($rows as &$row) {
+            $id = (int) $row['user_id'];
             $row['name'] = trim($row['first_name'] . ' ' . $row['last_name']) ?: $row['email'];
-            $row['profile'] = $profiles[(int) $row['user_id']] ?? [];
+            $row['profile'] = $profiles[$id] ?? [];
+            $row['bookable'] = $booking[$id] ?? null;
         }
-        $bookableDoctors = $ready ? array_filter((new \App\Services\ProviderDirectoryService($db))->listForClinic($clinicId), static fn(array $provider): bool => $provider['is_bookable'] === true) : [];
-        return ['schema_ready' => $ready, 'members' => $rows, 'has_bookable_doctors' => !empty($bookableDoctors)];
+        unset($row);
+
+        return [
+            'schema_ready' => $ready,
+            'members' => $rows,
+            'has_bookable_doctors' => in_array(true, $booking, true),
+            'selected' => (int) service('request')->getGet('provider_user_id'),
+        ];
     }
 
     public function updateKiosk()
@@ -1081,16 +1106,6 @@ class Settings extends BaseController
         return (new \App\Services\ClinicSchedulingConfigurationService())->legacyChairMax();
     }
 
-    private function normalizeChairNames($names, $count)
-    {
-        if (!is_array($names)) $names = [];
-        $result = [];
-        for ($i = 0; $i < $count; $i++) {
-            $result[] = !empty($names[$i]) ? trim($names[$i]) : "Chair " . ($i + 1);
-        }
-        return [$result, null];
-    }
-
     private function saveSettings($data)
     {
         foreach ($data as $key => $value) {
@@ -1100,11 +1115,5 @@ class Settings extends BaseController
         return true;
     }
 
-    private function formatBytes($bytes)
-    {
-        if ($bytes >= 1048576) return number_format($bytes / 1048576, 2) . ' MB';
-        if ($bytes >= 1024) return number_format($bytes / 1024, 2) . ' KB';
-        return $bytes . ' bytes';
-    }
 }
 

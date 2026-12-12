@@ -160,7 +160,7 @@ class Users extends BaseController
             }));
             $globallyDisabledUsers = $totalClinicMembers - $globallyActiveUsers;
 
-            $data = array_merge([
+            $data = [
                 'title' => 'User Management',
                 'users' => $users,
                 'available_groups' => $availableGroups,
@@ -175,7 +175,7 @@ class Users extends BaseController
                 'globally_disabled_users' => $globallyDisabledUsers,
                 'current_user' => $this->getCurrentUser(),
                 'loadSelect2' => true,
-            ], $this->getUserDataForView());
+            ];
 
             return $this->view('users/index', $data);
         } catch (\Exception $e) {
@@ -183,7 +183,7 @@ class Users extends BaseController
             log_message('error', 'Users index error: ' . $e->getMessage());
             
             // Return a simplified version
-            $data = array_merge([
+            $data = [
                 'title' => 'User Management',
                 'users' => [],
                 'available_groups' => [],
@@ -192,7 +192,7 @@ class Users extends BaseController
                 'inactive_users' => 0,
                 'loadSelect2' => true,
                 'error' => 'Unable to load user data. Please check the database connection.'
-            ], $this->getUserDataForView());
+            ];
 
             return $this->view('users/index', $data);
         }
@@ -211,13 +211,13 @@ class Users extends BaseController
             $roles[$role['id']] = $role['name'];
         }
         
-        $data = array_merge([
+        $data = [
             'title' => 'Create New User',
             'roles' => $roles,
             'departments' => $this->getDepartments(),
             'loadSelect2' => true,
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['users']),
-        ], $this->getUserDataForView());
+        ];
 
         return $this->view('users/create', $data);
     }
@@ -314,6 +314,7 @@ class Users extends BaseController
         $currentLoggedInUser = $currentUserData['user'] ?? null;
         $isSelf = (int) $id === (int) ($currentLoggedInUser->id ?? 0);
 
+        $canViewFinance = has_permission('finance', 'view');
         $data = [
             'title' => 'User Details',
             'viewed_user' => $user,
@@ -324,9 +325,9 @@ class Users extends BaseController
             'is_self' => $isSelf,
             'membership_status' => $membershipStatus,
             'is_globally_disabled' => $user->is_globally_disabled,
-            'provider_finance_summary' => $this->providerPayoutModel->getSummaryByProviderUserId((int) $clinicId, (int) $id),
-            'provider_payout_rows' => $this->providerPayoutModel->getRowsByProviderUserId((int) $clinicId, (int) $id),
-            'provider_payment_rows' => $this->providerPayoutPaymentModel->getRowsByProviderUserId((int) $clinicId, (int) $id),
+            'provider_finance_summary' => $canViewFinance ? $this->providerPayoutModel->getSummaryByProviderUserId((int) $clinicId, (int) $id) : [],
+            'provider_payout_rows' => $canViewFinance ? $this->providerPayoutModel->getRowsByProviderUserId((int) $clinicId, (int) $id) : [],
+            'provider_payment_rows' => $canViewFinance ? $this->providerPayoutPaymentModel->getRowsByProviderUserId((int) $clinicId, (int) $id) : [],
             'loadSelect2' => true,
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['users', 'finance']),
         ];
@@ -479,11 +480,11 @@ class Users extends BaseController
         
         $user = (object) $userArray;
 
-        $data = array_merge([
+        $data = [
             'title' => 'Change Password',
             'user' => $user,
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['users']),
-        ], $this->getUserDataForView());
+        ];
 
         return $this->view('users/change_password', $data);
     }

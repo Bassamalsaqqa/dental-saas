@@ -67,10 +67,6 @@ class Examination extends BaseController
                 : ['ready_to_sign_count' => 0, 'overdue_draft_count' => 0],
         ];
 
-        // Ensure user data is included
-        $userData = $this->getUserDataForView();
-        $data = array_merge($data, $userData);
-
         return $this->view('examination/index', $data);
     }
 
@@ -114,10 +110,6 @@ class Examination extends BaseController
             'loadSelect2' => true,
             'return_to' => $returnTo
         ];
-
-        // Ensure user data is included
-        $userData = $this->getUserDataForView();
-        $data = array_merge($data, $userData);
 
         return $this->view('examination/create', $data);
     }

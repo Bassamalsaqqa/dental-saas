@@ -407,6 +407,8 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $this->assertStringContainsString('selected>Salaries</option>', $html);
         $this->assertStringContainsString('data-label-salary="', $html);
         $this->assertStringContainsString('<label for="expenseSupplierSelect">', $html);
+        $this->assertStringNotContainsString('<details class="finance-optional-supplier"', $html);
+        $this->assertLessThan(strpos($html, 'id="expenseCounterpartyInput"'), strpos($html, 'id="expenseSupplierSelect"'));
         $this->assertStringContainsString('"salarySubmit":"' . lang('Finance.recordSalary') . '"', $html);
         $this->assertStringContainsString('"expenseSubmit":"' . lang('Finance.recordBill') . '"', $html);
         $this->assertStringContainsString('"salaryTitle":"' . lang('Finance.recordSalary') . '"', $html);

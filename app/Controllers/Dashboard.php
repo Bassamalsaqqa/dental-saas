@@ -293,20 +293,4 @@ class Dashboard extends BaseController
         }
     }
 
-    private function getBasicStats()
-    {
-        return [
-            'total_patients' => 0,
-            'total_examinations' => 0,
-            'today_examinations' => 0,
-            'total_appointments' => 0,
-            'today_appointments' => 0,
-            'upcoming_appointments' => 0,
-            'total_revenue' => 0,
-            'pending_payments' => 0,
-            'overdue_payments' => 0,
-            'active_treatments' => 0,
-            'completed_treatments' => 0
-        ];
-    }
 }

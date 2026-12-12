@@ -4,19 +4,16 @@ namespace App\Controllers;
 
 use App\Models\ProviderPayoutModel;
 use App\Models\SupplierModel;
-use App\Models\UserModel;
 
 class Providers extends BaseController
 {
     protected SupplierModel $supplierModel;
     protected ProviderPayoutModel $providerPayoutModel;
-    protected UserModel $userModel;
 
     public function __construct()
     {
         $this->supplierModel = new SupplierModel();
         $this->providerPayoutModel = new ProviderPayoutModel();
-        $this->userModel = new UserModel();
     }
 
     private function checkAccess(): bool
@@ -38,7 +35,9 @@ class Providers extends BaseController
 
     public function getData(): \CodeIgniter\HTTP\Response
     {
-        if (! $this->checkAccess()) {
+        $canViewInventory = has_permission('inventory', 'view');
+        $canViewFinance = has_permission('finance', 'view');
+        if (!$canViewInventory && !$canViewFinance) {
             return $this->response->setStatusCode(403)->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
@@ -67,30 +66,30 @@ class Providers extends BaseController
 
             $length = max(1, min($length, 200));
 
-            $allSupplierRows = $this->supplierModel->getDirectoryDataByClinic($clinicId);
-            $allProviderRows = $this->providerPayoutModel->getDirectoryProvidersByClinic($clinicId);
-            $supplierRows = $search === '' ? $allSupplierRows : $this->supplierModel->getDirectoryDataByClinic($clinicId, $search);
-            $providerRows = $search === '' ? $allProviderRows : $this->providerPayoutModel->getDirectoryProvidersByClinic($clinicId, $search);
-
-            $allMerged = $this->buildDirectoryRows($allSupplierRows, $allProviderRows);
-            $merged = $search === '' ? $allMerged : $this->buildDirectoryRows($supplierRows, $providerRows);
-
-            $totalByPermission = $this->filterRowsByTypePermission($allMerged, '');
-            if ($typeFilter !== '' && in_array($typeFilter, ['supplier', 'clinical_provider'], true)) {
-                $merged = array_values(array_filter($merged, fn($row) => $row['type'] === $typeFilter));
-                $totalByPermission = array_values(array_filter($totalByPermission, fn($row) => $row['type'] === $typeFilter));
+            // Scope both totals and details before loading any directory records.
+            $suppliers = $canViewInventory && $typeFilter !== 'clinical_provider';
+            $providers = $canViewFinance && $typeFilter !== 'supplier';
+            $supplierRows = $suppliers ? $this->supplierModel->getDirectoryDataByClinic($clinicId, $search) : [];
+            $providerRows = $providers ? $this->providerPayoutModel->getDirectoryProvidersByClinic($clinicId) : [];
+            $supplierTotal = $suppliers && $search !== ''
+                ? $this->supplierModel->where('clinic_id', $clinicId)->countAllResults()
+                : count($supplierRows);
+            $total = $supplierTotal + count($providerRows);
+            if ($search !== '') {
+                $providerRows = array_filter($providerRows, static fn(array $row): bool =>
+                    ProviderPayoutModel::matchesDirectorySearch($row, $search));
             }
 
-            $merged = $this->filterRowsByTypePermission($merged, $typeFilter);
+            $merged = in_array($typeFilter, ['', 'supplier', 'clinical_provider'], true)
+                ? $this->buildDirectoryRows($supplierRows, $providerRows) : [];
             usort($merged, fn($a, $b) => strcasecmp($a['name'], $b['name']));
-            usort($totalByPermission, fn($a, $b) => strcasecmp($a['name'], $b['name']));
 
             $recordsFiltered = count($merged);
             $pageData = array_slice($merged, $start, $length);
 
             return $this->response->setJSON([
                 'draw' => $draw,
-                'recordsTotal' => count($totalByPermission),
+                'recordsTotal' => $total,
                 'recordsFiltered' => $recordsFiltered,
                 'data' => $pageData,
             ]);
@@ -131,7 +130,7 @@ class Providers extends BaseController
                 'last_activity' => $s['last_activity'] ?: ($s['created_at'] ?? ''),
                 'link' => base_url('inventory/suppliers/' . (int) $s['id']),
                 'link_label' => lang('Provider.viewSupplier'),
-                'show_link' => has_permission('inventory', 'view'),
+                'show_link' => true,
             ];
         }
 
@@ -163,30 +162,11 @@ class Providers extends BaseController
                 'last_activity' => $p['latest_payout_date'] ?? '',
                 'link' => $isUserProvider ? base_url('users/' . $userId) : base_url('finance/payouts'),
                 'link_label' => $isUserProvider ? lang('Provider.viewProvider') : lang('Provider.viewPayouts'),
-                'show_link' => has_permission('finance', 'view'),
+                'show_link' => true,
             ];
         }
 
         return $merged;
-    }
-
-    private function filterRowsByTypePermission(array $rows, string $typeFilter): array
-    {
-        return array_values(array_filter($rows, static function (array $row) use ($typeFilter): bool {
-            if ($typeFilter !== '' && ($row['type'] ?? '') !== $typeFilter) {
-                return false;
-            }
-
-            if (($row['type'] ?? '') === 'supplier') {
-                return has_permission('inventory', 'view');
-            }
-
-            if (($row['type'] ?? '') === 'clinical_provider') {
-                return has_permission('finance', 'view');
-            }
-
-            return false;
-        }));
     }
 
     private function bestContact(?string $whatsapp, ?string $phone, ?string $email): string
@@ -208,7 +188,9 @@ class Providers extends BaseController
 
     public function getStatistics(): \CodeIgniter\HTTP\Response
     {
-        if (! $this->checkAccess()) {
+        $canViewInventory = has_permission('inventory', 'view');
+        $canViewFinance = has_permission('finance', 'view');
+        if (!$canViewInventory && !$canViewFinance) {
             return $this->response->setStatusCode(403)->setJSON([]);
         }
 
@@ -218,10 +200,8 @@ class Providers extends BaseController
                 return $this->response->setJSON([]);
             }
 
-            $supplierStats = $this->supplierModel->getDirectoryStatsByClinic($clinicId);
-            $providerStats = $this->providerPayoutModel->getDirectoryProviderStats($clinicId);
-            $canViewInventory = has_permission('inventory', 'view');
-            $canViewFinance = has_permission('finance', 'view');
+            $supplierStats = $canViewInventory ? $this->supplierModel->getDirectoryStatsByClinic($clinicId) : [];
+            $providerStats = $canViewFinance ? $this->providerPayoutModel->getDirectoryProviderStats($clinicId) : [];
 
             return $this->response->setJSON([
                 'total_suppliers' => $canViewInventory ? $supplierStats['total'] : 0,
