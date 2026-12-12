@@ -324,6 +324,14 @@
         if (event && typeof event.preventDefault === 'function') {
             event.preventDefault();
         }
+        if (tabName === 'finances' && document.getElementById('finances-tab')?.hasAttribute('data-deferred-ledger')) {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('history_before');
+            url.searchParams.set('tab', 'finances');
+            url.hash = 'finances-tab';
+            window.location.assign(url);
+            return false;
+        }
         const currentX = window.scrollX;
         const currentY = window.scrollY;
         currentTab = tabName;
@@ -585,6 +593,27 @@
         });
     }
 
+    // Keep large financial tables out of layout, including StudioGrid measurement.
+    // Search and sorting always operate on the complete set of authorized rows.
+    const ledgerTemplate = document.getElementById('ledger-rows');
+    const ledgerRows = ledgerTemplate ? Array.from(ledgerTemplate.content.querySelectorAll('tr')) : null;
+    const ledgerPages = document.getElementById('ledger-pages');
+    const ledgerPageSize = 50;
+    let ledgerOffset = 0;
+    function drawLedger(offset) {
+        const matches = ledgerRows.filter(row => row.style.display !== 'none');
+        ledgerOffset = Math.max(0, offset);
+        const end = Math.min(ledgerOffset + ledgerPageSize, matches.length);
+        document.querySelector('#finances-content table tbody').replaceChildren(...matches.slice(ledgerOffset, end));
+        ledgerPages.querySelector('output').textContent = matches.length ? (ledgerOffset + 1) + '–' + end + ' / ' + matches.length : '0';
+        ledgerPages.querySelector('[data-step="-1"]').disabled = ledgerOffset === 0;
+        ledgerPages.querySelector('[data-step="1"]').disabled = end >= matches.length;
+    }
+    ledgerPages?.addEventListener('click', event => {
+        const button = event.target.closest('button[data-step]');
+        if (button) drawLedger(ledgerOffset + Number(button.dataset.step) * ledgerPageSize);
+    });
+
     function filterTable(tabName) {
         const searchTerm = document.getElementById('historySearch').value.toLowerCase();
         const startDateRaw = document.getElementById('startDate').value;
@@ -597,7 +626,8 @@
         const rowContainer = tableBody || cardList;
         if (!rowContainer) return;
         
-        const rows = tableBody ? rowContainer.querySelectorAll('tr') : rowContainer.querySelectorAll('.patient-record-row');
+        const rows = tabName === 'finances' && ledgerRows ? ledgerRows
+            : rowContainer.querySelectorAll(tableBody ? 'tr' : '.patient-record-row');
         let visibleCount = 0;
         
         rows.forEach(row => {
@@ -639,6 +669,8 @@
             }
         });
         
+        if (rows === ledgerRows) drawLedger(0);
+
         // Show/hide "no results" message
         const noResultsDiv = document.querySelector(`#${tabName}-content .patient-filter-empty`) || document.querySelector(`#${tabName}-content .text-center`);
         if (noResultsDiv && visibleCount === 0) {
@@ -733,8 +765,8 @@
             return;
         }
 
-        const rows = Array.from(tbody.querySelectorAll('tr'));
-        const dataRows = rows.filter(row => row.children.length > 1);
+        const dataRows = table.dataset.recordType === 'finances' && ledgerRows ? ledgerRows
+            : Array.from(tbody.querySelectorAll('tr')).filter(row => row.children.length > 1);
         if (dataRows.length <= 1) {
             return;
         }
@@ -753,7 +785,8 @@
             return direction === 'desc' ? -result : result;
         });
 
-        dataRows.forEach(row => tbody.appendChild(row));
+        if (dataRows === ledgerRows) drawLedger(0);
+        else dataRows.forEach(row => tbody.appendChild(row));
     }
 
     function initializePatientRecordTables() {

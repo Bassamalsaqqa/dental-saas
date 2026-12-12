@@ -1143,6 +1143,13 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             $this->assertSame(5, (int) ($nextModel['id'] ?? 0));
 
             $history = new \App\Services\PatientWorkspaceHistoryService($sqlite);
+            $sqlite->query("INSERT INTO treatments (id,clinic_id,patient_id,start_date,treatment_name) VALUES (91,7,5,'2026-12-07','Clinical work')");
+            $sqlite->query("INSERT INTO clinical_charge_lines (clinic_id,patient_id,treatment_id,source_entity_type,status,net_production_amount) VALUES (7,5,91,'treatment','open',91.23)");
+            $clinical = $history->sameDay(7, 5, ['2026-12-07'])['2026-12-07'];
+            self::assertSame(1, $clinical['treatment_count']);
+            self::assertSame(0.0, $clinical['captured_amount']);
+            $financeHistory = new \App\Services\PatientWorkspaceHistoryService($sqlite, true);
+            self::assertSame(91.23, $financeHistory->sameDay(7, 5, ['2026-12-07'])['2026-12-07']['captured_amount']);
             $summary = $history->summary(7, 5, '2026-12-07', '11:00:00');
             $this->assertSame(5, (int) ($summary['next_appointment']['id'] ?? 0));
             $this->assertSame(5, $summary['counts']['appointments']);

@@ -127,10 +127,13 @@ class AppointmentModel extends TenantAwareModel
             ->where('patients.clinic_id', $clinicId); // Extra join guard
 
         // Apply search filter
-        if (!empty($search)) {
+        $search = trim((string) $search);
+        if ($search !== '') {
+            $fullName = $this->db->DBDriver === 'SQLite3'
+                ? "TRIM(COALESCE(patients.first_name, '') || ' ' || COALESCE(patients.last_name, ''))"
+                : "TRIM(CONCAT_WS(' ', patients.first_name, patients.last_name))";
             $query->groupStart()
-                ->like('patients.first_name', $search)
-                ->orLike('patients.last_name', $search)
+                ->like(new \CodeIgniter\Database\RawSql($fullName), $search)
                 ->orLike('patients.patient_id', $search)
                 ->orLike('patients.phone', $search)
                 ->orLike('patients.email', $search)

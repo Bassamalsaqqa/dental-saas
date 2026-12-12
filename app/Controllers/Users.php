@@ -315,7 +315,17 @@ class Users extends BaseController
         $isSelf = (int) $id === (int) ($currentLoggedInUser->id ?? 0);
 
         $canViewFinance = has_permission('finance', 'view');
+        $scheduleProvider = null;
+        if ($membershipStatus === 'active' && !$user->is_globally_disabled && has_permission('settings', 'view')) {
+            try {
+                $directory = new \App\Services\ProviderDirectoryService();
+                $scheduleProvider = $directory->listForClinic((int) $clinicId, false, (int) $id)[0] ?? null;
+            } catch (\Throwable $e) {
+                log_message('warning', 'Staff availability unavailable: {exceptionClass}', ['exceptionClass' => get_class($e)]);
+            }
+        }
         $data = [
+            'schedule_provider' => $scheduleProvider,
             'title' => 'User Details',
             'viewed_user' => $user,
             'viewed_user_roles' => $user->display_roles,

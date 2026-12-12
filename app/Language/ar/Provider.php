@@ -46,6 +46,7 @@ return [
     'viewProvider' => 'فتح الملف',
     'viewPayouts' => 'فتح الدفعات',
     'tableTitle' => 'دليل الموردين',
+    'itemActivity' => '{items} أصناف',
     'supplierActivity' => '{items} أصناف، {bills} فواتير',
     'providerActivity' => '{cases} حالات',
     'openAmount' => 'المبلغ المفتوح',

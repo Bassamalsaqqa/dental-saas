@@ -51,22 +51,20 @@ class SupplierModel extends TenantAwareModel
             ->first();
     }
 
-    public function getDirectoryDataByClinic(int $clinicId, string $search = ''): array
+    public function billsForClinic(int $clinicId, int $supplierId): array
     {
-        $financeSummary = $this->db->table('finances')
-            ->select('
-                supplier_id,
-                COUNT(*) AS bill_count,
-                SUM(COALESCE(amount, 0)) AS bill_total,
-                SUM(GREATEST(COALESCE(amount, 0) - COALESCE(amount_paid, 0), 0)) AS open_balance,
-                MAX(COALESCE(transaction_date, paid_date, DATE(created_at))) AS last_activity
-            ', false)
-            ->where('clinic_id', $clinicId)
-            ->where('transaction_type', 'expense')
-            ->where('supplier_id IS NOT NULL', null, false)
-            ->groupBy('supplier_id')
-            ->getCompiledSelect();
+        $bills = (new \App\Services\FinanceObligationReadService($this->db))->currentSupplierBills($clinicId);
+        return $this->db->table('finances f')
+            ->select('f.*, b.gross, b.settled_total, b.open_balance, b.unavailable, b.last_activity')
+            ->join("({$bills}) b", 'b.id = f.id AND b.supplier_id = f.supplier_id', 'inner', false)
+            ->where('f.clinic_id', $clinicId)
+            ->where('f.supplier_id', $supplierId)
+            ->orderBy('COALESCE(f.transaction_date, f.paid_date, DATE(f.created_at))', 'DESC', false)
+            ->orderBy('f.id', 'DESC')->get()->getResultArray();
+    }
 
+    public function getDirectoryDataByClinic(int $clinicId, string $search = '', bool $includeFinance = false): array
+    {
         $inventorySummary = $this->db->table('inventory')
             ->select('supplier_id, COUNT(*) AS item_count', false)
             ->where('clinic_id', $clinicId)
@@ -83,17 +81,25 @@ class SupplierModel extends TenantAwareModel
         $builder = $this->db->table('suppliers s')
             ->select('
                 s.*,
-                COALESCE(fs.bill_count, 0) AS bill_count,
-                COALESCE(fs.bill_total, 0) AS bill_total,
-                COALESCE(fs.open_balance, 0) AS open_balance,
-                fs.last_activity,
                 COALESCE(inv.item_count, 0) + COALESCE(links.linked_item_count, 0) AS item_count
             ', false)
-            ->join("({$financeSummary}) fs", 'fs.supplier_id = s.id', 'left', false)
             ->join("({$inventorySummary}) inv", 'inv.supplier_id = s.id', 'left', false)
             ->join("({$linkSummary}) links", 'links.supplier_id = s.id', 'left', false)
             ->where('s.clinic_id', $clinicId)
             ->orderBy('s.name', 'ASC');
+
+        if ($includeFinance) {
+            $bills = (new \App\Services\FinanceObligationReadService($this->db))->currentSupplierBills($clinicId);
+            $summary = "SELECT supplier_id, COUNT(*) bill_count,
+                    CASE WHEN COUNT(open_balance)=COUNT(*) THEN SUM(open_balance) END open_balance,
+                    MAX(COALESCE(transaction_date, DATE(created_at))) last_activity
+                FROM ({$bills}) payable
+                WHERE COALESCE(payment_status, '') <> 'cancelled'
+                GROUP BY supplier_id";
+            $builder->select('COALESCE(fs.bill_count, 0) AS bill_count, fs.last_activity,
+                    CASE WHEN fs.supplier_id IS NULL THEN 0 ELSE fs.open_balance END AS open_balance', false)
+                ->join("({$summary}) fs", 'fs.supplier_id = s.id', 'left', false);
+        }
 
         if ($search !== '') {
             $builder->groupStart()

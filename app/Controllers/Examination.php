@@ -303,7 +303,14 @@ class Examination extends BaseController
             'gender' => $examination['gender'] ?? '',
         ];
 
-        $moneyTrail = (new MoneyTrailService())->forExamination((int) $clinicId, (int) $examination['id']);
+        $moneyTrail = has_permission('finance', 'view')
+            ? (new MoneyTrailService())->forExamination((int) $clinicId, (int) $examination['id'])
+            : [];
+        if (!$moneyTrail && has_permission('finance', 'create')) {
+            $moneyTrail['charge_lines'] = (new \App\Services\ClinicalChargeLineService())->getInvoiceableForPatient((int) $clinicId, (int) $examination['patient_id']);
+            $moneyTrail['charge_lines'] = array_filter($moneyTrail['charge_lines'], static fn(array $line): bool =>
+                (int) ($line['examination_id'] ?? 0) === (int) $examination['id']);
+        }
         $invoiceableChargeLines = array_values(array_filter(
             $moneyTrail['charge_lines'] ?? [],
             static fn(array $row): bool => !in_array(strtolower((string) ($row['status'] ?? 'planned')), ['invoiced', 'voided'], true)

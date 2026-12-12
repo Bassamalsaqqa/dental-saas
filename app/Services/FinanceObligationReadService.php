@@ -66,7 +66,7 @@ final class FinanceObligationReadService
         return "SELECT f.id, f.transaction_id, f.supplier_id, f.counterparty_name, f.expense_category,
                     f.due_date, f.transaction_date, f.created_at, f.updated_at, f.payment_status,
                     {$bookedCurrency} booked_currency,
-                    {$gross} gross, GREATEST(0, {$gross} - ({$settled})) remaining,
+                    {$gross} gross, ({$settled}) settled_total, p.last_activity, GREATEST(0, {$gross} - ({$settled})) remaining,
                     (f.audit_unknown OR {$currencyGap} OR COALESCE(p.invalid,0)>0 OR {$gross} IS NULL OR {$gross}<0 OR ({$settled})<0 OR ({$settled})>{$gross}
                         OR (p.n IS NULL AND {$gross}>0 AND (
                             (COALESCE(f.amount_paid,0)>0 AND f.paid_date IS NULL)
@@ -74,7 +74,7 @@ final class FinanceObligationReadService
                         ))) invalid
                 FROM ({$datedTerms}) f
                 LEFT JOIN (
-                    SELECT finance_id, COUNT(*) n,
+                    SELECT finance_id, COUNT(*) n, MAX(CASE WHEN payment_date <= {$date} THEN payment_date END) last_activity,
                         SUM(CASE WHEN payment_date <= {$date} THEN
                             CASE WHEN type IN ('payment','adjustment') THEN amount
                                  WHEN type IN ('refund','void') THEN -amount ELSE 0 END
@@ -104,6 +104,18 @@ final class FinanceObligationReadService
                         THEN updated_at IS NULL OR updated_at>{$cutoff}
                         ELSE COALESCE(invalid,1) END history_unknown
                 FROM ({$sql}) q";
+    }
+
+    /** All posted bills, using the same cutoff as statement settlement actions. */
+    public function currentSupplierBills(int $clinic): string
+    {
+        $positions = $this->projection($clinic, '9999-12-31', false);
+        $base = $this->db->escape(ProviderCurrencySummary::currency(settings()->get('currency', 'ILS')));
+        return "SELECT p.*, (history_unknown OR NOT (booked_currency <=> {$base})) unavailable,
+                    CASE WHEN payment_status='cancelled' THEN 0
+                         WHEN history_unknown OR (remaining>0 AND NOT (booked_currency <=> {$base})) THEN NULL
+                         ELSE remaining END open_balance
+            FROM ({$positions}) p WHERE supplier_id IS NOT NULL";
     }
 
     public function missingPayableHistory(int $clinic, string $asOf, ?string $kind = null, int|string|null $account = null): int

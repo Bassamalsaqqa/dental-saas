@@ -78,6 +78,13 @@ final class BookingResourcePresenterTest extends TestCase
             $dom = $this->render($locale, 'user-show');
             $xp = new \DOMXPath($dom);
             self::assertSame(1, $xp->query('//a[contains(@href,"settings?tab=hours&provider_user_id=15#provider-15")]')->length);
+            $staff = new \DOMXPath($this->render($locale, 'user-staff'));
+            self::assertSame(0, $staff->query('//a[contains(@href,"provider_user_id=")]')->length);
+            $paused = new \DOMXPath($this->render($locale, 'user-paused'));
+            $link = $paused->query('//a[contains(@href,"provider_user_id=15#provider-15")]');
+            self::assertSame(1, $link->length);
+            $labels = require APPPATH . 'Language/' . $locale . '/DoctorScheduleSettings.php';
+            self::assertStringContainsString($labels['paused'], $link->item(0)->textContent);
             $guidance = $xp->query('//section[contains(@class, "staff-provider-section")]//p[contains(@class, "staff-provider-guidance")]');
             self::assertSame(1, $guidance->length, "Staff profile provider section must render salary distinction guidance in {$locale}");
             self::assertStringContainsString(

@@ -630,17 +630,7 @@ class Inventory extends BaseController
             return $this->view('inventory/supplier_show', ['title' => 'Supplier Details', 'supplier' => $supplier]);
         }
 
-        $financeModel = new \App\Models\FinanceModel();
-        $paymentModel = new \App\Models\FinancePaymentModel();
-
-        $expenses = $financeModel
-            ->where('clinic_id', $clinicId)
-            ->where('transaction_type', 'expense')
-            ->where('supplier_id', (int) $id)
-            ->orderBy('COALESCE(transaction_date, paid_date, DATE(created_at))', 'DESC', false)
-            ->orderBy('id', 'DESC')
-            ->findAll();
-
+        $expenses = $this->supplierModel->billsForClinic($clinicId, (int) $id);
         $totalBills = 0.0;
         $totalPaid = 0.0;
         $openPayables = 0.0;
@@ -669,28 +659,20 @@ class Inventory extends BaseController
             ->get()
             ->getResultArray();
 
+        $unknownTotals = false;
+        $unknownBalance = false;
         foreach ($expenses as &$expense) {
-            $settled = $paymentModel->getNetSettledAmount($clinicId, (int) $expense['id']);
-            $gross = (float) ($expense['total_amount'] ?? ($expense['amount'] - ($expense['discount_amount'] ?? 0) + ($expense['tax_amount'] ?? 0)));
-            if (!$paymentModel->hasSettlementEntries($clinicId, (int) $expense['id'])) {
-                $settled = (float) ($expense['amount_paid'] ?? 0);
+            $expense['can_record_payment'] = !$expense['unavailable'] && $expense['open_balance'] > 0;
+            $lastPaymentDate = max($lastPaymentDate, $expense['last_activity']);
+            if ($expense['payment_status'] !== 'cancelled') {
+                $unknownTotals = $unknownTotals || $expense['unavailable'];
+                $unknownBalance = $unknownBalance || $expense['open_balance'] === null;
+                $totalBills += (float) $expense['gross'];
+                $totalPaid += (float) $expense['settled_total'];
+                $openPayables += (float) $expense['open_balance'];
             }
-            $expense['settled_total'] = $settled;
-            $expense['open_balance'] = ($expense['payment_status'] ?? '') === 'cancelled' ? 0.0 : max(0, round($gross - $settled, 2));
-            $expense['can_record_payment'] = $expense['open_balance'] > 0.0001;
-
-            $totalBills += $gross;
-            $totalPaid += $settled;
-            $openPayables += $expense['open_balance'];
-
-            $lastPayment = $paymentModel
-                ->where('clinic_id', $clinicId)
-                ->where('finance_id', (int) $expense['id'])
-                ->orderBy('payment_date', 'DESC')
-                ->orderBy('id', 'DESC')
-                ->first();
-            if (!empty($lastPayment['payment_date']) && ($lastPaymentDate === null || $lastPayment['payment_date'] > $lastPaymentDate)) {
-                $lastPaymentDate = $lastPayment['payment_date'];
+            if ($expense['unavailable']) {
+                $expense['gross'] = $expense['settled_total'] = null;
             }
         }
         unset($expense);
@@ -700,9 +682,9 @@ class Inventory extends BaseController
             'supplier' => $supplier,
             'expenses' => $expenses,
             'summary' => [
-                'total_bills' => round($totalBills, 2),
-                'total_paid' => round($totalPaid, 2),
-                'open_payables' => round($openPayables, 2),
+                'total_bills' => $unknownTotals ? null : round($totalBills, 2),
+                'total_paid' => $unknownTotals ? null : round($totalPaid, 2),
+                'open_payables' => $unknownBalance ? null : round($openPayables, 2),
                 'transaction_count' => $transactionCount,
                 'last_payment_date' => $lastPaymentDate,
                 'payment_count' => count($paymentRows),

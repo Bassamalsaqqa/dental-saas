@@ -8,7 +8,6 @@ use App\Models\WhatsAppOptoutModel;
 use App\Models\ExaminationModel;
 use App\Models\AppointmentModel;
 use App\Models\FinanceModel;
-use App\Models\FinancePaymentModel;
 use App\Models\OdontogramModel;
 use App\Models\PatientOdontogramSnapshotModel;
 use App\Models\TreatmentModel;
@@ -28,7 +27,6 @@ class Patient extends BaseController
     protected $examinationModel;
     protected $appointmentModel;
     protected $financeModel;
-    protected $financePaymentModel;
     protected $odontogramModel;
     protected $odontogramSnapshotModel;
     protected $treatmentModel;
@@ -47,7 +45,6 @@ class Patient extends BaseController
         $this->examinationModel = new ExaminationModel();
         $this->appointmentModel = new AppointmentModel();
         $this->financeModel = new FinanceModel();
-        $this->financePaymentModel = new FinancePaymentModel();
         $this->odontogramModel = new OdontogramModel();
         $this->odontogramSnapshotModel = new PatientOdontogramSnapshotModel();
         $this->treatmentModel = new TreatmentModel();
@@ -916,7 +913,10 @@ class Patient extends BaseController
             }
         }
         $historyDb = \Config\Database::connect();
-        $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb);
+        $canViewFinance = has_permission('finance', 'view');
+        $canCreateFinance = has_permission('finance', 'create');
+        $canCreateTreatment = has_permission('treatments', 'create');
+        $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb, $canViewFinance);
         $historyPages = []; $historyRows = [];
         try {
             foreach (['timeline' => null, 'examinations' => 'examination', 'appointments' => 'appointment', 'treatments' => 'treatment'] as $section => $type) {
@@ -952,27 +952,16 @@ class Patient extends BaseController
             $historySameDay += $historyService->sameDay((int) $clinicId, (int) $id, $dates);
         }
 
-        $moneyTrail = (new MoneyTrailService($historyDb))->forPatient((int) $clinicId, (int) $id);
+        $moneyTrail = $canViewFinance ? (new MoneyTrailService($historyDb))->forPatient((int) $clinicId, (int) $id) : [];
         // Reuse the canonical projected rows instead of loading/projecting invoices twice.
         // The finance tab retains its existing COGS exclusion and date ordering.
         $finances = MoneyTrailService::patientFinanceRows($moneyTrail);
-        $invoiceFinanceIds = array_map(
-            static fn(array $row): int => (int) ($row['id'] ?? 0),
-            array_filter($finances, static fn(array $row): bool => (string) ($row['transaction_type'] ?? '') === 'invoice')
+        $invoiceIds = array_fill_keys(array_column(array_filter($finances,
+            static fn(array $row): bool => ($row['transaction_type'] ?? '') === 'invoice'
+        ), 'id'), true);
+        $financeSettlements = array_filter($moneyTrail['payment_rows'] ?? [],
+            static fn(array $row): bool => isset($invoiceIds[$row['finance_id']])
         );
-        $invoiceFinanceIds = array_values(array_filter($invoiceFinanceIds, static fn(int $value): bool => $value > 0));
-
-        $financeSettlements = [];
-        if (!empty($invoiceFinanceIds)) {
-            $financeSettlements = $this->financePaymentModel
-                ->select('finance_payments.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
-                ->join('users', 'users.id = finance_payments.created_by', 'left')
-                ->where('finance_payments.clinic_id', $clinicId)
-                ->whereIn('finance_payments.finance_id', $invoiceFinanceIds)
-                ->orderBy('finance_payments.payment_date', 'DESC')
-                ->orderBy('finance_payments.id', 'DESC')
-                ->findAll();
-        }
 
         $odontogram = $this->odontogramModel->getOdontogramByPatient($id);
         $data = [
@@ -995,19 +984,19 @@ class Patient extends BaseController
             'attachments_storage_limit_gb' => $storageLimitGb,
             'attachments_max_file_mb' => $maxAttachmentMb,
             'attachment_category_options' => $this->getAttachmentCategoryOptions(),
-            'patient_command_treatment_types' => TreatmentCatalog::forSelection(),
-            'patient_command_chair_options' => service('settings')->getBookingChairNames(),
+            'patient_command_treatment_types' => $canCreateTreatment ? TreatmentCatalog::forSelection() : [],
+            'patient_command_chair_options' => has_permission('appointments', 'create') ? service('settings')->getBookingChairNames() : [],
             'patient_command_base_currency' => settings()->get('currency', 'ILS'),
             'patient_command_currency_options' => ['ILS', 'USD', 'JOD', 'EUR', 'GBP'],
-            'patient_command_inventory_items' => (new InventoryModel())
+            'patient_command_inventory_items' => $canCreateTreatment ? (new InventoryModel())
                 ->where('status', 'active')
                 ->where('clinic_id', $clinicId)
                 ->where('quantity >', 0)
                 ->orderBy('item_name', 'ASC')
-                ->findAll(),
-            'patient_command_clinic_providers' => (new ClinicUserModel())->getActiveUserDirectoryByClinic((int) $clinicId),
-            'patient_command_clinical_charge_lines' => (new \App\Services\ClinicalChargeLineService())->getInvoiceableForPatient((int) $clinicId, (int) $id),
-            'patient_command_liquidity_account_options' => $this->getPatientCommandLiquidityAccountOptions(),
+                ->findAll() : [],
+            'patient_command_clinic_providers' => ($canCreateTreatment || $canCreateFinance) ? (new ClinicUserModel())->getActiveUserDirectoryByClinic((int) $clinicId) : [],
+            'patient_command_clinical_charge_lines' => ($canViewFinance && $canCreateFinance) ? (new \App\Services\ClinicalChargeLineService())->getInvoiceableForPatient((int) $clinicId, (int) $id) : [],
+            'patient_command_liquidity_account_options' => $canCreateFinance ? $this->getPatientCommandLiquidityAccountOptions() : [],
             'latest_imaging_attachment' => $latestImagingAttachment,
             'latest_imaging_preview_src' => $latestImagingPreviewSrc,
             'contracts_enabled' => $contractsEnabled,

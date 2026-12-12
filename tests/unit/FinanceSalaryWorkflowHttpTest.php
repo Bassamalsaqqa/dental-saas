@@ -409,6 +409,37 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
 
     }
 
+    public function testSupplierDirectoryAndDetailUseTheSamePostedBalancesAsStatements(): void
+    {
+        $this->db->table('suppliers')->insert(['clinic_id'=>$this->clinic, 'name'=>'Directory balances', 'is_active'=>1]);
+        $supplier = (int) $this->db->insertID();
+        foreach ([[20, 0, 'pending'], [0, 10, 'pending'], [0, 0, 'cancelled']] as [$discount, $tax, $status]) {
+            $this->db->table('finances')->insert([
+                'transaction_id'=>'SB'.bin2hex(random_bytes(6)), 'clinic_id'=>$this->clinic,
+                'transaction_type'=>'expense', 'supplier_id'=>$supplier, 'service_type'=>'other',
+                'amount'=>100, 'amount_original'=>100, 'discount_amount'=>$discount, 'tax_amount'=>$tax,
+                'total_amount'=>100-$discount+$tax, 'currency'=>'ILS', 'exchange_rate'=>1,
+                'payment_method'=>'cash', 'payment_status'=>$status, 'amount_paid'=>0,
+                'transaction_date'=>'2026-10-25', 'created_at'=>'2026-10-25 10:00:00',
+                'updated_at'=>'2026-10-25 10:00:00', 'created_by'=>$this->actor,
+            ]);
+        }
+        $model = new \App\Models\SupplierModel($this->db);
+        $inventory = $model->getDirectoryDataByClinic($this->clinic, 'Directory balances')[0];
+        self::assertArrayNotHasKey('open_balance', $inventory);
+        self::assertArrayNotHasKey('bill_count', $inventory);
+        $directory = $model->getDirectoryDataByClinic($this->clinic, 'Directory balances', true)[0];
+        self::assertSame(190.0, (float) $directory['open_balance']);
+        self::assertSame(2, (int) $directory['bill_count']);
+        $bills = $model->billsForClinic($this->clinic, $supplier);
+        self::assertSame([0.0,110.0,80.0], array_map('floatval', array_column($bills, 'open_balance')));
+        self::assertSame([], $model->billsForClinic($this->otherClinic, $supplier));
+        $statement = (new \App\Services\FinanceStatementReadService($this->db))->statement(
+            $this->clinic, 'supplier', $supplier, '2026-10-01', '2026-10-31', 'ILS'
+        );
+        self::assertSame(190.0, $statement['totals']['ILS']['closing']);
+    }
+
     public function testStatementsShareUnpaginatedDatedPositionsAndCurrencyEvidence(): void
     {
         $db = $this->db;

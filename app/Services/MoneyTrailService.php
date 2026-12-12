@@ -22,7 +22,7 @@ class MoneyTrailService
         return $this->buildTrail(
             $this->chargeLineRows($clinicId, ['ccl.patient_id' => $patientId]),
             $financeRows,
-            $this->paymentRows($clinicId, $financeIds),
+            $this->paymentRows($clinicId, $financeIds, withCreator: true),
             $this->providerPayoutRows($clinicId, ['pp.patient_id' => $patientId], $financeIds),
             $this->inventoryUsageRowsForPatient($clinicId, $patientId),
             'patient'
@@ -221,14 +221,18 @@ class MoneyTrailService
             ->getResultArray();
     }
 
-    private function paymentRows(int $clinicId, array $financeIds): array
+    private function paymentRows(int $clinicId, array $financeIds, bool $withCreator = false): array
     {
         if ($financeIds === []) {
             return [];
         }
 
-        return $this->db->table('finance_payments fp')
-            ->select('fp.*, f.transaction_id, f.transaction_type')
+        $payments = $this->db->table('finance_payments fp');
+        if ($withCreator) {
+            $payments->select('u.first_name AS creator_first_name, u.last_name AS creator_last_name')
+                ->join('users u', 'u.id = fp.created_by', 'left');
+        }
+        return $payments->select('fp.*, f.transaction_id, f.transaction_type')
             ->join('finances f', 'f.id = fp.finance_id AND f.clinic_id = fp.clinic_id', 'inner')
             ->where('fp.clinic_id', $clinicId)
             ->whereIn('fp.finance_id', $financeIds)
