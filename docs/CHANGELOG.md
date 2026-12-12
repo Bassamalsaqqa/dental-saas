@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-12 — Shared workflows (`bc28dca5`)
+
+Routine schedule saves skip redundant confirmation. Changes affecting visits retain review. Settings uses one navigation layer. Patient search supports browsing and Arabic and English names. Shared lists start at 100. Statements start with complete history and optional date bounds. The patient registry no longer needs remote table scripts.
+
 ## 2026-12-12 — Patient access and supplier balances (`a63d33c1`)
 
 Clinical staff without Finance access can use the patient workspace without seeing billing history. Large ledgers open on demand and support full search and sorting. Supplier balances reflect discounts, tax and cancellations. Both appointment lists support full names. Staff profiles show availability links for eligible doctors.

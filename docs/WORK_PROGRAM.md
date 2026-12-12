@@ -2,11 +2,13 @@
 
 ## Shared workflow correction — December 12
 
-[PRODUCT.md](../PRODUCT.md) governs the shared defaults. Current scope covers scheduling saves, visible actions, lists, bilingual browsing and full-history statements. Owner authorized publication and a source-only release after checks and fresh verified recovery. No database, clinic configuration or activation changes. Synthetic checks include routine hours, room creation, reviewed conflicts, restricted roles and a 1,200-invoice reconciliation. The operator lacked prescription access. A complete human Arabic review and every theme/role combination remain unverified.
+[PRODUCT.md](../PRODUCT.md) governs shared workflow defaults. Merged `45c34439` at `bc28dca5` and deployed 78 paths with owner authorization. No schema, feature or clinic setting changes. Checkpoint `denta-checkpoint-20261212T150219Z` passed socket-only restore of 73 tables, 84 migrations, 10,252 rows and 122 durable files. Temporary plaintext and test runtimes retired. Native lint, 100 packet checks, both under-gate comparisons, EN/AR routes, 14 served asset hashes and 13 authenticated normal pages passed. Gate revoked and cookies removed. Recovery tree `7377b7b3`.
+
+361 PHP tests / 4,783 assertions, five JS suites, 25 isolated Finance tests / 454 assertions and guardrails passed. Synthetic checks covered six restricted roles, room creation, routine hours and reviewed conflicts. Two 100-row pages, all 1,200 seeded invoices in print and CSV and the 12,200 ILS balance reconciled. The [browser check](../tests/regression/StudioWorkflowBrowser.js) passed 48 cases across eight screens in EN/AR at 390, 768 and 1280 px. Restricted roles were denied prescriptions. A dedicated synthetic prescriber saw the populated registry, opened the Arabic record and reached print and edit actions. Full linguistic review, physical devices and every theme/role pairing remain unverified. No release step remains.
 
 ## Current installed release — December 12
 
-Installed production is `a63d33c1215c1757bdb78607df87d44577c7a9d3` (tree `7377b7b32139ae902c983515b2bd775126d298fe`), with 73 tables / 84 migration records and maintenance OFF (`NORMAL_OPERATION`). `linkedScheduleAmendments` and `employeeSalaryPayees` are ON; `manualAppointmentContacts` remains false. PHP is 8.3.37; observed MariaDB is 12.3.4. The dated Finance workspace, account statements, reasoned linked-visit corrections and optional employee salary accounts are live under existing permissions. Original signed records, treating-clinician attribution and financial receipts remain unchanged; historical salary names are never linked automatically.
+Installed production is `bc28dca5571ffec7cd93e687c89ede58586f4a8a` (tree `f7f1884e71e069019e6a505377d4333e1550f2b0`), with 73 tables / 84 migration records and maintenance OFF (`NORMAL_OPERATION`). `linkedScheduleAmendments` and `employeeSalaryPayees` are ON; `manualAppointmentContacts` remains false. PHP is 8.3.37; observed MariaDB is 12.3.4. The dated Finance workspace, account statements, reasoned linked-visit corrections and optional employee salary accounts are live under existing permissions. Original signed records, treating-clinician attribution and financial receipts remain unchanged; historical salary names are never linked automatically.
 
 ## Issue 29 follow-up — December 12
 
@@ -82,7 +84,7 @@ Normal EN desktop/AR mobile full-navigation employee-directory and optional sala
 
 ## Current recovery and evidence
 
-Use installed `a63d33c1` / `7377b7b3`, actual 73/84 schema/history and the matching current ENV guard for future exact-source packets. Both staged migrations are already applied. Old 70/82 helpers and pre-expansion source rollback must not be used. Preserve evidence tables and compatible readers; fix forward without rewriting clinical/financial history.
+Use installed `bc28dca5` / `f7f1884e`, actual 73/84 schema/history and the matching current ENV guard for future exact-source packets. Both staged migrations are already applied. Old 70/82 helpers and pre-expansion source rollback must not be used. Preserve evidence tables and compatible readers; fix forward without rewriting clinical/financial history.
 
 December 10 private evidence: `/home/t3dev/.denta-release-f3849e74-phase73_84/` (root GO, review inventory, preparation/source and activation receipts); `/home/t3dev/recovery-backup-dental-f3849e74/` (candidate-bound encrypted checkpoint); separate `/home/t3dev/recovery-keys-dental-f3849e74/`; `/home/t3dev/.denta-restore-verify-f3849e74-phase73_84/` (actual 73/84/10,207 rows/125 durable files restore and plaintext teardown). Original DDL preservation and stopped-attempt receipts remain in `/home/t3dev/.denta-release-97b1cb6f/ddl-execution/`. Never commit credentials, records, dumps, cookies or recovery keys.
 

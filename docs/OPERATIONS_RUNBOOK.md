@@ -1,6 +1,6 @@
 # Operations Runbook
 
-**Current expanded baseline: installed `a63d33c1` / `7377b7b3`, 73 tables / 84 history records, normal operation; both reviewed new-write flags ON, manual appointment contacts OFF.** Use [PROJECT_STATE](PROJECT_STATE.md). The metadata slowdown is corrected. Use only a fresh current-base phase73/84 packet and the matching current ENV guards; old70/82 helpers, blanket migration, down/drop and pre-expansion recovery are unsafe.
+**Current expanded baseline: installed `bc28dca5` / `f7f1884e`, 73 tables / 84 history records, normal operation; both reviewed new-write flags ON, manual appointment contacts OFF.** Use [PROJECT_STATE](PROJECT_STATE.md). The metadata slowdown is corrected. Use only a fresh current-base phase73/84 packet and the matching current ENV guards; old70/82 helpers, blanket migration, down/drop and pre-expansion recovery are unsafe.
 
 ## Database
 
@@ -87,7 +87,7 @@ While controlled maintenance is active, missing legacy URLs may correctly return
 
 ### Rollback Guidance
 
-Future packets must pin installed `a63d33c1` / `7377b7b3`, actual 73/84 fingerprints and the current ENV SHA-256 `63c03dab2bf6ca9e231e35392681337c6188419fbed15c04e355e31a9985dd24` (0600). The Issue 29 release used `~/.denta-release-next-a63d33c1/` and `~/.denta-release-a63d33c1/`. The verified private recovery ref `refs/recovery/a63d33c1` points to the previous tree `7b39fb00`. Adapt the base and recovery pins to the actual installed tree before generating another packet. These are exact-release tools, not permission to reuse stale attestations. Preserve compatible readers and all evidence; prefer fix forward. Never restore an older business database over subsequent activity. Keep protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable; bounded visible-connection/process observations and two unrelated cron jobs do not certify global inactivity.
+Future packets must pin installed `bc28dca5` / `f7f1884e`, actual 73/84 fingerprints and the current ENV SHA-256 `63c03dab2bf6ca9e231e35392681337c6188419fbed15c04e355e31a9985dd24` (0600). The shared workflow release used `~/.denta-release-next-bc28dca5/` and `~/.denta-release-bc28dca5/`. The verified private recovery ref `refs/recovery/bc28dca5` points to the previous tree `7377b7b3`. Adapt the base and recovery pins to the actual installed tree before generating another packet. These are exact-release tools, not permission to reuse stale attestations. Preserve compatible readers and all evidence; prefer fix forward. Never restore an older business database over subsequent activity. Keep protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable; bounded visible-connection/process observations and two unrelated cron jobs do not certify global inactivity.
 
 ## Troubleshooting
 

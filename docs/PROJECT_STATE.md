@@ -1,6 +1,10 @@
 # Project State
 
-Installed production is `a63d33c1215c1757bdb78607df87d44577c7a9d3` (tree `7377b7b32139ae902c983515b2bd775126d298fe`), with 73 tables / 84 migration records and maintenance OFF (`NORMAL_OPERATION`). `linkedScheduleAmendments` and `employeeSalaryPayees` are ON; `manualAppointmentContacts` remains false. PHP is 8.3.37; observed MariaDB is 12.3.4. The dated Finance workspace, account statements, reasoned linked-visit corrections and optional employee salary accounts are live under existing permissions. Original signed records, treating-clinician attribution and financial receipts remain unchanged; historical salary names are never linked automatically.
+Installed production is `bc28dca5571ffec7cd93e687c89ede58586f4a8a` (tree `f7f1884e71e069019e6a505377d4333e1550f2b0`), with 73 tables / 84 migration records and maintenance OFF (`NORMAL_OPERATION`). `linkedScheduleAmendments` and `employeeSalaryPayees` are ON; `manualAppointmentContacts` remains false. PHP is 8.3.37; observed MariaDB is 12.3.4. The dated Finance workspace, account statements, reasoned linked-visit corrections and optional employee salary accounts are live under existing permissions. Original signed records, treating-clinician attribution and financial receipts remain unchanged; historical salary names are never linked automatically.
+
+## December 12 shared workflow release
+
+`bc28dca5` supersedes `a63d33c1`. [PRODUCT.md](../PRODUCT.md) governs workflow defaults. The source-only cutover preserved all 10,252 rows and existing clinic settings. See [WORK_PROGRAM](WORK_PROGRAM.md) for acceptance and coverage limits.
 
 ## December 12 Issue 29 follow-up
 
@@ -46,7 +50,7 @@ Issue #29 review `7589192596` is resolved with the selected simple-workspace pol
 
 ## Recovery and genuine remaining blockers
 
-The reviewed two stages and both feature activations are complete. Future packets must use installed `a63d33c1` / `7377b7b3`, actual 73/84 schema/history and the current reviewed ENV fingerprint. Use the phase73/84 generator and a fresh candidate-bound checkpoint; old 70/82 helpers, pre-expansion rollback and repeating the staged migrations are unsafe. Preserve all amendments, employee associations, signed evidence and settlement records; fix forward with compatible readers. The preserved installed97 recovery is schema-compatible but reintroduces the known slowdown and is a controlled fallback only.
+The reviewed two stages and both feature activations are complete. Future packets must use installed `bc28dca5` / `f7f1884e`, actual 73/84 schema/history and the current reviewed ENV fingerprint. Use the phase73/84 generator and a fresh candidate-bound checkpoint; old 70/82 helpers, pre-expansion rollback and repeating the staged migrations are unsafe. Preserve all amendments, employee associations, signed evidence and settlement records; fix forward with compatible readers. The preserved installed97 recovery is schema-compatible but reintroduces the known slowdown and is a controlled fallback only.
 
 Clinic scheduling activation for 19/21/26 still requires genuine doctors, rooms, membership and resolution of future visits; these are separate from the two enabled global features. Live Git remains historical `main` tracking `origin/main` with the known `.htaccess` overlay. Do not pull, rename or reconfigure it. Documentation-only commits may advance repository HEAD beyond installed source.
 
