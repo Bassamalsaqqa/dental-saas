@@ -88,7 +88,8 @@ final class AppointmentRoomReadPresentationTest extends TestCase
             self::assertSame(0,$legacy->query('//form[contains(@action,"preview-schedule-impact")]//p[contains(@class,"settings-warning")]')->length);
             $xp=$this->render($locale,'hours-clinic');
             self::assertSame(1,$xp->query('//select[@name="scheduling_mode"]/option[@value="clinic_only"][@selected]')->length);
-            self::assertSame(1,$xp->query('//details[not(@open)]//section[contains(@class,"provider-schedules")]')->length);
+            self::assertSame(1,$xp->query('//section[contains(@class,"provider-schedules") and not(ancestor::details)]')->length);
+            self::assertSame(1,$xp->query('//p[contains(@class,"settings-information")][following-sibling::section[contains(@class,"provider-schedules")]]')->length);
             self::assertSame(1,$xp->query('//form[contains(@action,"preview-schedule-impact")]')->length);
             self::assertSame(0,$xp->query('//input[@name="dynamic_doctor_scheduling_enabled"]')->length);
             self::assertSame(1,$xp->query('//fieldset[@data-legacy-scheduling][@disabled][@hidden]')->length);

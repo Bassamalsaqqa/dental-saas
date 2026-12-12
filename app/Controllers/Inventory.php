@@ -81,10 +81,6 @@ class Inventory extends BaseController
                 $data['open_reorder_count'] = $this->reorderItemModel->where('clinic_id', $clinicId)->whereIn('status', ['draft', 'ordered'])->countAllResults();
             }
 
-            // Explicitly add user data to ensure it's available
-            $userData = $this->getUserDataForView();
-            $data = array_merge($data, $userData);
-
             return $this->view('inventory/index', $data);
         } catch (\Exception $e) {
             // Log the error
@@ -107,10 +103,6 @@ class Inventory extends BaseController
                 'loadSelect2' => true,
                 'error' => 'Unable to load inventory data. Please check the database connection.'
             ];
-
-            // Ensure user data is still available in error state
-            $userData = $this->getUserDataForView();
-            $data = array_merge($data, $userData);
 
             return $this->view('inventory/index', $data);
         }

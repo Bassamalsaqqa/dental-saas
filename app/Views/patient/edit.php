@@ -17,7 +17,7 @@ if($validation instanceof \CodeIgniter\Validation\ValidationInterface)$studioFor
 <?= view('patient/partials/studio_create_fields',['validation'=>$validation,'studioFormErrors'=>$studioFormErrors,'is_rtl'=>$is_rtl??false,'studioEditing'=>true,'studioPatient'=>$patient]) ?>
 <footer class="form-actions"><a class="button secondary" href="<?= esc(workflow_cancel('patient/'.(int)$patient['id'],$return_to??('patient/'.(int)$patient['id']))) ?>" data-form-cancel><?= esc(lang('UI.cancel')) ?></a><button class="button primary" type="submit"><?= esc(lang('UI.patientUpdatePatient')) ?></button></footer>
 </form>
-<dialog id="form-discard-dialog" class="help-dialog" aria-labelledby="discard-title"><header><div><h2 id="discard-title"><?= esc(lang('Studio.discardTitle')) ?></h2><p><?= esc(lang('Studio.discardHelp')) ?></p></div><button class="icon-button" data-close aria-label="<?= esc(lang('Studio.close')) ?>"><?= $studioIcon('close') ?></button></header><div class="discard-actions"><button class="button secondary" type="button" data-discard-stay><?= esc(lang('Studio.keepEditing')) ?></button><button class="button primary" type="button" data-discard-confirm><?= esc(lang('Studio.discardChanges')) ?></button></div></dialog>
+<?php require APPPATH . 'Views/components/form_discard_dialog.php'; ?>
 <?= view('patient/partials/create_form_script') ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?><script src="<?= base_url('assets/js/studio-forms.js') ?>?v=<?= esc(asset_version('assets/js/studio-forms.js')) ?>" defer></script><?= $this->endSection() ?>

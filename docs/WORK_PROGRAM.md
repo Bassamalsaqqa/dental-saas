@@ -4,7 +4,48 @@
 
 Installed production is `f3849e74cfccc91146766b609c6fbf9e3cf48bb5` (tree `3b5618f5a9c87f4a71b803a8c96cdb8fe5968b22`), with 73 tables / 84 migration records and maintenance OFF (`NORMAL_OPERATION`). `linkedScheduleAmendments` and `employeeSalaryPayees` are ON; `manualAppointmentContacts` remains false. PHP is 8.3.37; observed MariaDB is 12.3.4. The dated Finance workspace, account statements, reasoned linked-visit corrections and optional employee salary accounts are live under existing permissions. Original signed records, treating-clinician attribution and financial receipts remain unchanged; historical salary names are never linked automatically.
 
-## Owner campaign completed
+## December 12 development — local candidate against `f6ace786`
+
+This work has no release, migration or configuration change. The December 10 installed state above is the last verified release.
+
+- Staff onboarding now explains doctor eligibility and links the selected clinician to availability. The existing role and provider profile rules decide bookability. Pauses and clinic scheduling mode still apply. Appointment search uses the returned patient fields. Calendar counts and report groups share the effective schedule. Eligible linked visits expose the correction action.
+- The patient workspace directs a single outstanding invoice to payment and multiple invoices to the account statement. Other receipts remain separate. Choosing a supplier displays the linked name and clearing it restores manual entry. Provider splits use one cacheable script. Financial cutoff dates remain distinct.
+- Provider lists authorize each type once per request. Odontogram summaries reuse the loaded rows. Six create/edit pairs share their page logic. Retired 24 unused views after checking references and kept active legacy routes. The coverage inventory records removals and pending surfaces without claiming visual acceptance.
+
+### Measured response times
+
+Local PHP 8.4 with warm OPcache and MariaDB 11.8 on loopback. Each row compares 30 alternating baseline and candidate pairs with the same synthetic records. The POST test separately scaled the directory to 100 suppliers and one clinical provider, returning 25 rows per page. Counts include harness checks. Each time cell gives median / p95 in ms.
+
+| Workflow | First baseline | First candidate | SQL calls before → after | Repeat baseline | Repeat candidate |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Appointment desk | 48.3 / 68.6 | 44.5 / 65.0 | 47 → 41 | 28.7 / 33.2 | 30.3 / 35.9 |
+| Calendar | 54.8 / 78.6 | 51.2 / 74.0 | 58 → 51 | 34.9 / 41.8 | 33.2 / 39.8 |
+| Calendar events | 34.7 / 50.1 | 31.5 / 48.1 | 29 → 29 | 21.7 / 29.0 | 23.1 / 28.5 |
+| Appointment edit | 47.2 / 62.4 | 42.1 / 64.1 | 53 → 50 | 29.6 / 36.8 | 30.9 / 39.2 |
+| Patient | 89.6 / 120.8 | 86.7 / 117.8 | 103 → 94 | 55.7 / 67.0 | 59.9 / 72.3 |
+| Finance | 42.7 / 61.1 | 43.6 / 61.4 | 39 → 39 | 26.8 / 44.3 | 29.4 / 42.2 |
+| Finance stats | 63.2 / 82.7 | 59.6 / 84.2 | 36 → 36 | 39.6 / 68.0 | 40.3 / 54.2 |
+| Patient statement | 66.1 / 93.4 | 63.2 / 103.4 | 55 → 55 | 44.8 / 60.0 | 45.1 / 63.0 |
+| Reports | 62.6 / 100.2 | 61.1 / 88.4 | 63 → 59 | 37.9 / 51.0 | 40.0 / 55.7 |
+| Provider directory | 44.4 / 66.8 | 33.3 / 49.3 | 40 → 25 | 25.8 / 37.5 | 22.0 / 28.6 |
+| Provider stats | 29.6 / 42.4 | 30.2 / 39.3 | 30 → 27 | 19.8 / 29.1 | 19.6 / 30.4 |
+| Report chart | 46.1 / 60.2 | 47.7 / 61.9 | 47 → 46 | 29.5 / 39.1 | 30.8 / 39.4 |
+| Report detail | 43.4 / 55.2 | 47.4 / 55.5 | 47 → 46 | 29.3 / 46.3 | 32.8 / 43.4 |
+| Directory data POST | 656.1 / 854.6 | 38.8 / 53.3 | 930 → 24 | — | — |
+| Clinic hours | 40.0 / 43.2 | 29.1 / 30.4 | 81 → 43 | — | — |
+| Clinic profile | 30.9 / 34.8 | 22.0 / 23.7 | 59 → 28 | — | — |
+
+Only the scaled directory crossed 80% median reduction (94.1%). Patient HTML fell by 22,735 bytes before loading the separate script. Small changes were near the roughly 3.5 ms baseline variation. Report detail medians and statement p95 increased in both runs. The repeat on a fresh copy also showed a slower patient median despite less HTML and fewer queries. The runs show considerable variation. Settings and the scaled POST were measured separately once. These samples cannot establish production capacity.
+
+### Verification and remaining scope
+
+- Canonical `npm test` passed 358 PHP tests / 4,734 assertions and five JS suites. Isolated settings, odontogram and salary HTTP suites plus tenant backup containment passed 49 distinct tests / 674 assertions. The two backup advisory tests now follow the backup tab link and check both surfaces for forbidden actions in English and Arabic. Changed PHP and JS syntax checks, SaaS guardrails and diff checks passed.
+- The historical frontend rebuild guard against `29dce746` reports 89 source differences. They include changes to Providers and Odontogram from this work. No views remain unregistered. Keep the historical pins intact.
+- Settings loads subscription, kiosk, availability and channel data only for the selected tab. All 20 paired settings links returned HTTP 200. After port, token and asset timestamp normalization, 19 matched and hours showed the planned doctor controls.
+- Browser checks covered English and Arabic desktop, tablet and mobile before the final search and count changes. Both split drawers calculated correctly. Directory filters, payment targets, booking forms, inventory and selected doctor settings were inspected. Final paired HTTP checks covered the updated sources. The fixture lacked dashboard, clinical creation, staff profile and view-only coverage. A separate PHP rendering probe with stubbed nested views compared controller-facing form controls and scripts for all six pairs and linked correction mode, allowing explicit non-submit button types. The availability partial disabled view-only controls and omitted submission. The first QA runtime exited unexpectedly and its processes were verified absent. A fresh isolated run completed, stopped cleanly and archived its synthetic database with file verification.
+- Private settings and repeat evidence lives in `/home/t3dev/.denta-dec12-perf-settings-CcXYh95D`. Initial evidence lives in `~/.denta-dec12-perf-root-0kdHQG9Y` and `~/.denta-dec12-perf-0p5rr925/QA_HANDOFF.md`. Before release, exercise staff, clinical and view-only paths with appropriate synthetic roles and profile report detail and statement latency with a larger ledger.
+
+## December 10 campaign completed
 
 - Appointment creation accepts retrospective dates through existing workflows. Authorized ordinary edits allow past, ongoing and future corrections. Linked/arrived visits use reasoned amendments under existing appointment-edit authority; completed visits retain completed status and do not reserve future working capacity. Signed records, original treating clinician and financial receipts remain unchanged.
 - Finance presents received, paid, recorded funds, patients owe and clinic owes using canonical dated evidence. Reports and statements share the corrected projections, complete totals independent of pagination, honest currency/history uncertainty and current settlement paths. Recording a bill does not silently pay it; receipt replay and uncertain-write recovery remain protected.
@@ -25,7 +66,7 @@ Use installed `f3849e74` / `3b5618f5`, actual 73/84 schema/history and the match
 
 Private 0600 evidence: `/home/t3dev/.denta-release-f3849e74-phase73_84/` (root GO, review inventory, preparation/source and activation receipts); `/home/t3dev/recovery-backup-dental-f3849e74/` (candidate-bound encrypted checkpoint); separate `/home/t3dev/recovery-keys-dental-f3849e74/`; `/home/t3dev/.denta-restore-verify-f3849e74-phase73_84/` (actual 73/84/10,207 rows/125 durable files restore and plaintext teardown). Original DDL preservation and stopped-attempt receipts remain in `/home/t3dev/.denta-release-97b1cb6f/ddl-execution/`. Never commit credentials, records, dumps, cookies or recovery keys.
 
-## Final housekeeping and remaining work
+## December 10 housekeeping and remaining work
 
 Root archived, verified and retired only the stopped `.denta-metadata-fix-_b8ejqyr/{data,runtime}` synthetic directories: 162,639,872 allocated bytes, zero process references; donor and all test proofs preserved. Receipt `/home/t3dev/.denta-cleanup-metadata-20261210/receipt.json`. Earlier December 10 retirements preserved their archives/receipts: root Finance synthetic 185,241,600 bytes, staged rehearsal 325,189,632 bytes and remote duplicate 6e clone/bundle 111,550,464 bytes. December 7/8 totals below are historical, not repeated cleanup.
 

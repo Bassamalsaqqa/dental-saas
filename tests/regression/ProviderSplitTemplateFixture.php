@@ -35,4 +35,7 @@ if (!is_file($view)) { throw new RuntimeException('View missing'); }
 ?>
 <!doctype html><html lang="<?= esc($locale) ?>" dir="<?= $is_rtl ? 'rtl' : 'ltr' ?>"><head><meta charset="utf-8"><link rel="stylesheet" href="http://127.0.0.1:57112/assets/css/tailwind.css"></head><body>
 <form><input name="total_amount" value="100.00"><?php require $view; ?></form>
+<?php if (!isset($options['baseline'])): ?>
+<script><?= file_get_contents(__DIR__ . '/../../public/assets/js/context-provider-split.js') ?></script>
+<?php endif ?>
 </body></html>

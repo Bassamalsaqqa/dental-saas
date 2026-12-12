@@ -73,11 +73,14 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
                     <span><?= esc(lang('UI.newAppointment')) ?></span>
                 </button>
             <?php endif; ?>
+            <?php if (!empty($patientPaymentUrl) && $v4Can('finance', 'view') && $v4Can('finance', 'edit')): ?>
+                <a class="<?= esc($buttonClass) ?>" href="<?= esc($patientPaymentUrl, 'attr') ?>"><?= esc(lang('Finance.receiveInvoicePayment')) ?></a>
+            <?php endif ?>
             <?php if($v4Can('finance','create')||($attachmentsEnabled&&$v4Can('patients','edit'))): ?>
             <div class="workspace-action-menu patient-more-actions"><button type="button" class="button secondary" popovertarget="patient-more-actions-panel"><?= esc(lang('Studio.patientMoreActions')) ?></button><nav id="patient-more-actions-panel" popover="auto" data-studio-menu-panel aria-label="<?= esc(lang('Studio.patientMoreActions'),'attr') ?>">
             <?php if ($v4Can('finance', 'create')): ?>
                 <button type="button" class="<?= esc($buttonClass) ?>" data-app-drawer-open="patientPaymentDrawer">
-                    <span><?= esc(lang('UI.recordPayment')) ?></span>
+                    <span><?= esc(lang('Finance.otherMoneyReceived')) ?></span>
                 </button>
                 <button type="button" class="<?= esc($buttonClass) ?>" data-app-drawer-open="patientChargeDrawer">
                     <span><?= esc(lang('UI.addPatientCharge')) ?></span>
@@ -166,7 +169,7 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
 
 <?php if ($v4Can('finance', 'create')): ?>
     <?php foreach ([
-        'patientPaymentDrawer' => ['payment', lang('UI.recordPayment')],
+        'patientPaymentDrawer' => ['payment', lang('Finance.otherMoneyReceived')],
         'patientChargeDrawer' => ['invoice', lang('UI.addPatientCharge')],
     ] as $drawerId => $config): ?>
         <?php
@@ -193,11 +196,12 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
             'icon' => 'fas fa-file-invoice-dollar',
             'tone' => 'bg-amber-600',
             'size' => 'wide',
-            'body' => $body,
+            'body' => ($type === 'payment' ? '<p class="form-help">' . esc(lang('Finance.otherMoneyReceivedHelp')) . '</p>' : '') . $body,
             'footer' => $footer($drawerId, lang('Finance.createTransaction'), $fullUrl('finance/create'), $financeFormId),
         ]) ?>
     <?php endforeach; ?>
-    <script src="<?= base_url('assets/js/finance-calc.js') ?>?v=<?= time() ?>"></script>
+    <script defer src="<?= base_url('assets/js/context-provider-split.js') ?>?v=<?= esc(asset_version('assets/js/context-provider-split.js')) ?>"></script>
+    <script src="<?= base_url('assets/js/finance-calc.js') ?>?v=<?= esc(asset_version('assets/js/finance-calc.js')) ?>"></script>
 <?php endif; ?>
 
 <?php if ($attachmentsEnabled && $v4Can('patients', 'edit')): ?>

@@ -64,7 +64,8 @@ class Appointment extends BaseController
         }
         $date = $this->request->getGet('date') ?? $clinicToday;
         $status = $this->request->getGet('status') ?? '';
-        $search = $this->request->getGet('search') ?? '';
+        $search = $this->request->getGet('search');
+        $search = is_string($search) ? trim($search) : '';
         $validation = session('validation');
         if (!$validation instanceof \CodeIgniter\Validation\Validation) {
             $validation = \Config\Services::validation();
@@ -109,11 +110,15 @@ class Appointment extends BaseController
             
             // Apply search filter for daily view
             if (!empty($search)) {
-                $search = strtolower($search);
-                $appointments = array_filter($appointments, function($appointment) use ($search) {
-                    return strpos(strtolower($appointment['patient_name'] ?? ''), $search) !== false ||
-                           strpos(strtolower($appointment['appointment_type'] ?? ''), $search) !== false ||
-                           strpos(strtolower($appointment['notes'] ?? ''), $search) !== false;
+                $appointments = array_filter($appointments, static function (array $row) use ($search): bool {
+                    $name = trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''));
+                    foreach ([$name, $row['patient_name'] ?? '', $row['patient_number'] ?? '', $row['phone'] ?? '',
+                              $row['email'] ?? '', $row['appointment_type'] ?? '', $row['notes'] ?? ''] as $value) {
+                        if (mb_stripos((string) $value, $search) !== false) {
+                            return true;
+                        }
+                    }
+                    return false;
                 });
             }
         }
@@ -131,6 +136,7 @@ class Appointment extends BaseController
             }
         }
         
+        $bookingContext = $this->providerDirectoryService->getBookingContext((int) $clinicId);
         $data = [
             'title' => 'Appointment Management',
             'appointments' => $appointments,
@@ -144,8 +150,8 @@ class Appointment extends BaseController
             'validation' => $validation,
             'loadSelect2' => true,
             'quick_create_patient' => $quickCreatePatient,
-            'chair_options' => $this->getChairOptions(),
-            'booking_context' => $this->providerDirectoryService->getBookingContext((int) $clinicId),
+            'chair_options' => $bookingContext['chair_options'],
+            'booking_context' => $bookingContext,
             'pagination' => [
                 'total_count' => $totalCount,
                 'has_more' => $hasMore,
@@ -153,10 +159,6 @@ class Appointment extends BaseController
                 'limit' => $view === 'all' ? 10 : null
             ]
         ];
-
-        // Ensure user data is included
-        $userData = $this->getUserDataForView();
-        $data = array_merge($data, $userData);
 
         return $this->view('appointment/index', $data);
     }
@@ -268,6 +270,7 @@ class Appointment extends BaseController
             }
         }
 
+        $bookingContext = $this->providerDirectoryService->getBookingContext((int) $clinicId);
         $data = [
             'title' => 'New Appointment',
             'patients' => [], // S4-02e-FIX: Do not preload patient list server-side. Autocomplete will handle it.
@@ -277,18 +280,14 @@ class Appointment extends BaseController
             'examination_id' => $examinationId,
             'clinical_procedure_id' => $clinicalProcedureId,
             'appointment_type_prefill' => $appointmentType,
-            'chair_options' => $this->getChairOptions(),
-            'booking_context' => $this->providerDirectoryService->getBookingContext((int) $clinicId),
+            'chair_options' => $bookingContext['chair_options'],
+            'booking_context' => $bookingContext,
             'clinic_today' => $clinicToday,
             'requested_date' => $requestedDate,
             'requested_time' => $requestedTime,
             'provider_id_prefill' => $providerPrefill ?? '',
             'return_to' => $returnTo
         ];
-
-        // Ensure user data is included
-        $userData = $this->getUserDataForView();
-        $data = array_merge($data, $userData);
 
         return $this->view('appointment/create', $data);
     }
@@ -610,6 +609,7 @@ class Appointment extends BaseController
             $appointment = array_replace($appointment, array_intersect_key($head ?? [], array_flip(\App\Services\AppointmentEffectiveSchedule::FIELDS)));
         }
 
+        $bookingContext = $this->providerDirectoryService->getBookingContext((int) $clinicId);
         $data = [
             'title' => 'Edit Appointment - ' . $appointment['appointment_id'],
             'appointment' => $appointment,
@@ -622,8 +622,8 @@ class Appointment extends BaseController
             'original_appointment' => $originalAppointment,
             'selected_patient' => $patient,
             'validation' => \Config\Services::validation(),
-            'chair_options' => $this->getChairOptions(),
-            'booking_context' => $this->providerDirectoryService->getBookingContext((int) $clinicId),
+            'chair_options' => $bookingContext['chair_options'],
+            'booking_context' => $bookingContext,
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'appointment', 'appointments'])
         ];
 
@@ -1268,16 +1268,17 @@ class Appointment extends BaseController
         }
         $selectedDate = $this->request->getGet('date') ?? $clinicToday;
         if (!\App\Services\ClinicSchedulingSettings::validDate($selectedDate)) $selectedDate = $clinicToday;
+        $bookingContext = $this->providerDirectoryService->getBookingContext((int) $clinicId);
         $data = [
             'title' => 'Appointment Calendar',
             'clinic_today' => $clinicToday,
             'selected_date' => $selectedDate,
             'dayboard_appointments' => $this->appointmentModel->getAppointmentsByDateByClinic($clinicId,$selectedDate),
-            'booking_context' => $this->providerDirectoryService->getBookingContext((int)$clinicId),
+            'booking_context' => $bookingContext,
             'stats' => $this->appointmentModel->getAppointmentStatsByClinic($clinicId),
             'workingHours' => $workingHours,
             'loadSelect2' => true,
-            'chair_options' => $this->getChairOptions(),
+            'chair_options' => $bookingContext['chair_options'],
         ];
 
         return $this->view('appointment/calendar', $data);
@@ -1380,25 +1381,6 @@ class Appointment extends BaseController
             } catch (\Throwable $e) {}
         }
         return ['Doctor 1'];
-    }
-
-    private function isAppointmentWithinWorkingHours(string $date, string $time, int $duration, array $workingHours): bool
-    {
-        if ($duration <= 0) {
-            return false;
-        }
-
-        $appointmentStart = strtotime($date . ' ' . $time);
-        $workingStart = strtotime($date . ' ' . ($workingHours['start'] ?? '09:00'));
-        $workingEnd = strtotime($date . ' ' . ($workingHours['end'] ?? '17:00'));
-        $appointmentEnd = $appointmentStart + ($duration * 60);
-
-        return $appointmentStart >= $workingStart && $appointmentEnd <= $workingEnd;
-    }
-
-    private function getSchedulingIncrementMinutes(): int
-    {
-        return 15;
     }
 
     protected function assessCheckoutCompletion(int $clinicId, int $id): array

@@ -17,7 +17,6 @@ window.initStudioFinanceEntry=(root=document)=>{
     employeeField=form.querySelector('[data-employee-selection]'),
     payeeLabel=form.querySelector('#expenseCounterpartyLabel'),
     payeeHelp=form.querySelector('#expensePayeeHelp'),
-    supplierDetails=form.querySelector('.finance-optional-supplier'),
     totalLive=form.querySelector('[data-finance-total]'),
     submitBtn=form.querySelector('button[data-entry-submit]'),
     heading=document.querySelector('.finance-entry-workspace .money-heading h1'),
@@ -40,6 +39,18 @@ window.initStudioFinanceEntry=(root=document)=>{
     return !paid||paid.readOnly||paid.disabled||form.hasAttribute('data-settlement-edit');
   }
 
+  // A linked supplier owns the saved name. Keep the manual name for deselection.
+  let manualName = payee?.value ?? '';
+  if (supplier?.value && manualName === supplier.selectedOptions[0].textContent.trim()) manualName = '';
+  let showingSupplier = Boolean(supplier?.value);
+  function syncSupplier() {
+    if (!supplier || !payee) return;
+    if (!showingSupplier) manualName = payee.value;
+    showingSupplier = Boolean(supplier.value && !supplier.disabled);
+    payee.readOnly = showingSupplier;
+    payee.value = payee.readOnly ? supplier.selectedOptions[0].textContent.trim() : manualName;
+  }
+
   function syncCategory(){
     if(!category)return;
     const isSal=category.value==='salaries';
@@ -54,7 +65,7 @@ window.initStudioFinanceEntry=(root=document)=>{
     if(payeeLabel)payeeLabel.textContent=isSal?(L.staffPayee||payeeLabel.dataset.labelSalary||payeeLabel.textContent):(L.vendorPayee||payeeLabel.dataset.labelPayee||payeeLabel.textContent);
     if(payee)payee.placeholder=isSal?(L.staffPayeePlaceholder||payee.dataset.placeholderSalary||''):(L.vendorPayeePlaceholder||payee.dataset.placeholderPayee||'');
     if(payeeHelp)payeeHelp.textContent=isSal?(L.staffPayeeHelp||payeeHelp.dataset.helpSalary||''):'';
-    if(supplierDetails&&isSal&&!supplier?.value)supplierDetails.removeAttribute('open');
+    syncSupplier();
     if(submitBtn&&!form.hasAttribute('data-settlement-edit')){
       submitBtn.textContent=isSal?(L.salarySubmit||submitBtn.textContent):(L.expenseSubmit||submitBtn.textContent);
     }
@@ -107,12 +118,7 @@ window.initStudioFinanceEntry=(root=document)=>{
   syncStatusHelp();
   syncNewBillPayment();
 
-  let lastSupplier='';
-  supplier?.addEventListener('change',()=>{
-    const name=supplier.selectedOptions[0]?.textContent?.trim()||'',current=payee?payee.value.trim():'';
-    if(supplier.value&&(!current||current===lastSupplier)&&payee)payee.value=name;
-    lastSupplier=supplier.value?name:'';
-  });
+  supplier?.addEventListener('change', syncSupplier);
 
   const patient=form.elements.patient_id,examination=form.elements.examination_id;
   if(!patient||!examination)return;

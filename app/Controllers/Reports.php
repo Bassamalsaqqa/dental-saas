@@ -5,8 +5,6 @@ namespace App\Controllers;
 use App\Models\PatientModel;
 use App\Models\ExaminationModel;
 use App\Models\AppointmentModel;
-use App\Models\FinanceModel;
-use App\Models\ProviderPayoutModel;
 use App\Models\TreatmentModel;
 use App\Services\PlanGuard;
 
@@ -37,8 +35,6 @@ class Reports extends BaseController
     protected $patientModel;
     protected $examinationModel;
     protected $appointmentModel;
-    protected $financeModel;
-    protected $providerPayoutModel;
     protected $treatmentModel;
     protected $storageService;
     protected $db;
@@ -50,8 +46,6 @@ class Reports extends BaseController
         $this->patientModel = new PatientModel();
         $this->examinationModel = new ExaminationModel();
         $this->appointmentModel = new AppointmentModel();
-        $this->financeModel = new FinanceModel();
-        $this->providerPayoutModel = new ProviderPayoutModel();
         $this->treatmentModel = new TreatmentModel();
         $this->storageService = new \App\Services\StorageService();
         $this->planGuard = new PlanGuard();
@@ -604,10 +598,6 @@ class Reports extends BaseController
 
             $data['detail_tables'] = $this->buildDetailTables($reportType, $data['reports']);
 
-            // Explicitly add user data to ensure it's available
-            $userData = $this->getUserDataForView();
-            $data = array_merge($data, $userData);
-
 
             return $this->view('reports/index', $data);
         } catch (\Exception $e) {
@@ -640,10 +630,6 @@ class Reports extends BaseController
                 'detail_tables' => [],
                 'report_patients' => [],
             ];
-
-            // Ensure user data is still available in error state
-            $userData = $this->getUserDataForView();
-            $data = array_merge($data, $userData);
 
             return $this->view('reports/index', $data);
         }
@@ -822,7 +808,8 @@ class Reports extends BaseController
         ));
         $monthlyRevenueData = $this->groupFinanceCashLedgerByMonth($periodReceipts);
         $examinationTypesData = $this->getExaminationTypesData($startDate, $endDate);
-        $appointmentStatusData = $this->getAppointmentStatusData($startDate, $endDate);
+        $appointmentStatusData = $this->appointmentReportQuery($startDate, $endDate)
+            ->select('status, COUNT(*) as count')->groupBy('status')->get()->getResultArray();
         $overviewFinanceTransactions = array_map(static fn(array $row): array => $row + [
             'transaction_id' => $row['reference'],
             'total_amount' => $row['signed_amount_base'],
@@ -850,7 +837,7 @@ class Reports extends BaseController
                 'total_examinations' => $this->examinationModel->where('clinic_id', $clinicId)->countAllResults(),
                 'examinations_this_period' => $this->examinationModel->where('clinic_id', $clinicId)->where('examination_date >=', $startDate)->where('examination_date <=', $endDate)->countAllResults(),
                 'total_appointments' => $this->appointmentModel->where('clinic_id', $clinicId)->countAllResults(),
-                'appointments_this_period' => $this->appointmentModel->scheduleBuilder()->where('clinic_id', $clinicId)->where('appointment_date >=', $startDate)->where('appointment_date <=', $endDate)->countAllResults(),
+                'appointments_this_period' => array_sum(array_column($appointmentStatusData, 'count')),
                 'total_revenue' => round(array_sum(array_column($closingReceipts, 'signed_amount_base')), 2),
                 'revenue_this_period' => round(array_sum(array_column($periodReceipts, 'signed_amount_base')), 2),
             ],
@@ -876,7 +863,7 @@ class Reports extends BaseController
                 'summary' => [
                     'new_patients' => $this->patientModel->where('clinic_id', $clinicId)->where('created_at >=', $compareStart . ' 00:00:00')->where('created_at <=', $compareEnd . ' 23:59:59')->countAllResults(),
                     'examinations_this_period' => $this->examinationModel->where('clinic_id', $clinicId)->where('examination_date >=', $compareStart)->where('examination_date <=', $compareEnd)->countAllResults(),
-                    'appointments_this_period' => $this->appointmentModel->scheduleBuilder()->where('clinic_id', $clinicId)->where('appointment_date >=', $compareStart)->where('appointment_date <=', $compareEnd)->countAllResults(),
+                    'appointments_this_period' => $this->appointmentModel->scheduleBuilder((int) $clinicId, $compareStart, $compareEnd)->where('clinic_id', $clinicId)->where('appointment_date >=', $compareStart)->where('appointment_date <=', $compareEnd)->countAllResults(),
                     'revenue_this_period' => $compareCash['inflow_total'],
                 ],
             ];
@@ -968,141 +955,15 @@ class Reports extends BaseController
             ];
         }
 
-        $appointmentsQuery = $this->appointmentModel->scheduleBuilder((int) $clinicId, $startDate, $endDate)
-            ->where('clinic_id', $clinicId)
-            ->where('appointment_date >=', $startDate)
-            ->where('appointment_date <=', $endDate);
-        if (!empty($filters['patient_id'])) {
-            $appointmentsQuery->where('patient_id', (int) $filters['patient_id']);
-        }
-        if (!empty($filters['appointment_status'])) {
-            $appointmentsQuery->where('status', (string) $filters['appointment_status']);
-        }
-        if (!empty($filters['appointment_type'])) {
-            $appointmentsQuery->where('appointment_type', (string) $filters['appointment_type']);
-        }
-
+        $appointments = $this->appointmentReportQuery($startDate, $endDate, $filters);
         return [
-            'appointments' => $appointmentsQuery->get()->getResultArray(),
-            'appointment_types' => $this->getAppointmentTypesData($startDate, $endDate, $filters),
+            'appointments' => (clone $appointments)->get()->getResultArray(),
+            'appointment_types' => (clone $appointments)->select('appointment_type, COUNT(*) as count')
+                ->groupBy('appointment_type')->get()->getResultArray(),
             'monthly_appointments' => $this->getMonthlyAppointmentsData($startDate, $endDate, $filters),
-            'status_distribution' => $this->getAppointmentStatusData($startDate, $endDate, $filters),
+            'status_distribution' => $appointments->select('status, COUNT(*) as count')
+                ->groupBy('status')->get()->getResultArray(),
         ];
-    }
-
-    private function getFinanceReports($startDate, $endDate, ?array $compareWindow = null, array $filters = [])
-    {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-            return [
-                'transactions' => [],
-                'monthly_revenue' => [],
-                'payment_methods' => [],
-                'outstanding_payments' => [],
-                'summary' => [],
-            ];
-        }
-
-        $transactions = $this->buildFinanceCashLedger((int) $clinicId, $startDate, $endDate, $filters);
-        $ledgerSummary = $this->summarizeFinanceCashLedger($transactions);
-        $type = (string) ($filters['transaction_type'] ?? '');
-        $undated = empty($filters['patient_id']) && in_array($type, ['', 'expense'], true)
-            && (new \App\Services\FinanceCashReadService($this->db))->hasUndatedExpenseCash(
-                (int) $clinicId, null, (string) ($filters['payment_method'] ?? '')
-            );
-        $arAgingDetail = $this->financeModel->getAccountsReceivableAgingDetailByClinic((int) $clinicId, $endDate);
-        $arAgingSummary = $this->financeModel->getAccountsReceivableAgingSummaryByClinic((int) $clinicId, $endDate);
-        $apAgingDetail = $this->financeModel->getAccountsPayableAgingDetailByClinic((int) $clinicId, $endDate, 100);
-        $apAgingSummary = $this->financeModel->getAccountsPayableAgingSummaryByClinic((int) $clinicId, $endDate);
-        $providerPayoutStats = $this->providerPayoutModel->getClosingBalancesByClinic((int) $clinicId, $endDate);
-
-        $moneyIn = $ledgerSummary['external_inflow'];
-        $moneyOut = $undated ? null : $ledgerSummary['external_outflow'];
-        $customersOweUs = $arAgingSummary['total_balance_due'];
-        $expensePayables = $apAgingSummary['total_balance_due'];
-        $providerCompatible = \App\Services\ProviderCurrencySummary::baseCompatible($providerPayoutStats, (string) settings()->get('currency', 'ILS'));
-        $providerPayables = $providerCompatible ? $providerPayoutStats['total_provider_balance'] : null;
-        $weOweOthers = $providerPayables !== null && $expensePayables !== null ? $expensePayables + $providerPayables : null;
-
-        $result = [
-            'transactions' => $transactions,
-            'monthly_revenue' => $this->groupFinanceCashLedgerByMonth($transactions),
-            'payment_methods' => $this->groupFinanceCashLedgerByPaymentMethod($transactions),
-            'outstanding_payments' => $arAgingDetail,
-            'ar_aging_summary' => $arAgingSummary,
-            'ar_aging_detail' => $arAgingDetail,
-            'ap_aging_summary' => $apAgingSummary,
-            'ap_aging_detail' => $apAgingDetail,
-            'provider_payout_status' => [],
-            'provider_payout_breakdown' => [],
-            'provider_payout_rows' => [],
-            'transaction_type_mix' => $this->groupFinanceCashLedgerByType($transactions),
-            'summary' => [
-                'gross_collections' => (float) ($ledgerSummary['gross_collections'] ?? 0),
-                'provider_paid_cash' => (float) ($ledgerSummary['provider_paid_cash'] ?? 0),
-                'total_expenses' => (float) ($ledgerSummary['expense_total'] ?? 0),
-                'operating_result_cash' => (float) (($ledgerSummary['gross_collections'] ?? 0) - ($ledgerSummary['provider_paid_cash'] ?? 0) - ($ledgerSummary['expense_total'] ?? 0)),
-                'net_clinic_revenue_cash' => (float) (($ledgerSummary['gross_collections'] ?? 0) - ($ledgerSummary['provider_paid_cash'] ?? 0)),
-                'pending_invoice_amount' => $arAgingSummary['total_balance_due'],
-                'outstanding_invoices_count' => (int) ($arAgingSummary['invoice_count'] ?? 0),
-                'provider_balance_due' => $weOweOthers,
-                'total_transactions' => (int) ($ledgerSummary['count'] ?? count($transactions)),
-                'refund_count' => (int) ($ledgerSummary['refund_count'] ?? 0),
-                'refund_total' => (float) ($ledgerSummary['refund_total'] ?? 0),
-                'discount_total' => 0.0,
-                'report_basis' => 'cash',
-                'money_in' => $moneyIn === null ? null : round($moneyIn, 2),
-                'money_out' => $moneyOut,
-                'customers_owe_us' => $customersOweUs,
-                'we_owe_others' => $weOweOthers !== null ? round($weOweOthers, 2) : null,
-                'expense_payables' => $expensePayables,
-                'provider_payables' => $providerPayables !== null ? round($providerPayables, 2) : null,
-                'as_of_date' => $endDate,
-            ],
-        ];
-
-        if ($compareWindow && !empty($compareWindow['start_date']) && !empty($compareWindow['end_date'])) {
-            $cStart = (string) $compareWindow['start_date'];
-            $cEnd = (string) $compareWindow['end_date'];
-            $compareTransactions = $this->buildFinanceCashLedger((int) $clinicId, $cStart, $cEnd, $filters);
-            $compareSummary = $this->summarizeFinanceCashLedger($compareTransactions);
-            $compareAr = $this->financeModel->getAccountsReceivableAgingSummaryByClinic((int) $clinicId, $cEnd);
-            $compareAp = $this->financeModel->getAccountsPayableAgingSummaryByClinic((int) $clinicId, $cEnd);
-            $compareProviderStats = $this->providerPayoutModel->getClosingBalancesByClinic((int) $clinicId, $cEnd);
-            $compareMoneyIn = $compareSummary['external_inflow'];
-            $compareMoneyOut = $undated ? null : $compareSummary['external_outflow'];
-            $compareCustomersOweUs = $compareAr['total_balance_due'];
-            $compareWeOweOthers = $compareAp['total_balance_due'] !== null
-                && $compareProviderStats['total_provider_balance'] !== null
-                && \App\Services\ProviderCurrencySummary::baseCompatible($compareProviderStats, (string) settings()->get('currency', 'ILS'))
-                ? round($compareAp['total_balance_due'] + $compareProviderStats['total_provider_balance'], 2)
-                : null;
-            $result['comparison'] = [
-                'label' => $cStart . ' to ' . $cEnd,
-                'summary' => [
-                    'money_in' => $compareMoneyIn === null ? null : round($compareMoneyIn, 2),
-                    'money_out' => $compareMoneyOut,
-                    'customers_owe_us' => $compareCustomersOweUs,
-                    'we_owe_others' => $compareWeOweOthers,
-                    'total_transactions' => (int) ($compareSummary['count'] ?? 0),
-                ],
-            ];
-        }
-
-        $result['undated_expense_cash'] = $undated;
-        if ($undated) {
-            $result['summary']['total_expenses'] = $result['summary']['operating_result_cash'] = null;
-            $result['transaction_type_mix'] = [];
-        }
-        $result['provider_currency_summary'] = $providerPayoutStats;
-        if ($ledgerSummary['provider_currency_unavailable']) {
-            foreach (['provider_paid_cash', 'operating_result_cash', 'net_clinic_revenue_cash', 'money_out'] as $key) { $result['summary'][$key] = null; }
-            $result['monthly_revenue'] = []; $result['transaction_type_mix'] = [];
-        }
-        if (isset($result['comparison']) && (!\App\Services\ProviderCurrencySummary::baseCompatible($compareProviderStats, (string) settings()->get('currency', 'ILS')) || $compareSummary['provider_currency_unavailable'])) {
-            foreach (['money_out', 'we_owe_others'] as $key) { $result['comparison']['summary'][$key] = null; }
-        }
-        return $result;
     }
 
     private function buildFinanceCashLedger(int $clinicId, string $startDate, string $endDate, array $filters = []): array
@@ -1230,45 +1091,6 @@ class Reports extends BaseController
         return array_values($monthly);
     }
 
-    private function groupFinanceCashLedgerByPaymentMethod(array $rows): array
-    {
-        $methods = [];
-        foreach ($rows as $row) {
-            $type = (string) ($row['transaction_type'] ?? '');
-            if ($type !== 'payment') {
-                continue;
-            }
-            $method = (string) ($row['payment_method'] ?? 'unknown');
-            if ($method === '') {
-                $method = 'unknown';
-            }
-            if (!isset($methods[$method])) {
-                $methods[$method] = [
-                    'payment_method' => $method,
-                    'total_amount' => 0.0,
-                    'transaction_count' => 0,
-                ];
-            }
-            $methods[$method]['total_amount'] += floatval($row['signed_amount_base'] ?? 0);
-            $methods[$method]['transaction_count'] += 1;
-        }
-        uasort($methods, static fn(array $a, array $b): int => $b['total_amount'] <=> $a['total_amount']);
-        return array_values($methods);
-    }
-
-    private function groupFinanceCashLedgerByType(array $rows): array
-    {
-        $types = [];
-        foreach ($rows as $row) {
-            $type = (string) ($row['transaction_type'] ?? 'unknown');
-            if (!isset($types[$type])) {
-                $types[$type] = ['transaction_type' => $type, 'total_amount' => 0.0];
-            }
-            $types[$type]['total_amount'] += floatval($row['signed_amount_base'] ?? 0);
-        }
-        return array_values($types);
-    }
-
     private function getTreatmentReports($startDate, $endDate, array $filters = [])
     {
         $clinicId = session()->get('active_clinic_id');
@@ -1366,27 +1188,17 @@ class Reports extends BaseController
         return $types;
     }
 
-    private function getAppointmentStatusData(?string $startDate = null, ?string $endDate = null, array $filters = [])
+    private function appointmentReportQuery(string $startDate, string $endDate, array $filters = [])
     {
-        $query = $this->appointmentModel->scheduleBuilder()->select('status, COUNT(*) as count')
-                                          ->where('clinic_id', session()->get('active_clinic_id'));
-        if ($startDate) {
-            $query->where('appointment_date >=', $startDate);
+        $clinicId = (int) session()->get('active_clinic_id');
+        $query = $this->appointmentModel->scheduleBuilder($clinicId, $startDate, $endDate)
+            ->where('clinic_id', $clinicId)
+            ->where('appointment_date >=', $startDate)
+            ->where('appointment_date <=', $endDate);
+        foreach ($this->appointmentPredicates($filters) as $column => $value) {
+            $query->where($column, $value);
         }
-        if ($endDate) {
-            $query->where('appointment_date <=', $endDate);
-        }
-        if (!empty($filters['patient_id'])) {
-            $query->where('patient_id', (int) $filters['patient_id']);
-        }
-        if (!empty($filters['appointment_status'])) {
-            $query->where('status', (string) $filters['appointment_status']);
-        }
-        if (!empty($filters['appointment_type'])) {
-            $query->where('appointment_type', (string) $filters['appointment_type']);
-        }
-        $statuses = $query->groupBy('status')->get()->getResultArray();
-        return $statuses;
+        return $query;
     }
 
     private function getAgeGroupData(array $filters = [])
@@ -1496,73 +1308,19 @@ class Reports extends BaseController
         return [];
     }
 
-    private function getAppointmentTypesData(?string $startDate = null, ?string $endDate = null, array $filters = [])
-    {
-        $query = $this->appointmentModel->scheduleBuilder()->select('appointment_type, COUNT(*) as count')
-                                     ->where('clinic_id', session()->get('active_clinic_id'));
-        if ($startDate) {
-            $query->where('appointment_date >=', $startDate);
-        }
-        if ($endDate) {
-            $query->where('appointment_date <=', $endDate);
-        }
-        if (!empty($filters['patient_id'])) {
-            $query->where('patient_id', (int) $filters['patient_id']);
-        }
-        if (!empty($filters['appointment_status'])) {
-            $query->where('status', (string) $filters['appointment_status']);
-        }
-        if (!empty($filters['appointment_type'])) {
-            $query->where('appointment_type', (string) $filters['appointment_type']);
-        }
-        return $query->groupBy('appointment_type')->get()->getResultArray();
-    }
-
-    private function getMonthlyAppointmentsData(?string $startDate = null, ?string $endDate = null, array $filters = [])
+    private function appointmentPredicates(array $filters): array
     {
         $predicates = [];
         if (!empty($filters['patient_id'])) { $predicates['patient_id'] = (int) $filters['patient_id']; }
         if (!empty($filters['appointment_status'])) { $predicates['status'] = (string) $filters['appointment_status']; }
         if (!empty($filters['appointment_type'])) { $predicates['appointment_type'] = (string) $filters['appointment_type']; }
-        return $this->monthlyCounts($this->appointmentModel->scheduleBuilder(), 'appointment_date', $startDate, $endDate, $predicates);
+        return $predicates;
     }
 
-    private function getPaymentMethodsData(?string $startDate = null, ?string $endDate = null)
+    private function getMonthlyAppointmentsData(?string $startDate = null, ?string $endDate = null, array $filters = [])
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-            return [];
-        }
-
-        $rows = $this->financeModel->getPaymentMethodsStats($startDate, $endDate, $clinicId);
-        return array_map(function ($row) {
-            return [
-                'payment_method' => $row['payment_method'] ?? 'unknown',
-                'count' => $row['transaction_count'] ?? 0,
-                'total_amount' => $row['total_amount'] ?? 0,
-            ];
-        }, $rows);
-    }
-
-    private function getOutstandingPaymentsData(?string $startDate = null, ?string $endDate = null)
-    {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-            return [];
-        }
-
-        $query = $this->financeModel->where('clinic_id', $clinicId)
-            ->where('transaction_type', 'invoice')
-            ->where('balance_due >', 0);
-
-        if ($startDate) {
-            $query->where('created_at >=', $startDate . ' 00:00:00');
-        }
-        if ($endDate) {
-            $query->where('created_at <=', $endDate . ' 23:59:59');
-        }
-
-        return $query->findAll();
+        return $this->monthlyCounts($this->appointmentModel->scheduleBuilder(), 'appointment_date',
+            $startDate, $endDate, $this->appointmentPredicates($filters));
     }
 
     private function getTreatmentTypesData(?string $startDate = null, ?string $endDate = null, array $filters = [])

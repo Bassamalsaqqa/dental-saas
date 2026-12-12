@@ -501,26 +501,7 @@ final class TenantBackupContainmentTest extends CIUnitTestCase
             'ui_locale' => 'en',
         ]);
 
-        $response = $this->get('/settings');
-        $response->assertStatus(200);
-
-        $body = (string) $response->response()->getBody();
-
-        // Explicit English advisory assertions without fallback
-        $enTitle = lang('TenantMisc.backupManagedPlatformTitle', [], 'en');
-        $this->assertNotEmpty($enTitle);
-        $this->assertStringContainsString($enTitle, $body, 'Settings view must display the English managed platform backup title');
-
-        $enDesc = lang('TenantMisc.backupManagedPlatformDesc', [], 'en');
-        $this->assertNotEmpty($enDesc);
-        $this->assertStringContainsString($enDesc, $body, 'Settings view must display the English managed platform backup description');
-
-        // Verify old backup triggers/forms are NOT present
-        $this->assertStringNotContainsString('/settings/create-backup', $body);
-        $this->assertStringNotContainsString('/settings/restore', $body);
-        $this->assertStringNotContainsString('/settings/download-backup', $body);
-        $this->assertStringNotContainsString('downloadBackup(', $body);
-        $this->assertStringNotContainsString('restoreBackup(', $body);
+        $this->assertManagedBackupTab('en');
 
         // Verify normal settings update remains functional
         $clinicData = [
@@ -561,31 +542,35 @@ final class TenantBackupContainmentTest extends CIUnitTestCase
             'ui_locale' => 'ar',
         ]);
 
-        $response = $this->get('/settings');
-        $response->assertStatus(200);
-
-        $body = (string) $response->response()->getBody();
-
-        // Explicit Arabic advisory assertions without fallback
-        $arTitle = lang('TenantMisc.backupManagedPlatformTitle', [], 'ar');
-        $this->assertNotEmpty($arTitle);
-        $this->assertStringContainsString($arTitle, $body, 'Settings view must display the Arabic managed platform backup title');
-
-        $arDesc = lang('TenantMisc.backupManagedPlatformDesc', [], 'ar');
-        $this->assertNotEmpty($arDesc);
-        $this->assertStringContainsString($arDesc, $body, 'Settings view must display the Arabic managed platform backup description');
-
-        // Verify old backup triggers/forms are NOT present
-        $this->assertStringNotContainsString('/settings/create-backup', $body);
-        $this->assertStringNotContainsString('/settings/restore', $body);
-        $this->assertStringNotContainsString('/settings/download-backup', $body);
-        $this->assertStringNotContainsString('downloadBackup(', $body);
-        $this->assertStringNotContainsString('restoreBackup(', $body);
+        $this->assertManagedBackupTab('ar');
     }
 
     // -------------------------------------------------------------------------
     // Helper Methods
     // -------------------------------------------------------------------------
+
+    private function assertManagedBackupTab(string $locale): void
+    {
+        $settings = $this->get('/settings');
+        $settings->assertStatus(200);
+        $home = (string) $settings->response()->getBody();
+        $this->assertStringContainsString('settings?tab=backup', $home);
+
+        $tab = $this->get('/settings?tab=backup');
+        $tab->assertStatus(200);
+        $body = (string) $tab->response()->getBody();
+        foreach (['backupManagedPlatformTitle', 'backupManagedPlatformDesc'] as $key) {
+            $text = lang('TenantMisc.' . $key, [], $locale);
+            $this->assertNotEmpty($text);
+            $this->assertNotSame('TenantMisc.' . $key, $text);
+            $this->assertStringContainsString(esc($text), $body);
+        }
+        foreach ([$home, $body] as $page) {
+            foreach (['/settings/create-backup', '/settings/restore', '/settings/download-backup', 'downloadBackup(', 'restoreBackup('] as $trigger) {
+                $this->assertStringNotContainsString($trigger, $page);
+            }
+        }
+    }
 
     private function assertRouteFailsNotFound(callable $action): void
     {

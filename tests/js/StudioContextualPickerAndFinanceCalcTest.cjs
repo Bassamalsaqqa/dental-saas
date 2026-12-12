@@ -7,6 +7,40 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '../..');
 
+// The supplier's canonical name wins only for a linked bill.
+{
+  const supplier = new EventTarget();
+  const category = new EventTarget();
+  const employee = new EventTarget();
+  const payee = { value: 'Manual vendor', dataset: {} };
+  category.value = 'rent';
+  supplier.value = '7';
+  supplier.selectedOptions = [{ textContent: 'Clinic supplies' }];
+  const form = Object.assign(new EventTarget(), {
+    dataset: {},
+    elements: { supplier_id: supplier, expense_category: category, counterparty_name: payee, employee_id: employee },
+    querySelector: key => key === '[data-employee-selection]' ? {} : null,
+    hasAttribute: () => false,
+  });
+  const document = { querySelector: key => key === '[data-studio-finance-entry]' ? form :
+    key === '#finance-entry-labels' ? { textContent: '{}' } : null };
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'public/assets/js/studio-finance-entry.js'), 'utf8'), { window: {}, document });
+  assert.equal(payee.value, 'Clinic supplies');
+  assert.equal(payee.readOnly, true);
+  supplier.value = '';
+  supplier.dispatchEvent(new Event('change'));
+  assert.equal(payee.value, 'Manual vendor');
+  assert.equal(payee.readOnly, false);
+  category.value = 'salaries';
+  employee.value = '15';
+  category.dispatchEvent(new Event('change'));
+  assert.equal(supplier.disabled, true);
+  assert.equal(payee.disabled, true);
+  employee.value = '';
+  employee.dispatchEvent(new Event('change'));
+  assert.equal(payee.required, true);
+}
+
 class MockClassList {
   constructor() { this.set = new Set(); }
   add(...names) { names.forEach(n => this.set.add(n)); }

@@ -574,6 +574,17 @@ foreach (($finance_settlements ?? []) as $settlement) {
     ];
 }
 
+// Only a single outstanding invoice is an unambiguous payment destination.
+$patientPaymentUrl = null;
+if ($v4Can('finance', 'view') && $v4Can('finance', 'edit')) {
+    $openInvoices = array_values(array_filter(array_column($financialLedgerRows, 'payment_url')));
+    $patientPaymentUrl = match (count($openInvoices)) {
+        0 => null,
+        1 => $openInvoices[0],
+        default => site_url('finance/statements?kind=patient&account=' . (int) $patient['id']),
+    };
+}
+
 usort($financialLedgerRows, static function (array $a, array $b): int {
     $timeCompare = (int) ($b['timestamp'] ?? 0) <=> (int) ($a['timestamp'] ?? 0);
     if ($timeCompare !== 0) {
@@ -897,6 +908,7 @@ if (isset($workspace_history)) {
         <?php endif; ?>
 
         <?= view('patient/partials/context_quick_drawers', [
+            'patientPaymentUrl' => $patientPaymentUrl,
             'patient' => $patient,
             'is_rtl' => $isRtl,
             'attachments_enabled' => $attachments_enabled ?? false,

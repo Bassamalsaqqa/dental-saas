@@ -77,6 +77,7 @@ final class BookingResourcePresenterTest extends TestCase
         foreach (['en', 'ar'] as $locale) {
             $dom = $this->render($locale, 'user-show');
             $xp = new \DOMXPath($dom);
+            self::assertSame(1, $xp->query('//a[contains(@href,"settings?tab=hours&provider_user_id=15#provider-15")]')->length);
             $guidance = $xp->query('//section[contains(@class, "staff-provider-section")]//p[contains(@class, "staff-provider-guidance")]');
             self::assertSame(1, $guidance->length, "Staff profile provider section must render salary distinction guidance in {$locale}");
             self::assertStringContainsString(

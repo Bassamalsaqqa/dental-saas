@@ -6,16 +6,19 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
 }
 ?>
 <div id="finances-content" class="tab-content hidden" role="tabpanel" aria-labelledby="finances-tab" hidden>
-                            <section class="patient-finance-workspace"><div ><div ></div><div ></div></div><div class="patient-form-stack">
-                                <div >
+                            <section class="patient-finance-workspace"><div class="patient-form-stack">
+                                <div class="management-actions">
+                                    <?php if (!empty($patientPaymentUrl)): ?>
+                                        <a class="button primary" href="<?= esc($patientPaymentUrl, 'attr') ?>"><?= esc(lang('Finance.receiveInvoicePayment')) ?></a>
+                                    <?php endif ?>
                                     <?php if (!empty($patient['id']) && $v4Can('finance', 'view')): ?>
                                         <a class="button secondary" href="<?= esc(site_url('finance/statements?kind=patient&account=' . (int) $patient['id']), 'attr') ?>"><?= esc(lang('Finance.accountStatements')) ?></a>
                                     <?php endif ?>
                                     <?php if ($v4Can('finance', 'create')): ?>
-                                        <button type="button" data-app-drawer-open="patientPaymentDrawer" >
-                                            <?= esc(lang('UI.recordPayment')) ?>
+                                        <button class="button secondary" type="button" data-app-drawer-open="patientPaymentDrawer" >
+                                            <?= esc(lang('Finance.otherMoneyReceived')) ?>
                                         </button>
-                                        <button type="button" data-app-drawer-open="patientChargeDrawer" >
+                                        <button class="button secondary" type="button" data-app-drawer-open="patientChargeDrawer" >
                                             <?= esc(lang('UI.patientCreateInvoice')) ?>
                                         </button>
                                     <?php endif; ?>

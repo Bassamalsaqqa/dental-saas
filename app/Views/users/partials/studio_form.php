@@ -75,6 +75,7 @@
 </option>
 <?php endforeach; ?>
 </select>
+<small class="form-help"><?= esc(lang('DoctorScheduleSettings.roleHelp')) ?></small>
 <?= view('users/partials/field_error',['field'=>'role','fieldErrors'=>$fieldErrors]) ?>
 </div>
 <?php if(!$userEditing): ?>
