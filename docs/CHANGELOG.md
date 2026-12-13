@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-13 — Clinic setup and everyday workflows (`8db5e01c`)
+
+Hours shows setup readiness and returns managers to scheduling after doctor creation. Searchable account and resource selectors, direct actions, stable tabs, filled controls and Palestinian Arabic labels cover common clinic tasks. The patient ledger renders 100 entries per page on large accounts. Statement totals, print and export retain the complete history. [Release evidence](PROJECT_STATE.md) and [verification limits](WORK_PROGRAM.md).
+
 ## 2026-12-12 — Shared workflows (`bc28dca5`)
 
 Routine schedule saves skip redundant confirmation. Changes affecting visits retain review. Settings uses one navigation layer. Patient search supports browsing and Arabic and English names. Shared lists start at 100. Statements start with complete history and optional date bounds. The patient registry no longer needs remote table scripts.

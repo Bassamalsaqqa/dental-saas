@@ -1,8 +1,8 @@
 # Work program
 
-## Reviewed release candidate — December 13, 2026
+## Released workflows — December 13, 2026
 
-GitHub default and release branch `release/production-20261017` verified at `cf29f887`. Only documentation differs from the installed [baseline](PROJECT_STATE.md) at `bc28dca5`. The Owner approved integration and a source-only release after recovery checks. No migration, feature activation or clinic transition is included.
+Released [8db5e01c](PROJECT_STATE.md) from the verified GitHub baseline `cf29f887` with separate Owner approvals for integration and source-only deployment. Clinic configuration, flags and schema stayed unchanged.
 
 ## Issue 29 verification
 
@@ -17,7 +17,7 @@ Reviewed all 38 comments through the [filled-control clarification](https://gith
 
 **Evidence.** Synthetic preflight passed. All 39 routes passed in English and Arabic at 390, 768 and 1280 px. Seven workflows per combination included interaction checks. Verified keyboard retry after a failed lookup and inspected recorded desktop, tablet and phone screens. The isolated server shut down cleanly. The [rendered checks](../tests/regression/StudioWorkflowBrowser.js) cover contrast, icons, layout, list sizes and navigation. [Interaction checks](../tests/regression/StudioInteractionBrowser.js) exercise report and patient tabs, the statement picker, clinical and invoice actions and doctor creation from Hours. Separate checks exercised staff, doctor, patient-only, Finance reader and Settings reader access. Passed 361 canonical tests with 4,783 assertions, eight JS suites, 38 isolated SQL/HTTP tests with 660 assertions, localization, lint, guardrails and diff checks.
 
-**Next bounded task.** Complete the candidate-bound recovery rehearsal and release checks in the [runbook](OPERATIONS_RUNBOOK.md#controlled-production-release). Physical touch and assistive technology, every role and theme combination, full human language review and external messaging remain unverified.
+**Next bounded task.** Verify physical touch and assistive technology with a clinic operator. The synthetic browser checks sample common routes and permissions. They do not establish every role and theme combination, full human translation review or external message delivery. Whole-account reads remain a scaling consideration.
 
 ## Separate clinic readiness
 

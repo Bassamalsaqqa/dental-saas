@@ -25,7 +25,7 @@ Provider payouts and supplier payables follow their own obligation and settlemen
 
 ## Dated balances and statements
 
-Statements default to complete history with optional date bounds. Account lists and document and event pages use 100 rows by default. The current screen slices the full statement in memory. Print, CSV and totals use the full selected account and period. See [open findings](WORK_PROGRAM.md#open-review--issue-29) for the account selector and performance gaps.
+Statements default to complete history with optional date bounds. Account lists and document and event pages use 100 rows by default. The current screen slices the full statement in memory. Print, CSV and totals use the full selected account and period. The account picker searches the authorized directory and clears obsolete actions when account type changes. See [measurements and limits](WORK_PROGRAM.md#issue-29-verification).
 
 - Finance analysis groups money received and money paid for the selected period. Recorded funds, patients owe and clinic owes show positions at the ending date. There is no profit or equity headline.
 - Dates on documents establish obligations and dated receipts, payouts and corrections establish movement. Summary queries use the full set of records. Detail pagination has no effect on totals. The Reports overview and legacy Finance report entry follow the same cash evidence. The Reports patient snapshot uses the same receivable projection.

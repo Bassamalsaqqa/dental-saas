@@ -151,7 +151,7 @@ The new patient Combobox preserves the original select name/id/options as the su
 
 P0 migration/source correction, component port, route-family implementation and end-to-end operational acceptance are independent commit/evidence streams. Do not relabel inventory rows COMPLETE because a shell CSS rule applies. The full conversion/overhaul remains deferred by the Owner. Historical conversion coverage does not certify new changes. Physical AT, native 200/400% zoom, full contrast/CSP/print and broader native journeys remain unverified beyond the bounded acceptance below; they are not a restarted overhaul campaign. Theme Studio persistence remains OFF.
 
-[PRODUCT.md](../PRODUCT.md) owns shared interaction requirements. See [installed state](PROJECT_STATE.md) and [open review findings](WORK_PROGRAM.md#open-review--issue-29) for actual coverage. Historical galleries are retained as evidence.
+[PRODUCT.md](../PRODUCT.md) owns shared interaction requirements. See [installed state](PROJECT_STATE.md) and [workflow verification](WORK_PROGRAM.md#issue-29-verification) for actual coverage. Historical galleries are retained as evidence.
 
 ### Field error ownership
 
