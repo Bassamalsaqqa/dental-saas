@@ -14,6 +14,7 @@ class ExaminationNoteGovernanceService
         'health_update_allergies_reactions', 'health_update_pregnancy',
         'health_update_current_symptoms', 'health_update_details',
         'clinical_findings', 'diagnosis', 'prognosis', 'recommendations', 'examination_notes', 'status',
+        'treating_user_id', 'treating_name_snapshot', 'source_schedule_revision',
         'created_by', 'created_at', 'updated_at',
     ];
 
@@ -60,6 +61,9 @@ class ExaminationNoteGovernanceService
         $this->beginOwnedTransaction();
         try {
             $locked = $this->lockUnsignedExamination($clinicId, $examinationId, $patientId);
+            if (!empty($locked['appointment_id']) && (int) $locked['patient_id'] !== $patientId) {
+                throw new DomainException(lang('DoctorScheduleSettings.linkedPatient'));
+            }
             $completed = $write($locked);
             if (!is_bool($completed) || (int) $this->db->transDepth !== 1 || !$this->db->transStatus() || !$this->db->transCommit()) {
                 throw new DomainException('Unable to confirm examination update commit.');

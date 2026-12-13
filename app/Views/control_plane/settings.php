@@ -1,6 +1,5 @@
 <?php helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php';
-$settings=array_replace(['default_working_hours_start'=>'09:00','default_working_hours_end'=>'17:00','default_appointment_duration'=>30,'default_booking_chair_max'=>3,'retention_last_n'=>5,'retention_days'=>30,'control_plane_audit_retention_days'=>365],$settings??[]);
-$settings=array_replace(['default_working_hours_start'=>'09:00','default_working_hours_end'=>'17:00','default_appointment_duration'=>30,'default_booking_chair_max'=>3,'retention_last_n'=>5,'retention_days'=>30,'control_plane_audit_retention_days'=>365],$settings??[]);
+$settings=array_replace(['default_working_hours_start'=>'09:00','default_working_hours_end'=>'17:00','default_appointment_duration'=>30,'retention_last_n'=>5,'retention_days'=>30,'control_plane_audit_retention_days'=>365],$settings??[]);
 $st=static fn($key)=>esc(lang('Studio.ps'.$key));
 $settingField=static function($name,$key,$type='text',$extra='')use($settings,$st){$value=old($name)??($settings[$name]??'');echo '<div class="form-field">
 <label for="setting-'.esc($name,'attr').'">'.$st($key).'</label>

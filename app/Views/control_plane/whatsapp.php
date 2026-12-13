@@ -306,17 +306,17 @@ $guidanceText = static function ($item): string {
 <?= esc($event['processed_label']??$formatDate($event['processed_at']??null)) ?>
 </dd>
 </dl>
-<details>
-<summary>
+<section>
+<h3 class="section-heading">
 <?= $wm('RawPayload') ?>
-</summary>
+</h3>
 <button class="button secondary" type="button" data-copy-payload="payload-<?= $index ?>">
 <?= $wm('Copy') ?>
 </button>
 <pre id="payload-<?= $index ?>">
 <?= esc((string)($event['payload_pretty']??$event['payload_json']??'{}')) ?>
 </pre>
-</details>
+</section>
 </article>
 <?php endforeach; ?>
 </section>

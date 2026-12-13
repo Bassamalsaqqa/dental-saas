@@ -102,8 +102,8 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
             <?php if ($kind === 'employee' && $can_manage_employees): ?>
                 <a class="button secondary" href="<?= site_url('finance/employees') ?>"><?= esc(lang('Finance.employees')) ?></a>
             <?php endif; ?>
-            <details <?= $account_page > 1 || $q !== '' ? 'open' : '' ?>>
-            <summary><?= esc(lang('Finance.browseAccounts')) ?></summary>
+            <section>
+            <h3 class="section-heading"><?= esc(lang('Finance.browseAccounts')) ?></h3>
             <?php if (!$accounts): ?><p><?= esc(lang('Finance.statementNoAccounts')) ?></p><?php endif ?>
             <?php if ($accounts): ?>
                 <ul class="money-export-actions">
@@ -118,7 +118,7 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
                     <?php if ($has_more_accounts): ?><a class="button secondary" href="<?= esc($url(['account_page' => $account_page + 1]), 'attr') ?>"><?= esc(lang('Finance.next')) ?></a><?php endif ?>
                 </nav>
             <?php endif ?>
-            </details>
+            </section>
             <?php if ($kind === 'salary'): ?><p><?= esc(lang('Finance.statementSalaryHistory')) ?></p><?php endif ?>
         </section>
     <?php endif ?>

@@ -86,9 +86,9 @@ class ClinicUserModel extends TenantAwareModel
 
     public function getActiveUserDirectoryByClinic(int $clinicId): array
     {
-        // Use an explicit query builder path to avoid any tenant callback ambiguity when
-        // this method is used from mixed contexts (tenant pages and control-plane code).
-        return $this->db->table('clinic_users')
+        // Payee options include active staff and qualified doctors without login access.
+        $doctors = array_column((new \App\Services\ProviderDirectoryService($this->db))->listForClinic($clinicId), 'user_id');
+        $query = $this->db->table('clinic_users')
             ->distinct()
             ->select('users.id, users.first_name, users.last_name, users.email')
             ->join('users', 'users.id = clinic_users.user_id', 'inner')
@@ -96,8 +96,9 @@ class ClinicUserModel extends TenantAwareModel
             ->where('clinic_users.status', 'active')
             ->groupStart()
                 ->where('users.active', 1)
-                ->orWhere('users.active IS NULL', null, false)
-            ->groupEnd()
+                ->orWhere('users.active IS NULL', null, false);
+        if ($doctors) $query->orWhereIn('users.id', $doctors);
+        return $query->groupEnd()
             ->orderBy('users.first_name', 'ASC')
             ->orderBy('users.last_name', 'ASC')
             ->get()

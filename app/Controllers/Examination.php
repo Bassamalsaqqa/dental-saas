@@ -59,7 +59,9 @@ class Examination extends BaseController
             $documentationFilter = '';
         }
         $data = [
-            'title' => 'Examination Management',
+            'treatingDoctors' => has_permission('examinations', 'create')
+                    ? (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId) : [],
+                'title' => 'Examination Management',
             'loadSelect2' => true,
             'documentation_filter' => $documentationFilter,
             'documentation_queue' => $clinicId > 0
@@ -105,6 +107,8 @@ class Examination extends BaseController
             'patients' => $selectedPatient ? [$selectedPatient] : [], // S4-02f: No bulk preload
             'selected_patient_id' => $patientId,
             'selected_patient' => $selectedPatient,
+            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
+            'visit' => $appointmentContext ?? null,
             'selected_appointment_id' => $appointmentContext['id'] ?? null,
             'validation' => \Config\Services::validation(),
             'loadSelect2' => true,
@@ -215,7 +219,14 @@ class Examination extends BaseController
             'type' => (string) ($examinationData['examination_type'] ?? ''),
         ]);
 
-        if ($examinationId = $this->examinationModel->insert($examinationData)) {
+        try {
+            $inserted = $this->appointmentContextService->insert(
+                $this->examinationModel, (int) $clinicId, $examinationData, $appointmentContext, (array) $this->request->getPost()
+            );
+        } catch (\DomainException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
+        if ($examinationId = $inserted) {
             // Get patient name for the activity log
             $patient = $this->patientModel->find($examinationData['patient_id']);
             $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
@@ -268,7 +279,7 @@ class Examination extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic.');
         }
 
-        $examination = $this->examinationModel->select('examinations.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, users.first_name as doctor_first_name, users.last_name as doctor_last_name')
+        $examination = $this->examinationModel->select('examinations.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, users.first_name as creator_first_name, users.last_name as creator_last_name')
             ->join('patients', 'patients.id = examinations.patient_id')
             ->join('users', 'users.id = examinations.created_by', 'left')
             ->where('examinations.clinic_id', $clinicId)
@@ -351,9 +362,9 @@ class Examination extends BaseController
             'selected_treatment_patient' => $selectedTreatmentPatient,
             'selected_examination_id' => (int) $examination['id'],
             'selected_appointment_patient' => $selectedTreatmentPatient,
-            'appointment_chair_options' => service('settings')->getBookingChairNames(),
             'appointment_type_prefill' => 'follow_up',
-            'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard']),
+            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'examinations')
+                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard']),
             'clinical_note_state' => $this->noteGovernanceService->state((int) $clinicId, (int) $id),
         ];
 
@@ -990,7 +1001,7 @@ class Examination extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic.');
         }
 
-        $examination = $this->examinationModel->select('examinations.*, patients.first_name, patients.last_name, patients.patient_id as patient_number, users.first_name as doctor_first_name, users.last_name as doctor_last_name')
+        $examination = $this->examinationModel->select('examinations.*, patients.first_name, patients.last_name, patients.patient_id as patient_number, users.first_name as creator_first_name, users.last_name as creator_last_name')
             ->join('patients', 'patients.id = examinations.patient_id')
             ->join('users', 'users.id = examinations.created_by', 'left')
             ->where('examinations.clinic_id', $clinicId)

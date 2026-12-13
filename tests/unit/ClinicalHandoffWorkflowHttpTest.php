@@ -377,6 +377,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $invalidRes = $this->postWithCsrf('examination/store', [
             'patient_id' => $this->patient,
             'appointment_id' => $aptId,
+            'source_schedule_revision' => '0',
             'examination_date' => date('Y-m-d'),
             'examination_type' => 'initial',
             'chief_complaint' => '', // Required min_length[10]
@@ -386,10 +387,16 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         // Examination count still unchanged
         self::assertSame($examsBefore, $this->db->table('examinations')->where('clinic_id', $this->clinic)->countAllResults());
 
+        self::assertStringContainsString('name="source_schedule_revision" value="0"', $createBody);
+
+        self::assertStringContainsString('name="source_provider_user_id" value="' . $this->providers[0] . '"', $createBody);
+
         // 4. Valid examination submission with return_to=dashboard
         $validRes = $this->postWithCsrf('examination/store', [
             'patient_id' => $this->patient,
             'appointment_id' => $aptId,
+            'source_schedule_revision' => '0',
+            'source_provider_user_id' => (string) $this->providers[0],
             'examination_date' => date('Y-m-d'),
             'examination_type' => 'initial',
             'chief_complaint' => 'Patient presents with toothache on lower left quadrant.',

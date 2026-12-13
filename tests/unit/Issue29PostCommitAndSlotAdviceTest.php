@@ -87,9 +87,21 @@ class FaultInjectedPostCommitResult extends MySQLiResult
  */
 final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
 {
+    private int $room;
+
+    protected function payload(array $extra = []): array
+    {
+        return parent::payload($extra + ['room_id' => $this->room]);
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
+        $this->db->table('clinic_rooms')->insert([
+            'clinic_id'=>$this->clinic, 'name'=>'Room A', 'is_active'=>1,
+            'created_at'=>'2026-01-01 09:00:00', 'updated_at'=>'2026-01-01 09:00:00',
+        ]);
+        $this->room = (int) $this->db->insertID();
         Time::setTestNow('2030-01-07 10:00:00', 'UTC'); // 12:00:00 Asia/Hebron
     }
 
@@ -263,6 +275,7 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
                 'duration' => '30',
                 'appointment_type' => 'consultation',
                 'provider_user_id' => (string) $this->providers[0],
+                'room_id' => (string) $this->room,
             ], [], true);
             $webAjaxResp = $webController->store();
             $this->assertSame(200, $webAjaxResp->getStatusCode());
@@ -283,6 +296,7 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
                 'duration' => '30',
                 'appointment_type' => 'consultation',
                 'provider_user_id' => (string) $this->providers[0],
+                'room_id' => (string) $this->room,
             ], [], false);
             $webRedirectResp = $webController->store();
             $this->assertInstanceOf(RedirectResponse::class, $webRedirectResp);
@@ -300,6 +314,7 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
                 'duration' => '30',
                 'appointment_type' => 'consultation',
                 'provider_user_id' => (string) $this->providers[0],
+                'room_id' => (string) $this->room,
                 'notes' => 'Web notes-only after fault',
             ], [], true);
             $webNotesResp = $webController->update($webId);
@@ -323,6 +338,7 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
                 'duration' => 30,
                 'appointment_type' => 'consultation',
                 'provider_user_id' => $this->providers[0],
+                'room_id' => $this->room,
             ]);
             $apiCreateResp = $apiController->create();
             $this->assertSame(201, $apiCreateResp->getStatusCode());
@@ -371,6 +387,7 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
                 'duration' => '30',
                 'appointment_type' => 'consultation',
                 'provider_user_id' => (string) $this->providers[0],
+                'room_id' => (string) $this->room,
             ], [], true);
             $commitErrResp = $webController->store();
             $this->assertSame(500, $commitErrResp->getStatusCode());
@@ -411,6 +428,7 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
                 'appointment_date' => '2030-01-07',
                 'appointment_time' => '13:00',
                 'provider_user_id' => $this->providers[0],
+                'room_id' => $this->room,
                 'chair_name' => 'Legacy room',
             ]), $this->actor);
             $this->assertTrue($booked['success'], json_encode($booked));
@@ -419,15 +437,15 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
             Time::setTestNow('2030-01-07 10:00:00', 'UTC'); // 12:00:00 Asia/Hebron
 
             // Ordinary create allows yesterday and earlier-today/ongoing slots
-            $ordinaryYesterday = array_column($service->availableSlots($this->clinic, '2030-01-06', 30, $dynamic ? $this->providers[0] : null, null, 'Legacy room', null, null, true, 'create'), 'value');
+            $ordinaryYesterday = array_column($service->availableSlots($this->clinic, '2030-01-06', 30, $this->providers[0], null, null, null, $this->room, true, 'create'), 'value');
             $this->assertContains('10:00', $ordinaryYesterday);
-            $ordinaryToday = array_column($service->availableSlots($this->clinic, '2030-01-07', 30, $dynamic ? $this->providers[0] : null, null, 'Legacy room', null, null, true, 'create'), 'value');
+            $ordinaryToday = array_column($service->availableSlots($this->clinic, '2030-01-07', 30, $this->providers[0], null, null, null, $this->room, true, 'create'), 'value');
             $this->assertContains('10:00', $ordinaryToday);
             $this->assertContains('11:45', $ordinaryToday);
             $this->assertContains('12:00', $ordinaryToday);
 
             // Procedure-linked create (HTTP GET /appointment/available-time-slots?clinical_procedure_id=...) is upcoming-only
-            $baseQuery = 'date=%s&duration=30&' . ($dynamic ? 'provider_user_id=' . $this->providers[0] : 'chair_name=Legacy+room') . '&clinical_procedure_id=' . $procId;
+            $baseQuery = 'date=%s&duration=30&' . 'provider_user_id=' . $this->providers[0] . '&room_id=' . $this->room . '&clinical_procedure_id=' . $procId;
 
             $procYesterdayResp = $this->withSession(session()->get())->withHeaders([])->get('/appointment/available-time-slots?' . sprintf($baseQuery, '2030-01-06'));
             $procYesterdayResp->assertStatus(200);
@@ -465,6 +483,7 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
                 'appointment_time' => '10:00',
                 'clinical_procedure_id' => $procId,
                 'provider_user_id' => $this->providers[0],
+                'room_id' => $this->room,
                 'chair_name' => 'Legacy room',
             ]), $this->actor);
             $this->assertFalse($writeYesterday['success']);

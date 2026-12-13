@@ -1046,7 +1046,7 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $joinedAllSource = implode("\n", $outAllSource);
         $this->assertSame(0, $exitAllSource);
         $this->assertStringContainsString('Mode:               all-source', $joinedAllSource);
-        $this->assertStringContainsString('"current_source_included_count": 87', $joinedAllSource);
+        $this->assertStringContainsString('"current_source_included_count": 90', $joinedAllSource);
 
         // 3. Unsupported mode rejected
         $cmdBad = 'php ' . escapeshellarg(dirname(__DIR__, 2) . '/scripts/DeveloperSandboxBootstrap.php') . ' --mode=invalid-mode 2>&1';
@@ -1063,7 +1063,7 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $this->assertCount(85, DeveloperSandboxExecutor::REVIEWED_MIGRATION_MANIFEST);
         $this->assertSame('7427b4a43984666596455103fee00ab40e6633d7', DeveloperSandboxExecutor::REVIEWED_FEATURE_COMMIT);
         $manifest = DeveloperSandboxExecutor::CURRENT_REVIEWED_MIGRATION_MANIFEST;
-        $this->assertCount(87, $manifest);
+        $this->assertCount(90, $manifest);
         foreach (DeveloperSandboxExecutor::REVIEWED_MIGRATION_MANIFEST as $file => $hash) {
             $this->assertSame($hash, $manifest[$file]);
         }
@@ -1074,7 +1074,7 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $check = DeveloperSandboxExecutor::verifyMigrationManifestAgainstReviewed();
         $this->assertTrue($check['valid'], implode('; ', $check['errors']));
         $this->assertSame(85, $check['historical_reviewed_files']);
-        $this->assertSame(87, $check['total_reviewed_files']);
+        $this->assertSame(90, $check['total_reviewed_files']);
         $executor = new DeveloperSandboxExecutor();
         $baseline = $executor->resolveMigrationPlan();
         $all = $executor->resolveMigrationPlan(DeveloperSandboxExecutor::MODE_ALL_SOURCE);
@@ -1157,7 +1157,7 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $this->assertCount(77, $baselinePlan, 'Production baseline mode must resolve exactly 77 migrations.');
 
         $allSourcePlan = $executor->resolveMigrationPlan('all-source');
-        $this->assertCount(87, $allSourcePlan, 'All-source mode must resolve all 87 migrations.');
+        $this->assertCount(90, $allSourcePlan, 'All-source mode must resolve all 90 migrations.');
 
         // Canonical settings definition
         $settings = $executor->getCanonicalSettingsDefinition();

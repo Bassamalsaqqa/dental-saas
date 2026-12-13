@@ -117,6 +117,6 @@ if ($clinicOwes !== null) {
 </section>
 <section id="analysis-events" data-analysis-panel="events" class="analysis-panel"><header class="analysis-question"><h2><?= esc(lang('Studio.analysisEventsQuestion')) ?></h2><p><?= esc(lang('Finance.externalInflow')).': '.esc($money($ledger_summary['inflow_total']??null)).' · '.esc(lang('Finance.externalOutflow')).': '.esc($money($ledger_summary['outflow_total']??null)) ?></p></header><?= view('finance/partials/studio_analysis_ledger',array_merge($this->getData(),['liquidityLabels'=>$liquidityLabels])) ?></section>
 <?php if (!empty($ledger_summary['undated_expense_cash'])): ?><p class="money-warning"><?= esc(lang('Finance.undatedExpenseCash')) ?></p><?php endif ?>
-<details class="money-accounting-note"><summary><?= esc(lang('Studio.financialContext')) ?></summary><p><?= esc(lang('Finance.providerCurrencyWarning')) ?></p><p><?= esc(lang('Finance.providerVoidBalanceHelp')) ?></p></details></div>
+<section class="money-accounting-note"><h3 class="section-heading"><?= esc(lang('Studio.financialContext')) ?></h3><p><?= esc(lang('Finance.providerCurrencyWarning')) ?></p><p><?= esc(lang('Finance.providerVoidBalanceHelp')) ?></p></section></div>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?><script src="<?= base_url('assets/js/studio-analysis.js') ?>?v=<?= esc(asset_version('assets/js/studio-analysis.js')) ?>" defer></script><?= $this->endSection() ?>

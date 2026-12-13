@@ -62,7 +62,7 @@ foreach ($waTriggerCatalog as $triggerKey => $triggerMeta) {
 </strong>
 </span>
 </div>
-<details class="settings-context"><summary><?= $st('OperatingModel') ?></summary><p><?= $st('OperatingModelNote') ?></p></details><a class="button secondary" href="<?= base_url('controlplane/whatsapp') ?>">
+<section class="settings-context"><h3 class="section-heading"><?= $st('OperatingModel') ?></h3><p><?= $st('OperatingModelNote') ?></p></section><a class="button secondary" href="<?= base_url('controlplane/whatsapp') ?>">
 <?= $st('Operations') ?>
 </a>
 </section>
@@ -206,10 +206,10 @@ foreach ($waTriggerCatalog as $triggerKey => $triggerMeta) {
 <input type="text" id="wa-<?= esc($triggerKey) ?>-reference_button_text" name="trigger_templates.<?= esc($triggerKey) ?>.reference_button_text" value="<?= esc($referenceButton) ?>">
 </div>
 </div>
-<details class="settings-context">
-<summary>
+<section class="settings-context">
+<h3 class="section-heading">
 <?= $st('Variables') ?>
-</summary>
+</h3>
 <p>
 <?= esc($triggerMeta['operator_notes']??'') ?>
 </p>
@@ -225,7 +225,7 @@ foreach ($waTriggerCatalog as $triggerKey => $triggerMeta) {
 </dd>
 <?php endforeach; ?>
 </dl>
-</details>
+</section>
 </section>
 <?php endforeach; ?>
 </div>

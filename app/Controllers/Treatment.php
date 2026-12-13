@@ -68,6 +68,8 @@ class Treatment extends BaseController
                 ->findAll();
 
             $data = [
+                'treatingDoctors' => has_permission('treatments', 'create')
+                    ? (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId) : [],
                 'title' => 'Treatment Management',
                 'treatments' => [],
                 'total_treatments' => $treatmentStats['total'],
@@ -275,6 +277,8 @@ class Treatment extends BaseController
             'validation' => null, // Initialize validation as null
             'loadSelect2' => true,
             'selected_examination_id' => $examinationId,
+            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
+            'visit' => $appointmentContext ?? null,
             'selected_appointment_id' => $appointmentContext['id'] ?? null,
             'selected_tooth_number' => $selectedToothNumber,
             'inventory_items' => $inventoryItems,
@@ -344,6 +348,8 @@ class Treatment extends BaseController
                 'treatment_types' => $this->getTreatmentTypes(),
                 'validation' => $this->validator,
                 'loadSelect2' => true,
+                'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
+                'visit' => ['provider_user_id' => $this->request->getPost('source_provider_user_id'), 'schedule_revision' => $this->request->getPost('source_schedule_revision')],
                 'selected_examination_id' => $examId,
                 'selected_appointment_id' => is_numeric($this->request->getPost('appointment_id')) ? (int) $this->request->getPost('appointment_id') : null,
                 'inventory_items' => $inventoryItems,
@@ -406,6 +412,9 @@ class Treatment extends BaseController
                 'patient_id' => $treatmentData['patient_id'],
                 'examination_id' => $treatmentData['examination_id'],
             ], (int) $clinicId);
+            $treatmentData += $this->appointmentContextService->attribution(
+                (int) $clinicId, (int) $treatmentData['patient_id'], $appointmentContext, $this->request->getPost()
+            );
             if (!$this->treatmentModel->insert($treatmentData)) {
                 throw new RuntimeException('Failed to create treatment. Please check your input and try again.');
             }
@@ -526,7 +535,8 @@ class Treatment extends BaseController
                 'bank' => lang('Finance.liquidityAccount.bank') !== 'Finance.liquidityAccount.bank' ? lang('Finance.liquidityAccount.bank') : 'Bank',
                 'undeposited_checks' => lang('Finance.liquidityAccount.undeposited_checks') !== 'Finance.liquidityAccount.undeposited_checks' ? lang('Finance.liquidityAccount.undeposited_checks') : 'Checks on Hand',
             ],
-            'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments']),
+            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'treatments')
+                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments']),
         ];
 
         return $this->view('treatment/show', $data);

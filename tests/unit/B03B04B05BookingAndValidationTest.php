@@ -52,7 +52,6 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         $mockSettings = $this->createMock(SettingsService::class);
         $mockSettings->method('getTimezone')->willReturn('UTC');
         $mockSettings->method('getClinicInfo')->willReturn(['name' => 'Clinic Test', 'logo_path' => '']);
-        $mockSettings->method('getBookingChairNames')->willReturn(['Chair 1', 'Chair 2']);
         $mockSettings->method('get')->willReturnCallback(
             static fn (string $key, $default = null) => match ($key) {
                 'ui_language' => 'en',
@@ -150,7 +149,6 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         $mockSettings = $this->createMock(SettingsService::class);
         $mockSettings->method('getTimezone')->willReturn('UTC');
         $mockSettings->method('getClinicInfo')->willReturn(['name' => 'Clinic Test', 'logo_path' => '']);
-        $mockSettings->method('getBookingChairNames')->willReturn(['Chair 1', 'Chair 2']);
         $mockSettings->method('get')->willReturnCallback(
             static fn (string $key, $default = null) => match ($key) {
                 'ui_language' => $locale,
@@ -342,49 +340,26 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         ApiRuntimeContext::clear();
     }
 
-    public function testLegacyForgedChairAndAggregateCapacityWithConservativeUnknownBlocking(): void
+    public function testHistoricalBookingsConsumeOnlySimultaneousCapacityAndKeepKnownLocks(): void
     {
-        $db = $this->buildInMemorySchedulingDb(
-            $this->legacySettingsRows(['Chair 1', 'Chair 2', 'Chair 3', 'Chair 4'], 5),
-            [
-                // Two sequential bookings on Chair 1: 10:00-10:30 and 10:30-11:00
-                ['clinic_id' => 7, 'appointment_date' => '2026-12-07', 'appointment_time' => '10:00:00', 'duration' => 30, 'chair_name' => 'Chair 1', 'status' => 'scheduled'],
-                ['clinic_id' => 7, 'appointment_date' => '2026-12-07', 'appointment_time' => '10:30:00', 'duration' => 30, 'chair_name' => 'Chair 1', 'status' => 'confirmed'],
-                // Unknown/retired legacy appointment overlapping 10:00-10:30
-                ['clinic_id' => 7, 'appointment_date' => '2026-12-07', 'appointment_time' => '10:00:00', 'duration' => 30, 'chair_name' => 'Retired Legacy Chair', 'status' => 'scheduled'],
-            ]
+        $unknown = ['appointment_time' => '10:00:00', 'duration' => 30, 'provider_user_id' => null, 'room_id' => null];
+        $busy = static fn(array $rows, int $capacity) => \App\Services\ClinicScheduleAvailabilityService::conflicts(
+            $rows, '2026-12-07', '10:00', 60, new \DateTimeZone('UTC'), 7, 10, $capacity
         );
-
-        // Legacy cap 3 must NOT be lifted even when setting is 5
-        $chairs = (new ClinicSchedulingSettings($db))->chairs(7);
-        $this->assertSame(['Chair 1', 'Chair 2', 'Chair 3'], $chairs);
-
-        $directory = $this->createMock(ProviderDirectoryService::class);
-        $directory->method('isEnabled')->willReturn(false);
-        $directory->method('isSchemaReady')->willReturn(false);
-
-        $service = new AppointmentSchedulingService($db, directoryService: $directory);
-
-        // Forged chair returns zero slots
-        $this->assertSame([], $service->availableSlots(7, '2026-12-07', 30, null, null, 'Forged Chair'));
-
-        // Empty chair aggregate for 60m at 10:00:
-        // 3 configured chairs - 1 busy configured ('Chair 1', despite 2 sequential overlaps!) - 1 unknown ('Retired Legacy Chair') = 1 free!
-        $aggregate = $service->availableSlots(7, '2026-12-07', 60);
-        $byTime = array_column($aggregate, null, 'value');
-        $this->assertArrayHasKey('10:00', $byTime);
-        $this->assertSame(1, $byTime['10:00']['remaining_capacity']);
-        $this->assertSame(3, $byTime['10:00']['chair_capacity']);
-
-        // At 12:00 (no overlaps), all 3 configured chairs are free
-        $this->assertSame(3, $byTime['12:00']['remaining_capacity']);
+        self::assertTrue($busy([$unknown], 1));
+        self::assertFalse($busy([$unknown], 2));
+        self::assertTrue($busy([$unknown, $unknown], 2));
+        self::assertFalse($busy([$unknown, array_replace($unknown, ['appointment_time' => '10:30'])], 2));
+        self::assertTrue($busy([array_replace($unknown, ['provider_user_id' => 7])], 3));
+        self::assertTrue($busy([array_replace($unknown, ['room_id' => 10])], 3));
+        self::assertFalse($busy([array_replace($unknown, ['appointment_time' => '09:30'])], 1));
+        self::assertTrue($busy([array_replace($unknown, ['duration' => 0])], 2));
     }
 
     public function testControllerGetAvailableTimeSlotsRejectsForgedAndArrayChairWith422(): void
     {
         $db = $this->buildInMemorySchedulingDb($this->legacySettingsRows(['Chair 1', 'Chair 2'], 2), []);
         $directory = $this->createMock(ProviderDirectoryService::class);
-        $directory->method('isEnabled')->willReturn(false);
         $scheduling = new AppointmentSchedulingService($db, directoryService: $directory);
 
         $controller = (new \ReflectionClass(Appointment::class))->newInstanceWithoutConstructor();
@@ -409,7 +384,6 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
     {
         $db = $this->createMock(BaseConnection::class);
         $directory = $this->createMock(ProviderDirectoryService::class);
-        $directory->method('isEnabled')->willReturn(true);
 
         $appointmentModel = $this->createMock(AppointmentModel::class);
         $appointmentModel->method('findByClinic')->with(7, 15)->willReturn([
@@ -465,7 +439,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
 
         // Verify form_fields & studio_booking_fields consume serializable errors & old input cleanly
         $formHtml = view('appointment/partials/form_fields', [
-            'booking_context' => ['enabled' => true, 'schema_ready' => true, 'providers' => [['user_id' => 11, 'name' => 'Dr. One']], 'chair_options' => []],
+            'booking_context' => ['enabled' => true, 'schema_ready' => true, 'providers' => [['user_id' => 11, 'name' => 'Dr. One']], 'rooms' => [['id' => 31, 'name' => 'Room one']]],
             'errors' => session('errors'),
         ]);
         $formDom = new \DOMDocument();
@@ -492,7 +466,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             ],
             'slot_edit_context' => str_repeat('a', 64),
             'is_reschedulable' => true,
-            'booking_context' => ['enabled' => true, 'schema_ready' => true, 'providers' => [['user_id' => 11, 'name' => 'Dr. One']], 'chair_options' => []],
+            'booking_context' => ['enabled' => true, 'schema_ready' => true, 'providers' => [['user_id' => 11, 'name' => 'Dr. One']], 'rooms' => [['id' => 31, 'name' => 'Room one']]],
             'errors' => ['duration' => 'Duration invalid'],
         ]);
         $this->assertSame(1, preg_match('/<script id="booking-config" type="application\/json">([\s\S]*?)<\/script>/', $studioEditHtml, $cfgMatch));
@@ -506,7 +480,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         $studioCreateHtml = view('appointment/partials/studio_booking_fields', [
             'editing' => false,
             'slot_edit_context' => str_repeat('a', 64),
-            'booking_context' => ['enabled' => true, 'schema_ready' => true, 'providers' => [['user_id' => 11, 'name' => 'Dr. One']], 'chair_options' => []],
+            'booking_context' => ['enabled' => true, 'schema_ready' => true, 'providers' => [['user_id' => 11, 'name' => 'Dr. One']], 'rooms' => [['id' => 31, 'name' => 'Room one']]],
         ]);
         $this->assertSame(1, preg_match('/<script id="booking-config" type="application\/json">([\s\S]*?)<\/script>/', $studioCreateHtml, $createMatch));
         $createCfg = json_decode($createMatch[1], true, 512, JSON_THROW_ON_ERROR);
@@ -534,10 +508,9 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
     {
         $db = $this->buildInMemorySchedulingDb($this->legacySettingsRows(['Chair 1', 'Chair 2'], 2), []);
         $directory = $this->createMock(ProviderDirectoryService::class);
-        $directory->method('isEnabled')->willReturn(false);
 
         $lockedHtml = (string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(ROOTPATH . 'tests/_support/fixtures/BookingPresenter.php') . ' en edit-locked-legacy-empty');
-        $this->assertMatchesRegularExpression('/<input type="hidden" name="chair_name" value="">/', $lockedHtml);
+        $this->assertDoesNotMatchRegularExpression('/<input type="hidden" name="chair_name"/', $lockedHtml);
         $this->assertDoesNotMatchRegularExpression('/<input type="hidden" name="provider_user_id"/', $lockedHtml);
 
         foreach ([null, ''] as $storedChair) {
@@ -594,7 +567,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             $this->assertSame('Updated clinical note', $captured[2]['notes']);
         }
 
-        // Negative 1: Unlocked (reschedulable) legacy appointment with empty chair_name MUST still fail validation
+        // Negative 1: Malformed doctor identity must fail before scheduling
         $unlockedAppointment = [
             'id' => 16,
             'clinic_id' => 7,
@@ -629,11 +602,12 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             'duration' => '30',
             'appointment_type' => 'consultation',
             'chair_name' => '',
-            'notes' => 'Should fail without chair',
+            'provider_user_id' => 'invalid',
+            'notes' => 'Should fail with malformed doctor ID',
         ]);
         $failResp = $controller2->update(16);
         $this->assertInstanceOf(RedirectResponse::class, $failResp);
-        $this->assertArrayHasKey('chair_name', session('errors') ?? []);
+        $this->assertArrayHasKey('provider_user_id', session('errors') ?? []);
 
         // Negative 2: Cross-clinic appointment fails closed with PageNotFoundException
         $this->attachRequest($controller2, 'appointment/99/update', ['notes' => 'Cross clinic']);
@@ -954,15 +928,14 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         // Now is 2026-12-01 08:00:00 UTC; 2026-11-30 is yesterday.
         $db = $this->buildInMemorySchedulingDb($this->legacySettingsRows(['Chair 1', 'Chair 2'], 2), []);
         $directory = $this->createMock(ProviderDirectoryService::class);
-        $directory->method('isEnabled')->willReturn(false);
         $directory->method('getBookingContext')->willReturn([
-            'enabled' => false,
-            'mode' => 'legacy',
+            'enabled' => true,
+            'mode' => 'clinic_only',
             'unavailable' => false,
-            'rooms' => [],
-            'schema_ready' => false,
-            'providers' => [],
-            'chair_options' => ['Chair 1', 'Chair 2'],
+            'rooms' => [['id'=>10,'name'=>'Room A']],
+            'schema_ready' => true,
+            'providers' => [['user_id'=>7,'name'=>'Rana']],
+            'chair_options' => [],
         ]);
         $scheduling = new AppointmentSchedulingService($db, directoryService: $directory);
 
@@ -975,7 +948,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         $this->attachRequest($controller, 'appointment/available-time-slots', [], [
             'date' => '2026-11-30',
             'duration' => '30',
-            'chair_name' => 'Chair 1',
+            'room_id' => '10', 'provider_user_id' => '7',
         ]);
         $createSlotsResp = $controller->getAvailableTimeSlots();
         $this->assertSame(200, $createSlotsResp->getStatusCode());
@@ -1002,7 +975,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             $this->attachRequest($controller, 'appointment/available-time-slots', [], array_merge([
                 'date' => '2026-11-30',
                 'duration' => '30',
-                'chair_name' => 'Chair 1',
+                'room_id' => '10', 'provider_user_id' => '7',
             ], $editParams));
             $editSlotsResp = $controller->getAvailableTimeSlots();
             $this->assertSame(200, $editSlotsResp->getStatusCode());
@@ -1042,7 +1015,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
                 'appointment_time' => '09:30',
                 'duration' => '30',
                 'appointment_type' => 'consultation',
-                'chair_name' => 'Chair 1',
+                'room_id' => '10', 'provider_user_id' => '7',
                 'return_to' => $navCase['return_to'],
             ]);
             $resp = $controller->store();
@@ -1058,7 +1031,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
                 'appointment_time' => '09:30',
                 'duration' => '30',
                 'appointment_type' => 'treatment',
-                'chair_name' => 'Chair 1',
+                'room_id' => '10', 'provider_user_id' => '7',
                 'clinical_procedure_id' => '12',
             ], [], true, $locale);
             $procErrResp = $controller->store();
@@ -1114,6 +1087,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         $sqlite->query('CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, first_name TEXT, last_name TEXT)');
         $sqlite->query('CREATE TABLE patients (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER, patient_id TEXT, first_name TEXT, last_name TEXT, phone TEXT, status TEXT, deleted_at TEXT)');
         $sqlite->query('CREATE TABLE appointments (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER, patient_id INTEGER, provider_user_id INTEGER, room_id INTEGER, room_name_snapshot TEXT, appointment_id TEXT, appointment_date TEXT, appointment_time TEXT, duration INTEGER, appointment_type TEXT, chair_name TEXT, status TEXT, notes TEXT, created_by INTEGER, created_at TEXT, updated_at TEXT)');
+        $sqlite->query('CREATE TABLE prescriptions (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER, source_appointment_id INTEGER)');
         $sqlite->query('CREATE TABLE examinations (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER, patient_id INTEGER, appointment_id INTEGER, examination_id TEXT, examination_date TEXT, examination_type TEXT, chief_complaint TEXT, status TEXT, created_by INTEGER, created_at TEXT)');
         $sqlite->query('CREATE TABLE treatments (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER, patient_id INTEGER, examination_id INTEGER, treatment_name TEXT, treatment_type TEXT, tooth_number TEXT, treatment_description TEXT, start_date TEXT, status TEXT, created_by INTEGER, created_at TEXT)');
         $sqlite->query('CREATE TABLE clinical_charge_lines (id INTEGER PRIMARY KEY AUTOINCREMENT, clinic_id INTEGER, patient_id INTEGER, appointment_id INTEGER, treatment_id INTEGER, source_entity_type TEXT, net_production_amount REAL, finance_id INTEGER, status TEXT, currency TEXT, balance_due REAL)');
@@ -1214,7 +1188,6 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         Time::setTestNow('2026-12-01 08:00:00', 'UTC');
         $db = $this->buildInMemorySchedulingDb($this->legacySettingsRows(['Chair 1', 'Chair 2'], 2), []);
         $directory = $this->createMock(ProviderDirectoryService::class);
-        $directory->method('isEnabled')->willReturn(false);
         $directory->method('getBookingContext')->willReturn([
             'enabled' => false,
             'mode' => 'legacy',
@@ -1300,7 +1273,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             'appointment_time' => '10:00:00',
             'duration' => 30,
             'appointment_type' => 'consultation',
-            'chair_name' => 'Chair 1',
+            'room_id' => '10', 'provider_user_id' => '7',
             'status' => 'scheduled',
         ]);
         $this->setProtected($controller, Appointment::class, 'schedulingService', $errScheduling);
@@ -1313,7 +1286,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             'appointment_time' => '10:00',
             'duration' => '30',
             'appointment_type' => 'consultation',
-            'chair_name' => 'Chair 1',
+            'room_id' => '10', 'provider_user_id' => '7',
         ], [], true);
         $storeErrResp = $controller->store();
         $this->assertSame(500, $storeErrResp->getStatusCode());
@@ -1327,7 +1300,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             'appointment_time' => '10:00',
             'duration' => '30',
             'appointment_type' => 'consultation',
-            'chair_name' => 'Chair 1',
+            'room_id' => '10', 'provider_user_id' => '7',
             'notes' => 'Retry test',
         ], [], true);
         $updErrResp = $controller->update(15);

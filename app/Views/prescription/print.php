@@ -125,7 +125,7 @@
             </div>
 
             <!-- Prescription Details -->
-            <?php $doctorName = trim(($prescription['creator_first_name'] ?? '') . ' ' . ($prescription['creator_last_name'] ?? '')); ?>
+            <?php $doctorName = trim((string) ($prescription['treating_name_snapshot'] ?? '')); ?>
             <div class="p-6">
                 <h3 class="text-lg font-bold text-gray-900 mb-4 flex items-center">
                     <i class="fas fa-info-circle text-blue-600 mr-2 print:hidden"></i>
@@ -142,7 +142,11 @@
                     </div>
                     <div>
                         <p class="text-sm text-gray-600"><?= lang('Prescription.created_by') ?>:</p>
-                        <p class="font-semibold text-gray-900"><?= $doctorName !== '' ? lang('Prescription.doctor_prefix') . ' ' . esc($doctorName) : lang('Prescription.unknown') ?></p>
+                        <p><?= esc(trim(($prescription['creator_first_name'] ?? '').' '.($prescription['creator_last_name'] ?? '')) ?: '—') ?></p>
+                        <?php if ($doctorName !== ''): ?>
+                        <p class="text-sm text-gray-600"><?= esc(lang('DoctorScheduleSettings.treating')) ?></p>
+                        <p><?= esc($doctorName) ?></p>
+                        <?php endif ?>
                     </div>
                     <div>
                         <p class="text-sm text-gray-600"><?= lang('Prescription.status') ?>:</p>

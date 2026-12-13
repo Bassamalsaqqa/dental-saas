@@ -129,10 +129,10 @@
 <?= esc(lang('Studio.emptyList')) ?>
 </p>
 <?php endif; ?>
-<details class="platform-billing-legacy">
-<summary>
+<section class="platform-billing-legacy">
+<h3 class="section-heading">
 <?= esc(lang('Studio.platformLegacySummary')) ?>
-</summary>
+</h3>
 <p>
 <?= esc(lang('Studio.platformLegacySummaryHelp')) ?>
 </p>
@@ -148,7 +148,7 @@
 </div>
 <?php endforeach; ?>
 </dl>
-</details>
+</section>
 </section>
 <?php include APPPATH.'Views/layouts/partials/studio_icons.php'; ?><?= view('components/studio_native_create_dialog',['studioIcon'=>$studioIcon,'createId'=>'platform-invoice-create-dialog','createFormId'=>'invoiceForm','createTitle'=>lang('Studio.platformInvoiceCreate'),'createAction'=>base_url('controlplane/invoices'),'createSource'=>'studio_platform_invoice_create','createReturn'=>'controlplane/invoices','createFields'=>'control_plane/invoices/partials/studio_compose_fields','createData'=>$this->getData(),'createFullPage'=>base_url('controlplane/invoices/create'),'createSubmit'=>lang('Studio.platformInvoiceCreate')]) ?>
 <?= $this->endSection() ?>

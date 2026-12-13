@@ -359,18 +359,18 @@ class ClinicMembershipService
      * Atomically create a new identity + members group + clinic membership.
      * Refuses existing global identity without modifying any fields (SEC02).
      */
-    public function createMemberWithIdentity(int $clinicId, array $userData, int $roleId, int $actorUserId): array
+    public function createMemberWithIdentity(int $clinicId, array $userData, int $roleId, int $actorUserId, bool $withoutLogin = false): array
     {
         if ($this->db->transDepth !== 0) {
             return $this->localizeResult(['success' => false, 'code' => 'nested_transaction_rejected']);
         }
-        return $this->localizeResult($this->performCreateMemberWithIdentity($clinicId, $userData, $roleId, $actorUserId));
+        return $this->localizeResult($this->performCreateMemberWithIdentity($clinicId, $userData, $roleId, $actorUserId, $withoutLogin));
     }
 
-    protected function performCreateMemberWithIdentity(int $clinicId, array $userData, int $roleId, int $actorUserId): array
+    protected function performCreateMemberWithIdentity(int $clinicId, array $userData, int $roleId, int $actorUserId, bool $withoutLogin = false): array
     {
         $email = strtolower(trim((string) ($userData['email'] ?? '')));
-        if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        if (!$withoutLogin && ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL))) {
             return [
                 'success' => false,
                 'code' => 'invalid_email',
@@ -379,7 +379,7 @@ class ClinicMembershipService
         }
 
         $password = (string) ($userData['password'] ?? '');
-        if (strlen($password) < 8) {
+        if (!$withoutLogin && strlen($password) < 8) {
             return [
                 'success' => false,
                 'code' => 'invalid_password',
@@ -428,7 +428,7 @@ class ClinicMembershipService
         }
 
         // 4. Pre-transaction check: refuse existing global identity
-        $existing = $this->userModel->where('email', $email)->first();
+        $existing = $withoutLogin ? null : $this->userModel->where('email', $email)->first();
         if ($existing) {
             return [
                 'success' => false,
@@ -448,7 +448,7 @@ class ClinicMembershipService
             ];
         }
 
-        return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $userData, $roleId, $actorUserId, $auth, $email, $password, $firstName, $lastName) {
+        return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $userData, $roleId, $actorUserId, $auth, $email, $password, $firstName, $lastName, $withoutLogin) {
             // Lock clinic row first
             $lockedClinic = $db->query('SELECT id, status, name FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
             if (!$lockedClinic || ($lockedClinic['status'] ?? '') !== 'active') {
@@ -469,8 +469,9 @@ class ClinicMembershipService
             }
 
             // Revalidate role under lock
-            $lockedRole = $db->query('SELECT id, slug, is_active, clinic_id FROM roles WHERE id = ? FOR UPDATE', [$roleId])->getRowArray();
-            if (!$lockedRole || (int) ($lockedRole['is_active'] ?? 0) !== 1 || ($lockedRole['slug'] ?? '') === 'super_admin') {
+            $lockedRole = $db->query('SELECT id, slug, is_active, clinic_id, is_doctor FROM roles WHERE id = ? FOR UPDATE', [$roleId])->getRowArray();
+            if (!$lockedRole || ($withoutLogin && !ProviderDirectoryService::isDoctorRole($lockedRole['slug'], (int) $lockedRole['is_doctor']))
+                || (int) ($lockedRole['is_active'] ?? 0) !== 1 || ($lockedRole['slug'] ?? '') === 'super_admin') {
                 return [
                     'success' => false,
                     'code' => 'invalid_role',
@@ -497,7 +498,7 @@ class ClinicMembershipService
             }
 
             // Revalidate email under lock to eliminate race conditions
-            $lockedExisting = $db->query('SELECT id FROM users WHERE email = ? FOR UPDATE', [$email])->getRowArray();
+            $lockedExisting = $withoutLogin ? null : $db->query('SELECT id FROM users WHERE email = ? FOR UPDATE', [$email])->getRowArray();
             if ($lockedExisting) {
                 return [
                     'success' => false,
@@ -507,7 +508,7 @@ class ClinicMembershipService
             }
 
             // Hash password compatible with IonAuth
-            $passwordHash = $this->ionAuthModel->hashPassword($password, $email);
+            $passwordHash = $withoutLogin ? null : $this->ionAuthModel->hashPassword($password, $email);
             if ($passwordHash === false) {
                 return [
                     'success' => false,
@@ -518,17 +519,18 @@ class ClinicMembershipService
 
             $userPayload = [
                 'ip_address' => '127.0.0.1',
-                'username' => $email,
+                'username' => $withoutLogin ? null : $email,
                 'password' => $passwordHash,
-                'email' => $email,
+                'email' => $withoutLogin ? null : $email,
                 'created_on' => time(),
-                'active' => 1,
+                'active' => $withoutLogin ? 0 : 1,
                 'first_name' => $firstName,
                 'last_name' => $lastName,
                 'company' => $lockedClinic['name'] ?? null,
                 'phone' => $userData['phone'] ?? null,
                 'department' => $userData['department'] ?? null,
-                'hire_date' => $userData['hire_date'] ?? null,
+                'hire_date' => ($userData['hire_date'] ?? '') ?: null,
+                'updated_at' => time(),
             ];
 
             $userInserted = $db->table('users')->insert($userPayload);
@@ -541,26 +543,28 @@ class ClinicMembershipService
             }
             $newUserId = (int) $db->insertID();
 
-            // Insert into default 'members' group
-            $membersGroup = $db->table('groups')->where('name', 'members')->get()->getRowArray();
-            if (!$membersGroup) {
-                return [
-                    'success' => false,
-                    'code' => 'missing_default_group',
-                    'message' => 'Default authentication group (members) is missing.',
-                ];
-            }
+            if (!$withoutLogin) {
+                // Insert into default 'members' group
+                $membersGroup = $db->table('groups')->where('name', 'members')->get()->getRowArray();
+                if (!$membersGroup) {
+                    return [
+                        'success' => false,
+                        'code' => 'missing_default_group',
+                        'message' => 'Default authentication group (members) is missing.',
+                    ];
+                }
 
-            $groupInserted = $db->table('users_groups')->insert([
-                'user_id' => $newUserId,
-                'group_id' => (int) $membersGroup['id'],
-            ]);
-            if (!$groupInserted) {
-                return [
-                    'success' => false,
-                    'code' => 'group_assignment_failed',
-                    'message' => 'Failed to assign default authentication group.',
-                ];
+                $groupInserted = $db->table('users_groups')->insert([
+                    'user_id' => $newUserId,
+                    'group_id' => (int) $membersGroup['id'],
+                ]);
+                if (!$groupInserted) {
+                    return [
+                        'success' => false,
+                        'code' => 'group_assignment_failed',
+                        'message' => 'Failed to assign default authentication group.',
+                    ];
+                }
             }
 
             // Insert membership into clinic_users
@@ -678,8 +682,10 @@ class ClinicMembershipService
             }
 
             // Revalidate new role under lock
-            $lockedRole = $db->query('SELECT id, slug, is_active, clinic_id FROM roles WHERE id = ? FOR UPDATE', [$newRoleId])->getRowArray();
-            if (!$lockedRole || (int) ($lockedRole['is_active'] ?? 0) !== 1 || ($lockedRole['slug'] ?? '') === 'super_admin'
+            $lockedRole = $db->query('SELECT id, slug, is_active, clinic_id, is_doctor FROM roles WHERE id = ? FOR UPDATE', [$newRoleId])->getRowArray();
+            $target = $db->query('SELECT email FROM users WHERE id = ? FOR UPDATE', [$targetUserId])->getRowArray();
+            if (!$target || !$lockedRole || ($target['email'] === null && !ProviderDirectoryService::isDoctorRole($lockedRole['slug'], (int) $lockedRole['is_doctor']))
+                || (int) ($lockedRole['is_active'] ?? 0) !== 1 || ($lockedRole['slug'] ?? '') === 'super_admin'
                 || ($lockedRole['clinic_id'] !== null && (int) $lockedRole['clinic_id'] !== $clinicId)) {
                 return [
                     'success' => false,
@@ -892,7 +898,7 @@ class ClinicMembershipService
                 }
 
                 $activeUsersCount = $this->countActiveUsers($clinicId, $db);
-                if ($activeUsersCount <= 1) {
+                if ($activeUsersCount <= 1 && $db->table('users')->where(['id'=>$targetUserId, 'active'=>1])->countAllResults()) {
                     return [
                         'success' => false,
                         'code' => 'cannot_deactivate_last_user',
@@ -900,9 +906,9 @@ class ClinicMembershipService
                     ];
                 }
             } else {
-                // Activating: ensure global account is active
-                $targetUser = $db->query('SELECT id, active FROM users WHERE id = ? FOR UPDATE', [$targetUserId])->getRowArray();
-                if (!$targetUser || (int) ($targetUser['active'] ?? 0) !== 1) {
+                // A doctor without credentials can rejoin without gaining authentication.
+                $targetUser = $db->query('SELECT id, active, email FROM users WHERE id = ? FOR UPDATE', [$targetUserId])->getRowArray();
+                if (!$targetUser || ($targetUser['email'] !== null && (int) ($targetUser['active'] ?? 0) !== 1)) {
                     return [
                         'success' => false,
                         'code' => 'global_user_inactive',
@@ -910,8 +916,9 @@ class ClinicMembershipService
                     ];
                 }
 
-                $targetRole = $db->query('SELECT id, slug, clinic_id, is_active FROM roles WHERE id = ? FOR UPDATE', [(int) $membership['role_id']])->getRowArray();
-                if (!$targetRole || (int) $targetRole['is_active'] !== 1 || $targetRole['slug'] === 'super_admin'
+                $targetRole = $db->query('SELECT id, slug, clinic_id, is_active, is_doctor FROM roles WHERE id = ? FOR UPDATE', [(int) $membership['role_id']])->getRowArray();
+                if (!$targetRole || ($targetUser['email'] === null && !ProviderDirectoryService::isDoctorRole($targetRole['slug'], (int) $targetRole['is_doctor']))
+                    || (int) $targetRole['is_active'] !== 1 || $targetRole['slug'] === 'super_admin'
                     || ($targetRole['clinic_id'] !== null && (int) $targetRole['clinic_id'] !== $clinicId)) {
                     return ['success' => false, 'code' => 'invalid_role', 'message' => 'Membership role must be active and valid for this clinic.'];
                 }

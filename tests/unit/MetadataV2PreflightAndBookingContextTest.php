@@ -564,7 +564,7 @@ final class MetadataV2PreflightAndBookingContextTest extends CIUnitTestCase
         self::assertSame('clinic_only', $ctx['mode']);
         self::assertTrue($ctx['schema_ready']);
         self::assertCount(1, $ctx['rooms']);
-        self::assertCount(1, $ctx['providers']);
+        self::assertSame([11, 12], array_column($ctx['providers'], 'user_id'));
         self::assertSame(11, $ctx['providers'][0]['user_id']);
         self::assertSame([], $ctx['chair_options']);
 
@@ -572,28 +572,23 @@ final class MetadataV2PreflightAndBookingContextTest extends CIUnitTestCase
         $resetCount = count(array_filter($events, static fn($e): bool => $e === 'resetDataCache'));
         self::assertSame(1, $resetCount, 'Room preflight must run at most once per getBookingContext.');
         $settingsReads = array_values(array_filter($events, static fn($e): bool => is_array($e) && ($e['table'] ?? '') === 'settings'));
-        self::assertCount(2, $settingsReads, 'Mode must be computed once (scheduling_mode + legacy flag), not duplicated.');
+        self::assertCount(0, $settingsReads, 'Retired settings must not influence booking.');
         $metaQueries = array_values(array_filter($events, static fn($e): bool => is_array($e) && isset($e['query'])));
         self::assertCount(6, $metaQueries, 'Exactly 6 room preflight metadata queries.');
     }
 
     public function testGetBookingContextLegacyAdvancedErrorAndPropagationBoundaries(): void
     {
-        // Legacy mode delegates chair_options and skips provider/room schema checks
-        [$legacyDb, $legacyLog] = $this->providerDb([
-            'settings' => [
-                'scheduling_mode' => ['setting_type' => 'string', 'setting_value' => 'legacy'],
-                'booking_chair_count' => ['setting_type' => 'number', 'setting_value' => '2'],
-                'booking_chair_names' => ['setting_type' => 'json', 'setting_value' => '["Chair X"]'],
-            ],
-        ]);
-        $legacyCtx = (new ProviderDirectoryService($legacyDb))->getBookingContext(7);
-        self::assertFalse($legacyCtx['enabled']);
-        self::assertSame('legacy', $legacyCtx['mode']);
-        self::assertSame([], $legacyCtx['rooms']);
-        self::assertSame([], $legacyCtx['providers']);
-        self::assertSame(['Chair X', 'Doctor 2'], $legacyCtx['chair_options']);
-        self::assertSame([], array_filter($legacyLog->getArrayCopy(), static fn($e): bool => is_array($e) && ($e['table'] ?? '') === 'clinic_rooms'));
+        foreach (['legacy', 'advanced', 'unknown'] as $obsolete) {
+            [$db] = $this->providerDb(['settings' => [
+                'scheduling_mode' => ['setting_type'=>'string', 'setting_value'=>$obsolete],
+                'dynamic_doctor_scheduling_enabled' => ['setting_type'=>'boolean', 'setting_value'=>'0'],
+            ]]);
+            $context = (new ProviderDirectoryService($db))->getBookingContext(7);
+            self::assertTrue($context['enabled']);
+            self::assertSame('clinic_only', $context['mode']);
+            self::assertSame([], $context['chair_options']);
+        }
 
         // Clinic <= 0 fails with Clinic context required.
         [$zeroDb] = $this->providerDb([]);
@@ -665,7 +660,7 @@ final class MetadataV2PreflightAndBookingContextTest extends CIUnitTestCase
         self::assertSame([], $clinicOnlyFallback['rooms']);
         self::assertSame([], $clinicOnlyFallback['providers']);
         self::assertSame([], $clinicOnlyFallback['chair_options']);
-        self::assertSame(2, $settingsReadCalls, 'Must resolve mode exactly once (no second settings read on downstream failure).');
+        self::assertSame(0, $settingsReadCalls);
 
         // 2. Downstream fault in advanced preserves mode=advanced with 1 settings resolution
         $advSettingsCalls = 0;
@@ -681,50 +676,15 @@ final class MetadataV2PreflightAndBookingContextTest extends CIUnitTestCase
         ]);
         $advFallback = (new ProviderDirectoryService($advErrDb))->getBookingContextForPresentation(7);
         self::assertTrue($advFallback['enabled']);
-        self::assertSame('advanced', $advFallback['mode']);
+        self::assertSame('clinic_only', $advFallback['mode']);
         self::assertTrue($advFallback['unavailable']);
         self::assertFalse($advFallback['schema_ready']);
-        self::assertSame(2, $advSettingsCalls);
+        self::assertSame(0, $advSettingsCalls);
 
-        // 3. Downstream fault in legacy (chairs() fails) preserves mode=legacy and marks unavailable (no invented chairs)
-        $legacySettingsCalls = 0;
-        [$legacyErrDb] = $this->providerDb([
-            'settings' => ['scheduling_mode' => ['setting_type' => 'string', 'setting_value' => 'legacy']],
-            'settingsException' => static function (string $key) use (&$legacySettingsCalls): void {
-                $legacySettingsCalls++;
-                if ($key === 'default_booking_chair_max') {
-                    throw new RuntimeException('CHAIRS_DOWNSTREAM_FAULT');
-                }
-            },
-        ]);
-        $legacyFallback = (new ProviderDirectoryService($legacyErrDb))->getBookingContextForPresentation(7);
-        self::assertFalse($legacyFallback['enabled']);
-        self::assertSame('legacy', $legacyFallback['mode']);
-        self::assertTrue($legacyFallback['unavailable']);
-        self::assertFalse($legacyFallback['schema_ready']);
-        self::assertSame([], $legacyFallback['chair_options']);
-
-        // 4. Initial unknown mode (settings DB fault or conflicting mode) fails closed unavailable, never legacy
-        [$unknownErrDb] = $this->providerDb([
-            'settingsException' => new RuntimeException('INITIAL_SETTINGS_UNAVAILABLE'),
-        ]);
-        $unknownFallback = (new ProviderDirectoryService($unknownErrDb))->getBookingContextForPresentation(7);
-        self::assertFalse($unknownFallback['enabled']);
-        self::assertNull($unknownFallback['mode']);
-        self::assertTrue($unknownFallback['unavailable']);
-        self::assertFalse($unknownFallback['schema_ready']);
-        self::assertSame([], $unknownFallback['chair_options']);
-
-        [$conflictDb] = $this->providerDb([
-            'settings' => [
-                'scheduling_mode' => ['setting_type' => 'string', 'setting_value' => 'legacy'],
-                'dynamic_doctor_scheduling_enabled' => ['setting_type' => 'boolean', 'setting_value' => '1'],
-            ],
-        ]);
-        $conflictFallback = (new ProviderDirectoryService($conflictDb))->getBookingContextForPresentation(7);
-        self::assertNull($conflictFallback['mode']);
-        self::assertTrue($conflictFallback['unavailable']);
-        self::assertFalse($conflictFallback['schema_ready']);
+        $invalid = (new ProviderDirectoryService($advErrDb))->getBookingContextForPresentation(0);
+        self::assertTrue($invalid['unavailable']);
+        self::assertSame([], $invalid['providers']);
+        self::assertSame([], $invalid['chair_options']);
     }
 
     public function testListForClinicRetainsGuardsForUpdateAndOnlyUserId(): void
@@ -891,10 +851,10 @@ PHP;
             self::assertSame(0, $exit, "Subprocess failed: {$stderr}\n{$stdout}");
             $decoded = json_decode((string) $stdout, true);
             self::assertSame([
-                'legacy_has_chair' => true,
+                'legacy_has_chair' => false,
                 'conflict_fails_closed_unavailable' => true,
                 'dyn_fail_renders_schema_notice' => true,
-                'dyn_ok_renders_provider' => true,
+                'dyn_ok_renders_provider' => false,
                 'clinic_only_room_unready' => true,
                 'clinic_only_downstream_preserves_mode' => true,
             ], $decoded, $stdout);

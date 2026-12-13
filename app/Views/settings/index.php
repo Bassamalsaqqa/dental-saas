@@ -3,6 +3,11 @@ $settingsTab = $active_tab ?? 'clinic';
 $communicationLabels = ['channels'=>'UI.settingsChannels','email'=>'UI.settingsEmailSettings','sms'=>'UI.settingsSmsGateway','whatsapp'=>'UI.settingsWhatsApp','alerts'=>'UI.settingsPersonalAlerts'];
 $settingsSub = isset($communicationLabels[$active_subtab ?? '']) ? $active_subtab : 'channels';
 $settingsNav=['clinic'=>['UI.settingsClinicProfile','clinic'],'hours'=>['UI.settingsOperations','clock'],'kiosk'=>['UI.settingsKiosk','calendar'],'communications'=>['UI.settingsCommunications','message'],'system'=>['UI.settingsSystemTab','settings'],'subscription'=>['UI.settingsSubscription','wallet'],'backup'=>['TenantMisc.backupRestore','shield']];if(!isset($settingsNav[$settingsTab]))$settingsTab='clinic';$settingsEdit=has_permission('settings','edit');$settingsViewData=array_merge($this->getData(),['settingsEdit'=>$settingsEdit,'settingsSub'=>$settingsSub]);
+if ($settingsTab === 'hours') {
+    $settingsViewData['canAddDoctor'] = has_permission('users', 'create');
+    $settingsViewData['canViewDoctor'] = has_permission('users', 'view');
+    $settingsViewData['canBook'] = has_permission('appointments', 'create');
+}
 ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-settings.css') ?>?v=<?= esc(asset_version('assets/css/studio-settings.css')) ?>"><?= $this->endSection() ?>

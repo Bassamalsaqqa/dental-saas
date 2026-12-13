@@ -41,7 +41,7 @@ $methodLabels=['phone'=>$tr('phone'),'email'=>$tr('emailShort'),'whatsapp'=>$tr(
                 <button type="submit" class="button primary"><?= esc($tr('apply')) ?></button>
             </form>
             <?php else: ?><div class="reorder-readonly"><span><?= esc($tr('requested')) ?> <b><?= (int)($row['requested_qty']??0) ?></b></span><span class="reorder-status"><?= esc($statusLabels[$status]??$status) ?></span></div><?php endif; ?>
-            <details class="reorder-context"><summary><?= esc($tr('supplierContact')) ?></summary><div class="reorder-context-body">
+            <section class="reorder-context"><h3 class="section-heading"><?= esc($tr('supplierContact')) ?></h3><div class="reorder-context-body">
                 <div class="reorder-contact-information">
                     <?php if(!empty($row['notes'])): ?><p><?= esc($row['notes']) ?></p><?php endif; ?>
                     <div class="reorder-contact-links">
@@ -52,7 +52,7 @@ $methodLabels=['phone'=>$tr('phone'),'email'=>$tr('emailShort'),'whatsapp'=>$tr(
                     <p><?php if(!empty($row['supplier_contacted_at'])): ?><?= esc($tr('loggedVia',['method'=>$methodLabels[$row['supplier_contact_method']??'other']??$methodLabels['other']])) ?> · <?= esc(formatDateTime($row['supplier_contacted_at'])) ?><?php else: ?><?= esc($tr('noContactLoggedYet')) ?><?php endif; ?></p>
                 </div>
                 <?php if($canChange): ?><div class="reorder-contact-actions"><span class="reorder-label"><?= esc(lang('Studio.logSupplierContact')) ?></span><div class="reorder-contact-links"><?php foreach($methodLabels as $value=>$label): ?><form method="post" action="<?= base_url('inventory/reorder-list/'.$id.'/contacted') ?>"><?= csrf_field() ?><input type="hidden" name="method" value="<?= esc($value,'attr') ?>"><button type="submit" class="button secondary"><?= esc($label) ?></button></form><?php endforeach; ?></div><form class="reorder-remove" method="post" action="<?= base_url('inventory/reorder-list/'.$id.'/delete') ?>" data-reorder-remove data-confirm="<?= esc($tr('removeReorderLineConfirm'),'attr') ?>"><?= csrf_field() ?><button type="submit" class="button destructive"><?= esc($tr('removeLine')) ?></button></form></div><?php endif; ?>
-            </div></details>
+            </div></section>
         </article>
     <?php endforeach; ?>
     </div><p class="reorder-filter-empty" hidden><?= esc(lang('UI.patientNoRecords')) ?></p>

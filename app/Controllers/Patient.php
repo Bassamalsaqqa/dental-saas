@@ -997,8 +997,9 @@ class Patient extends BaseController
             'attachments_storage_limit_gb' => $storageLimitGb,
             'attachments_max_file_mb' => $maxAttachmentMb,
             'attachment_category_options' => $this->getAttachmentCategoryOptions(),
+            'treatingDoctors' => ($canCreateTreatment || has_permission('examinations', 'create'))
+                ? (new \App\Services\ProviderDirectoryService())->listForClinic((int) $clinicId) : [],
             'patient_command_treatment_types' => $canCreateTreatment ? TreatmentCatalog::forSelection() : [],
-            'patient_command_chair_options' => has_permission('appointments', 'create') ? service('settings')->getBookingChairNames() : [],
             'patient_command_base_currency' => settings()->get('currency', 'ILS'),
             'patient_command_currency_options' => ['ILS', 'USD', 'JOD', 'EUR', 'GBP'],
             'patient_command_inventory_items' => $canCreateTreatment ? (new InventoryModel())
@@ -1021,7 +1022,8 @@ class Patient extends BaseController
                 ->where('patient_id', $id)
                 ->orderBy('id', 'DESC')
                 ->first(),
-            'return_to' => $this->sanitizeInternalReturnTo(
+            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'patients')
+                ?? $this->sanitizeInternalReturnTo(
                 $this->request->getGet('return_to'),
                 ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations']
             ),

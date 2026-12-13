@@ -14,7 +14,7 @@ Verified December 13, 2026. This file owns the installed baseline. [PRODUCT.md](
 
 Historical GitHub `main` at `485a1982` has its own rights and license commit. Preserve both branches, the four archive tags and the production tag. Compare changes with the **installed commit**, even when the release branch has advanced.
 
-## Current implementation
+## Installed implementation at 8db5e01c
 
 - **Clinic workflows.** Native CI4 Studio views use shared controls, localized icons, list defaults of 100, single-layer Settings and patient navigation, filled secondary actions and searchable patient and statement account selection. The patient registry no longer depends on the remote DataTables scripts. [Studio component guide](UI_STUDIO_COMPONENTS.md).
 - **Scheduling.** Hours links directly to doctor and room setup and shows booking readiness. Eligible doctors inherit clinic hours unless overridden. Routine conflict-free saves use the existing locked writers. Changes affecting visits retain review. Ordinary creation and authorized schedule corrections support past, ongoing and future visits. Linked changes require a reason and preserve original evidence. Completed visits stay completed without reserving a future slot. Procedure scheduling retains upcoming-only rules. A confirmed save survives a failed refresh. An uncertain result must be reconciled on the submitted date before retry. [Scheduling contract](SaaS/DOCTOR_SCHEDULING_CONTRACT.md).

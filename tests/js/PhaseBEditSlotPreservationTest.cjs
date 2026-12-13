@@ -79,11 +79,9 @@ function parseBookingHtml(html) {
     form,
   });
 
-  const provSelect = selectTag('providerSelect');
-  const chairSelect = selectTag('chairName');
-  const resTag = provSelect || chairSelect;
-  const resId = provSelect ? 'providerSelect' : 'chairName';
-  const resAttr = provSelect ? { 'data-appointment-provider': '' } : { 'data-appointment-chair': '' };
+  const resTag = selectTag('providerSelect');
+  const resId = 'providerSelect';
+  const resAttr = { 'data-appointment-provider': '' };
   let resVal = resTag ? selectedOptValue(resTag.body) : '';
   if (resId === 'providerSelect' && resVal === '' && resTag) {
     const firstOpt = resTag.body.match(/<option[^>]*value="([^"]*)"/);
@@ -134,7 +132,7 @@ function mountStudioBooking(parsed, fetchImpl) {
     getElementById: (id) => elementsById[id] || null,
     querySelector: (sel) => {
       if (sel === '[data-appointment-room]') return parsed.roomEl;
-      if (sel === '[data-appointment-provider],[data-appointment-chair]') return parsed.resourceEl;
+      if (sel === '[data-appointment-provider]') return parsed.resourceEl;
       if (sel === 'meta[name=csrf-name]') return parsed.csrfNameMeta;
       if (sel === 'meta[name=csrf-token]') return parsed.csrfMeta;
       return null;
@@ -308,6 +306,7 @@ const flush = () => new Promise(r => setImmediate(r));
       parsed.resourceEl.disabled = false;
       parsed.dateEl.disabled = false;
       parsed.durEl.disabled = false;
+      parsed.roomEl.disabled = false;
       mountStudioBooking(parsed, (url) => new Promise((resolve) => requests.push({ url: new URL(url), resolve })));
       assert.equal(requests.length, 1); checks++;
       assert.equal(requests[0].url.searchParams.has('exclude_id'), false); checks++;
@@ -317,15 +316,15 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.equal(parsed.timeEl.options.some(o => o.value === '10:00'), false); checks++;
     }
 
-    // 5. Legacy edit: sends chair_name + exclude_id + edit_context
+    // 5. Unassigned historical booking needs real resources before requesting slots
     {
       const parsed = parseBookingHtml(renderScenario(locale, 'edit-legacy'));
       const requests = [];
       mountStudioBooking(parsed, (url) => new Promise((resolve) => requests.push({ url: new URL(url), resolve })));
-      assert.equal(requests.length, 1); checks++;
-      assert.equal(requests[0].url.searchParams.get('chair_name'), 'Column A'); checks++;
-      assert.equal(requests[0].url.searchParams.get('exclude_id'), '16'); checks++;
-      assert.equal(requests[0].url.searchParams.get('edit_context'), 'd'.repeat(64)); checks++;
+      assert.equal(requests.length, 0); checks++;
+      assert.equal(parsed.roomEl.value, ''); checks++;
+      assert.equal(parsed.resourceEl.value, ''); checks++;
+      assert.ok(parsed.html.includes('Column A')); checks++;
     }
 
     // 6. New booking: no edit proof, no intent=edit, never injects originalTime, toggles past-date hint when date < today

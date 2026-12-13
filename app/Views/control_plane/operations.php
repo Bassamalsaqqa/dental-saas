@@ -83,14 +83,14 @@ $opsTab=service('request')->getGet('tab')==='audit'?'audit':'health';$healthLabe
 <p>
 <?= esc(lang('Studio.platformProbeUnavailable')) ?>
 </p>
-<details class="platform-probe-detail">
-<summary>
+<section class="platform-probe-detail">
+<h3 class="section-heading">
 <?= esc(lang('Studio.platformTechnicalDetail')) ?>
-</summary>
+</h3>
 <p>
 <?= esc($detail) ?>
 </p>
-</details>
+</section>
 <?php else: ?>
 <p>
 <?= esc(isset($healthDetails[$detail])?lang('Studio.'.$healthDetails[$detail]):$detail) ?>
@@ -117,10 +117,10 @@ $opsTab=service('request')->getGet('tab')==='audit'?'audit':'health';$healthLabe
 </a>
 <?php endforeach; ?>
 </nav>
-<details class="platform-maintenance">
-<summary>
+<section class="platform-maintenance">
+<h3 class="section-heading">
 <?= esc(lang('Studio.platformMaintenance')) ?>
-</summary>
+</h3>
 <p>
 <?= esc(lang('Studio.platformMaintenanceHelp')) ?>
 </p>
@@ -134,7 +134,7 @@ $opsTab=service('request')->getGet('tab')==='audit'?'audit':'health';$healthLabe
 </a>
 <?php endforeach; ?>
 </nav>
-</details>
+</section>
 </section>
 </div>
 <?php else: ?>

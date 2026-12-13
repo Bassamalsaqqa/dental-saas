@@ -78,7 +78,7 @@ abstract class PhaseBFixture extends CIUnitTestCase
         ApiRuntimeContext::clear();
         while ($this->db && $this->db->transDepth>0) { $this->db->transRollback(); }
         if (isset($this->clinic)) {
-            foreach (['appointment_status_history','clinical_procedure_status_history','clinical_procedures','treatments','activity_logs','clinic_provider_profiles','appointments','settings','patients','clinic_subscriptions','clinic_users'] as $table) {
+            foreach (['appointment_status_history','clinical_procedure_status_history','clinical_procedures','treatments','activity_logs','clinic_provider_profiles','appointments','clinic_rooms','settings','patients','clinic_subscriptions','clinic_users'] as $table) {
                 if ($this->db->tableExists($table) && $this->db->fieldExists('clinic_id',$table)) {
                     $this->db->table($table)->whereIn('clinic_id',[$this->clinic,$this->otherClinic])->delete();
                 }

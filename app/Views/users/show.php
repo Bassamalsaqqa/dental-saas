@@ -12,8 +12,8 @@
 </h1>
 </div>
 <div class="management-actions">
-<?php if (!empty($schedule_provider) && $membershipActive && !$globallyDisabled && $v4Can('settings', 'view')): ?>
-<a class="button secondary" href="<?= esc(base_url('settings?tab=hours&provider_user_id=' . (int)$viewedUser->id . '#provider-' . (int)$viewedUser->id), 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.providers')) ?> · <?= esc(lang($schedule_provider['is_bookable'] ? 'DoctorScheduleSettings.bookable' : 'DoctorScheduleSettings.paused')) ?></a>
+<?php if (!empty($schedule_provider) && $v4Can('appointments', 'create')): ?>
+<a class="button primary" href="<?= site_url('appointment/create?provider_user_id='.(int) $viewedUser->id) ?>"><?= esc(lang('Studio.book')) ?></a>
 <?php endif ?>
 <a class="button secondary" href="<?= esc(workflow_back('users',$return_to??null)) ?>">
 <?= esc(lang('UserRole.backToUsers')) ?>
@@ -32,7 +32,7 @@
 </span>
 <div>
 <strong>
-<?= esc($viewedUser->email) ?>
+<?= esc($viewedUser->email ?? lang('DoctorScheduleSettings.noLogin')) ?>
 </strong>
 <p dir="ltr">
 <?= esc($viewedUser->phone??'') ?>
@@ -50,7 +50,7 @@
 <span class="staff-badge <?= $membershipActive?'':'inactive' ?>">
 <?= esc(lang('UserRole.'.($membershipActive?'activeMembership':'inactiveMembership'))) ?>
 </span>
-<?php if($globallyDisabled): ?>
+<?php if($globallyDisabled && $viewedUser->email): ?>
 <span class="staff-badge inactive">
 <?= esc(lang('UserRole.globallyDisabled')) ?>
 </span>
@@ -59,6 +59,8 @@
 </span>
 </div>
 </section>
+<?php if (!empty($workspace)) require __DIR__.'/partials/doctor_workspace.php'; ?>
+<?php if (empty($workspace) || $workspace['tab'] === 'profile'): ?>
 <div class="staff-profile-layout">
 <section class="form-section">
 <header>
@@ -90,14 +92,14 @@
 <button class="button secondary" type="button" data-dialog="staff-role-dialog">
 <?= esc(lang('Studio.editRole')) ?>
 </button>
-<button class="button secondary" type="button" data-management-action data-url="<?= base_url('users/'.(int)$viewedUser->id.'/toggle-status') ?>" data-method="POST" data-confirm="<?= esc(lang('UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $globallyDisabled&&!$membershipActive?'disabled':'' ?>>
+<button class="button secondary" type="button" data-management-action data-url="<?= base_url('users/'.(int)$viewedUser->id.'/toggle-status') ?>" data-method="POST" data-confirm="<?= esc(lang('UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $globallyDisabled && $viewedUser->email && !$membershipActive ? 'disabled' : '' ?>>
 <?= esc(lang('UserRole.'.($membershipActive?'deactivate':'activate'))) ?>
 </button>
 <?php if($isSelf): ?>
 <a class="button secondary" href="<?= esc(workflow_context_url('users/'.(int)$viewedUser->id.'/change-password')) ?>">
 <?= esc(lang('UserRole.changePassword')) ?>
 </a>
-<?php else: ?>
+<?php elseif ($viewedUser->email): ?>
 <p>
 <?= esc(lang('UserRole.cannotResetOtherUserPassword')) ?>
 </p>
@@ -111,8 +113,35 @@
 </div>
 </section>
 </div>
-<?php if($canViewFinance): ?>
+<?php endif ?>
+<?php if($canViewFinance && (empty($workspace) || $workspace['tab'] === 'finance')): ?>
 <section class="staff-provider-section">
+<?php $payroll = $workspace['payroll'] ?? []; ?>
+<?php if (!empty($payroll['employee'])): ?>
+    <?php $employee = $payroll['employee']; ?>
+    <section class="form-section">
+        <h2><?= esc(lang('DoctorScheduleSettings.salaryRecord')) ?></h2>
+        <p><?= esc($employee['display_name'].' · '.$employee['reference_code']) ?></p>
+        <?php if ($payroll['statement']): ?>
+            <a class="button secondary" href="<?= site_url('finance/statements?kind=employee&account='.(int) $employee['employee_id']) ?>"><?= esc(lang('Finance.accountStatements')) ?></a>
+        <?php else: ?><p><?= esc(lang('DoctorScheduleSettings.noRecords')) ?></p><?php endif ?>
+    </section>
+<?php elseif (!empty($payroll['available']) && !empty($schedule_provider)): ?>
+    <form method="post" class="form-section" action="<?= site_url('users/'.(int) $viewedUser->id.'/employee') ?>">
+        <?= csrf_field() ?>
+        <div class="form-field">
+            <label for="employee_id"><?= esc(lang('DoctorScheduleSettings.salaryRecord')) ?></label>
+            <select id="employee_id" name="employee_id" class="select2" required>
+                <option value=""><?= esc(lang('DoctorScheduleSettings.selectEmployee')) ?></option>
+                <?php foreach ($payroll['available'] as $option): ?>
+                    <option value="<?= (int) $option['employee_id'] ?>"><?= esc($option['display_name'].' · '.$option['reference_code']) ?></option>
+                <?php endforeach ?>
+            </select>
+        </div>
+        <button type="submit" class="button secondary"><?= esc(lang('DoctorScheduleSettings.linkSalary')) ?></button>
+    </form>
+<?php endif ?>
+<a class="button secondary" href="<?= site_url('finance/statements?kind=provider&account='.(int) $viewedUser->id) ?>"><?= esc(lang('Finance.accountStatements')) ?></a>
 <header class="form-section staff-provider-heading">
 <div>
 <h2>

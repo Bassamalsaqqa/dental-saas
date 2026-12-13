@@ -30,40 +30,8 @@ class ClinicSchedulingConfigurationService
             $settings = $db->table('settings')->where('clinic_id', $clinicId)->get()->getResultArray();
             $values = [];
             foreach ($settings as $row) $values[$row['setting_key']] = $row;
-            try {
-                $mode = (new ClinicSchedulingSettings($db))->implementedMode($clinicId);
-            } catch (\DomainException $e) {
-                throw new \DomainException('invalidInput');
-            }
-            $wasEnabled = $mode !== ClinicSchedulingSettings::MODE_LEGACY;
-
-            // Shared DTO validation also rejects compatibility-flag conflicts with explicit mode.
             unset($input[config('Security')->tokenName]);
             $data = $impactService->validateProposedHoursDto($input, $clinicId);
-            $proposedMode = $data['scheduling_mode'] ?? ($data['dynamic_doctor_scheduling_enabled'] === '1' ? ($mode === ClinicSchedulingSettings::MODE_CLINIC_ONLY ? $mode : ClinicSchedulingSettings::MODE_ADVANCED) : ClinicSchedulingSettings::MODE_LEGACY);
-            $activatingClinicOnly = $proposedMode === ClinicSchedulingSettings::MODE_CLINIC_ONLY && $mode !== $proposedMode;
-            $enabled = ($data['dynamic_doctor_scheduling_enabled'] === '1');
-
-            $schemaReady = $db->tableExists('clinic_provider_profiles') && $db->fieldExists('provider_user_id', 'appointments');
-            $schedule = new AppointmentEffectiveSchedule($db);
-            $hasAssignment = static function (string $field) use ($db, $clinicId, $schedule): bool {
-                $original = $db->table('appointments')->where('clinic_id', $clinicId)
-                    ->where($field . ' IS NOT NULL', null, false)->limit(1)->get()->getRowArray();
-                if ($original || !$schedule->ready()) {
-                    return (bool) $original;
-                }
-                return $schedule->builder()->where('clinic_id', $clinicId)
-                    ->where($field . ' IS NOT NULL', null, false)->limit(1)->get()->getRowArray() !== null;
-            };
-            if ($proposedMode !== ClinicSchedulingSettings::MODE_CLINIC_ONLY && $db->fieldExists('room_id', 'appointments')
-                && $hasAssignment('room_id')) {
-                throw new \DomainException('cannotDisable');
-            }
-            if ($enabled && (!$schemaReady || !$this->isSchemaReadyForMode($proposedMode))) throw new \DomainException('schemaMissing');
-            if (!$enabled && $schemaReady && $hasAssignment('provider_user_id')) {
-                throw new \DomainException('cannotDisable');
-            }
-
             // Schedule Impact Verification Hook under the clinic lock (forUpdate=false to avoid redundant lockState call)
             $report = $impactService->generateReport($db, $clinicId, 'clinic_hours', $data, null, false);
 
@@ -72,11 +40,7 @@ class ClinicSchedulingConfigurationService
             $dispositions = (array) ($impactProof['dispositions'] ?? ($input['dispositions'] ?? []));
             $hasProofInput = ($token !== null) || ($acknowledged !== null) || !empty($dispositions);
 
-            // Activation always requires preview proof, including an empty impact report.
-            // The shared validator permits proof-free, conflict-free ordinary hours edits.
-            if ($activatingClinicOnly && $token === null) throw new \DomainException('missingProof');
-
-            if ($activatingClinicOnly || $report['after_conflicts_count'] > 0 || $hasProofInput) {
+            if ($report['after_conflicts_count'] > 0 || $hasProofInput) {
                 $validationError = $impactService->validateProofAndDispositions(
                     $db,
                     $clinicId,
@@ -107,17 +71,11 @@ class ClinicSchedulingConfigurationService
             }
 
             $beforeConfig = [
-                'scheduling_mode' => $mode,
                 'working_hours_start' => $values['working_hours_start']['setting_value'] ?? '09:00',
                 'working_hours_end' => $values['working_hours_end']['setting_value'] ?? '17:00',
                 'appointment_duration' => $values['appointment_duration']['setting_value'] ?? '30',
                 'working_days' => isset($values['working_days']) ? json_decode((string) $values['working_days']['setting_value'], true) : ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
-                'dynamic_doctor_scheduling_enabled' => $wasEnabled ? '1' : '0',
             ];
-            if (!$wasEnabled) {
-                $beforeConfig['booking_chair_count'] = $values['booking_chair_count']['setting_value'] ?? '1';
-                $beforeConfig['booking_chair_names'] = isset($values['booking_chair_names']) ? json_decode((string) $values['booking_chair_names']['setting_value'], true) : ['Chair 1'];
-            }
 
             $impactService->recordAuditEvidence(
                 $db,
@@ -131,7 +89,7 @@ class ClinicSchedulingConfigurationService
                 $dispositions
             );
 
-            $this->auditHours($clinicId, $actorId, $enabled);
+            $this->auditHours($clinicId, $actorId, true);
             if ($db->transDepth !== 1 || !$db->transStatus() || !$db->transCommit()) throw new \RuntimeException('Commit failed');
 
             // Consume proof ONLY AFTER checked transCommit succeeds
@@ -144,11 +102,6 @@ class ClinicSchedulingConfigurationService
             log_message('error', 'Scheduling settings transaction failed.');
             return $fail('saveFailed');
         }
-    }
-
-    protected function isSchemaReadyForMode(string $mode): bool
-    {
-        return (new ProviderDirectoryService($this->db))->isSchemaReadyForMode($mode);
     }
 
     protected function auditHours(int $clinicId, int $actorId, bool $enabled): void
@@ -170,12 +123,6 @@ class ClinicSchedulingConfigurationService
         if(!$membership || $membership['status']!=='active' || (int)$membership['is_active']!==1 || $membership['slug']==='super_admin'
             || ($membership['role_clinic_id']!==null && (int)$membership['role_clinic_id']!==$clinicId))return false;
         return $db->query("SELECT rp.permission_id FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=? AND rp.granted=1 AND p.module='settings' AND p.action IN ('edit','update') FOR UPDATE",[(int)$membership['role_id']])->getRowArray() !== null;
-    }
-
-    public function legacyChairMax(): int
-    {
-        $row=$this->db->table('settings')->where('clinic_id',null)->where('setting_key','default_booking_chair_max')->get()->getRowArray();
-        return max(1,min(3,(int)($row['setting_value']??3)));
     }
 
     public function configureSystem(int $clinicId, array $data, int $actorId): array

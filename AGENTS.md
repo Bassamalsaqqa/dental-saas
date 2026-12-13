@@ -8,10 +8,10 @@
 - Inspect working changes, branch/HEAD and untracked files before editing. Preserve unrelated work; never reset, stash or clean a tree to prepare a task.
 - Update the existing task register with results, limitations and the next bounded task. Do not create competing master plans or accept an agent report without checking the actual diff.
 
-## Single writer and manual AGY
+## Single writer and independent review
 
 - Keep one implementation writer. Use an independent Codex reviewer through supported tools only when authorized. Review is read-only by default. Past campaign exceptions confer no current approval.
-- Direct Codex work is the default. Only the Owner's explicit `$agy-manual` enables an interactive AGY handoff in this existing checkout.
+- Codex implements by default. An explicit Owner request can authorize an independent read-only AGY review. An interactive writing handoff requires the Owner’s explicit `$agy-manual`.
 - No automatic AGY, headless dispatch, relay/controller, retries or additional worktrees. Codex stops editing while AGY works.
 - At handback, independently inspect the actual diff and untracked files and run focused checks. Do not infer authorization for commits, pushes, PRs, merge, reset, deletion or deployment.
 

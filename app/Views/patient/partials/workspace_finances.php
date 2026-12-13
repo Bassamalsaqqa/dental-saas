@@ -176,14 +176,14 @@ if ($largeLedger) {
         <p ><?= esc(lang($largeLedger ? 'Studio.emptyList' : 'UI.patientNoFinancialRecords')) ?></p>
     </div>
     <?php endif; ?>
-    <details class="patient-finance-trace">
-        <summary >
+    <section class="patient-finance-trace">
+        <h3 class="section-heading">
             <span ><?= esc(lang('UI.moneyTrailTitle')) ?></span>
             <span >
                 <?= esc(lang('UI.moneyTrailLinkedRecords')) ?>
 
             </span>
-        </summary>
+        </h3>
         <div >
             <?= view('components/money_trail_panel', [
                 'money_trail' => $money_trail ?? [],
@@ -191,6 +191,6 @@ if ($largeLedger) {
                 'return_to' => $patientContextReturnTo,
             ]) ?>
         </div>
-    </details>
+    </section>
 </div></section>
                         </div>

@@ -100,6 +100,7 @@ class ExaminationModel extends TenantAwareModel
         'examination_notes',
         'status',
         'created_by',
+        'treating_user_id', 'treating_name_snapshot', 'source_schedule_revision',
         'created_at',
         'updated_at'
     ];

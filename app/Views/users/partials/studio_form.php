@@ -1,4 +1,4 @@
-<?php $fieldErrors=is_array(session('errors'))?session('errors'):[]; $currentRoleId=$defaultRole??'';if($userEditing){if(!empty($editedUser->roles)&&is_array($editedUser->roles))$currentRoleId=$editedUser->roles[0]['role_id']??'';elseif(!empty($editedUser->current_role_id))$currentRoleId=$editedUser->current_role_id;}$selectedRole=old('role',$currentRoleId); ?>
+<?php $doctorOnly = $doctorOnly ?? false; $fieldErrors=is_array(session('errors'))?session('errors'):[]; $currentRoleId=$defaultRole??'';if($userEditing){if(!empty($editedUser->roles)&&is_array($editedUser->roles))$currentRoleId=$editedUser->roles[0]['role_id']??'';elseif(!empty($editedUser->current_role_id))$currentRoleId=$editedUser->current_role_id;}$selectedRole=old('role',$currentRoleId); ?>
 <section class="form-section">
 <header>
 <h2>
@@ -11,7 +11,8 @@
 <?php endif; ?>
 </header>
 <div class="staff-identity-grid">
-<?php foreach([['first_name','firstNameRequired','text'],['last_name','lastNameRequired','text'],['email','emailRequired','email'],['phone','phone','tel'],['hire_date','hireDateRequired','date']] as [$field,$label,$type]): ?>
+<?php foreach([['first_name','firstNameRequired','text'],['last_name','lastNameRequired','text'],['email','emailRequired','email'],['phone','phone','tel'],['hire_date','hireDateRequired','date']] as [$field,$label,$type]):
+    if ($doctorOnly && in_array($field, ['email','hire_date'], true)) continue; ?>
 <div class="form-field">
 <?php if(!$userEditing): ?><label for="<?= $field ?>">
 <?= esc(lang('UserRole.'.$label)) ?>
@@ -27,7 +28,7 @@
 <?php if($userEditing): ?><div class="form-field"><dl class="account-facts"><div><dt><?= esc(lang('UserRole.department')) ?></dt><dd><?= esc($departments[$editedUser->department??'']??(($editedUser->department??'')?:lang('UserRole.na'))) ?></dd></div></dl></div><?php endif; ?>
 </div>
 </section>
-<?php if(!$userEditing): ?>
+<?php if(!$userEditing && !$doctorOnly): ?>
 <section class="form-section">
 <header>
 <h2>
@@ -53,6 +54,9 @@
 </div>
 </section>
 <?php endif; ?>
+<?php if ($doctorOnly && count($roles) === 1): ?>
+<input type="hidden" name="role" value="<?= (int) array_key_first($roles) ?>">
+<?php else: ?>
 <section class="form-section">
 <header>
 <h2>
@@ -64,7 +68,7 @@
 <label for="role">
 <?= esc(lang('UserRole.roleRequired')) ?>
 </label>
-<select id="role" name="role" required <?= isset($fieldErrors['role'])?'aria-invalid="true" aria-describedby="role-error"':'' ?>>
+<select id="role" name="role" required data-studio-local-picker data-placeholder="<?= esc(lang('UserRole.selectRole'), 'attr') ?>" <?= isset($fieldErrors['role'])?'aria-invalid="true" aria-describedby="role-error"':'' ?>>
 <option value="">
 <?= esc(lang('UserRole.selectRole')) ?>
 </option>
@@ -78,7 +82,7 @@
 <small class="form-help"><?= esc(lang('DoctorScheduleSettings.roleHelp')) ?></small>
 <?= view('users/partials/field_error',['field'=>'role','fieldErrors'=>$fieldErrors]) ?>
 </div>
-<?php if(!$userEditing): ?>
+<?php if(!$userEditing && !$doctorOnly): ?>
 <div class="form-field">
 <label for="<?= $userEditing?'display_department':'department' ?>">
 <?= esc(lang('UserRole.department')) ?>
@@ -99,3 +103,4 @@
 
 </div>
 </section>
+<?php endif; ?>

@@ -8,7 +8,6 @@ use App\Models\ControlPlaneAuditModel;
 use App\Services\ClinicSchedulingConfigurationService;
 use App\Services\ClinicTemporalPolicyService;
 use App\Services\ProviderDirectoryService;
-use App\Services\ProviderScheduleService;
 use App\Services\ScheduleImpactAuditStore;
 use App\Services\ScheduleImpactService;
 use CodeIgniter\Events\Events;
@@ -69,9 +68,9 @@ final class PR3StagingCertificationTest extends PhaseBFixture
         $now = new DateTimeImmutable('2030-01-07 06:00:00', new DateTimeZone('UTC'));
         Time::setTestNow(Time::parse('2030-01-07 06:00:00', 'UTC'));
 
-        // Default-off fixture proof: verify missing flag in clean clinic evaluates to false without upgrading settings
+        // An empty clinic offers no doctors and creates no legacy settings.
         $directoryService = new ProviderDirectoryService($this->db);
-        $this->assertFalse($directoryService->isEnabled($this->otherClinic));
+        $this->assertSame([], $directoryService->getBookingContext($this->otherClinic)['providers']);
         $this->assertNull(
             $this->db->table('settings')
                 ->where(['clinic_id' => $this->otherClinic, 'setting_key' => 'dynamic_doctor_scheduling_enabled'])
@@ -328,7 +327,6 @@ final class PR3StagingCertificationTest extends PhaseBFixture
                 'working_hours_end' => '16:00',
                 'appointment_duration' => '30',
                 'working_days' => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'],
-                'dynamic_doctor_scheduling_enabled' => '1',
             ], $this->clinic);
 
             $report = $impactService->generateReport($this->db, $this->clinic, 'clinic_hours', $dto, null, false, $now);
@@ -566,7 +564,6 @@ final class PR3StagingCertificationTest extends PhaseBFixture
             'working_hours_end' => '16:00',
             'appointment_duration' => '30',
             'working_days' => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'],
-            'dynamic_doctor_scheduling_enabled' => '1',
         ], $this->clinic);
 
         $report = $impactService->generateReport($this->db, $this->clinic, 'clinic_hours', $dto, null, false, $now);
@@ -707,9 +704,7 @@ final class PR3StagingCertificationTest extends PhaseBFixture
      * - Subtype fault injection on 2nd audit part throws exception.
      * - Transaction rollback must restore settings and appointments, transDepth = 0.
      * - Proof token preserved in session, retry without fault succeeds.
-     * - Operational rollback rehearsal: default-off refuses dynamic provider bookings.
      * - Preserves historical doctor IDs and chair labels without wiping provider assignments.
-     * - configureHours refuses disabling dynamic scheduling when appointments with provider_user_id exist (cannotDisable).
      * - Code rollback to old main analysis (flag-based analysis, no runtime git switch).
      */
     public function testRollbackRehearsalConfigurationFailureAndOperationalPreservation(): void
@@ -783,13 +778,12 @@ final class PR3StagingCertificationTest extends PhaseBFixture
             }
         };
 
-        $faultyImpact = new ScheduleImpactService($this->db, null, null, null, new ScheduleImpactAuditStore($this->db, $faultyModel));
+        $faultyImpact = new ScheduleImpactService($this->db, auditStore: new ScheduleImpactAuditStore($this->db, $faultyModel));
         $dto = (new ScheduleImpactService($this->db))->validateProposedHoursDto([
             'working_hours_start' => '09:00',
             'working_hours_end' => '16:00',
             'appointment_duration' => '30',
             'working_days' => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'],
-            'dynamic_doctor_scheduling_enabled' => '1',
         ], $this->clinic);
 
         $report = $faultyImpact->generateReport($this->db, $this->clinic, 'clinic_hours', $dto, null, false, $now);
@@ -825,25 +819,16 @@ final class PR3StagingCertificationTest extends PhaseBFixture
         $retryResult = $standardConfigService->configureHours($this->clinic, $dto, $this->actor, $proof);
         $this->assertTrue($retryResult['success'], json_encode($retryResult));
 
-        // 2. Operational rollback rehearsal: cannotDisable protection
-        // When appointments with provider_user_id exist, configureHours refuses disabling dynamic scheduling
-        $disableDto = (new ScheduleImpactService($this->db))->validateProposedHoursDto([
-            'working_hours_start' => '09:00',
-            'working_hours_end' => '17:00',
-            'appointment_duration' => '30',
-            'working_days' => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'],
-            'dynamic_doctor_scheduling_enabled' => '0',
-            'booking_chair_count' => '1',
-            'booking_chair_names' => ['Legacy Room'],
-        ], $this->clinic);
-
-        $disableReport = (new ScheduleImpactService($this->db))->generateReport($this->db, $this->clinic, 'clinic_hours', $disableDto, null, false, $now);
-        $disableToken = (new ScheduleImpactService($this->db))->issueProof($this->clinic, $this->actor, 'clinic_hours', $disableDto, $disableReport);
-        $disableProof = ['token' => $disableToken, 'acknowledged' => true, 'dispositions' => []];
-
-        $disableResult = $standardConfigService->configureHours($this->clinic, $disableDto, $this->actor, $disableProof);
-        $this->assertFalse($disableResult['success']);
-        $this->assertSame(lang('DoctorScheduleSettings.cannotDisable'), $disableResult['message']);
+        try {
+            (new ScheduleImpactService($this->db))->validateProposedHoursDto([
+                'working_hours_start' => '09:00', 'working_hours_end' => '17:00',
+                'appointment_duration' => '30', 'working_days' => ['monday'],
+                'dynamic_doctor_scheduling_enabled' => '0',
+            ], $this->clinic);
+            $this->fail('Retired scheduling settings were accepted.');
+        } catch (\DomainException $e) {
+            $this->assertSame('invalidInput', $e->getMessage());
+        }
 
         // Historical doctor IDs and chair snapshots remain intact
         $freshAppt = $this->db->table('appointments')->where('id', $id)->get()->getRowArray();
@@ -979,7 +964,6 @@ final class PR3StagingCertificationTest extends PhaseBFixture
             'working_hours_end' => '16:00',
             'appointment_duration' => '30',
             'working_days' => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'],
-            'dynamic_doctor_scheduling_enabled' => '1',
         ], $this->clinic);
 
         $report = $impactService->generateReport($this->db, $this->clinic, 'clinic_hours', $dto, null, false, $now);

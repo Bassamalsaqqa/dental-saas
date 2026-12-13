@@ -4,6 +4,7 @@ return [
     'amendSchedule' => 'Correct schedule',
     'originalSchedule' => 'Original appointment',
     'effectiveSchedule' => 'Corrected schedule',
+    'linkedVisit' => 'This appointment has linked records and cannot be deleted.',
     'amendmentPreserved' => 'This appointment has a schedule correction in its history.',
     'amendmentReason' => 'Reason for the schedule correction',
     'amendmentReasonRequired' => 'Enter a reason for the correction, up to 500 characters.',

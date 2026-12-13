@@ -28,6 +28,7 @@ class PrescriptionModel extends TenantAwareModel
         'status',
         'notes',
         'created_by',
+        'source_appointment_id', 'treating_user_id', 'treating_name_snapshot', 'source_schedule_revision',
         'created_at',
         'updated_at'
     ];
@@ -141,6 +142,27 @@ class PrescriptionModel extends TenantAwareModel
 
         $this->assertPatientBelongsToClinic($row['patient_id'] ?? null, $clinicId);
         return $data;
+    }
+
+    public function updateForPatient(int $clinicId, int $id, array $data): bool
+    {
+        if ($this->db->transDepth || !$this->db->transBegin()) {
+            throw new DomainException(lang('DoctorScheduleSettings.saveFailed'));
+        }
+        try {
+            $current = $this->db->query('SELECT patient_id, source_appointment_id FROM prescriptions
+                WHERE clinic_id = ? AND id = ? FOR UPDATE', [$clinicId, $id])->getRowArray();
+            if (!$current || ($current['source_appointment_id'] !== null && (int) $current['patient_id'] !== (int) $data['patient_id'])) {
+                throw new DomainException(lang('DoctorScheduleSettings.linkedPatient'));
+            }
+            if (!$this->update($id, $data) || !$this->db->transStatus() || !$this->db->transCommit()) {
+                throw new DomainException(lang('DoctorScheduleSettings.saveFailed'));
+            }
+            return true;
+        } catch (\Throwable $e) {
+            if ($this->db->transDepth) $this->db->transRollback();
+            throw $e;
+        }
     }
 
     protected function validateActiveClinicPatientForUpdate(array $data): array

@@ -194,7 +194,10 @@ class ClinicalChargeLineService
         $providerUserId = null;
         $providerSnapshot = trim((string) ($payload['charge_provider_name_snapshot'] ?? ''));
         if ($providerType === 'user') {
-            $providerUserId = (int) ($payload['charge_provider_user_id'] ?? 0) ?: null;
+            $providerUserId = ClinicSchedulingSettings::positiveInt($payload['charge_provider_user_id'] ?? null);
+            if (!$providerUserId || !(new \App\Models\ClinicUserModel())->findActiveMembershipByClinicAndUser($clinicId, $providerUserId)) {
+                return ['success' => false, 'message' => lang('DoctorScheduleSettings.invalidDoctor')];
+            }
             $providerSnapshot = null;
         } elseif ($providerType === 'guest' && $providerSnapshot === '') {
             return ['success' => false, 'message' => 'Outside provider name is required when outside provider is selected.'];

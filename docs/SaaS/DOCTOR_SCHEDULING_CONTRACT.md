@@ -1,8 +1,21 @@
-# Doctor scheduling and appointment corrections
+# Booking, clinical identity and corrections
 
-See [installed state](../PROJECT_STATE.md) and [clinic readiness](../WORK_PROGRAM.md#separate-clinic-readiness). The provider, room and amendment migrations are installed. Clinic-specific scheduling changes still require real resources and authorized review. Dated PR sections preserve design evidence. The following current policy supersedes older blanket temporal locks.
+[Product requirements](../../PRODUCT.md) govern the December 13 candidate. [Project state](../PROJECT_STATE.md) describes the installed version. [Work program](../WORK_PROGRAM.md) records readiness and remaining evidence. Earlier mode and pilot plans are historical.
 
-Ordinary appointments and creation advice allow past, ongoing and future visits across all three modes. Actual creation and audit timestamps stay current. Never auto-complete, bill or queue stale confirmations. If a refresh fails after confirmed commit, return the verified tenant row. For uncertain writes, lock repeat submission and offer reconciliation on the submitted date.
+## Clinic hours, doctors and rooms
+
+- A clinic sets working days, hours and default duration. Each active named room adds one room to capacity. Only authorized clinic staff can change resources. A booking permission or platform impersonation does not grant settings authority.
+- The directory requires active clinic, membership and eligible role in scope. Recognize the doctor and senior doctor roles, a doctor flag or an existing explicit clinical qualification. Medical staff alone do not qualify. Authentication and pay have independent rules.
+- Keep existing person IDs. New doctors without access have no username, email, password or auth group. They count toward membership quota. Sessions and Bearer tokens still require active login. Leaving the clinic removes the person from new selections. Never repurpose or delete historical links.
+- The public compatibility value is `clinic_only`. Historical flags, manual columns, availability and overrides have no scheduling effect. Preserve the installed schema and original snapshots. Keep the existing web and API contracts and reject unsupported writes.
+
+## Booking and transition
+
+New visits require patient, date, local time, duration, qualified doctor and active room. Select a sole option automatically and distinguish duplicate names by stable ID. With missing resources, direct the manager to setup. Keep existing appointments accessible. Never manufacture assignments from names or past capacity.
+
+Advice and the transactional writer use the same effective schedule. Lock the clinic before changing reservations, recheck actor and tenant authority, and validate the target in the clinic timezone. Reject invalid dates, ambiguous or nonexistent local times, intervals crossing midnight, unavailable resources and overlapping uses of either resource. Adjacent intervals are valid. A visit with incomplete assignments reserves one simultaneous place and any known resource. Capacity cannot exceed either available doctors or active rooms.
+
+A notes-only change preserves exact snapshots, missing assignments, inactive resources and linked evidence. Allow ordinary creation for elapsed, ongoing or upcoming intervals. Record actual audit time. Do not auto-complete, charge or notify for stale visits. If reading after a confirmed commit fails, return the verified tenant row. For uncertain writes, prevent repeat submission and reconcile on the submitted date.
 
 ## Current appointment correction policy
 
@@ -10,165 +23,14 @@ Authorized appointment editors can correct supported visits across elapsed, ongo
 
 Calendar, dayboard, next-visit, appointment API, scheduling exports, resource checks, Schedule Impact and reminder claims use the effective schedule. Original encounter histories retain the original schedule. A corrected completed visit remains completed and releases its future working slot. Queued confirmations and reminders recheck the schedule revision under the existing claim lock.
 
-## Clinic hours, doctors and rooms
+## Settings and evidence
 
-`ClinicSchedulingSettings::mode()` is the mode authority: clinic setting `scheduling_mode` accepts `legacy`, `advanced`, or `clinic_only`. Only an absent setting falls back to `dynamic_doctor_scheduling_enabled` (absent defaults to legacy). A present compatibility flag must agree: false for legacy, true for either doctor mode. Invalid values, stored nulls and conflicts fail closed. Existing settings forms cannot change an explicit mode by toggling the old flag. Mode is included in impact state/proof digests.
+Routine changes with no impact can save directly. Preview changes to clinic hours or room retirement that affect future bookings. Apply under the clinic lock, recheck permissions and dependencies, and require the current actor-bound proof and one explicit reason per retained visit. Reject stale, foreign, replayed or extra dispositions. Preserve appointment rows. Store byte-bounded audit parts with a compact pointer in one transaction. Missing or incompatible parts cannot establish trusted evidence. Review retained exceptions against the current appointment tuple.
 
-Canonical booking, advice and impact evaluation recognize explicit clinic-only mode. Advanced mode requires the provider schema. Clinic-only also requires the room schema. Neither schema readiness nor installing source changes clinic policy or assigns historical resources.
+The authenticated edit exclusion is limited to the authorized clinic, actor and appointment for 15 minutes. Revalidate eligibility at use. Never trust a bare exclusion ID. Keep calendar, web and API behavior aligned. An appointment with an examination, prescription, performed procedure or charge cannot be overwritten as an unlinked visit.
 
-Installed migration `2026-12-02-000001_AddClinicSchedulingRooms` adds nullable unsigned `appointments.room_id`, nullable `room_name_snapshot` (100 characters), an independent `clinic_rooms` identity with clinic scope/name/active state/timestamps, and clinic/resource/date/status indexes. It creates no room rows or assignments. `ClinicRoomSchema` validates parent identities/engines and every existing expansion object before DDL; compatible reentry preserves objects and rows, incompatible definitions fail without replacement. Snapshot readiness is mandatory. Automatic down refuses before database access because schema compatibility does not prove ownership. Provider columns/profiles and historical `chair_name` are untouched. This migration has not been executed or SQL-certified by the foundation slice.
+Clinical creation verifies clinic and patient, locks the original booking and amendment head, then checks both displayed provider and revision. Record the selected treating person and name separately from creator, signer, booking and payee. A change of compensation cannot alter clinical attribution. Leave unattributed historical rows unknown. Payroll association requires an explicit scoped employee choice. Preserve distinct salary and split-payment evidence.
 
-`resolveClinicOnlyWindows()` uses clinic days/hours without applying or overwriting advanced weekly/dated overrides. Callers must pass canonical clinic-scoped eligibility, and explicit non-bookability still excludes the doctor. Advanced resolution remains unchanged. The helper and read-only clinic-scoped room directory grant no mutation authority.
+## Release boundary
 
-### Settings and clinic transitions
-
-The preview endpoint never writes. Routine hours and profile saves can skip confirmation when impact is clear and the locked writer rechecks the change. Hours exposes manual, clinic-hours doctor/room, and advanced choices through the existing impact preview/apply workflow. Entry into clinic-only requires a valid acknowledged proof even with zero conflicts. Both preview and apply check full clinic-only schema readiness, canonical eligible bookable clinic doctors (including explicit bookable denials), and active independent rooms. Apply revalidates under the existing owned clinic-first transaction and membership/settings authority; retained exceptions, checked audits/commit and post-commit proof consumption remain mandatory. Individual availability records are preserved. No historical doctor/room assignments are inferred or rewritten. Missing resources direct staff to the existing Staff/provider and room settings flows. Source support does not execute or authorize any production migration or activation.
-
-### Booking rules
-
-New/rescheduled clinic-only bookings require a stable eligible/bookable doctor and an active clinic room. The existing clinic-first authority/appointment/patient transaction owns the write; the selected room is rechecked using a scoped `FOR UPDATE` point read. Half-open conflicts include either doctor or room, plus unresolved historical doctor/room assignments. Cancelled/no-show rows release capacity. Malformed stored blocking intervals fail closed. Clinic-only windows use clinic days/hours and explicit provider bookability; advanced weekly/dated windows remain stored and unchanged.
-
-GET advice is read-only and requires a room. Existing scoped edit-proof/exclusion rules remain; writes exclude only their own clinic-owned appointment and ignore advisory proof input. Web transport accepts `room_id`; Bearer payloads use the same service and optional room fields are returned only when installed. Booking context exposes mode and active rooms for subsequent UI integration. No UI, automatic assignment, name mapping or backfill is included.
-
-Notes-only edits preserve inactive doctors, retired rooms, exact assignments, historical display snapshots and creator/signature provenance. Rescheduling with unchanged resource IDs preserves original name snapshots. Populated rooms prevent legacy-mode rescheduling and disabling doctor scheduling. Explicit modes cannot be changed through the compatibility flag or hours DTO; no clinic-only mode writer is present.
-
-Impact items/evidence bind mode, room ID and snapshot. Clinic-only compliance checks active clinic rooms and clinic-only windows. State/proof and retention configuration digests include clinic room identities, names and active state; state digests also include appointment room snapshots. Review locks include clinic rooms in stable ID order. Retained decisions require unchanged configuration and exact room snapshots. Prior audit bundles remain readable; extended digest scope can require fresh review instead of accepting an older retention decision.
-
-Tests for this slice use mock connections/in-memory rows only. Schema-source rehearsal, real SQL/concurrency, web/Bearer/session/CSRF integration and EN/AR operator acceptance remain required. No migration, activation, schema execution or production authority is granted. Next bounded work: independent backend review, isolated SQL/schema/concurrency acceptance when host capacity permits, then room lifecycle/impact settings and the accepted UI references before an authorized activation workflow.
-
-### Room retirement and native forms
-
-Room retirement uses `room_retirement` proposals in the canonical impact preview/proof/apply flow. Under the clinic-first lock, apply revalidates the active clinic room, recomputes impact and checks a current actor/clinic/room/DTO/state-bound proof, acknowledgment and per-conflict retain reasons, including requiring proof when no visits conflict. Only the room activity flag changes; appointments and original room/doctor snapshots remain unchanged. Durable impact evidence and room audit must succeed before checked commit; proof consumption follows commit. Retained exceptions bind the resulting room configuration and exact visit assignments.
-
-Native Studio booking and contextual forms expose independent doctor and room selectors for clinic-only mode, use existing qualification/bookability and active room directories, and preselect only a single eligible choice for new bookings. Advice transports both stable IDs; changing rooms invalidates original-time restoration. Locked notes-only forms retain existing inactive/retired assignments. Legacy and advanced controls retain their previous transport behavior.
-
-Hours proposal DTOs accept explicit `scheduling_mode` with compatibility-flag consistency and retain the mode through preview/apply/recheck. The settings writer refuses entry into clinic-only mode; this adds no activation switch. Any downgrade away from clinic-only refuses while room assignments exist, and the existing doctor-assignment legacy downgrade guard remains. Mock/in-memory and production-JS transport tests do not certify SQL locking, routed/session/CSRF acceptance, responsive browser behavior or EN/AR operator acceptance. Those gates and separate release/activation authorization remain required.
-
-## Identity and eligibility
-
-Booking resources are clinic doctor identities (`users.id`), independent of physical rooms and historical chair labels. Active user, clinic, membership and canonical clinic-scoped role are required. Doctor/senior-doctor roles or an explicit doctor qualification identify clinicians; the broader medical-staff flag does not qualify assistants. An authorized clinic operator may explicitly qualify a clinician with a custom role through a provider profile. Global grants never confer tenant eligibility. Duplicate names remain distinct resources; identity renames never rewrite appointment display snapshots.
-
-The clinic feature flag defaults off. Enablement requires the additive schema first. Dynamic mode has one column per eligible active bookable doctor, without the legacy manual three-label ceiling. No eligible doctors means booking is unavailable. Legacy mode retains configured resource labels.
-
-## Availability and consistency
-
-Clinic-local appointment dates/times remain local, unlike UTC subscription timestamps. A booking must fit entirely within both clinic working hours/days and provider availability. Provider weekly windows support breaks; dated exceptions support leave or replacement hours. Invalid dates, cross-midnight intervals and ambiguous/nonexistent DST times are rejected.
-
-Intervals are half-open: an appointment ending at 10:00 permits a new one at 10:00. Cancelled and no-show visits release capacity; all other statuses block. Updates exclude only the same clinic-owned appointment. Clinic-row serialization protects booking writes and changes to hours, profiles and feature enablement. Slot responses are advisory; the mutation rechecks eligibility and conflicts under the lock.
-
-All mutations use an owned checked transaction. Failed writes, clinical handoff, required audit or commit must not report success. Accepted-treatment scheduling preserves the encounter appointment separately from the future scheduled appointment, with lifecycle history atomic with booking. Notifications and activity side effects occur only after commit. Session and Bearer actors retain their separate canonical identity/context contracts.
-
-## Preservation and future migration
-
-The expansion adds nullable `appointments.provider_user_id` and a clinic/provider profile table. Existing appointment IDs, dates, labels, patient links, statuses and clinical links remain unchanged. `chair_name` remains the historical display snapshot. No matching by name, label or list position is allowed.
-
-Unassigned historical appointments conservatively block overlapping doctor bookings. Dayboards retain an explicit unresolved/unavailable-provider column so existing visits cannot disappear when users, roles or profiles change. Reconciliation is read-only: report counts, labels and eligible candidate IDs with ambiguity left unresolved. Any future assignment migration needs a separate reviewed mapping, scoped authority, backup, dry run and rollback plan; this phase never runs it automatically. Removing populated provider columns is unsafe and must be refused.
-
-## Review and future release gates
-
-Before merge, verify real web and public Bearer writes, session isolation, forged/foreign/inactive providers, duplicate names and more than three doctors, lunch/leave/boundaries, overlap/adjacency, concurrent writes, clinical rollback and EN/AR booking/dayboard rendering. Use synthetic fixtures on the explicitly owned disposable test database. No GitHub Actions or broad unrelated reruns.
-
-Before a later production release: independent approval, staging schema expansion, old-code/new-schema compatibility, legacy reconciliation review, provider qualification and schedules checked by clinic operators, explicit feature pilot and rollback rehearsal. Code approval does not authorize deployment or production data changes. Existing security/dependency and schema-parity release blockers remain separate.
-
-## 2026-10-15 verification evidence
-
-- Dedicated disposable loopback MariaDB on port 3307; exact approved database and ownership marker verified before execution. No production schema or data writes.
-- Focused acceptance: `php scripts/safe_test_runner.php --no-coverage --no-logging --do-not-cache-result --configuration phpunit.phase-b.xml` passed **56 tests / 500 assertions**. Final empty-directory edit/fallback regression rerun passed **13 tests / 89 assertions** after the UI correction.
-- JavaScript behavioral checks passed **116 assertions** (60 slot transport, 20 rendered EN/AR edit preservation, 36 retained P0 URL/transport checks); **38 changed/new PHP files** and **10 rendered inline scripts** passed syntax checks. Diff whitespace check passed; changed files retain LF, without whole-file line-ending churn.
-- Coverage includes real routed session/Bearer writes, exact audit actor, EN/AR notes and fallback selection, more than three same-named doctors, assistant qualification/bookability, foreign/inactive roles, lunch/leave, DST gap/fold/crossing, overlap/adjacency, concurrent two-process booking, failed begin/commit/audit/history rollback, clinical future-link preservation, old-schema legacy creation and enabled-schema fail-closed slots/writes, and expansion rollback/reapply preserving a synthetic historical row.
-- Read-only production observation: deployed `063317498e366a009357e0c0fe500041b2417050`; intentional `.htaccess` SHA-256 `af27aced255b9699855d28a108bac66f7a985f09256295b00080a592b6764086` unchanged. Original checkout `HEAD` and local `main` remain `0dfdc06efe67db3b80f3b8cb44e498be47d0cbeb`; 708 inventoried source hashes and 23 owner-dirty hashes unchanged.
-- Independent code review found no remaining blocker for a **separate review PR**. No Phase B merge or deployment. Staging/browser walkthrough, operator schedule/qualification review, unresolved historical-visit reconciliation and explicit feature pilot remain release gates. Existing P0 framework/dependency/guardrail/schema-parity release debt is unchanged.
-
-The schema test uses synthetic rows only. It does not establish production data parity or authorize running a rollback/migration against production. No full customer SQL dump is imported, copied or regenerated.
-
-## Required pilot gate: future-appointment schedule-change impact
-
-An operator-visible impact report and explicit resolution remain required when existing visits would be affected.
-
-Changing clinic working days/hours, provider weekly windows, leave exceptions, qualification or bookability changes eligibility for new bookings. It deliberately does **not** rewrite, move, cancel, reassign or shorten existing appointments. A future visit can therefore remain booked outside the new hours, during new leave, or against a provider who is no longer bookable/eligible. Its stable provider ID, patient/clinical links and historical label remain intact. Default duration changes likewise leave stored durations unchanged. Timezone changes are already refused for clinics containing appointments.
-
-### Implemented schedule-impact workflow (Pre-pilot PR)
-
-1. **Full future booking horizon report**: Read-only, clinic-scoped before/after impact evaluation over all future appointments starting from clinic-local `today` (`appointments.appointment_date >= today`), including confirmed visits, completed visits, and unresolved historical assignments (`provider_user_id IS NULL`). Cancelled and no-show visits release capacity. Checks whole visit intervals against proposed clinic hours, working days, provider weekly windows, lunch breaks, dated leave, and canonical clinic-scoped role eligibility.
-2. **Preview/apply cryptographic handshake**: `POST /settings/preview-schedule-impact` validates normalized proposed DTOs, computes a full-content SHA-256 state digest across all future visits and settings, and issues a 15-minute session-bound proof. `POST /settings/apply-schedule-impact` and direct service mutations (`configureHours`, `configureProfile`) recompute the report under the clinic-first transaction lock (`FOR UPDATE`). Direct mutation bypass without valid proof is rejected whenever conflicts exist. Stale, tampered, expired, cross-clinic, or Bearer-blended requests fail closed.
-3. **Explicit retention and resolution communication**: For every affected after-change visit, an attributed acknowledgment checkbox and an explicit reasoned retain disposition (`action: retain`, non-empty reason) are required. Alternatively, operators may reschedule affected visits via the existing authorized appointment-edit page and refresh the report. Retained exceptions block overlapping slot bookings canonically but do not grant new booking availability. Existing appointment records, patient links, and clinical/finance links remain byte-for-byte unchanged.
-4. **Durable audit evidence location**: Implemented strictly using existing tables (`settings`, `control_plane_audits`) without migrations or schema additions. Stores a compact clinic-scoped review reference in `settings`; complete configuration/report/disposition evidence belongs in bounded, verified audit parts in `control_plane_audits`. Evidence must include all affected IDs, before/after reasons, original and proposed configuration, actor and timestamp; no silent truncation is permitted. Audit failure triggers complete transaction rollback.
-5. **Recheck pilot gate**: `GET /settings/schedule-impact-recheck` provides an on-demand, read-only post-change recheck report showing active clinic conflict status and referencing the latest applied audit record.
-
-### Remaining staging and pilot gates
-
-For each proposed clinic transition, confirm the following under current authority.
-- Validate actual clinic membership, permissions, provider eligibility, rooms and compatible schema.
-- Staging walkthrough and workflow rehearsal with clinic operators managing out-of-hours visits.
-- Operator review of legacy unresolved bookings and provider qualifications.
-- Retain the existing security, dependency and schema checks.
-
-## Advisory edit exclusions and visible doctor identity
-
-Doctor selection must visibly pair the name with a stable clinician reference; numeric provider IDs remain the submitted identity, and the historical `chair_name` snapshot remains a name snapshot. Equal names must be distinguishable in EN/AR full forms, quick/contextual forms and narrow dayboard headers/actions.
-
-An advisory `exclude_id` is ignored unless a short-lived, session-owned edit proof was issued by that clinic appointment's authorized edit page. The proof is bound to the actor and appointment for 15 minutes; current clinic ownership and edit authority are rechecked. Foreign, stale, malformed, mismatched or Bearer-borrowed proofs do not remove any booking from slot advice. Reloading an expired edit page issues a fresh proof. Canonical booking mutations never trust this advisory proof or a client-supplied excluded ID.
-
-## PR #2 correction verification (2026-10-15)
-
-Independent GitHub review requested changes at `d623d203671ae45ffd23de6fc369cb603e81861d` because same-named doctors were not visibly distinguishable. AGY implemented the reference formatter and booking/dayboard label correction. Codex independently reviewed and completed inactive/disabled labels, RTL Select2 direction, patient escaping, and session-bound advisory exclusions. A separate read-only reviewer found no correction blockers.
-
-Focused final acceptance passed **36 tests / 582 assertions** (`phpunit.pr2-review.xml`). Actual headless Chromium checks passed **564 assertions** for native controls, real app Select2, selected numeric IDs, long equal names, visible column/action references and internal scrolling in EN/AR at **320/360/390px**. Retained slot transport and P0 URL checks passed **60 + 36 assertions**. Browser fixtures use synthetic data and locally cached copies of the already shipped third-party versions; no dependency change is included. No migration, schema/backfill, production request/write, customer-data change, merge, deployment or GitHub Actions was performed for this correction.
-
-The pre-pilot workflow in this separate PR must pass independent approval and a staging operator rehearsal before a production pilot. No approval here authorizes customer-data changes.
-
-## Pre-pilot operating boundary
-
-The preview/apply gate covers clinic hours and provider-profile availability, bookability and explicit clinician qualification. Security lifecycle actions (account deactivation, membership removal or role changes) remain available through their existing authorized workflows. They can invalidate existing doctor eligibility and must invalidate pending previews. Operators must run the current schedule recheck and complete a fresh acknowledgment after any such action before relying on pilot readiness. The code does not prevent emergency account disabling or claim that every administrative action is a schedule change.
-
-A retained exception is an explicit, reasoned decision about an exact existing appointment snapshot. It does not create available slots, waive overlapping-booking checks, grant clinician authority or automatically contact anyone. A stale decision after rescheduling or configuration/eligibility changes requires a new review. A proposed or planned reschedule is unresolved until the canonical appointment workflow succeeds and a refreshed report verifies the result. Historical display labels and all patient, clinical and finance links remain intact.
-
-Platform audit retention can prune older evidence. Missing, incomplete or corrupt review evidence must be reported as unavailable and require a fresh operator review; absence is never proof that a conflict was accepted. Operators must retain required evidence under the clinic's approved policy before a pilot. Recheck reports are operational evidence, not a deployment switch.
-
-Before a pilot, rehearse an hours reduction, a lunch-window change, leave, loss of bookability, qualification change, explicit retention, canonical rescheduling, stale-preview rejection, evidence loss, and restoration of the previous configuration on staging synthetic data. Confirm dayboard/unavailable-provider visibility, preserved overlap protection and unchanged booked reminder times. Patient/doctor communication needs an attributed clinic-approved process; a schedule edit neither reschedules visits nor sends those communications.
-
-PR #2 merge authorizes code integration only. No deployment, migration, backfill, feature activation, production request or customer-data modification is part of this workflow PR. Existing P0 dependency/security, guardrail and schema-parity release blockers remain. Production readiness requires independent code approval, successful staging rehearsal, resolved or explicitly managed impacts and separately authorized release work.
-
-Compatibility: the legacy direct hours/profile entry points remain available for changes whose recomputed full-horizon report has zero affected visits and which supply no preview fields. They still require current tenant settings authority, serialization and required audit. They cannot silently accept existing conflicts: any affected visit requires the same proof, explicit acknowledgment and exact per-visit dispositions. The current settings UI always previews and requests explicit confirmation, including zero-conflict changes.
-
-## Pre-pilot PR verification (2026-10-15)
-
-AGY implemented and corrected the initial slice; Codex independently reviewed the source and corrected audit storage, snapshot consistency, transport parsing, stale retention and UI controls. A separate read-only source reviewer found no remaining isolation, transaction, audit-integrity, appointment-preservation or schema blocker after the identified corrections. External PR approval remains pending.
-
-Focused final command: `php scripts/safe_test_runner.php --no-coverage --no-logging --do-not-cache-result --configuration phpunit.schedule-impact.xml` passed **50 tests / 524 assertions** on the owned loopback MariaDB test database at port 3307. No migrations, DDL, schema resets or production requests were run. Coverage includes before/after hours, weekly breaks, leave, bookability/qualification, legacy unresolved and confirmed visits, stale role/booking state, exact dispositions, CSRF-protected EN/AR preview/apply/recheck, Bearer/session isolation, second-audit-part rollback, over-64-KiB Arabic evidence and missing-part rejection, exact appointment preservation and completed/clinical-lock proof invalidation.
-
-`node tests/js/ScheduleImpactMobileTest.cjs` passed **198 assertions** using actual headless Chromium at 320/360/390px in EN/AR. Rendered report fixtures use synthetic data and local compiled CSS, with network requests blocked; tests verify the report content and real submit handler, not a deployed installation or full production browser shell. The 505-visit fixture preserves all IDs/reasons via one JSON field beyond PHP's default form-variable limit. No dependency changes.
-
-All 22 changed/new PHP files passed syntax checks; whitespace and LF preservation passed. Required SaaS guardrails still fail on the same 24 baseline source matches across three categories, with zero added matches. Required route scan completed through an ignored CLI bootstrap shim for the repository's existing SUPPORTPATH issue. Original checkout and local main remain unchanged; detailed relay/review/test/preservation artifacts live in the ignored `.ai/schedule-impact-20261015/` directory. Future-horizon load/lock duration, operator communications, restoration rehearsal and audit retention require representative staging verification before a pilot.
-
-## PR #3 correction contract (2026-10-16)
-
-Use the clinic timezone and CodeIgniter clock. Upcoming means `start >= now`, in progress means `start < now < end` and elapsed means `end <= now`. Impact reports omit elapsed visits. The current correction policy above governs edits. Edit advice without valid exclusion proof and scheduled-treatment advice remain upcoming-only. Invalid intervals, unsupported seconds, DST gaps and folds remain conflicts. Preserve canonical interval errors. Midnight-crossing intervals remain unsupported. The review horizon starts today, so preceding-date anomalies need a separate read-only check.
-
-A state digest includes the relevant appointment content and semantic temporal state, without hashing the volatile reference second. A pending preview stays valid within the same phase and becomes stale when a visit starts or ends. Each report and digest shares one reference clock. Immutable affected-visit audit snapshots now bind exact stored time, including seconds. Retention requires the exact same stored time; older minute-only evidence is accepted only for canonical zero-second values. Existing audit bundles remain readable without rewriting them.
-
-Scheduling transactions acquire the clinic row first. Current clinic-owned membership reads precede global user point locks in numeric order, then applicable platform assignments, global role point locks in numeric order, and role grants. Snapshot reads begin after these current authority locks. Hours/profile review additionally locks clinic settings/profiles and point-locks only nonelapsed current/future appointments. The selected appointment and patient retain their canonical booking locks. Provider eligibility lookup queries only the selected stable doctor ID. This removes the reproduced schedule-versus-booking user/role inversion; it does not promise deadlock freedom for unrelated membership/clinical writers. Shared global users/roles intentionally serialize dependent clinics.
-
-Impact review never locks patient, examination, procedure or charge history. Clinical and patient facts affecting advisory edit eligibility are batched snapshot reads limited to relevant visit/patient IDs. Provider caches include absence and reuse the canonical strict persisted-profile parser. These reads do not authorize appointment mutations. Clinical facts committed before the apply snapshot can stale a preview; concurrent facts after that snapshot require independent canonical revalidation. Universal serialization with clinical writers is outside this correction.
-
-The isolated synthetic acceptance fixture contains 20,000 historical visits, 1,000 future visits, 20,000 historical charge lines, 2,001 unrelated patients and four doctors. It measures the complete locked preview, report SQL count, memory and EXPLAIN, verifies historical writes from a second connection remain unblocked, and compares every column of owned appointment/clinical/financial rows. Appointment locks scale with the active horizon; report queries batch dependencies. Charge lookups still scan the clinic's charge index because the existing schema lacks a `(clinic_id, appointment_id)` index. No index or schema change is included. Larger horizons and production-like distributions require staging measurements.
-
-Required pilot gates remain: independent exact-SHA approval; representative staging duration/concurrency/query-plan evidence; read-only checks for unsupported historical intervals; staff review of before/after conflicts and existing future appointments; explicit acknowledgment with per-visit retain reasons; existing lifecycle resolutions followed by fresh preview; audit retention/reconstruction/restore rehearsal; and EN/AR mobile workflows. This correction never moves, cancels, deletes or remaps existing appointments, clinical or financial records, and does not enable dynamic scheduling or authorize deployment/migration.
-
-Final correction verification: `php scripts/safe_test_runner.php --no-coverage --no-logging --do-not-cache-result --configuration phpunit.pr3-boundaries.xml` passed **88 tests / 896 assertions** on the owned disposable MariaDB at `127.0.0.1:3307`, without migrations, DDL, resets or production access. This includes real CSRF-protected EN/AR workflows, Bearer/session separation, audit rollback/reconstruction, exact appointment preservation, clinic-local second/day/DST transitions, exact-time retention, the reproduced cross-clinic user/role deadlock, same-clinic hours-versus-booking revalidation and historical lock independence. The older settings audit test now checks the settings event and durable review separately. The two delegated exploratory lock/scale tests were replaced by independent tests using genuine separate connections and complete schema-valid synthetic fixtures.
-
-`node tests/js/ScheduleImpactMobileTest.cjs` passed **198 assertions** on actual EN/AR views at 320/360/390px with network requests blocked. Required guardrails retain exactly the same 24 baseline matches; route definitions/filters are unchanged. Original 24 owner-file hashes, checkout HEAD and local main were checked unchanged; all pre-existing disposable appointment/clinical/financial/audit record canaries remain unchanged. Final review notes and detailed test/EXPLAIN/preservation artifacts are under `.ai/pr3-boundaries-20261015/` in the original workspace. No GitHub Actions were run. Merge, deployment, migrations, activation and pilot use remain blocked pending fresh external review and the gates above.
-
-Final suite scale sample: lock acquisition **0.089 s**, complete locked preview **0.268 s**, report **0.179 s / 42 SQL queries**, process peak at that point **40 MiB**. The three historical write probes completed in **0.23-0.32 ms** and rolled back. Every owned appointment/clinical/financial row hash matched. EXPLAIN used the date index for 1,000 future appointments and a clinic charge-index scan; these local synthetic figures are not a production SLA.
-
-
-## Consolidated campaign schema correction (2026-10-22)
-
-Migration preflight validates actual parent identities/engines and every existing expansion object before any DDL. A named-index conflict or incompatible profile table fails without destructive replacement; exact compatible reentry preserves rows. Fifty-six focused SQL checks and twelve captured-schema synthetic checks preserve all historical fields, NULL provider assignments and default-OFF settings. No production migration or activation occurred.
-
-The historical proposal for a separate optional charge `(clinic_id,appointment_id)` index used query-plan measurements (40,500 synthetic rows, unchanged500 results, local median15.224ms to0.624ms). Verify the actual index inventory before considering any further work. DDL requires separate authorization and native capacity checks.
-
-
-### Current additive-schema retention rule (2026-10-23)
-
-The scheduling migration may reuse compatible pre-existing provider columns/indexes/profile tables. Compatibility and emptiness do not establish ownership. Automatic down therefore always refuses before database access and retains the expansion, including newly created empty objects; source-only rollback preserves every appointment and object. Earlier expansion rollback/reapply test evidence describes the superseded behavior. Current ownership-focused checks exercise new migration instances and retain each pre-existing object unchanged. No production migration or pilot activation is authorized.
+Follow the [operations runbook](../OPERATIONS_RUNBOOK.md). Validate exact parent types, keys, indexes, foreign keys and installed migration history before DDL. Rehearse first application, reentry, partial-schema refusal and record preservation. Do not infer ownership from compatible or empty objects. The additive migrations refuse destructive rollback. Use the verified recovery procedure and preserve original audit and customer records.

@@ -13,42 +13,41 @@ use DateTimeZone;
  */
 final class ClinicScheduleAvailabilityService
 {
-    /** Rows must already be clinic/resource/status/exclusion scoped by the caller.
-     * Malformed stored intervals reserve capacity until reviewed, never normalize into a free slot.
+    /**
+     * A historical visit of unknown assignment consumes one place, never every resource.
+     * Count simultaneous visits only, including when two short visits meet inside a longer one.
      */
-    public static function hasBlockingOverlap(array $appointments, string $date, string $time, int $duration, DateTimeZone $tz): bool
+    public static function conflicts(array $visits, string $date, string $time, int $duration,
+        DateTimeZone $zone, int $doctor, int $room, int $capacity): bool
     {
-        if (self::validateAppointmentInterval($date, $time, $duration, $tz) !== null) return true;
-        $start = (int)substr($time, 0, 2) * 60 + (int)substr($time, 3, 2);
-        foreach ($appointments as $apt) {
-            $raw = $apt['appointment_time'] ?? null;
-            $rawDuration = $apt['duration'] ?? null;
-            if (!is_string($raw) || preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::00)?$/D', $raw) !== 1
-                || ClinicSchedulingSettings::positiveInt($rawDuration, 480) === null) return true;
-            $storedTime = substr($raw, 0, 5);
-            if (self::validateAppointmentInterval($date, $storedTime, (int)$rawDuration, $tz) !== null) return true;
-            $otherStart = (int)substr($storedTime, 0, 2) * 60 + (int)substr($storedTime, 3, 2);
-            if ($start < $otherStart + (int)$rawDuration && $start + $duration > $otherStart) return true;
+        if ($capacity < 1 || self::validateAppointmentInterval($date, $time, $duration, $zone)) return true;
+        $start = (int) substr($time, 0, 2) * 60 + (int) substr($time, 3, 2);
+        $changes = [];
+        foreach ($visits as $visit) {
+            $raw = $visit['appointment_time'] ?? '';
+            $length = ClinicSchedulingSettings::positiveInt($visit['duration'] ?? null, 480);
+            if (!$length || !is_string($raw) || !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d(?::00)?$/D', $raw)) return true;
+            $from = (int) substr($raw, 0, 2) * 60 + (int) substr($raw, 3, 2);
+            $until = $from + $length;
+            if ($until >= 1440) return true;
+            if ($from >= $start + $duration || $until <= $start) continue;
+            if (self::validateAppointmentInterval($date, substr($raw, 0, 5), $length, $zone)
+                || (int) $visit['provider_user_id'] === $doctor || (int) $visit['room_id'] === $room) return true;
+            $changes[$from] = ($changes[$from] ?? 0) + 1;
+            $changes[$until] = ($changes[$until] ?? 0) - 1;
+        }
+        ksort($changes, SORT_NUMERIC);
+        $occupied = 0;
+        foreach ($changes as $delta) {
+            $occupied += $delta;
+            if ($occupied >= $capacity) return true;
         }
         return false;
     }
 
-    /**
-     * Clinic-only candidate resolution. Caller must obtain eligibility from the canonical
-     * clinic directory (active clinic/user/membership/role or explicit qualification).
-     * Advanced windows remain stored, unchanged, for returning to advanced mode.
-     * This helper grants neither booking authority nor mode activation.
-     */
     public static function resolveClinicOnlyWindows(string $date, array $clinicHours, ?array $profile, bool $eligible): array
     {
         if (!$eligible) return [null, 'PROVIDER_NOT_ELIGIBLE'];
-        if ($profile !== null) {
-            if (!array_key_exists('is_bookable', $profile)
-                || !in_array($profile['is_bookable'], [true, false, 0, 1, '0', '1'], true)) {
-                return [null, 'PROVIDER_PROFILE_CORRUPT'];
-            }
-            if (in_array($profile['is_bookable'], [false, 0, '0'], true)) return [null, 'PROVIDER_NOT_BOOKABLE'];
-        }
         $days = $clinicHours['days'] ?? null;
         if (!ClinicSchedulingSettings::validDate($date)
             || !ClinicSchedulingSettings::validTime($clinicHours['start'] ?? null)
@@ -160,107 +159,5 @@ final class ClinicScheduleAvailabilityService
         }
 
         return null;
-    }
-
-    /**
-     * Resolve effective working intervals on a specific date for a provider profile.
-     * Returns array of windows or error code if profile is corrupt/non-compliant.
-     *
-     * @return array{0: array<array{start: string, end: string}>|null, 1: string|null} [windows, errorCode]
-     */
-    public static function resolveEffectiveWindows(
-        string $date,
-        array $clinicHours,
-        ?array $profileData,
-        ?array $profileOverride = null
-    ): array {
-        if ($profileOverride !== null) {
-            $isBookable = (bool) ($profileOverride['is_bookable'] ?? true);
-            if (!$isBookable) {
-                return [null, 'PROVIDER_NOT_BOOKABLE'];
-            }
-            $exceptions = $profileOverride['exceptions'] ?? null;
-            $weeklyHours = $profileOverride['weekly_hours'] ?? null;
-        } elseif ($profileData !== null) {
-            $isBookable = ((int) ($profileData['is_bookable'] ?? 1) === 1);
-            if (!$isBookable) {
-                return [null, 'PROVIDER_NOT_BOOKABLE'];
-            }
-            $weeklyHours = null;
-            if (!empty($profileData['weekly_hours_json'])) {
-                try {
-                    $decoded = json_decode((string) $profileData['weekly_hours_json'], true, 512, JSON_THROW_ON_ERROR);
-                    if (!is_array($decoded)) {
-                        return [null, 'PROVIDER_PROFILE_CORRUPT'];
-                    }
-                    $weeklyHours = $decoded;
-                } catch (\Throwable $e) {
-                    return [null, 'PROVIDER_PROFILE_CORRUPT'];
-                }
-            } elseif (isset($profileData['weekly_hours']) && is_array($profileData['weekly_hours'])) {
-                $weeklyHours = $profileData['weekly_hours'];
-            }
-
-            $exceptions = null;
-            if (!empty($profileData['exceptions_json'])) {
-                try {
-                    $decoded = json_decode((string) $profileData['exceptions_json'], true, 512, JSON_THROW_ON_ERROR);
-                    if (!is_array($decoded)) {
-                        return [null, 'PROVIDER_PROFILE_CORRUPT'];
-                    }
-                    $exceptions = $decoded;
-                } catch (\Throwable $e) {
-                    return [null, 'PROVIDER_PROFILE_CORRUPT'];
-                }
-            } elseif (isset($profileData['exceptions']) && is_array($profileData['exceptions'])) {
-                $exceptions = $profileData['exceptions'];
-            }
-        } else {
-            // Inherits clinic working hours
-            return [[['start' => $clinicHours['start'], 'end' => $clinicHours['end']]], null];
-        }
-
-        $dayOfWeek = strtolower((new DateTimeImmutable($date))->format('l'));
-
-        $windows = null;
-        if (is_array($exceptions) && array_key_exists($date, $exceptions)) {
-            $windows = $exceptions[$date];
-            if (!is_array($windows)) {
-                return [null, 'PROVIDER_PROFILE_CORRUPT'];
-            }
-            if (empty($windows)) {
-                return [[], 'PROVIDER_ON_LEAVE'];
-            }
-        } elseif ($weeklyHours !== null) {
-            if (!is_array($weeklyHours)) {
-                return [null, 'PROVIDER_PROFILE_CORRUPT'];
-            }
-            $windows = $weeklyHours[$dayOfWeek] ?? [];
-            if (!is_array($windows)) {
-                return [null, 'PROVIDER_PROFILE_CORRUPT'];
-            }
-            if (empty($windows)) {
-                return [[], 'OUTSIDE_PROVIDER_HOURS'];
-            }
-        } else {
-            $windows = [['start' => $clinicHours['start'], 'end' => $clinicHours['end']]];
-        }
-
-        $cleanWindows = [];
-        foreach ($windows as $w) {
-            if (!is_array($w) || !isset($w['start'], $w['end']) || !is_string($w['start']) || !is_string($w['end'])) {
-                return [null, 'PROVIDER_PROFILE_CORRUPT'];
-            }
-            if (!ClinicSchedulingSettings::validTime($w['start']) || !ClinicSchedulingSettings::validTime($w['end']) || $w['start'] >= $w['end']) {
-                return [null, 'PROVIDER_PROFILE_CORRUPT'];
-            }
-            $start = max($w['start'], $clinicHours['start']);
-            $end = min($w['end'], $clinicHours['end']);
-            if ($start < $end) {
-                $cleanWindows[] = ['start' => $start, 'end' => $end];
-            }
-        }
-
-        return [$cleanWindows, null];
     }
 }

@@ -44,6 +44,8 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
         $this->assertSame(64, strlen($state['signature']['content_hash']));
         $snapshot = json_decode($state['signature']['snapshot_json'], true, 512, JSON_THROW_ON_ERROR);
         $this->assertSame('Completed clinical note', $snapshot['clinical_findings']);
+        $this->assertSame(902, (int) $snapshot['treating_user_id']);
+        $this->assertSame('Treating Dentist', $snapshot['treating_name_snapshot']);
         $this->assertSame(1, (int) $snapshot['health_update_current_symptoms']);
         $this->assertSame('Localized swelling reported.', $snapshot['health_update_details']);
 
@@ -133,6 +135,7 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
             'examination_type' => 'initial',
             'chief_complaint' => 'Clinical note governance test',
             'clinical_findings' => 'Completed clinical note',
+            'treating_user_id' => 902, 'treating_name_snapshot' => 'Treating Dentist',
             'diagnosis' => 'Test diagnosis',
             'health_update_current_symptoms' => 1,
             'health_update_details' => 'Localized swelling reported.',

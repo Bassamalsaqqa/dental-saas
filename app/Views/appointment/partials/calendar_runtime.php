@@ -10,11 +10,6 @@ document.addEventListener('DOMContentLoaded', function() {
     const isRtl = <?= $isRtl ? 'true' : 'false' ?>;
     const locale = <?= json_encode(service('request')->getLocale() === 'ar' ? 'ar' : 'en') ?>;
     const isCompactViewport = calendarEl.getBoundingClientRect().width < 680;
-    document.getElementById('calendar-filter-panel').open = !isCompactViewport;
-    document.getElementById('calendar-context-panel').open = !isCompactViewport;
-    const disclosurePanels = ['calendar-filter-panel','calendar-context-panel'].map(id=>document.getElementById(id));
-    const manuallyToggledPanels = new WeakSet();
-    disclosurePanels.forEach(panel=>{panel.querySelector('summary').addEventListener('click',()=>manuallyToggledPanels.add(panel));panel.addEventListener('focusin',()=>manuallyToggledPanels.add(panel));});
     let calendarLayoutCompact = isCompactViewport;
     const getCalendarHeight = function() {
         const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 720;
@@ -259,7 +254,6 @@ document.addEventListener('DOMContentLoaded', function() {
             const nextHeight = getCalendarHeight();
             const compact = calendarEl.getBoundingClientRect().width < 680;
             if (compact !== calendarLayoutCompact) {
-                disclosurePanels.forEach(panel=>{if(!manuallyToggledPanels.has(panel))panel.open=!compact;});
                 calendar.setOption('headerToolbar',{left:'prev,next today',center:'title',right:compact?'listDay,timeGridDay':'dayGridMonth,timeGridWeek,timeGridDay,listDay'});
                 calendarLayoutCompact=compact;
             }

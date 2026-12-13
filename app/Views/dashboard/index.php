@@ -155,7 +155,7 @@ $studioAccepted = $accepted_treatment_queue ?? [];
               <div class="visit-header-row" aria-hidden="true">
                 <div class="col-head col-head-time"><?= esc(lang('Studio.time')) ?> (<?= esc(lang('Studio.duration')) ?>)</div>
                 <div class="col-head col-head-identity"><?= esc(lang('Studio.name')) ?></div>
-                <div class="col-head col-head-resource"><?= esc(lang('Studio.resource')) ?></div>
+                <div class="col-head col-head-resource"><?= esc(lang('DoctorScheduling.doctorRequired')) ?></div>
                 <div class="col-head col-head-status"><?= esc(lang('Studio.status')) ?></div>
                 <div class="col-head col-head-action visit-action-head"><?= esc(lang('Studio.actions')) ?></div>
               </div>
@@ -353,15 +353,13 @@ $studioAccepted = $accepted_treatment_queue ?? [];
         </div>
       </div>
 
-      <!-- Mobile Collapsible Disclosure -->
-      <details class="attention-disclosure" open>
-        <summary class="attention-summary">
+      <section class="attention-disclosure">
+        <h3 class="attention-summary">
           <span class="flex items-center gap-2">
             <?= $studioIcon('chart') ?>
             <span><?= esc(lang('Studio.attention')) ?></span>
           </span>
-          <?= $studioIcon('down') ?>
-        </summary>
+        </h3>
         <div class="attention-disclosure-body">
           <?php foreach ([
             ['examinations', 'examination?documentation=ready_to_sign', 'notes', (int)($studioDocs['ready_to_sign_count'] ?? 0)],
@@ -377,7 +375,7 @@ $studioAccepted = $accepted_treatment_queue ?? [];
             </a>
           <?php endforeach; ?>
         </div>
-      </details>
+      </section>
 
       <!-- Recent Patients Access (Preserved context and permissions) -->
       <?php if ($v4Can('patients', 'view')): ?>

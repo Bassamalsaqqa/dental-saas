@@ -10,25 +10,6 @@ use CodeIgniter\Test\CIUnitTestCase;
 /** Mocked connections only: no SQL, HTTP or service startup. */
 final class ClinicSchedulingActivationTest extends CIUnitTestCase
 {
-    public function testReadinessRejectsSchemaDoctorsAndInactiveRooms(): void
-    {
-        foreach (['schemaMissing', 'doctorsMissing', 'roomsMissing', 'ready'] as $case) {
-            $db = $this->createMock(BaseConnection::class);
-            $directory = $this->createMock(ProviderDirectoryService::class);
-            $directory->method('isSchemaReadyForMode')->with('clinic_only')->willReturn($case !== 'schemaMissing');
-            $directory->method('listForClinic')->with(7)->willReturn($case === 'doctorsMissing' ? [['is_bookable'=>false]] : [['is_bookable'=>true]]);
-            $db->method('tableExists')->with('clinic_rooms')->willReturn(true);
-            $result = $this->createMock(BaseResult::class);
-            $result->method('getResultArray')->willReturn([['id'=>1,'is_active'=>$case === 'ready' ? 1 : 0]]);
-            $db->method('query')->willReturn($result);
-            $impact = new ScheduleImpactService($db, null, $directory);
-            try {
-                $impact->assertClinicOnlyResources(7);
-                self::assertSame('ready', $case);
-            } catch (\DomainException $error) { self::assertSame($case, $error->getMessage()); }
-        }
-    }
-
     private function harness(string $failure = ''): array
     {
         $db = $this->createMock(BaseConnection::class);
@@ -50,19 +31,18 @@ final class ClinicSchedulingActivationTest extends CIUnitTestCase
         $builder->method('where')->willReturnSelf();$builder->method('get')->willReturn($result);
         $builder->method('insert')->willReturnCallback(function ($payload) use ($events) { $events[]=['write'=>$payload['setting_key']];return true; });
         $db->method('table')->willReturn($builder);
-        $dto=['scheduling_mode'=>'clinic_only','dynamic_doctor_scheduling_enabled'=>'1','working_hours_start'=>'09:00','working_hours_end'=>'17:00','working_days'=>['monday'],'appointment_duration'=>'30'];
+        $dto=['working_hours_start'=>'09:00','working_hours_end'=>'17:00','working_days'=>['monday'],'appointment_duration'=>'30'];
         $impact=$this->createMock(ScheduleImpactService::class);
         $impact->method('lockState')->willReturnCallback(function () use ($events) {$events[]='lock';});
         $impact->method('validateProposedHoursDto')->willReturn($dto);
-        $impact->method('generateReport')->willReturn(['after_conflicts_count'=>0]);
+        $impact->method('generateReport')->willReturn(['after_conflicts_count'=>1]);
         $impact->method('validateProofAndDispositions')->willReturnCallback(function (...$args) use ($events,$failure) {
-            $events[]='proof'; return $failure === 'staleProof' ? 'staleProof' : null;
+            $events[]='proof'; return in_array($failure, ['staleProof','missingProof'], true) ? $failure : null;
         });
         $impact->method('recordAuditEvidence')->willReturnCallback(function () use ($events) {$events[]='impactAudit';});
         $impact->method('consumeProof')->willReturnCallback(function () use ($events) {$events[]='consume';});
         $service=new class($db,$impact) extends ClinicSchedulingConfigurationService {
             public $events; public string $failure;
-            protected function isSchemaReadyForMode(string $mode): bool { return $this->failure !== 'schemaMissing'; }
             protected function canEditScheduling(BaseConnection $db,int $clinicId,int $actorId): bool { $this->events[]='authority';return $this->failure !== 'forbidden'; }
             protected function auditHours(int $clinicId,int $actorId,bool $enabled): void { $this->events[]='audit';if($this->failure==='audit')throw new \RuntimeException('Audit failed'); }
         };
@@ -70,7 +50,7 @@ final class ClinicSchedulingActivationTest extends CIUnitTestCase
         return [$service,$dto,$events];
     }
 
-    public function testActivationWritesOnlyHoursAndModeAfterProofAndAuditsBeforeCommit(): void
+    public function testWritesOnlyHoursAfterProofAndAuditsBeforeCommit(): void
     {
         [$service,$dto,$events]=$this->harness();
         $result=$service->configureHours(7,$dto,11,['token'=>str_repeat('a',64),'acknowledged'=>true]);
@@ -84,14 +64,13 @@ final class ClinicSchedulingActivationTest extends CIUnitTestCase
 
     public function testAuthorityMissingProofStaleProofAndAuditFailureRollBack(): void
     {
-        foreach (['forbidden','schemaMissing','missingProof','staleProof','audit'] as $failure) {
+        foreach (['forbidden','missingProof','staleProof','audit'] as $failure) {
             [$service,$dto,$events]=$this->harness($failure);
             $proof=$failure==='missingProof'?null:['token'=>str_repeat('a',64),'acknowledged'=>true];
             $result=$service->configureHours(7,$dto,11,$proof);
             self::assertFalse($result['success'],$failure);
             $all=$events->getArrayCopy();self::assertSame('rollback',end($all));
             self::assertNotContains('commit',$all);self::assertNotContains('consume',$all);
-            if ($failure==='missingProof') self::assertNotContains('proof',$all);
             if ($failure!=='audit') self::assertSame([],array_filter($all,'is_array'));
         }
     }

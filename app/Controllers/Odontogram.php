@@ -143,7 +143,7 @@ class Odontogram extends BaseController
             ? $this->odontogramModel->getEffectiveOdontogramForExamination((int) $patientId, $examinationId)
             : $this->odontogramModel->getOdontogramByPatient($patientId);
         $data = [
-            'title' => 'Odontogram - ' . $patient['first_name'] . ' ' . $patient['last_name'],
+            'title' => lang('Studio.chart') . ' · ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'patient' => $patient,
             'odontogram' => $odontogram,
             'condition_types' => $this->odontogramModel->getConditionTypes(),

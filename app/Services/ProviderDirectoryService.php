@@ -20,41 +20,20 @@ class ProviderDirectoryService
         $this->db = $db ?? Database::connect();
     }
 
-    /**
-     * Check if dynamic doctor scheduling is enabled for a clinic.
-     * Explicit clinic DB read, no session or bearer fallback.
-     */
-    public function isEnabled(int $clinicId): bool
-    {
-        if ($clinicId <= 0) {
-            return false;
-        }
-
-        return (new ClinicSchedulingSettings($this->db))->implementedMode($clinicId) !== ClinicSchedulingSettings::MODE_LEGACY;
-
-    }
-
-    /**
-     * Check if the dynamic doctor scheduling database schema is present.
-     */
     public function isSchemaReady(): bool
     {
         return $this->db->tableExists('clinic_provider_profiles')
             && $this->db->fieldExists('provider_user_id', 'appointments');
     }
 
-    /** Schema readiness alone never activates a mode or certifies booking integration. */
-    public function isSchemaReadyForMode(string $mode): bool
+    public function bookingSchemaReady(): bool
     {
-        ClinicSchedulingSettings::resolveMode($mode);
-        if ($mode === ClinicSchedulingSettings::MODE_LEGACY) return true;
-        return $this->isSchemaReady() && ($mode !== ClinicSchedulingSettings::MODE_CLINIC_ONLY
-            || (new ClinicRoomSchema($this->db))->isReady());
+        return $this->isSchemaReady() && (new ClinicRoomSchema($this->db))->isReady();
     }
 
     /**
      * List all eligible providers for a clinic.
-     * Exclude super_admin/foreign/inactive roles, inactive users/memberships/clinics.
+     * Exclude super_admin/foreign/inactive roles, inactive memberships/clinics.
      * Canonical doctors auto-eligible without profile.
      */
     public function listForClinic(int $clinicId, bool $forUpdate = false, ?int $onlyUserId = null): array
@@ -63,10 +42,9 @@ class ProviderDirectoryService
             return [];
         }
 
-        $enabled = $this->isEnabled($clinicId);
         $schemaReady = $this->isSchemaReady();
 
-        if ($enabled && !$schemaReady) {
+        if (!$schemaReady) {
             throw new \RuntimeException('DYNAMIC_SCHEDULING_SCHEMA_NOT_READY: Dynamic doctor scheduling is enabled but database schema is missing.');
         }
 
@@ -92,7 +70,6 @@ class ProviderDirectoryService
                 users.first_name,
                 users.last_name,
                 users.email,
-                users.active,
                 clinic_users.role_id,
                 roles.name as role_name,
                 roles.slug as role_slug,
@@ -105,7 +82,6 @@ class ProviderDirectoryService
             ->join('roles', 'roles.id = clinic_users.role_id', 'inner')
             ->where('clinic_users.clinic_id', $clinicId)
             ->where('clinic_users.status', 'active')
-            ->where('users.active', 1)
             ->where('roles.is_active', 1)
             ->where('roles.slug !=', 'super_admin')
             ->groupStart()
@@ -116,10 +92,7 @@ class ProviderDirectoryService
         if ($schemaReady) {
             $builder->select('
                 cpp.id as profile_id,
-                cpp.is_bookable,
-                cpp.is_clinician,
-                cpp.weekly_hours_json,
-                cpp.exceptions_json
+                cpp.is_clinician
             ');
             $builder->join('clinic_provider_profiles cpp', "cpp.clinic_id = {$clinicId} AND cpp.user_id = users.id", 'left');
         }
@@ -151,26 +124,6 @@ class ProviderDirectoryService
             }
 
             $hasProfile = $schemaReady && !empty($row['profile_id']);
-            $isBookable = true;
-            $isClinician = false;
-            $weeklyHours = null;
-            $exceptions = null;
-
-            if ($hasProfile) {
-                $isBookable = ((int) ($row['is_bookable'] ?? 1) === 1);
-                $isClinician = ((int) ($row['is_clinician'] ?? 0) === 1);
-                if (!empty($row['weekly_hours_json'])) {
-                    $decoded = json_decode($row['weekly_hours_json'], true);
-                    if (!is_array($decoded)) { throw new \DomainException('Invalid provider availability configuration.'); }
-                    $weeklyHours = $decoded;
-                }
-                if (!empty($row['exceptions_json'])) {
-                    $decoded = json_decode($row['exceptions_json'], true);
-                    if (!is_array($decoded)) { throw new \DomainException('Invalid provider availability configuration.'); }
-                    $exceptions = $decoded;
-                }
-            }
-
             $providers[] = [
                 'user_id'       => (int) $row['user_id'],
                 'name'          => $name,
@@ -180,11 +133,11 @@ class ProviderDirectoryService
                 'role_id'       => (int) $row['role_id'],
                 'role_name'     => (string) ($row['role_name'] ?? ''),
                 'role_slug'     => $roleSlug,
-                'is_bookable'   => $isBookable,
-                'is_clinician'  => $isClinician,
+                'is_bookable'   => true,
+                'is_clinician'  => $hasExplicitClinician,
                 'has_profile'   => $hasProfile,
-                'weekly_hours'  => $weeklyHours,
-                'exceptions'    => $exceptions,
+                'weekly_hours'  => null,
+                'exceptions'    => null,
             ];
         }
 
@@ -246,7 +199,7 @@ class ProviderDirectoryService
     private static function unavailableBookingContext(?string $resolvedMode, string $errorType): array
     {
         return [
-            'enabled'       => $resolvedMode !== null && $resolvedMode !== ClinicSchedulingSettings::MODE_LEGACY,
+            'enabled'       => $resolvedMode !== null,
             'mode'          => $resolvedMode,
             'unavailable'   => true,
             'rooms'         => [],
@@ -260,12 +213,11 @@ class ProviderDirectoryService
     private function resolveBookingContext(int $clinicId, ?string &$resolvedMode = null): array
     {
         $settings = new ClinicSchedulingSettings($this->db);
-        $mode = $settings->implementedMode($clinicId);
+        $mode = $settings->mode($clinicId);
         $resolvedMode = $mode;
-        $enabled = $mode !== ClinicSchedulingSettings::MODE_LEGACY;
         $schemaReady = $this->isSchemaReady();
         $rooms = [];
-        if ($mode === ClinicSchedulingSettings::MODE_CLINIC_ONLY && $schemaReady) {
+        if ($schemaReady) {
             try {
                 $rooms = (new ClinicRoomDirectoryService($this->db))->listActive($clinicId);
             } catch (\DomainException $e) {
@@ -275,18 +227,16 @@ class ProviderDirectoryService
                 $schemaReady = false;
             }
         }
-        $providers = ($enabled && $schemaReady && $clinicId > 0)
-            ? array_values(array_filter($this->fetchProvidersForClinic($clinicId, $schemaReady), static fn(array $provider): bool => $provider['is_bookable'] === true))
-            : [];
+        $providers = $schemaReady ? $this->fetchProvidersForClinic($clinicId, true) : [];
 
         return [
-            'enabled'       => $enabled,
+            'enabled'       => true,
             'mode'          => $mode,
             'unavailable'   => false,
             'rooms'         => $rooms,
             'schema_ready'  => $schemaReady,
             'providers'     => $providers,
-            'chair_options' => $enabled ? [] : $settings->chairs($clinicId),
+            'chair_options' => [],
         ];
     }
 }

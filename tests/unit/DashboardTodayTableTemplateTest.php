@@ -509,7 +509,7 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
         $this->assertSame('No matching records.', trim($emptyPs->item(0)->textContent));
     }
 
-    public function testThreeCanonicalAttentionQueuesInDesktopRailAndMobileDisclosure(): void
+    public function testThreeCanonicalAttentionQueuesInDesktopRailAndMobileSection(): void
     {
         [$html, $dom, $xpath] = $this->renderDashboardView('all_stages', true, 'en');
 
@@ -517,9 +517,9 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
         $rail = $xpath->query('//div[contains(@class,"attention-rail")]');
         $this->assertSame(1, $rail->length, 'Desktop attention rail must exist.');
 
-        // Mobile attention disclosure exists
-        $disclosure = $xpath->query('//details[contains(@class,"attention-disclosure")]');
-        $this->assertSame(1, $disclosure->length, 'Mobile attention collapsible disclosure must exist.');
+        // Mobile queues are directly visible
+        $disclosure = $xpath->query('//section[contains(@class,"attention-disclosure")]');
+        $this->assertSame(1, $disclosure->length, 'Mobile queues must be visible without expanding a panel.');
 
         // Check 3 canonical queue links are present in both
         $railLinks = $xpath->query('.//a[contains(@class,"attention-queue-link")]', $rail->item(0));

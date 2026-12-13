@@ -49,6 +49,9 @@ The dashboard visual anchor at `99c9ecb` established the accepted forest/sage id
 Authoritative deployed tokens are defined in `public/assets/css/studio-theme.css` (`--color-frame`, `--color-action`, `--color-canvas`, `--color-surface`, `--color-ink`, `--color-selected`, and shadcn semantic aliases `--primary`, `--card`, `--border`, etc.). Proposed design directions evaluated in current studies remain proposals until reviewed and approved.
 
 ### Operator clarity & button philosophy (Owner latest intent)
+
+Follow [PRODUCT.md](PRODUCT.md) for workflow decisions. Keep one visible level of tabs, direct actions and readable records. Display the room count from the named active rooms. Offer a searchable doctor and room choice for booking. Show clinical authorship, treating doctor and payment roles separately. Use the same filled controls, visible focus and mirrored reading order on small screens.
+
 - Reserve forest for primary actions. Use the shared sage secondary fill for supporting actions, row tools, search and command results. Darken it on hover and use the frame pair while pressed. Disabled controls retain legible muted text. Remove permanent button strokes, retain field boundaries and show the focus ring for keyboard input. Check adjacent backgrounds and icons in both reading directions.
 
 - The entire application must be easy to navigate and operate for a roughly 65-year-old nontechnical operator with a short attention span. Question every workflow and default; optimize the shortest safe completion path.

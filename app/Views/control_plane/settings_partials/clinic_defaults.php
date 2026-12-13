@@ -12,7 +12,6 @@
             <input type="hidden" name="default_working_days[]" value="<?= esc($hiddenDay) ?>">
         <?php endforeach; ?>
         <input type="hidden" name="default_appointment_duration" value="<?= esc((int) ($settings['default_appointment_duration'] ?? 30)) ?>">
-        <input type="hidden" name="default_booking_chair_max" value="<?= esc((int) ($settings['default_booking_chair_max'] ?? 3)) ?>">
 
         <div class="settings-fields">
 <div class="form-field">
@@ -139,7 +138,7 @@
 <input type="hidden" name="default_currency" value="<?= esc($settings['default_currency']??'ILS','attr') ?>">
 <input type="hidden" name="default_currency_position" value="<?= esc($settings['default_currency_position']??'after','attr') ?>">
 <div class="settings-fields">
-<?php $settingField('default_working_hours_start','Opens','time','required data-clinic-time="1"');$settingField('default_working_hours_end','Closes','time','required data-clinic-time="1"');$settingField('default_appointment_duration','Slot','number','required min="15" max="479"');$settingField('default_booking_chair_max','Chairs','number','required min="1" max="3"'); ?>
+<?php $settingField('default_working_hours_start','Opens','time','required data-clinic-time="1"');$settingField('default_working_hours_end','Closes','time','required data-clinic-time="1"');$settingField('default_appointment_duration','Slot','number','required min="15" max="479"'); ?>
 </div>
 <fieldset class="settings-days">
 <legend>

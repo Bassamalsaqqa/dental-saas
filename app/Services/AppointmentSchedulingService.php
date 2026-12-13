@@ -31,7 +31,6 @@ class AppointmentSchedulingService
     protected ActivityLogger $activityLogger;
     protected WhatsAppWorkflowService $whatsAppWorkflowService;
     protected ProviderDirectoryService $directoryService;
-    protected ProviderScheduleService $scheduleService;
     protected ClinicSchedulingSettings $clinicSettings;
 
     public function __construct(
@@ -42,7 +41,6 @@ class AppointmentSchedulingService
         ?ActivityLogger $activityLogger = null,
         ?WhatsAppWorkflowService $whatsAppWorkflowService = null,
         ?ProviderDirectoryService $directoryService = null,
-        ?ProviderScheduleService $scheduleService = null
     ) {
         $this->db = $db ?? Database::connect();
         $this->permissionService = $permissionService ?? new PermissionService($this->db);
@@ -51,7 +49,6 @@ class AppointmentSchedulingService
         $this->activityLogger = $activityLogger ?? new ActivityLogger();
         $this->whatsAppWorkflowService = $whatsAppWorkflowService ?? new WhatsAppWorkflowService();
         $this->directoryService = $directoryService ?? new ProviderDirectoryService($this->db);
-        $this->scheduleService = $scheduleService ?? new ProviderScheduleService($this->db, $this->permissionService);
         $this->clinicSettings = new ClinicSchedulingSettings($this->db);
     }
 
@@ -425,10 +422,7 @@ class AppointmentSchedulingService
             $tz = $this->clinicSettings->timezone($validClinicId);
             $now = ClinicTemporalPolicyService::now($tz);
             $today = $now->format('Y-m-d');
-            $mode = $this->clinicSettings->mode($validClinicId);
-            $clinicOnly = $mode === ClinicSchedulingSettings::MODE_CLINIC_ONLY;
-            $dynamicEnabled = $this->directoryService->isEnabled($validClinicId);
-            $schemaReady = $clinicOnly ? $this->directoryService->isSchemaReadyForMode($mode) : $this->directoryService->isSchemaReady();
+            $schemaReady = $this->directoryService->bookingSchemaReady();
 
             if ($id !== null && !$amending) {
                 $isReschedulable = AppointmentReschedulabilityService::isReschedulable($this->db, $validClinicId, $existing, null, $now);
@@ -447,22 +441,16 @@ class AppointmentSchedulingService
                     ? ClinicSchedulingSettings::positiveInt($input['provider_user_id'])
                     : $existingProviderId;
 
-                $existingChairName = trim((string) ($existing['chair_name'] ?? ''));
-                $reqChairName = array_key_exists('chair_name', $input)
-                    ? trim((string) $input['chair_name'])
-                    : $existingChairName;
-
                 $scheduleChanged = ($reqDate !== $existing['appointment_date']
                     || $reqTime !== substr((string) $existing['appointment_time'], 0, 5)
                     || $reqDuration !== (int) $existing['duration']
                     || $reqProviderId !== $existingProviderId
-                    || (!$dynamicEnabled && $reqChairName !== $existingChairName)
                     || (array_key_exists('room_id', $input)
                         && ClinicSchedulingSettings::positiveInt($input['room_id']) !== ClinicSchedulingSettings::positiveInt($existing['room_id'] ?? null)));
 
                 $metaChanged = $reqType !== (string) $existing['appointment_type'];
 
-                if (!$isReschedulable || (!$scheduleChanged && !$metaChanged) || (!$dynamicEnabled && $existingProviderId !== null)) {
+                if (!$isReschedulable || (!$scheduleChanged && !$metaChanged)) {
                     // Locked visit: reject changed schedule, type, provider, or chair
                     if ($scheduleChanged || $metaChanged) {
                         $this->db->transRollback();
@@ -582,160 +570,98 @@ class AppointmentSchedulingService
                 ];
             }
 
-            // 17. Dynamic scheduling vs Legacy mode validation
-            $providerUserId = null;
-            $chairNameSnapshot = '';
-            $roomId = $amending ? ClinicSchedulingSettings::positiveInt($existing['room_id'] ?? null) : null;
-            $roomNameSnapshot = $amending ? ($existing['room_name_snapshot'] ?? null) : null;
+            // 17. Validate the doctor and room against clinic hours
+            if (!$schemaReady) {
+                $this->db->transRollback();
+                return [
+                    'success' => false,
+                    'code'    => 'SCHEMA_NOT_READY',
+                    'message' => 'Dynamic scheduling is enabled but database schema is not installed.',
+                ];
+            }
 
-            if ($dynamicEnabled) {
-                if (!$schemaReady) {
-                    $this->db->transRollback();
-                    return [
-                        'success' => false,
-                        'code'    => 'SCHEMA_NOT_READY',
-                        'message' => 'Dynamic scheduling is enabled but database schema is not installed.',
-                    ];
-                }
+            $rawProvId = array_key_exists('provider_user_id', $input)
+                ? $input['provider_user_id'] : ($input['provider_user_id'] ?? ($existing['provider_user_id'] ?? null));
+            $providerUserId = ClinicSchedulingSettings::positiveInt($rawProvId);
+            if ($providerUserId === null) {
+                $this->db->transRollback();
+                return [
+                    'success' => false,
+                    'code'    => 'PROVIDER_REQUIRED',
+                    'message' => 'A doctor/provider selection is required.',
+                ];
+            }
 
-                $rawProvId = $clinicOnly && array_key_exists('provider_user_id', $input)
-                    ? $input['provider_user_id'] : ($input['provider_user_id'] ?? ($existing['provider_user_id'] ?? null));
-                $providerUserId = ClinicSchedulingSettings::positiveInt($rawProvId);
-                if ($providerUserId === null) {
-                    $this->db->transRollback();
-                    return [
-                        'success' => false,
-                        'code'    => 'PROVIDER_REQUIRED',
-                        'message' => 'A doctor/provider selection is required.',
-                    ];
-                }
+            // Preserve existing snapshot when same provider ID; otherwise query bookable provider
+            $existingProvId = ($existing !== null && isset($existing['provider_user_id']) && $existing['provider_user_id'] !== null)
+                ? (int) $existing['provider_user_id']
+                : null;
 
-                // Preserve existing snapshot when same provider ID; otherwise query bookable provider
-                $existingProvId = ($existing !== null && isset($existing['provider_user_id']) && $existing['provider_user_id'] !== null)
-                    ? (int) $existing['provider_user_id']
-                    : null;
+            $provider = $this->directoryService->findBookable($validClinicId, $providerUserId, true);
+            if (!$provider) {
+                $this->db->transRollback();
+                return [
+                    'success' => false,
+                    'code'    => 'PROVIDER_NOT_AVAILABLE',
+                    'message' => 'The selected doctor is not available or not bookable.',
+                ];
+            }
 
-                $provider = $this->directoryService->findBookable($validClinicId, $providerUserId, false);
-                if (!$provider) {
-                    $this->db->transRollback();
-                    return [
-                        'success' => false,
-                        'code'    => 'PROVIDER_NOT_AVAILABLE',
-                        'message' => 'The selected doctor is not available or not bookable.',
-                    ];
-                }
-
-                // Denormalized name snapshot: never overwritten on identity rename when same provider
-                if ($existingProvId === $providerUserId && !empty($existing['chair_name'])) {
-                    $chairNameSnapshot = (string) $existing['chair_name'];
-                } else {
-                    $chairNameSnapshot = mb_substr((string) $provider['name'], 0, 100);
-                }
-
-                if ($clinicOnly) {
-                    $roomId = ClinicSchedulingSettings::positiveInt(array_key_exists('room_id', $input) ? $input['room_id'] : ($existing['room_id'] ?? null));
-                    if ($roomId === null) {
-                        $this->db->transRollback();
-                        return ['success'=>false, 'code'=>'ROOM_REQUIRED', 'message'=>'A room selection is required.'];
-                    }
-                    $room = (new ClinicRoomDirectoryService($this->db))->findActive($validClinicId, $roomId, true);
-                    if (!$room) {
-                        $this->db->transRollback();
-                        return ['success'=>false, 'code'=>'ROOM_NOT_AVAILABLE', 'message'=>'The selected room is not active in this clinic.'];
-                    }
-                    $roomNameSnapshot = ClinicSchedulingSettings::positiveInt($existing['room_id'] ?? null) === $roomId
-                        ? ($existing['room_name_snapshot'] ?? null) : mb_substr((string)$room['name'], 0, 100);
-                } elseif (array_key_exists('room_id', $input)
-                    && ClinicSchedulingSettings::positiveInt($input['room_id']) !== ClinicSchedulingSettings::positiveInt($existing['room_id'] ?? null)) {
-                    $this->db->transRollback();
-                    return ['success'=>false, 'code'=>'INVALID_ROOM', 'message'=>'Room assignment requires clinic-only mode.'];
-                }
-
-                // Clinic-only ignores advanced windows but retains eligibility and explicit bookability.
-                $effectiveWindows = $clinicOnly
-                    ? ClinicScheduleAvailabilityService::resolveClinicOnlyWindows($date, $clinicHours, $this->scheduleService->getProfile($validClinicId, $providerUserId), true)[0]
-                    : $this->scheduleService->getEffectiveSchedule($validClinicId, $providerUserId, $date);
-                if (empty($effectiveWindows)) {
-                    $this->db->transRollback();
-                    return [
-                        'success' => false,
-                        'code'    => 'PROVIDER_NOT_WORKING',
-                        'message' => 'The selected doctor is not scheduled to work on this date.',
-                    ];
-                }
-
-                $fitsWindow = false;
-                foreach ($effectiveWindows as $w) {
-                    if ($time >= $w['start'] && $endTimeStr <= $w['end']) {
-                        $fitsWindow = true;
-                        break;
-                    }
-                }
-
-                if (!$fitsWindow) {
-                    $this->db->transRollback();
-                    return [
-                        'success' => false,
-                        'code'    => 'OUTSIDE_WORKING_HOURS',
-                        'message' => 'The requested appointment time falls outside doctor working hours.',
-                    ];
-                }
-
-                // Overlap check FOR UPDATE: includes same doctor + NULL provider legacy appointments
-                $hasConflict = $reservesSlot && $this->checkDynamicOverlapsForUpdate($validClinicId, $date, $time, $duration, $providerUserId, $id, $roomId);
-                if ($hasConflict) {
-                    $this->db->transRollback();
-                    return [
-                        'success' => false,
-                        'code'    => 'SLOT_UNAVAILABLE',
-                        'room_conflict_possible' => $clinicOnly,
-                    ];
-                }
-
+            // Denormalized name snapshot: never overwritten on identity rename when same provider
+            if ($existingProvId === $providerUserId && !empty($existing['chair_name'])) {
+                $chairNameSnapshot = (string) $existing['chair_name'];
             } else {
-                if (array_key_exists('room_id', $input)
-                    && ClinicSchedulingSettings::positiveInt($input['room_id']) !== ClinicSchedulingSettings::positiveInt($existing['room_id'] ?? null)) {
-                    $this->db->transRollback();
-                    return ['success'=>false, 'code'=>'INVALID_ROOM', 'message'=>'Room assignment requires clinic-only mode.'];
-                }
-                // Legacy Mode
-                $rawChairName = trim((string) ($input['chair_name'] ?? ($existing['chair_name'] ?? '')));
-                if ($rawChairName === '') {
-                    $this->db->transRollback();
-                    return [
-                        'success' => false,
-                        'code'    => 'CHAIR_REQUIRED',
-                        'message' => 'Doctor/chair name is required in legacy mode.',
-                    ];
-                }
+                $chairNameSnapshot = mb_substr((string) $provider['name'], 0, 100);
+            }
 
-                $configuredChairs = $this->clinicSettings->chairs($validClinicId);
-                if (!in_array($rawChairName, $configuredChairs, true)) {
-                    $this->db->transRollback();
-                    return [
-                        'success' => false,
-                        'code'    => 'INVALID_CHAIR',
-                        'message' => 'Selected doctor/chair is not configured for this clinic.',
-                    ];
+            $roomId = ClinicSchedulingSettings::positiveInt(array_key_exists('room_id', $input) ? $input['room_id'] : ($existing['room_id'] ?? null));
+            if ($roomId === null) {
+                $this->db->transRollback();
+                return ['success'=>false, 'code'=>'ROOM_REQUIRED', 'message'=>'A room selection is required.'];
+            }
+            $room = (new ClinicRoomDirectoryService($this->db))->findActive($validClinicId, $roomId, true);
+            if (!$room) {
+                $this->db->transRollback();
+                return ['success'=>false, 'code'=>'ROOM_NOT_AVAILABLE', 'message'=>'The selected room is not active in this clinic.'];
+            }
+            $roomNameSnapshot = ClinicSchedulingSettings::positiveInt($existing['room_id'] ?? null) === $roomId
+                ? ($existing['room_name_snapshot'] ?? null) : mb_substr((string)$room['name'], 0, 100);
+
+            $effectiveWindows = ClinicScheduleAvailabilityService::resolveClinicOnlyWindows($date, $clinicHours, null, true)[0];
+            if (empty($effectiveWindows)) {
+                $this->db->transRollback();
+                return [
+                    'success' => false,
+                    'code'    => 'PROVIDER_NOT_WORKING',
+                    'message' => 'The clinic is closed on this date.',
+                ];
+            }
+
+            $fitsWindow = false;
+            foreach ($effectiveWindows as $w) {
+                if ($time >= $w['start'] && $endTimeStr <= $w['end']) {
+                    $fitsWindow = true;
+                    break;
                 }
+            }
 
-                $chairNameSnapshot = $rawChairName;
+            if (!$fitsWindow) {
+                $this->db->transRollback();
+                return [
+                    'success' => false,
+                    'code'    => 'OUTSIDE_WORKING_HOURS',
+                    'message' => 'The requested appointment time falls outside clinic hours.',
+                ];
+            }
 
-                // Never erase populated provider on feature off!
-                $providerUserId = ($existing !== null && isset($existing['provider_user_id']) && $existing['provider_user_id'] !== null)
-                    ? (int) $existing['provider_user_id']
-                    : null;
-
-                // Legacy overlap check FOR UPDATE
-                $hasLegacyConflict = $reservesSlot && $this->checkLegacyOverlapsForUpdate($validClinicId, $date, $time, $duration, $chairNameSnapshot, $id);
-                if ($hasLegacyConflict) {
-                    $this->db->transRollback();
-                    return [
-                        'success' => false,
-                        'code'    => 'SLOT_UNAVAILABLE',
-                        'message' => 'The selected doctor is not available for this time slot.',
-                    ];
-                }
+            $hasConflict = $reservesSlot && $this->checkDynamicOverlapsForUpdate($validClinicId, $date, $time, $duration, $providerUserId, $id, $roomId);
+            if ($hasConflict) {
+                $this->db->transRollback();
+                return [
+                    'success' => false,
+                    'code'    => 'SLOT_UNAVAILABLE',
+                    'room_conflict_possible' => true,
+                ];
             }
 
             // 18. Persist Appointment
@@ -752,14 +678,9 @@ class AppointmentSchedulingService
                 'updated_at'       => $now,
             ];
 
-            if ($schemaReady) {
-                $appointmentData['provider_user_id'] = $providerUserId;
-            }
-
-            if ($clinicOnly) {
-                $appointmentData['room_id'] = $roomId;
-                $appointmentData['room_name_snapshot'] = $roomNameSnapshot;
-            }
+            $appointmentData['provider_user_id'] = $providerUserId;
+            $appointmentData['room_id'] = $roomId;
+            $appointmentData['room_name_snapshot'] = $roomNameSnapshot;
 
             $appointmentId = null;
 
@@ -809,7 +730,7 @@ class AppointmentSchedulingService
                     'prior_schedule' => json_encode($prior, JSON_THROW_ON_ERROR),
                     'appointment_date' => $date, 'appointment_time' => $time, 'duration' => $duration,
                     'provider_user_id' => $providerUserId, 'chair_name' => $chairNameSnapshot,
-                    'legacy_chair_name' => $dynamicEnabled ? null : $chairNameSnapshot,
+                    'legacy_chair_name' => null,
                     'room_id' => $roomId, 'room_name_snapshot' => $roomNameSnapshot,
                     'timezone' => $tz->getName(),
                     'start_utc' => gmdate('Y-m-d H:i:s', $start->getTimestamp()),
@@ -976,285 +897,103 @@ class AppointmentSchedulingService
             return [];
         }
 
-        $mode = $this->clinicSettings->mode($validClinicId);
-        $dynamicEnabled = $mode !== ClinicSchedulingSettings::MODE_LEGACY;
-        $clinicOnly = $mode === ClinicSchedulingSettings::MODE_CLINIC_ONLY;
-        if ($dynamicEnabled && !$this->directoryService->isSchemaReadyForMode($mode)) {
-            if ($requireBookableResources) {
-                throw new DomainException('SCHEMA_NOT_READY');
-            }
+        if ($chairName !== null && $chairName !== '' && !$providerUserId) {
+            if ($requireBookableResources) throw new DomainException('INVALID_CHAIR');
             return [];
         }
-
-        if ($requireBookableResources && !$clinicOnly && $roomId !== null) {
-            throw new DomainException('RESOURCE_UNAVAILABLE');
-        }
-
-        $provider = null;
-        $validProvId = null;
-        if ($dynamicEnabled) {
-            $validProvId = ClinicSchedulingSettings::positiveInt($providerUserId);
-            $provider = $validProvId === null ? null : $this->directoryService->findBookable($validClinicId, $validProvId);
-            if (!$provider || ($clinicOnly && ($roomId === null || !(new ClinicRoomDirectoryService($this->db))->findActive($validClinicId, $roomId)))) {
-                if ($requireBookableResources) {
-                    throw new DomainException('RESOURCE_UNAVAILABLE');
-                }
-                return [];
-            }
-        }
-
-        if ($upcomingOnly && $dynamicEnabled && $date < $today) {
+        $context = $this->directoryService->getBookingContext($validClinicId);
+        if (empty($context['schema_ready'])) {
+            if ($requireBookableResources) throw new DomainException('SCHEMA_NOT_READY');
             return [];
         }
-
-        if ($dynamicEnabled) {
-            $effectiveWindows = $clinicOnly
-                ? ClinicScheduleAvailabilityService::resolveClinicOnlyWindows($date, $this->clinicSettings->hours($validClinicId), $this->scheduleService->getProfile($validClinicId, $validProvId), true)[0]
-                : $this->scheduleService->getEffectiveSchedule($validClinicId, $validProvId, $date);
-            if (empty($effectiveWindows)) {
-                return [];
-            }
-
-            // Fetch blocking appointments for this provider + legacy unassigned
-            $schedule = new AppointmentEffectiveSchedule($this->db);
-            $builder = $schedule->builder(clinicId: $validClinicId, start: $date, end: $date)
-                ->select('appointment_time, duration')
-                ->where('clinic_id', $validClinicId)
-                ->where('appointment_date', $date)
-                ->groupStart()
-                    ->where('provider_user_id', $validProvId)
-                    ->orWhere('provider_user_id IS NULL', null, false);
-            if ($clinicOnly) $builder->orWhere('room_id', $roomId)->orWhere('room_id IS NULL', null, false);
-            $builder->groupEnd();
-            $schedule->restrictParticipation($builder);
-
-            if ($validExcludeId !== null) {
-                $builder->where('id !=', $validExcludeId);
-            }
-
-            $appointments = $builder->get()->getResultArray();
-            $slotIncrement = 15;
-            $timeSlots = [];
-
-            foreach ($effectiveWindows as $window) {
-                $wStartMin = ((int) substr($window['start'], 0, 2) * 60) + (int) substr($window['start'], 3, 2);
-                $wEndMin = ((int) substr($window['end'], 0, 2) * 60) + (int) substr($window['end'], 3, 2);
-
-                for ($currMin = $wStartMin; ($currMin + $validDuration) <= $wEndMin; $currMin += $slotIncrement) {
-                    $slotTime = sprintf('%02d:%02d', intdiv($currMin, 60), $currMin % 60);
-
-                    // Future treatment commitments require upcoming slots.
-                    if ($upcomingOnly && $date === $today && !ClinicTemporalPolicyService::isUpcoming($date, $slotTime, $validDuration, $tz, $now)) {
-                        continue;
-                    }
-
-                    // Skip DST gap invalid intervals
-                    if ($this->validateDateTimeDurationDst($validClinicId, $date, $slotTime, $validDuration) !== null) {
-                        continue;
-                    }
-
-                    $hasOverlap = ClinicScheduleAvailabilityService::hasBlockingOverlap($appointments, $date, $slotTime, $validDuration, $tz);
-
-                    if (!$hasOverlap) {
-                        $timeSlots[] = [
-                            'value'              => $slotTime,
-                            'display'            => function_exists('formatTime') ? formatTime($slotTime) : $slotTime,
-                            'remaining_capacity' => 1,
-                            'chair_capacity'     => 1,
-                            'chair_name'         => $provider['name'],
-                            'provider_user_id'   => $validProvId,
-                            'doctor_name'        => $provider['name'],
-                            'room_id'            => $roomId,
-                        ];
-                    }
-                }
-            }
-
-            return $timeSlots;
-        }
-
-        // Legacy mode slot generation
-        $cleanChairName = trim((string) $chairName);
-        $configuredChairs = $this->clinicSettings->chairs($validClinicId);
-        $configuredSet = array_values(array_unique($configuredChairs));
-        if ($requireBookableResources && $cleanChairName === '') {
-            throw new DomainException('CHAIR_REQUIRED');
-        }
-        if ($cleanChairName !== '' && !in_array($cleanChairName, $configuredSet, true)) {
-            if ($requireBookableResources) {
-                throw new DomainException('INVALID_CHAIR');
-            }
+        $validProvId = ClinicSchedulingSettings::positiveInt($providerUserId);
+        $providers = array_column($context['providers'], null, 'user_id');
+        $rooms = array_column($context['rooms'], null, 'id');
+        $provider = $providers[$validProvId] ?? null;
+        if (!$provider || !isset($rooms[$roomId])) {
+            if ($requireBookableResources) throw new DomainException('RESOURCE_UNAVAILABLE');
             return [];
         }
+        $capacity = min(count($providers), count($rooms));
+
         if ($upcomingOnly && $date < $today) {
             return [];
         }
 
-        $clinicHours = $this->clinicSettings->hours($validClinicId);
-        $dayOfWeek = strtolower(date('l', strtotime($date)));
-
-        if (!in_array($dayOfWeek, $clinicHours['days'], true)) {
+        $effectiveWindows = ClinicScheduleAvailabilityService::resolveClinicOnlyWindows(
+            $date, $this->clinicSettings->hours($validClinicId), null, true
+        )[0];
+        if (empty($effectiveWindows)) {
             return [];
         }
 
-        $wStartMin = ((int) substr($clinicHours['start'], 0, 2) * 60) + (int) substr($clinicHours['start'], 3, 2);
-        $wEndMin = ((int) substr($clinicHours['end'], 0, 2) * 60) + (int) substr($clinicHours['end'], 3, 2);
+        $appointments = $this->reservations($validClinicId, $date, $validExcludeId, false);
         $slotIncrement = 15;
-
-        $chairCount = ($cleanChairName !== '') ? 1 : max(1, count($configuredSet));
-
-        $schedule = new AppointmentEffectiveSchedule($this->db);
-        $builder = $schedule->builder(clinicId: $validClinicId, start: $date, end: $date)
-            ->select('appointment_time, duration, chair_name')
-            ->where('clinic_id', $validClinicId)
-            ->where('appointment_date', $date);
-        $schedule->restrictParticipation($builder);
-
-        if ($cleanChairName !== '') {
-            $builder->where('chair_name', $cleanChairName);
-        }
-
-        if ($validExcludeId !== null) {
-            $builder->where('id !=', $validExcludeId);
-        }
-
-        $appointments = $builder->get()->getResultArray();
         $timeSlots = [];
 
-        for ($currMin = $wStartMin; ($currMin + $validDuration) <= $wEndMin; $currMin += $slotIncrement) {
-            $slotTime = sprintf('%02d:%02d', intdiv($currMin, 60), $currMin % 60);
+        foreach ($effectiveWindows as $window) {
+            $wStartMin = ((int) substr($window['start'], 0, 2) * 60) + (int) substr($window['start'], 3, 2);
+            $wEndMin = ((int) substr($window['end'], 0, 2) * 60) + (int) substr($window['end'], 3, 2);
 
-            // Future treatment commitments require upcoming slots.
-            if ($upcomingOnly && $date === $today && !ClinicTemporalPolicyService::isUpcoming($date, $slotTime, $validDuration, $tz, $now)) {
-                continue;
-            }
+            for ($currMin = $wStartMin; ($currMin + $validDuration) <= $wEndMin; $currMin += $slotIncrement) {
+                $slotTime = sprintf('%02d:%02d', intdiv($currMin, 60), $currMin % 60);
 
-            if ($this->validateDateTimeDurationDst($validClinicId, $date, $slotTime, $validDuration) !== null) {
-                continue;
-            }
-
-            $reqStartSec = $currMin * 60;
-            $reqEndSec = ($currMin + $validDuration) * 60;
-            $busyConfigured = [];
-            $unknownOverlaps = 0;
-
-            foreach ($appointments as $apt) {
-                $aptMin = ((int) substr($apt['appointment_time'], 0, 2) * 60) + (int) substr($apt['appointment_time'], 3, 2);
-                $aptStartSec = $aptMin * 60;
-                $aptEndSec = $aptStartSec + (((int) $apt['duration']) * 60);
-
-                if ($reqStartSec < $aptEndSec && $reqEndSec > $aptStartSec) {
-                    if ($cleanChairName !== '') {
-                        $unknownOverlaps++;
-                    } else {
-                        $aptChair = trim((string) ($apt['chair_name'] ?? ''));
-                        if ($aptChair !== '' && in_array($aptChair, $configuredSet, true)) {
-                            $busyConfigured[$aptChair] = true;
-                        } else {
-                            $unknownOverlaps++;
-                        }
-                    }
+                // Future treatment commitments require upcoming slots.
+                if ($upcomingOnly && $date === $today && !ClinicTemporalPolicyService::isUpcoming($date, $slotTime, $validDuration, $tz, $now)) {
+                    continue;
                 }
-            }
 
-            $remaining = ($cleanChairName !== '')
-                ? max(0, 1 - $unknownOverlaps)
-                : max(0, $chairCount - count($busyConfigured) - $unknownOverlaps);
-            if ($remaining > 0) {
-                $timeSlots[] = [
-                    'value'              => $slotTime,
-                    'display'            => function_exists('formatTime') ? formatTime($slotTime) : $slotTime,
-                    'remaining_capacity' => $remaining,
-                    'chair_capacity'     => $chairCount,
-                    'chair_name'         => $cleanChairName,
-                ];
+                // Skip DST gap invalid intervals
+                if ($this->validateDateTimeDurationDst($validClinicId, $date, $slotTime, $validDuration) !== null) {
+                    continue;
+                }
+
+                $hasOverlap = ClinicScheduleAvailabilityService::conflicts(
+                    $appointments, $date, $slotTime, $validDuration, $tz, $validProvId, $roomId, $capacity
+                );
+
+                if (!$hasOverlap) {
+                    $timeSlots[] = [
+                        'value'              => $slotTime,
+                        'display'            => function_exists('formatTime') ? formatTime($slotTime) : $slotTime,
+                        'remaining_capacity' => 1,
+                        'chair_capacity'     => 1,
+                        'chair_name'         => $provider['name'],
+                        'provider_user_id'   => $validProvId,
+                        'doctor_name'        => $provider['name'],
+                        'room_id'            => $roomId,
+                    ];
+                }
             }
         }
 
         return $timeSlots;
     }
 
-    /**
-     * Check dynamic mode conflicts with half-open intervals [start, end) FOR UPDATE.
-     */
-    protected function checkDynamicOverlapsForUpdate(
-        int $clinicId,
-        string $date,
-        string $time,
-        int $duration,
-        int $providerUserId,
-        ?int $excludeId,
-        ?int $roomId = null
-    ): bool {
-        $schedule = new AppointmentEffectiveSchedule($this->db);
-        $source = $schedule->source($clinicId, $date, $date);
-        $participates = $schedule->participates();
-        $sql = "SELECT id, appointment_time, duration, provider_user_id
-                FROM {$source} WHERE clinic_id = ? AND appointment_date = ?
-                  AND {$participates} AND (provider_user_id = ? OR provider_user_id IS NULL)";
-
-        if ($roomId !== null) {
-            $sql = substr($sql, 0, -1) . ' OR room_id = ? OR room_id IS NULL)';
-        }
-        $params = [$clinicId, $date, $providerUserId];
-        if ($roomId !== null) $params[] = $roomId;
-
-        if ($excludeId !== null && $excludeId > 0) {
-            $sql .= ' AND id != ?';
-            $params[] = $excludeId;
-        }
-
-        $sql .= ' FOR UPDATE';
-
-        $appointments = $this->db->query($sql, $params)->getResultArray();
-
-        return ClinicScheduleAvailabilityService::hasBlockingOverlap($appointments, $date, $time, $duration, $this->clinicSettings->timezone($clinicId));
+    private function capacity(int $clinicId): int
+    {
+        $context = $this->directoryService->getBookingContext($clinicId);
+        return min(count($context['providers']), count($context['rooms']));
     }
 
-    /**
-     * Check legacy mode chair overlaps FOR UPDATE.
-     */
-    protected function checkLegacyOverlapsForUpdate(
-        int $clinicId,
-        string $date,
-        string $time,
-        int $duration,
-        string $chairName,
-        ?int $excludeId
-    ): bool {
-        $startMin = ((int) substr($time, 0, 2) * 60) + (int) substr($time, 3, 2);
-        $reqStartSec = $startMin * 60;
-        $reqEndSec = ($startMin + $duration) * 60;
-
+    private function reservations(int $clinicId, string $date, ?int $excludeId, bool $lock): array
+    {
         $schedule = new AppointmentEffectiveSchedule($this->db);
-        $source = $schedule->source($clinicId, $date, $date);
-        $participates = $schedule->participates();
-        $sql = "SELECT id, appointment_time, duration, chair_name
-                FROM {$source} WHERE clinic_id = ? AND appointment_date = ? AND chair_name = ?
-                  AND {$participates}";
+        $query = $schedule->builder(clinicId: $clinicId, start: $date, end: $date)
+            ->select('appointment_time, duration, provider_user_id, room_id')
+            ->where('clinic_id', $clinicId)->where('appointment_date', $date)->where('deleted_at', null);
+        $schedule->restrictParticipation($query);
+        if ($excludeId !== null) $query->where('id !=', $excludeId);
+        return ($lock ? $this->db->query($query->getCompiledSelect() . ' FOR UPDATE') : $query->get())->getResultArray();
+    }
 
-        $params = [$clinicId, $date, $chairName];
-
-        if ($excludeId !== null && $excludeId > 0) {
-            $sql .= ' AND id != ?';
-            $params[] = $excludeId;
-        }
-
-        $sql .= ' FOR UPDATE';
-
-        $appointments = $this->db->query($sql, $params)->getResultArray();
-
-        foreach ($appointments as $apt) {
-            $aptMin = ((int) substr($apt['appointment_time'], 0, 2) * 60) + (int) substr($apt['appointment_time'], 3, 2);
-            $aptStartSec = $aptMin * 60;
-            $aptEndSec = $aptStartSec + (((int) $apt['duration']) * 60);
-
-            if ($reqStartSec < $aptEndSec && $reqEndSec > $aptStartSec) {
-                return true;
-            }
-        }
-
-        return false;
+    protected function checkDynamicOverlapsForUpdate(int $clinicId, string $date, string $time, int $duration,
+        int $providerUserId, ?int $excludeId, ?int $roomId = null): bool
+    {
+        return ClinicScheduleAvailabilityService::conflicts(
+            $this->reservations($clinicId, $date, $excludeId, true), $date, $time, $duration,
+            $this->clinicSettings->timezone($clinicId), $providerUserId, (int) $roomId, $this->capacity($clinicId)
+        );
     }
 
     /**

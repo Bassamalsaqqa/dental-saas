@@ -115,3 +115,14 @@
         min-block-size:44px; min-inline-size:44px;
     }
 }
+
+.studio .section-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 12px;
+    font-size: var(--studio-font-17,17px);
+    color: var(--color-ink);
+}

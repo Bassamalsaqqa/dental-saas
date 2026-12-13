@@ -138,6 +138,12 @@ final class AppointmentEffectiveSchedule
             ->where('appointment_id', $appointment)->where('request_key', $key)->get()->getRowArray();
     }
 
+    public function hasPrescription(int $clinic, int $appointment): bool
+    {
+        return (bool) $this->db->table('prescriptions')->select('id')
+            ->where(['clinic_id' => $clinic, 'source_appointment_id' => $appointment])->limit(1)->get()->getRowArray();
+    }
+
     public function eligible(int $clinic, array $appointment): bool
     {
         if (!$this->writable()) {
@@ -150,9 +156,23 @@ final class AppointmentEffectiveSchedule
         if (!in_array($status, ['scheduled', 'confirmed'], true)) {
             return false;
         }
+        return $this->hasEncounter($clinic, (int) $appointment['id']);
+    }
+
+    public function deletionProtected(int $clinic, int $appointment): bool
+    {
+        return ($this->ready() && $this->head($clinic, $appointment))
+            || $this->hasEncounter($clinic, $appointment)
+            || $this->db->table('clinical_procedures')->select('id')
+                ->where(['clinic_id'=>$clinic, 'scheduled_appointment_id'=>$appointment])->limit(1)->get()->getRowArray();
+    }
+
+    public function hasEncounter(int $clinic, int $appointment): bool
+    {
+        if ($this->hasPrescription($clinic, $appointment)) return true;
         foreach (['examinations', 'clinical_procedures', 'clinical_charge_lines'] as $table) {
             if ($this->db->table($table)->select('id')->where('clinic_id', $clinic)
-                ->where('appointment_id', $appointment['id'])->limit(1)->get()->getRowArray()) {
+                ->where('appointment_id', $appointment)->limit(1)->get()->getRowArray()) {
                 return true;
             }
         }

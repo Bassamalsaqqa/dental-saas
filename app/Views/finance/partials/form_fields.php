@@ -185,12 +185,12 @@ $showOptionalDetails = old('examination_id') !== null
             <?= $advancedDetailsBody() ?>
         </div>
     <?php else: ?>
-        <details class="context-advanced" open>
-            <summary ><?= esc(lang('UI.advancedDetails')) ?></summary>
+        <section class="context-advanced">
+            <h3 class="section-heading"><?= esc(lang('UI.advancedDetails')) ?></h3>
             <div >
                 <?= $advancedDetailsBody() ?>
             </div>
-        </details>
+        </section>
     <?php endif; ?>
 
     <div class="<?= $showOptionalDetails ? '' : 'hidden' ?>" data-finance-optional>

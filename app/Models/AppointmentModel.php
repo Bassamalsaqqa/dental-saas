@@ -94,6 +94,35 @@ class AppointmentModel extends TenantAwareModel
         return $data;
     }
 
+    /** Null indicates protected evidence. Hold the same appointment lock as clinical creation. */
+    public function deleteUnlinked(int $clinic, int $id): ?bool
+    {
+        if ($clinic <= 0 || $id <= 0 || $this->db->transDepth || !$this->db->transBegin()) return false;
+        try {
+            $db = $this->db;
+            $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinic]);
+            $row = $db->query('SELECT id FROM appointments WHERE clinic_id = ? AND id = ? FOR UPDATE',
+                [$clinic, $id])->getRowArray();
+            if (!$row) {
+                $db->transRollback();
+                return false;
+            }
+            $schedule = new \App\Services\AppointmentEffectiveSchedule($db);
+            if ($schedule->deletionProtected($clinic, $id)) {
+                $db->transRollback();
+                return null;
+            }
+            if (!$this->where('clinic_id', $clinic)->delete($id) || !$db->transStatus() || !$db->transCommit()) {
+                if ($db->transDepth) $db->transRollback();
+                return false;
+            }
+            return true;
+        } catch (\Throwable $e) {
+            if ($this->db->transDepth) $this->db->transRollback();
+            throw $e;
+        }
+    }
+
     public function scheduleBuilder(?int $clinicId = null, ?string $start = null, ?string $end = null): \CodeIgniter\Database\BaseBuilder
     {
         return (new \App\Services\AppointmentEffectiveSchedule($this->db))->builder(clinicId: $clinicId, start: $start, end: $end);
@@ -402,72 +431,6 @@ class AppointmentModel extends TenantAwareModel
                 'cancelled_appointments' => 0
             ];
         }
-    }
-
-    public function checkTimeSlotAvailability($date, $time, $duration, $excludeId = null, $chairName = null, ?int $clinicId = null)
-    {
-        $clinicId = $clinicId ?? (int) (session()->get('active_clinic_id') ?? 0);
-        $cleanChairName = trim((string) $chairName);
-        try {
-            $chairs = (new \App\Services\ClinicSchedulingSettings($this->db))->chairs($clinicId);
-            $chairCount = ($cleanChairName !== '') ? 1 : max(1, count($chairs));
-        } catch (\Throwable $e) {
-            $chairCount = 1;
-        }
-        $overlapCount = $this->countOverlappingAppointments($clinicId, $date, $time, $duration, $excludeId, $cleanChairName);
-        return $overlapCount < $chairCount;
-    }
-
-    public function getSlotRemainingCapacity($date, $time, $duration, $excludeId = null, $chairName = null, ?int $clinicId = null)
-    {
-        $clinicId = $clinicId ?? (int) (session()->get('active_clinic_id') ?? 0);
-        $cleanChairName = trim((string) $chairName);
-        try {
-            $chairs = (new \App\Services\ClinicSchedulingSettings($this->db))->chairs($clinicId);
-            $chairCount = ($cleanChairName !== '') ? 1 : max(1, count($chairs));
-        } catch (\Throwable $e) {
-            $chairCount = 1;
-        }
-        $overlapCount = $this->countOverlappingAppointments($clinicId, $date, $time, $duration, $excludeId, $cleanChairName);
-
-        return max(0, $chairCount - $overlapCount);
-    }
-
-    private function countOverlappingAppointments($clinicId, $date, $time, $duration, $excludeId = null, $chairName = '')
-    {
-        if (!$clinicId) {
-            return PHP_INT_MAX;
-        }
-
-        $schedule = new \App\Services\AppointmentEffectiveSchedule($this->db);
-        $builder = $schedule->builder(clinicId: (int) $clinicId, start: $date, end: $date);
-        $builder->where('clinic_id', $clinicId);
-        $builder->where('appointments.appointment_date', $date);
-        $builder->where($schedule->participates(), null, false);
-        if ($chairName !== '') {
-            $builder->where('chair_name', $chairName);
-        }
-
-        if ($excludeId) {
-            $builder->where('id !=', $excludeId);
-        }
-
-        $appointments = $builder->get()->getResultArray();
-
-        $requestedStart = strtotime($time);
-        $requestedEnd = $requestedStart + ($duration * 60);
-        $overlapCount = 0;
-
-        foreach ($appointments as $appointment) {
-            $appointmentStart = strtotime($appointment['appointment_time']);
-            $appointmentEnd = $appointmentStart + ((int) $appointment['duration'] * 60);
-
-            if (($requestedStart < $appointmentEnd) && ($requestedEnd > $appointmentStart)) {
-                $overlapCount++;
-            }
-        }
-
-        return $overlapCount;
     }
 
     /**

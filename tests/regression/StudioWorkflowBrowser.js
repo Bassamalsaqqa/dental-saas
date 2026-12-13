@@ -7,6 +7,7 @@
     const check = (condition, rule) => { if (!condition) failures.push(rule); };
     check(document.querySelector('main') && !location.pathname.includes('/auth/'), 'signed-in page');
     check(document.documentElement.scrollWidth <= innerWidth + 1, 'horizontal overflow');
+    check(!document.querySelector('main details'), 'no concealed workflows');
     check((document.documentElement.lang === 'ar') === (document.documentElement.dir === 'rtl'), 'direction');
     for (const select of all('#clinical-size,#directory-size,#money-length,#stock-size,#records-size')) {
         check(select.value === '100', select.id);

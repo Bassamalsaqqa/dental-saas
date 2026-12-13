@@ -56,7 +56,7 @@ if ($statusLabel === 'Treatment.status_values.' . $statusRaw) {
                 </div>
             </div>
 
-            <?php $doctorName = trim(($treatment['doctor_first_name'] ?? '') . ' ' . ($treatment['doctor_last_name'] ?? '')); ?>
+            <?php $doctorName = trim((string) ($treatment['treating_name_snapshot'] ?? '')); ?>
             <div class="p-6 border-b border-gray-200">
                 <h3 class="text-lg font-bold text-gray-900 mb-4 flex items-center">
                     <i class="fas fa-tooth text-teal-600 mr-2"></i>
@@ -94,7 +94,11 @@ if ($statusLabel === 'Treatment.status_values.' . $statusRaw) {
                     </div>
                     <div>
                         <p class="text-sm text-gray-600"><?= lang('Treatment.created_by') ?>:</p>
-                        <p class="font-semibold text-gray-900"><?= $doctorName !== '' ? lang('Treatment.doctor_prefix') . ' ' . esc($doctorName) : lang('Treatment.unknown') ?></p>
+                        <p><?= esc(trim(($treatment['creator_first_name'] ?? '').' '.($treatment['creator_last_name'] ?? '')) ?: '—') ?></p>
+                        <?php if ($doctorName !== ''): ?>
+                        <p class="text-sm text-gray-600"><?= esc(lang('DoctorScheduleSettings.treating')) ?></p>
+                        <p><?= esc($doctorName) ?></p>
+                        <?php endif ?>
                     </div>
                 </div>
             </div>

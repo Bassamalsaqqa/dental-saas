@@ -252,10 +252,10 @@
 </header>
 <div class="platform-trend-grid">
 <?php foreach(['mrr_series'=>['platformMrr','label','value','money'],'clinic_growth'=>['platformClinicGrowth','label','value','count'],'activity_series'=>['platformAuditVolume','day','total','count'],'plan_distribution'=>['platformPlanDistribution','label','value','count']] as $key=>[$label,$dateKey,$amountKey,$format]): ?>
-<details>
-<summary>
+<section>
+<h3 class="section-heading">
 <?= esc(lang('Studio.'.$label)) ?>
-</summary>
+</h3>
 <table class="studio-grid" data-grid-widths="55,45" aria-label="<?= esc(lang('Studio.'.$label),'attr') ?>">
 <thead>
 <tr>
@@ -286,12 +286,12 @@
 <?= esc(lang('Studio.emptyList')) ?>
 </p>
 <?php endif; ?>
-</details>
+</section>
 <?php endforeach; ?>
-<details>
-<summary>
+<section>
+<h3 class="section-heading">
 <?= esc(lang('Studio.platformClinicStatus')) ?>
-</summary>
+</h3>
 <dl class="platform-overview-facts">
 <?php foreach(($chart_data['status_breakdown']??[]) as $status=>$count): ?>
 <div>
@@ -304,7 +304,7 @@
 </div>
 <?php endforeach; ?>
 </dl>
-</details>
+</section>
 </div>
 </section>
 <?= $this->endSection() ?>

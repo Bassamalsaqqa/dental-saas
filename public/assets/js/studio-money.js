@@ -7,7 +7,7 @@ if(['payables','payouts'].includes(c.mode)){
  drawer.dataset.moneyMode=c.mode;
  const container=drawer.querySelector('.money-record-body'),form=drawer.querySelector('#money-payout-form'),actions=drawer.querySelector('.money-record-actions');
  const balance=element('dl',null,'money-record-balance'),term=element('dt',L.due),value=element('dd');value.dataset.moneyOutstanding='';value.dir='ltr';balance.append(term,value);
- const details=element('details',null,'money-record-secondary'),summary=element('summary',c.detailsLabel);details.append(summary,drawer.querySelector('.money-record-facts'),drawer.querySelector('[data-money-record-description]'));if(form){const help=element('div',null,'money-record-task-help');for(const node of Array.from(form.children).filter(e=>e.matches('h3,p:not([data-money-mutation-error])')))help.append(node);details.append(help);}
+ const details=element('section',null,'money-record-secondary'),summary=element('h3',c.detailsLabel,'section-heading');details.append(summary,drawer.querySelector('.money-record-facts'),drawer.querySelector('[data-money-record-description]'));if(form){const help=element('div',null,'money-record-task-help');for(const node of Array.from(form.children).filter(e=>e.matches('h3,p:not([data-money-mutation-error])')))help.append(node);details.append(help);}
  container.append(balance,drawer.querySelector('[data-money-record-warning]'));if(form)container.append(form);container.append(actions,details);
 }
 function reviewLink(row,text){const href=detailLink(row),node=element(href?'a':'button',text||'—','money-review');if(href)node.href=href;else node.type='button';node.dataset.moneyReview=String(row.id);return node;}

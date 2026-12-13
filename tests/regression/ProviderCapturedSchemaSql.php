@@ -22,7 +22,7 @@ $snapshot = static function () use ($db, $tables): array {
 };
 $before = $snapshot();
 $directory = new App\Services\ProviderDirectoryService($db);
-$check(!$directory->isEnabled(1) && !$directory->isEnabled(2), 'Both clinic flags must start OFF');
+$check($db->table('settings')->whereIn('clinic_id', [1,2])->where('setting_key','dynamic_doctor_scheduling_enabled')->countAllResults() === 0, 'Both clinic flags must start OFF');
 $check($directory->isSchemaReady(), 'Reviewed additive schema must already exist');
 if (!$db->transBegin()) throw new RuntimeException('Fixture transaction failed');
 try {
@@ -31,18 +31,18 @@ try {
     $write($db->table('roles')->whereIn('id', [1, 2])->update(['is_doctor' => 1]));
     $ids = static fn(array $rows): array => array_column($rows, 'user_id');
     $check($ids($directory->listForClinic(1)) === [1, 2], 'Canonical doctor flags auto-populate existing memberships without profiles');
-    $check($directory->getBookingContext(1)['providers'] === [], 'OFF retains legacy booking resources');
+    $check($ids($directory->getBookingContext(1)['providers']) === [1, 2], 'Doctors need no scheduling opt-in');
     $write($db->table('settings')->insert(['clinic_id' => 1, 'setting_key' => 'dynamic_doctor_scheduling_enabled', 'setting_value' => '1', 'setting_type' => 'string']));
     $context = $directory->getBookingContext(1);
-    $check($context['enabled'] && $ids($context['providers']) === [1, 2] && $context['chair_options'] === [], 'Explicit clinic opt-in selects stable doctor identities');
+    $check($context['enabled'] && $ids($context['providers']) === [1, 2] && $context['chair_options'] === [], 'Retired clinic flags cannot change identities');
     foreach (['en', 'ar'] as $locale) {
         service('language')->setLocale($locale);
         $labels = array_map(static fn(array $r): string => App\Libraries\ProviderDisplayLabel::forOption($r['user_id'], $r['name']), $context['providers']);
         $check($labels[0] !== $labels[1] && str_starts_with($labels[0], '#1 - ') && str_starts_with($labels[1], '#2 - '), 'Duplicate names retain first-position identity in ' . $locale);
     }
-    $check(!$directory->isEnabled(2) && $directory->findBookable(2, 1) === null, 'Other clinic never borrows active resources');
+    $check($directory->findBookable(2, 1) === null, 'Other clinic never borrows active resources');
     $write($db->table('users')->where('id', 2)->update(['active' => 0]));
-    $check($directory->findBookable(1, 2) === null, 'Inactive doctor excluded');
+    $check($directory->findBookable(1, 2) !== null, 'Disabled login retains qualified membership');
     $write($db->table('users')->where('id', 2)->update(['active' => 1]));
     $write($db->table('roles')->where('id', 2)->update(['clinic_id' => 2]));
     $check($directory->findBookable(1, 2) === null, 'Foreign clinic-scoped role excluded');
@@ -55,11 +55,8 @@ try {
         'exceptions_json' => json_encode(['2026-11-16' => []], JSON_THROW_ON_ERROR)]));
     $check($directory->findBookable(1, 2) !== null, 'Explicit approved clinician profile restores eligibility');
     session()->set('active_clinic_id', 2);
-    $schedule = new App\Services\ProviderScheduleService($db);
-    $check($schedule->getEffectiveSchedule(1, 2, '2026-11-09') === [['start' => '09:00', 'end' => '12:00'], ['start' => '13:00', 'end' => '17:00']], 'Availability intersects clinic hours and lunch without borrowing session clinic');
-    $check($schedule->getEffectiveSchedule(1, 2, '2026-11-16') === [], 'Explicit leave removes availability');
     $write($db->table('clinic_provider_profiles')->where(['clinic_id' => 1, 'user_id' => 2])->update(['is_bookable' => 0]));
-    $check($directory->findBookable(1, 2) === null, 'Unbookable clinician excluded');
+    $check($directory->findBookable(1, 2) !== null, 'Retired booking flags cannot exclude a qualified clinician');
     $check($db->transStatus(), 'All synthetic writes remain in successful fixture transaction');
 } finally {
     if ($db->transDepth > 0 && !$db->transRollback()) throw new RuntimeException('Fixture rollback failed');
@@ -67,5 +64,5 @@ try {
     service('language')->setLocale('en');
 }
 $check($snapshot() === $before, 'Every original user/role/membership/profile/setting/appointment/invoice/payment row preserved');
-$check(!$directory->isEnabled(1) && !$directory->isEnabled(2), 'Both scheduling flags remain OFF after rollback');
+$check($db->table('settings')->whereIn('clinic_id', [1,2])->where('setting_key','dynamic_doctor_scheduling_enabled')->countAllResults() === 0, 'Both scheduling flags remain OFF after rollback');
 echo json_encode(['status' => 'PASS', 'checks' => $checks, 'scope' => 'Actual production table definitions with synthetic-only transactional doctor directory and availability; no native Hostinger concurrency claim']), PHP_EOL;

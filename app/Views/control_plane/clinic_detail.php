@@ -226,10 +226,10 @@ $clinicEnd=static function($label,$disabled=false){echo '<footer>
 </div>
 <?php $clinicEnd($cl('Extend')); ?>
 </div>
-<details class="clinic-advanced">
-<summary>
+<section class="clinic-advanced">
+<h3 class="section-heading">
 <?= $cl('AdvancedSubscription') ?>
-</summary>
+</h3>
 <?php $clinicForm($clinicRoute.'/subscription/update-dates',$cl('ChangeDates'));foreach(['start_at','end_at','updated_at'] as $field): ?>
 <input type="hidden" name="expected_<?= $field ?>" value="<?= ($subscription&&$subscription[$field]!==null)?esc($subscription[$field]):'__NULL__' ?>">
 <?php endforeach; ?>
@@ -248,7 +248,7 @@ $clinicEnd=static function($label,$disabled=false){echo '<footer>
 <input type="hidden" name="expected_updated_at" value="<?= ($subscription&&$subscription['updated_at']!==null)?esc($subscription['updated_at']):'__NULL__' ?>">
 <input type="hidden" name="canceled_reason" value="manual_cancel">
 <?php $clinicEnd($cl('CancelSubscription')); ?>
-</details>
+</section>
 </section>
 <section id="clinic-billing" class="form-section">
 <header>
@@ -264,10 +264,10 @@ $clinicEnd=static function($label,$disabled=false){echo '<footer>
 <?= esc(lang('UI.billingDataUnavailable')) ?>
 </p>
 <?php else: ?>
-<details class="clinic-advanced">
-<summary>
+<section class="clinic-advanced">
+<h3 class="section-heading">
 <?= $cl('BillingProjection') ?>
-</summary>
+</h3>
 <p>
 <?= $cl('BillingProjectionNote') ?>
 </p>
@@ -297,7 +297,7 @@ $clinicEnd=static function($label,$disabled=false){echo '<footer>
 </dd>
 </div>
 </dl>
-</details>
+</section>
 <?php if(!empty($invoices)): ?>
 <table class="studio-grid" data-grid-widths="30,24,24,22" aria-label="<?= $cl('LatestInvoices') ?>">
 <thead>

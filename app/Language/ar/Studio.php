@@ -68,7 +68,7 @@ return [
 'workspaceNote'=>'رعاية أوضح، وتفاصيل أقل.','live'=>'مساحة العيادة','of'=>'من','filtered'=>'فلترة المواعيد','all'=>'جميع الحالات',
 'booked'=>'مجدول','confirmed'=>'مؤكد','arrived'=>'وصل','ready'=>'جاهز','in_chair'=>'على الكرسي','checkout'=>'إنهاء الزيارة','cancelled'=>'ملغى','no_show'=>'لم يحضر','scheduled'=>'مجدول',
 'time'=>'الوقت','type_consultation'=>'استشارة','type_treatment'=>'علاج','type_follow_up'=>'متابعة','type_emergency'=>'طوارئ','type_cleaning'=>'تنظيف','type_checkup'=>'فحص دوري','preview'=>'معاينة تصميم محلية · بيانات عيادة تجريبية',
-'resource'=>'مورد الحجز','duration'=>'المدة','minutes'=>'دقيقة','switchLanguage'=>'Switch to English','otherLanguage'=>'English',
+'resource'=>'الحجز السابق','duration'=>'المدة','minutes'=>'دقيقة','switchLanguage'=>'Switch to English','otherLanguage'=>'English',
 'notAssigned'=>'غير معيّن',
 'notesTask'=>'ملاحظات الفحوصات','notesQuantity'=>'{count} ملاحظة جاهزة للتوقيع','notesAction'=>'مراجعة الملاحظات','recoverTask'=>'زيارات فائتة','recoverQuantity'=>'{count} زيارة ملغاة أو فائتة خلال آخر 30 يوماً','recoverAction'=>'مراجعة المواعيد','acceptedTask'=>'علاجات مقبولة','acceptedQuantity'=>'{count} إجراء بانتظار موعد','acceptedAction'=>'مراجعة العلاجات',
 'skip'=>'انتقال إلى مساحة العمل',

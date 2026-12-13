@@ -33,6 +33,8 @@ class Prescription extends BaseController
             }
 
             $data = [
+                'treatingDoctors' => has_permission('prescriptions', 'create')
+                    ? (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId) : [],
                 'title' => 'Prescription Management',
                 'prescriptions' => [], // Will be loaded via AJAX
                 'total_prescriptions' => $this->prescriptionModel->where('clinic_id', $clinicId)->countAllResults(),
@@ -188,12 +190,23 @@ class Prescription extends BaseController
             }
         }
 
+        try {
+            $appointmentContext = (new \App\Services\ClinicalAppointmentContextService($this->db))->resolve(
+                (int) $clinicId, (int) ($selectedPatient['id'] ?? 0), $this->request->getGet('appointment_id')
+            );
+        } catch (\DomainException $e) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
         $returnTo = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']);
-        if (!$returnTo && !empty($selectedPatient['id'])) {
+        if ($appointmentContext) {
+            $returnTo = 'appointment/' . (int) $appointmentContext['id'];
+        } elseif (!$returnTo && !empty($selectedPatient['id'])) {
             $returnTo = 'patient/' . (int) $selectedPatient['id'];
         }
 
         $data = [
+            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
+            'visit' => $appointmentContext ?? null,
             'title' => 'Create New Prescription',
             'patients' => [], // S4-02f: No bulk preload
             'medications' => $this->getMedications(),
@@ -263,11 +276,15 @@ class Prescription extends BaseController
         ];
 
         try {
-            $inserted = $this->prescriptionModel->insert($prescriptionData);
+            $context = new \App\Services\ClinicalAppointmentContextService($this->db);
+            $visit = $context->resolve((int) $clinicId, (int) $patient['id'], $this->request->getPost('appointment_id'));
+            $prescriptionData['source_appointment_id'] = $visit['id'] ?? null;
+            $inserted = $context->insert(
+                $this->prescriptionModel, (int) $clinicId, $prescriptionData, $visit, (array) $this->request->getPost()
+            );
         } catch (\DomainException $e) {
             return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
-
         if ($inserted) {
             $prescriptionId = $this->prescriptionModel->getInsertID();
             $patientName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')) ?: 'Unknown Patient';
@@ -282,9 +299,9 @@ class Prescription extends BaseController
                 "New prescription created for {$patientName} with {$medicineCount} medication(s)"
             );
 
-            $returnTo = $this->resolveCreateReturnTo((int) $prescriptionData['patient_id'], $this->request->getPost('return_to'));
+            $returnTo = $visit ? 'appointment/' . (int) $visit['id'] : $this->resolveCreateReturnTo((int) $prescriptionData['patient_id'], $this->request->getPost('return_to'));
             if ($returnTo) {
-                return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'prescription', 'prescriptions'])
+                return $this->redirectAfterWorkflow($returnTo, ['appointment', 'patient', 'patients', 'prescription', 'prescriptions'])
                     ->with('success', lang('Studio.noticePrescriptionCreated'));
             }
             
@@ -317,7 +334,8 @@ class Prescription extends BaseController
         $data = [
             'title' => 'Prescription Details',
             'prescription' => $prescription,
-            'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']),
+            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'prescriptions')
+                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']),
         ];
 
         return $this->view('prescription/show', $data);
@@ -428,7 +446,7 @@ class Prescription extends BaseController
         ];
 
         try {
-            $updated = $this->prescriptionModel->update($id, $prescriptionData);
+            $updated = $this->prescriptionModel->updateForPatient((int) $clinicId, (int) $id, $prescriptionData);
         } catch (\DomainException $e) {
             return redirect()->back()->withInput()->with('error', $e->getMessage());
         }

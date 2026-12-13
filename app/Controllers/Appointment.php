@@ -299,15 +299,14 @@ class Appointment extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic to schedule an appointment.');
         }
 
-        $dynamicEnabled = $this->providerDirectoryService->isEnabled((int) $clinicId);
         $rules = [
             'patient_id' => 'required|integer',
             'appointment_date' => 'required|valid_date',
             'appointment_time' => 'required',
             'duration' => 'required|integer|greater_than[0]',
             'appointment_type' => 'required|in_list[consultation,treatment,follow_up,emergency,cleaning,checkup]',
-            'chair_name' => $dynamicEnabled ? 'permit_empty|max_length[100]' : 'required|max_length[100]',
-            'provider_user_id' => $dynamicEnabled ? 'required|integer' : 'permit_empty|integer',
+            'room_id' => 'required|integer',
+            'provider_user_id' => 'required|integer',
             'clinical_procedure_id' => 'permit_empty|integer',
         ];
 
@@ -452,7 +451,8 @@ class Appointment extends BaseController
             $appointment['created_at_formatted'] = formatDateTime($appointment['created_at']);
         }
 
-        $returnTo = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'appointment', 'appointments']);
+        $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'appointments')
+                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'appointment', 'appointments']);
         $returnToContext = 'appointment/' . (int) $appointment['id'];
         $patientId = (int) ($appointment['patient_id'] ?? 0);
 
@@ -525,6 +525,8 @@ class Appointment extends BaseController
             'appointment_context_patient' => $selectedPatient,
             'appointment_linked_examinations' => $linkedExaminations,
             'appointment_linked_treatments' => $linkedTreatments,
+            'deletion_protected' => $linkedExaminations || $linkedTreatments
+                || (new \App\Services\AppointmentEffectiveSchedule($this->db))->deletionProtected((int) $clinicId, (int) $id),
             'appointment_checkout' => $checkout,
             'appointment_checkout_completion' => $checkoutCompletion,
             'appointment_money_summary' => $checkout['summary'],
@@ -536,7 +538,6 @@ class Appointment extends BaseController
             'inventory_items' => $inventoryItems,
             'clinic_providers' => (new ClinicUserModel())->getActiveUserDirectoryByClinic((int) $clinicId),
             'selected_examination_id' => $linkedExaminationIds[0] ?? null,
-            'appointment_chair_options' => $this->getChairOptions(),
             'appointment_allowed_visit_stages' => $this->visitStageService->allowedNext((string) ($appointment['status'] ?? 'scheduled')),
             'appointment_visit_is_closed' => $this->visitStageService->isTerminal((string) ($appointment['status'] ?? 'scheduled')),
             'return_to_context' => $returnToContext,
@@ -642,16 +643,13 @@ class Appointment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Appointment not found');
         }
 
-        $dynamicEnabled = $this->providerDirectoryService->isEnabled((int) $clinicId);
-        $allowEmptyChair = $dynamicEnabled
-            || !\App\Services\AppointmentReschedulabilityService::isReschedulable($this->db, (int) $clinicId, $existingAppointment);
         $rules = [
             'patient_id' => 'required|integer',
             'appointment_date' => 'required|valid_date',
             'appointment_time' => 'required',
             'duration' => 'required|integer|greater_than[0]',
             'appointment_type' => 'required|in_list[consultation,treatment,follow_up,emergency,cleaning,checkup]',
-            'chair_name' => $allowEmptyChair ? 'permit_empty|max_length[100]' : 'required|max_length[100]',
+            'chair_name' => 'permit_empty|max_length[100]',
             'provider_user_id' => 'permit_empty|integer',
         ];
 
@@ -777,13 +775,13 @@ class Appointment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Appointment not found');
         }
 
-        $schedule = new \App\Services\AppointmentEffectiveSchedule($this->db);
-        if ($schedule->ready() && $schedule->head((int) $clinicId, (int) $id)) {
-            $message = lang('DoctorSchedulingOutcome.amendmentPreserved');
+        $deleted = $this->appointmentModel->deleteUnlinked((int) $clinicId, (int) $id);
+        if ($deleted === null) {
+            $message = lang('DoctorSchedulingOutcome.linkedVisit');
             return $this->request->isAJAX() ? $this->response->setStatusCode(409)->setJSON(['success' => false, 'message' => $message])
                 : redirect()->back()->with('error', $message);
         }
-        if ($this->appointmentModel->delete($id)) {
+        if ($deleted) {
             // Get patient name for the activity log
             $patient = $this->patientModel->where('clinic_id', $clinicId)->find($appointment['patient_id']);
             $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
@@ -1370,17 +1368,6 @@ class Appointment extends BaseController
                 'events' => []
             ]);
         }
-    }
-
-    private function getChairOptions(): array
-    {
-        $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if ($clinicId > 0) {
-            try {
-                return (new \App\Services\ClinicSchedulingSettings($this->db))->chairs($clinicId);
-            } catch (\Throwable $e) {}
-        }
-        return ['Doctor 1'];
     }
 
     protected function assessCheckoutCompletion(int $clinicId, int $id): array

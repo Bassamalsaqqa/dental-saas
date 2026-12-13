@@ -1,6 +1,6 @@
 <?php $roomOldName = old('room_name', ''); $roomOldName = is_string($roomOldName) ? $roomOldName : ''; $roomOldId = old('room_id', ''); $roomOldId = is_scalar($roomOldId) ? (string) $roomOldId : ''; $roomErrors = is_array(session('errors')) ? session('errors') : []; ?>
 <section class="form-section" id="treatment-rooms" aria-labelledby="treatment-rooms-title">
-    <header class="settings-panel-heading"><div><h2 id="treatment-rooms-title"><?= esc(lang('ClinicRooms.title')) ?></h2><p><?= esc(lang('ClinicRooms.help')) ?></p></div></header>
+    <header class="settings-panel-heading"><div><h2 id="treatment-rooms-title"><?= esc(lang('ClinicRooms.title')) ?> (<?= count(array_filter($room_settings['rooms'] ?? [], static fn($room) => (int) $room['is_active'] === 1)) ?>)</h2><p><?= esc(lang('ClinicRooms.help')) ?></p></div></header>
     <?php if (empty($room_settings['ready'])): ?>
         <p class="settings-warning" role="status"><?= esc(lang('ClinicRooms.schemaMissing')) ?></p>
     <?php else: ?>

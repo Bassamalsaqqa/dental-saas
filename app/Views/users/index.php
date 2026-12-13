@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-create-dialog.css') ?>?v=<?= esc(asset_version('assets/css/studio-create-dialog.css')) ?>">
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
+<script src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-picker.js')) ?>" defer></script>
 <?php include APPPATH.'Views/layouts/partials/studio_icons.php';$currentUserId=(int)($current_user->id??session('user_id')??0); ?>
 <header class="page-title-row">
 <div>
@@ -20,6 +21,9 @@
 </a>
 <?php endif; ?>
 <?php if($v4Can('users','create')): ?>
+<?php if ($v4Can('settings','view') && !session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')): ?>
+<a class="button secondary" href="<?= base_url('users/create?from=hours') ?>"><?= esc(lang('DoctorScheduleSettings.addDoctor')) ?></a>
+<?php endif ?>
 <a class="button primary" data-native-create="users-create-dialog" href="<?= esc(workflow_context_url('users/create')) ?>">
 <?= $studioIcon('plus') ?>
 <?= esc(lang('UserRole.createNewUser')) ?>
@@ -114,7 +118,7 @@
 </span>
 <?php if($globallyDisabled): ?>
 <span class="staff-badge inactive" title="<?= esc(lang('UserRole.globallyDisabledWarning'),'attr') ?>">
-<?= esc(lang('UserRole.globallyDisabled')) ?>
+<?= esc(lang($staff->email ? 'UserRole.globallyDisabled' : 'DoctorScheduleSettings.noLogin')) ?>
 </span>
 <?php endif; ?>
 </td>
@@ -124,7 +128,7 @@
 <?= esc(lang('UserRole.edit')) ?>
 </a>
 <?php if(!$self): ?>
-<button type="button" class="button secondary" data-management-action data-url="<?= base_url('users/'.(int)$staff->id.'/toggle-status') ?>" data-method="POST" data-confirm="<?= esc(lang('UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $globallyDisabled&&!$active?'disabled':'' ?>>
+<button type="button" class="button secondary" data-management-action data-url="<?= base_url('users/'.(int)$staff->id.'/toggle-status') ?>" data-method="POST" data-confirm="<?= esc(lang('UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $globallyDisabled && $staff->email && !$active ? 'disabled' : '' ?>>
 <?= esc(lang('UserRole.'.($active?'deactivate':'activate'))) ?>
 </button>
 <?php endif; ?>

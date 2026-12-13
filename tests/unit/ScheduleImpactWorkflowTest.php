@@ -6,13 +6,12 @@ namespace Tests\Unit;
 use App\Models\ControlPlaneAuditModel;
 use App\Services\AppointmentSchedulingService;
 use App\Services\ClinicSchedulingConfigurationService;
-use App\Services\ProviderScheduleService;
 use App\Services\ScheduleImpactAuditStore;
 use App\Services\ScheduleImpactService;
-use Tests\Support\PhaseBFixture;
+use Tests\Support\ScheduleImpactFixture;
 
 /** Independent fixtures; no shared audit state or global fault switches. */
-final class ScheduleImpactWorkflowTest extends PhaseBFixture
+final class ScheduleImpactWorkflowTest extends ScheduleImpactFixture
 {
     protected function tearDown(): void
     {
@@ -31,8 +30,7 @@ final class ScheduleImpactWorkflowTest extends PhaseBFixture
     {
         return (new ScheduleImpactService($this->db))->validateProposedHoursDto(array_replace([
             'working_hours_start'=>'09:00','working_hours_end'=>'16:00','appointment_duration'=>'30',
-            'working_days'=>['monday','tuesday','wednesday','thursday','friday','saturday','sunday'],
-            'dynamic_doctor_scheduling_enabled'=>'1'],$extra),$this->clinic);
+            'working_days'=>['monday','tuesday','wednesday','thursday','friday','saturday','sunday']],$extra),$this->clinic);
     }
 
     private function preview(array $dto,?ScheduleImpactService $impact=null): array
@@ -49,23 +47,15 @@ final class ScheduleImpactWorkflowTest extends PhaseBFixture
     {
         $result=(new ClinicSchedulingConfigurationService($this->db))->configureHours($this->clinic,$this->hours(['working_hours_end'=>'18:00']),$this->actor);
         $this->assertTrue($result['success'],json_encode($result));
-        $profile=(new ProviderScheduleService($this->db))->configureProfile($this->clinic,$this->providers[0],
-            ['is_bookable'=>true,'is_clinician'=>true,'weekly_hours'=>null,'exceptions'=>null],$this->actor);
-        $this->assertTrue($profile['success']);
         $this->assertNotNull((new ScheduleImpactService($this->db))->getLatestAuditRecord($this->clinic));
     }
 
-    public function testDirectServicesRejectAffectedHoursAndProfileWithoutProof(): void
+    public function testDirectServicesRejectAffectedHoursWithoutProof(): void
     {
         $id=$this->book(['appointment_time'=>'16:30']);
         $before=$this->db->table('appointments')->where('id',$id)->get()->getRowArray();
         $result=(new ClinicSchedulingConfigurationService($this->db))->configureHours($this->clinic,$this->hours(),$this->actor);
         $this->assertFalse($result['success']);$this->assertSame(lang('DoctorScheduleSettings.missingProof'),$result['message']);
-        try {
-            (new ProviderScheduleService($this->db))->configureProfile($this->clinic,$this->providers[0],
-                ['is_bookable'=>false,'is_clinician'=>true,'weekly_hours'=>null,'exceptions'=>null],$this->actor);
-            $this->fail('Affected profile mutation must require preview proof.');
-        } catch(\DomainException $e){$this->assertSame(lang('DoctorScheduleSettings.missingProof'),$e->getMessage());}
         $this->assertSame($before,$this->db->table('appointments')->where('id',$id)->get()->getRowArray());
         $this->assertSame(0,$this->db->transDepth);
     }
@@ -142,7 +132,7 @@ final class ScheduleImpactWorkflowTest extends PhaseBFixture
                 $id=parent::insert($row,$returnID);$this->savedParts[]=$id;return $id;
             }
         };
-        $impact=new ScheduleImpactService($this->db,null,null,null,new ScheduleImpactAuditStore($this->db,$model));
+        $impact=new ScheduleImpactService($this->db,auditStore: new ScheduleImpactAuditStore($this->db,$model));
         $dto=$this->hours();$proof=$this->preview($dto,$impact);
         $result=(new ClinicSchedulingConfigurationService($this->db,$impact))->configureHours($this->clinic,$dto,$this->actor,$proof);
         $this->assertFalse($result['success']);$this->assertSame(lang('DoctorScheduleSettings.saveFailed'),$result['message']);

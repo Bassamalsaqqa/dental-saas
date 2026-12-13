@@ -15,24 +15,32 @@ final class BookingResourcePresenterTest extends TestCase
         return $dom;
     }
 
-    public function testManualBookingUsesTruthfulLabelsAndExplicitChoice(): void
+    public function testOnlyMissingAuthorizedResourcesAreOfferedBeforeFirstBooking(): void
     {
-        foreach (['en','ar'] as $locale) {
-            $dom = $this->render($locale,'legacy');
-            $xp = new \DOMXPath($dom);
-            self::assertSame(1,$xp->query('//select[@name="chair_name"]')->length);
-            self::assertSame(0,$xp->query('//select[@name="provider_user_id"]')->length);
-            self::assertSame(0,$xp->query('//select[@name="chair_name"]/option[@selected]')->length);
-            self::assertSame(0,$xp->query('//a[contains(@href,"settings")]')->length,'Unauthorized settings navigation stays hidden.');
-            self::assertSame($locale==='ar'?'عمود الحجز:':'Booking column:',trim(str_replace(' *','',$xp->query('//label[@for="chairName"]')->item(0)->textContent)));
+        foreach (['en', 'ar'] as $locale) {
+            foreach (['both'=>[1,1], 'room'=>[0,1], 'doctor'=>[1,0], 'reader'=>[0,0]] as $scenario=>[$doctor,$room]) {
+                $xp = new \DOMXPath($this->render($locale, 'setup-'.$scenario));
+                self::assertSame($doctor, $xp->query('//a[contains(@href,"users/create")]')->length);
+                self::assertSame($room, $xp->query('//a[contains(@href,"setting-room-name-new")]')->length);
+                self::assertSame(0, $xp->query('//*[@name="patient_id"]')->length);
+                self::assertSame((int) ($scenario === 'reader'), $xp->query('//section[@role="status"]/p')->length);
+            }
         }
     }
 
-    public function testHistoricalAndValidationColumnSelectionsArePreserved(): void
+    public function testRetiredSettingsNeverRestoreManualColumns(): void
     {
-        foreach (['edit'=>'Historical column','reentry'=>'Column B'] as $scenario=>$expected) {
-            $xp = new \DOMXPath($this->render('en',$scenario));
-            self::assertSame($expected,$xp->query('//select[@name="chair_name"]/option[@selected]')->item(0)->getAttribute('value'));
+        foreach (['en','ar'] as $locale) {
+            $xp = new \DOMXPath($this->render($locale, 'legacy'));
+            self::assertSame(0,$xp->query('//*[@name="chair_name"]')->length);
+            foreach (['provider_user_id', 'room_id'] as $name) {
+                self::assertSame(1,$xp->query('//select[@name="'.$name.'"][@required]')->length);
+            }
+            self::assertSame(0,$xp->query('//a[contains(@href,"settings")]')->length);
+            $edit = new \DOMXPath($this->render($locale,'edit'));
+            self::assertStringContainsString('Historical column', $edit->document->textContent);
+            $retry = new \DOMXPath($this->render($locale,'reentry'));
+            self::assertSame('32',$retry->query('//select[@name="room_id"]/option[@selected]')->item(0)->getAttribute('value'));
         }
     }
 
@@ -58,17 +66,15 @@ final class BookingResourcePresenterTest extends TestCase
         }
     }
 
-    public function testLegacyBookingColumnsDisplayDistinctionHelp(): void
+    public function testClinicHoursAlwaysUseOneRosterAndNamedRooms(): void
     {
         foreach (['en', 'ar'] as $locale) {
-            $dom = $this->render($locale, 'hours');
-            $xp = new \DOMXPath($dom);
-            $help = $xp->query('//fieldset[@data-legacy-scheduling]//p[contains(@class, "settings-information")]');
-            self::assertSame(1, $help->length, "Legacy booking column distinction help must be rendered in {$locale}");
-            self::assertStringContainsString(
-                $locale === 'ar' ? 'هاي أسماء بتكتبها لأعمدة الحجز. إضافة طبيب ما بتغيّرها وما بتربط المواعيد بحسابه.' : 'These names are manual booking-column labels',
-                $help->item(0)->textContent
-            );
+            foreach (['hours','hours-clinic','hours-advanced'] as $fixture) {
+                $xp = new \DOMXPath($this->render($locale, $fixture));
+                self::assertSame(1, $xp->query('//*[@id="clinic-doctors"]')->length);
+                self::assertSame(1, $xp->query('//*[@id="treatment-rooms"]')->length);
+                self::assertSame(0, $xp->query('//details|//*[@data-legacy-scheduling or @name="scheduling_mode"]')->length);
+            }
         }
     }
 
@@ -77,14 +83,14 @@ final class BookingResourcePresenterTest extends TestCase
         foreach (['en', 'ar'] as $locale) {
             $dom = $this->render($locale, 'user-show');
             $xp = new \DOMXPath($dom);
-            self::assertSame(1, $xp->query('//a[contains(@href,"settings?tab=hours&provider_user_id=15#provider-15")]')->length);
+            self::assertSame(1, $xp->query('//a[contains(@href,"appointment/create?provider_user_id=15")]')->length);
             $staff = new \DOMXPath($this->render($locale, 'user-staff'));
             self::assertSame(0, $staff->query('//a[contains(@href,"provider_user_id=")]')->length);
             $paused = new \DOMXPath($this->render($locale, 'user-paused'));
-            $link = $paused->query('//a[contains(@href,"provider_user_id=15#provider-15")]');
+            $link = $paused->query('//a[contains(@href,"provider_user_id=15")]');
             self::assertSame(1, $link->length);
             $labels = require APPPATH . 'Language/' . $locale . '/DoctorScheduleSettings.php';
-            self::assertStringContainsString($labels['paused'], $link->item(0)->textContent);
+            self::assertStringNotContainsString($labels['paused'], $link->item(0)->textContent);
             $guidance = $xp->query('//section[contains(@class, "staff-provider-section")]//p[contains(@class, "staff-provider-guidance")]');
             self::assertSame(1, $guidance->length, "Staff profile provider section must render salary distinction guidance in {$locale}");
             self::assertStringContainsString(

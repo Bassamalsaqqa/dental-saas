@@ -573,6 +573,7 @@ $routes->group('users', ['filter' => ['auth', 'tenant', 'subscription']], functi
     $routes->get('stats', 'Users::getUserStats', ['filter' => 'permission:users,view']);
     $routes->get('(:num)', 'Users::show/$1', ['filter' => 'permission:users,view']);
     $routes->get('(:num)/edit', 'Users::edit/$1', ['filter' => 'permission:users,edit']);
+    $routes->post('(:num)/employee', 'Users::linkEmployee/$1', ['filter' => 'permission:users,edit']);
     $routes->post('(:num)/update', 'Users::update/$1', ['filter' => 'permission:users,edit']);
     $routes->post('(:num)/inline-update', 'Users::inlineUpdate/$1', ['filter' => 'permission:users,edit']);
     $routes->post('(:num)/inline-update-role', 'Users::inlineUpdateRole/$1', ['filter' => 'permission:users,edit']);

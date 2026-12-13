@@ -25,52 +25,26 @@ class ScheduleImpactService
     protected BaseConnection $db;
     protected ClinicSchedulingSettings $clinicSettings;
     protected ProviderDirectoryService $directoryService;
-    protected ProviderScheduleService $scheduleService;
 
     public function __construct(
         ?BaseConnection $db = null,
         ?ClinicSchedulingSettings $clinicSettings = null,
         ?ProviderDirectoryService $directoryService = null,
-        ?ProviderScheduleService $scheduleService = null,
         ?ScheduleImpactAuditStore $auditStore = null
     ) {
         $this->db = $db ?? Database::connect();
         $this->auditStore = $auditStore ?? new ScheduleImpactAuditStore($this->db);
         $this->clinicSettings = $clinicSettings ?? new ClinicSchedulingSettings($this->db);
         $this->directoryService = $directoryService ?? new ProviderDirectoryService($this->db);
-        $this->scheduleService = $scheduleService ?? new ProviderScheduleService($this->db);
     }
 
-    /** Shared preview/apply readiness; apply calls this under the owned clinic-first lock. */
-    public function assertClinicOnlyResources(int $clinicId): void
-    {
-        if (!$this->directoryService->isSchemaReadyForMode(ClinicSchedulingSettings::MODE_CLINIC_ONLY)) {
-            throw new DomainException('schemaMissing');
-        }
-        $doctors = array_filter($this->directoryService->listForClinic($clinicId),
-            static fn(array $provider): bool => $provider['is_bookable'] === true);
-        if (!$doctors) throw new DomainException('doctorsMissing');
-        $rooms = $this->roomState($this->db, $clinicId);
-        if (!array_filter($rooms, static fn(array $room): bool => (int) $room['is_active'] === 1)) {
-            throw new DomainException('roomsMissing');
-        }
-    }
-
-    /**
-     * Shared public normalizer and validator for proposed clinic hours DTO.
-     * Matches the exact shape of ClinicSchedulingConfigurationService::configureHours $data.
-     */
     public function validateProposedHoursDto(array $input, ?int $clinicId = null): array
     {
         $allowedKeys = [
-            'scheduling_mode',
             'working_hours_start',
             'working_hours_end',
             'appointment_duration',
             'working_days',
-            'dynamic_doctor_scheduling_enabled',
-            'booking_chair_count',
-            'booking_chair_names',
             'impact_proof_token',
             'acknowledged',
             'dispositions',
@@ -98,71 +72,12 @@ class ScheduleImpactService
             throw new DomainException('invalidInput');
         }
 
-        // Resolve persisted mode once; the compatibility flag cannot override an explicit mode.
-        $currentMode = null;
-        $explicitMode = null;
-        if ($clinicId !== null && $clinicId > 0) {
-            try {
-                $currentMode = $this->clinicSettings->implementedMode($clinicId);
-                $explicitMode = $this->clinicSettings->get($clinicId, 'scheduling_mode', null);
-            } catch (DomainException $e) {
-                throw new DomainException('invalidInput');
-            }
-        }
-        $hasProposedMode = array_key_exists('scheduling_mode', $input);
-        if ($hasProposedMode) {
-            if (!is_string($input['scheduling_mode'])) throw new DomainException('invalidInput');
-            $explicitMode = $input['scheduling_mode'];
-        }
-        $enabled = $hasProposedMode ? $explicitMode !== ClinicSchedulingSettings::MODE_LEGACY : ($currentMode !== null && $currentMode !== ClinicSchedulingSettings::MODE_LEGACY);
-        if (array_key_exists('dynamic_doctor_scheduling_enabled', $input)) {
-            if (!in_array($input['dynamic_doctor_scheduling_enabled'], ['0', '1', 0, 1, true, false], true)) {
-                throw new DomainException('invalidInput');
-            }
-            $enabled = in_array($input['dynamic_doctor_scheduling_enabled'], ['1', 1, true], true);
-        }
-        try {
-            ClinicSchedulingSettings::resolveMode($explicitMode, $enabled);
-        } catch (DomainException $e) {
-            throw new DomainException('invalidInput');
-        }
-
         $normalized = [
             'working_hours_start' => $start,
             'working_hours_end' => $end,
             'appointment_duration' => (string) $duration,
             'working_days' => array_values(array_unique($days)),
-            'dynamic_doctor_scheduling_enabled' => $enabled ? '1' : '0',
         ];
-
-        if ($hasProposedMode) $normalized['scheduling_mode'] = ClinicSchedulingSettings::resolveMode($explicitMode, $enabled);
-
-        // Legacy mode chairs: dynamic scheduling never truncates the provider directory to chair capacity
-        if (!$enabled) {
-            $count = filter_var($input['booking_chair_count'] ?? null, FILTER_VALIDATE_INT);
-            $names = $input['booking_chair_names'] ?? [];
-            $maxChairs = $this->legacyChairMax($clinicId);
-
-            if ($count === false || $count < 1 || $count > $maxChairs || !is_array($names)) {
-                throw new DomainException('invalidInput');
-            }
-
-            $cleanNames = [];
-            for ($i = 0; $i < $count; $i++) {
-                if (!isset($names[$i]) || !is_string($names[$i])) {
-                    throw new DomainException('invalidInput');
-                }
-                $name = trim($names[$i]);
-                if ($name === '' || mb_strlen($name) > 100 || in_array($name, $cleanNames, true)) {
-                    throw new DomainException('invalidInput');
-                }
-                $cleanNames[] = $name;
-            }
-
-            $normalized['booking_chair_count'] = (string) $count;
-            $normalized['booking_chair_names'] = $cleanNames;
-        }
-
         return $normalized;
     }
 
@@ -175,145 +90,6 @@ class ScheduleImpactService
         $room = $this->db->table('clinic_rooms')->where(['clinic_id' => $clinicId, 'id' => $id])->get()->getRowArray();
         if (!$room || (int) $room['is_active'] !== 1) throw new DomainException('invalidInput');
         return ['room_id' => $id];
-    }
-
-    /**
-     * Legacy chair maximum setting.
-     */
-    public function legacyChairMax(?int $clinicId = null): int
-    {
-        $row = $this->db->table('settings')->where('clinic_id', null)->where('setting_key', 'default_booking_chair_max')->get()->getRowArray();
-        return max(1, min(3, (int) ($row['setting_value'] ?? 3)));
-    }
-
-    /**
-     * Shared public normalizer and validator for proposed provider profile DTO.
-     */
-    public function validateProposedProfileDto(array $input): array
-    {
-        $allowedKeys = [
-            'is_bookable',
-            'is_clinician',
-            'weekly_hours',
-            'exceptions',
-            'weekly_override',
-            'weekly',
-            'impact_proof_token',
-            'acknowledged',
-            'dispositions',
-        ];
-
-        if (array_diff(array_keys($input), $allowedKeys)) {
-            throw new DomainException('invalidInput');
-        }
-
-        foreach (['is_bookable', 'is_clinician', 'weekly_override'] as $flag) {
-            if (array_key_exists($flag, $input) && !in_array($input[$flag], ['0', '1', 0, 1, true, false], true)) {
-                throw new DomainException('invalidInput');
-            }
-        }
-
-        $windowsValidator = static function ($rows): array {
-            if (!is_array($rows) || count($rows) > 12) {
-                throw new DomainException('invalidInput');
-            }
-            $out = [];
-            foreach ($rows as $row) {
-                if (!is_array($row)) {
-                    throw new DomainException('invalidInput');
-                }
-                $start = $row['start'] ?? '';
-                $end = $row['end'] ?? '';
-                if ($start === '' && $end === '') {
-                    continue;
-                }
-                if (!is_string($start) || !is_string($end) || !ClinicSchedulingSettings::validTime($start)
-                    || !ClinicSchedulingSettings::validTime($end) || $start >= $end) {
-                    throw new DomainException('invalidInput');
-                }
-                $out[] = ['start' => $start, 'end' => $end];
-            }
-            usort($out, static fn($a, $b) => strcmp($a['start'], $b['start']));
-            for ($i = 1; $i < count($out); $i++) {
-                if ($out[$i]['start'] < $out[$i - 1]['end']) {
-                    throw new DomainException('invalidInput');
-                }
-            }
-            return $out;
-        };
-
-        $allowedDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-        $weekly = null;
-
-        if (array_key_exists('weekly_hours', $input)) {
-            if ($input['weekly_hours'] !== null) {
-                if (!is_array($input['weekly_hours'])) {
-                    throw new DomainException('invalidInput');
-                }
-                if (array_diff(array_keys($input['weekly_hours']), $allowedDays)) {
-                    throw new DomainException('invalidInput');
-                }
-                $weekly = [];
-                foreach ($allowedDays as $day) {
-                    $weekly[$day] = $windowsValidator($input['weekly_hours'][$day] ?? []);
-                }
-            }
-        } elseif (($input['weekly_override'] ?? '0') === '1' || ($input['weekly_override'] ?? null) === true) {
-            $weeklySource = $input['weekly'] ?? [];
-            if (!is_array($weeklySource) || array_diff(array_keys($weeklySource), $allowedDays)) {
-                throw new DomainException('invalidInput');
-            }
-            $weekly = [];
-            foreach ($allowedDays as $day) {
-                $weekly[$day] = $windowsValidator($weeklySource[$day] ?? []);
-            }
-        }
-
-        $exceptions = null;
-        if (array_key_exists('exceptions', $input) && $input['exceptions'] !== null) {
-            if (!is_array($input['exceptions'])) {
-                throw new DomainException('invalidInput');
-            }
-            $exceptions = [];
-            $exceptionRows = $input['exceptions'];
-            if (count($exceptionRows) > 366) {
-                throw new DomainException('invalidInput');
-            }
-
-            $isAssoc = array_keys($exceptionRows) !== range(0, count($exceptionRows) - 1);
-            if ($isAssoc) {
-                foreach ($exceptionRows as $date => $winList) {
-                    $cleanDate = trim((string) $date);
-                    if (!ClinicSchedulingSettings::validDate($cleanDate) || !is_array($winList)) {
-                        throw new DomainException('invalidInput');
-                    }
-                    $exceptions[$cleanDate] = $windowsValidator($winList);
-                }
-            } else {
-                foreach ($exceptionRows as $row) {
-                    if (!is_array($row)) {
-                        throw new DomainException('invalidInput');
-                    }
-                    if (($row['remove'] ?? '') === '1' || ($row['date'] ?? '') === '') {
-                        continue;
-                    }
-                    $date = $row['date'];
-                    if (!is_string($date) || !ClinicSchedulingSettings::validDate($date) || isset($exceptions[$date])) {
-                        throw new DomainException('invalidInput');
-                    }
-                    $exceptions[$date] = (($row['leave'] ?? '') === '1' || ($row['leave'] ?? false) === true)
-                        ? []
-                        : $windowsValidator($row['windows'] ?? []);
-                }
-            }
-        }
-
-        return [
-            'is_bookable' => in_array($input['is_bookable'] ?? '1', ['1', 1, true], true),
-            'is_clinician' => in_array($input['is_clinician'] ?? '0', ['1', 1, true], true),
-            'weekly_hours' => $weekly,
-            'exceptions' => $exceptions,
-        ];
     }
 
     /**
@@ -448,8 +224,10 @@ class ScheduleImpactService
             $params = array_merge([$clinicId], $aptIds);
 
             $exams = $db->query(
-                "SELECT appointment_id FROM examinations WHERE clinic_id = ? AND appointment_id IN ({$aPlaceholders}) ORDER BY appointment_id ASC",
-                $params
+                "SELECT appointment_id FROM examinations WHERE clinic_id = ? AND appointment_id IN ({$aPlaceholders})
+                 UNION ALL SELECT source_appointment_id FROM prescriptions WHERE clinic_id = ? AND source_appointment_id IN ({$aPlaceholders})
+                 ORDER BY appointment_id ASC",
+                array_merge($params, $params)
             )->getResultArray();
 
             $procedures = $db->query(
@@ -463,7 +241,7 @@ class ScheduleImpactService
             )->getResultArray();
         }
 
-        $settings = $db->query("SELECT setting_key, setting_value, setting_type FROM settings WHERE clinic_id=? AND setting_key IN ('timezone','working_hours_start','working_hours_end','working_days','appointment_duration','scheduling_mode','dynamic_doctor_scheduling_enabled','booking_chair_count','booking_chair_names') ORDER BY setting_key", [$clinicId])->getResultArray();
+        $settings = $db->query("SELECT setting_key, setting_value, setting_type FROM settings WHERE clinic_id=? AND setting_key IN ('timezone','working_hours_start','working_hours_end','working_days','appointment_duration') ORDER BY setting_key", [$clinicId])->getResultArray();
 
         // Bounded patients strictly for active future appointments
         $patients = [];
@@ -478,7 +256,7 @@ class ScheduleImpactService
         $profiles = [];
         if ($db->tableExists('clinic_provider_profiles')) {
             $profiles = $db->query(
-                'SELECT user_id, is_bookable, is_clinician, weekly_hours_json, exceptions_json, updated_at
+                'SELECT user_id, is_clinician
                  FROM clinic_provider_profiles
                  WHERE clinic_id = ? ORDER BY user_id ASC',
                 [$clinicId]
@@ -526,7 +304,8 @@ class ScheduleImpactService
         bool $forUpdate = false,
         ?DateTimeImmutable $now = null
     ): array {
-        if ($forUpdate) $this->lockState($clinicId, $now, $targetType === 'provider_profile' ? $targetId : null);
+        if (!in_array($targetType, ['clinic_hours', 'room_retirement'], true)) throw new DomainException('invalidInput');
+        if ($forUpdate) $this->lockState($clinicId, $now);
         if (!$this->canReadReview($clinicId)) {
             throw new DomainException('forbidden');
         }
@@ -559,73 +338,19 @@ class ScheduleImpactService
 
         // Baseline configuration
         $baselineHours = $this->clinicSettings->hours($clinicId);
-        $baselineDynamicEnabled = $this->directoryService->isEnabled($clinicId);
-        $baselineMode = $this->clinicSettings->mode($clinicId);
-        if ($targetType === 'clinic_hours'
-            && ($proposedDto['scheduling_mode'] ?? null) === ClinicSchedulingSettings::MODE_CLINIC_ONLY
-            && $baselineMode !== ClinicSchedulingSettings::MODE_CLINIC_ONLY) {
-            $this->assertClinicOnlyResources($clinicId);
-        }
+        $doctors = array_column($this->directoryService->listForClinic($clinicId), 'name', 'user_id');
         $rooms = array_column($this->roomState($db, $clinicId), null, 'id');
-        $roomSchemaReady = $baselineMode !== ClinicSchedulingSettings::MODE_CLINIC_ONLY || (new ClinicRoomSchema($db))->isReady();
         $afterRooms = $rooms;
         if ($targetType === 'room_retirement') {
             $proposedDto = $this->validateRoomRetirementDto($proposedDto, $clinicId);
             if ($targetId !== $proposedDto['room_id']) throw new DomainException('invalidInput');
             $afterRooms[$targetId]['is_active'] = 0;
         }
-        $configuredChairs = $this->clinicSettings->chairs($clinicId);
-
-        // After configuration
-        $afterHours = $baselineHours;
-        $afterDynamicEnabled = $baselineDynamicEnabled;
-        $afterChairs = $configuredChairs;
-        $profileOverride = null;
-        $profileOverrideUserId = null;
-
-        if ($targetType === 'clinic_hours') {
-            $afterHours = [
-                'start' => $proposedDto['working_hours_start'],
-                'end' => $proposedDto['working_hours_end'],
-                'days' => $proposedDto['working_days'],
-            ];
-            $afterDynamicEnabled = ($proposedDto['dynamic_doctor_scheduling_enabled'] === '1' || $proposedDto['dynamic_doctor_scheduling_enabled'] === true);
-            if (!$afterDynamicEnabled && isset($proposedDto['booking_chair_names'])) {
-                $afterChairs = $proposedDto['booking_chair_names'];
-            }
-        } elseif ($targetType === 'provider_profile' && $targetId !== null) {
-            $profileOverride = $proposedDto;
-            $profileOverrideUserId = $targetId;
-        }
-
-        $afterMode = $afterDynamicEnabled ? ($baselineMode === ClinicSchedulingSettings::MODE_CLINIC_ONLY ? $baselineMode : ClinicSchedulingSettings::MODE_ADVANCED) : ClinicSchedulingSettings::MODE_LEGACY;
-
-        if ($targetType === 'clinic_hours' && isset($proposedDto['scheduling_mode'])) $afterMode = ClinicSchedulingSettings::resolveMode($proposedDto['scheduling_mode'], $afterDynamicEnabled);
-
-        if ($afterMode === ClinicSchedulingSettings::MODE_CLINIC_ONLY && $baselineMode !== $afterMode) $roomSchemaReady = (new ClinicRoomSchema($db))->isReady();
-
-        // Provider names cache
-        $providerNames = [];
-        $cachedUsers = [];
-        if ($db->tableExists('users')) {
-            $userRows = $db->query(
-                'SELECT u.id, u.first_name, u.last_name, u.email, u.active, cu.status AS membership_status, cu.role_id, r.slug AS role_slug, r.is_doctor, r.is_active AS role_is_active, r.clinic_id AS role_clinic_id FROM users u JOIN clinic_users cu ON cu.user_id=u.id JOIN roles r ON r.id=cu.role_id WHERE cu.clinic_id=?',
-                [$clinicId]
-            )->getResultArray();
-            foreach ($userRows as $ur) {
-                $cachedUsers[(int)$ur['id']]=$ur;
-                $pName = trim(($ur['first_name'] ?? '') . ' ' . ($ur['last_name'] ?? ''));
-                $providerNames[(int) $ur['id']] = $pName ?: (string) ($ur['email'] ?? ('Doctor #' . $ur['id']));
-            }
-        }
-
-        $cachedProfiles=[];
-        if($db->tableExists('clinic_provider_profiles')){
-            foreach($db->query('SELECT * FROM clinic_provider_profiles WHERE clinic_id=?',[$clinicId])->getResultArray() as $profile){
-                try{$cachedProfiles[(int)$profile['user_id']]=$this->scheduleService->parsePersistedProfileRow($profile);}
-                catch(\Throwable $e){$cachedProfiles[(int)$profile['user_id']]=['invalid_profile'=>true];}
-            }
-        }
+        $afterHours = $targetType === 'clinic_hours' ? [
+            'start' => $proposedDto['working_hours_start'],
+            'end' => $proposedDto['working_hours_end'],
+            'days' => $proposedDto['working_days'],
+        ] : $baselineHours;
         $reschedulableMap=AppointmentReschedulabilityService::batchEvaluate($db,$clinicId,$appointments,$referenceNow);
 
         // Permission check for edit links
@@ -652,41 +377,10 @@ class ScheduleImpactService
                 ? (int) $apt['provider_user_id']
                 : null;
 
-            $provName = $provId !== null ? ($providerNames[$provId] ?? ('Doctor #' . $provId)) : null;
+            $provName = $provId !== null ? ($doctors[$provId] ?? ('Doctor #' . $provId)) : null;
 
-            $beforeOutcome = $this->evaluateAppointmentCompliance(
-                $db,
-                $clinicId,
-                $apt,
-                $baselineHours,
-                $baselineDynamicEnabled,
-                $configuredChairs,
-                null,
-                null,
-                $tz,
-                $cachedUsers,
-                $cachedProfiles,
-                $baselineMode,
-                $rooms,
-                $roomSchemaReady
-            );
-
-            $afterOutcome = $this->evaluateAppointmentCompliance(
-                $db,
-                $clinicId,
-                $apt,
-                $afterHours,
-                $afterDynamicEnabled,
-                $afterChairs,
-                $profileOverride,
-                $profileOverrideUserId,
-                $tz,
-                $cachedUsers,
-                $cachedProfiles,
-                $afterMode,
-                $afterRooms,
-                $roomSchemaReady
-            );
+            $beforeOutcome = $this->evaluateAppointmentCompliance($apt, $baselineHours, $tz, $doctors, $rooms);
+            $afterOutcome = $this->evaluateAppointmentCompliance($apt, $afterHours, $tz, $doctors, $afterRooms);
 
             $isBeforeConflict = !$beforeOutcome['compliant'];
             $isAfterConflict = !$afterOutcome['compliant'];
@@ -725,7 +419,7 @@ class ScheduleImpactService
                 'provider_user_id' => $provId,
                 'room_id' => ClinicSchedulingSettings::positiveInt($apt['room_id'] ?? null),
                 'room_name_snapshot' => $apt['room_name_snapshot'] ?? null,
-                'scheduling_mode' => $afterMode,
+                'scheduling_mode' => ClinicSchedulingSettings::MODE_CLINIC_ONLY,
                 'provider_name' => $provName,
                 'chair_name' => (string) ($apt['chair_name'] ?? ''),
                 'before_outcome' => $beforeOutcome,
@@ -758,21 +452,8 @@ class ScheduleImpactService
     /**
      * Canonical appointment compliance evaluation for before and after states.
      */
-    protected function evaluateAppointmentCompliance(
-        BaseConnection $db,
-        int $clinicId,
-        array $apt,
-        array $clinicHours,
-        bool $dynamicEnabled,
-        array $chairOptions,
-        ?array $profileOverride,
-        ?int $profileOverrideUserId,
-        \DateTimeZone $tz,
-        ?array $cachedUsers = null,
-        ?array $cachedProfiles = null,
-        ?string $mode = null,
-        ?array $rooms = null,
-        ?bool $roomSchemaReady = null
+    private function evaluateAppointmentCompliance(
+        array $apt, array $clinicHours, \DateTimeZone $tz, array $doctors, array $rooms
     ): array {
         $date = (string) $apt['appointment_date'];
         $time = substr(trim((string) $apt['appointment_time']), 0, 5);
@@ -816,150 +497,16 @@ class ScheduleImpactService
             ];
         }
 
-        // 3. Dynamic doctor mode checks
-        if ($dynamicEnabled) {
-            $schemaReady = $db->tableExists('clinic_provider_profiles') && $db->fieldExists('provider_user_id', 'appointments');
-            if (!$schemaReady) {
-                return [
-                    'compliant' => false,
-                    'code' => 'SCHEMA_NOT_READY',
-                    'reason' => 'Dynamic doctor scheduling schema is missing',
-                ];
-            }
-
-            $provId = isset($apt['provider_user_id']) && $apt['provider_user_id'] !== null
-                ? (int) $apt['provider_user_id']
-                : null;
-
-            if ($provId === null) {
-                return [
-                    'compliant' => false,
-                    'code' => 'UNRESOLVED_PROVIDER',
-                    'reason' => lang('DoctorScheduleSettings.unresolvedProviderReason') ?: 'Unresolved historical doctor assignment',
-                ];
-            }
-
-            // Check provider membership & canonical clinic role
-            if($cachedUsers!==null){$userRow=$cachedUsers[$provId]??null;}else{
-            $userRow = $db->query(
-                'SELECT u.id, u.active, cu.status as membership_status, cu.role_id, r.slug as role_slug, r.is_doctor, r.is_active as role_is_active, r.clinic_id as role_clinic_id
-                 FROM users u
-                 JOIN clinic_users cu ON cu.user_id = u.id
-                 JOIN roles r ON r.id = cu.role_id
-                 WHERE u.id = ? AND cu.clinic_id = ?',
-                [$provId, $clinicId]
-            )->getRowArray();
-
-            }
-
-            if (!$userRow || (int) $userRow['active'] !== 1 || ($userRow['membership_status'] ?? '') !== 'active'
-                || (int) ($userRow['role_is_active'] ?? 0) !== 1 || ($userRow['role_slug'] ?? '') === 'super_admin'
-                || ($userRow['role_clinic_id'] !== null && (int) $userRow['role_clinic_id'] !== $clinicId)) {
-                return [
-                    'compliant' => false,
-                    'code' => 'PROVIDER_INACTIVE_OR_INVALID',
-                    'reason' => lang('DoctorScheduleSettings.providerInactiveReason') ?: 'Doctor account or membership is inactive',
-                ];
-            }
-
-            // Use the same strict persisted-profile parser as canonical booking, including every day/date.
-            try {
-                $profileRow=($profileOverrideUserId===$provId && $profileOverride!==null) ? null
-                    : ($cachedProfiles!==null ? ($cachedProfiles[$provId]??null) : $this->scheduleService->getProfile($clinicId,$provId));
-                if(!empty($profileRow['invalid_profile'])) throw new DomainException('Invalid persisted profile');
-            }
-            catch (\Throwable $e) { return ['compliant'=>false,'code'=>'PROVIDER_PROFILE_CORRUPT','reason'=>lang('DoctorScheduleSettings.invalidIntervalReason')]; }
-
-            // Clinician qualification check
-            $roleSlug = (string) ($userRow['role_slug'] ?? '');
-            $isCanonicalDoctor = ProviderDirectoryService::isDoctorRole($roleSlug, (int) ($userRow['is_doctor'] ?? 0));
-            $hasExplicitClinician = ($profileOverrideUserId === $provId && $profileOverride !== null)
-                ? (bool) ($profileOverride['is_clinician'] ?? false)
-                : ($profileRow && (int) ($profileRow['is_clinician'] ?? 0) === 1);
-
-            if (!$isCanonicalDoctor && !$hasExplicitClinician) {
-                return [
-                    'compliant' => false,
-                    'code' => 'PROVIDER_NOT_ELIGIBLE',
-                    'reason' => lang('DoctorScheduleSettings.providerNotEligibleReason') ?: 'Doctor role is not qualified as clinician',
-                ];
-            }
-
-            if ($mode === ClinicSchedulingSettings::MODE_CLINIC_ONLY) {
-                if (!($roomSchemaReady ?? (new ClinicRoomSchema($db))->isReady())) return ['compliant'=>false, 'code'=>'SCHEMA_NOT_READY', 'reason'=>'Clinic room schema is missing'];
-                $roomId = ClinicSchedulingSettings::positiveInt($apt['room_id'] ?? null);
-                $room = $roomId === null ? null : ($rooms !== null ? ($rooms[$roomId] ?? null) : (new ClinicRoomDirectoryService($db))->findActive($clinicId, $roomId));
-                if (!$room || (int)$room['clinic_id'] !== $clinicId || (int)$room['is_active'] !== 1) {
-                    return ['compliant'=>false, 'code'=>'ROOM_NOT_AVAILABLE', 'reason'=>'Room assignment is unresolved, retired or unavailable in this clinic'];
-                }
-            }
-
-            // Windows resolution with corrupt profile fail-closed
-            $overrideForThis = ($profileOverrideUserId === $provId) ? $profileOverride : null;
-            [$windows, $errorCode] = $mode === ClinicSchedulingSettings::MODE_CLINIC_ONLY
-                ? ClinicScheduleAvailabilityService::resolveClinicOnlyWindows($date, $clinicHours, $overrideForThis ?? $profileRow, true)
-                : ClinicScheduleAvailabilityService::resolveEffectiveWindows($date, $clinicHours, $profileRow, $overrideForThis);
-
-            if ($errorCode !== null) {
-                $reasonMap = [
-                    'PROVIDER_NOT_BOOKABLE' => lang('DoctorScheduleSettings.providerNotBookableReason') ?: 'Doctor is marked unavailable for booking',
-                    'PROVIDER_PROFILE_CORRUPT' => 'Doctor schedule profile is corrupted or invalid',
-                    'PROVIDER_ON_LEAVE' => lang('DoctorScheduleSettings.providerOnLeaveReason') ?: 'Doctor is on scheduled leave',
-                    'OUTSIDE_PROVIDER_HOURS' => lang('DoctorScheduleSettings.outsideProviderHoursReason') ?: 'Doctor is not scheduled to work on this day',
-                ];
-                return [
-                    'compliant' => false,
-                    'code' => $errorCode,
-                    'reason' => $reasonMap[$errorCode] ?? 'Provider schedule is unavailable',
-                ];
-            }
-
-            if (empty($windows)) {
-                return [
-                    'compliant' => false,
-                    'code' => 'OUTSIDE_PROVIDER_HOURS',
-                    'reason' => lang('DoctorScheduleSettings.outsideProviderHoursReason') ?: 'Doctor is not scheduled to work on this day',
-                ];
-            }
-
-            $fitsWindow = false;
-            foreach ($windows as $w) {
-                if ($time >= $w['start'] && $endTimeStr <= $w['end']) {
-                    $fitsWindow = true;
-                    break;
-                }
-            }
-
-            if (!$fitsWindow) {
-                return [
-                    'compliant' => false,
-                    'code' => 'OUTSIDE_PROVIDER_HOURS',
-                    'reason' => lang('DoctorScheduleSettings.outsideProviderHoursReason') ?: 'Visit interval falls outside doctor hours or into a break',
-                ];
-            }
-
-            return [
-                'compliant' => true,
-                'code' => 'COMPLIANT',
-                'reason' => lang('DoctorScheduleSettings.compliant') ?: 'Compliant',
-            ];
+        $doctor = ClinicSchedulingSettings::positiveInt($apt['provider_user_id'] ?? null);
+        if (!$doctor || !isset($doctors[$doctor])) {
+            return ['compliant' => false, 'code' => $doctor ? 'PROVIDER_INACTIVE_OR_INVALID' : 'UNRESOLVED_PROVIDER',
+                'reason' => lang('DoctorScheduleSettings.unresolvedProviderReason')];
         }
-
-        // 4. Legacy mode checks (Dynamic disabled)
-        $chairName = trim((string) ($apt['chair_name'] ?? ''));
-        if ($chairName === '' || !in_array($chairName, $chairOptions, true)) {
-            return [
-                'compliant' => false,
-                'code' => 'INVALID_CHAIR',
-                'reason' => lang('DoctorScheduleSettings.invalidChairReason', ['chair' => $chairName]) ?: "Booking resource '{$chairName}' is not configured",
-            ];
+        $room = $rooms[(int) ($apt['room_id'] ?? 0)] ?? null;
+        if (!$room || (int) $room['is_active'] !== 1) {
+            return ['compliant' => false, 'code' => 'ROOM_NOT_AVAILABLE', 'reason' => lang('DoctorScheduleSettings.unresolvedRoom')];
         }
-
-        return [
-            'compliant' => true,
-            'code' => 'COMPLIANT',
-            'reason' => lang('DoctorScheduleSettings.compliant') ?: 'Compliant',
-        ];
+        return ['compliant' => true, 'code' => 'COMPLIANT', 'reason' => lang('DoctorScheduleSettings.compliant')];
     }
 
     /**
@@ -1308,10 +855,9 @@ class ScheduleImpactService
 
     private function configurationDigest(int $clinicId): string
     {
-        $keys=['timezone','working_hours_start','working_hours_end','working_days','appointment_duration',
-            'scheduling_mode','dynamic_doctor_scheduling_enabled','booking_chair_count','booking_chair_names'];
+        $keys=['timezone','working_hours_start','working_hours_end','working_days','appointment_duration'];
         $settings=$this->db->table('settings')->select('setting_key,setting_value,setting_type')->where('clinic_id',$clinicId)->whereIn('setting_key',$keys)->orderBy('setting_key')->get()->getResultArray();
-        $profiles=$this->db->tableExists('clinic_provider_profiles') ? $this->db->table('clinic_provider_profiles')->select('user_id,is_bookable,is_clinician,weekly_hours_json,exceptions_json')->where('clinic_id',$clinicId)->orderBy('user_id')->get()->getResultArray() : [];
+        $profiles=$this->db->tableExists('clinic_provider_profiles') ? $this->db->table('clinic_provider_profiles')->select('user_id,is_clinician')->where('clinic_id',$clinicId)->orderBy('user_id')->get()->getResultArray() : [];
         $roles=$this->db->query('SELECT cu.user_id,cu.role_id,cu.status,u.active,r.slug,r.is_doctor,r.is_active,r.clinic_id FROM clinic_users cu JOIN users u ON u.id=cu.user_id JOIN roles r ON r.id=cu.role_id WHERE cu.clinic_id=? ORDER BY cu.user_id',[$clinicId])->getResultArray();
         return hash('sha256',json_encode([$settings,$profiles,$roles,$this->roomState($this->db, $clinicId)],JSON_THROW_ON_ERROR));
     }
@@ -1322,19 +868,12 @@ class ScheduleImpactService
     public function generateCurrentHealthReport(BaseConnection $db, int $clinicId): array
     {
         $currentHours = $this->clinicSettings->hours($clinicId);
-        $enabled = $this->directoryService->isEnabled($clinicId);
         $dto = [
             'working_hours_start' => $currentHours['start'],
             'working_hours_end' => $currentHours['end'],
             'appointment_duration' => (string) $this->clinicSettings->get($clinicId, 'appointment_duration', '30'),
             'working_days' => $currentHours['days'],
-            'dynamic_doctor_scheduling_enabled' => $enabled ? '1' : '0',
         ];
-        if (!$enabled) {
-            $chairs = $this->clinicSettings->chairs($clinicId);
-            $dto['booking_chair_count'] = (string) count($chairs);
-            $dto['booking_chair_names'] = $chairs;
-        }
 
         return $this->generateReport($db, $clinicId, 'clinic_hours', $dto, null, false);
     }

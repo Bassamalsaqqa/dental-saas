@@ -103,11 +103,9 @@
             const dateInput = wrap.querySelector('[data-appointment-date]');
             const timeSelect = wrap.querySelector('[data-appointment-time]');
             const durationSelect = wrap.querySelector('[data-appointment-duration]');
-            const chairSelect = wrap.querySelector('[data-appointment-chair]');
             const providerSelect = wrap.querySelector('[data-appointment-provider]');
             const roomSelect = wrap.querySelector('[data-appointment-room]');
             const pastHintEl = wrap.querySelector('[data-past-date-hint-output]');
-            const isDynamic = Boolean(providerSelect);
             const slotsUrl = wrap.dataset.slotsUrl || '';
             const labels = {
                 validDateFirst: document.documentElement.dir === 'rtl' ? 'أدخل تاريخًا صحيحًا أولًا' : 'Enter a valid date first',
@@ -176,22 +174,12 @@
                 syncPastDateHint(date);
                 const duration = durationSelect?.value || '';
                 const providerUserId = providerSelect ? (providerSelect.value || '').trim() : '';
-                const chairName = chairSelect ? (chairSelect.value || '').trim() : '';
-
                 clearSlotError();
 
-                if (isDynamic) {
-                    if (!date || !duration || !providerUserId || (roomSelect && (!roomSelect.value || roomSelect.disabled))) {
-                        setOptions(timeSelect, [{ value: '', label: labels.prerequisites }]);
-                        applyPendingAppointmentTime(wrap, timeSelect);
-                        return;
-                    }
-                } else {
-                    if (!date || !duration || !chairName) {
-                        setOptions(timeSelect, [{ value: '', label: labels.prerequisites }]);
-                        applyPendingAppointmentTime(wrap, timeSelect);
-                        return;
-                    }
+                if (!date || !duration || !providerUserId || !roomSelect?.value || roomSelect.disabled) {
+                    setOptions(timeSelect, [{ value: '', label: labels.prerequisites }]);
+                    applyPendingAppointmentTime(wrap, timeSelect);
+                    return;
                 }
 
                 if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
@@ -225,16 +213,8 @@
                     targetUrl.searchParams.set('edit_context', editContext);
                 }
 
-                if (isDynamic) {
-                    targetUrl.searchParams.set('provider_user_id', providerUserId);
-                    targetUrl.searchParams.delete('chair_name');
-                } else {
-                    targetUrl.searchParams.set('chair_name', chairName);
-                    targetUrl.searchParams.delete('provider_user_id');
-                }
-
-                if (roomSelect) targetUrl.searchParams.set('room_id', roomSelect.value);
-                else targetUrl.searchParams.delete('room_id');
+                targetUrl.searchParams.set('provider_user_id', providerUserId);
+                targetUrl.searchParams.set('room_id', roomSelect.value);
 
                 const fetchOptions = {
                     credentials: 'same-origin',
@@ -308,7 +288,7 @@
 
             wrap.__loadAppointmentSlots = loadSlots;
 
-            [dateInput, durationSelect, chairSelect, providerSelect, roomSelect].filter(Boolean).forEach((element) => {
+            [dateInput, durationSelect, providerSelect, roomSelect].filter(Boolean).forEach((element) => {
                 element.addEventListener('change', loadSlots);
                 element.addEventListener('input', loadSlots);
                 if (window.jQuery) {

@@ -3,7 +3,7 @@
 declare(strict_types=1);
 namespace Tests\Unit;
 
-use App\Services\{ScheduleImpactService, ClinicSchedulingSettings, ProviderScheduleService};
+use App\Services\{ScheduleImpactService, ClinicSchedulingSettings};
 use CodeIgniter\Database\{BaseConnection, BaseBuilder, BaseResult};
 use CodeIgniter\Test\CIUnitTestCase;
 use CodeIgniter\I18n\Time;
@@ -42,6 +42,7 @@ final class ClinicOnlyImpactTest extends CIUnitTestCase
             foreach (['select','whereIn','orderBy'] as $method) $builder->method($method)->willReturnSelf();
             $builder->method('where')->willReturnCallback(function ($key,$value=null) use ($builder,&$filters) { foreach (is_array($key)?$key:[$key=>$value] as $k=>$v) $filters[$k]=$v;return $builder; });
             $builder->method('get')->willReturnCallback(function () use ($table,&$filters) {
+                if ($table==='appointments') return $this->rowsResult($this->appointments);
                 if ($table==='clinic_provider_profiles') return $this->rowsResult([]);
                 if (($filters['setting_key']??null)==='timezone') return $this->rowsResult([['setting_value'=>'UTC','setting_type'=>'string']]);
                 if (($filters['setting_key']??null)==='scheduling_mode') return $this->rowsResult([['setting_value'=>$this->mode,'setting_type'=>'string']]);
@@ -61,7 +62,7 @@ final class ClinicOnlyImpactTest extends CIUnitTestCase
     {
         $service=$this->getMockBuilder(ScheduleImpactService::class)->disableOriginalConstructor()->onlyMethods(['getLatestAuditRecord'])->getMock();
         $service->method('getLatestAuditRecord')->willReturnCallback(fn()=> $this->review);
-        foreach (['db'=>$this->memoryDb,'clinicSettings'=>new ClinicSchedulingSettings($this->memoryDb),'scheduleService'=>$this->createMock(ProviderScheduleService::class)] as $key=>$value) {
+        foreach (['db'=>$this->memoryDb,'clinicSettings'=>new ClinicSchedulingSettings($this->memoryDb)] as $key=>$value) {
             (new \ReflectionProperty(ScheduleImpactService::class,$key))->setValue($service,$value);
         }
         return $service;
@@ -99,19 +100,18 @@ final class ClinicOnlyImpactTest extends CIUnitTestCase
         $this->rooms[0]['is_active']=1;$this->mode='advanced';self::assertSame([],$service->getRetainedExceptions(7));
     }
 
-    public function testClinicOnlyComplianceUsesEligibilityBookabilityAndActiveRoomButRetainsAdvancedLeave(): void
+    public function testComplianceRequiresQualifiedDoctorsAndActiveClinicRooms(): void
     {
-        $service=$this->service();
-        $users=[11=>['id'=>11,'active'=>1,'membership_status'=>'active','role_is_active'=>1,'role_slug'=>'doctor','role_clinic_id'=>7,'is_doctor'=>1]];
-        $profiles=[11=>['is_bookable'=>true,'is_clinician'=>false,'weekly_hours'=>[],'exceptions'=>['2026-12-02'=>[]]]];
-        $hours=['start'=>'09:00','end'=>'17:00','days'=>['wednesday']];
-        $evaluate=function ($mode='clinic_only') use ($service,&$users,&$profiles,$hours) {
-            return (new \ReflectionMethod(ScheduleImpactService::class,'evaluateAppointmentCompliance'))->invoke($service,$this->memoryDb,7,$this->appointments[0],$hours,true,[],null,null,new \DateTimeZone('UTC'),$users,$profiles,$mode,array_column($this->rooms,null,'id'),true);
-        };
-        self::assertTrue($evaluate()['compliant']);self::assertFalse($evaluate('advanced')['compliant']);
-        $profiles[11]['is_bookable']=false;self::assertSame('PROVIDER_NOT_BOOKABLE',$evaluate()['code']);$profiles[11]['is_bookable']=true;
-        $users[11]['role_clinic_id']=8;self::assertSame('PROVIDER_INACTIVE_OR_INVALID',$evaluate()['code']);$users[11]['role_clinic_id']=7;
-        foreach ([null,91,999] as $room) { $this->appointments[0]['room_id']=$room;self::assertSame('ROOM_NOT_AVAILABLE',$evaluate()['code']); }
-        $this->appointments[0]['room_id']=31;$this->rooms[0]['is_active']=0;self::assertSame('ROOM_NOT_AVAILABLE',$evaluate()['code']);
+        $service = $this->service();
+        $hours = ['start'=>'09:00','end'=>'17:00','days'=>['wednesday']];
+        $method = new \ReflectionMethod($service, 'evaluateAppointmentCompliance');
+        $evaluate = fn(array $doctors) => $method->invoke($service, $this->appointments[0], $hours,
+            new \DateTimeZone('UTC'), $doctors, [31=>$this->rooms[0]]);
+        self::assertTrue($evaluate([11=>'Rana'])['compliant']);
+        self::assertSame('PROVIDER_INACTIVE_OR_INVALID', $evaluate([])['code']);
+        foreach ([null,91,999] as $room) {
+            $this->appointments[0]['room_id']=$room;
+            self::assertSame('ROOM_NOT_AVAILABLE',$evaluate([11=>'Rana'])['code']);
+        }
     }
 }

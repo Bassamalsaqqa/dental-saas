@@ -23,10 +23,9 @@ final class AppointmentReschedulabilityService
      * 2. Active patient in clinic (required for proof and rescheduling).
      * 3. Valid stored interval in the clinic timezone.
      * 4. Scheduled or confirmed status.
-     * 5. When dynamic doctor scheduling is disabled, populated provider assignment is notes-only.
-     * 6. No encounter links: examinations, clinical_procedures.appointment_id, or clinical_charge_lines.
+     * 5. No encounter links: examinations, prescriptions, clinical_procedures.appointment_id, or clinical_charge_lines.
      *    Note: accepted procedures' scheduled_appointment_id alone does NOT lock rescheduling.
-     * 7. Provider currently being unbookable or on leave does not deny rescheduling (explicit reassignment is valid).
+     * 6. A departed doctor can be explicitly replaced on an otherwise eligible visit.
      *
      * @param BaseConnection $db
      * @param int $clinicId
@@ -102,14 +101,6 @@ final class AppointmentReschedulabilityService
             return false;
         }
 
-        // Dynamic disabled: populated provider is notes-only and denies proof/rescheduling
-        $dynamicEnabled = $batchContext['dynamicEnabled'] ?? (new ProviderDirectoryService($db))->isEnabled($clinicId);
-        $hasPopulatedProvider = isset($row['provider_user_id']) && $row['provider_user_id'] !== null && $row['provider_user_id'] !== '';
-
-        if (!$dynamicEnabled && ($hasPopulatedProvider || ClinicSchedulingSettings::positiveInt($row['room_id'] ?? null) !== null)) {
-            return false;
-        }
-
         // Clinical encounter links
         if ($batchContext !== null && isset($batchContext['hasExamMap'])) {
             if (!empty($batchContext['hasExamMap'][$appointmentId])) {
@@ -117,8 +108,9 @@ final class AppointmentReschedulabilityService
             }
         } else {
             $examCount = (int) ($db->query(
-                'SELECT COUNT(*) AS c FROM examinations WHERE clinic_id = ? AND appointment_id = ?',
-                [$clinicId, $appointmentId]
+                'SELECT EXISTS(SELECT 1 FROM examinations WHERE clinic_id = ? AND appointment_id = ?)
+                     OR EXISTS(SELECT 1 FROM prescriptions WHERE clinic_id = ? AND source_appointment_id = ?) AS c',
+                [$clinicId, $appointmentId, $clinicId, $appointmentId]
             )->getRow('c') ?? 0);
 
             if ($examCount > 0) {
@@ -227,8 +219,9 @@ final class AppointmentReschedulabilityService
             $params = array_merge([$clinicId], $aptIds);
 
             $examRows = $db->query(
-                "SELECT DISTINCT appointment_id FROM examinations WHERE clinic_id = ? AND appointment_id IN ({$aPlaceholders})",
-                $params
+                "SELECT appointment_id FROM examinations WHERE clinic_id = ? AND appointment_id IN ({$aPlaceholders})
+                 UNION SELECT source_appointment_id FROM prescriptions WHERE clinic_id = ? AND source_appointment_id IN ({$aPlaceholders})",
+                array_merge($params, $params)
             )->getResultArray();
             foreach ($examRows as $r) {
                 if ($r['appointment_id'] !== null) {
@@ -259,16 +252,12 @@ final class AppointmentReschedulabilityService
 
         $settings = new ClinicSchedulingSettings($db);
         $tz = $settings->timezone($clinicId);
-        $directoryService = new ProviderDirectoryService($db);
-        $dynamicEnabled = $directoryService->isEnabled($clinicId);
-
         $batchContext = [
             'patientActiveMap' => $patientActiveMap,
             'hasExamMap' => $hasExamMap,
             'hasProcMap' => $hasProcMap,
             'hasChargeMap' => $hasChargeMap,
             'timezone' => $tz,
-            'dynamicEnabled' => $dynamicEnabled,
         ];
 
         $results = [];

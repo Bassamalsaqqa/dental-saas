@@ -264,19 +264,22 @@ PHP;
         self::assertSame(['communications', 'channels'], $resolve->invoke(null, 'communications', '../system'));
     }
 
-    public function testProviderScheduleViewOnlyKeepsSelectedDoctorAndDisablesWrites(): void
+    public function testClinicHoursShowDoctorsAndRoomsWithoutIndividualScheduleForms(): void
     {
         helper(['url', 'form']);
-        $context = ['schema_ready' => true, 'selected' => 17, 'members' => [
-            ['user_id' => 17, 'profile' => [], 'role_slug' => 'doctor', 'name' => 'Doctor', 'bookable' => true],
-        ]];
+        $this->injectSettingsStub();
         foreach ([false, true] as $canEdit) {
-            $html = view('settings/partials/provider_schedules', [
-                'provider_settings' => $context, 'settingsEdit' => $canEdit, 'clinicOnly' => true,
+            $html = view('settings/partials/hours', [
+                'provider_settings' => ['schema_ready' => true, 'has_bookable_doctors' => true,
+                    'members' => [['user_id' => 17, 'name' => 'Doctor <A>']]],
+                'settings' => [], 'settingsEdit' => $canEdit,
+                'room_settings' => ['ready' => true, 'rooms' => []],
             ], ['saveData' => false]);
-            self::assertMatchesRegularExpression('/id="provider-17"\s+open/', $html);
-            self::assertSame(!$canEdit, str_contains($html, '<fieldset disabled>'));
-            self::assertSame($canEdit, str_contains($html, 'type="submit"'));
+            self::assertStringContainsString('Doctor &lt;A&gt;', $html);
+            self::assertStringContainsString('id="treatment-rooms"', $html);
+            self::assertSame($canEdit, str_contains($html, 'id="setting-room-name-new"'));
+            self::assertStringNotContainsString('weekly_hours', $html);
+            self::assertStringNotContainsString('is_bookable', $html);
         }
     }
 

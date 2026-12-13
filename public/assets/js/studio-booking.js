@@ -1,7 +1,7 @@
 /* Availability is advisory. Existing locked server mutations remain authoritative. */
 (() => {
 const node=document.getElementById('booking-config');if(!node)return;
-const config=JSON.parse(node.textContent),date=document.getElementById('appointmentDate'),duration=document.getElementById('duration'),resource=document.querySelector('[data-appointment-provider],[data-appointment-chair]'),room=document.querySelector('[data-appointment-room]'),time=document.getElementById('appointmentTime'),feedback=document.getElementById('booking-slot-feedback'),retry=document.getElementById('booking-slot-retry'),pastHint=document.getElementById('booking-past-date-hint');
+const config=JSON.parse(node.textContent),date=document.getElementById('appointmentDate'),duration=document.getElementById('duration'),resource=document.querySelector('[data-appointment-provider]'),room=document.querySelector('[data-appointment-room]'),time=document.getElementById('appointmentTime'),feedback=document.getElementById('booking-slot-feedback'),retry=document.getElementById('booking-slot-retry'),pastHint=document.getElementById('booking-past-date-hint');
 let request=0,abort,initialized=false;
 const normalizeValidTime=value=>{const raw=String(value??'').trim();const match=raw.match(/^((?:[01]\d|2[0-3]):[0-5]\d)(?::00)?$/);return match?match[1]:'';};
 const originalTime=normalizeValidTime(config.originalTime);
@@ -26,14 +26,14 @@ async function load(){
   time.disabled=!preserveSavedTime;feedback.textContent=message;feedback.hidden=false;retry.hidden=false;
   if(preserveSavedTime)markReady();
  }
- if(!date.value||!duration.value||!resource?.value||resource.disabled||(room&&(!room.value||room.disabled))){
+ if(!date.value||!duration.value||!resource?.value||resource.disabled||!room?.value||room.disabled){
   if(unchangedContext){options([{value:'',label:config.labels.select},currentSlot],desiredTime||originalTime);time.disabled=false;markReady();return;}
   options([{value:'',label:config.labels.prerequisites}]);time.disabled=true;return;
  }
  options([{value:'',label:config.labels.loading}]);time.disabled=true;
  try{
-  const url=new URL(config.url,location.origin);url.searchParams.set('date',date.value);url.searchParams.set('duration',duration.value);url.searchParams.set(resource.hasAttribute('data-appointment-provider')?'provider_user_id':'chair_name',resource.value);
-  if(room)url.searchParams.set('room_id',room.value);
+  const url=new URL(config.url,location.origin);url.searchParams.set('date',date.value);url.searchParams.set('duration',duration.value);url.searchParams.set('provider_user_id',resource.value);
+  url.searchParams.set('room_id',room.value);
   if(config.editing)url.searchParams.set('intent','edit');
   else if(hasClinicalProcedure()){url.searchParams.set('intent','upcoming');const procInput=(time.form||date?.form)?.querySelector?.('input[name="clinical_procedure_id"]');const procVal=String(procInput?.value??config.clinicalProcedureId??'').trim();if(/^[1-9]\d*$/.test(procVal))url.searchParams.set('clinical_procedure_id',procVal);}
   if(config.editing&&Number(config.id)>0&&typeof config.slotEditContext==='string'&&/^[a-f0-9]{64}$/.test(config.slotEditContext)){url.searchParams.set('exclude_id',String(config.id));url.searchParams.set('edit_context',config.slotEditContext);}

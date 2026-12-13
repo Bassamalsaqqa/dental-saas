@@ -32,6 +32,7 @@ class TreatmentModel extends TenantAwareModel
         'completion_date',
         'end_date',
         'created_by',
+        'treating_user_id', 'treating_name_snapshot', 'source_schedule_revision',
         'created_at',
         'updated_at',
         'deleted_at'
@@ -150,7 +151,7 @@ class TreatmentModel extends TenantAwareModel
     public function getTreatmentsByClinic($clinicId, $limit = 100, $offset = 0, $searchValue = null, $status = null, $type = null, $orderColumn = 'treatments.start_date', $orderDir = 'desc')
     {
         $builder = $this->filteredTreatments($clinicId, $searchValue, $status, $type)
-            ->select('treatments.*, patients.first_name, patients.last_name, patients.phone, patients.gender, patients.patient_id as patient_number');
+            ->select('treatments.*, patients.patient_id as patient_number, patients.first_name, patients.last_name, patients.phone, patients.gender, patients.patient_id as patient_number');
         return $builder->orderBy($orderColumn, $orderDir)
             ->limit($limit, $offset)
             ->findAll();
@@ -196,7 +197,7 @@ class TreatmentModel extends TenantAwareModel
 
     public function getTreatmentsWithPatientInfo()
     {
-        return $this->select('treatments.*, patients.first_name, patients.last_name, patients.phone, patients.email')
+        return $this->select('treatments.*, patients.patient_id as patient_number, patients.first_name, patients.last_name, patients.phone, patients.email')
                     ->join('patients', 'patients.id = treatments.patient_id')
                     ->where('patients.clinic_id = treatments.clinic_id') // Join guard
                     ->orderBy('treatments.created_at', 'DESC')
@@ -205,7 +206,7 @@ class TreatmentModel extends TenantAwareModel
 
     public function getTreatmentWithPatientInfo($id)
     {
-        return $this->select('treatments.*, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as doctor_first_name, users.last_name as doctor_last_name')
+        return $this->select('treatments.*, patients.patient_id as patient_number, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as creator_first_name, users.last_name as creator_last_name')
                     ->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = treatments.clinic_id')
                     ->join('users', 'users.id = treatments.created_by', 'left')
                     ->where('treatments.id', $id)
@@ -214,7 +215,7 @@ class TreatmentModel extends TenantAwareModel
 
     public function getTreatmentWithPatientInfoByClinic($clinicId, $id)
     {
-        return $this->select('treatments.*, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as doctor_first_name, users.last_name as doctor_last_name')
+        return $this->select('treatments.*, patients.patient_id as patient_number, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as creator_first_name, users.last_name as creator_last_name')
                     ->join('patients', 'patients.id = treatments.patient_id')
                     ->join('users', 'users.id = treatments.created_by', 'left')
                     ->where('treatments.clinic_id', $clinicId)

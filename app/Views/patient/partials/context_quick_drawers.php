@@ -100,7 +100,7 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
 <?php if ($v4Can('examinations', 'create')): ?>
     <?php
     $examFormId = 'patientExamDrawerForm';
-    $body = $formWrap($examFormId, base_url('examination/store'), view('examination/partials/form_fields', [
+    $body = $formWrap($examFormId, base_url('examination/store'), view('components/treating_doctor', ['doctors'=>$treatingDoctors ?? [], 'visit'=>null, 'prefix'=>'examination_']).view('examination/partials/form_fields', [
         'contextual' => true,
         'selected_patient' => $patient,
         'validation' => session()->getFlashdata('validation'),
@@ -144,7 +144,7 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
 <?php if ($v4Can('treatments', 'create')): ?>
     <?php
     $treatmentFormId = 'patientTreatmentDrawerForm';
-    $body = $formWrap($treatmentFormId, base_url('treatment/store'), view('treatment/partials/form_fields', [
+    $body = $formWrap($treatmentFormId, base_url('treatment/store'), view('components/treating_doctor', ['doctors'=>$treatingDoctors ?? [], 'visit'=>null, 'prefix'=>'treatment_']).view('treatment/partials/form_fields', [
         'contextual' => true,
         'selected_patient' => $patient,
         'patients' => [$patient],

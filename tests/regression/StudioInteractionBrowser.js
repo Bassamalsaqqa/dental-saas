@@ -53,7 +53,9 @@
             break;
         }
         case '/treatments':
+        case '/prescription':
         case '/examinations': {
+            if (location.pathname !== '/prescription') {
             const cell = document.querySelector('#clinical-table tbody .row-actions');
             check(visible(cell?.querySelector('a[href*="/edit"] svg')), 'direct edit icon');
             const review = cell?.querySelector('button');
@@ -62,11 +64,35 @@
             const drawer = document.querySelector('#clinical-context[open]');
             check(visible(drawer) && !!drawer.querySelector('nav a[href]'), 'record details');
             drawer?.close();
+            }
+            const create = document.querySelector('a.button.primary[href*="/create"]');
+            create?.click();
+            await wait(100);
+            const dialog = document.querySelector('dialog[open]');
+            const input = dialog?.querySelector('#treating_user_id-search');
+            check(visible(input), 'quick-create treating doctor');
+            if (input) {
+                input.focus();
+                input.value = 'Rana';
+                input.dispatchEvent(new Event('input', {bubbles:true}));
+                await wait(100);
+                const option = dialog.querySelector('#treating_user_id-options [role=option]');
+                check(visible(option) && option.innerText.includes('Rana'), 'search qualified doctors');
+                option?.click();
+                check(dialog.querySelector('[name=treating_user_id]')?.selectedOptions[0]?.text.includes('Rana'), 'doctor selection');
+                dialog.close();
+            }
             break;
         }
         case '/patient': {
             const tabs = [...document.querySelectorAll('[role=tablist] .tab-button')];
             check(tabs.length > 1 && tabs.every(visible) && !document.querySelector('[data-patient-group]'), 'single patient navigation');
+            const deferred = document.querySelector('#finances-tab[data-deferred-ledger]');
+            if (deferred) {
+                deferred.click();
+                result.destination = 'finances';
+                break;
+            }
             for (const id of ['appointments-tab','details-tab','finances-tab']) {
                 const tab = document.getElementById(id);
                 tab.scrollIntoView({block:'center', behavior:'instant'});
@@ -94,7 +120,7 @@
             break;
         }
         case '/settings': {
-            check(visible(document.querySelector('#schedulingMode')), 'visible booking policy');
+            check(!document.querySelector('#schedulingMode,[name=booking_chair_count],details') && visible(document.querySelector('#clinic-doctors')), 'single roster');
             check(visible(document.querySelector('#setting-room-name-new')), 'room name');
             const add = document.querySelector('a[href*="users/create?from=hours"]');
             check(visible(add), 'doctor shortcut');
@@ -102,7 +128,7 @@
             break;
         }
         case '/users/create':
-            check(document.querySelector('[name=from]')?.value === 'hours' && document.querySelector('#role')?.value, 'doctor role and return');
+            check(document.querySelector('[name=from]')?.value === 'hours' && document.querySelector('[name=role]')?.value && !document.querySelector('input[name=password],input[name=email]'), 'doctor role and return');
             break;
         default: throw Error('Use a supported workflow page');
     }

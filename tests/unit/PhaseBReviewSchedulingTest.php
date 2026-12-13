@@ -6,11 +6,10 @@ namespace Tests\Unit;
 use App\Libraries\ApiRuntimeContext;
 use App\Services\AppointmentSchedulingService;
 use App\Services\ProviderDirectoryService;
-use App\Services\ProviderScheduleService;
-use Tests\Support\PhaseBFixture;
+use Tests\Support\ScheduleImpactFixture;
 
 /** Independent behavioral acceptance of AGY scheduling, using synthetic data only. */
-final class PhaseBReviewSchedulingTest extends PhaseBFixture
+final class PhaseBReviewSchedulingTest extends ScheduleImpactFixture
 {
     public function testDirectoryHasFourDistinctIdsAndRejectsInactiveOrForeignMembershipRole(): void
     {
@@ -19,6 +18,8 @@ final class PhaseBReviewSchedulingTest extends PhaseBFixture
         $this->assertCount(4,$ids);
         $this->assertSame(4,count(array_unique($ids)));
         $this->db->table('users')->where('id',$this->providers[0])->update(['active'=>0]);
+        $this->assertNotNull($directory->findBookable($this->clinic,$this->providers[0]));
+        $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->providers[0]])->update(['status'=>'inactive']);
         $this->assertNull($directory->findBookable($this->clinic,$this->providers[0]));
         $this->db->table('roles')->where('id',$this->role)->update(['clinic_id'=>$this->otherClinic,'is_doctor'=>1]);
         $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->providers[1]])->update(['role_id'=>$this->role]);
@@ -34,14 +35,16 @@ final class PhaseBReviewSchedulingTest extends PhaseBFixture
         $this->assertFalse($overlap['success'],json_encode($overlap));
         $adjacent=$service->createForClinic($this->clinic,$this->payload(['appointment_time'=>'10:30']),$this->actor);
         $this->assertTrue($adjacent['success'],json_encode($adjacent));
-        $parallel=$service->createForClinic($this->clinic,$this->payload(['provider_user_id'=>$this->providers[1]]),$this->actor);
+        $this->db->table('clinic_rooms')->insert(['clinic_id'=>$this->clinic,'name'=>'Second','is_active'=>1,
+            'created_at'=>'2026-01-01 09:00:00','updated_at'=>'2026-01-01 09:00:00']);
+        $parallel=$service->createForClinic($this->clinic,$this->payload(['provider_user_id'=>$this->providers[1],'room_id'=>(int)$this->db->insertID()]),$this->actor);
         $this->assertTrue($parallel['success'],json_encode($parallel));
         $this->assertSame(3,$this->db->table('appointments')->where('clinic_id',$this->clinic)->countAllResults());
     }
 
-    public function testLegacyUnassignedAppointmentBlocksAllDoctorIdsWithoutRewritingSnapshot(): void
+    public function testLegacyUnassignedAppointmentReservesOnlyRoomWithoutRewritingSnapshot(): void
     {
-        $legacy=$this->payload(); unset($legacy['provider_user_id']);
+        $legacy=$this->payload(); unset($legacy['provider_user_id'], $legacy['room_id']);
         $legacy['clinic_id']=$this->clinic; $legacy['chair_name']='Historical Doctor Label';
         $legacy['appointment_id']=$this->prefix.'_legacy'; $legacy['created_by']=$this->actor;
         $this->db->table('appointments')->insert($legacy); $id=(int)$this->db->insertID();
@@ -54,15 +57,14 @@ final class PhaseBReviewSchedulingTest extends PhaseBFixture
         $this->assertSame($before,$this->db->table('appointments')->where('id',$id)->get()->getRowArray());
     }
 
-    public function testLunchAndLeaveIntersectClinicHoursEvenWhenSessionPointsElsewhere(): void
+    public function testHistoricalLeaveDoesNotOverrideClinicHours(): void
     {
-        $monday=$this->futureWorkingDate();
-        $nextMonday=$this->futureWorkingDate(7);
-        $schedule=new ProviderScheduleService($this->db);
-        $schedule->configureProfile($this->clinic,$this->providers[0],['is_bookable'=>true,'weekly_hours'=>['monday'=>[['start'=>'08:00','end'=>'12:00'],['start'=>'13:00','end'=>'19:00']]],'exceptions'=>[$nextMonday=>[]]],$this->actor);
-        session()->set('active_clinic_id',$this->otherClinic);
-        $this->assertSame([['start'=>'09:00','end'=>'12:00'],['start'=>'13:00','end'=>'17:00']],$schedule->getEffectiveSchedule($this->clinic,$this->providers[0],$monday));
-        $this->assertSame([],$schedule->getEffectiveSchedule($this->clinic,$this->providers[0],$nextMonday));
+        $this->db->table('clinic_provider_profiles')->insert(['clinic_id'=>$this->clinic,
+            'user_id'=>$this->providers[0], 'is_clinician'=>1, 'is_bookable'=>0,
+            'exceptions_json'=>json_encode([$this->futureWorkingDate()=>[]])]);
+        $service = new AppointmentSchedulingService($this->db);
+        $this->assertTrue($service->createForClinic($this->clinic,$this->payload(),$this->actor)['success']);
+        $this->assertFalse($service->createForClinic($this->clinic,$this->payload(['appointment_time'=>'08:00']),$this->actor)['success']);
     }
 
     public function testBearerCannotBorrowSessionActorOrClinicAndHasNoImpersonationBypass(): void
@@ -149,22 +151,20 @@ final class PhaseBReviewSchedulingTest extends PhaseBFixture
         $this->assertStringContainsString('data-chosen-day="'.$monday.'"',$html);
     }
 
-    public function testMedicalAssistantNeedsExplicitQualificationAndBookability(): void
+    public function testMedicalAssistantNeedsExplicitQualification(): void
     {
         $this->db->table('roles')->where('id',$this->role)->update(['is_medical'=>1,'is_doctor'=>0]);
         $directory=new ProviderDirectoryService($this->db);
         $this->assertNull($directory->findBookable($this->clinic,$this->actor));
-        (new ProviderScheduleService($this->db))->configureProfile($this->clinic,$this->actor,['is_clinician'=>true,'is_bookable'=>true],$this->actor);
+        $this->db->table('clinic_provider_profiles')->insert(['clinic_id'=>$this->clinic,
+            'user_id'=>$this->actor, 'is_clinician'=>1, 'is_bookable'=>0]);
         $this->assertSame($this->actor,$directory->findBookable($this->clinic,$this->actor)['user_id']);
         $this->assertCount(5,$directory->getBookingContext($this->clinic)['providers']);
-        (new ProviderScheduleService($this->db))->configureProfile($this->clinic,$this->actor,['is_clinician'=>true,'is_bookable'=>false],$this->actor);
-        $this->assertNull($directory->findBookable($this->clinic,$this->actor));
-        $this->assertCount(4,$directory->getBookingContext($this->clinic)['providers']);
     }
 
     public function testReconciliationReadsOnlyAndNeverInfersIdentityFromMatchingName(): void
     {
-        $legacy=$this->payload();unset($legacy['provider_user_id']);
+        $legacy=$this->payload();unset($legacy['provider_user_id'], $legacy['room_id']);
         $legacy+=['clinic_id'=>$this->clinic,'chair_name'=>'Duplicate Doctor','appointment_id'=>'R'.bin2hex(random_bytes(6)),'created_by'=>$this->actor];
         $this->db->table('appointments')->insert($legacy);
         $before=$this->db->table('appointments')->where('clinic_id',$this->clinic)->get()->getResultArray();

@@ -37,7 +37,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     protected function tearDown(): void
     {
         if (isset($this->clinic)) {
-            foreach (['finance_employee_payees','clinic_employees','finance_settlement_requests','provider_payout_payments','provider_payouts','finance_liquidity_transfers','invoice_corrections','finance_payments','finances','suppliers','plan_audits','plan_usage'] as $table) {
+            foreach (['finance_employee_payees','clinic_employees','finance_settlement_requests','provider_payout_payments','provider_payouts','finance_liquidity_transfers','invoice_corrections','finance_payments','clinical_procedure_status_history','clinical_procedures','clinical_charge_lines','finances','inventory_stock_movements','inventory_usage','inventory','suppliers','plan_audits','plan_usage'] as $table) {
                 if ($this->db->tableExists($table) && $this->db->fieldExists('clinic_id',$table)) $this->db->table($table)->whereIn('clinic_id',[$this->clinic,$this->otherClinic])->delete();
             }
         }
@@ -759,6 +759,93 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(20.0, $mixed['events'][0]['amount_base']);
         self::assertSame('UNKNOWN', $mixed['events'][0]['currency']);
         self::assertNull($mixed['events'][0]['exchange_rate']);
+    }
+
+    public function testDoctorVisitStockInvoiceAndReceiptShareSourceRecords(): void
+    {
+        $db = $this->db;
+        $clinic = $this->clinic;
+        $doctor = $this->providers[0];
+        $db->table('users')->where('id', $doctor)->update(['active'=>0,'username'=>null,'email'=>null,'password'=>null]);
+        foreach (['treatments'=>'create', 'inventory'=>'view'] as $module=>$action) {
+            $permission = $db->table('permissions')->where(compact('module','action'))->get()->getRow('id');
+            $db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        }
+        $this->login();
+        $this->setting('finance_auto_post_inventory_cogs', 1);
+        $db->table('clinic_rooms')->insert(['clinic_id'=>$clinic, 'name'=>'A', 'is_active'=>1,
+            'created_at'=>'2026-01-01 09:00:00', 'updated_at'=>'2026-01-01 09:00:00']);
+        $payload = $this->payload(['room_id'=>(int) $db->insertID(), 'appointment_date'=>date('Y-m-d')]);
+        $visit = (new \App\Services\AppointmentSchedulingService($db))->createForClinic($clinic, $payload, $this->actor);
+        self::assertTrue($visit['success'], $visit['code'] ?? '');
+        $db->table('inventory')->insert(['clinic_id'=>$clinic, 'item_name'=>'Synthetic supply', 'category'=>'supplies',
+            'quantity'=>5, 'unit'=>'pieces', 'min_quantity'=>1, 'unit_price'=>8, 'status'=>'active', 'created_by'=>$this->actor]);
+        $item = (int) $db->insertID();
+        $this->postFinance('/treatment/store', [
+            'patient_id'=>$this->patient, 'appointment_id'=>$visit['id'], 'source_schedule_revision'=>'0',
+            'source_provider_user_id'=>$doctor, 'treating_user_id'=>$doctor, 'treatment_type'=>'comprehensive_oral_evaluation',
+            'description'=>'Synthetic clinical workflow', 'start_date'=>date('Y-m-d'), 'estimated_duration'=>30,
+            'procedure_intent'=>'start_now', 'usage_enabled'=>1, 'usage_date'=>date('Y-m-d'),
+            'usage_items'=>[['item_id'=>$item,'quantity'=>2]], 'charge_enabled'=>1, 'charge_quantity'=>'1',
+            'charge_unit_price'=>'100', 'charge_currency'=>'ILS', 'charge_status'=>'accepted',
+            'charge_provider_type'=>'none',
+        ])->assertRedirect();
+        $row = static function (string $table, array $where = []) use ($db, $clinic): array {
+            $rows = $db->table($table)->where(['clinic_id'=>$clinic] + $where)->get()->getResultArray();
+            self::assertCount(1, $rows, $table.' '.session()->getFlashdata('error'));
+            return $rows[0];
+        };
+        $treatment = $row('treatments');
+        self::assertSame($doctor, (int) $treatment['treating_user_id']);
+        self::assertSame($this->actor, (int) $treatment['created_by']);
+        $procedure = $row('clinical_procedures', ['treatment_id'=>$treatment['id']]);
+        self::assertSame($doctor, (int) $procedure['provider_user_id']);
+        self::assertSame((int) $visit['id'], (int) $procedure['appointment_id']);
+        $usage = $row('inventory_usage', ['treatment_id'=>$treatment['id']]);
+        self::assertSame(16.0, (float) $usage['total_cost']);
+        self::assertSame(3, (int) $row('inventory')['quantity']);
+        self::assertSame(-2, (int) $row('inventory_stock_movements', ['reference_type'=>'inventory_usage','reference_id'=>$usage['id']])['quantity_change']);
+        $cost = $row('finances', ['source_entity_type'=>'inventory_usage','source_entity_id'=>$usage['id']]);
+        self::assertSame(16.0, (float) $cost['amount']);
+        self::assertSame($this->patient, (int) $cost['patient_id']);
+        $line = $row('clinical_charge_lines', ['treatment_id'=>$treatment['id']]);
+        self::assertSame((int) $line['id'], (int) $procedure['clinical_charge_line_id']);
+        $this->postFinance('/finance/store', [
+            'patient_id'=>$this->patient,'transaction_type'=>'invoice','currency'=>'ILS','exchange_rate'=>'1',
+            'payment_method'=>'cash','service_type'=>'treatment','transaction_date'=>date('Y-m-d'),
+            'description'=>'Synthetic linked invoice', 'clinical_charge_line_ids'=>[$line['id']],
+            'provider_split_enabled'=>'1', 'provider_type'=>['user'], 'provider_user_id'=>[$doctor],
+            'provider_split_mode'=>['percent'], 'provider_split_value'=>['20'], 'provider_mark_paid_now'=>['0'],
+        ])->assertRedirect();
+        $invoice = $row('finances', ['transaction_type'=>'invoice']);
+        self::assertSame((int) $invoice['id'], (int) $row('clinical_charge_lines')['finance_id']);
+        self::assertSame(0.0, (float) $invoice['amount_paid']);
+        self::assertSame(100.0, (float) $invoice['balance_due']);
+        $settle = function (string $operation, int $id, string $path, string $amount, string $dateKey): void {
+            $this->login();
+            $context = $this->withSession(session()->get())->get('/finance/settlement-context?operation='.$operation.'&targets='.$id);
+            $context->assertOK();
+            $wire = json_decode($context->getJSON(), true, 512, JSON_THROW_ON_ERROR)['context'];
+            $terms = ['amount'=>$amount, 'currency'=>'ILS', 'exchange_rate'=>'1', 'payment_method'=>'cash',
+                'liquidity_account'=>'safe_cash', $dateKey=>date('Y-m-d')]
+                + array_intersect_key($wire, array_flip(['request_key','settlement_revision']));
+            foreach (['success', 'request_replayed'] as $key) {
+                $result = $this->postFinance($path, $terms);
+                self::assertTrue(json_decode($result->getJSON(), true)[$key] ?? false, $operation.' '.$key);
+            }
+        };
+        $settle('payment', (int) $invoice['id'], '/finance/'.$invoice['id'].'/payments', '100.00', 'payment_date');
+        $invoice = $row('finances', ['transaction_type'=>'invoice']);
+        self::assertSame(100.0, (float) $invoice['amount_paid']);
+        $receipt = $row('finance_payments');
+        self::assertSame((int) $invoice['id'], (int) $receipt['finance_id']);
+        self::assertSame(100.0, (float) $receipt['amount']);
+        $share = $row('provider_payouts', ['finance_id'=>$invoice['id']]);
+        self::assertSame($doctor, (int) $share['provider_user_id']);
+        self::assertSame(20.0, (float) $share['provider_share_amount']);
+        $settle('provider_payment', (int) $share['id'], '/finance/payouts/'.$share['id'].'/payments', '20.00', 'paid_date');
+        self::assertSame(0.0, (float) $row('provider_payouts')['provider_balance_due']);
+        self::assertSame(20.0, (float) $row('provider_payout_payments', ['provider_payout_id'=>$share['id']])['amount']);
     }
 
     public function testStockReceiptBillHandoffDoesNotCreateDuplicateDocuments(): void

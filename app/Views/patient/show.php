@@ -927,6 +927,7 @@ if (isset($workspace_history)) {
             'patient_command_base_currency' => $patient_command_base_currency ?? null,
             'patient_command_currency_options' => $patient_command_currency_options ?? [],
             'patient_command_inventory_items' => $patient_command_inventory_items ?? [],
+            'treatingDoctors' => $treatingDoctors ?? [],
             'patient_command_clinic_providers' => $patient_command_clinic_providers ?? [],
             'patient_command_clinical_charge_lines' => $canViewFinance ? ($patient_command_clinical_charge_lines ?? []) : [],
             'patient_command_liquidity_account_options' => $patient_command_liquidity_account_options ?? [],

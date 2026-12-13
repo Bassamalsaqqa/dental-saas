@@ -68,7 +68,7 @@ return [
 'workspaceNote'=>'Care, without the clutter.','live'=>'Clinic workspace','of'=>'of','filtered'=>'Filter appointments','all'=>'All statuses',
 'booked'=>'Scheduled','confirmed'=>'Confirmed','arrived'=>'Arrived','ready'=>'Ready','in_chair'=>'In chair','checkout'=>'Checkout','cancelled'=>'Cancelled','no_show'=>'No show','scheduled'=>'Scheduled',
 'time'=>'Time','type_consultation'=>'Consultation','type_treatment'=>'Treatment','type_follow_up'=>'Follow-up','type_emergency'=>'Emergency','type_cleaning'=>'Cleaning','type_checkup'=>'Check-up','preview'=>'Local design preview · Synthetic clinic data',
-'resource'=>'Resource','duration'=>'Duration','minutes'=>'min','switchLanguage'=>'Switch to Arabic','otherLanguage'=>'العربية',
+'resource'=>'Previous booking label','duration'=>'Duration','minutes'=>'min','switchLanguage'=>'Switch to Arabic','otherLanguage'=>'العربية',
 'notAssigned'=>'Not assigned',
 'notesTask'=>'Clinical notes','notesQuantity'=>'{count} ready to sign','notesAction'=>'Review notes','recoverTask'=>'Missed visits','recoverQuantity'=>'{count} cancelled or missed in the last 30 days','recoverAction'=>'Review appointments','acceptedTask'=>'Accepted care','acceptedQuantity'=>'{count} procedures awaiting a visit','acceptedAction'=>'Review treatments',
 'skip'=>'Skip to workspace',

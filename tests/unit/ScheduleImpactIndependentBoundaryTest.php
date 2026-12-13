@@ -5,10 +5,10 @@ namespace Tests\Unit;
 
 use App\Services\AppointmentSchedulingService;
 use App\Services\AppointmentSlotEditContext;
-use Tests\Support\PhaseBFixture;
+use Tests\Support\ScheduleImpactFixture;
 
 /** Independent public-boundary regressions; synthetic rows, no DDL or migrations. */
-final class ScheduleImpactIndependentBoundaryTest extends PhaseBFixture
+final class ScheduleImpactIndependentBoundaryTest extends ScheduleImpactFixture
 {
     private function book(): int
     {
@@ -36,22 +36,24 @@ final class ScheduleImpactIndependentBoundaryTest extends PhaseBFixture
         $this->assertSame('Completed visit administrative note',$after['notes']);
     }
 
-    public function testProofRejectsInvalidIntervalsInactivePatientAndFeatureOffAssignedVisits(): void
+    public function testProofRejectsInvalidIntervalsInactivePatientAndPreservesProofAcrossObsoleteFlags(): void
     {
         $id=$this->book(); $proofs=new AppointmentSlotEditContext($this->db);
         foreach([
             ['appointments',['appointment_time'=>'10:00:01']],
             ['patients',['status'=>'inactive']],
-            ['settings',['setting_value'=>'0']],
         ] as [$table,$change]){
             $proof=$proofs->issue($this->clinic,$id); $this->assertIsString($proof);
-            $where=$table==='appointments'?['id'=>$id,'clinic_id'=>$this->clinic]:($table==='patients'?['id'=>$this->patient,'clinic_id'=>$this->clinic]:['clinic_id'=>$this->clinic,'setting_key'=>'dynamic_doctor_scheduling_enabled']);
+            $where=['clinic_id'=>$this->clinic, 'id'=>$table==='appointments' ? $id : $this->patient];
             $this->db->table($table)->where($where)->update($change);
             $this->assertNull($proofs->resolve($this->clinic,$id,$proof),$table);
             $this->assertNull($proofs->issue($this->clinic,$id),$table);
-            $restore=$table==='appointments'?['appointment_time'=>'10:00:00']:($table==='patients'?['status'=>'active']:['setting_value'=>'1']);
+            $restore=$table==='appointments'?['appointment_time'=>'10:00:00']:['status'=>'active'];
             $this->db->table($table)->where($where)->update($restore);
         }
+        $proof=$proofs->issue($this->clinic,$id);
+        $this->setting('dynamic_doctor_scheduling_enabled',false);
+        $this->assertNotNull($proofs->resolve($this->clinic,$id,$proof));
     }
 
     public function testFutureAcceptedProcedureLinkDoesNotLockButEncounterLinkDoes(): void

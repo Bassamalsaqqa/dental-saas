@@ -4,6 +4,7 @@ return [
     'amendSchedule' => 'تصحيح الجدول',
     'originalSchedule' => 'الموعد الأصلي',
     'effectiveSchedule' => 'الموعد بعد التصحيح',
+    'linkedVisit' => 'الموعد مرتبط بسجلات محفوظة. ما بتقدر تحذفه.',
     'amendmentPreserved' => 'يحتوي سجل هذا الموعد على تصحيح للجدول.',
     'amendmentReason' => 'سبب تصحيح الموعد',
     'amendmentReasonRequired' => 'أدخل سبب التصحيح بما لا يزيد عن 500 حرف.',

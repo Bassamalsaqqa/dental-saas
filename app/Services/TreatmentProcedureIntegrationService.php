@@ -45,7 +45,7 @@ final class TreatmentProcedureIntegrationService
             throw new DomainException('This treatment is already linked to a procedure.');
         }
 
-        $providerType = (string) ($chargeLine['provider_type'] ?? 'none');
+        $providerType = empty($treatment['treating_user_id']) ? 'none' : 'user';
         $procedure = $this->lifecycle->create($clinicId, [
             'patient_id' => (int) ($treatment['patient_id'] ?? 0),
             'appointment_id' => $appointmentId,
@@ -53,8 +53,8 @@ final class TreatmentProcedureIntegrationService
             'treatment_id' => (int) ($treatment['id'] ?? 0),
             'clinical_charge_line_id' => !empty($chargeLine['id']) ? (int) $chargeLine['id'] : null,
             'provider_type' => $providerType,
-            'provider_user_id' => !empty($chargeLine['provider_user_id']) ? (int) $chargeLine['provider_user_id'] : null,
-            'provider_name_snapshot' => (string) ($chargeLine['provider_name_snapshot'] ?? ''),
+            'provider_user_id' => $treatment['treating_user_id'] ?? null,
+            'provider_name_snapshot' => $treatment['treating_name_snapshot'] ?? null,
             'procedure_code' => (string) ($chargeLine['procedure_code'] ?? ''),
             'procedure_name' => (string) ($treatment['treatment_name'] ?? $chargeLine['procedure_name'] ?? 'Treatment'),
             'tooth_numbers' => (string) ($treatment['tooth_numbers'] ?? $treatment['tooth_number'] ?? ''),
@@ -102,9 +102,6 @@ final class TreatmentProcedureIntegrationService
                 ->where('treatment_id', $treatmentId)
                 ->update([
                     'clinical_charge_line_id' => $chargeLineId,
-                    'provider_type' => (string) ($chargeLine['provider_type'] ?? 'none'),
-                    'provider_user_id' => !empty($chargeLine['provider_user_id']) ? (int) $chargeLine['provider_user_id'] : null,
-                    'provider_name_snapshot' => !empty($chargeLine['provider_name_snapshot']) ? (string) $chargeLine['provider_name_snapshot'] : null,
                     'updated_by' => $actorId,
                     'updated_at' => date('Y-m-d H:i:s'),
                 ]);

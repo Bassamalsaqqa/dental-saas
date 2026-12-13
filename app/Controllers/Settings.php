@@ -68,7 +68,6 @@ class Settings extends BaseController
         $settings = $this->getSettings();
         $data = match ($tab) {
             'hours' => [
-                'max_booking_chair_count' => $this->getMaxBookingChairs(),
                 'provider_settings' => $this->providerSettingsContext((int) $clinicId),
                 'room_settings' => (new \App\Services\ClinicRoomLifecycleService())->context((int) $clinicId),
             ],
@@ -395,13 +394,13 @@ class Settings extends BaseController
         $impact = new \App\Services\ScheduleImpactService();
         try {
             if (!$this->scheduleImpactSessionAllowed() || !is_string($targetType)
-                || !in_array($targetType, ['clinic_hours', 'provider_profile', 'room_retirement'], true)) throw new \DomainException('invalidInput');
+                || !in_array($targetType, ['clinic_hours', 'room_retirement'], true)) throw new \DomainException('invalidInput');
             if (($input['refresh_preview'] ?? null) === '1') {
                 $frozen = $input['proposed_dto_json'] ?? null;
                 if (!is_string($frozen)) throw new \DomainException('invalidInput');
                 $frozen = json_decode($frozen, true, 512, JSON_THROW_ON_ERROR);
                 if (!is_array($frozen)) throw new \DomainException('invalidInput');
-                $input = $frozen + ($targetType === 'provider_profile' ? ['provider_user_id' => $input['target_id'] ?? null] : []);
+                $input = $frozen;
             }
             unset($input['target_type'], $input[config('Security')->tokenName]);
             $targetId = null;
@@ -415,19 +414,6 @@ class Settings extends BaseController
                 foreach ((new \App\Services\ClinicRoomLifecycleService())->context($clinicId)['rooms'] as $room) {
                     if ((int) $room['id'] === $targetId) { $targetLabel = $room['name']; break; }
                 }
-            } else {
-                $targetId = \App\Services\ClinicSchedulingSettings::positiveInt($input['provider_user_id'] ?? null);
-                $member = null;
-                foreach ($this->providerSettingsContext($clinicId)['members'] as $candidate) {
-                    if ((int) $candidate['user_id'] === $targetId) { $member = $candidate; break; }
-                }
-                // Reuse the clinic-scoped active member directory; never reveal a foreign account label.
-                if ($member === null) throw new \DomainException('invalidInput');
-                $input['is_bookable'] = $input['is_bookable'] ?? '0';
-                $input['is_clinician'] = $input['is_clinician'] ?? '0';
-                unset($input['provider_user_id']);
-                $dto = $impact->validateProposedProfileDto($input);
-                $targetLabel = \App\Libraries\ProviderDisplayLabel::forOption($targetId, $member['name']);
             }
             $db=\Config\Database::connect();
             if ($db->transDepth!==0 || !$db->transBegin()) throw new \RuntimeException('Preview transaction failed.');
@@ -435,13 +421,8 @@ class Settings extends BaseController
             if (!$db->transStatus() || !$db->transCommit()) throw new \RuntimeException('Preview transaction failed.');
             // The preview route never writes. For a normal save, both writers check again
             // under the clinic lock. A new conflict cannot be saved without its proof.
-            $routine = $targetType === 'provider_profile'
-                || ($targetType === 'clinic_hours' && ($dto['scheduling_mode'] ?? null)
-                    === (new \App\Services\ClinicSchedulingSettings($db))->mode($clinicId));
-            if ($saveIfClear && $routine && $report['after_conflicts_count'] === 0) {
-                $result = $targetType === 'provider_profile'
-                    ? (new \App\Services\ProviderScheduleService())->configureProfile($clinicId, $targetId, $dto, $actorId)
-                    : (new \App\Services\ClinicSchedulingConfigurationService())->configureHours($clinicId, $dto, $actorId);
+            if ($saveIfClear && $targetType === 'clinic_hours' && $report['after_conflicts_count'] === 0) {
+                $result = (new \App\Services\ClinicSchedulingConfigurationService())->configureHours($clinicId, $dto, $actorId);
                 $back = base_url('settings?tab=hours' . ($targetId ? '&provider_user_id=' . $targetId . '#provider-' . $targetId : ''));
                 if (empty($result['success'])) {
                     return redirect()->to($back)->withInput()->with('error', $result['message'] ?? lang('DoctorScheduleSettings.saveFailed'));
@@ -489,10 +470,6 @@ class Settings extends BaseController
                 $targetId = \App\Services\ClinicSchedulingSettings::positiveInt($input['target_id'] ?? null);
                 if ($targetId === null || $targetId !== \App\Services\ClinicSchedulingSettings::positiveInt($dto['room_id'] ?? null)) throw new \DomainException('invalidInput');
                 $result = (new \App\Services\ClinicRoomLifecycleService())->retire($clinicId, $actorId, $dto, $proof);
-            } elseif ($targetType === 'provider_profile') {
-                $targetId = \App\Services\ClinicSchedulingSettings::positiveInt($input['target_id'] ?? null);
-                if ($targetId === null) throw new \DomainException('invalidInput');
-                $result = (new \App\Services\ProviderScheduleService())->configureProfile($clinicId, $targetId, $dto, $actorId, $proof);
             } else {
                 throw new \DomainException('invalidInput');
             }
@@ -528,14 +505,8 @@ class Settings extends BaseController
     {
         $settings = new \App\Services\ClinicSchedulingSettings(\Config\Database::connect());
         $hours = $settings->hours($clinicId);
-        $dto = ['scheduling_mode' => $settings->mode($clinicId), 'working_hours_start' => $hours['start'], 'working_hours_end' => $hours['end'], 'working_days' => $hours['days'],
-            'appointment_duration' => (string) $settings->get($clinicId, 'appointment_duration', '30'),
-            'dynamic_doctor_scheduling_enabled' => (new \App\Services\ProviderDirectoryService())->isEnabled($clinicId) ? '1' : '0'];
-        if ($dto['dynamic_doctor_scheduling_enabled'] === '0') {
-            $dto['booking_chair_names'] = $settings->chairs($clinicId);
-            $dto['booking_chair_count'] = (string) count($dto['booking_chair_names']);
-        }
-        return $dto;
+        return ['working_hours_start' => $hours['start'], 'working_hours_end' => $hours['end'],
+            'working_days' => $hours['days'], 'appointment_duration' => (string) $settings->get($clinicId, 'appointment_duration', '30')];
     }
 
     private function scheduleImpactSessionAllowed(): bool
@@ -579,100 +550,16 @@ class Settings extends BaseController
 
     public function updateProviderSchedule()
     {
-        $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        $actorId = (int) ((new \App\Libraries\IonAuth())->getUserId() ?: 0);
-        try {
-            $userId = filter_var($this->request->getPost('provider_user_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-            if ($userId === false || !preg_match('/^[1-9][0-9]*$/D', (string) $this->request->getPost('provider_user_id'))) throw new \DomainException('invalidInput');
-            $dto = $this->providerScheduleInput((array) $this->request->getPost());
-        } catch (\Throwable $e) {
-            return redirect()->back()->withInput()->with('error', lang('DoctorScheduleSettings.invalidInput'));
-        }
-        try {
-            $token = $this->request->getPost('impact_proof_token');
-            $impactProof = $token !== null ? [
-                'token' => $token,
-                'acknowledged' => $this->request->getPost('acknowledged') === '1',
-                'dispositions' => (array) ($this->request->getPost('dispositions') ?? []),
-            ] : null;
-            $result = (new \App\Services\ProviderScheduleService())->configureProfile($clinicId, $userId, $dto, $actorId, $impactProof);
-            if (empty($result['success'])) throw new \DomainException('saveFailed');
-            return redirect()->to(base_url('settings?tab=hours'))->with('success', lang('DoctorScheduleSettings.saved'));
-        } catch (\Throwable $e) {
-            return redirect()->back()->withInput()->with('error', ($e instanceof \DomainException ? $e->getMessage() : lang('DoctorScheduleSettings.saveFailed')));
-        }
-    }
-
-    protected function providerScheduleInput(array $input): array
-    {
-        foreach(['is_bookable','is_clinician','weekly_override'] as $flag) {
-            if(array_key_exists($flag,$input) && !in_array($input[$flag],['0','1'],true)) throw new \DomainException('invalidInput');
-        }
-        $windows = static function ($rows): array {
-            if (!is_array($rows) || count($rows) > 12) throw new \DomainException('invalidInput');
-            $out = [];
-            foreach ($rows as $row) {
-                if (!is_array($row)) throw new \DomainException('invalidInput');
-                $start = $row['start'] ?? ''; $end = $row['end'] ?? '';
-                if ($start === '' && $end === '') continue;
-                if (!is_string($start) || !is_string($end) || !preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $start)
-                    || !preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $end) || $start >= $end) throw new \DomainException('invalidInput');
-                $out[] = ['start' => $start, 'end' => $end];
-            }
-            usort($out, static fn($a, $b) => strcmp($a['start'], $b['start']));
-            for ($i = 1; $i < count($out); $i++) if ($out[$i]['start'] < $out[$i - 1]['end']) throw new \DomainException('invalidInput');
-            return $out;
-        };
-        $weekly = null;
-        if (($input['weekly_override'] ?? '0') === '1') {
-            $weekly = [];
-            foreach (['monday','tuesday','wednesday','thursday','friday','saturday','sunday'] as $day) {
-                $weekly[$day] = $windows($input['weekly'][$day] ?? []);
-            }
-        }
-        $exceptions = [];
-        $exceptionRows = $input['exceptions'] ?? [];
-        if (!is_array($exceptionRows) || count($exceptionRows) > 366) throw new \DomainException('invalidInput');
-        foreach ($exceptionRows as $row) {
-            if (!is_array($row)) throw new \DomainException('invalidInput');
-            if (($row['remove'] ?? '') === '1' || ($row['date'] ?? '') === '') continue;
-            $date = $row['date'];
-            if (!is_string($date)) throw new \DomainException('invalidInput');
-            $dt = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
-            if (!$dt || $dt->format('Y-m-d') !== $date || isset($exceptions[$date])) throw new \DomainException('invalidInput');
-            $exceptions[$date] = ($row['leave'] ?? '') === '1' ? [] : $windows($row['windows'] ?? []);
-        }
-        return ['is_bookable' => ($input['is_bookable'] ?? '0') === '1', 'is_clinician' => ($input['is_clinician'] ?? '0') === '1',
-            'weekly_hours' => $weekly, 'exceptions' => $exceptions];
+        if (!$this->scheduleImpactSessionAllowed()) return $this->response->setStatusCode(403);
+        return redirect()->to(base_url('settings?tab=hours'))->with('error', lang('DoctorScheduleSettings.clinicHoursApply'));
     }
 
     private function providerSettingsContext(int $clinicId): array
     {
-        $db = \Config\Database::connect();
-        $ready = $db->tableExists('clinic_provider_profiles') && $db->fieldExists('provider_user_id', 'appointments');
-        $rows = $db->table('clinic_users cu')->select('u.id AS user_id, u.first_name, u.last_name, u.email, r.slug AS role_slug')
-            ->join('users u', 'u.id = cu.user_id')->join('roles r', 'r.id = cu.role_id')
-            ->where('cu.clinic_id', $clinicId)->where('cu.status', 'active')->where('u.active', 1)->where('r.is_active', 1)->where('r.slug !=', 'super_admin')
-            ->groupStart()->where('r.clinic_id', null)->orWhere('r.clinic_id', $clinicId)->groupEnd()->orderBy('u.first_name', 'ASC')->get()->getResultArray();
-        $profiles = [];
-        if ($ready) foreach ($db->table('clinic_provider_profiles')->where('clinic_id', $clinicId)->get()->getResultArray() as $profile) $profiles[(int) $profile['user_id']] = $profile;
-        // Match the booking picker, including role defaults and explicit pauses.
-        $providers = $ready ? (new \App\Services\ProviderDirectoryService($db))->listForClinic($clinicId) : [];
-        $booking = array_column($providers, 'is_bookable', 'user_id');
-        foreach ($rows as &$row) {
-            $id = (int) $row['user_id'];
-            $row['name'] = trim($row['first_name'] . ' ' . $row['last_name']) ?: $row['email'];
-            $row['profile'] = $profiles[$id] ?? [];
-            $row['bookable'] = $booking[$id] ?? null;
-        }
-        unset($row);
-
-        return [
-            'schema_ready' => $ready,
-            'members' => $rows,
-            'has_bookable_doctors' => in_array(true, $booking, true),
-            'selected' => (int) service('request')->getGet('provider_user_id'),
-        ];
+        $directory = new \App\Services\ProviderDirectoryService();
+        $ready = $directory->isSchemaReady();
+        $doctors = $ready ? $directory->listForClinic($clinicId) : [];
+        return ['schema_ready' => $ready, 'members' => $doctors, 'has_bookable_doctors' => $doctors !== []];
     }
 
     public function updateKiosk()
@@ -1051,8 +938,6 @@ class Settings extends BaseController
             'currency_position' => 'after',
             'finance_auto_post_inventory_cogs' => 1,
             'appointment_duration' => 30,
-            'booking_chair_count' => 1,
-            'booking_chair_names' => ['Doctor 1'],
             'working_hours_start' => '09:00',
             'working_hours_end' => '17:00',
             'working_days' => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
@@ -1125,11 +1010,6 @@ class Settings extends BaseController
     private function getBackups(): array
     {
         return [];
-    }
-
-    private function getMaxBookingChairs()
-    {
-        return (new \App\Services\ClinicSchedulingConfigurationService())->legacyChairMax();
     }
 
     private function saveSettings($data)

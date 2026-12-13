@@ -9,13 +9,13 @@ use App\Services\AppointmentEffectiveSchedule;
 use App\Services\AppointmentSchedulingService;
 use Config\Database;
 use Scripts\TestDatabasePreflight;
-use Tests\Support\PhaseBFixture;
+use Tests\Support\ScheduleImpactFixture;
 
 require_once dirname(__DIR__) . '/_support/PhaseBFixture.php';
 require_once dirname(__DIR__, 2) . '/scripts/TestDatabasePreflight.php';
 
 /** Run on the explicitly migrated, preflight-verified synthetic schema. */
-final class AppointmentScheduleAmendmentSqlTest extends PhaseBFixture
+final class AppointmentScheduleAmendmentSqlTest extends ScheduleImpactFixture
 {
     protected function setUp(): void
     {
@@ -50,15 +50,16 @@ final class AppointmentScheduleAmendmentSqlTest extends PhaseBFixture
     public function testCompletedCorrectionHasOneRevisionAndLeavesFutureSlotAvailable(): void
     {
         $service = new AppointmentSchedulingService($this->db);
-        $base = $this->payload(['provider_user_id' => null, 'chair_name' => 'Legacy room', 'appointment_date' => '2026-01-05']);
+        $base = $this->payload(['appointment_date' => '2026-01-05']);
         $created = $service->createForClinic($this->clinic, $base, $this->actor);
         self::assertTrue($created['success'], json_encode($created));
         $id = (int) $created['id'];
-        $this->db->table('appointments')->where('clinic_id', $this->clinic)->where('id', $id)->update(['status' => 'completed']);
+        $this->db->table('appointments')->where('clinic_id', $this->clinic)->where('id', $id)->update(['status' => 'completed',
+            'provider_user_id'=>null, 'room_id'=>null, 'room_name_snapshot'=>null, 'chair_name'=>'Legacy room']);
         $before = $this->db->table('appointments')->where('id', $id)->get()->getRowArray();
         $terms = [
             'appointment_date' => $this->futureWorkingDate(), 'appointment_time' => '10:30',
-            'chair_name' => 'Second chair', 'amendment_key' => str_repeat('a', 32),
+            'provider_user_id'=>$this->providers[0], 'room_id'=>$this->room, 'amendment_key' => str_repeat('a', 32),
             'amendment_revision' => 0, 'amendment_reason' => 'Corrected clinic schedule record',
         ];
         $missing = ['amendment_reason' => ''] + $terms;
@@ -73,7 +74,8 @@ final class AppointmentScheduleAmendmentSqlTest extends PhaseBFixture
         $revisions = $this->db->table(AppointmentEffectiveSchedule::TABLE)->where('clinic_id', $this->clinic)->where('appointment_id', $id)->get()->getResultArray();
         self::assertCount(1, $revisions);
         self::assertSame('Legacy room', json_decode($revisions[0]['prior_schedule'], true)['legacy_chair_name']);
-        self::assertSame('Second chair', $revisions[0]['legacy_chair_name']);
+        self::assertNull($revisions[0]['legacy_chair_name']);
+        self::assertSame($this->room, (int) $revisions[0]['room_id']);
         $schedule = new AppointmentModel($this->db);
         self::assertSame([], $schedule->getAppointmentsByDateByClinic($this->clinic, '2026-01-05'));
         self::assertSame([$id], array_map('intval', array_column($schedule->getCalendarAppointmentsByClinic($this->clinic, $terms['appointment_date'], $terms['appointment_date']), 'id')));
@@ -90,7 +92,7 @@ final class AppointmentScheduleAmendmentSqlTest extends PhaseBFixture
     {
         $scheduling = new AppointmentSchedulingService($this->db);
         $result = $scheduling->createForClinic($this->clinic, $this->payload([
-            'provider_user_id' => null, 'chair_name' => 'Legacy room',
+            'room_id' => $this->room,
         ]), $this->actor);
         self::assertTrue($result['success'], json_encode($result));
         $id = (int) $result['id'];
@@ -120,16 +122,14 @@ final class AppointmentScheduleAmendmentSqlTest extends PhaseBFixture
     {
         $this->setting('dynamic_doctor_scheduling_enabled', true);
         $this->setting('scheduling_mode', $mode);
-        $roomId = $nextRoomId = $foreignRoomId = null;
-        if ($mode === 'clinic_only') {
-            foreach ([[$this->clinic, 'Original room'], [$this->clinic, 'Corrected room'], [$this->otherClinic, 'Foreign room']] as [$clinic, $name]) {
-                self::assertTrue($this->db->table('clinic_rooms')->insert(['clinic_id' => $clinic, 'name' => $name, 'is_active' => 1]));
-                $rooms[] = (int) $this->db->insertID();
-            }
-            [$roomId, $nextRoomId, $foreignRoomId] = $rooms;
+        $rooms = [];
+        foreach ([[$this->clinic, 'Original room'], [$this->clinic, 'Corrected room'], [$this->otherClinic, 'Foreign room']] as [$clinic, $name]) {
+            self::assertTrue($this->db->table('clinic_rooms')->insert(['clinic_id' => $clinic, 'name' => $name, 'is_active' => 1]));
+            $rooms[] = (int) $this->db->insertID();
         }
+        [$roomId, $nextRoomId, $foreignRoomId] = $rooms;
         $scheduling = new AppointmentSchedulingService($this->db);
-        $initial = $this->payload($roomId === null ? [] : ['room_id' => $roomId]);
+        $initial = $this->payload(['room_id' => $roomId]);
         $result = $scheduling->createForClinic($this->clinic, $initial, $this->actor);
         self::assertTrue($result['success'], json_encode($result));
         $id = (int) $result['id'];
@@ -144,17 +144,18 @@ final class AppointmentScheduleAmendmentSqlTest extends PhaseBFixture
             'amendment_key' => bin2hex(random_bytes(16)), 'amendment_revision' => 0,
             'amendment_reason' => 'Synthetic reassignment after clinical documentation',
         ];
-        if ($nextRoomId !== null) {
-            $terms['room_id'] = $nextRoomId;
-            self::assertSame('ROOM_NOT_AVAILABLE', $scheduling->updateForClinic(
+        $terms['room_id'] = $nextRoomId;
+        self::assertSame('ROOM_NOT_AVAILABLE', $scheduling->updateForClinic(
                 $this->clinic, $id, ['room_id' => $foreignRoomId] + $terms, $this->actor
-            )['code']);
-        }
+        )['code']);
         $saved = $scheduling->updateForClinic($this->clinic, $id, $terms, $this->actor);
         self::assertTrue($saved['success'], json_encode($saved));
         self::assertSame($this->providers[1], (int) $saved['appointment']['provider_user_id']);
         self::assertSame($nextRoomId, isset($saved['appointment']['room_id']) ? (int) $saved['appointment']['room_id'] : null);
         self::assertSame($original, $this->db->table('appointments')->where('id', $id)->get()->getRowArray());
+        $clinical = (new \App\Services\ClinicalAppointmentContextService($this->db))->resolve($this->clinic, $this->patient, $id);
+        self::assertSame(1, (int) $clinical['schedule_revision']);
+        self::assertSame($this->providers[1], (int) $clinical['provider_user_id']);
         $slot = $scheduling->createForClinic($this->clinic, array_replace(
             $initial, array_intersect_key($terms, $initial), ['appointment_time' => '11:00']
         ), $this->actor);
@@ -185,11 +186,11 @@ final class AppointmentScheduleAmendmentSqlTest extends PhaseBFixture
         self::assertFalse($canClaim($newKey, ['status' => 'completed'] + $revised));
     }
 
-    public function testLegacyChairOnlyChangeCannotKeepAcceptedWorkInPast(): void
+    public function testDoctorOnlyChangeCannotKeepAcceptedWorkInPast(): void
     {
         $service = new AppointmentSchedulingService($this->db);
         $created = $service->createForClinic($this->clinic, $this->payload([
-            'provider_user_id' => null, 'chair_name' => 'Legacy room', 'appointment_date' => '2026-01-05',
+            'appointment_date' => '2026-01-05',
         ]), $this->actor);
         self::assertTrue($created['success'], json_encode($created));
         $id = (int) $created['id'];
@@ -197,9 +198,9 @@ final class AppointmentScheduleAmendmentSqlTest extends PhaseBFixture
             'clinic_id' => $this->clinic, 'patient_id' => $this->patient, 'scheduled_appointment_id' => $id,
             'procedure_name' => 'Synthetic accepted work', 'status' => 'accepted',
         ]);
-        $attempt = $service->updateForClinic($this->clinic, $id, ['chair_name' => 'Second chair'], $this->actor);
+        $attempt = $service->updateForClinic($this->clinic, $id, ['provider_user_id'=>$this->providers[1]], $this->actor);
         self::assertSame('PROCEDURE_REQUIRES_UPCOMING', $attempt['code'], json_encode($attempt));
         self::assertTrue($service->updateForClinic($this->clinic, $id, ['notes' => 'Retained note'], $this->actor)['success']);
-        self::assertSame('Legacy room', $this->db->table('appointments')->where('id', $id)->get()->getRow('chair_name'));
+        self::assertSame($this->providers[0], (int) $this->db->table('appointments')->where('id', $id)->get()->getRow('provider_user_id'));
     }
 }

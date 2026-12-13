@@ -10,15 +10,15 @@ class Element {
   dispatchEvent() {}
   remove() { if (this.parentNode && Array.isArray(this.parentNode.children)) { this.parentNode.children = this.parentNode.children.filter(c => c !== this); } }
 }
-async function verify(dir,dynamic,clinicOnly=false) {
+async function verify(dir) {
   const timeParent = { children: [], appendChild(el) { el.parentNode = this; this.children.push(el); } };
-  const date=new Element('2026-12-07'), duration=new Element('30'), resource=new Element(dynamic?'41':'Legacy room'), time=new Element();
+  const date=new Element('2026-12-07'), duration=new Element('30'), resource=new Element('41'), time=new Element();
   time.parentNode = timeParent;
-  const room = clinicOnly ? new Element('31') : null;
+  const room = new Element('31');
   const pastHintEl = new Element();
   pastHintEl.hidden = true;
   const controls={'[data-appointment-room]':room,'[data-appointment-date]':date,'[data-appointment-duration]':duration,'[data-appointment-time]':time,'[data-past-date-hint-output]':pastHintEl};
-  controls[dynamic?'[data-appointment-provider]':'[data-appointment-chair]']=resource;
+  controls['[data-appointment-provider]']=resource;
   const proof = 'e'.repeat(64);
   const wrap={dataset:{slotsUrl:'https://example.test/denta/appointment/available-time-slots',excludeId:'12',editContext:proof,clinicToday:'2026-12-07',pastDateHint:'Past visits are recorded on their selected date.'},querySelector:s=>s==='.slot-load-error'?(timeParent.children.find(c=>String(c.className||'').includes('slot-load-error'))||null):(controls[s]||null)};
   const requests=[];
@@ -41,16 +41,16 @@ async function verify(dir,dynamic,clinicOnly=false) {
   assert.equal(requests.length,1);
   let url=new URL(requests[0].url);
   assert.equal(url.pathname,'/denta/appointment/available-time-slots');
-  assert.equal(url.searchParams.get(dynamic?'provider_user_id':'chair_name'),dynamic?'41':'Legacy room');
-  assert.equal(url.searchParams.has(dynamic?'chair_name':'provider_user_id'),false);
-  assert.equal(url.searchParams.get('room_id'),clinicOnly?'31':null);
+  assert.equal(url.searchParams.get('provider_user_id'),'41');
+  assert.equal(url.searchParams.has('chair_name'),false);
+  assert.equal(url.searchParams.get('room_id'),'31');
   assert.equal(url.searchParams.get('exclude_id'),'12');
   assert.equal(url.searchParams.get('edit_context'),proof);
   assert.equal(url.searchParams.get('intent'),'edit');
   assert.equal(JSON.stringify(requests[0].options.headers),JSON.stringify({'X-Requested-With':'XMLHttpRequest'}));
 
   // Latest request wins & HH:mm:ss normalization + CSRF object wrapper refresh
-  resource.value=dynamic?'42':'Other room'; resource.listeners.change();
+  resource.value='42'; resource.listeners.change();
   assert.equal(requests.length,2);
   requests[1].resolve({ok:true,json:async()=>({0:{value:'11:00:00',display:'11:00'},csrf_token:'tok1'})});
   await new Promise(setImmediate);
@@ -76,7 +76,7 @@ async function verify(dir,dynamic,clinicOnly=false) {
   resource.value=''; resource.listeners.change();
   assert.equal(pastHintEl.hidden, true);
   assert.equal(requests.length,2); assert.equal(time.options.length,1); assert.equal(time.value,'');
-  resource.value=dynamic?'42':'Other room'; resource.listeners.change();
+  resource.value='42'; resource.listeners.change();
   const bareUrl = new URL(requests[2].url);
   assert.equal(bareUrl.searchParams.has('exclude_id'),false);
   assert.equal(bareUrl.searchParams.has('edit_context'),false);
@@ -157,7 +157,7 @@ async function verify(dir,dynamic,clinicOnly=false) {
   assert.equal(csrfMeta.content,'tok6');
   assert.equal(csrfHidden.value,'tok6');
   assert.equal(wrap.querySelector('.slot-load-error'),null);
-  if (clinicOnly) {
+  {
     room.value='32';room.listeners.change();
     assert.equal(new URL(requests.at(-1).url).searchParams.get('room_id'),'32');
     room.value='';const count=requests.length;room.listeners.change();assert.equal(requests.length,count);
@@ -167,4 +167,4 @@ async function verify(dir,dynamic,clinicOnly=false) {
   }
 
 }
-(async()=>{for(const dir of ['ltr','rtl'])for(const dynamic of [true,false])await verify(dir,dynamic);for(const dir of ['ltr','rtl'])await verify(dir,true,true); console.log('Phase B slot transport: EN/AR legacy, advanced and clinic-only scenarios passed (EN/AR, dynamic/legacy, fail-closed disabled error states, stale 422/200 CSRF guard and recovery).');})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{for(const dir of ['ltr','rtl']) await verify(dir); console.log('EN/AR doctor and room slot transport, stale responses, CSRF and recovery passed.');})().catch(e=>{console.error(e);process.exitCode=1;});

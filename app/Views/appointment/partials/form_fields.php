@@ -12,34 +12,26 @@ $inputClass = 'context-field-control';
 $selectedType = old('appointment_type', $appointment_type_prefill ?? '');
 $rawOldTime = trim((string) old('appointment_time', ''));
 $prefillTime = preg_match('/^((?:[01][0-9]|2[0-3]):[0-5][0-9])(?::00)?$/D', $rawOldTime, $timeMatch) === 1 ? $timeMatch[1] : '';
-
 $durationOptions = [30, 45, 60, 90, 120, 180];
 $selectedDuration = (int) old('duration', (int) getAppointmentDuration());
 if (!in_array($selectedDuration, $durationOptions, true) && $selectedDuration > 0) {
     $durationOptions[] = $selectedDuration;
     sort($durationOptions, SORT_NUMERIC);
 }
-
 $bookingContext = $booking_context ?? null;
 if ($bookingContext === null && class_exists(\App\Services\ProviderDirectoryService::class)) {
     $activeClinicId = function_exists('session') ? (int) (session('active_clinic_id') ?? 0) : 0;
     $bookingContext = \App\Services\ProviderDirectoryService::bookingContextForView($activeClinicId);
 }
-
 $modeUnavailable = !empty($bookingContext['unavailable']);
-$dynamicMode = !empty($bookingContext['enabled']);
 $schemaReady = !$modeUnavailable && (!isset($bookingContext['schema_ready']) || !empty($bookingContext['schema_ready']));
-
 $providers = is_array($bookingContext['providers'] ?? null) ? $bookingContext['providers'] : ($clinic_providers ?? ($providers ?? []));
-$chairOptions = is_array($bookingContext['chair_options'] ?? null) ? $bookingContext['chair_options'] : ($chair_options ?? []);
-$clinicOnly = ($bookingContext['mode'] ?? '') === 'clinic_only';
 $rooms = is_array($bookingContext['rooms'] ?? null) ? $bookingContext['rooms'] : [];
 $selectedRoomId = old('room_id', count($rooms) === 1 ? (string) $rooms[0]['id'] : '');
 $selectedRoomId = is_scalar($selectedRoomId) ? (string) $selectedRoomId : '';
-$selectedChair = old('chair_name', '');
 $rawSelectedProvider = old('provider_user_id', $provider_id_prefill ?? ($provider_user_id ?? ''));
 $selectedProviderId = ($rawSelectedProvider !== '' && is_numeric($rawSelectedProvider)) ? (int) $rawSelectedProvider : '';
-if ($clinicOnly && $selectedProviderId === '' && old('provider_user_id', null) === null && count($providers) === 1) $selectedProviderId = (int) $providers[0]['user_id'];
+if ($selectedProviderId === '' && old('provider_user_id', null) === null && count($providers) === 1) $selectedProviderId = (int) $providers[0]['user_id'];
 $clinicToday = is_string($clinic_today ?? null) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $clinic_today) === 1 ? $clinic_today : null;
 if ($clinicToday === null) {
     $clinicToday = date('Y-m-d');
@@ -82,12 +74,10 @@ if ($clinicToday === null) {
             </select>
             <?php if ($fieldError('appointment_type') !== ''): ?><p class="text-red-500 text-xs mt-1"><?= esc($fieldError('appointment_type')) ?></p><?php endif; ?>
         </div>
-        <?php if ($dynamicMode || $modeUnavailable): ?>
             <div>
                 <label for="<?= esc($fieldPrefix) ?>providerSelect" ><?= esc(lang('DoctorScheduling.doctorRequired')) ?> *</label>
                 <?php if (!$schemaReady): ?>
                     <div class="context-field-warning">
-
                         <?= esc(lang('DoctorScheduling.schemaNotReady')) ?>
                     </div>
                     <select dir="ltr" style="text-align: start;" name="provider_user_id" id="<?= esc($fieldPrefix) ?>providerSelect" class="<?= esc($inputClass) ?>" data-appointment-provider disabled required>
@@ -95,7 +85,6 @@ if ($clinicToday === null) {
                     </select>
                 <?php elseif (empty($providers)): ?>
                     <div class="context-field-warning">
-
                         <?= esc(lang('DoctorScheduling.noProvidersBookingDisabled')) ?>
                     </div>
                     <select dir="ltr" style="text-align: start;" name="provider_user_id" id="<?= esc($fieldPrefix) ?>providerSelect" class="<?= esc($inputClass) ?>" data-appointment-provider disabled required>
@@ -116,25 +105,13 @@ if ($clinicToday === null) {
                     <?php if ($fieldError('provider_user_id') !== ''): ?><p class="text-red-500 text-xs mt-1"><?= esc($fieldError('provider_user_id')) ?></p><?php endif; ?>
                 <?php endif; ?>
             </div>
-        <?php else: ?>
-            <div>
-                <label for="<?= esc($fieldPrefix) ?>chairSelect" ><?= esc(lang('UI.appointmentChairLabel')) ?></label>
-                <select name="chair_name" id="<?= esc($fieldPrefix) ?>chairSelect" class="<?= esc($inputClass) ?>" data-appointment-chair data-force-select2 data-allow-clear="false" required<?= $fieldError('chair_name') !== '' ? ' aria-invalid="true"' : '' ?>>
-                    <option value=""><?= esc(lang('UI.appointmentSelectChair')) ?></option>
-                    <?php foreach (($chairOptions ?? []) as $chairOption): ?>
-                        <option value="<?= esc($chairOption) ?>" <?= $selectedChair === $chairOption ? 'selected' : '' ?>><?= esc($chairOption) ?></option>
-                    <?php endforeach; ?>
-                </select>
-                <?php if ($fieldError('chair_name') !== ''): ?><p class="text-red-500 text-xs mt-1"><?= esc($fieldError('chair_name')) ?></p><?php endif; ?>
-            </div>
-        <?php endif; ?>
-        <?php if ($clinicOnly): ?><div>
+        <div>
             <label for="<?= esc($fieldPrefix) ?>roomSelect"><?= esc(lang('ClinicRooms.required')) ?> *</label>
             <select id="<?= esc($fieldPrefix) ?>roomSelect" class="<?= esc($inputClass) ?>" name="room_id" data-appointment-room required <?= !$schemaReady || !$rooms ? 'disabled' : '' ?><?= $fieldError('room_id') !== '' ? ' aria-invalid="true"' : '' ?>>
                 <option value=""><?= esc(lang(!$schemaReady ? 'DoctorScheduling.schemaNotReadyTitle' : (!$rooms ? 'ClinicRooms.noneAvailable' : 'ClinicRooms.select'))) ?></option>
                 <?php foreach ($rooms as $room): ?><option value="<?= (int) $room['id'] ?>" <?= $selectedRoomId === (string) $room['id'] ? 'selected' : '' ?>><?= esc($room['name']) ?></option><?php endforeach ?>
             </select><p class="field-help"><?= esc(lang('ClinicRooms.bookingHelp')) ?></p>
-        </div><?php endif ?>
+        </div>
         <div>
             <label for="<?= esc($fieldPrefix) ?>appointmentDate" ><?= esc(lang('UI.appointmentDateRequired')) ?></label>
             <input type="text" name="appointment_date" id="<?= esc($fieldPrefix) ?>appointmentDate" data-appointment-date data-clinic-date="1" value="<?= esc(old('appointment_date', $requested_date ?? $clinicToday)) ?>" class="<?= esc($inputClass) ?> appointment-date-input" required<?= $fieldError('appointment_date') !== '' ? ' aria-invalid="true"' : '' ?>>
@@ -153,7 +130,7 @@ if ($clinicToday === null) {
         <div class="context-field-wide">
             <label for="<?= esc($fieldPrefix) ?>appointmentTime" ><?= esc(lang('UI.appointmentTimeRequired')) ?></label>
             <select name="appointment_time" id="<?= esc($fieldPrefix) ?>appointmentTime" class="<?= esc($inputClass) ?>" data-appointment-time data-force-select2 data-allow-clear="false" required<?= $fieldError('appointment_time') !== '' ? ' aria-invalid="true"' : '' ?>>
-                <option value=""><?= esc(lang($dynamicMode ? 'UI.appointmentSelectPrerequisites' : 'UI.appointmentChairPrerequisites')) ?></option>
+                <option value=""><?= esc(lang('UI.appointmentSelectPrerequisites')) ?></option>
             </select>
             <?php if ($fieldError('appointment_time') !== ''): ?><p class="text-red-500 text-xs mt-1"><?= esc($fieldError('appointment_time')) ?></p><?php endif; ?>
         </div>

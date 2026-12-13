@@ -364,52 +364,6 @@ class SettingsService
     }
 
     /**
-     * Get concurrent booking doctor capacity for this clinic.
-     */
-    public function getBookingChairCount()
-    {
-        $configured = max(1, (int) $this->get('booking_chair_count', 1));
-        return min($configured, $this->getMaxBookingChairCount());
-    }
-
-    /**
-     * Get doctor labels used by the booking UI.
-     *
-     * @return string[]
-     */
-    public function getBookingChairNames()
-    {
-        $count = $this->getBookingChairCount();
-        $names = $this->get('booking_chair_names', []);
-        if (!is_array($names)) {
-            $names = [];
-        }
-
-        $normalized = [];
-        foreach ($names as $name) {
-            $clean = trim((string) $name);
-            if ($clean !== '') {
-                $normalized[] = $clean;
-            }
-        }
-
-        for ($i = count($normalized); $i < $count; $i++) {
-            $normalized[] = 'Doctor ' . ($i + 1);
-        }
-
-        return array_slice($normalized, 0, $count);
-    }
-
-    /**
-     * Get global cap for tenant booking doctors.
-     */
-    public function getMaxBookingChairCount(): int
-    {
-        $max = (int) $this->settingsModel->withoutTenantScope()->getGlobalSetting('default_booking_chair_max', 3);
-        return max(1, min(3, $max));
-    }
-
-    /**
      * Check if a day is a working day
      */
     public function isWorkingDay($day)

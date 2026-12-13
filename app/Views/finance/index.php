@@ -34,9 +34,9 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
     <?php if ($v4Can('finance', 'edit')): ?><a class="money-task-choice" href="<?= base_url('finance/statements?kind=patient') ?>"><?= $studioIcon('wallet') ?><span><?= esc(lang('Finance.receiveInvoicePayment')) ?></span></a><?php endif ?>
     <?php if ($v4Can('finance', 'create')): ?>
         <?php foreach ([['finance/create?transaction_type=invoice', 'Studio.issueInvoice', 'document'], ['finance/expenses/create', 'Finance.recordBill', 'receipt']] as [$url, $label, $icon]): ?><a href="<?= esc(workflow_context_url($url, 'finance'), 'attr') ?>" class="money-task-choice"><?= $studioIcon($icon) ?><span><?= esc(lang($label)) ?></span></a><?php endforeach ?>
-        <details class="money-more-actions"><summary><?= esc(lang('Finance.moreMoneyActions')) ?></summary><div>
+        <section class="money-more-actions"><h3 class="section-heading"><?= esc(lang('Finance.moreMoneyActions')) ?></h3><div>
             <?php foreach ([['finance/create?transaction_type=payment', 'Finance.otherMoneyReceived'], ['finance/expenses/create?category=laboratory', 'Finance.recordLabBill'], ['finance/expenses/create?category=salaries', 'Finance.recordSalary']] as [$url, $label]): ?><a class="money-task-choice" href="<?= esc(workflow_context_url($url, 'finance'), 'attr') ?>"><?= esc(lang($label)) ?></a><?php endforeach ?>
-        </div></details>
+        </div></section>
     <?php endif ?>
 </section>
 <section class="money-task-panel money-task-panel--secondary"><h2><?= esc(lang('Studio.partnerWorkspace')) ?></h2><a class="money-task-choice" href="<?= base_url('finance/payouts') ?>"><?= $studioIcon('people') ?><span><?= esc(lang('Studio.providerBalances')) ?></span></a></section>

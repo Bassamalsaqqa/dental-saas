@@ -8,10 +8,10 @@ use App\Services\ProviderDirectoryService;
 use App\Services\ScheduleImpactAuditStore;
 use App\Services\ScheduleImpactService;
 use CodeIgniter\I18n\Time;
-use Tests\Support\PhaseBFixture;
+use Tests\Support\ScheduleImpactFixture;
 
 /** Configuration recovery is a new audited change; it never rewrites appointment history. */
-final class PR3StagingRollbackTest extends PhaseBFixture
+final class PR3StagingRollbackTest extends ScheduleImpactFixture
 {
     protected function tearDown(): void
     {
@@ -54,20 +54,19 @@ final class PR3StagingRollbackTest extends PhaseBFixture
             'previous_hours_restored'=>true,'original_review_preserved'=>true,'appointment_unchanged'=>true],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));
     }
 
-    public function testUnconfiguredClinicStaysDefaultOffAndReadsDoNotCreateFeatureFlag(): void
+    public function testUnconfiguredClinicHasNoResourcesAndReadsDoNotCreateFeatureFlag(): void
     {
         $before=$this->db->table('settings')->where('clinic_id',$this->otherClinic)->get()->getResultArray();
         $directory=new ProviderDirectoryService($this->db);
-        $this->assertFalse($directory->isEnabled($this->otherClinic));
         $context=$directory->getBookingContext($this->otherClinic);
-        $this->assertFalse($context['enabled']);$this->assertSame([],$context['providers']);
+        $this->assertSame([], $context['rooms']);$this->assertSame([],$context['providers']);
         $this->assertSame($before,$this->db->table('settings')->where('clinic_id',$this->otherClinic)->get()->getResultArray());
     }
 
     private function hours(string $end): array
     {
         return (new ScheduleImpactService($this->db))->validateProposedHoursDto(['working_hours_start'=>'09:00','working_hours_end'=>$end,
-            'working_days'=>['monday','tuesday','wednesday','thursday','friday','saturday','sunday'],'appointment_duration'=>'30','dynamic_doctor_scheduling_enabled'=>'1'],$this->clinic);
+            'working_days'=>['monday','tuesday','wednesday','thursday','friday','saturday','sunday'],'appointment_duration'=>'30'],$this->clinic);
     }
 
     private function preview(ScheduleImpactService $impact,array $dto): array

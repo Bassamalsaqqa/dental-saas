@@ -81,10 +81,14 @@ $statusLabels = [
                         <p class="text-lg font-mono text-gray-900"><?= esc($examination['patient_number']) ?></p>
                     </div>
                     
-                    <?php $doctorName = trim(($examination['doctor_first_name'] ?? '') . ' ' . ($examination['doctor_last_name'] ?? '')); ?>
+                    <?php $doctorName = trim((string) ($examination['treating_name_snapshot'] ?? '')); ?>
                     <div>
                         <label class="block text-sm font-semibold text-gray-700 mb-1"><?= esc($tr('created_by')) ?></label>
-                        <p class="text-lg text-gray-900"><?= $doctorName !== '' ? 'Dr. ' . esc($doctorName) : esc($tr('unknown')) ?></p>
+                        <p><?= esc(trim(($examination['creator_first_name'] ?? '').' '.($examination['creator_last_name'] ?? '')) ?: '—') ?></p>
+                        <?php if ($doctorName !== ''): ?>
+                        <p class="text-sm text-gray-600"><?= esc(lang('DoctorScheduleSettings.treating')) ?></p>
+                        <p><?= esc($doctorName) ?></p>
+                        <?php endif ?>
                     </div>
                 </div>
             </div>
