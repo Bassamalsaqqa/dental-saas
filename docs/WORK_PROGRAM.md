@@ -1,6 +1,6 @@
 # Work program
 
-## December 13 doctor workflow — local verification complete
+## December 13 doctor workflow — [released and verified](PROJECT_STATE.md)
 
 [Owner direction](https://github.com/Bassamalsaqqa/dental-saas/issues/29#issuecomment-7669367466), [dependency review](https://github.com/Bassamalsaqqa/dental-saas/issues/29#issuecomment-7669415120) and [follow-up](https://github.com/Bassamalsaqqa/dental-saas/issues/29#issuecomment-7675012383). Retain one calendar. Owner authorized commit, push and source-only deployment after verification. No schema, feature or clinic configuration changes.
 
@@ -12,7 +12,7 @@ Browser coverage sampled workflows and permissions. Physical touch and assistive
 
 ## Separate clinic readiness
 
-At cutover, no clinic had an upcoming unresolved booking. Each manager completes only the missing resources before the next new booking. Existing visits remain accessible. The live operator check offered the missing doctor action and preserved the existing room. Recheck current resources before relying on these counts.
+At the earlier 3518093f cutover, no clinic had an upcoming unresolved booking. Each manager completes only the missing resources before the next new booking. Existing visits remain accessible. The live operator check offered the missing doctor action and preserved the existing room. Recheck current resources before relying on these counts.
 
 | Clinic | Qualified doctors | Active rooms |
 | --- | ---: | ---: |
