@@ -31,7 +31,7 @@ Start with [the document map](START_HERE.md#fresh-thread). Use the installed sta
 ## 2. Release Truth & Git Reference
 
 Use [PROJECT_STATE](PROJECT_STATE.md) for GitHub and Hostinger identities and [WORK_PROGRAM](WORK_PROGRAM.md) for open findings. A documentation commit can advance the release branch without an application deployment.
-- **Post-DDL Recovery Boundary:** Historical recovery ref `refs/recovery/447f00ce` (`fbfffc446b415a2d687f4b51ce1288b346b8be98`, old tree `49b45c80`) is preserved evidence only. After the completed 73/84 expansion, pre-expansion source is unsafe. Preserve all evidence and use compatible 73/84 readers, the current ENV guard and a fresh verified checkpoint.
+- **Post-DDL Recovery Boundary:** Historical recovery ref `refs/recovery/447f00ce` (`fbfffc446b415a2d687f4b51ce1288b346b8be98`, old tree `49b45c80`) is preserved evidence only. After the December 13 expansion, pre-expansion source is unsafe. Preserve all evidence and use compatible 74/87 readers, the current ENV guard and a fresh verified checkpoint.
 
 ---
 
@@ -141,7 +141,7 @@ npm test
 - **Release Deployment:** Applied via pinned `git merge --ff-only` under controlled maintenance mode. Protected overlays (`.env`, root `.htaccess`, `public/.htaccess`, `public/uploads/`, `writable/`) are preserved. Deployment does not swap application archives.
 - **Owner authorization:** Obtain separate explicit approval for publication, deployment, migrations and feature changes. Earlier completed releases do not authorize another.
 - **Schema Migrations:** Releases with schema migrations require their own reviewed migration procedure; do not assume all releases are source-only.
-- **Recovery & Rollback:** On failure, retain maintenance and fix forward on compatible 73/84 source and current ENV guards (pre-expansion source rollback is unsafe). Encrypted backups and isolated restore proofs provide separate operational recovery evidence; restoring a database is not part of routine source recovery. See [`docs/OPERATIONS_RUNBOOK.md`](OPERATIONS_RUNBOOK.md).
+- **Recovery & Rollback:** On failure, retain maintenance and fix forward on compatible 74/87 source and current ENV guards (pre-expansion source rollback is unsafe). Encrypted backups and isolated restore proofs provide separate operational recovery evidence; restoring a database is not part of routine source recovery. See [`docs/OPERATIONS_RUNBOOK.md`](OPERATIONS_RUNBOOK.md).
 
 ---
 

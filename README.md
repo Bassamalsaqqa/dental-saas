@@ -70,9 +70,9 @@ These commands check source/platform/routes; they do not certify successful clin
 Production is pinned to `release/production-20261017`, not `main`. See [current state](docs/PROJECT_STATE.md) and obtain separate Owner release authorization.
 
 1. Verify the exact installed SHA/tree and approved candidate, independent review and recoverable checkpoint.
-2. Enumerate migration differences explicitly. Provider scheduling, treatment rooms, nullable kiosk actor and both staged evidence migrations are installed (73 tables / 84 migration records), while evaluated clinics remain legacy/off until authorized readiness and activation; exclude unapproved pending migrations and never run blanket migrations.
-3. Apply the reviewed pinned source-only procedure while preserving production `.env`, both `.htaccess` files, writable storage and uploads. Never import a local dump over customer data.
-4. Verify source/ref parity, protected-file hashes, essential HTTP assets and data integrity. Retain maintenance and fix forward on compatible source on failure; after the 73/84 expansion, rolling back to pre-expansion source is unsafe, and never restore the customer database automatically.
+2. Compare against [installed migrations](docs/PROJECT_STATE.md). Apply only authorized versions. Never run blanket migrations or infer clinic resources.
+3. Preserve production `.env`, both rewrite files, writable storage and uploads. Never import a local dump over customer data.
+4. Verify source, protected hashes, essential HTTP assets and data integrity. Keep maintenance active on failure and fix forward with compatible source. Pre-expansion source recovery is unsafe.
 
 Operational commands and the canonical dump command are in [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md).
 
