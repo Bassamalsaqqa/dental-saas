@@ -49,7 +49,7 @@ class Odontogram extends BaseController
             // DataTables parameters
             $draw = intval($request->getPost('draw'));
             $start = intval($request->getPost('start'));
-            $length = intval($request->getPost('length'));
+            $length = max(1, min(200, (int) ($request->getPost('length') ?? 100)));
             $searchValue = $request->getPost('search')['value'] ?? '';
             $orderColumn = intval($request->getPost('order')[0]['column'] ?? 0);
             $orderDir = strtolower($request->getPost('order')[0]['dir'] ?? 'asc') === 'desc' ? 'desc' : 'asc';

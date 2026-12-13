@@ -41,7 +41,7 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
                                                 $doctorName = lang('UI.patientUnknownDoctor');
                                             }
                                             $treatmentType = (string) ($trt['treatment_type'] ?? '');
-                                            $treatmentTypeLabel = isset(\App\Libraries\TreatmentCatalog::all()[$treatmentType]) ? ucfirst(str_replace('_', ' ', $treatmentType)) : lang('Treatment.historical_unknown_type');
+                                            $treatmentTypeLabel = \App\Libraries\TreatmentCatalog::displayName($treatmentType);
                                             $billTreatmentFromPatientUrl = '';
                                             if (
                                                 $v4Can('finance', 'create')

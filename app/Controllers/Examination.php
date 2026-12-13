@@ -234,18 +234,18 @@ class Examination extends BaseController
                     null,
                     false
                 )
-                    ->with('success', 'Examination created successfully');
+                    ->with('success', lang('Studio.noticeExamCreated'));
             }
 
             $returnTo = $this->resolveCreateReturnTo((int) $examinationData['patient_id'], $this->request->getPost('return_to'));
             if ($returnTo) {
                 return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
-                    ->with('success', 'Examination created successfully');
+                    ->with('success', lang('Studio.noticeExamCreated'));
             }
 
             log_message('info', 'Examination created successfully with ID: ' . $examinationId);
             return $this->redirectAfterWorkflow('examination/' . $examinationId, ['patient', 'patients', 'examination', 'examinations'])
-                ->with('success', 'Examination created successfully');
+                ->with('success', lang('Studio.noticeExamCreated'));
         } else {
             $rawErrors = $this->examinationModel->errors();
             $errors = is_array($rawErrors) ? $rawErrors : [];
@@ -550,15 +550,15 @@ class Examination extends BaseController
                     null,
                     false
                 )
-                    ->with('success', 'Examination updated successfully');
+                    ->with('success', lang('Studio.noticeExamUpdated'));
             }
             if ($returnTo) {
                 return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
-                    ->with('success', 'Examination updated successfully');
+                    ->with('success', lang('Studio.noticeExamUpdated'));
             }
             
             return $this->redirectAfterWorkflow('examination/' . $id, ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
-                    ->with('success', 'Examination updated successfully');
+                    ->with('success', lang('Studio.noticeExamUpdated'));
     }
 
     public function updateToothCondition()
@@ -699,10 +699,10 @@ class Examination extends BaseController
 
             $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard']);
             if ($returnTo) {
-                return redirect()->to(base_url($returnTo))->with('success', 'Examination completed successfully');
+                return redirect()->to(base_url($returnTo))->with('success', lang('Studio.noticeExamCompleted'));
             }
 
-            return redirect()->to(base_url('examination/' . $id))->with('success', 'Examination completed successfully');
+            return redirect()->to(base_url('examination/' . $id))->with('success', lang('Studio.noticeExamCompleted'));
         } catch (\Throwable $e) {
             log_message('error', 'Examination completion could not be confirmed: event=EXAM_COMPLETE_UNCONFIRMED id={id} exception={exception}', [
                 'id' => (int) $id, 'exception' => get_class($e),
@@ -777,7 +777,7 @@ class Examination extends BaseController
             // DataTables parameters with defaults
             $draw = intval($request->getPost('draw') ?? 1);
             $start = intval($request->getPost('start') ?? 0);
-            $length = intval($request->getPost('length') ?? 10);
+            $length = max(1, min(200, (int) ($request->getPost('length') ?? 100)));
             $documentationFilter = (string) ($request->getPost('documentation_filter') ?? '');
             if (!in_array($documentationFilter, ['', 'ready_to_sign', 'overdue_draft', 'signed'], true)) {
                 $documentationFilter = '';
@@ -1067,7 +1067,7 @@ class Examination extends BaseController
         
         // Insert the duplicated examination
         if ($newExaminationId = $this->examinationModel->insert($examination)) {
-            return redirect()->to(base_url('examination/' . $newExaminationId))->with('success', 'Examination duplicated successfully');
+            return redirect()->to(base_url('examination/' . $newExaminationId))->with('success', lang('Studio.noticeExamCopied'));
         } else {
             return redirect()->back()->with('error', 'Failed to duplicate examination');
         }

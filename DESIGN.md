@@ -5,6 +5,8 @@ colors:
   primary: "#153f36"
   primary-deep: "#10332c"
   action: "#23684e"
+  secondary: "#aecdbb"
+  secondary-hover: "#93b9a4"
   active-navigation: "#c4dc87"
   canvas: "#eaf0eb"
   surface: "#f3f7ef"
@@ -47,6 +49,8 @@ The dashboard visual anchor at `99c9ecb` established the accepted forest/sage id
 Authoritative deployed tokens are defined in `public/assets/css/studio-theme.css` (`--color-frame`, `--color-action`, `--color-canvas`, `--color-surface`, `--color-ink`, `--color-selected`, and shadcn semantic aliases `--primary`, `--card`, `--border`, etc.). Proposed design directions evaluated in current studies remain proposals until reviewed and approved.
 
 ### Operator clarity & button philosophy (Owner latest intent)
+- Reserve forest for primary actions. Use the shared sage secondary fill for supporting actions, row tools, search and command results. Darken it on hover and use the frame pair while pressed. Disabled controls retain legible muted text. Remove permanent button strokes, retain field boundaries and show the focus ring for keyboard input. Check adjacent backgrounds and icons in both reading directions.
+
 - The entire application must be easy to navigate and operate for a roughly 65-year-old nontechnical operator with a short attention span. Question every workflow and default; optimize the shortest safe completion path.
 - The Owner is generally satisfied with MANY existing buttons. Do NOT replace all buttons, add icons everywhere, ban effective text labels, or decorate controls merely to claim modernization.
 - Prefer the clearest control for each task:

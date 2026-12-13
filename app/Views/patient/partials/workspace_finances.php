@@ -25,14 +25,58 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
     </div>
 
     <dl class="patient-statement <?= $outstandingBalance>0.009?'patient-statement--due':'' ?>"><?php foreach([[lang('UI.patientOutstandingBalance'),$outstandingBalance>0.009?formatCurrency($outstandingBalance):lang('UI.patientNoBalanceDue')],[lang('UI.patientTotalBilled'),formatCurrency($totalCharges)],[lang('UI.patientTotalPaid'),formatCurrency($totalCollected)],[lang('Finance.refunds'),formatCurrency($totalRefunded)]] as [$label,$value]): ?><div><dt><?= esc($label) ?></dt><dd><?= esc($value) ?></dd></div><?php endforeach; ?></dl>
+<?php
+$ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
+$largeLedger = count($financialLedgerRows) > 100;
+if ($largeLedger) {
+    $query = $workspace_history['query'] ?? [];
+    $column = $ledger_sort ?? 0;
+    $direction = $ledger_dir ?? 'desc';
+    $term = trim($query['q'] ?? '');
+    $keys = [];
+    foreach ($financialLedgerRows as $index => $row) {
+        $date = $row['document_date_iso'];
+        if ($date && ((!empty($query['start']) && $date < $query['start']) || (!empty($query['end']) && $date > $query['end']))) {
+            continue;
+        }
+        if ($term === '' && $column === 0) {
+            $keys[$index] = $row['timestamp'];
+            continue;
+        }
+        $sources = array_column($row['clinical_sources'], 'label');
+        if (!$sources) $sources[] = lang('UI.patientNoClinicalSource');
+        foreach ($row['provider_payouts'] as $share) {
+            $sources[] = lang('UI.patientProviderCompensation') . ' ' . $share['provider_name'] . ' ' . $share['share_text'];
+        }
+        $cells = [$date, $row['record_label'] . ' ' . $row['record_note'], $row['reference'],
+            implode(' ', $sources), $row['amount'], $row['method_label'], $row['status_label']];
+        if ($term !== '' && mb_stripos(implode(' ', $cells) . ' ' . formatCurrency(abs($row['amount']))
+            . ' ' . ($date ? formatDate($row['document_date']) : ''), $term) === false) {
+            continue;
+        }
+        $keys[$index] = $column === 0 ? $row['timestamp'] : $cells[$column];
+    }
+    if ($direction === 'asc') asort($keys, SORT_REGULAR);
+    else arsort($keys, SORT_REGULAR);
+    $total = count($keys);
+    $page = max(1, min($ledger_page ?? 1, (int) ceil($total / 100)));
+    $offset = ($page - 1) * 100;
+    $financialLedgerRows = array_map(static fn($key) => $financialLedgerRows[$key],
+        array_slice(array_keys($keys), $offset, 100));
+    $filters = ['tab' => 'finances', 'ledger_sort' => $column, 'ledger_dir' => $direction,
+        'history_start' => $query['start'] ?? null, 'history_end' => $query['end'] ?? null];
+    $ledgerReturnTo = $patientContextReturnTo . '?' . http_build_query($filters + ['ledger_page' => $page,
+        'ledger_query' => $term !== '' ? bin2hex($term) : null]);
+    $ledgerUrl = static fn(int $number) => site_url('patient/' . (int) $patient['id']) . '?'
+        . http_build_query($filters + ['history_q' => $term, 'ledger_page' => $number]) . '#finances-tab';
+?>
+    <nav class="management-actions" id="ledger-pages" data-ledger-return="<?= esc($ledgerReturnTo, 'attr') ?>" aria-label="<?= esc(lang('UI.patientTabFinancials'), 'attr') ?>">
+        <?php if ($page > 1): ?><a class="button secondary" href="<?= esc($ledgerUrl($page - 1), 'attr') ?>"><?= esc(lang('Studio.previous')) ?></a><?php endif ?>
+        <output dir="ltr"><?= $total ? ($offset + 1) . '–' . min($offset + 100, $total) . ' / ' . $total : '0' ?></output>
+        <?php if ($offset + 100 < $total): ?><a class="button secondary" href="<?= esc($ledgerUrl($page + 1), 'attr') ?>"><?= esc(lang('Studio.next')) ?></a><?php endif ?>
+    </nav>
+<?php } ?>
 <?php if (!empty($financialLedgerRows)): ?>
-    <?php if (count($financialLedgerRows) > 100): ?>
-        <nav class="management-actions" id="ledger-pages" aria-label="<?= esc(lang('UI.patientTabFinancials'), 'attr') ?>">
-            <button class="button secondary" type="button" data-step="-1"><?= esc(lang('Studio.previous')) ?></button>
-            <output dir="ltr"></output>
-            <button class="button secondary" type="button" data-step="1"><?= esc(lang('Studio.next')) ?></button>
-        </nav>
-    <?php endif; ?>
         <div >
             <div >
                 <table class="patient-record-table studio-grid" data-record-type="finances" dir="<?= $isRtl ? 'rtl' : 'ltr' ?>">
@@ -49,10 +93,12 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
                         </tr>
                     </thead>
                     <tbody>
-                        <?php if (count($financialLedgerRows) > 100): ?><template id="ledger-rows"><?php endif; ?>
                         <?php foreach ($financialLedgerRows as $ledgerRow): ?>
-                            <?php $rowAmount = (float) ($ledgerRow['amount'] ?? 0); ?>
-                            <tr class="patient-record-row" data-href="<?= esc($ledgerRow['action_url']) ?>" data-date="<?= esc($ledgerRow['document_date_iso']) ?>">
+                            <?php
+                            $rowAmount = (float) ($ledgerRow['amount'] ?? 0);
+                            $recordUrl = workflow_context_url('finance/' . $ledgerRow['finance_id'], $ledgerReturnTo);
+                            ?>
+                            <tr class="patient-record-row" data-href="<?= esc($recordUrl) ?>" data-date="<?= esc($ledgerRow['document_date_iso']) ?>">
                                 <td >
                                     <?= !empty($ledgerRow['document_date']) ? formatDate($ledgerRow['document_date']) : esc(lang('UI.patientNa')) ?>
                                 </td>
@@ -112,15 +158,14 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
                                 </td>
                                 <td >
                                     <div class="patient-table-actions">
-                                        <a href="<?= esc($ledgerRow['action_url']) ?>" class="patient-table-action" title="<?= esc(lang('UI.patientView')) ?>"><?= esc(lang('UI.patientView')) ?></a>
-                                        <?php if (!empty($ledgerRow['payment_url']) && $v4Can('finance', 'edit')): ?>
-                                            <a href="<?= esc($ledgerRow['payment_url'], 'attr') ?>" class="patient-table-action"><?= esc(lang('Finance.payInvoice')) ?></a>
+                                        <a href="<?= esc($recordUrl) ?>" class="patient-table-action" title="<?= esc(lang('UI.patientView')) ?>"><?= esc(lang('UI.patientView')) ?></a>
+                                        <?php if (!empty($ledgerRow['can_pay']) && $v4Can('finance', 'edit')): ?>
+                                            <a href="<?= esc($recordUrl . '#record-payment', 'attr') ?>" class="patient-table-action"><?= esc(lang('Finance.payInvoice')) ?></a>
                                         <?php endif; ?>
                                     </div>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
-                        <?php if (count($financialLedgerRows) > 100): ?></template><?php endif; ?>
                     </tbody>
                 </table>
             </div>
@@ -128,7 +173,7 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
     <?php else: ?>
     <div class="patient-empty">
 
-        <p ><?= esc(lang('UI.patientNoFinancialRecords')) ?></p>
+        <p ><?= esc(lang($largeLedger ? 'Studio.emptyList' : 'UI.patientNoFinancialRecords')) ?></p>
     </div>
     <?php endif; ?>
     <details class="patient-finance-trace">

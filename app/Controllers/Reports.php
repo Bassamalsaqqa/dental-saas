@@ -675,7 +675,7 @@ class Reports extends BaseController
             $endDate = $filters['end_date'];
             $tableId = trim((string) $this->request->getGet('table_id'));
             $page = max(1, (int) ($this->request->getGet('page') ?? 1));
-            $perPage = (int) ($this->request->getGet('per_page') ?? 25);
+            $perPage = (int) ($this->request->getGet('per_page') ?? 100);
             $search = (string) ($this->request->getGet('q') ?? '');
             $sortBy = trim((string) ($this->request->getGet('sort_by') ?? ''));
             $sortDir = strtolower((string) ($this->request->getGet('sort_dir') ?? 'asc'));

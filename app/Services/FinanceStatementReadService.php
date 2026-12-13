@@ -141,10 +141,8 @@ final class FinanceStatementReadService
         return [$rows, !in_array($kind, ['patient', 'employee'], true) && $obligations->missingPayableHistory($clinic, $date, $kind, $account) > 0];
     }
 
-    public function currentSettlements(int $clinic, string $kind, int|string $account, string $baseCurrency): array
+    private function settlementAmounts(array $rows, string $kind, string $baseCurrency): array
     {
-        // Posted settlements already affect the writer's available amount even when dated ahead.
-        [$rows] = $this->positions($clinic, $kind, $account, '9999-12-31', $baseCurrency);
         $amounts = [];
         foreach ($rows as $row) {
             $currency = ProviderCurrencySummary::currency($row['currency']);
@@ -156,7 +154,7 @@ final class FinanceStatementReadService
         return $amounts;
     }
 
-    public function statement(int $clinic, string $kind, int|string $account, string $start, string $end, string $baseCurrency): array
+    public function statement(int $clinic, string $kind, int|string $account, string $start, string $end, string $baseCurrency, bool $withSettlements = false): array
     {
         if ($this->db->transDepth !== 0 || !$this->db->transStatus()) {
             throw new \RuntimeException('Statement requires its own consistent read transaction.');
@@ -165,7 +163,7 @@ final class FinanceStatementReadService
             throw new \RuntimeException('Unable to start statement snapshot.');
         }
         try {
-            $result = $this->readStatement($clinic, $kind, $account, $start, $end, $baseCurrency);
+            $result = $this->readStatement($clinic, $kind, $account, $start, $end, $baseCurrency, $withSettlements);
             if (!$this->db->transStatus() || !$this->db->transCommit()) {
                 throw new \RuntimeException('Unable to finish statement snapshot.');
             }
@@ -177,7 +175,7 @@ final class FinanceStatementReadService
         }
     }
 
-    private function readStatement(int $clinic, string $kind, int|string $account, string $start, string $end, string $baseCurrency): array
+    private function readStatement(int $clinic, string $kind, int|string $account, string $start, string $end, string $baseCurrency, bool $withSettlements = false): array
     {
         // Without a lower bound every document belongs to the statement, including settled ones.
         [$opening, $openingGap] = [[], false];
@@ -188,6 +186,13 @@ final class FinanceStatementReadService
             [$opening, $openingGap] = $this->positions($clinic, $kind, $account, $previous, $baseCurrency);
         }
         [$closing, $closingGap] = $this->positions($clinic, $kind, $account, $end, $baseCurrency);
+        // Current actions use all posted payments, even on a historical statement.
+        $settlements = [];
+        if ($withSettlements) {
+            $posted = $end === '9999-12-31' ? $closing
+                : $this->positions($clinic, $kind, $account, '9999-12-31', $baseCurrency)[0];
+            $settlements = $this->settlementAmounts($posted, $kind, $baseCurrency);
+        }
         $cash = new FinanceCashReadService($this->db);
         $events = $cash->accountEvents($clinic, $start, $end, $kind, $account);
         $eventDocuments = array_fill_keys(array_column($events, $kind === 'provider' ? 'provider_payout_id' : 'finance_id'), true);
@@ -230,6 +235,6 @@ final class FinanceStatementReadService
         }
         ksort($totals);
         usort($rows, static fn(array $a, array $b): int => [$b['document_date'], $b['id']] <=> [$a['document_date'], $a['id']]);
-        return ['totals' => $totals, 'rows' => $rows, 'events' => $events, 'undated_expense_cash' => $cash->hasUndatedExpenseCash($clinic, [$kind, $account])];
+        return ['current_settlements' => $settlements, 'totals' => $totals, 'rows' => $rows, 'events' => $events, 'undated_expense_cash' => $cash->hasUndatedExpenseCash($clinic, [$kind, $account])];
     }
 }

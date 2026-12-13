@@ -27,13 +27,18 @@
     }
   }
 
-  window.addEventListener('hashchange', () => selectPanel(true));
+  window.addEventListener('popstate', () => selectPanel());
+  window.addEventListener('hashchange', () => selectPanel(!!location.hash && !history.state?.analysisTab));
   for (const link of links) {
     link.addEventListener('click', event => {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      history.replaceState(null, '', link.href);
-      selectPanel(true);
+      const ordinary = tabs.includes(link);
+      if (location.hash !== link.hash) {
+        history.pushState({ analysisTab: ordinary }, '', link.href);
+      }
+      selectPanel(!ordinary);
+      if (ordinary) link.focus({ preventScroll: true });
     });
   }
   selectPanel();

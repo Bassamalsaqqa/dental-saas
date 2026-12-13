@@ -440,6 +440,32 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(190.0, $statement['totals']['ILS']['closing']);
     }
 
+    public function testStatementPickerBrowsesAndFindsFullNamesBeyondTheFirstHundred(): void
+    {
+        $rows = [];
+        for ($i = 0; $i < 102; $i++) {
+            $rows[] = ['clinic_id' => $this->clinic, 'patient_id' => 'QA' . $this->clinic . '-' . $i,
+                'first_name' => 'Browse', 'last_name' => "Patient $i", 'gender' => 'other', 'created_by' => $this->actor];
+        }
+        $this->db->table('patients')->insertBatch($rows);
+        foreach ([$this->clinic, $this->otherClinic] as $clinic) {
+            $this->db->table('patients')->insert(['clinic_id' => $clinic, 'patient_id' => 'QA' . $clinic . '-AR',
+                'first_name' => 'ياسمين', 'last_name' => 'القدس', 'gender' => 'other', 'created_by' => $this->actor]);
+            if ($clinic === $this->clinic) $expected = (int) $this->db->insertID();
+        }
+        $lookup = function (array $params): array {
+            $result = $this->withSession(session()->get())->get('/finance/statements?lookup=accounts&kind=patient&' . http_build_query($params));
+            $result->assertOK();
+            return json_decode($result->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        };
+        $first = $lookup(['q' => '']);
+        self::assertCount(5, $first['results']);
+        self::assertTrue($first['pagination']['more']);
+        self::assertSame([], array_intersect(array_column($first['results'], 'id'), array_column($lookup(['page' => 2])['results'], 'id')));
+        self::assertSame([$expected], array_column($lookup(['q' => 'ياسمين القدس'])['results'], 'id'));
+        self::assertSame([$this->patient], array_column($lookup(['q' => 'Synthetic Patient'])['results'], 'id'));
+    }
+
     public function testStatementsShareUnpaginatedDatedPositionsAndCurrencyEvidence(): void
     {
         $db = $this->db;

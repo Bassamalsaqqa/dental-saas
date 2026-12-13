@@ -1,4 +1,4 @@
-<?php $fieldErrors=is_array(session('errors'))?session('errors'):[]; $currentRoleId='';if($userEditing){if(!empty($editedUser->roles)&&is_array($editedUser->roles))$currentRoleId=$editedUser->roles[0]['role_id']??'';elseif(!empty($editedUser->current_role_id))$currentRoleId=$editedUser->current_role_id;}$selectedRole=old('role',$currentRoleId); ?>
+<?php $fieldErrors=is_array(session('errors'))?session('errors'):[]; $currentRoleId=$defaultRole??'';if($userEditing){if(!empty($editedUser->roles)&&is_array($editedUser->roles))$currentRoleId=$editedUser->roles[0]['role_id']??'';elseif(!empty($editedUser->current_role_id))$currentRoleId=$editedUser->current_role_id;}$selectedRole=old('role',$currentRoleId); ?>
 <section class="form-section">
 <header>
 <h2>

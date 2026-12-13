@@ -141,7 +141,7 @@ class ClinicSelector extends BaseController
         $this->clinicService->setContext($membership);
         session_write_close();
 
-        return redirect()->to('/dashboard')->with('success', 'Switched to new clinic.');
+        return redirect()->to('/dashboard')->with('success', lang('Studio.noticeClinicSwitched'));
     }
 
     /**

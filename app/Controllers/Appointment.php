@@ -374,7 +374,7 @@ class Appointment extends BaseController
         if ($this->request->isAJAX()) {
             return $this->response->setJSON([
                 'success'     => true,
-                'message'     => 'Appointment created successfully',
+                'message'     => lang('Studio.noticeAppointmentBooked'),
                 'id'          => $result['id'] ?? null,
                 'appointment' => $result['appointment'] ?? null,
             ]);
@@ -384,19 +384,19 @@ class Appointment extends BaseController
         if ($returnTo) {
             $returnTo = $this->appointmentDateReturnTo($returnTo, (string) ($appointmentData['appointment_date'] ?? ''));
             return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'appointment', 'appointments', 'treatment', 'treatments'], $returnTo, false)
-                ->with('success', 'Appointment created successfully');
+                ->with('success', lang('Studio.noticeAppointmentBooked'));
         }
 
         $examinationId = $this->request->getPost('examination_id');
         if (is_numeric($examinationId)) {
             return $this->redirectAfterWorkflow('examination/' . (int) $examinationId, ['patient', 'patients', 'examination', 'appointment', 'appointments'], null, false)
-                ->with('success', 'Follow-up appointment scheduled successfully');
+                ->with('success', lang('Studio.noticeFollowupBooked'));
         }
 
         $createdDate = (string) ($appointmentData['appointment_date'] ?? '');
         $defaultDestination = $createdDate !== '' ? ('appointment?date=' . rawurlencode($createdDate)) : 'appointment';
         return $this->redirectAfterWorkflow($defaultDestination, ['patient', 'patients', 'examination', 'appointment', 'appointments'], null, false)
-            ->with('success', 'Appointment created successfully');
+            ->with('success', lang('Studio.noticeAppointmentBooked'));
     }
 
     private function resolveCreateReturnTo(int $patientId, $examinationIdRaw, $returnToRaw): ?string
@@ -804,9 +804,9 @@ class Appointment extends BaseController
                 ['patient', 'patients', 'examination', 'appointment', 'appointments']
             );
             if ($returnTo) {
-                return redirect()->to(base_url($returnTo))->with('success', 'Appointment deleted successfully');
+                return redirect()->to(base_url($returnTo))->with('success', lang('Studio.noticeAppointmentDeleted'));
             }
-            return redirect()->to(base_url('appointment'))->with('success', 'Appointment deleted successfully');
+            return redirect()->to(base_url('appointment'))->with('success', lang('Studio.noticeAppointmentDeleted'));
         } else {
             if ($this->request->isAJAX()) {
                 return $this->response->setJSON(['success' => false, 'message' => 'Failed to delete appointment']);
@@ -1105,7 +1105,7 @@ class Appointment extends BaseController
 
         return redirect()
             ->to(base_url($returnTo ?: 'appointment/' . (int) $id))
-            ->with('success', 'Visit stage updated');
+            ->with('success', lang('Studio.noticeVisitUpdated'));
     }
 
     public function getAvailableTimeSlots()

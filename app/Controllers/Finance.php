@@ -1301,7 +1301,7 @@ class Finance extends BaseController
             }
             $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['finance', 'finance/payables', 'inventory/suppliers']);
             return $this->redirectAfterWorkflow($returnTo ?: 'finance/' . $financeId, ['finance', 'finance/payables', 'inventory/suppliers'])
-                ->with('success', 'Expense has been recorded successfully.');
+                ->with('success', lang('Studio.noticeExpenseCreated'));
         } catch (\Throwable $e) {
             if ($transactionStarted && (int) $this->db->transDepth > 0) {
                 $this->db->transRollback();
@@ -1694,7 +1694,7 @@ class Finance extends BaseController
             (int) $clinicId,
             $committedFinanceId,
             $committedPatientId,
-            'Financial transaction has been created successfully!'
+            lang('Studio.noticeTransactionCreated')
         );
     }
 
@@ -2145,11 +2145,11 @@ class Finance extends BaseController
                 $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'finance']);
                 if ($returnTo) {
                     return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'finance'])
-                        ->with('success', 'Financial transaction has been updated successfully!');
+                        ->with('success', lang('Studio.noticeTransactionUpdated'));
                 }
 
                 return $this->redirectAfterWorkflow('finance/' . $id, ['patient', 'patients', 'finance'])
-                    ->with('success', 'Financial transaction has been updated successfully!');
+                    ->with('success', lang('Studio.noticeTransactionUpdated'));
             }
 
             $this->db->transRollback();
@@ -2330,7 +2330,7 @@ class Finance extends BaseController
 
             $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['finance', 'finance/payables', 'inventory/suppliers']);
             return $this->redirectAfterWorkflow($returnTo ?: 'finance/' . $id, ['finance', 'finance/payables', 'inventory/suppliers'])
-                ->with('success', 'Expense updated successfully.');
+                ->with('success', lang('Studio.noticeExpenseUpdated'));
         } catch (\App\Services\FinanceSettlementConflict $e) {
             $this->db->transRollback();
             if($this->request->isAJAX())return $this->settlementConflict($e);
@@ -2371,9 +2371,9 @@ class Finance extends BaseController
                     ['patient', 'patients', 'finance']
                 );
                 if ($returnTo) {
-                    return redirect()->to(base_url($returnTo))->with('success', 'Financial transaction has been deleted successfully!');
+                    return redirect()->to(base_url($returnTo))->with('success', lang('Studio.noticeTransactionDeleted'));
                 }
-                return redirect()->to(base_url('finance'))->with('success', 'Financial transaction has been deleted successfully!');
+                return redirect()->to(base_url('finance'))->with('success', lang('Studio.noticeTransactionDeleted'));
             }
         } catch (\DomainException $e) {
             $message = $e->getMessage();
@@ -2459,7 +2459,7 @@ class Finance extends BaseController
         return $this->view('finance/reports', $data);
     }
 
-    private function statementData(): array
+    private function statementData(bool $lookup = false, bool $interactive = false): array
     {
         $clinic = (int) session()->get('active_clinic_id');
         if ($clinic <= 0 || !$this->hasActorPermission('finance', 'view')) {
@@ -2489,13 +2489,27 @@ class Finance extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException(lang('Finance.statementInvalidFilters'));
         }
         $service = new \App\Services\FinanceStatementReadService($this->db);
+        if ($lookup) {
+            $size = 5;
+            $page = max(1, min(1000000, (int) $this->request->getGet('page')));
+            $matches = $service->accounts($clinic, $kind, $query, asOf: $through,
+                offset: ($page - 1) * $size, limit: $size + 1);
+            return [
+                'results' => array_map(static fn(array $row): array => [
+                    'id' => (int) $row['id'],
+                    'text' => $row['name'] . ' · ' . ($row['code'] ?? '#' . $row['id']),
+                ], array_slice($matches, 0, $size)),
+                'pagination' => ['more' => count($matches) > $size],
+            ];
+        }
         $account = $accountId !== '' ? ($service->accounts($clinic, $kind, '', (int) $accountId, $through)[0] ?? null) : null;
         if ($accountId !== '' && $account === null) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
         $base = \App\Services\ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
         $scope = $kind === 'salary' ? ($account['name'] ?? '') : (int) ($account['id'] ?? 0);
-        $statement = $account ? $service->statement($clinic, $kind, $scope, $start, $through, $base) : null;
+        $statement = $account ? $service->statement($clinic, $kind, $scope, $start, $through, $base,
+            $interactive && $this->hasActorPermission('finance', 'edit')) : null;
 
         $statementCurrencies = array_values(array_unique(array_merge(
             array_keys($statement['totals'] ?? []),
@@ -2540,14 +2554,13 @@ class Finance extends BaseController
 
     public function statements()
     {
-        $data = $this->statementData();
+        if ($this->request->getGet('lookup') === 'accounts') {
+            return $this->response->noCache()->setJSON($this->statementData(true));
+        }
+        $data = $this->statementData(interactive: true);
         $data['page'] = max(1, min((int) ceil(count($data['statement']['rows'] ?? []) / $data['page_size']), (int) $this->request->getGet('page')));
         $data['event_page'] = max(1, min((int) ceil(count($data['statement']['events'] ?? []) / $data['page_size']), (int) $this->request->getGet('event_page')));
-        $data['current_settlements'] = $data['account'] && $this->hasActorPermission('finance', 'edit')
-            ? (new \App\Services\FinanceStatementReadService($this->db))->currentSettlements(
-                (int) session()->get('active_clinic_id'), $data['kind'], $data['account_scope'], $data['base_currency']
-            )
-            : [];
+        $data['current_settlements'] = $data['statement']['current_settlements'] ?? [];
         return $this->view('finance/statements', $data);
     }
 
@@ -2707,7 +2720,7 @@ class Finance extends BaseController
             return redirect()->back()->withInput()->with('error', implode(', ', $this->financeLiquidityTransferModel->errors()));
         }
 
-        return redirect()->to(base_url('finance/transfers'))->with('success', 'Treasury transfer recorded successfully.');
+        return redirect()->to(base_url('finance/transfers'))->with('success', lang('Studio.noticeTransferRecorded'));
     }
 
     private function cashEventQuery(): string
@@ -3056,7 +3069,7 @@ class Finance extends BaseController
 
             $draw = intval($this->request->getPost('draw') ?? 1);
             $start = intval($this->request->getPost('start') ?? 0);
-            $length = intval($this->request->getPost('length') ?? 10);
+            $length = max(1, min(200, (int) ($this->request->getPost('length') ?? 100)));
             $search = trim((string) (($this->request->getPost('search')['value'] ?? '')));
             $statusFilter = trim((string) ($this->request->getPost('status') ?? ''));
 
@@ -4132,7 +4145,7 @@ class Finance extends BaseController
             // DataTables parameters with defaults
             $draw = intval($request->getPost('draw') ?? 1);
             $start = max(0, (int) $request->getPost('start'));
-            $length = max(1, min(100, (int) ($request->getPost('length') ?? 10)));
+            $length = max(1, min(100, (int) ($request->getPost('length') ?? 100)));
 
             // Handle search parameter
             $searchParam = $request->getPost('search');

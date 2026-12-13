@@ -4,10 +4,6 @@ const current = document.querySelector('.settings-navigation [aria-current="page
 current?.addEventListener('click', event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
-    const content = document.querySelector('.settings-content');
-    content.tabIndex = -1;
-    content.focus({preventScroll: true});
-    content.scrollIntoView({block: 'nearest'});
 });
 function feedback(node,text,error=false){if(!node)return;node.textContent=text;node.classList.toggle('settings-danger',error);}
 function csrf(){return{header:document.querySelector('meta[name=csrf-header]').content,token:document.querySelector('meta[name=csrf-token]').content,name:document.querySelector('meta[name=csrf-name]').content};}

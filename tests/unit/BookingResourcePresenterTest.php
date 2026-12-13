@@ -66,7 +66,7 @@ final class BookingResourcePresenterTest extends TestCase
             $help = $xp->query('//fieldset[@data-legacy-scheduling]//p[contains(@class, "settings-information")]');
             self::assertSame(1, $help->length, "Legacy booking column distinction help must be rendered in {$locale}");
             self::assertStringContainsString(
-                $locale === 'ar' ? 'هذه أسماء تُدخل يدويًا لأعمدة الحجز' : 'These names are manual booking-column labels',
+                $locale === 'ar' ? 'هاي أسماء بتكتبها لأعمدة الحجز. إضافة طبيب ما بتغيّرها وما بتربط المواعيد بحسابه.' : 'These names are manual booking-column labels',
                 $help->item(0)->textContent
             );
         }

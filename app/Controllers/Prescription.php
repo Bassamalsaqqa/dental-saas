@@ -75,7 +75,7 @@ class Prescription extends BaseController
             // DataTables parameters with defaults
             $draw = intval($request->getPost('draw') ?? 1);
             $start = intval($request->getPost('start') ?? 0);
-            $length = intval($request->getPost('length') ?? 10);
+            $length = max(1, min(200, (int) ($request->getPost('length') ?? 100)));
             
             // Handle search parameter
             $searchParam = $request->getPost('search');
@@ -285,11 +285,11 @@ class Prescription extends BaseController
             $returnTo = $this->resolveCreateReturnTo((int) $prescriptionData['patient_id'], $this->request->getPost('return_to'));
             if ($returnTo) {
                 return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'prescription', 'prescriptions'])
-                    ->with('success', 'Prescription has been created successfully!');
+                    ->with('success', lang('Studio.noticePrescriptionCreated'));
             }
             
             return $this->redirectAfterWorkflow('prescription', ['patient', 'patients', 'prescription', 'prescriptions'])
-                ->with('success', 'Prescription has been created successfully!');
+                ->with('success', lang('Studio.noticePrescriptionCreated'));
         } else {
             return redirect()->back()->withInput()->with('error', 'Failed to create prescription. Please check your input and try again.');
         }
@@ -449,11 +449,11 @@ class Prescription extends BaseController
             $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']);
             if ($returnTo) {
                 return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'prescription', 'prescriptions'])
-                    ->with('success', 'Prescription has been updated successfully!');
+                    ->with('success', lang('Studio.noticePrescriptionUpdated'));
             }
             
             return $this->redirectAfterWorkflow('prescription', ['patient', 'patients', 'prescription', 'prescriptions'])
-                ->with('success', 'Prescription has been updated successfully!');
+                ->with('success', lang('Studio.noticePrescriptionUpdated'));
         } else {
             return redirect()->back()->withInput()->with('error', 'Failed to update prescription. Please check your input and try again.');
         }
@@ -496,9 +496,9 @@ class Prescription extends BaseController
                 ['patient', 'patients', 'prescription', 'prescriptions']
             );
             if ($returnTo) {
-                return redirect()->to(base_url($returnTo))->with('success', 'Prescription has been deleted successfully!');
+                return redirect()->to(base_url($returnTo))->with('success', lang('Studio.noticePrescriptionDeleted'));
             }
-            return redirect()->to(base_url('prescription'))->with('success', 'Prescription has been deleted successfully!');
+            return redirect()->to(base_url('prescription'))->with('success', lang('Studio.noticePrescriptionDeleted'));
         } else {
             if ($this->request->isAJAX()) {
                 return $this->response->setJSON(['success' => false, 'message' => 'Failed to delete prescription']);

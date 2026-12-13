@@ -1,6 +1,10 @@
 <?php
 
 return [
+    'created' => 'Treatment saved.',
+    'updated' => 'Treatment updated.',
+    'deleted' => 'Treatment deleted.',
+    'procedures' => [],
     'create_new_treatment' => 'Create New Treatment',
     'create_new_treatment_subtitle' => 'Enter treatment details to create a new procedure record',
     'edit_treatment' => 'Edit Treatment',

@@ -96,6 +96,13 @@ final class TreatmentCatalog
         return 'required|in_list[' . implode(',', array_keys(self::all())) . ']';
     }
 
+    /** Translated presentation only. Stored names and validation use the original catalogue. */
+    public static function displayName(string $key): string
+    {
+        $labels = lang('Treatment.procedures');
+        return $labels[$key] ?? self::nameFor($key);
+    }
+
     public static function nameFor(string $key): string
     {
         $all = self::all();

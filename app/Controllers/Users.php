@@ -205,14 +205,25 @@ class Users extends BaseController
         $roleModel = new \App\Models\RoleModel();
         $rolesData = $roleModel->getAssignableRolesForClinic($clinicId, true);
         
-        // Convert roles to format for the view
+        $fromHours = $this->request->getGet('from') === 'hours' && has_permission('settings', 'view');
+        $defaultRole = null;
+        if ($fromHours) {
+            $rolesData = array_filter($rolesData, static fn(array $role): bool =>
+                \App\Services\ProviderDirectoryService::isDoctorRole((string) $role['slug'], (int) ($role['is_doctor'] ?? 0)));
+            $standard = array_filter($rolesData, static fn(array $role): bool => $role['slug'] === 'doctor');
+            if (count($standard) === 1) {
+                $defaultRole = reset($standard)['id'];
+            }
+        }
         $roles = [];
         foreach ($rolesData as $role) {
             $roles[$role['id']] = $role['name'];
         }
         
         $data = [
-            'title' => 'Create New User',
+            'title' => lang($fromHours ? 'DoctorScheduleSettings.addDoctor' : 'UserRole.createNewUser'),
+            'fromHours' => $fromHours,
+            'defaultRole' => $defaultRole,
             'roles' => $roles,
             'departments' => $this->getDepartments(),
             'loadSelect2' => true,
@@ -251,6 +262,7 @@ class Users extends BaseController
             return redirect()->back()->with('errors', $this->validator->getErrors());
         }
 
+        $returnToHours = $this->request->getPost('from') === 'hours' && has_permission('settings', 'view');
         $roleId = (int) $this->request->getPost('role');
         $userData = [
             'first_name' => (string) $this->request->getPost('first_name'),
@@ -270,6 +282,10 @@ class Users extends BaseController
             return redirect()->back()->with('error', $result['message']);
         }
 
+        if ($returnToHours) {
+            return $this->redirectAfterWorkflow('settings?tab=hours', [], null, false)
+                ->with('success', $result['message']);
+        }
         $returnTo = $this->workflowReturnTo(['users']) ?? 'users';
         return $this->redirectAfterWorkflow($returnTo, ['users'])->with('success', $result['message']);
     }
@@ -522,7 +538,7 @@ class Users extends BaseController
         }
 
         if ($this->ionAuth->changePassword((string) $this->getCurrentUser()->email, $this->request->getPost('current_password'), $this->request->getPost('new_password'))) {
-            return $this->redirectAfterWorkflow('users/' . (int) $id, ['users'])->with('success', 'Password updated successfully!');
+            return $this->redirectAfterWorkflow('users/' . (int) $id, ['users'])->with('success', lang('Studio.noticePasswordSaved'));
         } else {
             return redirect()->back()->with('error', lang('IonAuth.password_change_unsuccessful'));
         }

@@ -314,7 +314,7 @@ $partialData = [
         'document_date' => '2026-12-06', 'document_date_iso' => '2026-12-06',
         'record_label' => 'Invoice', 'record_note' => 'Note', 'reference' => 'INV-1',
         'amount' => 100.0, 'method_label' => 'Cash', 'status_label' => 'Partial',
-        'status_key' => 'partial', 'payment_url' => '/finance/1#record-payment',
+        'status_key' => 'partial', 'can_pay' => true,
         'action_url' => '/finance/1', 'clinical_sources' => [], 'provider_payouts' => [],
     ]],
 ];

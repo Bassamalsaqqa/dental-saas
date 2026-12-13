@@ -10,6 +10,8 @@
   --color-on-frame-muted:#c7d9cf;
   --color-action:#23684e;
   --color-action-hover:#24614c;
+  --color-action-secondary:#aecdbb;
+  --color-action-secondary-hover:#93b9a4;
   --color-focus:#39794f;
   --color-selected:#c4dc87;
   --color-selected-soft:#d5e6ad;
@@ -47,7 +49,7 @@
   --card:var(--color-surface);--card-foreground:var(--color-ink);
   --popover:var(--color-surface);--popover-foreground:var(--color-ink);
   --primary:var(--color-action);--primary-foreground:var(--color-on-action);
-  --secondary:var(--color-surface-strong);--secondary-foreground:var(--color-ink);
+  --secondary:var(--color-action-secondary);--secondary-foreground:var(--color-ink);
   --muted:var(--color-surface-tonal);--muted-foreground:var(--color-ink-muted);
   --accent:var(--color-selected-soft);--accent-foreground:var(--color-on-selected);
   --destructive:var(--color-danger);--destructive-foreground:var(--color-on-action);

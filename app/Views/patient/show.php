@@ -539,9 +539,7 @@ foreach ($finances as $financeItem) {
         'method_label' => $financeMethodLabel($financeItem['payment_method'] ?? null),
         'status_label' => $financeStatusLabel($financeItem['payment_status'] ?? null),
         'status_key' => $paymentStatus !== '' ? $paymentStatus : 'recorded',
-        'payment_url' => $financeId > 0 && $transactionType === 'invoice' && $paymentStatus !== 'cancelled' && $balanceDue > 0.009 && $canEditFinance
-            ? workflow_context_url('finance/' . $financeId, $ledgerReturnTo) . '#record-payment' : null,
-        'action_url' => workflow_context_url('finance/' . $financeId, $ledgerReturnTo),
+        'can_pay' => $financeId > 0 && $transactionType === 'invoice' && $paymentStatus !== 'cancelled' && $balanceDue > 0.009 && $canEditFinance,
         'clinical_sources' => $clinicalSourcesByFinanceId[$financeId] ?? [],
         'provider_payouts' => $providerPayoutsByFinanceId[$financeId] ?? [],
     ];
@@ -583,7 +581,6 @@ foreach (($deferLedger ? [] : ($finance_settlements ?? [])) as $settlement) {
         'method_label' => $financeMethodLabel($settlement['payment_method'] ?? null),
         'status_label' => $financeTypeLabel($settlementType),
         'status_key' => 'recorded',
-        'action_url' => workflow_context_url('finance/' . $financeId, $ledgerReturnTo),
         'clinical_sources' => $clinicalSourcesByFinanceId[$financeId] ?? [],
         'provider_payouts' => $providerPayoutsByFinanceId[$financeId] ?? [],
     ];
@@ -780,7 +777,7 @@ if (isset($workspace_history)) {
         $context = array_replace($workspaceContext, $workspace_history['rows'][$section]);
         $workspaceHistoryPages[$section] = \App\Services\PatientWorkspaceTimelinePresenter::page(
             $context, $candidatePage['items'], $candidatePage['next'],
-            $historyFilter['q'], $historyFilter['start'], $historyFilter['end'], 25, $section !== 'timeline'
+            $historyFilter['q'], $historyFilter['start'], $historyFilter['end'], 100, $section !== 'timeline'
         );
         $parameters = ['tab' => $section];
         foreach (['q' => 'history_q', 'start' => 'history_start', 'end' => 'history_end'] as $key => $parameter) {
@@ -986,7 +983,6 @@ if (isset($workspace_history)) {
                 <div class="patient-shell" data-hero-theme="<?= esc($patientHeroThemeClass) ?>">
                     <!-- Tab Navigation -->
                     <div class="patient-shell-nav">
-                        <div class="patient-section-choice" role="group" aria-label="<?= esc(lang('UI.patientProfileWorkspace'),'attr') ?>"><button type="button" data-patient-group="care" aria-pressed="true"><?= esc(lang('Studio.patientCare')) ?></button><button type="button" data-patient-group="history" aria-pressed="false"><?= esc(lang('Studio.patientHistory')) ?></button></div>
                         <div >
                             <nav  aria-label="<?= esc(lang('UI.patientProfileWorkspace')) ?>" role="tablist">
                                 <button type="button" data-patient-tab="details"

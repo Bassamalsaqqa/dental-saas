@@ -371,7 +371,7 @@ class Patient extends BaseController
             // DataTables parameters
             $draw = intval($request->getPost('draw') ?? 1);
             $start = intval($request->getPost('start') ?? 0);
-            $length = intval($request->getPost('length') ?? 10);
+            $length = max(1, min(200, (int) ($request->getPost('length') ?? 100)));
             
             // Handle search parameter
             $searchParam = $request->getPost('search');
@@ -720,19 +720,19 @@ class Patient extends BaseController
                             null,
                             false
                         )
-                            ->with('success', 'Patient has been added successfully! Continue by booking an appointment.');
+                            ->with('success', lang('Studio.noticePatientAddedBook'));
                     }
 
                     return $this->redirectAfterWorkflow($returnTo ?: 'patient', ['dashboard', 'patient', 'patients', 'appointment', 'appointments', 'examination', 'examinations'])
-                        ->with('success', 'Patient has been added successfully! Appointment booking was skipped because you do not have appointment create permission.');
+                        ->with('success', lang('Studio.noticePatientAddedNoBooking'));
                 }
 
                 if ($returnTo) {
                     return $this->redirectAfterWorkflow($returnTo, ['dashboard', 'patient', 'patients', 'appointment', 'appointments', 'examination', 'examinations'])
-                        ->with('success', 'Patient has been added successfully!');
+                        ->with('success', lang('Studio.noticePatientAdded'));
                 }
                 return $this->redirectAfterWorkflow('patient', ['dashboard', 'patient', 'patients', 'appointment', 'appointments', 'examination', 'examinations'])
-                    ->with('success', 'Patient has been added successfully!');
+                    ->with('success', lang('Studio.noticePatientAdded'));
             } else {
                 if (!$db->transRollback() || (int) $db->transDepth !== 0) {
                     $rollbackFailed = true;
@@ -886,6 +886,13 @@ class Patient extends BaseController
         $historyQuery = ['q' => '', 'start' => null, 'end' => null, 'tab' => 'details', 'before' => null];
         foreach (['q' => 'history_q', 'start' => 'history_start', 'end' => 'history_end', 'tab' => 'tab'] as $key => $parameter) {
             $raw = $this->request->getGet($parameter);
+            // Internal return paths accept ASCII only. Validate decoded filters exactly like direct input.
+            if ($key === 'q' && $raw === null && $this->request->getGet('tab') === 'finances') {
+                $encoded = $this->request->getGet('ledger_query');
+                if (is_string($encoded) && preg_match('/^(?:[a-f0-9]{2}){1,800}$/D', $encoded)) {
+                    $raw = hex2bin($encoded);
+                }
+            }
             if ($raw === null || $raw === '') { continue; }
             if (!is_string($raw) || preg_match('//u', $raw) !== 1 || mb_strlen($raw) > 200 || preg_match('/[\x00-\x1f\x7f]/', $raw)) {
                 return $this->response->setStatusCode(400)->setBody('Invalid history filter.');
@@ -952,6 +959,9 @@ class Patient extends BaseController
             $historySameDay += $historyService->sameDay((int) $clinicId, (int) $id, $dates);
         }
 
+        $ledgerPage = max(1, (int) $this->request->getGet('ledger_page'));
+        $ledgerSort = (int) ($this->request->getGet('ledger_sort') ?? 0);
+        $ledgerDirection = $this->request->getGet('ledger_dir') === 'asc' ? 'asc' : 'desc';
         $moneyTrail = $canViewFinance ? (new MoneyTrailService($historyDb))->forPatient((int) $clinicId, (int) $id) : [];
         // Reuse the canonical projected rows instead of loading/projecting invoices twice.
         // The finance tab retains its existing COGS exclusion and date ordering.
@@ -973,6 +983,9 @@ class Patient extends BaseController
             'appointments' => $appointments,
             'finances' => $finances,
             'finance_settlements' => $financeSettlements,
+            'ledger_page' => $ledgerPage,
+            'ledger_sort' => $ledgerSort >= 0 && $ledgerSort <= 6 ? $ledgerSort : 0,
+            'ledger_dir' => $ledgerDirection,
             'money_trail' => $moneyTrail,
             'odontogram' => $odontogram,
             'odontogram_stats' => $this->odontogramModel->buildStatsFromRows($odontogram),
@@ -1590,11 +1603,11 @@ class Patient extends BaseController
             );
             if ($returnTo) {
                 return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations'])
-                    ->with('success', 'Patient information has been updated successfully!');
+                    ->with('success', lang('Studio.noticePatientUpdated'));
             }
             
             return $this->redirectAfterWorkflow('patient/' . $id, ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations'])
-                ->with('success', 'Patient information has been updated successfully!');
+                ->with('success', lang('Studio.noticePatientUpdated'));
         } else {
             $rawErrors = $this->patientModel->errors();
             $errors = is_array($rawErrors) ? $rawErrors : [];
@@ -1650,7 +1663,7 @@ class Patient extends BaseController
             if ($this->request->isAJAX()) {
                 return $this->response->setJSON(['success' => true]);
             }
-            return redirect()->to('/patient')->with('success', 'Patient has been deleted successfully!');
+            return redirect()->to('/patient')->with('success', lang('Studio.noticePatientDeleted'));
         } catch (\App\Services\FinancialParentDeletionException $e) {
             if ($this->request->isAJAX()) {
                 return $this->response->setStatusCode(409)->setJSON(['error' => 'Cannot delete patient with linked financial records']);

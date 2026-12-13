@@ -108,18 +108,32 @@ class TreatmentModel extends TenantAwareModel
 
     public function countTreatmentsByClinic($clinicId, $searchValue = null, $status = null, $type = null)
     {
+        return $this->filteredTreatments($clinicId, $searchValue, $status, $type)->countAllResults();
+    }
+
+    private function filteredTreatments($clinicId, $searchValue, $status, $type)
+    {
         $builder = $this->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = treatments.clinic_id', 'left')
                         ->where('treatments.clinic_id', $clinicId);
 
-        if (!empty($searchValue)) {
+        $searchValue = trim((string) $searchValue);
+        if ($searchValue !== '') {
+            $types = array_filter(array_keys(TreatmentCatalog::all()), static fn($key) =>
+                mb_stripos(TreatmentCatalog::displayName($key), $searchValue) !== false);
+            $fullName = $this->db->DBDriver === 'SQLite3'
+                ? "TRIM(COALESCE(patients.first_name, '') || ' ' || COALESCE(patients.last_name, ''))"
+                : "TRIM(CONCAT_WS(' ', patients.first_name, patients.last_name))";
             $builder->groupStart()
-                ->like('patients.first_name', $searchValue)
-                ->orLike('patients.last_name', $searchValue)
+                ->like(new \CodeIgniter\Database\RawSql($fullName), $searchValue)
+                ->orLike('patients.patient_id', $searchValue)
                 ->orLike('patients.phone', $searchValue)
                 ->orLike('treatments.treatment_type', $searchValue)
                 ->orLike('treatments.status', $searchValue)
-                ->orLike('treatments.treatment_description', $searchValue)
-                ->groupEnd();
+                ->orLike('treatments.treatment_description', $searchValue);
+            if ($types) {
+                $builder->orWhereIn('treatments.treatment_type', array_values($types));
+            }
+            $builder->groupEnd();
         }
 
         if ($status) {
@@ -130,34 +144,13 @@ class TreatmentModel extends TenantAwareModel
             $builder->where('treatments.treatment_type', $type);
         }
 
-        return $builder->countAllResults();
+        return $builder;
     }
 
-    public function getTreatmentsByClinic($clinicId, $limit = 10, $offset = 0, $searchValue = null, $status = null, $type = null, $orderColumn = 'treatments.start_date', $orderDir = 'desc')
+    public function getTreatmentsByClinic($clinicId, $limit = 100, $offset = 0, $searchValue = null, $status = null, $type = null, $orderColumn = 'treatments.start_date', $orderDir = 'desc')
     {
-        $builder = $this->select('treatments.*, patients.first_name, patients.last_name, patients.phone, patients.gender, patients.patient_id as patient_number')
-                        ->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = treatments.clinic_id', 'left')
-                        ->where('treatments.clinic_id', $clinicId);
-
-        if (!empty($searchValue)) {
-            $builder->groupStart()
-                ->like('patients.first_name', $searchValue)
-                ->orLike('patients.last_name', $searchValue)
-                ->orLike('patients.phone', $searchValue)
-                ->orLike('treatments.treatment_type', $searchValue)
-                ->orLike('treatments.status', $searchValue)
-                ->orLike('treatments.treatment_description', $searchValue)
-                ->groupEnd();
-        }
-
-        if ($status) {
-            $builder->where('treatments.status', $status);
-        }
-
-        if ($type) {
-            $builder->where('treatments.treatment_type', $type);
-        }
-
+        $builder = $this->filteredTreatments($clinicId, $searchValue, $status, $type)
+            ->select('treatments.*, patients.first_name, patients.last_name, patients.phone, patients.gender, patients.patient_id as patient_number');
         return $builder->orderBy($orderColumn, $orderDir)
             ->limit($limit, $offset)
             ->findAll();

@@ -211,11 +211,12 @@
                 }
 
                 event.preventDefault();
+                const step = document.documentElement.dir === 'rtl' ? -1 : 1;
                 let nextIndex = index;
                 if (event.key === 'ArrowRight') {
-                    nextIndex = (index + 1) % patientTabs.length;
+                    nextIndex = (index + step + patientTabs.length) % patientTabs.length;
                 } else if (event.key === 'ArrowLeft') {
-                    nextIndex = (index - 1 + patientTabs.length) % patientTabs.length;
+                    nextIndex = (index - step + patientTabs.length) % patientTabs.length;
                 } else if (event.key === 'Home') {
                     nextIndex = 0;
                 } else if (event.key === 'End') {
@@ -318,6 +319,15 @@
         }
 
         showTab(initialTab);
+        // Restore only a user-initiated switch to the server-loaded ledger.
+        try {
+            const top = sessionStorage.getItem('patientLedgerTop');
+            sessionStorage.removeItem('patientLedgerTop');
+            if (initialTab === 'finances' && top !== null) {
+                document.getElementById('finances-tab')?.focus({preventScroll:true});
+                window.scrollTo({top:Number(top), behavior:'instant'});
+            }
+        } catch {}
     });
 
     function showTab(tabName, event = null) {
@@ -328,7 +338,8 @@
             const url = new URL(window.location.href);
             url.searchParams.delete('history_before');
             url.searchParams.set('tab', 'finances');
-            url.hash = 'finances-tab';
+            url.hash = '';
+            try { sessionStorage.setItem('patientLedgerTop', String(window.scrollY)); } catch {}
             window.location.assign(url);
             return false;
         }
@@ -380,25 +391,19 @@
             historyControls.classList.toggle('hidden', tabName === 'details');
         }
         
-        // Bounded tabs were filtered across their finite candidate batch on the server.
-        if (isBoundedHistoryTab(tabName)) {
-            return false;
-        }
-        if (tabName === 'timeline') {
-            filterTimeline();
-        } else if (tabName !== 'details') {
+        if (!isBoundedHistoryTab(tabName) && tabName !== 'details') {
             filterTable(tabName);
         }
-
-        window.requestAnimationFrame(() => {
-            window.scrollTo(currentX, currentY);
-        });
+        if (event) {
+            window.scrollTo({left:currentX, top:currentY, behavior:'instant'});
+        }
 
         return false;
     }
 
     function isBoundedHistoryTab(tab) {
-        return ['timeline', 'examinations', 'appointments', 'treatments'].includes(tab);
+        return ['timeline', 'examinations', 'appointments', 'treatments'].includes(tab)
+            || (tab === 'finances' && !!document.getElementById('ledger-pages'));
     }
 
     function applyHistoryFilters() {
@@ -406,6 +411,8 @@
         const url = new URL(window.location.href);
         url.searchParams.set('tab', currentTab);
         url.searchParams.delete('history_before');
+        url.searchParams.delete('ledger_page');
+        url.searchParams.delete('ledger_query');
         const filters = {history_q: document.getElementById('historySearch').value, history_start: document.getElementById('startDate').value, history_end: document.getElementById('endDate').value};
         for (const [key, raw] of Object.entries(filters)) {
             const value = key === 'history_q' ? raw.trim() : (window.parseClinicDateToIso ? window.parseClinicDateToIso(raw) : raw);
@@ -593,27 +600,6 @@
         });
     }
 
-    // Keep large financial tables out of layout, including StudioGrid measurement.
-    // Search and sorting always operate on the complete set of authorized rows.
-    const ledgerTemplate = document.getElementById('ledger-rows');
-    const ledgerRows = ledgerTemplate ? Array.from(ledgerTemplate.content.querySelectorAll('tr')) : null;
-    const ledgerPages = document.getElementById('ledger-pages');
-    const ledgerPageSize = 100;
-    let ledgerOffset = 0;
-    function drawLedger(offset) {
-        const matches = ledgerRows.filter(row => row.style.display !== 'none');
-        ledgerOffset = Math.max(0, offset);
-        const end = Math.min(ledgerOffset + ledgerPageSize, matches.length);
-        document.querySelector('#finances-content table tbody').replaceChildren(...matches.slice(ledgerOffset, end));
-        ledgerPages.querySelector('output').textContent = matches.length ? (ledgerOffset + 1) + '–' + end + ' / ' + matches.length : '0';
-        ledgerPages.querySelector('[data-step="-1"]').disabled = ledgerOffset === 0;
-        ledgerPages.querySelector('[data-step="1"]').disabled = end >= matches.length;
-    }
-    ledgerPages?.addEventListener('click', event => {
-        const button = event.target.closest('button[data-step]');
-        if (button) drawLedger(ledgerOffset + Number(button.dataset.step) * ledgerPageSize);
-    });
-
     function filterTable(tabName) {
         const searchTerm = document.getElementById('historySearch').value.toLowerCase();
         const startDateRaw = document.getElementById('startDate').value;
@@ -626,8 +612,7 @@
         const rowContainer = tableBody || cardList;
         if (!rowContainer) return;
         
-        const rows = tabName === 'finances' && ledgerRows ? ledgerRows
-            : rowContainer.querySelectorAll(tableBody ? 'tr' : '.patient-record-row');
+        const rows = rowContainer.querySelectorAll(tableBody ? 'tr' : '.patient-record-row');
         let visibleCount = 0;
         
         rows.forEach(row => {
@@ -669,7 +654,6 @@
             }
         });
         
-        if (rows === ledgerRows) drawLedger(0);
 
         // Show/hide "no results" message
         const noResultsDiv = document.querySelector(`#${tabName}-content .patient-filter-empty`) || document.querySelector(`#${tabName}-content .text-center`);
@@ -765,8 +749,16 @@
             return;
         }
 
-        const dataRows = table.dataset.recordType === 'finances' && ledgerRows ? ledgerRows
-            : Array.from(tbody.querySelectorAll('tr')).filter(row => row.children.length > 1);
+        if (table.dataset.recordType === 'finances' && document.getElementById('ledger-pages')) {
+            const url = new URL(location.href);
+            url.searchParams.set('ledger_sort', columnIndex);
+            url.searchParams.set('ledger_dir', direction);
+            url.searchParams.delete('ledger_page');
+            url.hash = 'finances-tab';
+            location.assign(url);
+            return;
+        }
+        const dataRows = Array.from(tbody.querySelectorAll('tr')).filter(row => row.children.length > 1);
         if (dataRows.length <= 1) {
             return;
         }
@@ -785,8 +777,7 @@
             return direction === 'desc' ? -result : result;
         });
 
-        if (dataRows === ledgerRows) drawLedger(0);
-        else dataRows.forEach(row => tbody.appendChild(row));
+        dataRows.forEach(row => tbody.appendChild(row));
     }
 
     function initializePatientRecordTables() {
@@ -831,6 +822,14 @@
                 labelText.textContent = label;
                 const sortIcon = document.createElement('i');
                 sortIcon.className = 'fas fa-sort';
+                if (recordType === 'finances' && document.getElementById('ledger-pages')) {
+                    const params = new URL(location.href).searchParams;
+                    if (index === Number(params.get('ledger_sort'))) {
+                        button.dataset.direction = params.get('ledger_dir') === 'asc' ? 'asc' : 'desc';
+                        th.setAttribute('aria-sort', button.dataset.direction === 'asc' ? 'ascending' : 'descending');
+                        sortIcon.className = button.dataset.direction === 'asc' ? 'fas fa-sort-up' : 'fas fa-sort-down';
+                    }
+                }
                 labelWrap.append(headerIcon, labelText);
                 button.append(labelWrap, sortIcon);
 

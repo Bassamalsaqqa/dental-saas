@@ -13,7 +13,7 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
     <header class="money-heading">
         <div><h1><?= esc($title) ?></h1></div>
         <?php if ($account): ?>
-            <div class="money-export-actions">
+            <div class="money-export-actions" data-statement-context>
                 <a class="button secondary" href="<?= esc($url([], '/print'), 'attr') ?>"><?= esc(lang('Studio.printPage')) ?></a>
                 <?php if ($can_export_statement): ?>
                     <a class="button secondary" href="<?= esc($url([], '/export'), 'attr') ?>"><?= esc(lang('Finance.exportCsv')) ?></a>
@@ -23,24 +23,32 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
     </header>
     <?= view('components/studio_workflow_navigation', ['workflowArea' => 'money']) ?>
     <form class="analysis-period" method="get" action="<?= site_url('finance/statements') ?>">
-        <?php if ($account): ?>
-            <input type="hidden" name="kind" value="<?= esc($kind, 'attr') ?>">
-            <input type="hidden" name="account" value="<?= (int) $account['id'] ?>">
-            <input type="hidden" name="q" value="<?= esc($q, 'attr') ?>">
-        <?php else: ?>
-            <div class="form-field">
-                <label for="statement-kind"><?= esc(lang('Finance.statementAccountType')) ?></label>
-                <select id="statement-kind" name="kind">
-                    <?php foreach (['patient' => 'Patient', 'supplier' => 'Supplier', 'provider' => 'Provider', 'salary' => 'Salary'] + ($has_employee_statements ? ['employee' => 'Employee'] : []) as $value => $label): ?>
-                        <option value="<?= $value ?>" <?= $value === $kind ? 'selected' : '' ?>><?= esc(lang('Finance.statement' . $label)) ?></option>
-                    <?php endforeach ?>
-                </select>
-            </div>
-            <div class="form-field">
-                <label for="statement-q"><?= esc(lang($kind === 'patient' ? 'Finance.statementSearch' : 'Finance.statementSearchName')) ?></label>
-                <input id="statement-q" name="q" type="search" maxlength="100" value="<?= esc($q, 'attr') ?>">
-            </div>
-        <?php endif ?>
+        <div class="form-field">
+            <label for="statement-kind"><?= esc(lang('Finance.statementAccountType')) ?></label>
+            <select id="statement-kind" name="kind">
+                <?php foreach (['patient' => 'Patient', 'supplier' => 'Supplier', 'provider' => 'Provider', 'salary' => 'Salary'] + ($has_employee_statements ? ['employee' => 'Employee'] : []) as $value => $label): ?>
+                    <option value="<?= $value ?>" <?= $value === $kind ? 'selected' : '' ?>><?= esc(lang('Finance.statement' . $label)) ?></option>
+                <?php endforeach ?>
+            </select>
+        </div>
+        <div class="form-field">
+            <label for="statement-account"><?= esc(lang('Finance.statementChooseAccount')) ?></label>
+            <select id="statement-account" name="account" data-studio-remote-picker
+                data-url="<?= esc(site_url('finance/statements?lookup=accounts'), 'attr') ?>"
+                data-picker-fields="kind end_date"
+                data-placeholder="<?= esc(lang($kind === 'patient' ? 'Finance.statementSearch' : 'Finance.statementSearchName'), 'attr') ?>"
+                data-clear-label="<?= esc(lang('Studio.clear'), 'attr') ?>"
+                data-search-loading="<?= esc(lang('Studio.loadingList'), 'attr') ?>"
+                data-search-empty="<?= esc(lang('Finance.statementNoAccounts'), 'attr') ?>"
+                data-search-failed="<?= esc(lang('Studio.listFailed'), 'attr') ?>">
+                <option value=""><?= esc(lang('Finance.statementChooseAccount')) ?></option>
+                <?php if ($account): ?>
+                    <option selected value="<?= (int) $account['id'] ?>"><?= esc($account['name'] . ' · ' . ($account['code'] ?? '#' . $account['id'])) ?></option>
+                <?php endif ?>
+            </select>
+            <noscript><label for="statement-q"><?= esc(lang('Finance.statementSearchName')) ?></label>
+                <input id="statement-q" name="q" type="search" maxlength="100" value="<?= esc($q, 'attr') ?>"></noscript>
+        </div>
         <?php foreach (['start_date' => [$start, 'startDate'], 'end_date' => [$end, 'endDate']] as $name => [$value, $label]): ?>
             <div class="form-field">
                 <label for="<?= $name ?>"><?= esc(lang('Finance.' . $label)) ?></label>
@@ -62,10 +70,10 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
         <?php endif ?>
         <button class="button primary" type="submit"><?= esc(lang('Finance.filter')) ?></button>
         <?php if ($start !== '' || $end !== ''): ?>
-            <a class="button secondary" href="<?= esc($url(['start_date' => '', 'end_date' => '']), 'attr') ?>"><?= esc(lang('Finance.allHistory')) ?></a>
+            <a data-statement-context class="button secondary" href="<?= esc($url(['start_date' => '', 'end_date' => '']), 'attr') ?>"><?= esc(lang('Finance.allHistory')) ?></a>
         <?php endif ?>
         <?php if ($account): ?>
-            <a class="button secondary" href="<?= esc($url(['account' => '', 'currency' => '']), 'attr') ?>"><?= esc(lang('Finance.statementChooseAccount')) ?></a>
+            <a data-statement-context class="button secondary" href="<?= esc($url(['account' => '', 'currency' => '']), 'attr') ?>"><?= esc(lang('Finance.statementChooseAccount')) ?></a>
         <?php endif ?>
     </form>
     <?php if ($kind === 'patient' && !$account): ?><p class="money-context-note"><?= esc(lang('Finance.receiveInvoicePaymentHelp')) ?></p><?php endif ?>
@@ -91,10 +99,11 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
         <?php endif ?>
     <?php else: ?>
         <section class="record-panel">
-            <h2><?= esc(lang('Finance.statementChooseAccount')) ?></h2>
             <?php if ($kind === 'employee' && $can_manage_employees): ?>
                 <a class="button secondary" href="<?= site_url('finance/employees') ?>"><?= esc(lang('Finance.employees')) ?></a>
             <?php endif; ?>
+            <details <?= $account_page > 1 || $q !== '' ? 'open' : '' ?>>
+            <summary><?= esc(lang('Finance.browseAccounts')) ?></summary>
             <?php if (!$accounts): ?><p><?= esc(lang('Finance.statementNoAccounts')) ?></p><?php endif ?>
             <?php if ($accounts): ?>
                 <ul class="money-export-actions">
@@ -109,8 +118,30 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
                     <?php if ($has_more_accounts): ?><a class="button secondary" href="<?= esc($url(['account_page' => $account_page + 1]), 'attr') ?>"><?= esc(lang('Finance.next')) ?></a><?php endif ?>
                 </nav>
             <?php endif ?>
+            </details>
             <?php if ($kind === 'salary'): ?><p><?= esc(lang('Finance.statementSalaryHistory')) ?></p><?php endif ?>
         </section>
     <?php endif ?>
 </div>
+<?= $this->endSection() ?>
+
+<?= $this->section('scripts') ?>
+<script src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-picker.js')) ?>" defer></script>
+<script>
+const statementAccount = document.getElementById('statement-account');
+document.getElementById('statement-kind').addEventListener('change', () => {
+    statementAccount.options.length = 1;
+    statementAccount.dispatchEvent(new Event('change'));
+    const search = document.getElementById('statement-account-search');
+    if (search) {
+        search.placeholder = <?= json_encode(lang('Finance.statementSearchName'), JSON_HEX_TAG) ?>;
+        search.focus();
+    }
+});
+statementAccount.addEventListener('change', () => {
+    document.querySelectorAll('[data-statement-context], .analysis-workspace .analysis-period ~ *').forEach(node => node.remove());
+    document.getElementById('statement-currency')?.closest('.form-field')?.remove();
+    if (statementAccount.value) statementAccount.form.requestSubmit();
+});
+</script>
 <?= $this->endSection() ?>

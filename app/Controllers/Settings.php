@@ -199,7 +199,7 @@ class Settings extends BaseController
             ],
         ]);
 
-        return redirect()->to('/settings')->with('success', 'Plan request submitted.');
+        return redirect()->to('/settings')->with('success', lang('Studio.noticePlanRequested'));
     }
 
     public function updateClinic()
@@ -263,7 +263,7 @@ class Settings extends BaseController
         
         if ($this->saveSettings($settingsData)) {
             $this->settingsService->reloadSettings();
-            return redirect()->to('/settings')->with('success', 'Clinic information updated successfully!');
+            return redirect()->to('/settings')->with('success', lang('Studio.noticeClinicSaved'));
         } else {
             return redirect()->back()->withInput()->with('error', 'Failed to update clinic information.');
         }
@@ -311,7 +311,7 @@ class Settings extends BaseController
             if (!in_array($redirectTab, $allowedTabs, true)) {
                 $redirectTab = 'system';
             }
-            return redirect()->to('/settings?tab=' . rawurlencode($redirectTab))->with('success', 'System preferences updated successfully!');
+            return redirect()->to('/settings?tab=' . rawurlencode($redirectTab))->with('success', lang('Studio.noticeSystemSaved'));
         } else {
             log_message('error', 'Failed to save system settings');
             return redirect()->back()->withInput()->with('error', $result['message']);
@@ -746,7 +746,7 @@ class Settings extends BaseController
             ]);
         }
 
-        return redirect()->to('/settings')->with('success', 'Kiosk settings updated successfully.');
+        return redirect()->to('/settings')->with('success', lang('Studio.noticeKioskSaved'));
     }
 
     private function kioskErrorResponse(string $message)
@@ -940,7 +940,7 @@ class Settings extends BaseController
         }
 
         return redirect()->to('/settings?tab=whatsapp')
-            ->with('success', 'WhatsApp automation settings updated.');
+            ->with('success', lang('Studio.noticeWhatsAppSaved'));
     }
 
     public function updateNotifications()
@@ -958,7 +958,7 @@ class Settings extends BaseController
         
         if ($membership) {
             $clinicUserModel->update($membership['id'], ['preferences' => json_encode($prefs)]);
-            return redirect()->to('/settings?tab=alerts')->with('success', 'Preferences updated');
+            return redirect()->to('/settings?tab=alerts')->with('success', lang('Studio.noticePreferencesSaved'));
         }
 
         return redirect()->back()->with('error', 'Membership not found');
@@ -1007,7 +1007,7 @@ class Settings extends BaseController
             return redirect()->to('/settings?tab=backup')->with('error', 'Failed to update export retention policy.');
         }
 
-        return redirect()->to('/settings?tab=backup')->with('success', 'Export retention policy updated successfully.');
+        return redirect()->to('/settings?tab=backup')->with('success', lang('Studio.noticeRetentionSaved'));
     }
 
     public function updateSecurity()

@@ -59,7 +59,7 @@ class Providers extends BaseController
 
             $draw = (int) $this->request->getPost('draw');
             $start = (int) $this->request->getPost('start');
-            $length = (int) $this->request->getPost('length');
+            $length = (int) ($this->request->getPost('length') ?? 100);
             $searchParam = $this->request->getPost('search');
             $search = is_array($searchParam) ? trim((string) ($searchParam['value'] ?? '')) : '';
             $typeFilter = trim((string) $this->request->getPost('type'));

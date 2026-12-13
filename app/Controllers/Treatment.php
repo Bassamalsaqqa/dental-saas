@@ -114,7 +114,7 @@ class Treatment extends BaseController
             // DataTables parameters with defaults
             $draw = intval($request->getVar('draw') ?? 1);
             $start = intval($request->getVar('start') ?? 0);
-            $length = intval($request->getVar('length') ?? 10);
+            $length = max(1, min(200, (int) ($request->getVar('length') ?? 100)));
             
             // Handle search parameter
             $searchParam = $request->getVar('search');
@@ -173,7 +173,7 @@ class Treatment extends BaseController
                     'patient_name' => trim(($treatment['first_name'] ?? '') . ' ' . ($treatment['last_name'] ?? '')),
                     'gender' => $treatment['gender'] ?? 'other',
                     'phone' => $treatment['phone'] ?? '',
-                    'treatment_name' => $this->getTreatmentName($treatment['treatment_type'] ?? ''),
+                    'treatment_name' => TreatmentCatalog::displayName($treatment['treatment_type'] ?? ''),
                     'treatment_type' => $treatment['treatment_type'] ?? '',
                     'tooth_number' => $treatment['tooth_number'] ?? '',
                     'description' => $treatment['treatment_description'] ?? '',
@@ -314,7 +314,7 @@ class Treatment extends BaseController
                 return redirect()->to(base_url($modalReturnTo))
                     ->withInput()
                     ->with('errors', $this->validator->getErrors())
-                    ->with('error', 'Please review the highlighted fields and try again.');
+                    ->with('error', lang('Studio.checkFields'));
             }
 
             $examId = $this->request->getPost('examination_id');
@@ -474,15 +474,15 @@ class Treatment extends BaseController
         );
         if ($returnTo) {
             return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-                ->with('success', 'Treatment has been created successfully!');
+                ->with('success', lang('Treatment.created'));
         }
 
         if ($examinationId) {
             return $this->redirectAfterWorkflow('examination/' . $examinationId, ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-                ->with('success', 'Treatment has been created successfully!');
+                ->with('success', lang('Treatment.created'));
         }
         return $this->redirectAfterWorkflow('treatment', ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-            ->with('success', 'Treatment has been created successfully!');
+            ->with('success', lang('Treatment.created'));
     }
 
     public function show($id)
@@ -754,11 +754,11 @@ class Treatment extends BaseController
         $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments']);
         if ($returnTo) {
             return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-                ->with('success', 'Treatment has been updated successfully!');
+                ->with('success', lang('Treatment.updated'));
         }
 
         return $this->redirectAfterWorkflow('treatment', ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-            ->with('success', 'Treatment has been updated successfully!');
+            ->with('success', lang('Treatment.updated'));
     }
 
     public function delete($id)
@@ -802,16 +802,16 @@ class Treatment extends BaseController
             );
             
             if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => true, 'message' => 'Treatment has been deleted successfully!']);
+                return $this->response->setJSON(['success' => true, 'message' => lang('Treatment.deleted')]);
             } else {
                 $returnTo = $this->sanitizeInternalReturnTo(
                     (string) ($this->request->getPost('return_to') ?: $this->request->getGet('return_to')),
                     ['patient', 'patients', 'examination', 'treatment', 'treatments']
                 );
                 if ($returnTo) {
-                    return redirect()->to(base_url($returnTo))->with('success', 'Treatment has been deleted successfully!');
+                    return redirect()->to(base_url($returnTo))->with('success', lang('Treatment.deleted'));
                 }
-                return redirect()->back()->with('success', 'Treatment has been deleted successfully!');
+                return redirect()->back()->with('success', lang('Treatment.deleted'));
             }
         } else {
             if ($this->request->isAJAX()) {

@@ -872,7 +872,7 @@ class ScheduleImpactService
 
             // Clinician qualification check
             $roleSlug = (string) ($userRow['role_slug'] ?? '');
-            $isCanonicalDoctor = in_array($roleSlug, ['doctor', 'senior_doctor'], true) || ((int) ($userRow['is_doctor'] ?? 0) === 1);
+            $isCanonicalDoctor = ProviderDirectoryService::isDoctorRole($roleSlug, (int) ($userRow['is_doctor'] ?? 0));
             $hasExplicitClinician = ($profileOverrideUserId === $provId && $profileOverride !== null)
                 ? (bool) ($profileOverride['is_clinician'] ?? false)
                 : ($profileRow && (int) ($profileRow['is_clinician'] ?? 0) === 1);

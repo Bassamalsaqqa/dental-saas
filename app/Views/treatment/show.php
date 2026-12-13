@@ -7,7 +7,7 @@ $statusRaw = $treatment['status'] ?? 'active';
 $statusLabel = lang('Treatment.status_values.' . $statusRaw);
 if ($statusLabel === 'Treatment.status_values.' . $statusRaw) { $statusLabel = ucfirst(str_replace('_', ' ', $statusRaw)); }
 $typeKey=(string)($treatment['treatment_type']??'');
-$typeLabel = isset(\App\Libraries\TreatmentCatalog::all()[$typeKey]) ? ucfirst(str_replace('_', ' ', $typeKey)) : lang('Treatment.historical_unknown_type');
+$typeLabel = \App\Libraries\TreatmentCatalog::displayName($typeKey);
 $chargeLine = $charge_line ?? null;
 $chargeLineId = (int) ($chargeLine['id'] ?? 0);
 $chargeLineStatus = (string) ($chargeLine['status'] ?? '');

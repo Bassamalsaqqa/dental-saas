@@ -238,7 +238,7 @@ class RoleController extends BaseController
 
         if ($roleId) {
             return $this->redirectAfterWorkflow($this->getRolesRoute(), ['roles', 'controlplane/roles'])
-                           ->with('success', 'Role created successfully.');
+                           ->with('success', lang('Studio.noticeRoleCreated'));
         } else {
             return redirect()->back()->withInput()->with('error', 'Failed to create role.');
         }
@@ -365,7 +365,7 @@ class RoleController extends BaseController
 
         if ($success) {
             return $this->redirectAfterWorkflow($this->getRolesRoute(), ['roles', 'controlplane/roles'])
-                           ->with('success', 'Role updated successfully.');
+                           ->with('success', lang('Studio.noticeRoleUpdated'));
         } else {
             return redirect()->back()->withInput()->with('error', 'Failed to update role.');
         }
@@ -419,7 +419,7 @@ class RoleController extends BaseController
         }
 
         if ($success) {
-            return redirect()->to('/' . $this->getRolesRoute())->with('success', 'Role deleted.');
+            return redirect()->to('/' . $this->getRolesRoute())->with('success', lang('Studio.noticeRoleDeleted'));
         } else {
             return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Failed to delete role (may have users assigned).');
         }

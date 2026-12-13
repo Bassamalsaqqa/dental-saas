@@ -72,7 +72,7 @@ class Clinics extends BaseController
 
             $draw = (int) ($request ? $request->getPost('draw') : 0);
             $start = max(0, (int) ($request ? $request->getPost('start') : 0));
-            $length = (int) ($request ? $request->getPost('length') : 10);
+            $length = max(1, min(200, (int) ($request?->getPost('length') ?? 100)));
 
             $orderPayload = $request ? $request->getPost('order') : null;
             $columnsPayload = $request ? $request->getPost('columns') : null;
@@ -106,7 +106,7 @@ class Clinics extends BaseController
             }
 
             $recordsFiltered = count($rows);
-            $pageRows = $length > 0 ? array_slice($rows, $start, $length) : $rows;
+            $pageRows = array_slice($rows, $start, $length);
 
             return $this->response->setJSON([
                 'draw' => $draw,

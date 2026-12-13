@@ -794,7 +794,7 @@ class Inventory extends BaseController
             return redirect()->back()->with('error', 'Failed to save supplier mapping.');
         }
 
-        return redirect()->back()->with('success', 'Supplier mapping saved.');
+        return redirect()->back()->with('success', lang('Studio.noticeSupplierLinked'));
     }
 
     public function deleteSupplierLink($inventoryId, $linkId)
@@ -818,7 +818,7 @@ class Inventory extends BaseController
 
         $this->supplierLinkModel->delete((int) $linkId);
 
-        return redirect()->back()->with('success', 'Supplier mapping removed.');
+        return redirect()->back()->with('success', lang('Studio.noticeSupplierUnlinked'));
     }
 
     public function reorderList()
@@ -859,7 +859,7 @@ class Inventory extends BaseController
             'supplier_contacted_by' => (int) (session()->get('user_id') ?? 0) ?: null,
         ]);
 
-        return redirect()->back()->with('success', 'Supplier contact logged.');
+        return redirect()->back()->with('success', lang('Studio.noticeSupplierContactSaved'));
     }
 
     public function addToReorder()
@@ -960,7 +960,7 @@ class Inventory extends BaseController
         }
 
         $this->reorderItemModel->update((int) $id, $update);
-        return redirect()->back()->with('success', 'Reorder line updated.');
+        return redirect()->back()->with('success', lang('Studio.noticeReorderUpdated'));
     }
 
     public function deleteReorderItem($id)
@@ -974,7 +974,7 @@ class Inventory extends BaseController
             return redirect()->back()->with('error', 'Reorder item not found.');
         }
         $this->reorderItemModel->delete((int) $id);
-        return redirect()->back()->with('success', 'Reorder line removed.');
+        return redirect()->back()->with('success', lang('Studio.noticeReorderRemoved'));
     }
 
     public function movements()
@@ -1161,7 +1161,7 @@ class Inventory extends BaseController
             return redirect()->back()->withInput()->with('error', lang('Inventory.stockOperationFailed'));
         }
 
-        return redirect()->to(base_url('inventory/usage-history'))->with('success', 'Inventory usage recorded successfully!');
+        return redirect()->to(base_url('inventory/usage-history'))->with('success', lang('Studio.noticeUsageSaved'));
     }
 
     public function usageHistory()
@@ -1312,7 +1312,7 @@ class Inventory extends BaseController
             // DataTables parameters with defaults - try both GET and POST
             $draw = intval($request->getPost('draw') ?? $request->getGet('draw') ?? 1);
             $start = intval($request->getPost('start') ?? $request->getGet('start') ?? 0);
-            $length = intval($request->getPost('length') ?? $request->getGet('length') ?? 10);
+            $length = max(1, min(200, (int) ($request->getPost('length') ?? $request->getGet('length') ?? 100)));
             
             // Handle search parameter - try both GET and POST
             $searchParam = $request->getPost('search') ?? $request->getGet('search');
@@ -1431,7 +1431,7 @@ class Inventory extends BaseController
             // DataTables parameters with defaults
             $draw = intval($request->getPost('draw') ?? 1);
             $start = intval($request->getPost('start') ?? 0);
-            $length = intval($request->getPost('length') ?? 10);
+            $length = max(1, min(200, (int) ($request->getPost('length') ?? 100)));
             
             // Handle search parameter
             $searchParam = $request->getPost('search');
@@ -1560,7 +1560,7 @@ class Inventory extends BaseController
             // DataTables parameters with defaults
             $draw = intval($request->getPost('draw') ?? 1);
             $start = intval($request->getPost('start') ?? 0);
-            $length = intval($request->getPost('length') ?? 10);
+            $length = max(1, min(200, (int) ($request->getPost('length') ?? 100)));
             
             // Handle search parameter
             $searchParam = $request->getPost('search');

@@ -663,7 +663,7 @@ return [
     'employeePayeePreserved' => 'The employee on this salary bill is part of its financial history.',
     'employeeBillUnconfirmed' => 'The salary bill save could not be confirmed. Retry with the same details and attachment.',
     'receiptBillUnconfirmed' => 'The bill save could not be confirmed. Review the stock receipt before submitting again.',
-    'statementSearchNarrow' => 'Showing up to 50 accounts. Search to find more specific matches.',
+    'browseAccounts' => 'Browse accounts',
     'statementAllCurrencies' => 'All currencies',
     'statementSalary' => 'Salary payee (unlinked)',
     'statementSalaryHistory' => 'Grouped by the exact payee text on salary bills. These records have no linked employee account.',

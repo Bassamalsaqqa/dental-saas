@@ -10,6 +10,11 @@ class ProviderDirectoryService
 {
     protected BaseConnection $db;
 
+    public static function isDoctorRole(string $slug, int $doctorFlag): bool
+    {
+        return in_array($slug, ['doctor', 'senior_doctor'], true) || $doctorFlag === 1;
+    }
+
     public function __construct(?BaseConnection $db = null)
     {
         $this->db = $db ?? Database::connect();
@@ -130,13 +135,11 @@ class ProviderDirectoryService
 
         foreach ($rows as $row) {
             $roleSlug = (string) ($row['role_slug'] ?? '');
-            $isDoctorRole = ((int) ($row['is_doctor'] ?? 0) === 1);
-            $isCanonicalDoctor = in_array($roleSlug, ['doctor', 'senior_doctor'], true);
             $hasExplicitClinician = $schemaReady && !empty($row['is_clinician']) && (int) $row['is_clinician'] === 1;
 
             // Reject assistant just because is_medical=1. Eligibility requires doctor/senior_doctor slug,
             // is_doctor=1, or explicit is_clinician profile.
-            if (!$isCanonicalDoctor && !$isDoctorRole && !$hasExplicitClinician) {
+            if (!self::isDoctorRole($roleSlug, (int) ($row['is_doctor'] ?? 0)) && !$hasExplicitClinician) {
                 continue;
             }
 

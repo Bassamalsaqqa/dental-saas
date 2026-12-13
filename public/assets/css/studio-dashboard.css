@@ -615,25 +615,6 @@
   background: var(--color-action);
 }
 
-.dashboard-workspace .visit-action .button.secondary,
-.dashboard-workspace .visit-action button.secondary {
-  background: #ffffff;
-  border-color: rgba(21, 63, 54, 0.22);
-  color: var(--color-frame);
-}
-
-.dashboard-workspace .visit-action .button.secondary:hover,
-.dashboard-workspace .visit-action button.secondary:hover {
-  background: var(--color-surface);
-  border-color: rgba(21, 63, 54, 0.35);
-}
-
-.dashboard-workspace .visit-action .button:focus-visible,
-.dashboard-workspace .visit-action button:focus-visible {
-  outline: 3px solid var(--color-focus);
-  outline-offset: 2px;
-}
-
 .dashboard-workspace .visit-action .button[aria-busy="true"],
 .dashboard-workspace .visit-action .button:disabled,
 .dashboard-workspace .visit-action button[aria-busy="true"],

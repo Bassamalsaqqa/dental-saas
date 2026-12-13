@@ -10,7 +10,7 @@
 
 ## Single writer and manual AGY
 
-- **December 1 campaign exception:** The Owner explicitly requested specialized AGY agents through supported T3 delegation. For this campaign, Codex may use the official `delegate_task` with Antigravity providers in the existing shared checkout; parallel investigations/reviews are read-only, and only one expressly assigned implementation writer may edit application files at a time. No child delegation, shell/headless dispatch, custom orchestration, extra worktrees, sandbox bypass or uncontrolled retries. Codex may maintain this guide and the task register while delegates are read-only, and must independently inspect handbacks. P0 permits investigation and proven task-owned synthetic reproduction only. This exception does not authorize commits/pushes, production changes, migrations, feature activation, identity-policy widening or deletions; follow the campaign's separate approval gates. Outside this exception the manual policy below remains in force.
+- Keep one implementation writer. Use an independent Codex reviewer through supported tools only when authorized. Review is read-only by default. Past campaign exceptions confer no current approval.
 - Direct Codex work is the default. Only the Owner's explicit `$agy-manual` enables an interactive AGY handoff in this existing checkout.
 - No automatic AGY, headless dispatch, relay/controller, retries or additional worktrees. Codex stops editing while AGY works.
 - At handback, independently inspect the actual diff and untracked files and run focused checks. Do not infer authorization for commits, pushes, PRs, merge, reset, deletion or deployment.
@@ -27,15 +27,15 @@
 
 ## Local work and verification
 
-- Existing checkout: `C:/xampp/htdocs/dental-saas`. Read environment settings privately; never print credentials. Session cookie: `ci_session_saas`.
-- At the 2026-11-05 checkpoint, local business MySQL was stopped and earlier synthetic environments retired. Recheck readiness; never assume an old fixture/database is disposable or available.
+- Locate the active checkout with `git rev-parse --show-toplevel`. Read environment settings privately; never print credentials. Session cookie: `ci_session_saas`.
+- Check listener ownership, database identity and readiness on this machine. Never assume an old fixture/database is disposable or available.
 - Inspect tests before running them: a `tests/unit` path does not prove database safety. Use mocks for pure unit checks. SQL/HTTP mutation tests require a proven isolated synthetic target and repository preflight; never use business data as fixtures.
 - Run relevant checks and `git diff --check`. Common source checks:
 
-```powershell
+```sh
 rg -n "innerHTML|outerHTML|insertAdjacentHTML|\.html\(" app/Views
-php spark routes | findstr /I "controlplane api/v1 api/search"
-& "C:/Program Files/Git/bin/bash.exe" scripts/ci/saas_guardrails.sh
+php spark routes | rg -i "controlplane|api/v1|api/search"
+bash scripts/ci/saas_guardrails.sh
 ```
 
 - For an inspected database-free PHPUnit file: `php vendor/phpunit/phpunit/phpunit --no-coverage --no-logging --do-not-cache-result <file>`. Do not run the whole suite without checking database requirements.
@@ -46,7 +46,8 @@ php spark routes | findstr /I "controlplane api/v1 api/search"
 
 - Read [PRODUCT.md](PRODUCT.md) first. Its permanent workflow contract applies to every feature. Preserve accepted behavior and include the listed regression evidence when changing shared controls.
 
-- Read `C:/Users/bassa/.agents/skills/ui-design-defaults/SKILL.md` and its BoardUI/shadcn routing. Detect the actual stack before installation; this app uses native CI4/PHP views, Tailwind 3 and Studio components. Do not introduce React/BoardUI into PHP views.
+- Discover installed skills and MCPs at the start of UI work. Use `ui-ux-design` as the primary router. Automatically consult available Mobbin workflow examples, Google Stitch references or focused design skills when they materially help. Use only synthetic, deidentified material externally. If unavailable, disclose the limitation and use the existing Studio screens and contracts. Never enable hooks or bypass the sandbox.
+- Keep native CI4/PHP, Tailwind 3 and shared Studio components. Check actual rendered controls, screenshots when available and end-to-end interactions on an isolated fixture. A design reference cannot verify the application.
 - Read DESIGN.md and inspect the actual route, forms, scripts and permissions before editing. Preserve semantic tokens, readable type and shared components while questioning task architecture and misleading defaults.
 - Verify relevant desktop/tablet/mobile, EN/AR and RTL, keyboard/focus, dialogs, validation, loading/empty/error and recovery states. Historical coverage claims do not certify new changes.
 - Old rebuild ledgers remain historical evidence; do not restart a pre-release transfer campaign or treat an old visual anchor as current release authority.
