@@ -8,7 +8,7 @@
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const visible = node => node?.checkVisibility({visibilityProperty:true, opacityProperty:true});
     const result = { path: location.pathname, locale: document.documentElement.lang, width: innerWidth, failures };
-    switch (location.pathname.replace(/^\/patient\/\d+$/, '/patient')) {
+    switch (location.pathname.replace(/^\/patient\/\d+$/, '/patient').replace(/^\/users\/\d+$/, '/users/doctor')) {
         case '/finance/reports': {
             const tabs = [...document.querySelectorAll('.analysis-task-navigation a')];
             check(tabs.length === 3, 'report navigation');
@@ -127,9 +127,28 @@
             if (!failures.length) add.click();
             break;
         }
-        case '/users/create':
-            check(document.querySelector('[name=from]')?.value === 'hours' && document.querySelector('[name=role]')?.value && !document.querySelector('input[name=password],input[name=email]'), 'doctor role and return');
+        case '/users/create': {
+            const toggle = document.querySelector('[data-doctor-login]');
+            const fields = [...document.querySelectorAll('[data-login-fields] input')];
+            check(['doctors','hours'].includes(document.querySelector('[name=from]')?.value) && document.querySelector('[name=role]')?.value, 'doctor role and return');
+            check(visible(toggle) && !toggle.checked && fields.length === 3 && fields.every(e=>e.disabled && !visible(e)), 'login optional');
+            toggle?.click();
+            check(fields.every(e=>visible(e) && !e.disabled && e.required), 'credential entry');
+            toggle?.click();
+            check(fields.every(e=>e.disabled && !visible(e)), 'no hidden credentials submitted');
             break;
+        }
+        case '/users/doctor': {
+            const nav = document.querySelector('.doctor-tabs');
+            check(visible(nav) && nav.querySelectorAll('[aria-current=page]').length === 1, 'doctor workspace');
+            if (location.search.includes('tab=profile')) check(visible(document.querySelector('#doctor-first_name')), 'local doctor details');
+            if (location.search.includes('tab=finance')) {
+                const salary = document.querySelector('a[href*="category=salaries"]');
+                check(visible(salary) && Number(new URL(salary.href).searchParams.get('employee_id'))>0, 'linked payroll');
+                check(visible(document.querySelector('a[href*="kind=employee"]')), 'dated salary statement');
+            }
+            break;
+        }
         default: throw Error('Use a supported workflow page');
     }
     return result;

@@ -1,9 +1,10 @@
 <?php
 $editing=!empty($editing);$record=$editing?($treatment??[]):[];$patient=$patients[0]??[];$value=static fn(string $key,$fallback='')=>old($key,$record[$key]??$fallback);$tr=static fn(string $key)=>lang('Treatment.'.$key);$usageRows=old('usage_items');if(!is_array($usageRows)||!$usageRows)$usageRows=[['item_id'=>'','quantity'=>'']];$unknownType=$editing&&($record['treatment_type']??null)==='';$selectedType=$value('treatment_type');if($unknownType&&$selectedType==='')$selectedType=\App\Libraries\TreatmentCatalog::KEEP_UNKNOWN;$usageEnabled=old('usage_enabled')||old('usage_notes')||!empty(old('usage_items'));
 ?>
-<?php if (!$editing): ?>
-<?= view('components/treating_doctor', ['doctors' => $treatingDoctors ?? [], 'visit' => $visit ?? null]) ?>
-<?php endif ?>
+<?= view('components/treating_doctor', [
+    'doctors' => $treatingDoctors ?? [], 'visit' => $visit ?? null,
+    'existing' => $editing ? $record : null, 'locked' => !empty($doctorLocked),
+]) ?>
 
 <section class="form-section"><header><h2><?= esc(lang('Studio.patientIdentity')) ?></h2></header><div class="form-field"><label for="patientSelect"><?= esc($tr('select_patient_required')) ?></label><select id="patientSelect" name="patient_id" required data-studio-patient-picker data-url="<?= base_url('api/search/patients') ?>" data-search-empty="<?= esc(lang('Studio.searchEmpty'),'attr') ?>" data-search-loading="<?= esc(lang('Studio.loadingList'),'attr') ?>" data-search-failed="<?= esc(lang('Studio.searchFail'),'attr') ?>" data-placeholder="<?= esc($tr('search_patients_placeholder'),'attr') ?>"><option value=""><?= esc($tr('select_patient')) ?></option><?php $patientId=(string)$value('patient_id',$patient['id']??'');if($patientId!==''): ?><option value="<?= esc($patientId,'attr') ?>" selected><?= esc((string)($patient['id']??'')===$patientId?trim(($patient['first_name']??'').' '.($patient['last_name']??'')).' · '.($patient['phone']??''):lang('Studio.patientNumber',['id'=>$patientId])) ?></option><?php endif; ?></select></div></section>
 <section class="form-section"><header><h2><?= esc($tr('treatment_details')) ?></h2></header><div class="treatment-core-fields"><div class="form-field"><label for="treatment_type"><?= esc($tr('treatment_type_required')) ?></label><select name="treatment_type" id="treatment_type" required data-studio-local-picker

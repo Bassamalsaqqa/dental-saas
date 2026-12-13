@@ -48,6 +48,65 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         parent::tearDown();
     }
 
+    public function testDoctorProfileAndLoginStayOnTheSameMembership(): void
+    {
+        $member = new ClinicMembershipService($this->db);
+        $role = (int) $this->db->table('roles')->where('slug','doctor')->get()->getRow('id');
+        $created = $member->createMemberWithIdentity($this->clinic, ['first_name'=>'First','last_name'=>'Doctor'], $role, $this->actor, true);
+        self::assertTrue($created['success']);
+        $this->users[] = $id = (int) $created['user_id'];
+        $manage = fn($action, $data=[]) => $member->manageDoctor($this->clinic, $id, $this->actor, $action, $data)['success'];
+        $details = ['first_name'=>'Corrected','last_name'=>'Doctor','phone'=>'0591111111'];
+        self::assertTrue($manage('details', $details));
+        $roster = new ProviderDirectoryService($this->db);
+        self::assertStringContainsString('Corrected', $roster->findBookable($this->clinic,$id)['name']);
+        $secret = bin2hex(random_bytes(12));
+        $credentials = ['email'=>$this->prefix.'new@example.test','password'=>$secret,'password_confirm'=>$secret];
+        self::assertTrue($manage('grant', $credentials));
+        self::assertFalse($manage('grant', $credentials));
+        self::assertTrue($manage('disable'));
+        self::assertNotNull($roster->findBookable($this->clinic, $id));
+        self::assertNull((new PermissionService($this->db))->getTenantRoleId($id,$this->clinic));
+        self::assertTrue($manage('resume'));
+        self::assertSame(1, $this->db->table('users_groups')->where('user_id',$id)->countAllResults());
+        self::assertSame(1, $this->db->table('clinic_users')->where('user_id',$id)->countAllResults());
+        $workspace = new DoctorWorkspace($this->db);
+        self::assertTrue($workspace->linkEmployee($this->clinic, $id, null, $this->actor));
+        self::assertFalse($workspace->linkEmployee($this->clinic, $id, null, $this->actor));
+        self::assertSame(1,$this->db->table('clinic_employees')->where('clinic_id',$this->clinic)->countAllResults());
+        self::assertSame([], $workspace->read($this->clinic, $id, 'finance', 1)['payroll']['summary']);
+        $this->db->table('clinic_users')->insert(['clinic_id'=>$this->otherClinic, 'user_id'=>$id,'role_id'=>$role,'status'=>'inactive']);
+        self::assertFalse($manage('disable'));
+        self::assertFalse($manage('details', $details));
+    }
+
+    public function testStandaloneDoctorRequiredAndCorrectionsPreserveEvidence(): void
+    {
+        $context = new ClinicalAppointmentContextService($this->db);
+        $this->db->transBegin();
+        try {
+            foreach ([[],['treating_user_id'=>''],['treating_user_id'=>$this->actor]] as $input) {
+                try {
+                    $context->attribution($this->clinic, $this->patient, null, $input);
+                    self::fail('Missing or unqualified clinician accepted');
+                } catch (\DomainException $e) {
+                    self::assertSame(lang('DoctorScheduleSettings.invalidDoctor'), $e->getMessage());
+                }
+            }
+            $row = $context->attribution($this->clinic,$this->patient,null,['treating_user_id'=>$this->providers[0]]);
+            self::assertSame($this->providers[0], $row['treating_user_id']);
+            $input=['treating_user_id'=>(string) $this->providers[1], 'original_treating_user_id'=>(string) $this->providers[0]];
+            $locked = $row + ['patient_id'=>$this->patient];
+            $change=$context->correction($this->clinic,'prescription',1,$locked,$input);
+            self::assertSame($this->providers[1],$change['treating_user_id']);
+            self::assertArrayNotHasKey('source_schedule_revision',$change);
+            $this->expectException(\DomainException::class);
+            $context->correction($this->clinic,'prescription',1,$change+$locked,$input);
+        } finally {
+            $this->db->transRollback();
+        }
+    }
+
     public function testLinkedExaminationCannotMoveOrLoseItsBooking(): void
     {
         $db = $this->db;

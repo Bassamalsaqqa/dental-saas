@@ -609,6 +609,8 @@ class Treatment extends BaseController
             ->findAll();
 
         $data = [
+            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
+            'doctorLocked' => $this->appointmentContextService->billed((int) $clinicId, 'treatment', (int) $id),
             'title' => 'Edit Treatment',
             'treatment' => $treatment,
             'patients' => $patient ? [$patient] : [], // Only emit current patient
@@ -618,7 +620,8 @@ class Treatment extends BaseController
             'inventory_items' => $inventoryItems,
             'clinic_providers' => $this->getClinicProviders((int) $clinicId),
             'charge_line' => $this->chargeLineService->getActiveForTreatment((int) $clinicId, (int) $id),
-            'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments'])
+            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'treatments')
+                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments'])
         ];
 
         return $this->view('treatment/edit', $data);
@@ -658,7 +661,9 @@ class Treatment extends BaseController
                 ->findAll();
 
             $data = [
-                'title' => 'Edit Treatment',
+                'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
+            'doctorLocked' => $this->appointmentContextService->billed((int) $clinicId, 'treatment', (int) $id),
+            'title' => 'Edit Treatment',
                 'treatment' => $treatment,
                 'patients' => $this->patientModel->where('clinic_id', $clinicId)->findAll(),
                 'treatment_types' => $this->getTreatmentTypes($treatment['treatment_type'] ?? null),
@@ -702,7 +707,7 @@ class Treatment extends BaseController
                 'examination_id' => $treatment['examination_id'] ?? null,
             ], (int) $clinicId);
             $lockedQuery = $this->db->query(
-                'SELECT id, patient_id, examination_id, treatment_type FROM ' . $this->db->escapeIdentifiers($this->db->prefixTable('treatments'))
+                'SELECT id, patient_id, examination_id, treatment_type, treating_user_id FROM ' . $this->db->escapeIdentifiers($this->db->prefixTable('treatments'))
                 . ' WHERE clinic_id = ? AND id = ? FOR UPDATE NOWAIT', [(int) $clinicId, (int) $id]
             );
             $lockedTreatment = $lockedQuery === false ? null : $lockedQuery->getRowArray();
@@ -711,6 +716,7 @@ class Treatment extends BaseController
                 || $lockedTreatment['treatment_type'] !== $treatment['treatment_type']) {
                 throw new RuntimeException('Treatment changed or is busy. Refresh and retry.');
             }
+            $treatmentData += $this->appointmentContextService->correction((int) $clinicId, 'treatment', (int) $id, $lockedTreatment, $this->request->getPost());
             if (!$this->treatmentModel->update($id, $treatmentData)) {
                 throw new RuntimeException('Failed to update treatment. Please check your input and try again.');
             }
@@ -761,7 +767,8 @@ class Treatment extends BaseController
             "Treatment updated for {$patientName} - " . ($keepUnknown ? 'historical unknown category preserved' : $treatmentData['treatment_type'])
         );
 
-        $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments']);
+        $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'treatments')
+                ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments']);
         if ($returnTo) {
             return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'treatment', 'treatments'])
                 ->with('success', lang('Treatment.updated'));

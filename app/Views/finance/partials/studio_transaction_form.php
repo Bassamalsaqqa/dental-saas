@@ -24,7 +24,7 @@ helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php';$finan
         <select id="expense-employee" data-studio-local-picker data-placeholder="<?= esc(lang('Finance.employeeUnlinked'), 'attr') ?>" data-clear-label="<?= esc(lang('Studio.clear'), 'attr') ?>" data-search-empty="<?= esc(lang('Studio.emptyList'), 'attr') ?>" name="employee_id" <?= $isSalary ? '' : 'disabled' ?>>
             <option value=""><?= esc(lang('Finance.employeeUnlinked')) ?></option>
             <?php foreach ($employee_options as $employee): ?>
-                <option value="<?= esc($employee['employee_id'], 'attr') ?>" <?= (string) old('employee_id', '') === (string) $employee['employee_id'] ? 'selected' : '' ?>><?= esc($employee['display_name'] . ' · ' . $employee['reference_code']) ?></option>
+                <option value="<?= esc($employee['employee_id'], 'attr') ?>" <?= (string) old('employee_id', $selected_employee ?? '') === (string) $employee['employee_id'] ? 'selected' : '' ?>><?= esc($employee['display_name'] . ' · ' . $employee['reference_code']) ?></option>
             <?php endforeach; ?>
         </select>
     </div>

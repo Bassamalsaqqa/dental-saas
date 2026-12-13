@@ -1,18 +1,12 @@
 # Work program
 
-## December 13 release — verified
+## December 13 doctor workflow — local verification complete
 
-[Owner direction](https://github.com/Bassamalsaqqa/dental-saas/issues/29#issuecomment-7669367466) and [dependency review](https://github.com/Bassamalsaqqa/dental-saas/issues/29#issuecomment-7669415120) supersede earlier modes. Installed [3518093f](PROJECT_STATE.md). Owner authorized integration and controlled migration and release after verification, including disabled logins with active qualified memberships on the roster.
+[Owner direction](https://github.com/Bassamalsaqqa/dental-saas/issues/29#issuecomment-7669367466), [dependency review](https://github.com/Bassamalsaqqa/dental-saas/issues/29#issuecomment-7669415120) and [follow-up](https://github.com/Bassamalsaqqa/dental-saas/issues/29#issuecomment-7675012383). Retain one calendar. Owner authorized commit, push and source-only deployment after verification. No schema, feature or clinic configuration changes.
 
-## Verification
-
-- Reviewed all 42 Issue 29 comments through the December 13 dependency review. Removed the policy switch, personal availability editor and manual booking inputs. Kept role and tenant checks independent from login. Three installed migrations cover credential-free people, clinical attribution and payroll links.
-- Exercised a synthetic clinic with a manager and a different doctor without credentials. Verified persisted booking, unbilled treatment, prescription, examination and employee link. Tested an explicit clinician override, stale selection, linked-patient isolation, proof replay and audit rollback.
-- Verified the same treatment consumed two of five items at 8 ILS each, recorded 16 ILS noncash cost, billed 100 ILS and settled the patient and 20 ILS provider share once despite retries. Separate tests cover salary, supplier bill and settlement histories.
-- Browser sweep covered 35 routes in EN/AR at 390, 820 and 1440 px with 48 workflow interactions. Rechecked affected pages after retiring manual columns. Confirmed same-doctor and same-room conflicts, adjacent slots and parallel availability at all six combinations. Checked doctor tab returns, clinical print labels and restricted edit access.
-- Five warmed local requests per route gave medians of 27.9 ms for booking, 34.2 ms for advice, 31.3–38.9 ms for doctor tabs, 78.2 ms for the statement and 113.5 ms for patient Finance. These synthetic HTTP measurements exclude rendering and production latency.
-- Final independent source review found no remaining blockers in setup, linked clinical records or the three migrations. Rehearsed the controlled operator on an owned synthetic copy with 16,415 original rows. Verified both migration entry and reentry, 98 to 99 tables, 88 to 91 history rows, unchanged original data, no inferred assignments, clean shutdown and separate partial-schema refusal.
-- Passed 361 canonical tests with 4,845 assertions, JS suites, 43 focused tests, 18 contract tests and eight isolated SQL/HTTP groups covering identity, finance, booking, handoff, impact, amendments, signatures and clinical billing. Guardrails, lint, routes and diff checks passed. Production checkpoint, restore, controlled expansion, gated postflight and reopening passed. See [release evidence](PROJECT_STATE.md#recovery-and-evidence).
+- Verified optional login at creation and later, local name correction, real sign-in and denial after suspension with roster retained. Shared and privileged identities remain protected.
+- Created standalone examinations, treatments and prescriptions. Checked doctor tabs, attribution corrections, visit evidence, billed and signed protections. Created a salary record from the profile and recorded 800 ILS with 250 paid and 550 due. Isolated tests reconciled that salary alongside a separate paid 20 ILS share.
+- Passed 361 canonical tests, JS checks and 57 isolated SQL/HTTP tests across identity, salary, clinical billing, handoff, signatures and scheduling. Browser sweep covered 17 routes in EN/AR at 390, 820 and 1440 px (102 renders, 42 interactions). Five warm synthetic HTTP requests per route gave medians of 38.9–45.0 ms for doctor tabs, 27.7 ms for booking and 76.4 ms for the patient statement. These exclude browser rendering and production latency.
 
 Browser coverage sampled workflows and permissions. Physical touch and assistive technology still need clinic-operator feedback. [Rendered checks](../tests/regression/StudioWorkflowBrowser.js) and [interaction checks](../tests/regression/StudioInteractionBrowser.js) remain reusable.
 

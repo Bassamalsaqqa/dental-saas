@@ -42,6 +42,19 @@ final class FinanceEmployeePayees
         ]);
     }
 
+    /** All posted payroll bills, using the statement's settlement, currency and cancellation rules. */
+    public function salarySummary(int $clinic, int $employee): array
+    {
+        $positions = (new FinanceObligationReadService($this->db))->projection($clinic, '9999-12-31', false);
+        $scope = $this->scope($clinic, 'b.id', $employee);
+        return $this->db->query("SELECT booked_currency currency,
+            IF(MAX(history_unknown), NULL, SUM(settled_total)) paid,
+            IF(MAX(history_unknown), NULL, SUM(remaining)) outstanding
+            FROM ($positions) b WHERE expense_category='salaries' AND $scope
+            AND COALESCE(payment_status,'') <> 'cancelled'
+            GROUP BY booked_currency ORDER BY booked_currency")->getResultArray();
+    }
+
     public function hasAssociations(int $clinicId): bool
     {
         return $this->db->table('finance_employee_payees')->where('clinic_id', $clinicId)->countAllResults() > 0;

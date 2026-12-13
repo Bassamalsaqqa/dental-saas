@@ -28,6 +28,12 @@
 <?php if($userEditing): ?><div class="form-field"><dl class="account-facts"><div><dt><?= esc(lang('UserRole.department')) ?></dt><dd><?= esc($departments[$editedUser->department??'']??(($editedUser->department??'')?:lang('UserRole.na'))) ?></dd></div></dl></div><?php endif; ?>
 </div>
 </section>
+<?php if (!$userEditing && $doctorOnly): ?>
+<section class="form-section">
+    <label><input type="checkbox" name="with_login" value="1" data-doctor-login <?= old('with_login') === '1' ? 'checked' : '' ?>> <?= esc(lang('DoctorScheduleSettings.withLogin')) ?></label>
+    <?= view('users/partials/doctor_credentials', ['optional'=>true]) ?>
+</section>
+<?php endif ?>
 <?php if(!$userEditing && !$doctorOnly): ?>
 <section class="form-section">
 <header>

@@ -519,6 +519,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
 
         // 3. POST examination/store with malicious return_to must redirect to safe internal fallback, NEVER external/open redirect
         $postMalicious = $this->postWithCsrf('examination/store', [
+            'treating_user_id' => $this->providers[0],
             'patient_id' => $this->patient,
             'examination_date' => date('Y-m-d'),
             'examination_type' => 'initial',

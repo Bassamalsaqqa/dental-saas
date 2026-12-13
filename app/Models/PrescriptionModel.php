@@ -144,17 +144,20 @@ class PrescriptionModel extends TenantAwareModel
         return $data;
     }
 
-    public function updateForPatient(int $clinicId, int $id, array $data): bool
+    public function updateForPatient(int $clinicId, int $id, array $data, array $input = []): bool
     {
         if ($this->db->transDepth || !$this->db->transBegin()) {
             throw new DomainException(lang('DoctorScheduleSettings.saveFailed'));
         }
         try {
-            $current = $this->db->query('SELECT patient_id, source_appointment_id FROM prescriptions
+            $current = $this->db->query('SELECT patient_id, source_appointment_id, treating_user_id FROM prescriptions
                 WHERE clinic_id = ? AND id = ? FOR UPDATE', [$clinicId, $id])->getRowArray();
             if (!$current || ($current['source_appointment_id'] !== null && (int) $current['patient_id'] !== (int) $data['patient_id'])) {
                 throw new DomainException(lang('DoctorScheduleSettings.linkedPatient'));
             }
+            $data += (new \App\Services\ClinicalAppointmentContextService($this->db))->correction(
+                $clinicId, 'prescription', $id, $current, $input
+            );
             if (!$this->update($id, $data) || !$this->db->transStatus() || !$this->db->transCommit()) {
                 throw new DomainException(lang('DoctorScheduleSettings.saveFailed'));
             }

@@ -6,7 +6,7 @@ use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 use DomainException;
 
-final class ClinicalAppointmentContextService
+class ClinicalAppointmentContextService
 {
     public function __construct(private ?BaseConnection $db = null)
     {
@@ -58,22 +58,53 @@ final class ClinicalAppointmentContextService
             }
         }
         $raw = $input['treating_user_id'] ?? $visit['provider_user_id'] ?? null;
-        if ($raw === null || $raw === '') {
-            if (!empty($visit['provider_user_id'])) throw new DomainException(lang('DoctorScheduleSettings.invalidDoctor'));
-            return $visit ? ['source_schedule_revision' => $revision] : [];
-        }
         $id = ClinicSchedulingSettings::positiveInt($raw);
         $doctor = $id ? (new ProviderDirectoryService($this->db))->findBookable($clinicId, $id, true) : null;
         if (!$doctor) throw new DomainException(lang('DoctorScheduleSettings.invalidDoctor'));
         return ['treating_user_id' => $id, 'treating_name_snapshot' => $doctor['name'], 'source_schedule_revision' => $revision];
     }
 
+    public function billed(int $clinic, string $kind, int $id, bool $lock = false): bool
+    {
+        if ($kind === 'prescription') return false;
+        $column = match ($kind) {
+            'examination' => 'examination_id',
+            'treatment' => 'treatment_id',
+        };
+        $suffix = $lock ? ' FOR UPDATE' : '';
+        if ($this->db->query("SELECT id FROM clinical_charge_lines WHERE clinic_id=? AND $column=?
+            AND (finance_id IS NOT NULL OR status='invoiced') LIMIT 1$suffix", [$clinic, $id])->getRowArray()) return true;
+        return $kind === 'examination' && $this->db->query("SELECT id FROM finances
+            WHERE clinic_id=? AND examination_id=? LIMIT 1$suffix", [$clinic, $id])->getRowArray() !== null;
+    }
+
+    /** Parent record is locked by its normal update writer. Preserve unknown and retired clinicians. */
+    public function correction(int $clinic, string $kind, int $id, array $locked, array $input): array
+    {
+        if (!array_key_exists('treating_user_id', $input)) return [];
+        $old = (int) ($locked['treating_user_id'] ?? 0);
+        if (!$this->db->transDepth || ($input['original_treating_user_id'] ?? null) !== (string) $old) {
+            throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
+        }
+        if (($old === 0 && $input['treating_user_id'] === '') || (string) $old === $input['treating_user_id']) return [];
+        if ($this->billed($clinic, $kind, $id, true)) throw new DomainException(lang('DoctorScheduleSettings.billedDoctor'));
+        $change = $this->attribution($clinic, (int) $locked['patient_id'], null, $input);
+        unset($change['source_schedule_revision']);
+        $new = $change['treating_user_id'];
+        if ($kind === 'treatment' && !$this->db->table('clinical_procedures')
+            ->where(['clinic_id'=>$clinic, 'treatment_id'=>$id])->update([
+                'provider_type'=>'user', 'provider_user_id'=>$new, 'provider_name_snapshot'=>$change['treating_name_snapshot'],
+            ])) throw new DomainException(lang('DoctorScheduleSettings.clinicalFailure'));
+        $logger = new ActivityLogger(new \App\Models\ActivityLogModel($this->db));
+        if (!$logger->logCustomActivity('update', $kind, $id, "Treating doctor #$old → #$new")) {
+            throw new DomainException(lang('DoctorScheduleSettings.clinicalFailure'));
+        }
+        return $change;
+    }
+
     public function insert(\CodeIgniter\Model $model, int $clinicId, array $row, ?array $visit, array $input)
     {
-        if (!$visit && ($input['treating_user_id'] ?? '') === '') {
-            return $model->insert($row);
-        }
-        if (!$this->db->transBegin()) throw new DomainException(lang('DoctorScheduleSettings.saveFailed'));
+        if (!$this->db->transBegin()) throw new DomainException(lang('DoctorScheduleSettings.clinicalFailure'));
         try {
             $row += $this->attribution($clinicId, (int) $row['patient_id'], $visit, $input);
             $id = $model->insert($row);

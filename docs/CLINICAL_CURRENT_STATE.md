@@ -1,6 +1,8 @@
 # Clinical Current State
 
-Last updated: 2026-08-02
+## Treating doctor (2026-12-13)
+
+New examinations, treatments and prescriptions require a clinic doctor even without an appointment or charge. Keep the creator, signer, booked doctor and financial allocation separate. Revalidate visit evidence and clinician eligibility under lock. Audit authorized changes on unlocked, unbilled work and keep procedure attribution in sync. Never infer missing historical attribution.
 
 ## Working Model
 

@@ -18,7 +18,7 @@ final class DoctorWorkspace
 
     public static function returnTarget(mixed $target, string $tab): ?string
     {
-        if (!is_string($target) || (!isset(self::SOURCES[$tab]) && $tab !== 'patients')) return null;
+        if (!is_string($target) || (!isset(self::SOURCES[$tab]) && !in_array($tab, ['patients','finance'], true))) return null;
         return preg_match('#^users/[1-9][0-9]*\?tab=' . $tab . '&page=[1-9][0-9]{0,5}$#D', $target)
             && has_permission('users', 'view') ? $target : null;
     }
@@ -32,9 +32,9 @@ final class DoctorWorkspace
             && (new FinanceEmployeePayees($this->db))->writable();
     }
 
-    public function linkEmployee(int $clinic, int $doctor, int $employee, int $actor): bool
+    public function linkEmployee(int $clinic, int $doctor, ?int $employee, int $actor): bool
     {
-        if (!$this->canLink($clinic) || $actor <= 0 || $employee <= 0 || $this->db->transDepth || !$this->db->transBegin()) {
+        if (!$this->canLink($clinic) || $actor <= 0 || ($employee !== null && $employee <= 0) || $this->db->transDepth || !$this->db->transBegin()) {
             return false;
         }
         try {
@@ -49,6 +49,12 @@ final class DoctorWorkspace
             }
             $directory = new ProviderDirectoryService($this->db);
             $person = $directory->findBookable($clinic, $doctor, true);
+            if ($person && $employee === null) {
+                if (!(new FinanceEmployeePayees($this->db))->create($clinic, $actor, $person['name'])) {
+                    throw new \RuntimeException('Employee creation failed.');
+                }
+                $employee = (int) $this->db->insertID();
+            }
             $payee = $this->db->query('SELECT employee_id FROM clinic_employees
                 WHERE clinic_id = ? AND employee_id = ? AND is_active = 1 FOR UPDATE', [$clinic, $employee])->getRowArray();
             $taken = $this->db->table('clinic_doctor_employees')->where('clinic_id', $clinic)
@@ -74,7 +80,8 @@ final class DoctorWorkspace
         if ($link) {
             $employee = $payees->directory($clinic)->where('employee_id', $link['employee_id'])->get()->getRowArray();
             $statement = $this->db->table('finance_employee_payees')->where(['clinic_id'=>$clinic, 'employee_id'=>$link['employee_id']])->countAllResults() > 0;
-            return compact('employee', 'statement');
+            $summary = $statement ? $payees->salarySummary($clinic, (int) $link['employee_id']) : [];
+            return compact('employee', 'statement', 'summary');
         }
         if (!$this->canLink($clinic)) return [];
         $available = $payees->directory($clinic, true)

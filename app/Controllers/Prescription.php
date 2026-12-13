@@ -375,12 +375,14 @@ class Prescription extends BaseController
         $patient = $this->patientModel->where('clinic_id', $clinicId)->find($prescription['patient_id']);
 
         $data = [
+            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
             'title' => 'Edit Prescription',
             'prescription' => $prescription,
             'patients' => $patient ? [$patient] : [],
             'medications' => $this->getMedications(),
             'loadSelect2' => true,
-            'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'prescription', 'prescriptions'])
+            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'prescriptions')
+                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'prescription', 'prescriptions'])
         ];
 
         return $this->view('prescription/edit', $data);
@@ -446,7 +448,7 @@ class Prescription extends BaseController
         ];
 
         try {
-            $updated = $this->prescriptionModel->updateForPatient((int) $clinicId, (int) $id, $prescriptionData);
+            $updated = $this->prescriptionModel->updateForPatient((int) $clinicId, (int) $id, $prescriptionData, $this->request->getPost());
         } catch (\DomainException $e) {
             return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
@@ -464,7 +466,8 @@ class Prescription extends BaseController
                 "Prescription updated for {$patientName} with {$medicineCount} medication(s) - Status: {$prescriptionData['status']}"
             );
 
-            $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']);
+            $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'prescriptions')
+                ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']);
             if ($returnTo) {
                 return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'prescription', 'prescriptions'])
                     ->with('success', lang('Studio.noticePrescriptionUpdated'));

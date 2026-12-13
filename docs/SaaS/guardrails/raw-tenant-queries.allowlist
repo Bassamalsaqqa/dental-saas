@@ -16,12 +16,12 @@ app/Controllers/FileController.php:316:            $setting = $db->table('settin
 app/Controllers/FileController.php:387:        return $db->table('patients')
 
 # Scoped report/history projections and clinic-id-bound settlement locks/updates under routed finance view/edit authority and checked transactions.
-app/Controllers/Finance.php:1793:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')
-app/Controllers/Finance.php:1864:        $rows = $this->db->table('provider_payout_payments ppp')
-app/Controllers/Finance.php:3274:        return $this->db->query(
-app/Controllers/Finance.php:3517:            $finance = $this->db->query(
-app/Controllers/Finance.php:3687:            $finance = $this->db->query(
-app/Controllers/Finance.php:4017:        return (bool) $this->db->table('finances')
+app/Controllers/Finance.php:1805:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')
+app/Controllers/Finance.php:1876:        $rows = $this->db->table('provider_payout_payments ppp')
+app/Controllers/Finance.php:3286:        return $this->db->query(
+app/Controllers/Finance.php:3529:            $finance = $this->db->query(
+app/Controllers/Finance.php:3699:            $finance = $this->db->query(
+app/Controllers/Finance.php:4029:        return (bool) $this->db->table('finances')
 
 # Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
 app/Controllers/Inventory.php:485:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
@@ -31,4 +31,4 @@ app/Controllers/Inventory.php:639:        $paymentRows = $this->db->table('finan
 # Settings authority; canonical active clinic roster and clinic-scoped profiles.
 
 # Treatments-edit authority; checked parent-lock transaction and clinic/id-bound NOWAIT current identity validation.
-app/Controllers/Treatment.php:704:            $lockedQuery = $this->db->query(
+app/Controllers/Treatment.php:709:            $lockedQuery = $this->db->query(

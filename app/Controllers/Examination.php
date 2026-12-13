@@ -418,6 +418,8 @@ class Examination extends BaseController
         $patient = $this->patientModel->where('clinic_id', $clinicId)->find($examination['patient_id']);
 
         $data = [
+            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
+            'doctorLocked' => $this->appointmentContextService->billed((int) $clinicId, 'examination', (int) $id),
             'title' => 'Edit Examination - ' . ($examination['examination_id'] ?? $examination['id']),
             'examination' => $examination,
             'patients' => $patient ? [$patient] : [], // Only emit current patient
@@ -425,7 +427,8 @@ class Examination extends BaseController
             'selected_patient' => $patient,
             'validation' => \Config\Services::validation(),
             'loadSelect2' => true,
-            'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
+            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'examinations')
+                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
         ];
 
         return $this->view('examination/edit', $data);
@@ -515,6 +518,7 @@ class Examination extends BaseController
                 (int) $clinicId, (int) $id, (int) $examinationData['patient_id'],
                 function (array $locked) use ($clinicId, $id, $examinationData, $actorUserId): bool {
                     $previousStatus = (string) $locked['status'];
+                    $examinationData += $this->appointmentContextService->correction((int) $clinicId, 'examination', (int) $id, $locked, $this->request->getPost());
                     if (!$this->examinationModel->update($id, $examinationData)) {
                         throw new \RuntimeException('Examination narrative update failed.');
                     }
@@ -553,7 +557,8 @@ class Examination extends BaseController
             }
         }
 
-            $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard']);
+            $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'examinations')
+                ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard']);
             if ($this->request->getPost('after_save') === 'odontogram') {
                 return $this->redirectAfterWorkflow(
                     'odontogram/' . (int) $examinationData['patient_id'] . '?examination_id=' . $id . '&return_to=examination/' . $id,

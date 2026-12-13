@@ -1020,6 +1020,14 @@ class Finance extends BaseController
 
         $receipt = $this->expenseStockReceipt((int) $clinicId, $this->request->getGet('stock_receipt'));
         $data = $this->buildExpenseViewData();
+        $employee = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('employee_id'), PHP_INT_MAX);
+        if (!$receipt && $this->request->getGet('category') === 'salaries' && $employee) {
+            if (empty($data['employee_request_key']) || !in_array($employee, array_map('intval', array_column($data['employee_options'], 'employee_id')), true)) {
+                return redirect()->back()->with('error', lang('Finance.employeeSelectionUnavailable'));
+            }
+            $data['selected_employee'] = $employee;
+            $data['return_to'] = \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'finance') ?? $data['return_to'];
+        }
         if ($receipt) {
             $bills = $this->financeModel->stockReceiptBills((int) $clinicId, (int) $receipt['id']);
             if (count($bills) > 1) {
@@ -1298,6 +1306,10 @@ class Finance extends BaseController
 
             if ($receipt && $this->hasActorPermission('finance', 'view')) {
                 return redirect()->to(site_url('finance/' . $financeId))->with('success', lang('Finance.recordBillSaved'));
+            }
+            $profile = $employee ? \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'finance') : null;
+            if ($profile) {
+                return $this->redirectAfterWorkflow($profile, [], $profile)->with('success', lang('Finance.recordBillSaved'));
             }
             $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['finance', 'finance/payables', 'inventory/suppliers']);
             return $this->redirectAfterWorkflow($returnTo ?: 'finance/' . $financeId, ['finance', 'finance/payables', 'inventory/suppliers'])

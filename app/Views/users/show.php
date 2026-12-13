@@ -18,7 +18,7 @@
 <a class="button secondary" href="<?= esc(workflow_back('users',$return_to??null)) ?>">
 <?= esc(lang('UserRole.backToUsers')) ?>
 </a>
-<?php if($canEditUsers): ?>
+<?php if($canEditUsers && empty($workspace)): ?>
 <a class="button primary" href="<?= esc(workflow_context_url('users/'.(int)$viewedUser->id.'/edit')) ?>">
 <?= esc(lang('UserRole.editUser')) ?>
 </a>
@@ -52,7 +52,7 @@
 </span>
 <?php if($globallyDisabled && $viewedUser->email): ?>
 <span class="staff-badge inactive">
-<?= esc(lang('UserRole.globallyDisabled')) ?>
+<?= esc(lang('DoctorScheduleSettings.loginOff')) ?>
 </span>
 <?php endif; ?>
 <span>#<?= (int)$viewedUser->id ?>
@@ -61,6 +61,12 @@
 </section>
 <?php if (!empty($workspace)) require __DIR__.'/partials/doctor_workspace.php'; ?>
 <?php if (empty($workspace) || $workspace['tab'] === 'profile'): ?>
+<?php if (!empty($localDoctor)): ?>
+    <?= view('users/partials/doctor_profile', ['person'=>$viewedUser, 'manageLogin'=>$manageLogin]) ?>
+<?php elseif (!empty($workspace)): ?>
+    <?php if ($isSelf): ?><a class="button secondary" href="<?= site_url('profile') ?>"><?= esc(lang('UserRole.personalInformation')) ?></a>
+    <?php else: ?><p><?= esc(lang('UserRole.identityManagedByOwner')) ?></p><?php endif ?>
+<?php endif ?>
 <div class="staff-profile-layout">
 <section class="form-section">
 <header>
@@ -69,7 +75,7 @@
 </h2>
 </header>
 <dl class="account-facts">
-<?php $created=$viewedUser->created_on??$viewedUser->created_at??null;$lastLogin=$viewedUser->last_login??null;foreach([['department',($departments??[])[$viewedUser->department??'']??($viewedUser->department??lang('UserRole.na'))],['hireDateRequired',!empty($viewedUser->hire_date)?formatDate((string)$viewedUser->hire_date):lang('UserRole.na')],['createdColon',$created?formatDateTime($created):lang('UserRole.na')],['lastLoginColon',$lastLogin?formatDateTime($lastLogin):lang('UserRole.never')],['lastIpColon',$viewedUser->ip_address??lang('UserRole.na')]] as [$label,$value]): ?>
+<?php $created=$viewedUser->created_on??$viewedUser->created_at??null;$lastLogin=$viewedUser->last_login??null;foreach([['department',($departments??[])[$viewedUser->department??'']??($viewedUser->department??lang('UserRole.na'))],['hireDate',!empty($viewedUser->hire_date)?formatDate((string)$viewedUser->hire_date):lang('UserRole.na')],['createdColon',$created?formatDateTime($created):lang('UserRole.na')],['lastLoginColon',$lastLogin?formatDateTime($lastLogin):lang('UserRole.never')],['lastIpColon',$viewedUser->ip_address??lang('UserRole.na')]] as [$label,$value]): ?>
 <div>
 <dt>
 <?= esc(lang('UserRole.'.$label)) ?>
@@ -99,7 +105,7 @@
 <a class="button secondary" href="<?= esc(workflow_context_url('users/'.(int)$viewedUser->id.'/change-password')) ?>">
 <?= esc(lang('UserRole.changePassword')) ?>
 </a>
-<?php elseif ($viewedUser->email): ?>
+<?php elseif ($viewedUser->email && empty($workspace)): ?>
 <p>
 <?= esc(lang('UserRole.cannotResetOtherUserPassword')) ?>
 </p>
@@ -122,11 +128,27 @@
     <section class="form-section">
         <h2><?= esc(lang('DoctorScheduleSettings.salaryRecord')) ?></h2>
         <p><?= esc($employee['display_name'].' · '.$employee['reference_code']) ?></p>
+        <?php foreach ($payroll['summary'] as $total): ?>
+            <dl class="account-facts">
+                <?php foreach (['paid','outstanding'] as $key): ?>
+                    <div><dt><?= esc(lang('DoctorScheduleSettings.'.$key)) ?></dt>
+                    <dd dir="ltr"><?= esc($nativeMoney($total[$key], $total['currency'])) ?></dd></div>
+                <?php endforeach ?>
+            </dl>
+        <?php endforeach ?>
+        <?php if ($employee['is_active'] && config('ClinicOperations')->employeeSalaryPayees && $v4Can('finance','create')): ?>
+            <a class="button primary" href="<?= esc(workflow_context_url('finance/expenses/create?category=salaries&employee_id='.(int) $employee['employee_id'], 'users/'.(int) $viewedUser->id.'?tab=finance&page=1'), 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.recordSalary')) ?></a>
+        <?php endif ?>
         <?php if ($payroll['statement']): ?>
-            <a class="button secondary" href="<?= site_url('finance/statements?kind=employee&account='.(int) $employee['employee_id']) ?>"><?= esc(lang('Finance.accountStatements')) ?></a>
+            <a class="button secondary" href="<?= site_url('finance/statements?kind=employee&account='.(int) $employee['employee_id']) ?>"><?= esc(lang('DoctorScheduleSettings.salaryStatement')) ?></a>
         <?php else: ?><p><?= esc(lang('DoctorScheduleSettings.noRecords')) ?></p><?php endif ?>
     </section>
-<?php elseif (!empty($payroll['available']) && !empty($schedule_provider)): ?>
+<?php elseif (isset($payroll['available']) && !empty($schedule_provider)): ?>
+    <form method="post" class="form-section" action="<?= site_url('users/'.(int) $viewedUser->id.'/employee') ?>">
+        <?= csrf_field() ?>
+        <button type="submit" name="create_employee" value="1" class="button primary"><?= esc(lang('DoctorScheduleSettings.createSalary')) ?></button>
+    </form>
+    <?php if ($payroll['available']): ?>
     <form method="post" class="form-section" action="<?= site_url('users/'.(int) $viewedUser->id.'/employee') ?>">
         <?= csrf_field() ?>
         <div class="form-field">
@@ -140,8 +162,9 @@
         </div>
         <button type="submit" class="button secondary"><?= esc(lang('DoctorScheduleSettings.linkSalary')) ?></button>
     </form>
+    <?php endif ?>
 <?php endif ?>
-<a class="button secondary" href="<?= site_url('finance/statements?kind=provider&account='.(int) $viewedUser->id) ?>"><?= esc(lang('Finance.accountStatements')) ?></a>
+<a class="button secondary" href="<?= site_url('finance/statements?kind=provider&account='.(int) $viewedUser->id) ?>"><?= esc(lang('DoctorScheduleSettings.shareStatement')) ?></a>
 <header class="form-section staff-provider-heading">
 <div>
 <h2>

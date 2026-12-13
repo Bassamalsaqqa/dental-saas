@@ -206,8 +206,9 @@ class Users extends BaseController
         $rolesData = $roleModel->getAssignableRolesForClinic($clinicId, true);
         
         $fromHours = $this->request->getGet('from') === 'hours' && has_permission('settings', 'view');
+        $doctorOnly = $fromHours || $this->request->getGet('from') === 'doctors';
         $defaultRole = null;
-        if ($fromHours) {
+        if ($doctorOnly) {
             $rolesData = array_filter($rolesData, static fn(array $role): bool =>
                 \App\Services\ProviderDirectoryService::isDoctorRole((string) $role['slug'], (int) ($role['is_doctor'] ?? 0)));
             $standard = array_filter($rolesData, static fn(array $role): bool => $role['slug'] === 'doctor');
@@ -221,7 +222,8 @@ class Users extends BaseController
         }
         
         $data = [
-            'title' => lang($fromHours ? 'DoctorScheduleSettings.addDoctor' : 'UserRole.createNewUser'),
+            'doctorOnly' => $doctorOnly,
+            'title' => lang($doctorOnly ? 'DoctorScheduleSettings.addDoctor' : 'UserRole.createNewUser'),
             'fromHours' => $fromHours,
             'defaultRole' => $defaultRole,
             'roles' => $roles,
@@ -258,7 +260,9 @@ class Users extends BaseController
         ];
 
         $returnToHours = $this->request->getPost('from') === 'hours' && has_permission('settings', 'view');
-        if ($returnToHours) {
+        $doctorOnly = $returnToHours || $this->request->getPost('from') === 'doctors';
+        $withoutLogin = $doctorOnly && $this->request->getPost('with_login') !== '1';
+        if ($withoutLogin) {
             unset($rules['email'], $rules['password'], $rules['password_confirm']);
         }
         if (!$this->validateCredentialForm($rules)) {
@@ -268,6 +272,7 @@ class Users extends BaseController
 
         $roleId = (int) $this->request->getPost('role');
         $userData = [
+            'doctor_only' => $doctorOnly,
             'first_name' => (string) $this->request->getPost('first_name'),
             'last_name' => (string) $this->request->getPost('last_name'),
             'email' => (string) $this->request->getPost('email'),
@@ -278,7 +283,7 @@ class Users extends BaseController
         ];
 
         $membershipService = new \App\Services\ClinicMembershipService();
-        $result = $membershipService->createMemberWithIdentity($clinicId, $userData, $roleId, (int) $currentUser->id, $returnToHours);
+        $result = $membershipService->createMemberWithIdentity($clinicId, $userData, $roleId, (int) $currentUser->id, $withoutLogin);
 
         if (!$result['success']) {
             $this->flashCreateInput();
@@ -289,13 +294,16 @@ class Users extends BaseController
             return $this->redirectAfterWorkflow('settings?tab=hours', [], null, false)
                 ->with('success', $result['message']);
         }
+        if ($doctorOnly && has_permission('users', 'view')) {
+            return redirect()->to(site_url('users/'.(int) $result['user_id'].'?tab=profile'))->with('success', $result['message']);
+        }
         $returnTo = $this->workflowReturnTo(['users']) ?? 'users';
         return $this->redirectAfterWorkflow($returnTo, ['users'])->with('success', $result['message']);
     }
 
     private function flashCreateInput(): void
     {
-        $this->flashFormInput(['first_name', 'last_name', 'email', 'phone', 'department', 'hire_date', 'role']);
+        $this->flashFormInput(['first_name', 'last_name', 'email', 'phone', 'department', 'hire_date', 'role', 'with_login']);
     }
 
     public function show($id)
@@ -350,7 +358,17 @@ class Users extends BaseController
             );
             $canViewFinance = $workspace['tab'] === 'finance';
         }
+        $localDoctor = $manageLogin = false;
+        if ($scheduleProvider && !$isSelf && $workspace['tab'] === 'profile' && has_permission('users', 'edit')
+            && !session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')) {
+            $members = new \App\Services\ClinicMembershipService();
+            $localDoctor = $members->localDoctor((int) $clinicId, (int) $id);
+            $manageLogin = $localDoctor && has_permission('users','create')
+                && (!$user->email || $user->active || $members->disabledHere((int) $clinicId, (int) $id));
+        }
         $data = [
+            'localDoctor' => $localDoctor,
+            'manageLogin' => $manageLogin,
             'workspace' => $workspace,
             'schedule_provider' => $scheduleProvider,
             'title' => 'User Details',
@@ -376,11 +394,34 @@ class Users extends BaseController
         return $this->view('users/show', $data);
     }
 
+    public function manageDoctor(int $id)
+    {
+        $action = $this->request->getPost('doctor_action');
+        $rules = match ($action) {
+            'details' => ['first_name'=>'required|string|min_length[2]|max_length[50]',
+                'last_name'=>'required|string|min_length[2]|max_length[50]', 'phone'=>'permit_empty|string|min_length[10]|max_length[20]'],
+            'grant' => ['email'=>'required|string|valid_email|max_length[254]', 'password'=>'required|string|min_length[8]|max_length[255]',
+                'password_confirm'=>'required|string|matches[password]'],
+            default => [],
+        };
+        $back = site_url("users/$id?tab=profile");
+        if ($rules && !$this->validateCredentialForm($rules)) {
+            $this->flashCreateInput();
+            return redirect()->to($back)->with('error', implode(' ', $this->validator->getErrors()));
+        }
+        $result = (new \App\Services\ClinicMembershipService())->manageDoctor(
+            (int) session('active_clinic_id'), $id, (int) $this->ionAuth->getUserId(),
+            is_string($action) ? $action : '', $this->request->getPost()
+        );
+        return redirect()->to($back)->with($result['success'] ? 'success' : 'error', $result['message']);
+    }
+
     public function linkEmployee(int $id)
     {
         $employee = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getPost('employee_id'), PHP_INT_MAX);
         $workspace = new \App\Services\DoctorWorkspace(\Config\Database::connect());
-        if (!$employee || !$workspace->linkEmployee((int) session('active_clinic_id'), $id, $employee, (int) $this->ionAuth->getUserId())) {
+        $create = $this->request->getPost('create_employee') === '1' && $this->request->getPost('employee_id') === null;
+        if ((!$employee && !$create) || !$workspace->linkEmployee((int) session('active_clinic_id'), $id, $employee, (int) $this->ionAuth->getUserId())) {
             return redirect()->back()->with('error', lang('Finance.employeeSelectionUnavailable'));
         }
         return redirect()->to(site_url("users/$id?tab=finance"))->with('success', lang('Finance.employeeSaved'));

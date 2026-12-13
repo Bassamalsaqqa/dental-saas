@@ -21,8 +21,8 @@
 </a>
 <?php endif; ?>
 <?php if($v4Can('users','create')): ?>
-<?php if ($v4Can('settings','view') && !session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')): ?>
-<a class="button secondary" href="<?= base_url('users/create?from=hours') ?>"><?= esc(lang('DoctorScheduleSettings.addDoctor')) ?></a>
+<?php if (!session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')): ?>
+<a class="button secondary" href="<?= base_url('users/create?from=doctors') ?>"><?= esc(lang('DoctorScheduleSettings.addDoctor')) ?></a>
 <?php endif ?>
 <a class="button primary" data-native-create="users-create-dialog" href="<?= esc(workflow_context_url('users/create')) ?>">
 <?= $studioIcon('plus') ?>
@@ -118,13 +118,15 @@
 </span>
 <?php if($globallyDisabled): ?>
 <span class="staff-badge inactive" title="<?= esc(lang('UserRole.globallyDisabledWarning'),'attr') ?>">
-<?= esc(lang($staff->email ? 'UserRole.globallyDisabled' : 'DoctorScheduleSettings.noLogin')) ?>
+<?= esc(lang($staff->email ? 'DoctorScheduleSettings.loginOff' : 'DoctorScheduleSettings.noLogin')) ?>
 </span>
 <?php endif; ?>
 </td>
 <td class="staff-row-actions"><div class="workspace-action-menu"><?= view('components/studio_row_menu_trigger',['rowMenuLabel'=>lang('Studio.actions').': '.$name,'rowMenuId'=>'staff-menu-'.(int)$staff->id]) ?><nav id="<?= esc('staff-menu-'.(int)$staff->id,'attr') ?>" popover="auto" data-studio-menu-panel>
 <?php if($v4Can('users','edit')): ?>
-<a class="button secondary" href="<?= esc(workflow_context_url('users/'.(int)$staff->id.'/edit')) ?>">
+<?php $staffRole = (array) ($staff->roles[0] ?? []);
+$doctorProfile = $v4Can('users','view') && \App\Services\ProviderDirectoryService::isDoctorRole($staffRole['slug'] ?? '', (int) ($staffRole['is_doctor'] ?? 0)); ?>
+<a class="button secondary" href="<?= esc(workflow_context_url('users/'.(int)$staff->id.($doctorProfile ? '?tab=profile' : '/edit')), 'attr') ?>">
 <?= esc(lang('UserRole.edit')) ?>
 </a>
 <?php if(!$self): ?>

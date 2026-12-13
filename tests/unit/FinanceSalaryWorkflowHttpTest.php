@@ -37,7 +37,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     protected function tearDown(): void
     {
         if (isset($this->clinic)) {
-            foreach (['finance_employee_payees','clinic_employees','finance_settlement_requests','provider_payout_payments','provider_payouts','finance_liquidity_transfers','invoice_corrections','finance_payments','clinical_procedure_status_history','clinical_procedures','clinical_charge_lines','finances','inventory_stock_movements','inventory_usage','inventory','suppliers','plan_audits','plan_usage'] as $table) {
+            foreach (['finance_employee_payees','clinic_doctor_employees','clinic_employees','finance_settlement_requests','provider_payout_payments','provider_payouts','finance_liquidity_transfers','invoice_corrections','finance_payments','clinical_procedure_status_history','clinical_procedures','clinical_charge_lines','finances','inventory_stock_movements','inventory_usage','inventory','suppliers','plan_audits','plan_usage'] as $table) {
                 if ($this->db->tableExists($table) && $this->db->fieldExists('clinic_id',$table)) $this->db->table($table)->whereIn('clinic_id',[$this->clinic,$this->otherClinic])->delete();
             }
         }
@@ -686,6 +686,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->salary('Same synthetic name', 'pending', '0.00');
             $linked = $service->statement($this->clinic, 'employee', $employee, '2026-11-01', '2026-11-30', 'ILS');
             self::assertSame(60.0, $linked['totals']['ILS']['closing']);
+            $summary = $employees->salarySummary($this->clinic, $employee);
+            self::assertCount(1, $summary);
+            self::assertSame('ILS', $summary[0]['currency']);
+            self::assertSame(40.0, (float) $summary[0]['paid']);
+            self::assertSame(60.0, (float) $summary[0]['outstanding']);
             self::assertSame([40.0], array_column($linked['events'], 'amount_base'));
             self::assertSame(140.0, $service->statement($this->clinic, 'employee', $sameName, '2026-11-01', '2026-11-30', 'ILS')['totals']['ILS']['closing']);
             self::assertSame(1000.0, $service->statement($this->clinic, 'salary', 'Same synthetic name', '2026-11-01', '2026-11-30', 'ILS')['totals']['ILS']['closing']);
@@ -846,6 +851,48 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $settle('provider_payment', (int) $share['id'], '/finance/payouts/'.$share['id'].'/payments', '20.00', 'paid_date');
         self::assertSame(0.0, (float) $row('provider_payouts')['provider_balance_due']);
         self::assertSame(20.0, (float) $row('provider_payout_payments', ['provider_payout_id'=>$share['id']])['amount']);
+
+        $context = new \App\Services\ClinicalAppointmentContextService($db);
+        self::assertTrue($context->billed($clinic,'treatment',(int) $treatment['id']));
+        $db->transBegin();
+        try {
+            $context->correction($clinic,'treatment',(int) $treatment['id'],$treatment,[
+                'treating_user_id'=>(string) $this->providers[1], 'original_treating_user_id'=>(string) $doctor,
+            ]);
+            self::fail('Invoiced treatment allowed clinician changes');
+        } catch (\DomainException $e) {
+            self::assertSame(lang('DoctorScheduleSettings.billedDoctor'), $e->getMessage());
+        } finally {
+            $db->transRollback();
+        }
+
+        $ops = config('ClinicOperations');
+        $prior = $ops->employeeSalaryPayees;
+        $ops->employeeSalaryPayees = true;
+        try {
+            foreach (['view','edit'] as $action) {
+                $permission = $db->table('permissions')->where(['module'=>'users','action'=>$action])->get()->getRow('id');
+                $db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+            }
+            $this->login();
+            $profile = new \App\Services\DoctorWorkspace($db);
+            self::assertTrue($profile->linkEmployee($clinic,$doctor,null,$this->actor));
+            $employee = $row('clinic_doctor_employees')['employee_id'];
+            $this->postFinance('/finance/expenses/store', [
+                'employee_id'=>(string) $employee, 'employee_request_key'=>bin2hex(random_bytes(16)),
+                'expense_category'=>'salaries','currency'=>'ILS','exchange_rate'=>'1','amount_original'=>'800.00',
+                'payment_status'=>'partial','payment_method'=>'cash','amount_paid'=>'250.00',
+                'paid_date'=>date('Y-m-d'),'transaction_date'=>date('Y-m-d'),
+            ])->assertRedirect();
+            $salary=$profile->read($clinic,$doctor,'finance',1)['payroll']['summary'];
+            self::assertCount(1,$salary);
+            self::assertSame(250.0,(float) $salary[0]['paid']);
+            self::assertSame(550.0,(float) $salary[0]['outstanding']);
+            self::assertSame(20.0,(float) $row('provider_payout_payments')['amount']);
+            self::assertSame(0.0,(float) $row('provider_payouts')['provider_balance_due']);
+        } finally {
+            $ops->employeeSalaryPayees = $prior;
+        }
     }
 
     public function testStockReceiptBillHandoffDoesNotCreateDuplicateDocuments(): void

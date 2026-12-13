@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'hireDate' => 'Hire date',
     'accountInformation' => 'Account Information',
     'accountSecurity' => 'Account Security',
     'actions' => 'Actions',

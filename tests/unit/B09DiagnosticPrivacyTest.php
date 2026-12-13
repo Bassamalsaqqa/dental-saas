@@ -203,6 +203,14 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
         $response = new Response($appConfig);
         $controller->initController($request, $response, Services::logger());
 
+        if ($controller instanceof Examination && $path === 'examination/store') {
+            // Exercise the controller's diagnostic branches without opening a clinical transaction.
+            $context = $this->createMock(\App\Services\ClinicalAppointmentContextService::class);
+            $context->method('resolve')->willReturn(null);
+            $context->method('insert')->willReturnCallback(static fn($model, $clinic, $row) => $model->insert($row));
+            $this->setProtected($controller, Examination::class, 'appointmentContextService', $context);
+        }
+
         $mockIonAuth = new class {
             public function loggedIn(): bool
             {

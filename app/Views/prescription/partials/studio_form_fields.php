@@ -4,9 +4,10 @@ $editing=!empty($editing);$prescription=$prescription??[];$patient=$selected_pat
 $medicines=old('medicines');if(!is_array($medicines))$medicines=json_decode($prescription['medication_name']??'[]',true);if(!is_array($medicines))$medicines=!empty($prescription['medication_name'])?[['name'=>(string)$prescription['medication_name'],'dosage'=>$prescription['dosage']??'','frequency'=>$prescription['frequency']??'','duration'=>$prescription['duration']??'']]:[];if(isset($medicines['name']))$medicines=[$medicines];if(!$medicines)$medicines=[['name'=>'','dosage'=>'','frequency'=>'','duration'=>'']];
 ?>
 <?php if (!$editing && isset($visit['id'])): ?><input type="hidden" name="appointment_id" value="<?= (int) $visit['id'] ?>"><?php endif ?>
-<?php if (!$editing): ?>
-<?= view('components/treating_doctor', ['doctors' => $treatingDoctors ?? [], 'visit' => $visit ?? null]) ?>
-<?php endif ?>
+<?= view('components/treating_doctor', [
+    'doctors' => $treatingDoctors ?? [], 'visit' => $visit ?? null,
+    'existing' => $editing ? $prescription : null, 'locked' => !empty($doctorLocked),
+]) ?>
 
 <section class="form-section"><header><h2><?= esc(lang('Studio.patientIdentity')) ?></h2></header><div class="form-field"><?php if ($editing && !empty($prescription['source_appointment_id'])): ?>
 <input type="hidden" name="patient_id" value="<?= (int) $prescription['patient_id'] ?>">

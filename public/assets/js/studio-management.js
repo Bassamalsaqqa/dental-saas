@@ -6,3 +6,13 @@ document.querySelectorAll('[data-management-directory]').forEach(root=>{const pa
 document.querySelectorAll('.staff-row').forEach(row=>row.addEventListener('click',event=>{if(event.defaultPrevented||event.button!==0||event.target.closest('a,button,input,select,textarea,label,summary,[popover]')||String(getSelection()).length)return;const link=row.querySelector('.staff-primary');if(!link)return;if(event.ctrlKey||event.metaKey)window.open(link.href,'_blank','noopener');else location.href=link.href;}));
 
 document.querySelectorAll('[data-platform-row]').forEach(row=>row.addEventListener('click',event=>{if(event.defaultPrevented||event.button!==0||event.target.closest('a,button,input,select,textarea,label,summary,[popover]')||String(getSelection()).length)return;const link=row.querySelector('.platform-primary');if(!link)return;if(event.ctrlKey||event.metaKey)window.open(link.href,'_blank','noopener');else location.href=link.href;}));
+
+document.querySelectorAll('[data-doctor-login]').forEach(toggle => {
+    const fields = toggle.form.querySelector('[data-login-fields]');
+    const sync = () => {
+        fields.hidden = !toggle.checked;
+        fields.querySelectorAll('input').forEach(input => { input.disabled = !toggle.checked; });
+    };
+    toggle.addEventListener('change', sync);
+    sync();
+});

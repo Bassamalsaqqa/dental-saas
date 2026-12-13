@@ -6,7 +6,8 @@
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <script src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-picker.js')) ?>" defer></script>
-<?php $userEditing=false;
+<script src="<?= base_url('assets/js/studio-management.js') ?>?v=<?= esc(asset_version('assets/js/studio-management.js')) ?>" defer></script>
+<?php $userEditing=false; $doctorOnly=$doctorOnly??$fromHours;
 $back = $fromHours ? base_url('settings?tab=hours') : workflow_back('users',$return_to??null); ?>
 <header class="page-title-row">
 <div>
@@ -40,27 +41,29 @@ $back = $fromHours ? base_url('settings?tab=hours') : workflow_back('users',$ret
 </section>
 <?php endif; ?>
 
-<?php if ($fromHours && !$roles): ?>
+<?php if ($doctorOnly && !$roles): ?>
 <p class="form-notice" role="status"><?= esc(lang('DoctorScheduleSettings.noDoctorRole')) ?></p>
 <?php else: ?>
-<form action="<?= base_url($userEditing?'users/'.(int)$user->id.'/update':'users/store') ?>" method="POST" class="studio-form" <?= $fromHours?'':'data-user-create-form' ?>>
+<form action="<?= base_url($userEditing?'users/'.(int)$user->id.'/update':'users/store') ?>" method="POST" class="studio-form" <?= $doctorOnly?'':'data-user-create-form' ?>>
 <?= csrf_field() ?>
 <?php if ($fromHours): ?>
 <input type="hidden" name="from" value="hours">
+<?php elseif ($doctorOnly): ?>
+<input type="hidden" name="from" value="doctors">
 <?php elseif(!empty($return_to)): ?>
 <input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>">
 <?php endif; ?>
-<?= view('users/partials/studio_form',['doctorOnly'=>$fromHours,'userEditing'=>$userEditing,'editedUser'=>$userEditing?$user:null,'defaultRole'=>$defaultRole,'roles'=>$roles??[],'departments'=>$departments??[]]) ?>
+<?= view('users/partials/studio_form',['doctorOnly'=>$doctorOnly,'userEditing'=>$userEditing,'editedUser'=>$userEditing?$user:null,'defaultRole'=>$defaultRole,'roles'=>$roles??[],'departments'=>$departments??[]]) ?>
 <footer class="form-actions">
 <a href="<?= esc($back,'attr') ?>" class="button secondary">
 <?= esc(lang('UserRole.cancel')) ?>
 </a>
 <button type="submit" class="button primary">
-<?= esc(lang($fromHours ? 'DoctorScheduleSettings.addDoctor' : 'UserRole.createUser')) ?>
+<?= esc(lang($doctorOnly ? 'DoctorScheduleSettings.addDoctor' : 'UserRole.createUser')) ?>
 </button>
 </footer>
 </form>
-<?php if(!$fromHours): ?>
+<?php if(!$doctorOnly): ?>
 <?= view('components/email_check_script',['emailCheckUrl'=>base_url('users/check-email')]) ?>
 <?php endif; ?>
 <?php endif ?>

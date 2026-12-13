@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'hireDate' => 'تاريخ التعيين',
     'accountInformation' => 'معلومات الحساب',
     'accountSecurity' => 'أمان الحساب',
     'actions' => 'الإجراءات',
