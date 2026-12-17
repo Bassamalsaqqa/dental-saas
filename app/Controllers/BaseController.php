@@ -168,7 +168,7 @@ abstract class BaseController extends Controller
 
             $nav->push($label, $currentUrl);
         } catch (\Throwable $e) {
-            log_message('error', 'Navigation track error: ' . $e->getMessage());
+            log_message('error', 'Navigation track error: event=NAVIGATION_TRACK_FAILED');
         }
     }
 
@@ -586,7 +586,7 @@ abstract class BaseController extends Controller
         try {
             service('navigation')->completeWorkflow();
         } catch (\Throwable $e) {
-            log_message('error', 'Navigation workflow completion failed: ' . $e->getMessage());
+            log_message('error', 'Navigation workflow completion failed: event=NAVIGATION_COMPLETION_FAILED');
         }
 
         $returnTo = $returnToOverride;
@@ -620,7 +620,7 @@ abstract class BaseController extends Controller
 
             date_default_timezone_set($timezone);
         } catch (\Throwable $e) {
-            log_message('error', 'Timezone initialization failed: ' . $e->getMessage());
+            log_message('error', 'Timezone initialization failed: event=TIMEZONE_INIT_FAILED');
             date_default_timezone_set('UTC');
         }
     }

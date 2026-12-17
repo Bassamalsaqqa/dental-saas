@@ -4314,6 +4314,8 @@ class Finance extends BaseController
 
     public function testFinancesData()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         try {
             // S4-02c: Fail closed if clinic context is missing
             $clinicId = session()->get('active_clinic_id');

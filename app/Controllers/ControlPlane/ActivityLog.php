@@ -159,7 +159,7 @@ class ActivityLog extends BaseController
 
             return array_map([$this, 'formatActivity'], $activities);
         } catch (\Exception $e) {
-            log_message('error', 'Failed to fetch CP activities: ' . $e->getMessage());
+            log_message('error', 'Failed to fetch CP activities: event=CP_ACTIVITY_FETCH_FAILED');
             return [];
         }
     }

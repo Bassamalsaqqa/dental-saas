@@ -231,7 +231,7 @@ class ActivityLog extends BaseController
             // Format activities for display
             return array_map([$this, 'formatActivity'], $activities);
         } catch (\Exception $e) {
-            log_message('error', 'Failed to fetch activities: ' . $e->getMessage());
+            log_message('error', 'Failed to fetch activities: event=ACTIVITY_FETCH_FAILED');
             return [];
         }
     }
@@ -266,7 +266,7 @@ class ActivityLog extends BaseController
 
             return $builder->countAllResults();
         } catch (\Exception $e) {
-            log_message('error', 'Failed to count activities: ' . $e->getMessage());
+            log_message('error', 'Failed to count activities: event=ACTIVITY_COUNT_FAILED');
             return 0;
         }
     }
@@ -404,7 +404,7 @@ class ActivityLog extends BaseController
 
             return $this->activityLogModel->getFiltersByClinic($clinicId);
         } catch (\Exception $e) {
-            log_message('error', 'Failed to fetch filters: ' . $e->getMessage());
+            log_message('error', 'Failed to fetch filters: event=ACTIVITY_FILTERS_FAILED');
             return [
                 'entity_types' => [],
                 'actions' => []

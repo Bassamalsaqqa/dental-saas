@@ -317,6 +317,8 @@ class Patient extends BaseController
      */
     public function testSimple()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         try {
             log_message('debug', 'Patient testSimple method called');
             
@@ -1719,6 +1721,8 @@ class Patient extends BaseController
 
     public function testAjax()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         $this->response->setContentType('application/json');
         return $this->response->setJSON([
             'success' => true,
@@ -1732,6 +1736,8 @@ class Patient extends BaseController
      */
     public function testDataTables()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         try {
             $this->response->setContentType('application/json');
             
@@ -1778,6 +1784,8 @@ class Patient extends BaseController
      */
     public function testEndpoint()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         $this->response->setContentType('application/json');
         
         // Test if we can get patients from database
@@ -1841,6 +1849,8 @@ class Patient extends BaseController
      */
     public function testDatabase()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         try {
             $this->response->setContentType('application/json');
             

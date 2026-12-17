@@ -1,4 +1,12 @@
 <?php
+
+ini_set('display_errors', '0');
+if (version_compare(PHP_VERSION, '8.2', '<')) {
+    header('HTTP/1.1 503 Service Unavailable', true, 503);
+    echo 'Service unavailable.';
+    exit(1);
+}
+
 // Shim for missing intl extension Locale class
 if (!class_exists('Locale')) {
     class Locale
@@ -14,35 +22,11 @@ if (!class_exists('Locale')) {
     }
 }
 
-// Force development mode for debugging
-error_reporting(E_ALL);
-ini_set('display_errors', 1);
-
 // Load polyfills for missing PHP extensions
 require __DIR__ . '/../app/Config/Polyfills.php';
 
 use CodeIgniter\Boot;
 use Config\Paths;
-
-/*
- *---------------------------------------------------------------
- * CHECK PHP VERSION
- *---------------------------------------------------------------
- */
-
-$minPhpVersion = '8.2'; // If you update this, don't forget to update `spark`.
-if (version_compare(PHP_VERSION, $minPhpVersion, '<')) {
-    $message = sprintf(
-        'Your PHP version must be %s or higher to run CodeIgniter. Current version: %s',
-        $minPhpVersion,
-        PHP_VERSION,
-    );
-
-    header('HTTP/1.1 503 Service Unavailable.', true, 503);
-    echo $message;
-
-    exit(1);
-}
 
 /*
  *---------------------------------------------------------------

@@ -275,7 +275,7 @@ final class SanitizingFileHandlerTest extends CIUnitTestCase
             'trace' => render_backtrace([]),
         ]);
 
-        // Behavioral negative controls: non-DB critical exceptions & ordinary app logs must NOT be dropped or misclassified
+        // Summarize non-DB exceptions while preserving safe application events.
         $appEx = new \RuntimeException('NON_DB_APP_CRITICAL_VISIBLE');
         $logger->critical(\RuntimeException::class . ": {message}\n{routeInfo}\nin {exFile} on line {exLine}.\n{trace}", [
             'message' => $appEx->getMessage(),
@@ -298,7 +298,32 @@ final class SanitizingFileHandlerTest extends CIUnitTestCase
             'Database exception failed: event=FRAMEWORK_DB_EXCEPTION_FAILED exception=CodeIgniter\\Database\\Exceptions\\DatabaseException',
             $disk
         );
-        self::assertStringContainsString('RuntimeException: NON_DB_APP_CRITICAL_VISIBLE', $disk);
+        self::assertStringNotContainsString('NON_DB_APP_CRITICAL_VISIBLE', $disk);
+        self::assertStringContainsString('event=FRAMEWORK_EXCEPTION_FAILED cause=0', $disk);
         self::assertStringContainsString('App note mentioning mysqli_sql_exception without framework exception format: event=APP_NOTE_OK', $disk);
+    }
+
+    public function testChainedMalformedAndSensitiveDiagnosticsDoNotReachDisk(): void
+    {
+        $logger = $this->createProductionEquivalentLogger();
+        foreach ([
+            "RuntimeException: PRIVATE\r\n[Method: POST, Route: patient/PRIVATE]\nin PRIVATE on line 1.\n 1 PRIVATE",
+            "[Caused by] Vendor\\Failure: PRIVATE\rin PRIVATE",
+            "Error: PRIVATE\xff",
+            "PRIVATE\ntruncated",
+            'Error connecting to the database: PRIVATE: failed',
+            'event=FETCH_FAILED https://user:PRIVATE@example.invalid/?token=PRIVATE',
+            '{"password":"PRIVATE"}',
+            'Authorization: Bearer PRIVATE',
+            'request={"phone":"PRIVATE"}',
+            'Stack trace: #0 PRIVATE',
+        ] as $diagnostic) {
+            $logger->error($diagnostic);
+            $logger->critical($diagnostic);
+        }
+        $disk = $this->readAllTempLogs();
+        self::assertStringNotContainsString('PRIVATE', $disk);
+        self::assertStringContainsString('event=FRAMEWORK_EXCEPTION_FAILED cause=1', $disk);
+        self::assertStringContainsString('event=SENSITIVE_DIAGNOSTIC_SUPPRESSED', $disk);
     }
 }

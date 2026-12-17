@@ -6,6 +6,8 @@ class PrescriptionTest extends BaseController
 {
     public function index()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         $data = [
             'title' => 'Prescription Management - Test',
             'prescriptions' => [],

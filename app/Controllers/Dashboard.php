@@ -158,6 +158,8 @@ class Dashboard extends BaseController
 
     public function testChartData()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         return $this->response->setJSON(['test' => 'success', 'message' => 'Chart data endpoint is working']);
     }
 

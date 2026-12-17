@@ -2,6 +2,13 @@
 
 ## Revision B · December 17
 
+### SEC-04/08 · DX-03 · F08/F27 · December 18 · Partial
+
+- From c0d970bf, both PHP entries suppress early display. Generic incompatible-version response precedes polyfills. CI4 development boot unchanged. CI4 Debug Exceptions logs the outer failure and previous causes before rendering. Application file handler now summarizes multiline and malformed diagnostics, bounds DB connection metadata and suppresses recognizable sensitive fields. Fixed events replace raw exception messages in tenant and Control Plane ActivityLog and BaseController. Existing DebugController guardrail observation moved six lines, same expression.
+- Tracked app, public, scripts, tests and route checks found no explicit diagnostic routes. Routing autoRoute false. DebugController, TestAuth, DashboardTest, DashboardBasic, SessionTest, PrescriptionTest and UsersTest now require CLI testing, as do Patient testSimple/testAjax/testDataTables/testEndpoint/testDatabase, Finance testFinancesData, Examination testDataTables/debugDataTables/createSampleData and Dashboard testChartData. Also guarded Reports test. B09 calls testSimple directly. Dashboard getChartData and permission-protected Settings testWhatsAppChannel POST remain distinct. Commands, root rewrite overlay and public/app untouched. No deletion or external consumer assumptions.
+- Private December synthetic copy, owned loopback PIDs, live datadir/3307, check-only EXISTS and independent disposable marker verified. GET-only local PHP server with production boot and private writable returned 404 on 20 action paths plus lowercase patient/testSimple and app/Controllers/Patient.php, 302 on dashboard/chart-data, 404 on GET of POST-only settings action. Direct production guard probes denied all 20 plus debug constructor before work. Copied entries with simulated old version returned only generic 503. Synthetic chained failure returned 500 and two bounded events on disk. DiagnosticContainment, SanitizingFileHandler and B09DiagnosticPrivacy passed 26 tests / 807 assertions. Guardrails passed.
+- Next review remaining free-text log producers including Auth, Dashboard and Finance, host logs/retention and effective Apache denial rules under separate authorization. Local router cannot certify host rewrites, SPA provenance, storage, toolbar or deployment. No activation, migration, dispatch or production access.
+
 ### OPS-02/04 and FIN · Reopened evidence and document corrections · December 18
 
 These checks from 1daaac5a supersede the extracted fields, invalid proposal, ordinary locked edit as evidence of disabled amendments and pre-execution SQL trace in the earlier 1873839c / 4a54efa6 / 6170d723 entries.

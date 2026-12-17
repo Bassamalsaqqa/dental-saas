@@ -912,6 +912,8 @@ class Examination extends BaseController
 
     public function testDataTables()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         // Simple test to verify the endpoint works
         return $this->response->setJSON([
             'draw' => 1,
@@ -924,6 +926,8 @@ class Examination extends BaseController
 
     public function debugDataTables()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         try {
             $clinicId = session()->get('active_clinic_id');
             if (!$clinicId) {
@@ -949,6 +953,8 @@ class Examination extends BaseController
 
     public function createSampleData()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         try {
             $clinicId = session()->get('active_clinic_id');
             if (!$clinicId) {

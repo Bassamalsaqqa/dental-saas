@@ -6,6 +6,8 @@ class DashboardTest extends BaseController
 {
     public function index()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         // Simple dashboard without complex model calls
         $data = [
             'title' => 'Dental Management Dashboard - Test',

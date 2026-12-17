@@ -1,4 +1,4 @@
 # Exact legacy observations, never tenant authorization exceptions.
-# DebugController is not routed; its public actions first require global_mode and canonical isSuperAdmin.
+# DebugController is not routed; its CLI-test-only public actions require global_mode and canonical isSuperAdmin.
 # This value only reports IonAuth identity for debugging and grants no authority.
-app/Controllers/DebugController.php:88:                $info['ionauth_admin'] = $this->ionAuth->isAdmin();
+app/Controllers/DebugController.php:94:                $info['ionauth_admin'] = $this->ionAuth->isAdmin();

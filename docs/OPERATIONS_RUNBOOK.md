@@ -2,6 +2,12 @@
 
 Check [installed production and recovery](PROJECT_STATE.md) first. Do not repeat completed migrations. Earlier release helpers and pre-expansion source are unsafe for the expanded database.
 
+## Diagnostic containment
+
+Keep PHP display_errors and display_startup_errors off at the host, including before PHP can parse either front controller. Confirm production environment, CI_DEBUG off, toolbar absent, auto-routing off and private writable/logs available. Both entry paths suppress early display. CI4 development boot deliberately re-enables it. An incompatible runtime should return generic 503. Never downgrade a live host to probe this.
+
+For release verification use an owned synthetic copy and the test preflight below. Check 404 on legacy diagnostic names, denied app source paths and guarded dashboard access. Verify the effective host overlay separately under release authorization. Do not expose diagnostic routes or submit sample creation or messaging. Inject synthetic failures only in a private harness. Expect FRAMEWORK_EXCEPTION_FAILED with cause flag and bounded class, FRAMEWORK_DB_* or SENSITIVE_DIAGNOSTIC_SUPPRESSED. Correlate by event and time. Keep raw exceptions, URLs, request bodies and traces out of support tickets. Check server/access logs and retention separately. Application filtering cannot protect upstream logs or arbitrary free text.
+
 ## Database
 
 The migration commands below are ONLY for explicitly authorized isolated disposable environments. At the 2026-11-05 checkpoint, local business MySQL was stopped and earlier synthetic environments retired; recheck readiness. Do not migrate production or the local business database as routine verification. The dump command requires separate authorization for its named business source; it is not a synthetic test command. This runbook does not authorize any of these actions.

@@ -5,23 +5,23 @@ namespace App\Libraries;
 use CodeIgniter\Log\Handlers\FileHandler;
 
 /**
- * File log handler that summarizes recognized framework database failure
+ * File log handler that summarizes framework and sensitive failure
  * diagnostics before writing to disk while preserving structured app logs.
  */
 class SanitizingFileHandler extends FileHandler
 {
     public function handle($level, $message): bool
     {
-        $sanitized = $this->sanitizeFrameworkDatabaseDiagnostic((string) $level, (string) $message);
+        $sanitized = $this->sanitizeDiagnostic((string) $level, (string) $message);
 
         return parent::handle($level, $sanitized);
     }
 
-    private function sanitizeFrameworkDatabaseDiagnostic(string $level, string $message): string
+    private function sanitizeDiagnostic(string $level, string $message): string
     {
         $normalizedLevel = strtolower($level);
 
-        if (in_array($normalizedLevel, ['error', 'critical'], true)) {
+        if (in_array($normalizedLevel, ['error', 'critical', 'alert', 'emergency'], true)) {
             if (preg_match(
                 '/\A(?:\[Caused by\]\s+)?(?P<exClass>(?:mysqli_sql_exception|CodeIgniter\\\\Database\\\\Exceptions\\\\DatabaseException)):\s.*?\r?\nin (?P<exFile>[^\r\n]+) on line (?P<exLine>\d+)\.(?:\r?\n(?:\s*1\s+(?P<trace>.*))?)?\z/s',
                 $message,
@@ -49,8 +49,8 @@ class SanitizingFileHandler extends FileHandler
                 );
             }
 
-            if ($normalizedLevel === 'error' && str_starts_with($message, 'Error connecting to the database: ')) {
-                if (preg_match('/^Error connecting to the database:\s+([A-Za-z_\\\\][A-Za-z0-9_\\\\]*):/', $message, $connMatches) === 1) {
+            if (str_starts_with($message, 'Error connecting to the database: ')) {
+                if (preg_match('/^Error connecting to the database:\s+(mysqli_sql_exception|PDOException|CodeIgniter\\\\Database\\\\Exceptions\\\\DatabaseException):/', $message, $connMatches) === 1) {
                     return sprintf(
                         'Database connection failed: event=FRAMEWORK_DB_CONNECTION_FAILED exception=%s',
                         $connMatches[1]
@@ -59,9 +59,23 @@ class SanitizingFileHandler extends FileHandler
 
                 return 'Database connection failed: event=FRAMEWORK_DB_CONNECTION_FAILED';
             }
+
+            // CI4 expands context before dispatch. Never reconstruct metadata
+            // from route, message, file or trace (including forged frames).
+            $cause = str_starts_with($message, '[Caused by]');
+            if ($cause || strpbrk($message, "\r\n\0") !== false
+                || preg_match('/\A\s*[\w\\\\]*(?:Exception|Error|Throwable)\s*:/i', $message) === 1) {
+                $class = explode(':', $cause ? substr($message, 12) : $message, 2)[0];
+                $known = ['RuntimeException', 'LogicException', 'InvalidArgumentException', 'TypeError', 'Error', 'ErrorException'];
+                return 'event=FRAMEWORK_EXCEPTION_FAILED cause=' . (int) $cause
+                    . ' exception=' . (in_array($class, $known, true) ? $class : 'other');
+            }
+
+            if (preg_match('~://|(?:authorization|cookie|password|passwd|pwd|secret|token|api[_-]?key|session(?:_id)?|email|phone|patient(?:_name)?|diagnosis|request|payload|csrf|query|body|headers?|post|get|address|notes?)["\x27]?\s*[:=]|\bBearer\s+|Stack trace:|#\d+\s+~i', $message) !== 0) {
+                return 'event=SENSITIVE_DIAGNOSTIC_SUPPRESSED';
+            }
         }
 
         return $message;
     }
-
 }

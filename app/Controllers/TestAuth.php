@@ -6,6 +6,8 @@ class TestAuth extends BaseController
 {
     public function index()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         echo "<h1>Ion Auth Test</h1>";
         
         try {
