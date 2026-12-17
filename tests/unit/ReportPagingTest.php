@@ -50,7 +50,9 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
         try {
             $first = $save();
             $second = $save();
-            self::assertNotSame($first['file_path'], $second['file_path']);
+            self::assertNotSame($first['id'], $second['id']);
+            self::assertSame(11, (new \App\Models\FileAttachmentModel())->getTotalSizeByClinic($this->clinic));
+            self::assertSame($first['file_path'], $second['file_path']);
             self::assertSame($first['file_hash'], $second['file_hash']);
             $model = $this->getMockBuilder(\App\Models\FileAttachmentModel::class)->onlyMethods(['find'])->getMock();
             $model->method('find')->willReturn(null);
@@ -63,7 +65,7 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
                     self::assertSame($fail ? 'Injected interruption' : 'Report metadata unavailable.', $e->getMessage());
                 }
                 self::assertSame(0, $this->db->transDepth);
-                self::assertCount(2, glob($directory . '/*'));
+                self::assertCount(1, glob($directory . '/*'));
                 self::assertSame(2, $this->db->table('file_attachments')->where('clinic_id', $this->clinic)->countAllResults());
                 self::assertSame('firstsecond', file_get_contents($root . '/' . $first['file_path']));
             }

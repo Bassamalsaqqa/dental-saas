@@ -156,6 +156,7 @@ class StorageService
         try {
             $bytes = 0;
             $hash = hash_init('md5');
+            $digest = hash_init('sha256');
             foreach ($chunks as $chunk) {
                 $length = strlen($chunk);
                 for ($offset = 0; $offset < $length; $offset += $written) {
@@ -165,17 +166,88 @@ class StorageService
                     }
                 }
                 hash_update($hash, $chunk);
+                hash_update($digest, $chunk);
                 $bytes += $length;
             }
             if (!$db->transStatus() || !$db->transCommit()) {
                 throw new \RuntimeException('Report snapshot failed.');
             }
-            return [$bytes, hash_final($hash)];
+            return [$bytes, hash_final($hash), hash_final($digest)];
         } finally {
             if ($db->transDepth > 0) {
                 $db->transRollback();
             }
         }
+    }
+
+    /** On success the caller owns the transaction until charge or publication commits. */
+    private function beginReportAdmission(\CodeIgniter\Database\BaseConnection $db, int $clinicId,
+        string $metric, int $delta, array $meta = []): void
+    {
+        if ($db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
+            throw new \RuntimeException('Report admission unavailable.');
+        }
+        try {
+            // Lock before the first consistent read, even when the usage row does not exist yet.
+            if (!$db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRow()) {
+                throw new \RuntimeException('Report clinic unavailable.');
+            }
+            try {
+                $result = $this->planGuard->assertQuota($clinicId, $metric, $delta, $meta);
+                if (($result['allowed'] ?? true) === false) {
+                    throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+                }
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $denial) {
+                // PlanGuard writes the denial audit on this connection.
+                if (!$db->transStatus() || !$db->transCommit()) {
+                    throw new \RuntimeException('Report denial audit unconfirmed.', 0, $denial);
+                }
+                throw $denial;
+            }
+            if (!$db->transStatus()) {
+                throw new \RuntimeException('Report quota check failed.');
+            }
+        } catch (\Throwable $error) {
+            if ($db->transDepth > 0) {
+                $db->transRollback();
+            }
+            throw $error;
+        }
+    }
+
+    private function commitReportAdmission(\CodeIgniter\Database\BaseConnection $db, string $stage): void
+    {
+        try {
+            if (!$db->transCommit()) {
+                throw new \RuntimeException("Report {$stage} commit unconfirmed.");
+            }
+        } finally {
+            // Release any surviving lock. A rollback here cannot disprove a lost commit response.
+            if ($db->transDepth > 0) {
+                $db->transRollback();
+            }
+        }
+    }
+
+    private function reusableReportName(int $clinicId, string $fileName, int $bytes, string $hash, string $digest): ?string
+    {
+        // Include retained paths. MD5 is only a metadata filter, never proof of content.
+        $row = db_connect()->query(
+            "SELECT file_name, file_path FROM file_attachments
+             WHERE clinic_id = ? AND entity_type = 'report' AND entity_id = 0
+               AND file_hash = ? AND file_size = ? AND BINARY original_name = ?
+             ORDER BY id DESC LIMIT 1",
+            [$clinicId, $hash, $bytes, $fileName]
+        )->getRowArray();
+        $name = $row['file_name'] ?? '';
+        if (!preg_match('/^[a-f0-9]{32}_/', $name) || substr($name, 33) !== basename($fileName)
+            || $row['file_path'] !== 'clinic_' . $clinicId . DIRECTORY_SEPARATOR . $name) {
+            return null;
+        }
+        $path = $this->getAbsolutePath($row);
+        clearstatcache(true, $path);
+        return !is_link($path) && is_file($path) && filesize($path) === $bytes
+            && hash_file('sha256', $path) === $digest ? $name : null;
     }
 
     /** Only committed attachment metadata makes a private report downloadable. */
@@ -186,7 +258,10 @@ class StorageService
             'html' => 'text/html',
             'csv', 'excel' => 'text/csv',
         };
-        $this->planGuard->assertFeature($clinicId, 'exports.enabled');
+        $feature = $this->planGuard->assertFeature($clinicId, 'exports.enabled');
+        if (($feature['allowed'] ?? true) === false) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
         $tenant = 'clinic_' . $clinicId;
         $directory = $this->basePath . DIRECTORY_SEPARATOR . $tenant;
         if ((!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory))
@@ -208,7 +283,7 @@ class StorageService
                 if (!$identity || !chmod($path, 0600)) {
                     throw new \RuntimeException('Report permissions failed.');
                 }
-                [$bytes, $hash] = $this->writeReportSnapshot($db, $stream, $chunks);
+                [$bytes, $hash, $digest] = $this->writeReportSnapshot($db, $stream, $chunks);
                 if (!$bytes || !fflush($stream) || !fsync($stream) || fstat($stream)['size'] !== $bytes) {
                     throw new \RuntimeException('Incomplete report.');
                 }
@@ -218,15 +293,16 @@ class StorageService
                 }
             }
 
-            $this->planGuard->assertQuota($clinicId, 'exports', 1);
+            // A later storage denial or metadata failure must not refund a monthly use.
+            $this->beginReportAdmission($db, $clinicId, 'exports', 1);
+            $this->commitReportAdmission($db, 'charge');
             $entity = ['entity_type'=>'report', 'entity_id'=>0, 'purpose'=>$purpose];
-            $this->planGuard->assertQuota($clinicId, 'storage_gb', $bytes, $entity);
-            if ($db->transDepth !== 0 || !$db->transBegin()) {
-                throw new \RuntimeException('Report metadata transaction unavailable.');
-            }
-            // Keep the file if the database cannot confirm rollback or commit.
-            $remove = false;
+            $this->beginReportAdmission($db, $clinicId, 'storage_gb', $bytes, $entity);
             try {
+                $reuse = $this->reusableReportName($clinicId, $fileName, $bytes, $hash, $digest);
+                // Only a newly referenced file needs preservation on uncertain commit.
+                $remove = $reuse !== null;
+                $name = $reuse ?? $name;
                 $id = $this->attachmentModel->insert($entity + [
                     'clinic_id'=>$clinicId, 'file_name'=>$name, 'original_name'=>$fileName,
                     'file_path'=>$tenant . DIRECTORY_SEPARATOR . $name, 'mime_type'=>$mime,
@@ -237,12 +313,10 @@ class StorageService
                     throw new \RuntimeException('Report metadata unavailable.');
                 }
             } catch (\Throwable $error) {
-                $remove = $db->transRollback();
+                $remove = $db->transRollback() || $remove;
                 throw $error;
             }
-            if (!$db->transCommit()) {
-                throw new \RuntimeException('Report metadata commit unconfirmed.');
-            }
+            $this->commitReportAdmission($db, 'metadata');
             return $attachment;
         } finally {
             clearstatcache(true, $path);
