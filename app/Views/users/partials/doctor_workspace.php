@@ -5,7 +5,7 @@ $page = $workspace['page'];
 ?>
 <nav class="doctor-tabs" data-doctor-context="<?= (int) session('active_clinic_id') ?>-<?= (int) $viewedUser->id ?>-<?= (int) ($current_user->id ?? 0) ?>" aria-label="<?= esc($name, 'attr') ?>">
     <?php foreach ($workspace['tabs'] as $key): ?>
-        <a data-section="<?= esc($key, 'attr') ?>" class="button <?= $tab === $key ? 'primary' : 'secondary' ?>" <?= $tab === $key ? 'aria-current="page"' : '' ?> href="<?= esc($url($key), 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.tabs.'.$key)) ?></a>
+        <a data-section="<?= esc($key, 'attr') ?>" class="button <?= $tab === $key ? 'primary' : 'secondary' ?>" <?= $tab === $key ? 'aria-current="page"' : '' ?> href="<?= esc($url($key, $tab === $key ? $page : 1), 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.tabs.'.$key)) ?></a>
     <?php endforeach ?>
 </nav>
 <div role="status" data-doctor-status data-loading="<?= esc(lang('Studio.loadingList'), 'attr') ?>" data-error="<?= esc(lang('Studio.requestFailed'), 'attr') ?>" hidden></div>

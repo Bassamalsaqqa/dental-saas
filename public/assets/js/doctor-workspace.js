@@ -15,7 +15,7 @@
     let current = initial;
     initial = null;
 
-    function discardFinance(revoked = false) {
+    function discardFinance() {
         const panel = panels.get('finance');
         panel?.remove();
         panels.delete('finance');
@@ -23,7 +23,21 @@
         const dialog = document.getElementById('staff-payout-dialog');
         dialog?.close();
         dialog?.remove();
-        if (revoked) nav.querySelector('[data-section="finance"]')?.remove();
+    }
+
+    function reconcileFinance(doc) {
+        const authorized = doc.querySelector('.doctor-tabs [data-section="finance"]');
+        let link = links.find(item => item.dataset.section === 'finance');
+        if (!authorized) {
+            link?.remove();
+            discardFinance();
+            return;
+        }
+        if (!link) {
+            link = authorized;
+            links.push(link);
+        }
+        if (!link.isConnected) nav.insertBefore(link, nav.querySelector('[data-section="profile"]'));
     }
     let pending;
 
@@ -75,16 +89,15 @@
             const doc = new DOMParser().parseFromString(html, 'text/html');
             const panel = doc.querySelector('[data-doctor-panel]');
             if (doc.querySelector('.doctor-tabs')?.dataset.doctorContext !== nav.dataset.doctorContext
-                || panel?.dataset.doctorPanel !== tab || panel.dataset.page !== page
-                || doc.documentElement.lang !== document.documentElement.lang) throw Error();
-            if (!doc.querySelector('.doctor-tabs [data-section="finance"]')) {
-                discardFinance(true);
-                if (tab === 'finance') throw Error();
-            }
+                || !panel || doc.documentElement.lang !== document.documentElement.lang) throw Error();
+            reconcileFinance(doc);
+            if (panel.dataset.doctorPanel !== tab || panel.dataset.page !== page || !link.isConnected) throw Error();
             if (tab === 'finance') {
-                if (!link.isConnected) nav.append(link);
                 const dialog = doc.getElementById('staff-payout-dialog');
-                if (dialog) nav.after(dialog);
+                if (dialog) {
+                    nav.after(dialog);
+                    dialog.dispatchEvent(new Event('studio:dialog-mounted', {bubbles: true}));
+                }
             }
             const restoreFocus = !traversing && document.activeElement === focused;
             mounted?.remove();
@@ -95,7 +108,7 @@
             display(panel, link, url, traversing, restoreFocus);
         } catch {
             if (controller.signal.aborted) return;
-            discardFinance(true);
+            discardFinance();
             status.textContent = status.dataset.error;
             retry.hidden = false;
             retry.onclick = () => visit(url, traversing);

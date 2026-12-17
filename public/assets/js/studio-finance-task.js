@@ -70,7 +70,7 @@
     if (!form || modal.open) return;
     const task = state(form);
     if (task.phase !== 'idle') return;
-    task.opener = trigger || document.activeElement;
+    task.opener = trigger?.closest('.workspace-action-menu')?.querySelector('[popovertarget]') || trigger || document.activeElement;
     const history = form.querySelector('[data-finance-reconcile]');
     const url = history?.getAttribute('href') ? new URL(history.href, location.href) : null;
     task.historyUrl = url && url.origin === location.origin && !url.username && !url.password && /\/finance\/[1-9]\d*\/?$/.test(url.pathname) ? url.href : null;
@@ -162,7 +162,10 @@
       form.removeAttribute('aria-busy');
     }
   }
-  for (const modal of document.querySelectorAll('dialog[data-finance-modal-root]')) {
+  const boundModals = new WeakSet();
+  function bindModal(modal) {
+    if (boundModals.has(modal)) return;
+    boundModals.add(modal);
     for (const eventName of ['cancel','studio:request-close']) modal.addEventListener(eventName, event => {
       event.preventDefault();
       requestClose(modal.id);
@@ -197,6 +200,10 @@
       if (opener?.isConnected) requestAnimationFrame(() => opener.focus());
     });
   }
+  document.querySelectorAll('dialog[data-finance-modal-root]').forEach(bindModal);
+  document.addEventListener('studio:dialog-mounted', event => {
+    if (event.target.matches('dialog[data-finance-modal-root]')) bindModal(event.target);
+  });
   window.addEventListener('beforeunload', event => {
     const protectedTask = Array.from(document.querySelectorAll('dialog[data-finance-modal-root] form')).some(form => {
       const task = state(form);

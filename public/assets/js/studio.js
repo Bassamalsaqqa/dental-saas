@@ -23,7 +23,14 @@ bindDoctorControls(document);
 document.addEventListener('studio:doctor-panel', event => bindDoctorControls(event.target));
 }
 
-$$('dialog').forEach(d=>{ $$('[data-close]',d).forEach(button=>button.addEventListener('click',()=>requestDialogClose(d)));d.addEventListener('click',e=>{if(e.target===d){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)requestDialogClose(d);}});d.addEventListener('close',()=>{const opener=dialogOpeners.get(d);if(opener?.isConnected)opener.focus();});d.addEventListener('keydown',e=>{if(e.key!=='Tab')return;const all=focusable(d);if(!all.length)return;const first=all[0],last=all.at(-1);if(e.shiftKey&&(document.activeElement===first||document.activeElement===d)){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}});});
+const boundDialogs = new WeakSet();
+function bindDialog(d) {
+    if (boundDialogs.has(d)) return;
+    boundDialogs.add(d);
+    $$('[data-close]',d).forEach(button=>button.addEventListener('click',()=>requestDialogClose(d)));d.addEventListener('click',e=>{if(e.target===d){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)requestDialogClose(d);}});d.addEventListener('close',()=>{const opener=dialogOpeners.get(d);if(opener?.isConnected)opener.focus();});d.addEventListener('keydown',e=>{if(e.key!=='Tab')return;const all=focusable(d);if(!all.length)return;const first=all[0],last=all.at(-1);if(e.shiftKey&&(document.activeElement===first||document.activeElement===d)){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}});
+}
+$$('dialog').forEach(bindDialog);
+document.addEventListener('studio:dialog-mounted', event => bindDialog(event.target));
 document.addEventListener('keydown',e=>{if(e.defaultPrevented)return;if(e.key==='Escape'){const d=document.activeElement?.closest('dialog[open]')||$$('dialog[open]').at(-1);if(d){e.preventDefault();requestDialogClose(d);return;}}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&$('[data-dialog="search-dialog"]')){e.preventDefault();openDialog('search-dialog',$('[data-dialog="search-dialog"]'));}});
 const popoverAnchors=new Map();
 $$('[popovertarget]').forEach(trigger=>{const p=document.getElementById(trigger.getAttribute('popovertarget'));if(!p)return;popoverAnchors.set(p,trigger);p.addEventListener('beforetoggle',e=>{if(e.newState==='open'){positionPopover(p,trigger);if(p.id==='notification-menu')loadNotifications();}});});
