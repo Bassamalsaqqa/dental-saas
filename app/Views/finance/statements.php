@@ -22,6 +22,9 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
         <?php endif ?>
     </header>
     <?= view('components/studio_workflow_navigation', ['workflowArea' => 'money']) ?>
+    <?php if ($notice = session()->getFlashdata('salary_reselect')): ?>
+        <p class="form-notice form-notice--error" role="alert"><?= esc($notice) ?></p>
+    <?php endif ?>
     <form class="analysis-period" method="get" action="<?= site_url('finance/statements') ?>">
         <div class="form-field">
             <label for="statement-kind"><?= esc(lang('Finance.statementAccountType')) ?></label>

@@ -14,6 +14,28 @@ final class FinanceStatementReadService
     {
     }
 
+    /** Keep exact legacy payee bytes private, including for low-entropy names.
+     * A new session requires reselection. Numeric and old dated links can still
+     * establish a selection, but every generated continuation carries this tag.
+     */
+    public static function salaryTag(int $clinic, string $name): string
+    {
+        $key = session('statement_salary_secret');
+        if (!is_string($key) || $key === '') {
+            $key = bin2hex(random_bytes(32));
+            session()->set('statement_salary_secret', $key);
+        }
+        return hash_hmac('sha256', $clinic . ':' . $name, $key);
+    }
+
+    private function bindSalaryGroups(int $clinic, array $groups): array
+    {
+        foreach ($groups as &$group) {
+            $group['key'] .= '-' . self::salaryTag($clinic, $group['name']);
+        }
+        return $groups;
+    }
+
     /** A renamed bill can represent two distinct legacy groups in one period. */
     private function salaryGroups(int $clinic, string $through, ?string $opening, ?int $id,
         string $query, int $offset, int $limit): ?array
@@ -77,7 +99,7 @@ final class FinanceStatementReadService
             if ($asOf !== null) {
                 $found = $this->salaryGroups($clinic, $asOf, $opening, $id, $query, $offset, $limit);
                 if ($found !== null || $exactDate) {
-                    return $found ?? [];
+                    return $this->bindSalaryGroups($clinic, $found ?? []);
                 }
                 // A later salary can be the selected account even when its period has no documents.
             }
@@ -87,14 +109,14 @@ final class FinanceStatementReadService
                 ->where($employees->scope($clinic, 'finances.id', null), null, false)
                 ->where("TRIM(COALESCE(counterparty_name, '')) <> ''", null, false);
             if ($id !== null) {
-                return $builder->select("id, counterparty_name name, CONCAT('salary-9999-12-31-',id) AS `key`", false)->where('id', $id)->get()->getResultArray();
+                return $this->bindSalaryGroups($clinic, $builder->select("id, counterparty_name name, CONCAT('salary-9999-12-31-',id) AS `key`", false)->where('id', $id)->get()->getResultArray());
             }
             if ($query !== '') {
                 $builder->like('counterparty_name', $query);
             }
-            return $builder->select("MIN(id) id, MIN(counterparty_name) name, CONCAT('salary-9999-12-31-',MIN(id)) AS `key`", false)
+            return $this->bindSalaryGroups($clinic, $builder->select("MIN(id) id, MIN(counterparty_name) name, CONCAT('salary-9999-12-31-',MIN(id)) AS `key`", false)
                 ->groupBy('BINARY counterparty_name', false)->orderBy('name')->orderBy('id')
-                ->limit($limit, $offset)->get()->getResultArray();
+                ->limit($limit, $offset)->get()->getResultArray());
         }
 
         $name = "TRIM(CONCAT_WS(' ', first_name, last_name))";
@@ -182,12 +204,14 @@ final class FinanceStatementReadService
 
     /** Resolve the heading, historical payee and current action currency in the detail snapshot. */
     public function selectedStatement(int $clinic, string $kind, int $id, ?string $anchor, string $start,
-        string $end, bool $withSettlements, ?int $page, int $eventPage, string $currency, ?callable $emit): array
+        string $end, bool $withSettlements, ?int $page, int $eventPage, string $currency, ?callable $emit,
+        ?string $salaryTag = null): array
     {
-        return $this->snapshot(function () use ($clinic, $kind, $id, $anchor, $start, $end, $withSettlements,
+        return $this->snapshot(function () use ($clinic, $kind, $id, $anchor, $salaryTag, $start, $end, $withSettlements,
             $page, $eventPage, $currency, $emit) {
             $account = $this->accounts($clinic, $kind, '', $id, $anchor ?? $end, exactDate: $anchor !== null)[0] ?? null;
-            if (!$account) {
+            if (!$account || ($kind === 'salary' && $salaryTag !== null
+                && !hash_equals(self::salaryTag($clinic, $account['name']), $salaryTag))) {
                 return [];
             }
             $scope = $kind === 'salary' ? $account['name'] : (int) $account['id'];

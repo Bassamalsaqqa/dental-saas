@@ -12,7 +12,7 @@ $amount = static fn(?float $value): string => $value === null
             · <bdi><?= esc($statement_currency === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $statement_currency) ?></bdi>
         <?php endif ?>
     </p>
-    <p><?= esc($kind === 'provider' ? lang('Finance.statementProviderUnits') : lang('Finance.statementBaseUnits', ['currency' => $base_currency])) ?></p>
+    <p><?= esc($kind === 'provider' ? lang('Finance.statementProviderUnits') : lang('Finance.statementBaseUnits')) ?></p>
     <p><?= esc(lang('Finance.statementMovementHelp')) ?></p>
     <?php if ($kind === 'salary'): ?><p><?= esc(lang('Finance.statementSalaryHistory')) ?></p><?php endif ?>
     <?php if ($statement['totals']): ?>
@@ -62,7 +62,11 @@ $amount = static fn(?float $value): string => $value === null
                                 <td>
                                     <?php if (isset($current_settlements[$row['id']])): ?>
                                         <?php $action = $kind === 'provider' ? 'record-provider-payment-' . $row['id'] : 'record-payment'; ?>
-                                        <a class="button secondary" href="<?= esc(workflow_context_url('finance/' . $row['finance_id'], $statement_return) . '#' . $action, 'attr') ?>">
+                                        <?php $target = 'finance/' . $row['finance_id'];
+                                        if ($kind === 'salary') {
+                                            $target .= '?salary_group=' . substr($account['key'], -64);
+                                        } ?>
+                                        <a class="button secondary" href="<?= esc(workflow_context_url($target, $statement_return) . '#' . $action, 'attr') ?>">
                                             <?= esc(lang('Finance.recordPayment')) ?> <bdi><?= esc($current_settlements[$row['id']]) ?></bdi>
                                         </a>
                                     <?php endif ?>

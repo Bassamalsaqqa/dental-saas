@@ -1353,8 +1353,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $period = '?kind=salary&start_date=2026-12-01&end_date=2026-12-31';
         $lookup = $this->withSession(session()->get())->get('/finance/statements'.$period.'&lookup=accounts&q=Payee');
         $entries = json_decode($lookup->getJSON(), true, flags: JSON_THROW_ON_ERROR)['results'];
-        $key = 'salary-2026-11-30-'.$id;
-        self::assertSame(['salary-2026-12-31-'.$id, $key], array_column($entries, 'id'));
+        $legacy = 'salary-2026-11-30-'.$id;
+        $key = $entries[1]['id'];
+        self::assertMatchesRegularExpression('/^salary-2026-12-31-'.$id.'-[a-f0-9]{64}$/D', $entries[0]['id']);
+        self::assertMatchesRegularExpression('/^'.$legacy.'-[a-f0-9]{64}$/D', $key);
+        $oldLink = $this->withSession(session()->get())->get('/finance/statements?kind=salary&account='.$legacy);
+        self::assertStringContainsString('selected value="'.$key.'"', $oldLink->getBody());
         $numeric = $this->withSession(session()->get())->get('/finance/statements?kind=salary&account='.$id.'&end_date=2026-11-30');
         self::assertStringContainsString('selected value="'.$key.'"', $numeric->getBody());
         self::assertStringNotContainsString('#record-payment', $numeric->getBody());
@@ -1499,7 +1503,22 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame('Snapshot A', $frozen['account']['name']);
             self::assertSame(1000.0, $frozen['statement']['totals']['ILS']['closing']);
             self::assertSame([(int) $bill['id']], array_keys($frozen['statement']['current_settlements']));
+            $key = $frozen['account']['key'];
+            self::assertStringNotContainsString('Snapshot', $key);
+            $tag = substr($key, -64);
+            self::assertSame([], $read->selectedStatement(...[...$args, $tag]));
             self::assertSame('Snapshot B', $read->selectedStatement(...$args)['account']['name']);
+            $this->db->table('role_permissions')->insert(['role_id'=>$this->role, 'permission_id'=>
+                $this->db->table('permissions')->where(['module'=>'finance','action'=>'export'])->get()->getRow('id'), 'granted'=>1]);
+            $this->db->table('plans')->where('id', $this->plan)->update(['features_json'=>'{"exports":{"enabled":true}}']);
+            $this->login();
+            foreach (['', '/print', '/export'] as $suffix) {
+                $response = $this->withSession(session()->get())->get('/finance/statements'.$suffix.'?kind=salary&account='.$key.'&start_date=2026-01-01');
+                $response->assertRedirectTo('finance/statements?kind=salary');
+                self::assertSame(lang('Finance.statementSalaryReselect'), session()->getFlashdata('salary_reselect'));
+            }
+            $this->withSession(session()->get())->get('/finance/'.$bill['id'].'?salary_group='.$tag)
+                ->assertRedirectTo('finance/statements?kind=salary');
         } finally {
             \CodeIgniter\Events\Events::removeListener('DBQuery', $rename);
             $writer->close();
@@ -1547,6 +1566,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->clinic, ['timezone' => 'Asia/Hebron', 'currency' => 'USD'], $this->actor
         );
         self::assertTrue($change['success'], json_encode($change));
+        $screen = $this->withSession(session()->get())->get('/finance/statements?kind=salary&account='.$bill['id']);
+        self::assertStringContainsString(lang('Finance.statementBaseUnits'), $screen->getBody());
+        self::assertStringContainsString('>ILS<', $screen->getBody());
         $after = $read->statement($this->clinic, 'salary', 'Currency evidence payee', '2026-11-01', '2026-11-30', 'USD');
         self::assertArrayNotHasKey('USD', $after['totals']);
         self::assertSame(1000.0, $after['totals']['ILS']['closing']);

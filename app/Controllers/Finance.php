@@ -1820,6 +1820,14 @@ class Finance extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found');
         }
 
+        $salaryTag = $this->request->getGet('salary_group');
+        if ($salaryTag !== null && (!is_string($salaryTag)
+            || ($finance['expense_category'] ?? '') !== 'salaries'
+            || !hash_equals(FinanceStatementReadService::salaryTag((int) $clinicId, (string) $finance['counterparty_name']), $salaryTag)
+            || !(new FinanceStatementReadService($this->db))->accounts((int) $clinicId, 'salary', '', (int) $id))) {
+            return $this->reselectSalary();
+        }
+
         $projectedRows = $this->financeModel->withInvoiceCorrectionBalances([$finance], (int) $clinicId);
         $finance = $projectedRows[0];
 
@@ -2575,7 +2583,7 @@ class Finance extends BaseController
             return $day && $day->format('Y-m-d') === $date;
         };
         $salaryKey = $kind === 'salary'
-            && preg_match('/^salary-(\d{4}-\d{2}-\d{2})-([1-9]\d*)$/D', $accountId, $anchor)
+            && preg_match('/^salary-(\d{4}-\d{2}-\d{2})-([1-9]\d*)(?:-([a-f0-9]{64}))?$/D', $accountId, $anchor)
             && $validDate($anchor[1]) && $anchor[1] >= '1000-01-01';
         $employeeDirectory = new \App\Services\FinanceEmployeePayees($this->db);
         if (!in_array($kind, ['patient', 'supplier', 'provider', 'salary', 'employee'], true)
@@ -2608,7 +2616,10 @@ class Finance extends BaseController
         if ($accountId !== '') {
             $selection = $service->selectedStatement($clinic, $kind, $salaryKey ? (int) $anchor[2] : (int) $accountId,
                 $salaryKey ? $anchor[1] : null, $start, $through, $interactive && $this->hasActorPermission('finance', 'edit'),
-                $interactive ? (int) $read('page') : null, (int) $read('event_page'), $currency, $emit);
+                $interactive ? (int) $read('page') : null, (int) $read('event_page'), $currency, $emit, $anchor[3] ?? null);
+            if (!$selection && isset($anchor[3])) {
+                return ['stale_salary' => true];
+            }
             if (!$selection) {
                 throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
             }
@@ -2645,12 +2656,18 @@ class Finance extends BaseController
         ];
     }
 
+    private function reselectSalary()
+    {
+        return redirect()->to('finance/statements?kind=salary')->with('salary_reselect', lang('Finance.statementSalaryReselect'));
+    }
+
     public function statements()
     {
         if ($this->request->getGet('lookup') === 'accounts') {
             return $this->response->noCache()->setJSON($this->statementData(true));
         }
         $data = $this->statementData(interactive: true);
+        if (!empty($data['stale_salary'])) { return $this->reselectSalary(); }
         $data['page'] = $data['statement']['rows_page'] ?? 1;
         $data['event_page'] = $data['statement']['events_page'] ?? 1;
         $data['current_settlements'] = $data['statement']['current_settlements'] ?? [];
@@ -2661,6 +2678,7 @@ class Finance extends BaseController
     {
         $print = new \App\Services\FinanceStatementPrint();
         $data = $this->statementData(emit: $print->append(...));
+        if (!empty($data['stale_salary'])) { return $this->reselectSalary(); }
         if (!$data['account']) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
@@ -2723,6 +2741,7 @@ class Finance extends BaseController
             }
         };
         $data = $this->statementData(emit: $emit);
+        if (!empty($data['stale_salary'])) { return $this->reselectSalary(); }
         if (!$data['account']) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }

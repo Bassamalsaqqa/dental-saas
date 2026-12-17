@@ -61,7 +61,7 @@ try {
     }
     url.searchParams.set('q',searchTerm);url.searchParams.set('limit','5');url.searchParams.set('page',String(page));const response=await fetch(url,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'},signal:pending.signal});if(request!==version||!select.isConnected)return;if([401,403].includes(response.status)||(response.redirected&&new URL(response.url).pathname.includes('/auth/'))){select.value='';select.replaceChildren(new Option(select.options[0]?.textContent||'',''));select.dispatchEvent(new Event('change',{bubbles:true}));sync();}const data=await response.json();if(!response.ok||!Array.isArray(data.results))throw Error('Lookup unavailable');if(request!==version)return;
 choices=data.results.filter(r=>(Number.isSafeInteger(Number(r.id))&&Number(r.id)>0) ||
-    (select.hasAttribute('data-picker-salary-keys') && /^salary-\d{4}-\d{2}-\d{2}-[1-9]\d*$/.test(r.id)));
+    (select.hasAttribute('data-picker-salary-keys') && /^salary-\d{4}-\d{2}-\d{2}-[1-9]\d*(?:-[a-f0-9]{64})?$/.test(r.id)));
 if(select.value&&!searchTerm&&!choices.some(r=>String(r.id)===select.value)){const current=select.selectedOptions[0];if(current)choices.unshift({id:select.value,text:current.textContent});}prev.hidden=page===1;next.hidden=!data.pagination?.more;renderChoices(choices);
 }catch(error){if(error.name==='AbortError'||request!==version)return;status.textContent=select.dataset.searchFailed||'';retry.hidden=false;position();}}
 if (local && typeof MutationObserver !== 'undefined') {
