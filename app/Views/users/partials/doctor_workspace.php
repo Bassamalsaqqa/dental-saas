@@ -1,5 +1,5 @@
 <?php
-$url = static fn(string $tab, int $page = 1) => site_url('users/'.(int) $viewedUser->id.'?tab='.$tab.'&page='.$page);
+$url = static fn(string $tab, int $page = 1) => site_url('users/'.(int) $viewedUser->id.'?tab='.$tab.'&page='.$page.(!empty($return_to) ? '&return_to='.rawurlencode($return_to) : ''));
 $tab = $workspace['tab'];
 $page = $workspace['page'];
 ?>

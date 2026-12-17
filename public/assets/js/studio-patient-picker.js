@@ -80,7 +80,7 @@ function renderChoices(records) {
     status.textContent = choices.length ? '' : select.dataset.searchEmpty || '';
     position();
 }
-async function load(){denied=false;pending?.abort();pending=new AbortController();const request=++version;activeIndex=-1;choices=[];prev.hidden=next.hidden=retry.hidden=true;list.replaceChildren();search.removeAttribute('aria-activedescendant');status.textContent=select.dataset.searchLoading||'';show();
+async function load(){if(denied){show();return;}pending?.abort();pending=new AbortController();const request=++version;activeIndex=-1;choices=[];prev.hidden=next.hidden=retry.hidden=true;list.replaceChildren();search.removeAttribute('aria-activedescendant');status.textContent=select.dataset.searchLoading||'';show();
 if (local) {
     const terms = normalizeName(searchTerm).split(/\s+/).filter(Boolean);
     renderChoices(localOptions.filter(record => {
