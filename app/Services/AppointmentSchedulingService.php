@@ -762,9 +762,7 @@ class AppointmentSchedulingService
                 ? "New {$appointmentType} appointment scheduled for {$patientName} on {$date} at {$time}"
                 : "Appointment updated for {$patientName} - {$appointmentType} on {$date} at {$time}";
 
-            $verifiedAppointment = $amending
-                ? $effective->builder()->where('clinic_id', $validClinicId)->where('id', $appointmentId)->get()->getRowArray()
-                : $this->readTenantAppointment($validClinicId, $appointmentId);
+            $verifiedAppointment = $this->readTenantAppointment($validClinicId, $appointmentId);
             if ($verifiedAppointment === null || $this->db->transStatus() === false || $this->db->transDepth !== 1) {
                 $this->db->transRollback();
                 return ['success' => false, 'code' => 'COMMIT_FAILED', 'message' => 'Transaction commit failed.'];
@@ -838,11 +836,12 @@ class AppointmentSchedulingService
     }
 
     /**
-     * Read a tenant-scoped appointment row verified for clinic ownership.
+     * Both the verified fallback and the post-commit response must reflect
+     * existing schedule amendments, even when new amendments are disabled.
      */
     protected function readTenantAppointment(int $clinicId, int $appointmentId): ?array
     {
-        $row = $this->db->table('appointments')
+        $row = (new AppointmentEffectiveSchedule($this->db))->builder()
             ->where('id', $appointmentId)
             ->where('clinic_id', $clinicId)
             ->get()

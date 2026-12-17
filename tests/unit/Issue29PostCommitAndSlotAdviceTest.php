@@ -53,17 +53,18 @@ class FaultInjectedPostCommitConnection extends MySQLiConnection
 
     public function table($tableName)
     {
-        if ($this->committed && $this->failPostCommitRead && $tableName === 'appointments') {
+        $appointmentRead = in_array($tableName, ['appointments', 'appointments original'], true);
+        if ($this->committed && $this->failPostCommitRead && $appointmentRead) {
             $this->postCommitFaultsTriggered++;
             throw new \RuntimeException('Injected post-commit appointments read failure');
         }
 
         $builder = parent::table($tableName);
 
-        if (!$this->committed && $this->failPreCommitAppointmentRead && $tableName === 'appointments') {
+        if (!$this->committed && $this->failPreCommitAppointmentRead && $appointmentRead) {
             $this->preCommitAppointmentReadsSeen++;
             // 1st table('appointments') in create/notes-only is the write (insert/update);
-            // 2nd table('appointments') before commit is readTenantAppointment().
+            // The next read verifies the effective appointment before commit.
             if ($this->preCommitAppointmentReadsSeen >= 2) {
                 throw new \RuntimeException('Injected pre-commit verification read failure');
             }

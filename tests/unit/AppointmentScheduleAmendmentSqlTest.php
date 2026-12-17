@@ -86,6 +86,33 @@ final class AppointmentScheduleAmendmentSqlTest extends ScheduleImpactFixture
             $schedule->getAppointmentsByDateByClinic($this->clinic, $terms['appointment_date']), 'id'
         )));
         self::assertSame('SCHEMA_NOT_READY', $service->updateForClinic($this->clinic, $id, $terms, $this->actor)['code']);
+        $token = (new \App\Models\ApiTokenModel())->generateToken($this->actor, 'schedule-parity');
+        $headers = ['Authorization'=>'Bearer '.$token, 'X-Clinic-Id'=>(string)$this->clinic, 'Content-Type'=>'application/json'];
+        $keys = array_flip([...AppointmentEffectiveSchedule::FIELDS, 'schedule_revision']);
+        foreach ([$id, (int) $new['id']] as $target) {
+            $path = '/api/v1/appointments/'.$target;
+            $get = $this->withHeaders($headers)->get($path);
+            $get->assertStatus(200);
+            $current = json_decode($get->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            self::assertSame($target === $id ? 1 : 0, (int) $current['schedule_revision']);
+            if ($target === $id) {
+                self::assertSame(array_intersect_key($before, array_flip(AppointmentEffectiveSchedule::FIELDS)), $current['original_schedule']);
+            }
+            $notes = 'Updated through Bearer '.$target;
+            $put = $this->withHeaders($headers)->withBody(json_encode(['notes'=>$notes]))->put($path);
+            $put->assertStatus(200);
+            $updated = json_decode($put->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            self::assertSame($notes, $updated['notes']);
+            foreach ($keys as $field => $_) {
+                self::assertArrayHasKey($field, $updated);
+                self::assertSame($current[$field], $updated[$field], $field);
+            }
+        }
+        $stored = $this->db->table('appointments')->where(['clinic_id'=>$this->clinic, 'id'=>$id])->get()->getRowArray();
+        self::assertSame('Updated through Bearer '.$id, $stored['notes']);
+        self::assertSame(array_intersect_key($before, $keys), array_intersect_key($stored, $keys));
+        self::assertSame($revisions, $this->db->table(AppointmentEffectiveSchedule::TABLE)
+            ->where('clinic_id', $this->clinic)->get()->getResultArray());
     }
 
     public function testArrivedVisitCanBeCorrectedWithoutReversingItsStage(): void
