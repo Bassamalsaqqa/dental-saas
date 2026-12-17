@@ -106,7 +106,13 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
                 $live = $this->submit("/prescription/$id/print", ['print_request'=>bin2hex(random_bytes(16))]);
                 $live->assertStatus(200);
                 $html = $live->response()->getBody();
-                self::assertStringContainsString($this->prefix, $html);
+                foreach ([
+                    'Prescription.patient_id' => $this->prefix,
+                    'Studio.visit_resource' => $row['treating_name_snapshot'],
+                    'Prescription.created_by' => 'Operator Doctor',
+                ] as $label => $value) {
+                    self::assertStringContainsString('<dt>'.esc(lang($label, [], $locale)).'</dt><dd><bdi>'.esc($value).'</bdi></dd>', $html);
+                }
                 self::assertStringContainsString('lang="'.$locale.'"', $html);
                 self::assertSame(count($expected)+1, substr_count($html,'<section>'));
                 $detail = $this->get("/prescription/$id")->response()->getBody();

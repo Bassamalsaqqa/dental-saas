@@ -1,7 +1,7 @@
 <?php
 include APPPATH.'Views/layouts/partials/studio_icons.php';
 $editing=!empty($editing);$prescription=$prescription??[];$patient=$selected_patient??($patients[0]??[]);$patientId=(string)old('patient_id',$prescription['patient_id']??$patient['id']??'');
-$medicines=old('medicines');if(!is_array($medicines))$medicines=\App\Services\PrescriptionMedicines::rows($prescription);if(!$medicines)$medicines=[['name'=>'','dosage'=>'','frequency'=>'','duration'=>'']];
+$medicines=old('medicines', null, false);if(!is_array($medicines))$medicines=\App\Services\PrescriptionMedicines::rows($prescription);if(!$medicines)$medicines=[['name'=>'','dosage'=>'','frequency'=>'','duration'=>'']];
 ?>
 <?php if (!$editing && isset($visit['id'])): ?><input type="hidden" name="appointment_id" value="<?= (int) $visit['id'] ?>"><?php endif ?>
 <?= view('components/treating_doctor', [
@@ -19,4 +19,4 @@ $medicines=old('medicines');if(!is_array($medicines))$medicines=\App\Services\Pr
 <section class="form-section"><header><h2><?= esc(lang('Studio.prescriptionInstructions')) ?></h2></header><div class="prescription-date-grid">
 <?php foreach(['prescribed_date'=>'prescribed_date_required','expiry_date'=>'expiry_date'] as $name=>$label): ?><div class="form-field"><label for="rx-<?= $name ?>"><?= esc(lang('Prescription.'.$label)) ?></label><input id="rx-<?= $name ?>" type="date" name="<?= $name ?>" value="<?= esc(old($name,$prescription[$name]??($name==='prescribed_date'?date('Y-m-d'):date('Y-m-d',strtotime('+30 days')))),'attr') ?>" <?= $name==='prescribed_date'?'required':'' ?>></div><?php endforeach; ?>
 <?php if($editing): ?><div class="form-field"><label for="rx-status"><?= esc(lang('Prescription.status_required')) ?></label><select id="rx-status" name="status" required><?php foreach(['active','expired','cancelled','pending'] as $value): ?><option value="<?= $value ?>" <?= old('status',$prescription['status']??'active')===$value?'selected':'' ?>><?= esc(lang('Prescription.status_'.$value)) ?></option><?php endforeach; ?></select></div><?php endif; ?></div>
-<div class="form-field rx-instructions"><label for="rx-instructions"><?= esc(lang('Prescription.instructions')) ?></label><textarea id="rx-instructions" name="instructions" minlength="10" rows="4"><?= esc(old('instructions',$prescription['instructions']??'')) ?></textarea></div></section>
+<div class="form-field rx-instructions"><label for="rx-instructions"><?= esc(lang('Prescription.instructions')) ?></label><textarea id="rx-instructions" name="instructions" minlength="10" rows="4"><?= esc(old('instructions',$prescription['instructions']??'', false)) ?></textarea></div></section>
