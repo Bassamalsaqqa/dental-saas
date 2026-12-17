@@ -229,6 +229,7 @@ return [
     'permissionActionDescription.reports' => 'إنشاء التقارير',
     'permissionActionDescription.roles' => 'إدارة أدوار المستخدمين',
     'existingAccountRestricted' => 'يوجد حساب مسجل بهذا البريد الإلكتروني مسبقاً. لإضافة مستخدم موجود إلى عيادتك، يرجى التواصل مع الدعم الفني.',
+    'cannotDeactivateSelf' => 'لا يمكنك إلغاء وصولك إلى العيادة بنفسك.',
     'cannotDemoteLastAdmin' => 'لا يمكن تعديل أو تقليص صلاحيات آخر مدير نشط للعيادة أو المسؤول المعين.',
     'cannotDeactivateLastUser' => 'لا يمكن تعطيل أو إزالة آخر عضو نشط في العيادة.',
     'cannotEditOtherUserIdentity' => 'لا يمكن لمديري العيادة تعديل هوية أو كلمة مرور مستخدم آخر. يجب إجراء تعديلات الهوية بواسطة صاحب الحساب.',

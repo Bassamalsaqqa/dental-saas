@@ -131,7 +131,7 @@ class UserModel extends Model
             ->get()->getRowArray();
 
         // Keep memberships visible even when their role is missing or out of scope.
-        $members->join('roles r', 'r.id = m.role_id AND (r.clinic_id IS NULL OR r.clinic_id = m.clinic_id)', 'left');
+        $members->join('roles r', "r.id = m.role_id AND (r.clinic_id IS NULL OR r.clinic_id = m.clinic_id) AND r.slug != 'super_admin'", 'left');
         if ($filters['role']) {
             $members->where('r.id', $filters['role']);
         }

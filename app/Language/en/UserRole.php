@@ -229,6 +229,7 @@ return [
     'permissionActionDescription.reports' => 'Generate reports',
     'permissionActionDescription.roles' => 'Manage user roles',
     'existingAccountRestricted' => 'An account with this email address already exists. To add an existing user to your clinic, contact support.',
+    'cannotDeactivateSelf' => 'You cannot deactivate your own clinic access.',
     'cannotDemoteLastAdmin' => 'Cannot modify or demote the last active clinic manager or designated administrator.',
     'cannotDeactivateLastUser' => 'Cannot deactivate or remove the last active member of the clinic.',
     'cannotEditOtherUserIdentity' => 'Tenant managers cannot edit another user\'s account identity or password. Identity edits must be performed by the account owner.',

@@ -349,6 +349,10 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->grantSearchPermissions();
         $path = '/users/' . $this->actor;
         $before = $this->membership($this->clinicA, $this->actor);
+        $service = $this->service();
+        self::assertSame('cannot_deactivate_self', $service->updateStatus($this->clinicA, $this->actor, 'inactive', $this->actor)['code']);
+        self::assertSame('cannot_deactivate_self', $service->removeMembership($this->clinicA, $this->actor, $this->actor)['code']);
+        self::assertTrue($service->updateStatus($this->clinicA, $this->actor, 'active', $this->actor)['success']);
         $show = $this->withSession(session()->get())->get($path);
         $show->assertStatus(200);
         self::assertStringNotContainsString('id="staff-role-dialog"', $show->response()->getBody());

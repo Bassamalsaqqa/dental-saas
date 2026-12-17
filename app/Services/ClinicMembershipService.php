@@ -256,6 +256,7 @@ class ClinicMembershipService
             'cannot_deactivate_designated_admin' => 'cannotDeactivateDesignatedAdmin',
             'cannot_demote_last_admin' => 'cannotDemoteLastAdmin',
             'cannot_deactivate_last_admin' => 'cannotDemoteLastAdmin',
+            'cannot_deactivate_self' => 'cannotDeactivateSelf',
             'cannot_deactivate_last_user' => 'cannotDeactivateLastUser',
             'global_user_inactive' => 'globalUserInactive',
             'plan_quota_exceeded' => 'membershipQuotaExceeded',
@@ -888,6 +889,10 @@ class ClinicMembershipService
                 'code' => $auth['code'] ?? 'unauthorized',
                 'message' => $auth['message'] ?? 'Unauthorized.',
             ];
+        }
+
+        if ($actorUserId === $targetUserId && $newStatus === 'inactive') {
+            return ['success' => false, 'code' => 'cannot_deactivate_self'];
         }
 
         // 2. Protect platform account

@@ -66,6 +66,15 @@ final class StaffDirectoryTest extends \Tests\Support\PhaseBFixture
         $this->assertSame(1, $inactive['filtered']);
         $other = $model->staffPage($this->otherClinic, $filters, 1);
         $this->assertNull($other['users'][0]->role_name);
+        $platform = (int) $this->db->table('roles')->where(['slug'=>'super_admin','clinic_id'=>null])->get()->getRow('id');
+        self::assertGreaterThan(0, $platform);
+        $this->db->table('clinic_users')->where(['clinic_id'=>$this->otherClinic,'user_id'=>$ids[0]])->update(['role_id'=>$platform]);
+        $member = $model->staffPage($this->otherClinic, $filters, 1)['users'][0];
+        self::assertSame($ids[0], (int) $member->id);
+        foreach (['role_id','role_name','slug','is_doctor'] as $field) {
+            self::assertNull($member->$field);
+        }
+        self::assertSame(0, $model->staffPage($this->otherClinic, ['role'=>$platform] + $filters, 1)['filtered']);
         $providers = new \App\Services\ProviderDirectoryService($this->db);
         $this->assertSame([$ids[0]], $providers->bookableStaffIds($this->clinic, array_slice($ids, 0, 2)));
         $this->assertSame([], $providers->bookableStaffIds($this->otherClinic, [$ids[0]]));
