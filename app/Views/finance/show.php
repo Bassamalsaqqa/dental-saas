@@ -312,7 +312,7 @@
                                         <span ><?= lang('Finance.original') ?></span>
                                         <span >
                                             <?= number_format($amountOriginal, 2) ?> <?= esc($finance['currency']) ?>
-                                            @ <?= rtrim(rtrim(number_format($exchangeRate, 6), '0'), '.') ?>
+                                            @ <?= esc(\App\Services\FinanceWebMoney::rate($exchangeRate)) ?>
                                         </span>
                                     </div>
                                     <?php endif; ?>
@@ -916,7 +916,7 @@
                                         </span>
                                         <?php if ($paymentCurrency !== $baseCurrency || abs($paymentExchangeRate - 1) > 0.0001): ?>
                                             <span >
-                                                <?= lang('Finance.rateShort') ?> <?= rtrim(rtrim(number_format($paymentExchangeRate, 6), '0'), '.') ?>
+                                                <?= lang('Finance.rateShort') ?> <?= esc(\App\Services\FinanceWebMoney::rate($paymentExchangeRate)) ?>
                                             </span>
                                         <?php endif; ?>
                                     </div>

@@ -22,6 +22,7 @@ This is the single product specification. Preserve these decisions across module
 - Use familiar icons and meaningful accessible names. Pair ambiguous actions with text. Support keyboard, touch, dark and light surfaces, RTL and LTR. Keep errors distinguishable. Keep dates and statuses compact and let names and descriptions wrap.
 - Start paged lists at 100 records. Bound server reads, preserve sorting and offer previous and next. Browse authorized choices before typing and search in either language. Retain selections through validation. Show distinct loading, empty and retry states.
 - Start account statements with all recorded history. Dates are optional. Screen, print and export use the same account, currency, scope and totals across pages. Distinguish an obligation from a payment and recorded funds from profit. Never infer employee identity from a name.
+- Owner decision, December 17, 2026. Use two decimal places for clinic-facing money and exchange rates. Reject extra precision on fresh web entries. Keep booked totals, exact historical rates, completed retry identities, API precision and original evidence intact. A displayed rounded rate must never replace the stored rate on a notes-only edit. Label a tiny positive rate that would display as zero.
 - Use short actionable English and natural Palestinian Arabic, including فلترة for filtering. Explain what the user can do next. Keep technical implementation terms out of ordinary tasks.
 
 ### Acceptance

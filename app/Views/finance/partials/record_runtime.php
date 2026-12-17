@@ -19,7 +19,7 @@ function syncSettlementForm(form) {
     const currency = currencyInput ? currencyInput.value : financeBaseCurrency;
     if (rateInput) {
         rateInput.readOnly = currency === financeBaseCurrency;
-        if (rateInput.readOnly) rateInput.value = '1';
+        if (rateInput.readOnly) rateInput.value = '1.00';
     }
 
     const fx = form.querySelector('[data-settlement-fx]');

@@ -308,7 +308,7 @@
                         var colorClass = isPositive ? 'text-green-600' : 'text-red-600';
                         var iconClass = isPositive ? 'fas fa-arrow-up' : 'fas fa-arrow-down';
                         var originalLine = row.has_original_currency_delta
-                            ? '<div class="text-xs text-gray-500">' + row.amount_original_formatted + ' @ ' + parseFloat(row.exchange_rate || 1).toFixed(4) + '</div>'
+                            ? '<div class="text-xs text-gray-500">' + row.amount_original_formatted + ' @ ' + row.rate_display + '</div>'
                             : '';
                         return '<div>' +
                             '<div class="flex items-center space-x-2">' +

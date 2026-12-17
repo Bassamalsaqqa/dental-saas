@@ -131,7 +131,7 @@
                             <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.currency') ?>:</span> <?= esc($baseCurrency) ?></p>
                             <?php if ($isConverted): ?>
                             <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.original') ?>:</span> <?= number_format($amountOriginal, 2) ?> <?= esc($finance['currency']) ?></p>
-                            <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.exchangeRate') ?>:</span> <?= rtrim(rtrim(number_format($exchangeRate, 6), '0'), '.') ?></p>
+                            <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.exchangeRate') ?>:</span> <?= esc(\App\Services\FinanceWebMoney::rate($exchangeRate)) ?></p>
                             <?php endif; ?>
                             <?php if (!empty($check_attachment)): ?>
                             <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.checkScanLabel') ?>:</span> <a class="text-blue-600" href="<?= base_url('file/download/' . $check_attachment['id']) ?>" target="_blank" rel="noopener"><?= lang('Finance.download') ?></a></p>

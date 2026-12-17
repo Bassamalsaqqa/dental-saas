@@ -308,6 +308,9 @@ class FinanceSettlementService
             $requests=$this->requests;
             $claim=$requests->claim($clinicId,$actorId,$requestOperation,$sanitizedIds,$requestIdentity,$overrides);
             if($claim['replayed']){ $this->db->transRollback();return array_merge($claim['result']['outcome'],['request_replayed'=>true,'settlement_result'=>$claim['result']]); }
+            if ($fxOverride !== null && !FinanceWebMoney::valid($overrides['exchange_rate'])) {
+                throw new \DomainException(lang('Finance.invalidDocumentRate'));
+            }
             // Lock ALL selected owned parent rows in ascending ID order before any ledger reads
             $rows = [];
             foreach ($sanitizedIds as $id) {

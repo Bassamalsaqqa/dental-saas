@@ -214,6 +214,52 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($closed ? 0.0 : 1.0, (float) $this->db->table('finances')->where('id', $id)->get()->getRow('balance_due'));
     }
 
+    public function testClinicCsvKeepsSignedAndUnknownCashAndBookedTotals(): void
+    {
+        $controller = (new \ReflectionClass(\App\Controllers\Finance::class))->newInstanceWithoutConstructor();
+        $document = (new \ReflectionMethod($controller, 'generateCSVContent'))->invoke($controller, [[
+            'id'=>1, 'transaction_type'=>'invoice', 'amount_original'=>100, 'currency'=>'USD',
+            'exchange_rate'=>'3.456789', 'total_amount'=>'345.68', 'payment_method'=>'cash',
+            'payment_status'=>'pending', 'service_type'=>'other', 'description'=>'Synthetic', 'created_at'=>'2026-12-01',
+        ]]);
+        self::assertStringContainsString(',100.00,USD,3.46,345.68,', $document);
+        $ledger = (new \ReflectionMethod($controller, 'generateLedgerCSVContent'))->invoke($controller, [
+            ['event_type'=>'refund', 'currency'=>'USD', 'exchange_rate'=>'3.60',
+                'amount_original'=>10, 'amount_base'=>36, 'signed_amount_base'=>-36],
+            ['event_type'=>'provider_payout_payment', 'currency'=>'EUR', 'amount_original'=>5],
+        ]);
+        self::assertStringContainsString(",USD,3.60,10.00,36.00,-36.00\n", $ledger);
+        self::assertStringContainsString(",EUR,,5.00,,\n", $ledger);
+    }
+
+    public function testWebPrecisionIsCheckedAfterExactPaymentReplay(): void
+    {
+        $id = (int) $this->salary('Precision replay', 'pending', '0.00')['id'];
+        $requests = new \App\Services\FinanceSettlementRequestService($this->db);
+        $issue = fn () => array_intersect_key($requests->issue($this->clinic, $this->actor, 'payment', [$id]),
+            array_flip(['request_key', 'settlement_revision']));
+        $terms = ['amount_original'=>'100.00', 'currency'=>'USD', 'exchange_rate'=>'3.456789',
+            'payment_method'=>'cash', 'liquidity_account'=>'safe_cash', 'payment_date'=>'2026-11-03'];
+        $wire = $issue();
+        $this->db->transBegin();
+        $claim = $requests->claim($this->clinic, $this->actor, 'payment', [$id], $wire, $terms);
+        $receipt = $requests->complete($claim);
+        self::assertTrue($this->db->transCommit());
+        $path = '/finance/'.$id.'/payments';
+        $retry = json_decode($this->postFinance($path, $terms + $wire)->getJSON(), true);
+        self::assertTrue($retry['request_replayed']);
+        self::assertSame($receipt, $retry['settlement_result']);
+        $this->postFinance($path, ['exchange_rate'=>'3.46'] + $terms + $wire)->assertStatus(409);
+        foreach ([$terms, ['amount_original'=>'100.001', 'exchange_rate'=>'3.46'] + $terms] as $invalid) {
+            $response = json_decode($this->postFinance($path, $invalid + $issue())->getJSON(), true);
+            self::assertFalse($response['success']);
+        }
+        self::assertSame(0, $this->db->table('finance_payments')->where('finance_id', $id)->countAllResults());
+        $paid = json_decode($this->postFinance($path, ['exchange_rate'=>'3.46'] + $terms + $issue())->getJSON(), true);
+        self::assertTrue($paid['success']);
+        self::assertSame('346.00', $this->db->table('finance_payments')->where('finance_id', $id)->get()->getRow('amount'));
+    }
+
     public function testExpenseRetryAfterBaseChangeReturnsOriginalReceiptAndRejectsChangedTerms(): void
     {
         $id = (int) $this->salary('Expense replay', 'pending', '0.00')['id'];
@@ -277,7 +323,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 'entity_id' => $row['id'], 'action' => 'create'])->get()->getRowArray();
             self::assertSame('USD', json_decode($audit['metadata'], true, flags: JSON_THROW_ON_ERROR)['booked_currency']);
             $converted = $create(['currency' => 'ILS', 'amount_original' => '5000', 'exchange_rate' => '3.000031', 'tax_percentage' => 10]);
-            self::assertSame(201, $converted->getStatusCode());
+            self::assertSame(201, $converted->getStatusCode(), $converted->getBody());
             $row = json_decode($converted->getBody(), true, flags: JSON_THROW_ON_ERROR);
             self::assertSame(15000.16, (float) $row['amount']);
             self::assertSame(16500.18, (float) $row['balance_due']);
@@ -330,6 +376,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $settle = fn ($id, $wire, $terms = []) => $service->bulkSettle($this->clinic, [$id], $this->actor, $terms, $wire, 'mark_paid');
         $wire = $issue($paid);
         $stale = $issue($open);
+        try {
+            $settle($paid, $wire, ['currency'=>'USD', 'exchange_rate'=>'3.123456']);
+            self::fail('Overprecision in fresh bulk rate');
+        } catch (\DomainException $error) {
+            self::assertSame(lang('Finance.invalidDocumentRate'), $error->getMessage());
+        }
         $first = $settle($paid, $wire);
         $payment = $first['settlement_result']['receipts']['finance'][0];
         $audit = $this->db->table('activity_logs')->where(['clinic_id' => $this->clinic, 'entity_type' => 'finance',
@@ -1058,6 +1110,38 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame($value, $after[$key]);
         }
         self::assertSame(0, $this->db->table('finance_payments')->where('finance_id', $id)->countAllResults());
+    }
+
+    public function testPreciseBookedRatesSurviveNotesAndFreshWebAmountsRejectExcessDigits(): void
+    {
+        $base = ['counterparty_name'=>'Historical FX', 'expense_category'=>'salaries', 'currency'=>'USD',
+            'amount_original'=>'100.00', 'exchange_rate'=>'3.46', 'payment_method'=>'cash', 'transaction_date'=>'2026-11-01'];
+        $find = fn () => $this->db->table('finances')->where('clinic_id', $this->clinic)->get()->getRowArray();
+        foreach ([['exchange_rate'=>'3.456789'], ['amount_original'=>'100.001'], ['discount_amount'=>'1.001'],
+            ['amount_paid'=>'1.001', 'payment_status'=>'partial', 'paid_date'=>'2026-11-03']] as $invalid) {
+            $this->postFinance('/finance/expenses/store', $invalid + $base)->assertRedirect();
+            self::assertNull($find());
+        }
+        $this->postFinance('/finance/expenses/store', $base)->assertRedirect();
+        self::assertSame('346.00', $find()['total_amount']);
+        $id = (int) $find()['id'];
+        foreach (['3.456789'=>'345.68', '3.123456'=>'312.35', '0.004999'=>'0.50'] as $rate=>$amount) {
+            $fields = ['exchange_rate'=>$rate, 'amount'=>$amount, 'total_amount'=>$amount, 'amount_paid'=>$amount,
+                'payment_status'=>'paid', 'balance_due'=>'0.00', 'paid_date'=>'2026-11-03', 'due_date'=>'2026-12-01'];
+            $this->db->table('finances')->where(['clinic_id'=>$this->clinic, 'id'=>$id])->update($fields);
+            $page = $this->withSession(session()->get())->get('/finance/'.$id.'/edit');
+            $page->assertOK();
+            self::assertStringNotContainsString('value="'.$rate.'"', (string) $page->getBody());
+            $wire = (new \App\Services\FinanceSettlementRequestService($this->db))->issue($this->clinic, $this->actor, 'update', [$id]);
+            $notes = 'Preserved '.$amount;
+            $this->postFinance('/finance/'.$id.'/update', ['exchange_rate'=>'', 'notes'=>$notes] + $base
+                + array_intersect_key($wire, array_flip(['request_key', 'settlement_revision'])))->assertRedirect();
+            $after = $find();
+            self::assertSame($notes, $after['notes'], (string) session()->getFlashdata('error'));
+            foreach ($fields as $key=>$value) {
+                self::assertSame($value, $after[$key]);
+            }
+        }
     }
 
     public function testDirectPaymentEditPreservesHistoricalTaxAndDate(): void

@@ -221,6 +221,9 @@ class FinanceMutationService
             if($amount!==null)$terms['paid_date']=$paidDate;
             $claim=$requests->claim($clinicId,$actorId,$requestOperation,[$payoutId],$requestIdentity,$terms);
             if($claim['replayed']){ $this->db->transRollback();return array_merge($claim['result']['outcome'],['request_replayed'=>true,'settlement_result'=>$claim['result']]); }
+            if ($amount !== null && !FinanceWebMoney::valid($requestIdentity['amount'] ?? $amount)) {
+                throw new \DomainException(lang('Finance.twoDecimalAmount'));
+            }
             if (!$this->lockFinance($clinicId, $financeId)) {
                 throw new \DomainException('Provider payout not found.');
             }

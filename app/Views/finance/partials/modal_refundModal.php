@@ -55,7 +55,7 @@
                                 <span><?= lang('Finance.exchangeRate') ?></span>
                             </label>
                             <div >
-                                <input id="refundModalField3" type="number" name="exchange_rate" data-settlement-rate step="0.000001" min="0.000001" value="1"
+                                <input id="refundModalField3" type="number" name="exchange_rate" data-settlement-rate step="0.01" min="0.01" value="1.00"
                                        class="finance-show-input">
                             </div>
                         </div>

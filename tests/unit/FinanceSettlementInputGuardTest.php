@@ -86,14 +86,24 @@ final class FinanceSettlementInputGuardTest extends CIUnitTestCase
 
     public function testDocumentAndReceiptUseTheSameRoundedConversion(): void
     {
-        $rate = new \ReflectionMethod(Finance::class, 'settlementRate');
-        foreach (['3.0000004', '2.9999996'] as $input) {
-            [$original, $stored, $converted, , , , $total] = $this->document(25000.0, $input, false);
-            $this->assertSame(3.0, $stored);
-            $this->assertSame(75000.0, $converted);
-            $this->assertSame(75000.0, $total);
-            $this->assertSame($total, round($original * $rate->invoke(null, (float) $input), 2));
+        foreach (['3.0000004', '2.9999996', '3.123456', '0.004999', '1e2'] as $input) {
+            foreach (['document', 'receipt'] as $type) {
+                try {
+                    if ($type === 'document') {
+                        $this->document(25000.0, $input, false);
+                    } else {
+                        $this->invokeSettlementInput(['amount_original'=>'1.00', 'exchange_rate'=>$input]);
+                    }
+                    self::fail('Fresh rate was accepted');
+                } catch (\DomainException $e) {
+                    self::assertSame(lang('Finance.invalidDocumentRate'), $e->getMessage());
+                }
+            }
         }
+        self::assertSame('3.46', \App\Services\FinanceWebMoney::rate('3.456789'));
+        self::assertSame(lang('Finance.rateBelowCent'), \App\Services\FinanceWebMoney::rate('0.004999'));
+        self::assertSame('', \App\Services\FinanceWebMoney::rate(null));
+        self::assertSame(346.0, $this->document(100, '3.46', false)[2]);
         $this->assertSame([1.04, 3.6, 3.74, 0.0, 10.0, 0.37, 4.11], $this->document(1.04, '3.60', false, '10'));
     }
 
@@ -101,11 +111,8 @@ final class FinanceSettlementInputGuardTest extends CIUnitTestCase
     {
         self::assertSame(18.87, $this->document(17.15, '1', true, '10')[6]);
         self::assertSame(1502.66, $this->document(6223.84, '1', true, '5', '4792.74')[6]);
-        self::assertSame([5000.0, 3.000031, 15000.16, 0.0, 10.0, 1500.02, 16500.18],
-            $this->document(5000, '3.000031', false, '10'));
-        self::assertSame(16500.07, $this->document(5000, '3.000031', false, '10', '0.10')[6]);
         foreach ([[5000, '3.000031', 15000.16], [20005303.03, '3.000033', 60016569.26]] as [$original, $rate, $expected]) {
-            self::assertSame($expected, $this->document($original, $rate, false)[2]);
+            self::assertSame($expected, \App\Models\FinanceModel::convertedAmount($original, (float) $rate));
             $api = \App\Services\FinanceApiMutationService::moneyFields('ILS', [
                 'currency' => 'USD', 'exchange_rate' => $rate, 'amount_original' => $original,
             ]);

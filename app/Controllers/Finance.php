@@ -2,7 +2,7 @@
 
 namespace App\Controllers;
 
-use App\Services\FinanceStatementReadService;
+use App\Services\{FinanceStatementReadService, FinanceWebMoney};
 
 use App\Models\{AppointmentModel, FinanceModel};
 use App\Models\FinancePaymentModel;
@@ -322,6 +322,16 @@ class Finance extends BaseController
             && $this->db->fieldExists('exchange_rate', 'finance_payments');
     }
 
+    private function validateWebAmounts(): void
+    {
+        foreach (['amount_original', 'discount_amount', 'tax_percentage'] as $field) {
+            $raw = $this->request->getPost($field);
+            if ($raw !== null && $raw !== '' && !FinanceWebMoney::valid($raw)) {
+                throw new \DomainException(lang('Finance.twoDecimalAmount'));
+            }
+        }
+    }
+
     /** Use the stored document basis for payments, allocations and the model callbacks. */
     private function documentTotals(float $original, bool $baseCurrency): array
     {
@@ -332,7 +342,8 @@ class Finance extends BaseController
         if ($baseCurrency && (!is_numeric($rawRate) || (float) $rawRate !== 1.0)) {
             throw new \DomainException(lang('Finance.checkoutBaseRate'));
         }
-        $rate = is_numeric($rawRate) ? round((float) $rawRate, 6) : 0.0;
+        $this->validateWebAmounts();
+        $rate = FinanceWebMoney::valid($rawRate) ? (float) $rawRate : 0.0;
         if (!is_finite($rate) || $rate <= 0 || $rate > 999999.999999) {
             throw new \DomainException(lang('Finance.invalidDocumentRate'));
         }
@@ -361,7 +372,7 @@ class Finance extends BaseController
     private function editFailureMessage(\Throwable $error): string
     {
         $safe = ['bookingConflict', 'settlementConflictHelp', 'billPaymentDetailsRequired',
-            'invalidDocumentAmount', 'invalidDocumentRate', 'checkoutBaseRate'];
+            'invalidDocumentAmount', 'invalidDocumentRate', 'checkoutBaseRate', 'twoDecimalAmount'];
         foreach ($safe as $key) {
             if ($error instanceof \DomainException && $error->getMessage() === lang('Finance.' . $key)) {
                 return $error->getMessage();
@@ -381,13 +392,19 @@ class Finance extends BaseController
 
     private function editedTotals(array $row, float $original, string $currency, string $base): array
     {
+        $this->validateWebAmounts();
         $rate = $this->request->getPost('exchange_rate');
+        // A blank replacement preserves the locked booking only for an unchanged document.
+        $retain = $rate === '' && FinanceWebMoney::precise($row['exchange_rate']);
         if ($currency === $row['currency'] && $original === (float) $row['amount_original']
-            && is_numeric($rate) && (float) $rate === (float) $row['exchange_rate']
+            && ($retain || (is_numeric($rate) && (float) $rate === (float) $row['exchange_rate']))
             && (float) $this->request->getPost('discount_amount') === (float) $row['discount_amount']
             && (float) $this->request->getPost('tax_percentage') === (float) $row['tax_percentage']) {
             return array_map('floatval', [$row['amount_original'], $row['exchange_rate'], $row['amount'],
                 $row['discount_amount'], $row['tax_percentage'], $row['tax_amount'], $row['total_amount']]);
+        }
+        if ($retain) {
+            throw new \DomainException(lang('Finance.invalidDocumentRate'));
         }
         if ($currency === $base && $currency === $row['currency']
             && (float) $row['exchange_rate'] !== 1.0 && (float) $rate === (float) $row['exchange_rate']) {
@@ -418,10 +435,13 @@ class Finance extends BaseController
         if ($rawAmountOriginal === null || $rawAmountOriginal === '') {
             $rawAmountOriginal = ($input !== null ? ($input['amount'] ?? null) : $this->request->getPost('amount'));
         }
-        if (!is_numeric($rawAmountOriginal) || !is_finite((float) $rawAmountOriginal)) {
+        if (!is_numeric($rawAmountOriginal) || !is_finite((float) $rawAmountOriginal) || (float) $rawAmountOriginal <= 0) {
             throw new \DomainException('Settlement amount must be a finite number.');
         }
-        $amountOriginal = round((float) $rawAmountOriginal, 2);
+        if (!FinanceWebMoney::valid($rawAmountOriginal)) {
+            throw new \DomainException(lang('Finance.twoDecimalAmount'));
+        }
+        $amountOriginal = (float) $rawAmountOriginal;
         if ($amountOriginal <= 0 || $amountOriginal > 9999999999999.99) {
             throw new \DomainException('Settlement amount must be greater than 0.');
         }
@@ -438,6 +458,9 @@ class Finance extends BaseController
             throw new \DomainException('Exchange rate must be a finite positive number.');
         }
 
+        if ($rawExchangeRate !== null && $rawExchangeRate !== '' && !FinanceWebMoney::valid($rawExchangeRate)) {
+            throw new \DomainException(lang('Finance.invalidDocumentRate'));
+        }
         $baseCurrency = (string) settings()->get('currency', 'ILS');
         $rawCurrency = ($input !== null ? ($input['currency'] ?? null) : $this->request->getPost('currency'));
         if ($rawCurrency === null || $rawCurrency === '') {
@@ -495,6 +518,9 @@ class Finance extends BaseController
         $paidDate = $this->normalizePostedDateOnly('paid_date');
         $dueDate = $this->request->getPost('due_date') === null
             ? ($before['due_date'] ?? null) : $this->normalizePostedDateOnly('due_date');
+        if ($raw !== null && $raw !== '' && !FinanceWebMoney::valid($raw)) {
+            throw new \DomainException(lang('Finance.twoDecimalAmount'));
+        }
         $amountPaid = ($raw === null || $raw === '') ? $oldPaid : round((float) $raw, 2);
         $expected = $amountPaid <= 0 ? 'pending' : ($amountPaid < $totalAmount ? 'partial' : 'paid');
 
@@ -521,7 +547,7 @@ class Finance extends BaseController
                 'payment_status' => 'paid',
                 'amount_paid' => round($totalAmount, 2),
                 'balance_due' => 0.0,
-                'due_date' => null,
+                'due_date' => $oldPaid > 0 && $settled === null ? $dueDate : null,
                 'paid_date' => $paidDate,
             ];
         }
@@ -686,7 +712,11 @@ class Finance extends BaseController
                 throw new \RuntimeException('Please select a valid split mode.');
             }
 
-            $splitValue = floatval($this->requestArrayValue('provider_split_value', $index, 0));
+            $rawSplit = $this->requestArrayValue('provider_split_value', $index, 0);
+            if ($splitMode === 'fixed' && !FinanceWebMoney::valid($rawSplit)) {
+                throw new \DomainException(lang('Finance.twoDecimalAmount'));
+            }
+            $splitValue = floatval($rawSplit);
             if ($splitValue < 0) {
                 throw new \RuntimeException('Provider split value must be 0 or greater.');
             }
@@ -705,7 +735,11 @@ class Finance extends BaseController
             $providerPaymentMethod = null;
             $providerPaidDate = null;
             if ($markPaidNow && $providerShareAmount > 0) {
-                $providerPaidAmount = floatval($this->requestArrayValue('provider_paid_amount', $index, $providerShareAmount));
+                $rawPaid = $this->requestArrayValue('provider_paid_amount', $index, $providerShareAmount);
+                if (!FinanceWebMoney::valid($rawPaid)) {
+                    throw new \DomainException(lang('Finance.twoDecimalAmount'));
+                }
+                $providerPaidAmount = floatval($rawPaid);
                 $providerPaidAmount = max(0, min(round($providerPaidAmount, 2), $providerShareAmount));
                 if ($providerPaidAmount > 0) {
                     $providerPaymentMethod = (string) ($this->requestArrayValue('provider_paid_method', $index, 'cash') ?: 'cash');
@@ -2781,6 +2815,9 @@ class Finance extends BaseController
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
+        if (!FinanceWebMoney::valid($this->request->getPost('amount'))) {
+            return redirect()->back()->withInput()->with('error', lang('Finance.twoDecimalAmount'));
+        }
         $from = (string) $this->request->getPost('from_account');
         $to = (string) $this->request->getPost('to_account');
         if ($from === $to) {
@@ -4333,6 +4370,7 @@ class Finance extends BaseController
                     'amount_original_currency' => $originalCurrency,
                     'amount_original_formatted' => number_format($amountOriginal, 2) . ' ' . $originalCurrency,
                     'exchange_rate' => $exchangeRate,
+                    'rate_display' => FinanceWebMoney::rate($exchangeRate),
                     'has_original_currency_delta' => $hasOriginalCurrencyDelta,
                     'balance_due' => isset($finance['balance_due']) ? (float) $finance['balance_due'] : null,
                     'payment_status' => $finance['payment_status'] ?? '',
@@ -4499,10 +4537,10 @@ class Finance extends BaseController
                 $row['counterparty_name'] ?? '',
                 $row['transaction_type'],
                 $row['expense_category'] ?? '',
-                $row['amount_original'] ?? $row['amount'],
+                FinanceWebMoney::amount($row['amount_original'] ?? $row['amount']),
                 $row['currency'] ?? $baseCurrency,
-                $row['exchange_rate'] ?? 1,
-                $amount,
+                FinanceWebMoney::rate($row['exchange_rate'] ?? null),
+                FinanceWebMoney::amount($amount),
                 $row['payment_method'],
                 $row['liquidity_account'] ?? '',
                 $row['payment_status'],
@@ -4571,10 +4609,10 @@ class Finance extends BaseController
                 $row['category'] ?? '',
                 $row['notes'] ?? '',
                 $row['currency'] ?? '',
-                $row['exchange_rate'] ?? '',
-                $row['amount_original'] ?? '',
-                $row['amount_base'] ?? '',
-                $row['signed_amount_base'] ?? '',
+                FinanceWebMoney::rate($row['exchange_rate'] ?? null),
+                FinanceWebMoney::amount($row['amount_original'] ?? null),
+                FinanceWebMoney::amount($row['amount_base'] ?? null),
+                FinanceWebMoney::amount($row['signed_amount_base'] ?? null),
             ]);
         }
 

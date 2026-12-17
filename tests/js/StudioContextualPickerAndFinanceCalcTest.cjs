@@ -260,15 +260,17 @@ class MockNode {
   }
 
   const bill = runFinanceCalc('expense');
-  assert.equal(bill.receipt('1', '1.005'), '1.01');
-  assert.equal(bill.receipt('10000', '3.123456'), '31234.56');
+  assert.equal(bill.receipt('1', '1.005'), '');
+  assert.equal(bill.receipt('10000', '3.123456'), '');
   assert.equal(bill.receipt('1', '0'), '');
   assert.equal(bill.receipt('1', '1000000'), '1000000.00');
   bill.currency.value = 'USD';
   for (const [amount, rate, tax, expected] of [
-    ['1.00', '1.005', '0', '1.01'],
+    ['1.00', '1.005', '0', ''],
+    ['1.005', '1', '0', ''],
+    ['100.00', '3.46', '0', '346.00'],
     ['1.04', '3.6', '10', '4.11'],
-    ['25000', '3.0000004', '0', '75000.00'],
+    ['25000', '3.0000004', '0', ''],
     ['0.05', '1', '10', '0.06'],
     ['90909090.90', '1', '10', '99999999.99'],
     ['90909090.91', '1', '10', ''],
@@ -287,7 +289,7 @@ class MockNode {
   bill.rate.value = '3.6';
   bill.currency.value = 'ILS';
   bill.currency.fire('change');
-  assert.equal(bill.rate.value, '1');
+  assert.equal(bill.rate.value, '1.00');
 
   // Starting blank must preserve checked state (via disabled) so selecting Invoice restores 120.00
   const blank = runFinanceCalc('');

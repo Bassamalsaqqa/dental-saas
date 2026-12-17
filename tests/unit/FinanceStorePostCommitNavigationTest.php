@@ -266,6 +266,7 @@ final class FinanceStorePostCommitNavigationTest extends CIUnitTestCase
             $db->query('CREATE TABLE ' . $table);
         }
 
+        $db->query("INSERT INTO settings (clinic_id, setting_key, setting_value) VALUES (18, 'currency', 'ILS')");
         $db->query("INSERT INTO clinics VALUES (18, 'active', 'Asia/Hebron'), (99, 'active', 'Asia/Hebron')");
         $db->query("INSERT INTO patients VALUES (263, 18, 'Amal', 'QA', '0599000001'), (999, 99, 'Foreign', 'Patient', '0599000999')");
         $db->query("INSERT INTO examinations VALUES (55, 18, 263), (56, 18, 264), (57, 99, 999)");

@@ -16,7 +16,7 @@
 <?php foreach (['gross'=>'total_amount', 'credited'=>'credited_base', 'remaining'=>'remaining_base', 'patientCredit'=>'patient_credit_base', 'cash'=>'net_cash_base'] as $label=>$key): ?>
 <div><dt><?= esc($tr($label)) ?></dt><dd><bdi><?= esc($position[$key] ?? '0.00') ?></bdi></dd></div>
 <?php endforeach ?>
-<div><dt><?= esc($tr('currency')) ?></dt><dd><bdi><?= esc($invoice['currency'] ?? '') ?> / <?= esc($invoice['exchange_rate'] ?? '') ?></bdi></dd></div>
+<div><dt><?= esc($tr('currency')) ?></dt><dd><bdi><?= esc($invoice['currency'] ?? '') ?> / <?= esc(\App\Services\FinanceWebMoney::rate($invoice['exchange_rate'] ?? null)) ?></bdi></dd></div>
 </dl>
 </section>
 <?php if ($canWrite): ?>

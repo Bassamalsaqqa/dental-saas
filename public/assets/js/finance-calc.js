@@ -1,19 +1,20 @@
 (() => {
-  // Round each nonnegative input at its posted scale before multiplying, as FinanceModel does.
+  // Fresh web inputs must already fit the displayed scale.
   const scaled = (value, places) => {
     if (!/^(?:\d{1,15}(?:\.\d*)?|\.\d+)$/.test(String(value))) return null;
     const [whole, fraction = ''] = String(value).split('.');
-    const digits = fraction.slice(0, places).padEnd(places, '0');
-    return BigInt(whole + digits) + (fraction[places] >= '5' ? 1n : 0n);
+    if (fraction.length > places || String(value).endsWith('.')) return null;
+    const digits = fraction.padEnd(places, '0');
+    return BigInt(whole + digits);
   };
   const money = cents => (Number(cents) / 100).toFixed(2);
 
   const convert = (amount, rate, receipt = false) => {
     const cents = scaled(amount, 2);
-    const micros = scaled(rate, 6);
-    if (!cents || !micros || cents > (receipt ? 999999999999999n : 999999999999n)
-        || micros > (receipt ? 999999999999999n : 999999999999n)) return '';
-    const converted = (cents * micros + 500000n) / 1000000n;
+    const hundredths = scaled(rate, 2);
+    if (!cents || !hundredths || cents > (receipt ? 999999999999999n : 999999999999n)
+        || hundredths > (receipt ? 99999999999n : 99999999n)) return '';
+    const converted = (cents * hundredths + 50n) / 100n;
     return converted && converted <= (receipt ? 99999999999999n : 9999999999n) ? money(converted) : '';
   };
   window.financeReceiptPreview = (amount, rate) => convert(amount, rate, true);
@@ -55,8 +56,19 @@
     const baseCurrency = form.getAttribute('data-base-currency') || 'ILS';
 
     const historical = form.hasAttribute('data-historical-expense');
+    const retainBooking = () => rateInput?.dataset?.bookedAmount !== undefined &&
+      rateInput.value === '' && currencySelect?.value === rateInput.dataset.bookedCurrency;
     const updateTotal = () => {
       if (!totalOutput || historical) return;
+      if (retainBooking()) {
+        const unchanged = [amountInput, discountInput, taxInput].every(input =>
+          !input || Number(input.value) === Number(input.defaultValue));
+        rateInput.required = !unchanged;
+        convertedOutput.value = unchanged ? rateInput.dataset.bookedAmount : '';
+        totalOutput.value = unchanged ? rateInput.dataset.bookedTotal : '';
+        form.dispatchEvent(new CustomEvent('finance:totalsUpdated'));
+        return;
+      }
       const amount = scaled(convertedOutput?.value, 2);
       const discount = scaled(discountInput?.value || '0', 2);
       const percent = scaled(taxInput?.value || '0', 2);
@@ -110,7 +122,7 @@
       if (rateInput && !historical) {
         rateInput.required = requiresRate;
         if (!requiresRate) {
-          rateInput.value = '1';
+          rateInput.value = '1.00';
         }
       }
     };
