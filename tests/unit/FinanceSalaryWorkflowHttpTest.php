@@ -696,7 +696,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $usd = (int) $db->table('provider_payouts')->where(['clinic_id'=>$this->clinic, 'currency'=>'USD'])->get()->getRow('id');
         $db->table('provider_payouts')->where('id', $usd)->update([
             'provider_type'=>'user', 'provider_user_id'=>$this->providers[0], 'provider_paid_amount'=>5,
-            'provider_balance_due'=>15, 'status'=>'partial',
+            'provider_balance_due'=>15, 'status'=>'partial', 'currency'=>"\tUSD",
         ]);
         $db->table('provider_payout_payments')->insert(['clinic_id'=>$this->clinic, 'provider_payout_id'=>$usd,
             'amount'=>5, 'payment_method'=>'cash', 'paid_date'=>'2026-12-05']);
@@ -708,8 +708,18 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(15.0, $filtered['totals']['USD']['closing']);
         self::assertSame([$usd], array_column($filtered['rows'], 'id'));
         self::assertSame([$usd], array_column($filtered['events'], 'provider_payout_id'));
+        self::assertSame('USD', $filtered['events'][0]['currency']);
+        self::assertSame(5.0, $filtered['events'][0]['amount_original']);
         self::assertNull($filtered['events'][0]['amount_base']);
         self::assertSame([$usd], array_keys($filtered['current_settlements']));
+        $csv = $this->statementCsv('kind=provider&account='.$this->providers[0].'&currency=USD');
+        self::assertSame(['USD', '0.00', '15.00', '15.00'], $csv[2]);
+        self::assertSame(lang('Finance.historicalBalanceUnavailable'), $csv[8][3]);
+        self::assertSame(['5.00', 'USD'], array_slice($csv[8], 5));
+        $db->table('provider_payouts')->where('id', $usd)->update(['currency' => 'U S']);
+        $unknown = $read->statement(...$args, page: 1, currency: 'UNKNOWN');
+        self::assertNull($unknown['totals']['UNKNOWN']['closing']);
+        self::assertSame('UNKNOWN', $unknown['events'][0]['currency']);
 
     }
 
@@ -770,13 +780,41 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame([$this->patient], array_column($lookup(['q' => 'Synthetic Patient'])['results'], 'id'));
     }
 
+    private function statementCsv(string $query): array
+    {
+        $db = $this->db;
+        $permission = $db->table('permissions')->where(['module'=>'finance', 'action'=>'export'])->get()->getRow('id');
+        $db->table('role_permissions')->insert(['role_id'=>$this->role, 'permission_id'=>$permission, 'granted'=>1]);
+        $db->table('plans')->where('id', $this->plan)->update(['features_json'=>'{"exports":{"enabled":true}}']);
+        $this->login();
+        $download = $this->withSession(session()->get())->get('/finance/statements/export?'.$query);
+        $download->assertStatus(200);
+        ob_start();
+        try {
+            $download->response()->sendBody();
+            $bytes = ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+        self::assertSame("\xEF\xBB\xBF", substr($bytes, 0, 3));
+        $file = fopen('php://memory', 'w+');
+        fwrite($file, substr($bytes, 3));
+        rewind($file);
+        $csv = [];
+        while (($line = fgetcsv($file, escape: '')) !== false) {
+            $csv[] = $line;
+        }
+        fclose($file);
+        return $csv;
+    }
+
     public function testStatementPagesAndBatchesRetainFullScope(): void
     {
         $db = $this->db;
         $db->table('suppliers')->insert(['clinic_id'=>$this->clinic, 'name'=>'Synthetic Paging Supplier', 'is_active'=>1]);
         $supplier = (int) $db->insertID();
         $documents = $payments = [];
-        for ($i = 0; $i < 102; $i++) {
+        for ($i = 0; $i < 502; $i++) {
             $documents[] = [
                 'transaction_id'=>'=ST'.bin2hex(random_bytes(6)), 'clinic_id'=>$this->clinic,
                 'transaction_type'=>'expense', 'supplier_id'=>$supplier, 'amount'=>10, 'total_amount'=>10,
@@ -786,6 +824,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 'created_at'=>'2026-11-01 09:00:00', 'created_by'=>$this->actor,
             ];
         }
+        // Give the direct transaction and the first receipt the same numeric ID.
+        $collision = 1 + max((int) $db->table('finances')->selectMax('id')->get()->getRow('id'),
+            (int) $db->table('finance_payments')->selectMax('id')->get()->getRow('id'));
+        $db->table('finances')->insert(['id' => $collision] + array_shift($documents));
         $db->table('finances')->insertBatch($documents);
         $ids = array_map('intval', array_column($db->table('finances')->where('clinic_id', $this->clinic)
             ->where('supplier_id', $supplier)->orderBy('id', 'DESC')->get()->getResultArray(), 'id'));
@@ -797,19 +839,37 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 'payment_date'=>'2026-11-02', 'created_at'=>'2026-11-02 09:00:00', 'created_by'=>$this->actor,
             ];
         }
+        $db->table('finance_payments')->insert(['id' => $collision] + array_shift($payments));
         $db->table('finance_payments')->insertBatch($payments);
         $read = new \App\Services\FinanceStatementReadService($db);
         $args = [$this->clinic, 'supplier', $supplier, '', '9999-12-31', 'ILS'];
         $full = $read->statement(...$args);
         self::assertSame([...$ids, $direct], array_column($full['rows'], 'id'));
         self::assertSame([$direct, ...array_reverse($ids)], array_column($full['events'], 'finance_id'));
-        self::assertSame(714.0, $full['totals']['ILS']['closing']);
+        self::assertSame(3514.0, $full['totals']['ILS']['closing']);
         foreach ([[1, 2], [2, 1], [999, 999]] as [$page, $eventPage]) {
             $part = $read->statement(...$args, withSettlements: true, page: $page, eventPage: $eventPage);
             self::assertSame($full['totals'], $part['totals']);
-            self::assertSame(array_slice($full['rows'], $page === 1 ? 0 : 100, 100), $part['rows']);
-            self::assertSame(array_slice($full['events'], $eventPage === 1 ? 0 : 100, 100), $part['events']);
+            self::assertSame(array_slice($full['rows'], (min($page, 6) - 1) * 100, 100), $part['rows']);
+            self::assertSame(array_slice($full['events'], (min($eventPage, 6) - 1) * 100, 100), $part['events']);
             self::assertEqualsCanonicalizing(array_column($part['rows'], 'id'), array_keys($part['current_settlements']));
+        }
+        $mode = $db->resultMode;
+        foreach (['rows', 'events'] as $failAt) {
+            try {
+                $read->statement(...$args, emit: static function ($section) use ($failAt): void {
+                    if ($section === $failAt) {
+                        throw new \RuntimeException('Synthetic write failure');
+                    }
+                });
+                self::fail('Partial export accepted');
+            } catch (\RuntimeException $error) {
+                self::assertSame('Synthetic write failure', $error->getMessage());
+            }
+            self::assertSame(0, $db->transDepth);
+            self::assertSame($mode, $db->resultMode);
+            self::assertTrue($db->transStatus());
+            self::assertSame($full['totals'], $read->statement(...$args, page: 1)['totals']);
         }
         $export = [];
         $summary = $read->statement(...$args, emit: static function ($section, $batch) use (&$export): void {
@@ -818,6 +878,17 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($full['totals'], $summary['totals']);
         self::assertSame($full['rows'], $export['rows']);
         self::assertSame($full['events'], $export['events']);
+
+        $csv = $this->statementCsv('kind=supplier&account='.$supplier.'&page=2&event_page=3');
+        self::assertCount(1011, $csv);
+        self::assertSame(['ILS', '0.00', '3514.00', '3514.00'], $csv[2]);
+        foreach ($full['rows'] as $index => $row) {
+            self::assertSame(["'" . $row['reference'], '2026-11-01', 'ILS', '0.00', '7.00', '7.00'], $csv[5 + $index]);
+        }
+        foreach ($full['events'] as $index => $row) {
+            self::assertSame("'" . $row['reference'], $csv[509 + $index][0]);
+            self::assertSame(['-3.00', 'ILS'], array_slice($csv[509 + $index], 3, 2));
+        }
     }
 
     public function testStatementsShareUnpaginatedDatedPositionsAndCurrencyEvidence(): void

@@ -24,35 +24,40 @@ final class FinanceObligationReadService
         return $this->db->escapeIdentifiers($this->db->prefixTable($name));
     }
 
-    private function payableProjection(int $clinic, string $date): string
+    private function payableProjection(int $clinic, string $date, bool $current = false): string
     {
         $finances = $this->table('finances');
         $payments = $this->table('finance_payments');
         $audit = $this->table('activity_logs');
-        $known = FinanceHistoryAudit::hasSnapshot('a', 'before');
-        $fields = ['supplier_id', 'counterparty_name', 'expense_category', 'due_date', 'transaction_date',
-            'created_at', 'updated_at', 'payment_status', 'paid_date', 'amount_paid', 'amount',
-            'total_amount', 'discount_amount', 'tax_amount', 'source_entity_type'];
-        $terms = [];
-        foreach ($fields as $field) {
-            $before = FinanceHistoryAudit::value('a', 'before', $field);
-            // Keep arithmetic and SUM operations in decimal units.
-            if (in_array($field, ['amount_paid', 'amount', 'total_amount', 'discount_amount', 'tax_amount'], true)) {
-                $before = "CAST({$before} AS DECIMAL(18,2))";
+        if ($current) {
+            $datedTerms = "SELECT d.*, 0 audit_unknown FROM {$finances} d
+                WHERE d.clinic_id={$clinic} AND d.transaction_type='expense'";
+        } else {
+            $known = FinanceHistoryAudit::hasSnapshot('a', 'before');
+            $fields = ['supplier_id', 'counterparty_name', 'expense_category', 'due_date', 'transaction_date',
+                'created_at', 'updated_at', 'payment_status', 'paid_date', 'amount_paid', 'amount',
+                'total_amount', 'discount_amount', 'tax_amount', 'source_entity_type'];
+            $terms = [];
+            foreach ($fields as $field) {
+                $before = FinanceHistoryAudit::value('a', 'before', $field);
+                // Keep arithmetic and SUM operations in decimal units.
+                if (in_array($field, ['amount_paid', 'amount', 'total_amount', 'discount_amount', 'tax_amount'], true)) {
+                    $before = "CAST({$before} AS DECIMAL(18,2))";
+                }
+                $terms[] = "IF({$known}, {$before}, d.{$field}) {$field}";
             }
-            $terms[] = "IF({$known}, {$before}, d.{$field}) {$field}";
+            $terms = implode(', ', $terms);
+            $datedTerms = "SELECT d.id, d.transaction_id, {$terms}, (a.id IS NOT NULL AND NOT {$known}) audit_unknown
+                FROM {$finances} d
+                LEFT JOIN {$audit} a ON a.id=(
+                    SELECT history.id FROM {$audit} history
+                    WHERE history.clinic_id=d.clinic_id AND history.entity_type='finance'
+                        AND history.entity_id=d.id AND history.action='update'
+                        AND history.created_at>CONCAT({$date}, ' 23:59:59')
+                    ORDER BY history.created_at, history.id LIMIT 1
+                )
+                WHERE d.clinic_id={$clinic} AND d.transaction_type='expense'";
         }
-        $terms = implode(', ', $terms);
-        $datedTerms = "SELECT d.id, d.transaction_id, {$terms}, (a.id IS NOT NULL AND NOT {$known}) audit_unknown
-            FROM {$finances} d
-            LEFT JOIN {$audit} a ON a.id=(
-                SELECT history.id FROM {$audit} history
-                WHERE history.clinic_id=d.clinic_id AND history.entity_type='finance'
-                    AND history.entity_id=d.id AND history.action='update'
-                    AND history.created_at>CONCAT({$date}, ' 23:59:59')
-                ORDER BY history.created_at, history.id LIMIT 1
-            )
-            WHERE d.clinic_id={$clinic} AND d.transaction_type='expense'";
         $gross = 'COALESCE(f.total_amount, f.amount - COALESCE(f.discount_amount,0) + COALESCE(f.tax_amount,0))';
         $legacyPaid = "CASE WHEN p.n IS NULL AND f.paid_date <= {$date}
                             THEN COALESCE(f.amount_paid,0) ELSE 0 END";
@@ -97,6 +102,31 @@ final class FinanceObligationReadService
         $sql = $receivable
             ? (new InvoiceCorrectionReadService($this->db))->datedReceivableProjection($clinic, $asOf)
             : $this->payableProjection($clinic, $date);
+        return $this->withHistory($sql, $asOf);
+    }
+
+    /** Called only inside the statement's repeatable-read snapshot. */
+    public function statementPayables(int $clinic, string $asOf, string $kind, int|string $account): array
+    {
+        if ($clinic > 0 && $asOf === '9999-12-31' && $this->db->transDepth > 0) {
+            // Prove the absence of subsequent edits once instead of searching
+            // for the earliest later audit record separately for every bill.
+            $changes = $this->db->table('activity_logs')->select('id')
+                ->where('clinic_id', $clinic)->where('entity_type', 'finance')
+                ->whereIn('action', ['update', 'delete'])->where('created_at >', $asOf . ' 23:59:59')
+                ->limit(1)->get()->getRowArray();
+            if (!$changes) {
+                $sql = $this->payableProjection($clinic, $this->db->escape($asOf), true);
+                return [$this->withHistory($sql, $asOf), false];
+            }
+        }
+        return [$this->projection($clinic, $asOf, false),
+            $kind !== 'employee' && $this->missingPayableHistory($clinic, $asOf, $kind, $account) > 0];
+    }
+
+    private function withHistory(string $sql, string $asOf): string
+    {
+        $date = $this->db->escape($asOf);
         $cutoff = $this->db->escape($asOf . ' 23:59:59');
         $due = 'COALESCE(due_date, transaction_date, DATE(created_at))';
         return "SELECT q.*, {$due} effective_due, DATEDIFF({$date}, {$due}) days,

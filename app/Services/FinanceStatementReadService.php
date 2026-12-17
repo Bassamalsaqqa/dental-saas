@@ -124,7 +124,9 @@ final class FinanceStatementReadService
         }
 
         $obligations = new FinanceObligationReadService($this->db);
-        $sql = $obligations->projection($clinic, $date, $kind === 'patient');
+        [$sql, $gap] = $kind === 'patient'
+            ? [$obligations->projection($clinic, $date, true), false]
+            : $obligations->statementPayables($clinic, $date, $kind, $account);
         $scope = $kind === 'patient' ? 'patient_id' : 'supplier_id';
         $employees = new FinanceEmployeePayees($this->db);
         $value = $this->db->escape($account);
@@ -139,7 +141,7 @@ final class FinanceStatementReadService
                 CASE WHEN payment_status='cancelled' THEN 0 ELSE remaining END remaining,
                 history_unknown, booked_currency currency
             FROM ({$sql}) positions WHERE {$condition}";
-        return [$rows, !in_array($kind, ['patient', 'employee'], true) && $obligations->missingPayableHistory($clinic, $date, $kind, $account) > 0];
+        return [$rows, $gap];
     }
 
     private function settlementAmounts(array $rows, string $kind, string $baseCurrency): array
@@ -212,22 +214,70 @@ final class FinanceStatementReadService
                 SUM(IF(final_position,0,ROUND(COALESCE(remaining,0),2))) opening_amount,
                 SUM(IF(final_position,ROUND(COALESCE(remaining,0),2),0)) closing_amount
             FROM ({$positions}) dated GROUP BY id) paired";
+        // With no opening cutoff each ID occurs once. Keep the expensive
+        // evidence expressions behind a non-mergeable derived table.
+        if ($start === '1000-01-01') {
+            $balances = "SELECT id, finance_id, transaction_id, document_date, currency,
+                    {$before} opening, {$after} closing FROM (
+                SELECT id, finance_id, transaction_id, document_date, {$unit} currency,
+                    0 opening_unknown, history_unknown closing_unknown, 0 opening_amount,
+                    ROUND(COALESCE(remaining,0),2) closing_amount
+                FROM ({$closing}) dated LIMIT 18446744073709551615) unpaired";
+        }
         $visible = '1';
         if ($start !== '1000-01-01') {
             $day = $this->db->escape($start);
             $visible = "(document_date >= {$day} OR opening IS NULL OR closing IS NULL OR opening<>0 OR closing<>0
                 OR id IN (SELECT document_id FROM ({$keys}) activity))";
         }
-        $totals = $counts = [];
-        $summary = "SELECT currency, SUM({$visible}) visible_count,
-                IF(COUNT(opening)=COUNT(*),SUM(opening),NULL) opening,
-                IF(COUNT(closing)=COUNT(*),SUM(closing),NULL) closing,
-                IF(COUNT(closing-opening)=COUNT(*),SUM(closing-opening),NULL) movement
-            FROM ({$balances}) balances GROUP BY currency";
-        foreach ($this->db->query($summary)->getResultArray() as $row) {
-            $counts[$row['currency']] = (int) $row['visible_count'];
-            $totals[$row['currency']] = self::amounts($row);
+        // Rank eligible documents first. Keep one summary row per currency even
+        // when the requested page contains none of that currency's documents.
+        $eligible = $currency === '' ? $visible : "({$visible}) AND currency=" . $this->db->escape($currency);
+        $size = self::PAGE_SIZE;
+        $requested = max(1, (int) $page);
+        $range = $page === null ? 'eligible' :
+            "eligible AND FLOOR((seq-1)/{$size})=LEAST({$requested}-1,FLOOR((eligible_count-1)/{$size}))";
+        $documents = "SELECT *, ({$range}) include_detail FROM (
+            SELECT scoped.*, ROW_NUMBER() OVER (ORDER BY eligible DESC, document_date DESC, id DESC) seq,
+                SUM(eligible) OVER () eligible_count,
+                ROW_NUMBER() OVER bucket currency_row,
+                IF(COUNT(opening) OVER bucket=COUNT(*) OVER bucket,SUM(opening) OVER bucket,NULL) total_opening,
+                IF(COUNT(closing) OVER bucket=COUNT(*) OVER bucket,SUM(closing) OVER bucket,NULL) total_closing,
+                IF(COUNT(movement) OVER bucket=COUNT(*) OVER bucket,SUM(movement) OVER bucket,NULL) total_movement
+            FROM (SELECT balances.*, closing-opening movement, IF({$eligible},1,0) eligible
+                FROM ({$balances}) balances) scoped WINDOW bucket AS (PARTITION BY currency)
+            ) ranked WHERE currency_row=1 OR ({$range}) ORDER BY seq";
+        $totals = $rows = [];
+        $count = $delivered = 0;
+        foreach ($this->stream($documents, $page === null ? 150 : $size) as $batch) {
+            $detail = [];
+            foreach ($batch as $row) {
+                $count = (int) $row['eligible_count'];
+                if ($row['currency_row'] == 1) {
+                    $totals[$row['currency']] = self::amounts([
+                        'opening' => $row['total_opening'], 'movement' => $row['total_movement'], 'closing' => $row['total_closing'],
+                    ]);
+                }
+                if ($row['include_detail']) {
+                    $detail[] = self::amounts($row) + [
+                        'id' => (int) $row['id'], 'finance_id' => (int) $row['finance_id'],
+                        'reference' => $row['transaction_id'], 'document_date' => $row['document_date'],
+                        'currency' => $row['currency'],
+                    ];
+                }
+            }
+            $delivered += count($detail);
+            if ($emit && $detail) {
+                $emit('rows', $detail);
+            } else {
+                array_push($rows, ...$detail);
+            }
         }
+        $number = min($requested, max(1, (int) ceil($count / $size)));
+        if ($delivered !== ($page === null ? $count : min($size, $count - ($number - 1) * $size))) {
+            throw new \RuntimeException('Incomplete statement documents.');
+        }
+        unset($batch, $detail);
         if (!$totals && ($openingGap || $closingGap)) {
             $totals['UNKNOWN'] = ['opening' => $openingGap ? null : 0.0, 'movement' => null, 'closing' => $closingGap ? null : 0.0];
         } elseif (!$totals && $kind !== 'provider') {
@@ -240,47 +290,37 @@ final class FinanceStatementReadService
             $eventCounts[$row['code']] = (int) $row['n'];
         }
         $currencies = array_keys($totals + $eventCounts);
-        $filter = '';
         if ($currency !== '') {
             $totals = array_intersect_key($totals, [$currency => true]);
-            $filter = ' AND currency=' . $this->db->escape($currency);
         }
-        $documents = "SELECT *, closing-opening movement FROM ({$balances}) balances WHERE {$visible}{$filter}
-            ORDER BY document_date DESC, id DESC";
         $eventSql = "SELECT id, source_rank FROM ({$keys}) cash WHERE 1"
             . ($currency === '' ? '' : " AND {$unit}=" . $this->db->escape($currency))
             . ' ORDER BY event_date DESC, source_rank ASC, id DESC';
         $result = compact('totals', 'currencies');
         $result['undated_expense_cash'] = $cash->hasUndatedExpenseCash($clinic, $scope);
-        foreach (['rows' => [$documents, $counts, $page], 'events' => [$eventSql, $eventCounts, $eventPage]] as $section => [$sql, $sizes, $requested]) {
-            $count = $currency === '' ? array_sum($sizes) : ($sizes[$currency] ?? 0);
-            $number = max(1, min((int) ceil($count / self::PAGE_SIZE), (int) $requested));
-            $result[$section . '_count'] = $count;
-            $result[$section . '_page'] = $number;
-            $result[$section] = [];
-            $offset = $page === null ? 0 : ($number - 1) * self::PAGE_SIZE;
-            $limit = $page === null ? 500 : self::PAGE_SIZE;
-            $batches = $section === 'rows' && $page === null
-                ? $this->streamDocuments($sql, $limit)
-                : $this->pages($sql, $offset, $limit, $count, $page !== null);
-            foreach ($batches as $batch) {
-                $batch = $section === 'events'
-                    ? $cash->ledger($clinic, $start, $end, $scope, $batch)['rows']
-                    : array_map(static fn(array $row): array => self::amounts($row) + [
-                        'id' => (int) $row['id'], 'finance_id' => (int) $row['finance_id'],
-                        'reference' => $row['transaction_id'], 'document_date' => $row['document_date'],
-                        'currency' => $row['currency'],
-                    ], $batch);
-                if ($emit) {
-                    $emit($section, $batch);
-                } else {
-                    array_push($result[$section], ...$batch);
-                }
-                $offset += count($batch);
+        $result += ['rows' => $rows, 'rows_count' => $count, 'rows_page' => $number, 'events' => []];
+        $count = $currency === '' ? array_sum($eventCounts) : ($eventCounts[$currency] ?? 0);
+        $number = max(1, min((int) ceil($count / $size), $eventPage));
+        $result['events_count'] = $count;
+        $result['events_page'] = $number;
+        $offset = $page === null ? 0 : ($number - 1) * $size;
+        $batches = $page === null ? $this->eventBatches($eventSql, $count)
+            : ($count ? [$this->db->query("{$eventSql} LIMIT {$size} OFFSET {$offset}")->getResultArray()] : []);
+        foreach ($batches as $batch) {
+            $events = $cash->ledger($clinic, $start, $end, $scope, $batch)['rows'];
+            if (count($events) !== count($batch)) {
+                throw new \RuntimeException('Incomplete statement events.');
             }
-            if ($page === null && $offset !== $count) {
-                throw new \RuntimeException('Incomplete statement export.');
+            if ($emit) {
+                $emit('events', $events);
+            } else {
+                array_push($result['events'], ...$events);
             }
+            $offset += count($events);
+            unset($events, $batch);
+        }
+        if ($offset !== ($page === null ? $count : min($count, $number * $size))) {
+            throw new \RuntimeException('Incomplete statement export.');
         }
 
         $result['current_settlements'] = [];
@@ -298,23 +338,39 @@ final class FinanceStatementReadService
         return $result;
     }
 
-    private function pages(string $sql, int $offset, int $limit, int $count, bool $single): \Generator
+    /** Sort once and close the cursor before hydrating on the same snapshot. */
+    private function eventBatches(string $sql, int $count): \Generator
     {
-        while ($offset < $count) {
-            $batch = $this->db->query("{$sql} LIMIT {$limit} OFFSET {$offset}")->getResultArray();
-            if (count($batch) !== min($limit, $count - $offset)) {
-                throw new \RuntimeException('Incomplete statement batch.');
+        if (!$count) {
+            return;
+        }
+        $keys = tmpfile();
+        if (!$keys) {
+            throw new \RuntimeException('Statement key storage unavailable.');
+        }
+        try {
+            $written = 0;
+            foreach ($this->stream($sql, 500) as $batch) {
+                $line = json_encode($batch, JSON_THROW_ON_ERROR) . "\n";
+                if (fwrite($keys, $line) !== strlen($line)) {
+                    throw new \RuntimeException('Statement key write failed.');
+                }
+                $written += count($batch);
             }
-            yield $batch;
-            if ($single) {
-                break;
+            if ($written !== $count || !fflush($keys) || !rewind($keys)) {
+                throw new \RuntimeException('Incomplete statement keys.');
             }
-            $offset += $limit;
+            unset($batch, $line);
+            while (($line = fgets($keys)) !== false) {
+                yield json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+            }
+        } finally {
+            fclose($keys);
         }
     }
 
     /** No nested queries while the MySQLi cursor is active. Restore buffering even on a failed write. */
-    private function streamDocuments(string $sql, int $limit): \Generator
+    private function stream(string $sql, int $limit): \Generator
     {
         $mode = $this->db->resultMode;
         $this->db->resultMode = MYSQLI_USE_RESULT;
@@ -327,6 +383,9 @@ final class FinanceStatementReadService
                     yield $batch;
                     $batch = [];
                 }
+            }
+            if ($this->db->connID->errno !== 0) {
+                throw new \RuntimeException('Statement cursor failed.');
             }
             if ($batch) {
                 yield $batch;
@@ -341,7 +400,14 @@ final class FinanceStatementReadService
 
     private static function unit(string $column): string
     {
-        return "IF(BINARY UPPER(TRIM({$column})) REGEXP '^[A-Z]{3}$', UPPER(TRIM({$column})), 'UNKNOWN')";
+        // PHP trim() also strips these five control bytes. Replacing them
+        // with spaces leaves embedded whitespace invalid, just like the reader.
+        $value = $column;
+        foreach ([0, 9, 10, 11, 13] as $byte) {
+            $value = "REPLACE({$value},CHAR({$byte}),' ')";
+        }
+        $value = "TRIM({$value})";
+        return "CAST(IF(BINARY {$value} REGEXP '^[A-Za-z]{3}$', UPPER(CONVERT({$value} USING utf8mb4)), 'UNKNOWN') AS CHAR(7))";
     }
 
     private static function amounts(array $row): array

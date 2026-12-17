@@ -2633,6 +2633,9 @@ class Finance extends BaseController
         $csv = tmpfile();
         $detail = tmpfile();
         $line = fopen('php://memory', 'w+');
+        if (!$csv || !$detail || !$line) {
+            throw new \RuntimeException('Statement export storage unavailable.');
+        }
         $write = static function ($stream, array $fields) use ($line): void {
             if (!rewind($line) || !ftruncate($line, 0)
                 || ($length = fputcsv($line, $fields, ',', '"', '')) === false
