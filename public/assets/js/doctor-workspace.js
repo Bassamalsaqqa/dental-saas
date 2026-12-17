@@ -13,6 +13,9 @@
     const initialTab = initial.dataset.doctorPanel;
     const initialPage = initial.dataset.page;
     let current = initial;
+    let position = history.state?.doctorPosition ?? 0;
+    history.replaceState({...history.state, doctorPosition: position}, '', location.href);
+    let restoreDelta = 0;
     initial = null;
 
     function discardFinance() {
@@ -51,7 +54,7 @@
             if (item === link) item.setAttribute('aria-current', 'page');
             else item.removeAttribute('aria-current');
         }
-        if (!traversing && location.href !== url.href) history.pushState(null, '', url);
+        if (!traversing && location.href !== url.href) history.pushState({doctorPosition: ++position}, '', url);
         link.href = url.href;
         if (!focus) return;
         link.focus({preventScroll: true});
@@ -59,11 +62,17 @@
     }
 
     async function visit(url, traversing = false) {
+        if (document.getElementById('staff-payout-dialog')?.open) return;
         const first = url.href === initialURL;
         const tab = first ? initialTab : url.searchParams.get('tab');
         const page = first ? initialPage : url.searchParams.get('page') || '1';
         const link = links.find(item => item.dataset.section === tab);
-        if (!link || url.origin !== location.origin || url.pathname !== location.pathname) return;
+        if (url.origin !== location.origin || url.pathname !== location.pathname) return;
+        if (!link) {
+            // A prior document may have had different tabs or a default URL.
+            if (traversing) location.reload();
+            return;
+        }
         if (pending?.href === url.href && pending.traversing === traversing) return;
         pending?.controller.abort();
         pending = null;
@@ -95,6 +104,13 @@
             if (tab === 'finance') {
                 const dialog = doc.getElementById('staff-payout-dialog');
                 if (dialog) {
+                    // Edit permission may have been granted since the shell loaded.
+                    // Let the server supply the authorized settlement scripts.
+                    if (!window.StudioFinanceTask || !window.StudioSettlement) {
+                        if (traversing) location.reload();
+                        else location.assign(url.href);
+                        return;
+                    }
                     nav.after(dialog);
                     dialog.dispatchEvent(new Event('studio:dialog-mounted', {bubbles: true}));
                 }
@@ -133,5 +149,26 @@
     window.addEventListener('pageshow', event => {
         if (event.persisted) visit(new URL(location.href), true);
     });
-    window.addEventListener('popstate', () => visit(new URL(location.href), true));
+    window.addEventListener('popstate', async event => {
+        const destination = event.state?.doctorPosition;
+        const dialog = document.getElementById('staff-payout-dialog');
+        // Return to the payment entry before showing discard confirmation. Keep
+        // both history directions intact if the shared task refuses to close.
+        if (restoreDelta && destination === position) {
+            const delta = restoreDelta;
+            restoreDelta = 0;
+            if (dialog?.open) await window.StudioFinanceTask?.requestClose(dialog.id);
+            if (dialog?.isConnected && !dialog.open) history.go(delta);
+            return;
+        }
+        if (dialog?.open) {
+            const delta = destination - position;
+            if (!Number.isInteger(delta) || !delta) return;
+            restoreDelta = delta;
+            history.go(-delta);
+            return;
+        }
+        if (Number.isInteger(destination)) position = destination;
+        visit(new URL(location.href), true);
+    });
 })();
