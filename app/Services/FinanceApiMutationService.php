@@ -216,7 +216,7 @@ class FinanceApiMutationService
         }
         $original = round((float) $original, 2);
         $amount = round($original * $rate, 2);
-        if (!is_finite($amount) || $amount <= 0 || ($explicit !== null && $explicit !== $amount)) {
+        if ($original > 9999999999.99 || !is_finite($amount) || $amount > 99999999.99 || $amount <= 0 || ($explicit !== null && $explicit !== $amount)) {
             throw new FinanceValidationException(['amount' => 'Amount conflicts with the original amount and exchange rate.']);
         }
         return ['amount' => $amount, 'currency' => $currency, 'amount_original' => $original, 'exchange_rate' => $rate];

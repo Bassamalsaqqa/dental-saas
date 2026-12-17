@@ -161,11 +161,29 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $proof = json_decode($audit['metadata'], true, flags: JSON_THROW_ON_ERROR);
             self::assertSame('ILS', $proof['booked_currency']);
             self::assertSame((int) $receipt['id'], $proof['receipt_id']);
+            $stored = $this->db->table('finance_payments')->where(['finance_id' => $id, 'id' => $receipt['id']])->get()->getRowArray();
+            self::assertSame($amount, (float) $stored['amount_original']);
+            self::assertSame($amount, (float) $stored['amount']);
+            self::assertSame('ILS', $stored['currency']);
+            self::assertSame(1.0, (float) $stored['exchange_rate']);
+            if (in_array($operation, ['refund', 'void'], true)) {
+                self::assertSame((int) $history[0][2]['receipts']['finance'][0]['id'], (int) $stored['related_payment_id']);
+            }
+            if ($operation !== 'close_balance') {
+                $parent = $this->db->table('finances')->where('id', $id)->get()->getRowArray();
+                $due = ['payment' => 70, 'refund' => 80, 'void' => 100][$operation];
+                self::assertSame($due, (int) round(100 * $parent['balance_due']));
+                self::assertSame(100 - $due, (int) round(100 * $parent['amount_paid']));
+            }
+            self::assertNotNull($this->db->table('finance_settlement_requests')->where('request_key', $wire['request_key'])->get()->getRow('completed_at'));
             return (int) $receipt['id'];
         };
         $payment = $post('payment', '/payments', ['amount' => '0.30'] + $terms, 0.30);
         $post('refund', '/payments/refund', ['related_payment_id' => $payment, 'amount' => '0.10'] + $terms, 0.10);
         $post('void', '/payments/' . $payment . '/void', [], 0.20);
+        $cash = fn () => (new \App\Services\FinanceCashReadService($this->db))
+            ->ledger($this->clinic, null, '2099-12-31')['summary'];
+        $beforeClose = $cash();
         $type = $this->db->query("SHOW COLUMNS FROM finance_payments LIKE 'type'")->getRow('Type');
         if (str_starts_with($type, 'enum(') && !str_contains($type, "'adjustment'")) {
             $wire = $requests->issue($this->clinic, $this->actor, 'close_balance', [$id]);
@@ -177,6 +195,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         } else {
             $post('close_balance', '/close-balance', ['reason' => 'Synthetic'], 1.0);
         }
+        $afterClose = $cash();
+        foreach (['inflow_total', 'outflow_total', 'net_total'] as $field) {
+            self::assertSame($beforeClose[$field], $afterClose[$field]);
+        }
         $this->changeBaseToUsd();
         foreach ($history as [$suffix, $input, $original]) {
             $retry = json_decode($this->postFinance($url . $suffix, $input)->getJSON(), true);
@@ -184,6 +206,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame($original, $retry['settlement_result']);
         }
         self::assertSame(count($history), $this->db->table('finance_payments')->where('finance_id', $id)->countAllResults());
+        $closed = count($history) === 4;
+        self::assertSame((int) $closed, $this->db->table('finance_payments')
+            ->where(['finance_id' => $id, 'type' => 'adjustment', 'liquidity_account' => null])->countAllResults());
+        self::assertSame((int) $closed, $this->db->table('activity_logs')->where(['clinic_id' => $this->clinic,
+            'entity_type' => 'finance', 'entity_id' => $id, 'action' => 'write_off'])->countAllResults());
+        self::assertSame($closed ? 0.0 : 1.0, (float) $this->db->table('finances')->where('id', $id)->get()->getRow('balance_due'));
     }
 
     public function testExpenseRetryAfterBaseChangeReturnsOriginalReceiptAndRejectsChangedTerms(): void
@@ -230,6 +258,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             \App\Libraries\ApiRuntimeContext::setClinicId($this->clinic);
             \App\Libraries\ApiRuntimeContext::setUserId($this->actor);
             foreach ([
+                ['amount_original' => '10000000000', 'currency' => 'ILS', 'exchange_rate' => '0.000001'],
+                ['amount_original' => '1', 'currency' => 'ILS', 'exchange_rate' => '1000000'],
                 ['amount' => 10, 'currency' => 'USD', 'exchange_rate' => 2],
                 ['amount' => 10, 'currency' => 'ILS'],
                 ['amount' => 10, 'amount_original' => 5, 'currency' => 'ILS', 'exchange_rate' => 3],
@@ -855,6 +885,78 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $result = $reader->statement($this->clinic, $kind, $account, '2026-11-01', '2026-11-30', 'ILS');
             self::assertSame($expected, $result['totals']['ILS']['closing']);
         }
+    }
+
+    public function testExpenseEditPreservesBookingAndRequiresExplicitRepresentablePayments(): void
+    {
+        $base = ['counterparty_name' => 'FX edit', 'expense_category' => 'salaries', 'currency' => 'USD',
+            'exchange_rate' => '3.60', 'amount_original' => '100', 'payment_method' => 'cash',
+            'transaction_date' => '2026-11-01', 'due_date' => '2030-12-01'];
+        $partial = ['payment_status' => 'partial', 'amount_paid' => '0.01', 'paid_date' => '2026-11-03'];
+        $find = fn () => $this->db->table('finances')->where(['clinic_id' => $this->clinic, 'counterparty_name' => 'FX edit'])->get()->getRowArray();
+        foreach ([$partial, ['amount_original' => '10000000000', 'exchange_rate' => '0.000001'],
+            ['amount_original' => '1', 'exchange_rate' => '1000000']] as $invalid) {
+            $this->postFinance('/finance/expenses/store', $invalid + $base)->assertRedirect();
+            self::assertNull($find());
+        }
+        $this->postFinance('/finance/expenses/store', $base)->assertRedirect();
+        $id = (int) $find()['id'];
+        $requests = new \App\Services\FinanceSettlementRequestService($this->db);
+        $edit = function (array $fields, bool $success) use ($requests, $base, $id) {
+            $wire = $requests->issue($this->clinic, $this->actor, 'update', [$id]);
+            $input = $fields + $base + array_intersect_key($wire, array_flip(['request_key', 'settlement_revision']));
+            $this->postFinance('/finance/' . $id . '/update', $input)->assertRedirect();
+            $claim = $this->db->table('finance_settlement_requests')->where('request_key', $wire['request_key'])->get()->getRowArray();
+            if ($success) {
+                self::assertNotEmpty($claim['completed_at'], (string) session()->getFlashdata('error'));
+            } else {
+                self::assertNull($claim);
+            }
+            return $input;
+        };
+        $receipts = fn () => $this->db->table('finance_payments')->where('finance_id', $id)->get()->getResultArray();
+        $audits = fn () => $this->db->table('activity_logs')->where(['clinic_id' => $this->clinic, 'entity_type' => 'finance',
+            'entity_id' => $id, 'action' => 'update'])->orderBy('id')->get()->getResultArray();
+        $edit(['notes' => 'Still open'], true);
+        $open = $find();
+        self::assertSame('pending', $open['payment_status']);
+        self::assertSame(0.0, (float) $open['amount_paid']);
+        self::assertSame(360.0, (float) $open['balance_due']);
+        self::assertNull($open['paid_date']);
+        foreach ([$partial, ['payment_status' => 'pending', 'amount_paid' => '25'], ['payment_status' => 'paid'],
+            ['payment_status' => 'partial', 'amount_paid' => '40']] as $invalid) {
+            $edit($invalid, false);
+            self::assertSame($open, $find());
+            self::assertSame([], $receipts());
+            self::assertCount(1, $audits());
+        }
+        $retry = $edit(['amount_paid' => '40'] + $partial, true);
+        $paid = $find();
+        self::assertSame(100.0, (float) $paid['amount_original']);
+        self::assertSame(3.6, (float) $paid['exchange_rate']);
+        self::assertSame(40.0, (float) $paid['amount_paid']);
+        self::assertSame(320.0, (float) $paid['balance_due']);
+        self::assertSame('2026-11-01', $paid['transaction_date']);
+        self::assertSame('2026-11-03', $paid['paid_date']);
+        $proof = $receipts();
+        self::assertCount(1, $proof);
+        self::assertSame(11.11, (float) $proof[0]['amount_original']);
+        self::assertSame('USD', $proof[0]['currency']);
+        self::assertSame(40.0, (float) $proof[0]['amount']);
+        self::assertSame('2026-11-03', $proof[0]['payment_date']);
+        $audit = json_decode($audits()[1]['metadata'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame((int) $proof[0]['id'], $audit['receipt_id']);
+        self::assertSame('ILS', $audit['booked_currency']);
+        $edit(['payment_status' => 'pending', 'amount_paid' => '0'], false);
+        $this->changeBaseToUsd();
+        $this->postFinance('/finance/' . $id . '/update', $retry)->assertRedirect();
+        $edit(['amount_original' => '110', 'exchange_rate' => '1'], false);
+        self::assertSame($paid, $find());
+        $edit(['notes' => 'Historical'], true);
+        self::assertSame('Historical', $find()['notes']);
+        self::assertSame(320.0, (float) $find()['balance_due']);
+        self::assertSame($proof, $receipts());
+        self::assertCount(3, $audits());
     }
 
     public function testAuditedBillDateAndPayeeEditPreservesHistoricalCutoff(): void

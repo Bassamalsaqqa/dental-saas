@@ -633,6 +633,8 @@ return [
     'invalidDocumentRate' => 'Enter a valid positive exchange rate with up to six decimal places.',
     'checkoutFailed' => 'The invoice and initial receipt could not be confirmed. Retry the same form to check its recorded result, or contact your clinic manager.',
     'settlementLoading' => 'Checking the current financial state...',
+    'bookingConflict' => 'This record was booked in a different or unverified currency. Review its payment history before changing amounts.',
+    'saveUnconfirmed' => 'The save could not be confirmed. Check the history before trying again.',
     'settlementConflictHelp' => 'The financial state changed or this request could not be verified. Review the history and reopen the task before submitting.',
     'settlementReplay' => 'This operation was already recorded. Its original receipt has been preserved.',
     'settlementReady' => 'Review the current financial details before confirming.',

@@ -26,17 +26,19 @@ window.initStudioFinanceEntry=(root=document)=>{
     newBill=Boolean(status && !form.hasAttribute('data-expense-edit'));
 
   function syncNewBillPayment() {
-    if (!newBill) return;
+    if (!status || paid.readOnly) return;
     const paidNow = status.value !== 'pending';
-    paidAmountField.hidden = !paidNow;
-    paid.disabled = !paidNow;
+    if (newBill) {
+      paidAmountField.hidden = !paidNow;
+      paid.disabled = !paidNow;
+    }
     paid.required = paidNow;
     method.required = paidNow;
     paidDate.required = paidNow;
   }
 
   function isPaidLocked(){
-    return !paid||paid.readOnly||paid.disabled||form.hasAttribute('data-settlement-edit');
+    return !paid||paid.readOnly||paid.disabled;
   }
 
   // A linked supplier owns the saved name. Keep the manual name for deselection.

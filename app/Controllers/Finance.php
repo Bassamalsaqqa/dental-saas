@@ -337,7 +337,9 @@ class Finance extends BaseController
             throw new \DomainException(lang('Finance.invalidDocumentRate'));
         }
         $original = round($original, 2);
-        if ($original <= 0 || round($original * $rate, 2) <= 0) {
+        $converted = round($original * $rate, 2);
+        if (!is_finite($original) || $original <= 0 || $original > 9999999999.99
+            || $converted > 99999999.99 || $converted <= 0) {
             throw new \DomainException(lang('Finance.invalidDocumentAmount'));
         }
         $discount = $this->request->getPost('discount_amount') ?? 0;
@@ -348,7 +350,34 @@ class Finance extends BaseController
         return [$original, $rate, ...$totals];
     }
 
-    /** A metadata edit must not reprice an unchanged historical document using today's base. */
+    /** Use booking evidence for display only. Fresh writes still lock the current setting. */
+    private function editBaseCurrency(int $clinic, array $row): string
+    {
+        $unit = (new \App\Services\FinanceBookedCurrency($this->db))->documentUnit($clinic, (int) $row['id']);
+        return $unit ?: lang('Finance.providerCurrencyUnknown');
+    }
+
+    private function editFailureMessage(\Throwable $error): string
+    {
+        $safe = ['bookingConflict', 'settlementConflictHelp', 'billPaymentDetailsRequired',
+            'invalidDocumentAmount', 'invalidDocumentRate', 'checkoutBaseRate'];
+        foreach ($safe as $key) {
+            if ($error instanceof \DomainException && $error->getMessage() === lang('Finance.' . $key)) {
+                return $error->getMessage();
+            }
+        }
+        return lang('Finance.saveUnconfirmed');
+    }
+
+    private function requireEditCurrency(int $clinic, int $id, string $base): void
+    {
+        try {
+            (new \App\Services\FinanceBookedCurrency($this->db))->requireCompatible($clinic, $id, $base);
+        } catch (\DomainException $e) {
+            throw new \DomainException(lang('Finance.bookingConflict'), 0, $e);
+        }
+    }
+
     private function editedTotals(array $row, float $original, string $currency, string $base): array
     {
         $rate = $this->request->getPost('exchange_rate');
@@ -358,6 +387,10 @@ class Finance extends BaseController
             && (float) $this->request->getPost('tax_percentage') === (float) $row['tax_percentage']) {
             return array_map('floatval', [$row['amount_original'], $row['exchange_rate'], $row['amount'],
                 $row['discount_amount'], $row['tax_percentage'], $row['tax_amount'], $row['total_amount']]);
+        }
+        if ($currency === $base && $currency === $row['currency']
+            && (float) $row['exchange_rate'] !== 1.0 && (float) $rate === (float) $row['exchange_rate']) {
+            throw new \DomainException(lang('Finance.bookingConflict'));
         }
         return $this->documentTotals($original, $currency === $base);
     }
@@ -388,7 +421,7 @@ class Finance extends BaseController
             throw new \DomainException('Settlement amount must be a finite number.');
         }
         $amountOriginal = round((float) $rawAmountOriginal, 2);
-        if ($amountOriginal <= 0) {
+        if ($amountOriginal <= 0 || $amountOriginal > 9999999999999.99) {
             throw new \DomainException('Settlement amount must be greater than 0.');
         }
 
@@ -422,7 +455,7 @@ class Finance extends BaseController
 
         $exchangeRate = self::settlementRate($exchangeRate);
         $amountBase = round($amountOriginal * $exchangeRate, 2);
-        if (!is_finite($amountBase) || $amountBase <= 0) {
+        if (!is_finite($amountBase) || $amountBase <= 0 || $amountBase > 999999999999.99) {
             throw new \DomainException('Settlement amount must be a finite number greater than 0.');
         }
 
@@ -447,52 +480,35 @@ class Finance extends BaseController
         return $this->normalizeFinanceSettlementInput($finance, $maxBaseAmount);
     }
 
-    private function buildExpensePaymentState(float $totalAmount, ?float $lockedSettledAmount = null, ?string $existingPaidDate = null, bool $newBill = false): array
+    private function buildExpensePaymentState(float $totalAmount, float $rate, array $before = [], ?float $settled = null): array
     {
         $today = date('Y-m-d');
-        $requestedStatus = strtolower((string) ($this->request->getPost('payment_status') ?: ($newBill ? 'pending' : 'paid')));
-        if (!in_array($requestedStatus, ['pending', 'partial', 'paid'], true)) {
-            $requestedStatus = 'paid';
+        $oldPaid = round((float) ($before['amount_paid'] ?? 0), 2);
+        $locked = $settled !== null || $oldPaid > 0;
+        $status = $this->request->getPost('payment_status');
+        $raw = $this->request->getPost('amount_paid');
+        $paidDate = $this->normalizePostedDateOnly('paid_date');
+        $dueDate = $this->request->getPost('due_date') === null
+            ? ($before['due_date'] ?? null) : $this->normalizePostedDateOnly('due_date');
+        $amountPaid = ($raw === null || $raw === '') ? $oldPaid : round((float) $raw, 2);
+        $expected = $amountPaid <= 0 ? 'pending' : ($amountPaid < $totalAmount ? 'partial' : 'paid');
+
+        if ($amountPaid < 0 || $amountPaid > $totalAmount
+            || ($status !== null && $status !== $expected)
+            || ($status === null && $amountPaid !== $oldPaid)
+            || ($locked && ($amountPaid !== round($settled ?? $oldPaid, 2)
+                || ($paidDate && $paidDate !== $before['paid_date'])))
+            || (!$locked && $amountPaid > 0 && (!$paidDate || !$this->request->getPost('payment_method')))
+            || ($before && !$amountPaid && $paidDate)) {
+            throw new \DomainException(lang('Finance.billPaymentDetailsRequired'));
         }
-
-        $rawAmountPaid = $this->request->getPost('amount_paid');
-        $amountPaid = ($rawAmountPaid === null || $rawAmountPaid === '')
-            ? null
-            : round(floatval($rawAmountPaid), 2);
-
-        if ($lockedSettledAmount !== null) {
-            $amountPaid = round(max(0, $lockedSettledAmount), 2);
-        } else {
-            if ($requestedStatus === 'paid') {
-                $amountPaid = $totalAmount;
-            } elseif ($requestedStatus === 'pending') {
-                $amountPaid = round(max(0, $amountPaid ?? 0), 2);
-            } else {
-                if ($amountPaid === null || $amountPaid <= 0) {
-                    throw new \RuntimeException('Partial expenses must include an amount already paid.');
-                }
+        if (!$locked && $amountPaid > 0) {
+            $receiptOriginal = round($amountPaid / $rate, 2);
+            if ($receiptOriginal <= 0 || $receiptOriginal > 9999999999999.99) {
+                throw new \DomainException(lang('Finance.invalidDocumentAmount'));
             }
         }
-
-        if ($amountPaid === null) {
-            $amountPaid = 0.0;
-        }
-
-        if ($amountPaid < 0) {
-            throw new \RuntimeException('Amount paid cannot be negative.');
-        }
-        if ($amountPaid - $totalAmount > 0.0001) {
-            throw new \RuntimeException('Amount paid cannot exceed the total expense amount.');
-        }
-
-        $dueDate = $this->normalizePostedDateOnly('due_date');
-        $paidDate = $this->normalizePostedDateOnly('paid_date') ?: $existingPaidDate;
-        if ($amountPaid > 0 && empty($paidDate)) {
-            $paidDate = $today;
-        }
-        if ($amountPaid <= 0) {
-            $paidDate = null;
-        }
+        $paidDate = $amountPaid > 0 ? ($paidDate ?: $before['paid_date'] ?? null) : null;
 
         $balanceDue = round(max(0, $totalAmount - $amountPaid), 2);
         if ($balanceDue <= 0.0001) {
@@ -501,7 +517,7 @@ class Finance extends BaseController
                 'amount_paid' => round($totalAmount, 2),
                 'balance_due' => 0.0,
                 'due_date' => null,
-                'paid_date' => $paidDate ?: $today,
+                'paid_date' => $paidDate,
             ];
         }
 
@@ -560,7 +576,7 @@ class Finance extends BaseController
             'title' => $finance ? ('Edit Expense - ' . ($finance['transaction_id'] ?? '')) : 'New Expense',
             'finance' => $finance,
             'validation' => \Config\Services::validation(),
-            'base_currency' => settings()->get('currency', 'ILS'),
+            'base_currency' => $finance ? $this->editBaseCurrency((int) $clinicId, $finance) : settings()->get('currency', 'ILS'),
             'currency_options' => $this->getFinanceCurrencyOptions(),
             'liquidity_account_options' => $this->getLiquidityAccountOptions(),
             'check_outgoing_liquidity_options' => $this->getCheckOutgoingLiquidityOptions(),
@@ -1221,19 +1237,10 @@ class Finance extends BaseController
                 $this->db->transRollback();
                 return redirect()->back()->withInput()->with('error', $e->getMessage());
             }
-            $status = $this->request->getPost('payment_status') ?: 'pending';
             $paymentMethod = $this->request->getPost('payment_method');
-            $enteredAmount = round((float) $this->request->getPost('amount_paid'), 2);
-            if (($status === 'pending' && $enteredAmount !== 0.0)
-                || ($status !== 'pending' && ($enteredAmount <= 0 || !$paymentMethod || !$this->normalizePostedDateOnly('paid_date')))
-                || ($status === 'paid' && $enteredAmount !== round($totalAmount, 2))
-                || ($status === 'partial' && $enteredAmount >= round($totalAmount, 2))) {
-                $this->db->transRollback();
-                return redirect()->back()->withInput()->with('error', lang('Finance.billPaymentDetailsRequired'));
-            }
             try {
-                $expensePaymentState = $this->buildExpensePaymentState($totalAmount, newBill: true);
-            } catch (\RuntimeException $e) {
+                $expensePaymentState = $this->buildExpensePaymentState($totalAmount, $exchangeRate);
+            } catch (\DomainException $e) {
                 $this->db->transRollback();
                 return redirect()->back()->withInput()->with('error', $e->getMessage());
             }
@@ -1307,7 +1314,7 @@ class Finance extends BaseController
                 if (!$this->financePaymentModel->insert($paymentData)) {
                     $this->db->transRollback();
                     $transactionStarted = false;
-                    return redirect()->back()->withInput()->with('error', 'Failed to record the initial expense payment.');
+                    return redirect()->back()->withInput()->with('error', lang('Finance.expenseSaveFailed'));
                 }
                 $initialReceiptId = $this->insertedReceiptId();
             }
@@ -1973,7 +1980,7 @@ class Finance extends BaseController
             'provider_payouts' => $this->providerPayoutModel->getRowsByFinanceId((int) $clinicId, (int) $id),
             'validation' => \Config\Services::validation(),
             'loadSelect2' => true,
-            'base_currency' => settings()->get('currency', 'ILS'),
+            'base_currency' => $this->editBaseCurrency((int) $clinicId, $finance),
             'currency_options' => $this->getFinanceCurrencyOptions(),
             'liquidity_account_options' => $this->getLiquidityAccountOptions(),
             'check_outgoing_liquidity_options' => $this->getCheckOutgoingLiquidityOptions(),
@@ -2118,14 +2125,16 @@ class Finance extends BaseController
         ];
 
         try {
-            $this->db->transBegin();
+            if (!$this->isTransactionContextSafe() || !$this->db->transBegin()) {
+                return redirect()->back()->withInput()->with('error', lang('Finance.updateFailed'));
+            }
 
             $before = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
             if (!$before || $before['transaction_type'] !== $currentType) {
                 throw new \DomainException(lang('Finance.settlementConflictHelp'));
             }
             if (\App\Services\FinanceBookedCurrency::changesMoney($before, $financeData)) {
-                (new \App\Services\FinanceBookedCurrency($this->db))->requireCompatible((int) $clinicId, (int) $id, $baseCurrency);
+                $this->requireEditCurrency((int) $clinicId, (int) $id, $baseCurrency);
             }
             if ($this->financeModel->update($id, $financeData)) {
                 $checkFile = $this->request->getFile('check_scan');
@@ -2159,17 +2168,21 @@ class Finance extends BaseController
                 $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
 
                 // Log the finance update activity
-                $this->activityLogger->logFinanceActivity(
+                if (!$this->activityLogger->logFinanceActivity(
                     'update',
                     $id,
                     "Financial transaction updated for {$patientName} - {$financeData['transaction_type']} of " . settings()->getCurrencySymbol() . number_format($financeData['amount'], 2)
-                );
+                )) {
+                    throw new \RuntimeException('Finance update audit failed.');
+                }
 
                 if ($this->db->transStatus() === false) {
                     $this->db->transRollback();
                     return redirect()->back()->withInput()->with('error', 'Failed to update financial transaction.');
                 }
-                $this->db->transCommit();
+                if (!$this->db->transCommit()) {
+                    throw new \RuntimeException('Finance update commit failed.');
+                }
 
                 $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'finance']);
                 if ($returnTo) {
@@ -2186,7 +2199,8 @@ class Finance extends BaseController
         } catch (\Throwable $e) {
             $this->db->transRollback();
             log_message('error', 'Finance update failed with provider split: ' . $e->getMessage());
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
+            $message = $this->editFailureMessage($e);
+            return redirect()->back()->withInput()->with('error', $message);
         }
     }
 
@@ -2208,7 +2222,7 @@ class Finance extends BaseController
                 'expense_category' => 'required|in_list[' . implode(',', array_keys($this->getExpenseCategoryOptions())) . ']',
                 'amount_original' => 'required|decimal|greater_than[0]',
                 'currency' => 'required|in_list[ILS,USD,JOD,EUR,GBP]',
-                'payment_method' => 'required|in_list[cash,card,bank_transfer,check,insurance,other]',
+                'payment_method' => 'permit_empty|in_list[cash,card,bank_transfer,check,insurance,other]',
                 'payment_status' => 'permit_empty|in_list[pending,partial,paid]',
                 'amount_paid' => 'permit_empty|decimal|greater_than_equal_to[0]',
                 'discount_amount' => 'permit_empty|decimal|greater_than_equal_to[0]',
@@ -2252,7 +2266,7 @@ class Finance extends BaseController
                 'currency' => $currency,
                 'amount_original' => $amountOriginal,
                 'exchange_rate' => $exchangeRate,
-                'payment_method' => $this->request->getPost('payment_method'),
+                'payment_method' => $this->request->getPost('payment_method') ?: $before['payment_method'],
                 'liquidity_account' => $before['liquidity_account'] ?? null,
                 'description' => $this->request->getPost('description'),
                 'service_type' => $before['service_type'] ?? 'other',
@@ -2274,24 +2288,25 @@ class Finance extends BaseController
                     ? -(float) $payment['amount'] : (float) $payment['amount'];
             }
             $expensePaymentState = $this->buildExpensePaymentState(
-                $totalAmount, $hasSettlementEntries ? $settled : null, $before['paid_date']
+                $totalAmount, $exchangeRate, $before, $hasSettlementEntries ? $settled : null
             );
             $update += $expensePaymentState;
+            $newReceipt = !$hasSettlementEntries && !(float) $before['amount_paid'] && $expensePaymentState['amount_paid'] > 0;
             $update['transaction_date'] = $this->resolveFinanceTransactionDate(
-                $this->normalizePostedDateOnly('transaction_date'), $expensePaymentState['paid_date'] ?: $before['paid_date']
+                $this->normalizePostedDateOnly('transaction_date') ?: $before['transaction_date'], $before['paid_date']
             );
             $initialReceiptId = null;
 
             if (\App\Services\FinanceBookedCurrency::changesMoney($before, $update)
-                || (!$hasSettlementEntries && $expensePaymentState['amount_paid'] > 0)) {
-                (new \App\Services\FinanceBookedCurrency($this->db))->requireCompatible($clinicId, $id, $baseCurrency);
+                || $newReceipt) {
+                $this->requireEditCurrency($clinicId, $id, $baseCurrency);
             }
             if (!$this->financeModel->update($id, $update)) {
                 $this->db->transRollback();
                 return redirect()->back()->withInput()->with('error', implode(', ', $this->financeModel->errors()));
             }
 
-            if (!$hasSettlementEntries && ($expensePaymentState['amount_paid'] ?? 0) > 0) {
+            if ($newReceipt) {
                 $paymentData = [
                     'finance_id' => $id,
                     'amount' => (float) $expensePaymentState['amount_paid'],
@@ -2309,7 +2324,7 @@ class Finance extends BaseController
                 }
                 if (!$this->financePaymentModel->insert($paymentData)) {
                     $this->db->transRollback();
-                    return redirect()->back()->withInput()->with('error', 'Failed to record the initial expense payment.');
+                    return redirect()->back()->withInput()->with('error', lang('Finance.expenseSaveFailed'));
                 }
                 $initialReceiptId = $this->insertedReceiptId();
             }
@@ -2346,7 +2361,7 @@ class Finance extends BaseController
 
             if ($this->db->transStatus() === false) {
                 $this->db->transRollback();
-                return redirect()->back()->withInput()->with('error', 'Failed to update expense.');
+                return redirect()->back()->withInput()->with('error', lang('Finance.expenseSaveFailed'));
             }
             $this->settlementRequests()->complete($requestClaim);
             if(!$this->db->transCommit())throw new \RuntimeException('Failed to commit expense update.');
@@ -2361,7 +2376,8 @@ class Finance extends BaseController
         } catch (\Throwable $e) {
             $this->db->transRollback();
             log_message('error', 'Expense update failed: ' . $e->getMessage());
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
+            $message = $this->editFailureMessage($e);
+            return redirect()->back()->withInput()->with('error', $message);
         }
     }
 
@@ -3788,10 +3804,13 @@ class Finance extends BaseController
             ];
             if ($this->supportsFinancePaymentExchangeFields()) {
                 $voidRate = floatval($payment['exchange_rate'] ?? 1);
-                $voidRate = $voidRate > 0 ? $voidRate : 1;
+                $voidRate = self::settlementRate($voidRate);
                 $voidData['currency'] = $payment['currency'] ?? settings()->get('currency', 'ILS');
                 $voidData['exchange_rate'] = $voidRate;
                 $voidData['amount_original'] = round($voidAmount / $voidRate, 2);
+                if ($voidData['amount_original'] <= 0 || $voidData['amount_original'] > 9999999999999.99) {
+                    throw new \DomainException(lang('Finance.invalidDocumentAmount'));
+                }
             }
 
             if (!$this->financePaymentModel->insert($voidData)) {

@@ -82,12 +82,13 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $controller = $this->createFinanceControllerWithPost([
             'payment_status' => 'partial',
             'amount_paid' => '400.00',
+            'payment_method' => 'cash',
             'due_date' => $dueDate,
             'paid_date' => '2026-11-05',
         ]);
 
         $method = new \ReflectionMethod(Finance::class, 'buildExpensePaymentState');
-        $state = $method->invoke($controller, 1000.00);
+        $state = $method->invoke($controller, 1000.00, 1.0);
 
         $this->assertSame('partial', $state['payment_status']);
         $this->assertSame(400.00, $state['amount_paid']);
@@ -100,11 +101,13 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
     {
         $controller = $this->createFinanceControllerWithPost([
             'payment_status' => 'paid',
+            'amount_paid' => '1000.00',
+            'payment_method' => 'cash',
             'paid_date' => '2026-11-05',
         ]);
 
         $method = new \ReflectionMethod(Finance::class, 'buildExpensePaymentState');
-        $state = $method->invoke($controller, 1000.00);
+        $state = $method->invoke($controller, 1000.00, 1.0);
 
         $this->assertSame('paid', $state['payment_status']);
         $this->assertSame(1000.00, $state['amount_paid']);
@@ -122,7 +125,7 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         ]);
 
         $method = new \ReflectionMethod(Finance::class, 'buildExpensePaymentState');
-        $state = $method->invoke($controller, 1000.00);
+        $state = $method->invoke($controller, 1000.00, 1.0);
 
         $this->assertSame('pending', $state['payment_status']);
         $this->assertSame(0.00, $state['amount_paid']);
@@ -138,9 +141,9 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         ]);
 
         $method = new \ReflectionMethod(Finance::class, 'buildExpensePaymentState');
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('Amount paid cannot exceed the total expense amount.');
-        $method->invoke($controller, 1000.00);
+        $this->expectException(\DomainException::class);
+        $this->expectExceptionMessage(lang('Finance.billPaymentDetailsRequired'));
+        $method->invoke($controller, 1000.00, 1.0);
     }
 
     public function testSalaryExpenseRejectsNonPositiveForPartial(): void
@@ -151,9 +154,9 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         ]);
 
         $method = new \ReflectionMethod(Finance::class, 'buildExpensePaymentState');
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('Partial expenses must include an amount already paid.');
-        $method->invoke($controller, 1000.00);
+        $this->expectException(\DomainException::class);
+        $this->expectExceptionMessage(lang('Finance.billPaymentDetailsRequired'));
+        $method->invoke($controller, 1000.00, 1.0);
     }
 
     /**

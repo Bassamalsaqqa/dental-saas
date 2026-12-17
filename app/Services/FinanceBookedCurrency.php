@@ -112,6 +112,13 @@ final class FinanceBookedCurrency
             ORDER BY booking.id LIMIT 1), {$at})";
     }
 
+    public function documentUnit(int $clinic, int $id): ?string
+    {
+        $expression = $this->document($clinic, 'f.id', 'f.created_at');
+        return $this->db->table('finances f')->select($expression . ' AS unit', false)
+            ->where(['f.clinic_id' => $clinic, 'f.id' => $id])->get()->getRow('unit');
+    }
+
     public function document(int $clinic, string $id, string $bookedAt): string
     {
         $audit = $this->db->escapeIdentifiers($this->db->prefixTable('activity_logs'));
