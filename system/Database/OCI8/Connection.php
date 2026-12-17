@@ -404,7 +404,7 @@ class Connection extends BaseConnection
             $retVal[$row->INDEX_NAME]         = new stdClass();
             $retVal[$row->INDEX_NAME]->name   = $row->INDEX_NAME;
             $retVal[$row->INDEX_NAME]->fields = [$row->COLUMN_NAME];
-            $retVal[$row->INDEX_NAME]->type   = $constraintTypes[$row->CONSTRAINT_TYPE] ?? 'INDEX';
+            $retVal[$row->INDEX_NAME]->type   = $constraintTypes[$row->CONSTRAINT_TYPE ?? ''] ?? 'INDEX';
         }
 
         return $retVal;
@@ -720,6 +720,17 @@ class Connection extends BaseConnection
         $this->commitMode = OCI_COMMIT_ON_SUCCESS;
 
         return oci_rollback($this->connID);
+    }
+
+    /**
+     * Restore OCI_COMMIT_ON_SUCCESS. close() does not, and
+     * OCI_NO_AUTO_COMMIT would leave later writes uncommitted.
+     */
+    protected function abandonLostTransaction(): void
+    {
+        $this->commitMode = OCI_COMMIT_ON_SUCCESS;
+
+        parent::abandonLostTransaction();
     }
 
     /**

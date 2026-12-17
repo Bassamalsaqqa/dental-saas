@@ -47,15 +47,13 @@ use Throwable;
  * This class is the core of the framework, and will analyse the
  * request, route it to a controller, and send back the response.
  * Of course, there are variations to that flow, but this is the brains.
- *
- * @see \CodeIgniter\CodeIgniterTest
  */
 class CodeIgniter
 {
     /**
      * The current version of CodeIgniter Framework
      */
-    public const CI_VERSION = '4.7.5';
+    public const CI_VERSION = '4.7.7';
 
     /**
      * App startup time.
@@ -210,6 +208,10 @@ class CodeIgniter
         $this->totalTime = 0;
 
         $this->resetKintForWorkerMode();
+
+        if (Services::has('exceptions')) {
+            Services::exceptions()->resetForWorkerMode();
+        }
     }
 
     /**

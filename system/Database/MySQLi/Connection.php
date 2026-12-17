@@ -92,6 +92,23 @@ class Connection extends BaseConnection
     public $foundRows = false;
 
     /**
+     * Error of the last connect attempt of this connection.
+     *
+     * @var array{code: int|string|null, message: string|null}
+     */
+    private array $connectError = ['code' => 0, 'message' => ''];
+
+    /**
+     * InnoDB errno 1213 ended this transaction.
+     */
+    private bool $transServerRolledBack = false;
+
+    /**
+     * The next statement must BEGIN before it runs.
+     */
+    private bool $transNeedsServerRestart = false;
+
+    /**
      * Connect to the database.
      *
      * @return false|mysqli
@@ -111,8 +128,9 @@ class Connection extends BaseConnection
             $socket   = '';
         }
 
-        $clientFlags  = ($this->compress === true) ? MYSQLI_CLIENT_COMPRESS : 0;
-        $this->mysqli = mysqli_init();
+        $clientFlags        = $this->compress === true ? MYSQLI_CLIENT_COMPRESS : 0;
+        $this->mysqli       = mysqli_init();
+        $this->connectError = ['code' => 0, 'message' => ''];
 
         mysqli_report(MYSQLI_REPORT_ALL & ~MYSQLI_REPORT_INDEX);
 
@@ -209,6 +227,8 @@ class Connection extends BaseConnection
                 if (! $this->mysqli->set_charset($this->charset)) {
                     log_message('error', "Database: Unable to set the configured connection charset ('{$this->charset}').");
 
+                    $this->connectError = ['code' => $this->mysqli->errno, 'message' => $this->mysqli->error];
+
                     $this->mysqli->close();
 
                     if ($this->DBDebug) {
@@ -220,14 +240,19 @@ class Connection extends BaseConnection
 
                 return $this->mysqli;
             }
+
+            $this->connectError = ['code' => $this->mysqli->connect_errno, 'message' => $this->mysqli->connect_error];
         } catch (Throwable $e) {
             // Clean sensitive information from errors.
             $msg = $e->getMessage();
-
             $msg = str_replace($this->username, '****', $msg);
             $msg = str_replace($this->password, '****', $msg);
 
-            throw new DatabaseException($msg, $e->getCode(), $e);
+            $code = $e->getCode();
+
+            $this->connectError = ['code' => $code, 'message' => $msg];
+
+            throw new DatabaseException($msg, $code, $e);
         }
 
         return false;
@@ -291,6 +316,18 @@ class Connection extends BaseConnection
         }
 
         try {
+            // 1213 ended the server transaction. BEGIN again so this statement
+            // does not autocommit. A failed BEGIN stays pending. 1205 is unchanged:
+            // innodb_rollback_on_timeout decides that case.
+            if ($this->connID instanceof mysqli && $this->serverTransactionRestartPending()) {
+                // Exception reporting off: a failed BEGIN returns false.
+                if (! $this->connID->begin_transaction()) {
+                    return false;
+                }
+
+                $this->transNeedsServerRestart = false;
+            }
+
             return $this->connID->query($this->prepQuery($sql), $this->resultMode);
         } catch (mysqli_sql_exception $e) {
             log_message('error', "{message}\nin {exFile} on line {exLine}.\n{trace}", [
@@ -299,6 +336,10 @@ class Connection extends BaseConnection
                 'exLine'  => $e->getLine(),
                 'trace'   => render_backtrace($e->getTrace()),
             ]);
+
+            if ($e->getCode() === 1213 && $this->transDepth > 0) {
+                $this->markServerRolledBackTransaction();
+            }
 
             if ($this->DBDebug) {
                 throw new DatabaseException($e->getMessage(), $e->getCode(), $e);
@@ -551,11 +592,8 @@ class Connection extends BaseConnection
      */
     public function error(): array
     {
-        if ($this->mysqli instanceof mysqli && $this->mysqli->connect_errno !== 0) {
-            return [
-                'code'    => $this->mysqli->connect_errno,
-                'message' => $this->mysqli->connect_error,
-            ];
+        if ($this->connID === false) {
+            return $this->connectError;
         }
 
         return [
@@ -574,16 +612,53 @@ class Connection extends BaseConnection
 
     protected function _transBegin(): bool
     {
-        return $this->connID->begin_transaction();
+        if (! $this->connID->begin_transaction()) {
+            return false;
+        }
+
+        $this->clearDeadlockTransactionState();
+
+        return true;
     }
 
     protected function _transCommit(): bool
     {
+        // mysqli::commit() returns true after 1213. End the transaction
+        // and report failure instead.
+        if ($this->transServerRolledBack) {
+            $this->transRollback();
+
+            return false;
+        }
+
         return $this->connID->commit();
     }
 
     protected function _transRollback(): bool
     {
-        return $this->connID->rollback();
+        if (! $this->connID->rollback()) {
+            return false;
+        }
+
+        $this->clearDeadlockTransactionState();
+
+        return true;
+    }
+
+    private function markServerRolledBackTransaction(): void
+    {
+        $this->transServerRolledBack   = true;
+        $this->transNeedsServerRestart = true;
+    }
+
+    private function serverTransactionRestartPending(): bool
+    {
+        return $this->transNeedsServerRestart && $this->transDepth > 0;
+    }
+
+    private function clearDeadlockTransactionState(): void
+    {
+        $this->transServerRolledBack   = false;
+        $this->transNeedsServerRestart = false;
     }
 }

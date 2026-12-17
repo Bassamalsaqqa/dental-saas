@@ -22,8 +22,6 @@ use Config\Database;
 
 /**
  * Get table data if it exists in the database.
- *
- * @see \CodeIgniter\Commands\Database\ShowTableInfoTest
  */
 class ShowTableInfo extends BaseCommand
 {
@@ -289,13 +287,12 @@ class ShowTableInfo extends BaseCommand
         $this->restoreDBPrefix();
 
         foreach ($rows as $row) {
-            $row = array_map(
+            $this->tbody[] = array_values(array_map(
                 static fn ($item): string => mb_strlen((string) $item) > $limitFieldValue
                     ? mb_substr((string) $item, 0, $limitFieldValue) . '...'
                     : (string) $item,
                 $row,
-            );
-            $this->tbody[] = $row;
+            ));
         }
 
         if ($sortField === null && $this->sortDesc) {

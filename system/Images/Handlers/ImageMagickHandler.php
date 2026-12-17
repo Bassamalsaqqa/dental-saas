@@ -318,15 +318,23 @@ class ImageMagickHandler extends BaseHandler
         }
 
         $this->ensureResource();
-
         $this->resource->setImageCompressionQuality($quality);
 
-        if ($target !== null) {
-            $extension = pathinfo($target, PATHINFO_EXTENSION);
-            $this->resource->setImageFormat($extension);
-        }
+        $extension = pathinfo($target, PATHINFO_EXTENSION);
 
         try {
+            $formats = Imagick::queryFormats();
+
+            if ($extension !== '' && in_array(strtoupper($extension), $formats, true)) {
+                $this->resource->setImageFormat($extension);
+            } elseif ($this->image()->imageType !== 0) {
+                $format = image_type_to_extension($this->image()->imageType, false);
+
+                if ($format !== false && in_array(strtoupper($format), $formats, true)) {
+                    $this->resource->setImageFormat($format);
+                }
+            }
+
             $result = $this->resource->writeImage($target);
 
             chmod($target, $this->filePermissions);

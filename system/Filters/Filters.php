@@ -23,8 +23,6 @@ use Config\Modules;
 
 /**
  * Filters
- *
- * @see \CodeIgniter\Filters\FiltersTest
  */
 class Filters
 {
@@ -53,6 +51,8 @@ class Filters
      * The Config\Modules instance
      *
      * @var Modules
+     *
+     * @deprecated 4.4.2 Only used by the deprecated auto-discovery of Filters.
      */
     protected $modules;
 
@@ -146,6 +146,7 @@ class Filters
      * Constructor.
      *
      * @param FiltersConfig $config
+     * @param Modules|null  $modules Deprecated. Only used by the deprecated auto-discovery of Filters.
      */
     public function __construct($config, RequestInterface $request, ResponseInterface $response, ?Modules $modules = null)
     {
@@ -722,7 +723,7 @@ class Filters
      */
     protected function processMethods()
     {
-        $method = $this->request->getMethod();
+        $method = strtoupper($this->request->getMethod());
 
         $found = false;
 

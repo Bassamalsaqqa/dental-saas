@@ -2,81 +2,29 @@
 
 declare(strict_types=1);
 
-/**
- * Standalone Security Regression Test Suite for IncomingRequest::isSecure()
- *
- * Exercises the GHSA-7wmf-pw8j-mc78 / CVE-2026-63220 security backport
- * adapted from CodeIgniter 4.7.5 for the CodeIgniter 4.6.3 request abstraction.
- *
- * Requirements & Constraints:
- * - NO database connection or DB classes.
- * - NO CodeIgniter framework boot / service initialization.
- * - Minimal independent PSR-4 autoloader for required system/HTTP classes.
- * - Exercises actual IncomingRequest using Reflection (without invoking constructor).
- * - Fails closed on untrusted, absent, malformed, or mismatched proxy/remote inputs.
- * - Zero network calls or HTTP sends.
- */
-
-// 1. Independent PSR-4 autoloader for CodeIgniter\ system classes only
-spl_autoload_register(static function (string $class): void {
-    $prefix = 'CodeIgniter\\';
-    if (str_starts_with($class, $prefix)) {
-        $relativeClass = substr($class, strlen($prefix));
-        $file = __DIR__ . '/../system/' . str_replace('\\', '/', $relativeClass) . '.php';
-        if (is_file($file)) {
-            require_once $file;
-        }
-    }
-});
-
+// Exercise the bundled request implementation with its real superglobals service.
 use CodeIgniter\HTTP\IncomingRequest;
 
-/**
- * Test harness helper to create an IncomingRequest instance via Reflection
- * without invoking the CodeIgniter constructor or bootstrapping framework services.
- *
- * @param array<string, string>|null $proxyIPs
- * @param array<string, string>      $headers
- * @param array<string, mixed>|null  $serverGlobals Explicit server array for $request->setGlobal('server', ...)
- */
+require __DIR__ . '/framework_test_bootstrap.php';
+
 function createTestRequest(
     ?array $proxyIPs = null,
     ?string $remoteAddr = null,
     array $headers = [],
     ?array $serverGlobals = null
 ): IncomingRequest {
-    $refClass = new ReflectionClass(IncomingRequest::class);
-    /** @var IncomingRequest $request */
-    $request = $refClass->newInstanceWithoutConstructor();
-
-    // Configure proxyIPs via App config mock
-    $config = new stdClass();
-    if ($proxyIPs !== null) {
-        $config->proxyIPs = $proxyIPs;
+    $server = $serverGlobals ?? ['REMOTE_ADDR' => $remoteAddr];
+    if (isset($_SERVER['HTTPS'])) {
+        $server['HTTPS'] = $_SERVER['HTTPS'];
     }
-    $refConfig = new ReflectionProperty($request, 'config');
-    $refConfig->setAccessible(true);
-    $refConfig->setValue($request, $config);
+    $rawServer = $_SERVER;
+    service('superglobals')->setServerArray($server);
+    $config = new Config\App();
+    $config->proxyIPs = $proxyIPs ?? [];
+    $request = new IncomingRequest($config, new CodeIgniter\HTTP\URI('http://localhost/'), null, new CodeIgniter\HTTP\UserAgent());
 
-    // Initialize headers collections
-    $refHeaders = new ReflectionProperty($request, 'headers');
-    $refHeaders->setAccessible(true);
-    $refHeaders->setValue($request, []);
-
-    $refHeaderMap = new ReflectionProperty($request, 'headerMap');
-    $refHeaderMap->setAccessible(true);
-    $refHeaderMap->setValue($request, []);
-
-    // Setup server globals via setGlobal
-    if ($serverGlobals !== null) {
-        $request->setGlobal('server', $serverGlobals);
-    } else {
-        $server = [];
-        if ($remoteAddr !== null) {
-            $server['REMOTE_ADDR'] = $remoteAddr;
-        }
-        $request->setGlobal('server', $server);
-    }
+    // Retain the independent raw server state to exercise the conflicting-peer cases.
+    $_SERVER = $rawServer;
 
     // Populate headers
     foreach ($headers as $name => $value) {

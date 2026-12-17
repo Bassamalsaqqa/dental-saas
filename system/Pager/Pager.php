@@ -26,8 +26,6 @@ use Config\Pager as PagerConfig;
  * pagination links and reading the current url's query variable, "page"
  * to determine the current page. This class can support multiple
  * paginations on a single page.
- *
- * @see \CodeIgniter\Pager\PagerTest
  */
 class Pager implements PagerInterface
 {
@@ -116,7 +114,7 @@ class Pager implements PagerInterface
      */
     public function makeLinks(int $page, ?int $perPage, int $total, string $template = 'default_full', int $segment = 0, ?string $group = 'default'): string
     {
-        $group = $group === '' ? 'default' : $group;
+        $group = ($group === null || $group === '') ? 'default' : $group;
 
         $this->store($group, $page, $perPage ?? $this->config->perPage, $total, $segment);
 
