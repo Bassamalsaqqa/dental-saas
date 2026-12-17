@@ -984,6 +984,12 @@ class Inventory extends BaseController
             return redirect()->to('/clinic/select');
         }
 
+        $ledger = new InventoryStockMovementModel();
+        if ($this->request->getGet('lookup') === 'items') {
+            return $this->response->setJSON($ledger->ledgerItems(
+                $clinicId, trim((string) $this->request->getGet('q')), (int) $this->request->getGet('page')
+            ));
+        }
         $filters = [
             'movement_type' => trim((string) $this->request->getGet('movement_type')),
             'inventory_id' => (int) ($this->request->getGet('inventory_id') ?? 0),
@@ -993,13 +999,17 @@ class Inventory extends BaseController
             'limit' => (int) ($this->request->getGet('limit') ?? 100),
         ];
 
-        $movements = (new InventoryStockMovementModel())->getLedgerByClinic($clinicId, $filters);
+        $result = $ledger->getLedgerByClinic($clinicId, $filters + ['page' => $this->request->getGet('page')]);
+        $filters['limit'] = $result['limit'];
+        $selected = $filters['inventory_id'] > 0 ? $this->inventoryModel->select('id, item_name')
+            ->where('clinic_id', $clinicId)->find($filters['inventory_id']) : null;
 
         return $this->view('inventory/movements', [
             'title' => 'Inventory Movement Ledger',
-            'movements' => $movements,
+            'movements' => $result['rows'],
+            'ledger' => $result,
             'filters' => $filters,
-            'inventory_options' => $this->inventoryModel->where('clinic_id', $clinicId)->orderBy('item_name', 'ASC')->findAll(),
+            'selected_item' => $selected,
             'movement_types' => [
                 '' => 'All Types',
                 'initial_stock' => 'Initial Stock',

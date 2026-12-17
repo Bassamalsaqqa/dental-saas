@@ -2,6 +2,11 @@
 
 ## Revision B · December 17
 
+### INV-02 / UX-07 · Movement ledger · IN_PROGRESS
+
+- Replaced truncated local paging and unbounded item options with clinic-scoped count and pages, stable timestamp/ID order and a narrow historical item lookup. Existing item detail and receipt reads unchanged. EN 1280 and AR RTL 390 keyboard Next reached 100/100/37 of 237 equal-time movements, preserving same-day inclusive dates, type and query. Browse returned five options. English and Arabic searches selected the 107th zero-stock item and retained ID 143 after filtering to the final row. EN Studio rendered check passed. StudioInteractionBrowser has no ledger case. Phone uses the existing horizontally scrollable grid.
+- InventoryMovementLedgerTest passed 1 / 20 on fresh PhaseB fixtures with 237 + 13 movements, including tenant mismatches, missing item and batch details, duplicate names, dates, selection and limit 200. Browser patient-only session redirected doctor finance, salary document, ledger and item lookup to patients. Changed PHP and JS syntax, SaaS guardrails and diff checks passed. Closed browser, verified owned web and MariaDB teardown, released ports and removed disposable runtime. No schema, activation, production, publication or notification work. Next verify ledger print behavior across page sizes and keyboard recovery after denied lookup.
+
 ### Doctor workspace and patient selection · IN_PROGRESS
 
 - UX-02 / OPS-07, SEC-02 / UX-09 · December 17 follow-up from 54b13cbf. Native patient replacement no longer restores the old ID on outside pointer, blur or failed lookup. Explicit Escape restores it. EN 1280 / AR RTL 390 examination Save probe (submit intercepted), FormData empty, draft retained, zero submits, examination count 5 unchanged. Escape 298, keyboard choice 808. AR 390 booking and prescription with privately cached pinned Select2 both held invalid empty ID, restored 298 on Escape and selected 808. Node picker suites and standalone localization passed.
