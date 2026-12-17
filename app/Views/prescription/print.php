@@ -19,11 +19,7 @@
         <?php endif; ?>
         <div class="text-sm text-gray-600 mt-2">
             <p><?= esc($clinic['name']) ?></p>
-            <p><?= esc($clinic['address']) ?></p>
-            <p><?= lang('Prescription.phone') ?>: <?= esc($clinic['phone']) ?> | <?= lang('Prescription.email') ?>: <?= esc($clinic['email']) ?></p>
-            <?php if ($clinic['website']): ?>
-            <p><?= lang('Prescription.website') ?>: <?= esc($clinic['website']) ?></p>
-            <?php endif; ?>
+            <?php include APPPATH . 'Views/components/clinic_print_contact.php'; ?>
         </div>
     </div>
 

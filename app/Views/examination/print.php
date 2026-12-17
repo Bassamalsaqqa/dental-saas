@@ -34,11 +34,7 @@ $statusLabels = [
             <h1 class="text-3xl font-bold text-gray-900 mb-2"><?= esc($tr('examination_report')) ?></h1>
             <p class="text-lg text-gray-600"><?= esc($clinic['name']) ?></p>
             <div class="text-sm text-gray-500 mt-2">
-                <p><?= esc($clinic['address']) ?></p>
-                <p><?= esc($tr('phone_email', ['phone' => $clinic['phone'], 'email' => $clinic['email']])) ?></p>
-                <?php if ($clinic['website']): ?>
-                <p><?= esc($tr('website', ['website' => $clinic['website']])) ?></p>
-                <?php endif; ?>
+                <?php include APPPATH . 'Views/components/clinic_print_contact.php'; ?>
                 <p class="mt-2"><?= esc($tr('generated_on', ['datetime' => formatDateTime(date('Y-m-d H:i:s'))])) ?></p>
             </div>
         </div>

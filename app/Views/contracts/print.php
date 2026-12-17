@@ -65,16 +65,7 @@
                         <h1 class="text-3xl font-bold"><?= esc($clinic['name'] ?? 'Clinic') ?></h1>
                         <p class="text-blue-100 text-lg">Treatment Contract</p>
                         <div class="text-blue-100 text-sm mt-2">
-                            <?php if (!empty($clinic['address'])): ?>
-                                <p><?= esc($clinic['address']) ?></p>
-                            <?php endif; ?>
-                            <p>
-                                <?php if (!empty($clinic['phone'])): ?>Phone: <?= esc($clinic['phone']) ?><?php endif; ?>
-                                <?php if (!empty($clinic['email'])): ?> | Email: <?= esc($clinic['email']) ?><?php endif; ?>
-                            </p>
-                            <?php if (!empty($clinic['website'])): ?>
-                                <p>Website: <?= esc($clinic['website']) ?></p>
-                            <?php endif; ?>
+                            <?php include APPPATH . 'Views/components/clinic_print_contact.php'; ?>
                         </div>
                     </div>
                 </div>
@@ -236,8 +227,7 @@
             <div class="text-sm text-gray-600">
                 <p>This contract was generated on <?= formatDateTime(date('Y-m-d H:i:s')) ?> by <?= esc($clinic['name'] ?? 'Clinic') ?></p>
                 <?php if (!empty($clinic['phone']) || !empty($clinic['email'])): ?>
-                    <p class="mt-2">For questions about this contract, please contact <?= esc($clinic['name'] ?? 'Clinic') ?></p>
-                    <p class="mt-1">Phone: <?= esc($clinic['phone'] ?? '-') ?> | Email: <?= esc($clinic['email'] ?? '-') ?></p>
+                    <p class="mt-1"><bdi dir="ltr"><?= esc(implode(' | ', array_filter([$clinic['phone'] ?? '', $clinic['email'] ?? '']))) ?></bdi></p>
                 <?php endif; ?>
             </div>
         </div>

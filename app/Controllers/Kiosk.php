@@ -515,9 +515,7 @@ class Kiosk extends BaseController
         }
 
         $defaults = [
-            'clinic_name' => 'DentalCare Clinic',
             'clinic_logo_path' => '',
-            'clinic_tagline' => 'Professional Suite',
             'kiosk_enabled' => 0,
             'kiosk_pin_hash' => '',
             'kiosk_header' => 'Self Check-In',

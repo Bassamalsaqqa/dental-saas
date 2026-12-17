@@ -55,11 +55,7 @@
                         <h1 class="text-3xl font-bold"><?= esc($clinic['name']) ?></h1>
                         <p class="text-blue-100 text-lg">Patient Odontogram Report</p>
                         <div class="text-blue-100 text-sm mt-2">
-                            <p><?= esc($clinic['address']) ?></p>
-                            <p>Phone: <?= esc($clinic['phone']) ?> | Email: <?= esc($clinic['email']) ?></p>
-                            <?php if ($clinic['website']): ?>
-                            <p>Website: <?= esc($clinic['website']) ?></p>
-                            <?php endif; ?>
+                            <?php include APPPATH . 'Views/components/clinic_print_contact.php'; ?>
                         </div>
                     </div>
                 </div>
@@ -362,8 +358,9 @@
         <div class="bg-gray-50 border border-gray-200 rounded-xl p-6 text-center print:bg-gray-100 print:border-gray-300">
             <div class="text-sm text-gray-600">
                 <p>This report was generated on <?= formatDateTime(date('Y-m-d H:i:s')) ?> by <?= esc($clinic['name']) ?></p>
-                <p class="mt-2">For questions about this report, please contact <?= esc($clinic['name']) ?></p>
-                <p class="mt-1">Phone: <?= esc($clinic['phone']) ?> | Email: <?= esc($clinic['email']) ?></p>
+                <?php if (!empty($clinic['phone']) || !empty($clinic['email'])): ?>
+                <p class="mt-1"><bdi dir="ltr"><?= esc(implode(' | ', array_filter([$clinic['phone'], $clinic['email']]))) ?></bdi></p>
+                <?php endif; ?>
             </div>
         </div>
     </div>

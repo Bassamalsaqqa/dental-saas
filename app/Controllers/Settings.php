@@ -926,10 +926,6 @@ class Settings extends BaseController
     private function getDefaultSettings()
     {
         return [
-            'clinic_name' => 'DentalCare Clinic',
-            'clinic_address' => '123 Dental Street',
-            'clinic_phone' => '+1 (555) 123-4567',
-            'clinic_email' => 'info@dentalclinic.com',
             'timezone' => 'Asia/Jerusalem',
             'date_format' => 'd/m/Y',
             'time_format' => '12',

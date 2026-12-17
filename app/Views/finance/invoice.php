@@ -64,11 +64,7 @@
                                 </div>
                             </div>
                             <div class="text-sm text-gray-600 space-y-1">
-                                <p><?= esc($clinic['address']) ?></p>
-                                <p><?= lang('Finance.phone') ?>: <?= esc($clinic['phone']) ?> | <?= lang('Finance.email') ?>: <?= esc($clinic['email']) ?></p>
-                                <?php if ($clinic['website']): ?>
-                                <p><?= lang('Finance.website') ?>: <?= esc($clinic['website']) ?></p>
-                                <?php endif; ?>
+                                <?php include APPPATH . 'Views/components/clinic_print_contact.php'; ?>
                             </div>
                         </div>
                         

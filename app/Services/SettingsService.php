@@ -387,13 +387,13 @@ class SettingsService
         }
 
         return [
-            'name' => $clinicName !== '' ? $clinicName : 'Denta+ Clinic',
-            'address' => $this->get('clinic_address', '123 Dental Street, Medical District, City 12345'),
-            'phone' => $this->get('clinic_phone', '+1 (555) 123-4567'),
-            'email' => $this->get('clinic_email', 'info@dentalclinic.com'),
-            'website' => $this->get('clinic_website', 'https://dentalclinic.com'),
+            'name' => (string) $clinicName,
+            'address' => $this->get('clinic_address', ''),
+            'phone' => $this->get('clinic_phone', ''),
+            'email' => $this->get('clinic_email', ''),
+            'website' => $this->get('clinic_website', ''),
             'logo_path' => $this->get('clinic_logo_path', ''),
-            'tagline' => $this->get('clinic_tagline', 'Professional Suite')
+            'tagline' => $this->get('clinic_tagline', '')
         ];
     }
 
