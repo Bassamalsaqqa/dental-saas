@@ -135,6 +135,45 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
         self::assertSame(12,(new \App\Models\FileAttachmentModel())->getTotalSizeByClinic($this->clinic));
     }
 
+    public function testUnreadablePriorReportDoesNotConsumeAnExtraExport(): void
+    {
+        $this->login();
+        $permission = $this->db->table('permissions')->where(['module'=>'reports','action'=>'export'])->get()->getRow('id');
+        self::assertNotEmpty($permission);
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        $this->db->table('plans')->where('id',$this->plan)->update([
+            'features_json'=>'{"exports":{"enabled":true}}', 'limits_json'=>'{"exports":2,"storage_gb":-1}',
+        ]);
+        $storage = new \App\Services\StorageService();
+        $chunks = static function () { yield 'same'; };
+        $save = fn() => $storage->storeReport($chunks(),'same.csv',$this->clinic,'csv');
+        $first = $save();
+        $path = $storage->getAbsolutePath($first);
+        try {
+            self::assertTrue(chmod($path, 0000));
+            clearstatcache(true, $path);
+            if (is_readable($path)) self::markTestSkipped('Requires a worker subject to file permissions.');
+            $fresh = $save();
+            self::assertNotSame($first['file_path'], $fresh['file_path']);
+            self::assertSame(2, (int) $this->db->table('plan_usage')->where([
+                'clinic_id'=>$this->clinic,'metric_key'=>'exports',
+            ])->get()->getRow('metric_value'));
+            self::assertSame($first['file_path'], $this->db->table('file_attachments')->where('id',$first['id'])->get()->getRow('file_path'));
+            self::assertTrue(chmod($path, 0600));
+            self::assertSame('same', file_get_contents($path));
+            $download = $this->get('/file/download/'.$fresh['id'])->response();
+            self::assertInstanceOf(\CodeIgniter\HTTP\DownloadResponse::class, $download);
+            ob_start();
+            $download->sendBody();
+            self::assertSame('same', ob_get_clean());
+        } finally {
+            unlink($path);
+            if (isset($fresh) && $fresh['file_path'] !== $first['file_path']) {
+                unlink($storage->getAbsolutePath($fresh));
+            }
+        }
+    }
+
     public function testConcurrentAdmission(): void
     {
         if (!function_exists('pcntl_fork')) self::markTestSkipped('Requires pcntl');

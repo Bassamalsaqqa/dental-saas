@@ -246,8 +246,14 @@ class StorageService
         }
         $path = $this->getAbsolutePath($row);
         clearstatcache(true, $path);
-        return !is_link($path) && is_file($path) && filesize($path) === $bytes
-            && hash_file('sha256', $path) === $digest ? $name : null;
+        // The retained copy is optional. CI converts filesystem warnings to
+        // exceptions if it becomes unavailable between the stat and the read.
+        try {
+            return !is_link($path) && is_file($path) && is_readable($path)
+                && filesize($path) === $bytes && hash_file('sha256', $path) === $digest ? $name : null;
+        } catch (\ErrorException) {
+            return null;
+        }
     }
 
     /** Only committed attachment metadata makes a private report downloadable. */
