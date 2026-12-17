@@ -968,6 +968,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame("'" . $row['reference'], $csv[509 + $index][0]);
             self::assertSame(['-3.00', 'ILS'], array_slice($csv[509 + $index], 3, 2));
         }
+
+        // Only the oldest document has USD proof. It falls outside the first page.
+        $db->table('activity_logs')->insert(['clinic_id'=>$this->clinic, 'user_id'=>$this->actor,
+            'entity_type'=>'finance', 'entity_id'=>$direct, 'action'=>'create', 'created_at'=>'2026-11-01 09:00:00',
+            'metadata'=>'{"booked_currency":"USD"}']);
+        $mixed = $read->statement(...$args, page: 1);
+        self::assertSame(['ILS'], array_unique(array_column($mixed['rows'], 'currency')));
+        self::assertSame(3507.0, $mixed['totals']['ILS']['closing']);
+        self::assertSame(7.0, $mixed['totals']['USD']['closing']);
     }
 
     public function testStatementsShareUnpaginatedDatedPositionsAndCurrencyEvidence(): void
@@ -1296,7 +1305,14 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $lookup = $this->withSession(session()->get())->get('/finance/statements'.$period.'&lookup=accounts&q=Payee');
         $entries = json_decode($lookup->getJSON(), true, flags: JSON_THROW_ON_ERROR)['results'];
         $key = 'salary-2026-11-30-'.$id;
-        self::assertSame([$id, $key], array_column($entries, 'id'));
+        self::assertSame(['salary-2026-12-31-'.$id, $key], array_column($entries, 'id'));
+        $numeric = $this->withSession(session()->get())->get('/finance/statements?kind=salary&account='.$id.'&end_date=2026-11-30');
+        self::assertStringContainsString('selected value="'.$key.'"', $numeric->getBody());
+        self::assertStringNotContainsString('#record-payment', $numeric->getBody());
+        $extended = $this->withSession(session()->get())->get('/finance/statements?kind=salary&account='.$key);
+        self::assertStringContainsString('Payee before', $extended->getBody());
+        self::assertStringNotContainsString('Payee after', $extended->getBody());
+        self::assertStringNotContainsString('#record-payment', $extended->getBody());
         $opening = $read->statement($this->clinic, 'salary', 'Payee before', '2026-12-01', '2026-12-31', 'ILS');
         self::assertSame(['opening'=>1000.0, 'movement'=>-1000.0, 'closing'=>0.0], $opening['totals']['ILS']);
         foreach (['', '/print'] as $suffix) {
@@ -1388,6 +1404,56 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->withSession(session()->get())->get('/finance/statements?kind=employee&account=' . $foreign);
         } finally {
             config('ClinicOperations')->employeeSalaryPayees = false;
+        }
+    }
+
+    public function testSalaryFallbackPagesOnlyWhenHistoricalSearchIsEmpty(): void
+    {
+        $bill = $this->salary('Later 0', 'pending', '0.00');
+        unset($bill['id']);
+        for ($i = 1; $i <= 5; ++$i) {
+            $this->db->table('finances')->insert(['transaction_id'=>'L'.bin2hex(random_bytes(7)),
+                'counterparty_name'=>'Later '.$i, 'transaction_date'=>'2026-12-01'] + $bill);
+        }
+        $lookup = function (string $end, int $page): array {
+            $result = $this->withSession(session()->get())->get('/finance/statements?kind=salary&lookup=accounts&q=Later&end_date='.$end.'&page='.$page);
+            return json_decode($result->getJSON(), true, flags: JSON_THROW_ON_ERROR);
+        };
+        $first = $lookup('2026-10-01', 1);
+        $last = $lookup('2026-10-01', 2);
+        self::assertTrue($first['pagination']['more']);
+        self::assertFalse($last['pagination']['more']);
+        self::assertCount(6, array_unique(array_column([...$first['results'], ...$last['results']], 'id')));
+        self::assertCount(1, $lookup('2026-11-30', 1)['results']);
+        self::assertSame([], $lookup('2026-11-30', 2)['results']);
+    }
+
+    public function testStatementHeadingAndEligibilityShareAccountSnapshot(): void
+    {
+        $bill = $this->salary('Snapshot A', 'pending', '0.00');
+        $writer = \Config\Database::connect('tests', false);
+        $wrote = false;
+        $rename = function ($query) use ($writer, $bill, &$wrote): void {
+            if ($wrote || !str_contains((string) $query, 'groups_by_name')) {
+                return;
+            }
+            $wrote = true;
+            self::assertTrue($writer->table('finances')->where(['clinic_id'=>$this->clinic, 'id'=>$bill['id']])
+                ->update(['counterparty_name'=>'Snapshot B']));
+        };
+        \CodeIgniter\Events\Events::on('DBQuery', $rename);
+        try {
+            $read = new \App\Services\FinanceStatementReadService($this->db);
+            $args = [$this->clinic, 'salary', (int) $bill['id'], null, '', '9999-12-31', true, 1, 1, '', null];
+            $frozen = $read->selectedStatement(...$args);
+            self::assertTrue($wrote);
+            self::assertSame('Snapshot A', $frozen['account']['name']);
+            self::assertSame(1000.0, $frozen['statement']['totals']['ILS']['closing']);
+            self::assertSame([(int) $bill['id']], array_keys($frozen['statement']['current_settlements']));
+            self::assertSame('Snapshot B', $read->selectedStatement(...$args)['account']['name']);
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery', $rename);
+            $writer->close();
         }
     }
 

@@ -16,7 +16,7 @@ final class FinanceStatementReadService
 
     /** A renamed bill can represent two distinct legacy groups in one period. */
     private function salaryGroups(int $clinic, string $through, ?string $opening, ?int $id,
-        string $query, int $offset, int $limit): array
+        string $query, int $offset, int $limit): ?array
     {
         $employees = new FinanceEmployeePayees($this->db);
         $unlinked = $employees->scope($clinic, 'historical.id', null);
@@ -36,23 +36,22 @@ final class FinanceStatementReadService
             FROM ({$sql}) candidates
             ) groups_by_name WHERE rn=1 ORDER BY BINARY name";
         $found = [];
+        $initialOffset = $offset;
         foreach ($this->stream($sql, self::PAGE_SIZE) as $batch) {
             foreach ($batch as $row) {
                 $name = (string) $row['name'];
                 if (trim($name) === '' || ($query !== '' && mb_stripos($name, $query) === false) || $offset-- > 0) {
                     continue;
                 }
-                $entry = ['id' => (int) $row['id'], 'name' => $name];
-                if ($row['cutoff'] === $opening) {
-                    $entry['key'] = 'salary-' . $opening . '-' . $entry['id'];
-                }
-                $found[] = $entry;
+                $found[] = ['id' => (int) $row['id'], 'name' => $name,
+                    'key' => 'salary-' . $row['cutoff'] . '-' . $row['id']];
                 if (count($found) >= $limit) {
                     return $found;
                 }
             }
         }
-        return $found;
+        // Null means no matching history. An empty page still belongs to the historical set.
+        return $initialOffset === $offset ? null : $found;
     }
 
     public function accounts(int $clinic, string $kind, string $query, ?int $id = null, ?string $asOf = null,
@@ -77,8 +76,8 @@ final class FinanceStatementReadService
         if ($kind === 'salary') {
             if ($asOf !== null) {
                 $found = $this->salaryGroups($clinic, $asOf, $opening, $id, $query, $offset, $limit);
-                if ($found || $exactDate || $offset > 0) {
-                    return $found;
+                if ($found !== null || $exactDate) {
+                    return $found ?? [];
                 }
                 // A later salary can be the selected account even when its period has no documents.
             }
@@ -88,12 +87,12 @@ final class FinanceStatementReadService
                 ->where($employees->scope($clinic, 'finances.id', null), null, false)
                 ->where("TRIM(COALESCE(counterparty_name, '')) <> ''", null, false);
             if ($id !== null) {
-                return $builder->select('id, counterparty_name name')->where('id', $id)->get()->getResultArray();
+                return $builder->select("id, counterparty_name name, CONCAT('salary-9999-12-31-',id) AS `key`", false)->where('id', $id)->get()->getResultArray();
             }
             if ($query !== '') {
                 $builder->like('counterparty_name', $query);
             }
-            return $builder->select('MIN(id) id, MIN(counterparty_name) name', false)
+            return $builder->select("MIN(id) id, MIN(counterparty_name) name, CONCAT('salary-9999-12-31-',MIN(id)) AS `key`", false)
                 ->groupBy('BINARY counterparty_name', false)->orderBy('name')->orderBy('id')
                 ->limit($limit, $offset)->get()->getResultArray();
         }
@@ -177,6 +176,30 @@ final class FinanceStatementReadService
     public function statement(int $clinic, string $kind, int|string $account, string $start, string $end, string $baseCurrency, bool $withSettlements = false,
         ?int $page = null, int $eventPage = 1, string $currency = '', ?callable $emit = null): array
     {
+        return $this->snapshot(fn() => $this->readStatement($clinic, $kind, $account, $start, $end,
+            $baseCurrency, $withSettlements, $page, $eventPage, $currency, $emit));
+    }
+
+    /** Resolve the heading, historical payee and current action currency in the detail snapshot. */
+    public function selectedStatement(int $clinic, string $kind, int $id, ?string $anchor, string $start,
+        string $end, bool $withSettlements, ?int $page, int $eventPage, string $currency, ?callable $emit): array
+    {
+        return $this->snapshot(function () use ($clinic, $kind, $id, $anchor, $start, $end, $withSettlements,
+            $page, $eventPage, $currency, $emit) {
+            $account = $this->accounts($clinic, $kind, '', $id, $anchor ?? $end, exactDate: $anchor !== null)[0] ?? null;
+            if (!$account) {
+                return [];
+            }
+            $scope = $kind === 'salary' ? $account['name'] : (int) $account['id'];
+            $base = ProviderCurrencySummary::currency((new ClinicSchedulingSettings($this->db))->get($clinic, 'currency'));
+            $statement = $this->readStatement($clinic, $kind, $scope, $start, $end, $base,
+                $withSettlements, $page, $eventPage, $currency, $emit);
+            return compact('account', 'scope', 'base', 'statement');
+        });
+    }
+
+    private function snapshot(callable $read): array
+    {
         if ($this->db->transDepth !== 0 || !$this->db->transStatus()) {
             throw new \RuntimeException('Statement requires its own consistent read transaction.');
         }
@@ -184,7 +207,7 @@ final class FinanceStatementReadService
             throw new \RuntimeException('Unable to start statement snapshot.');
         }
         try {
-            $result = $this->readStatement($clinic, $kind, $account, $start, $end, $baseCurrency, $withSettlements, $page, $eventPage, $currency, $emit);
+            $result = $read();
             if (!$this->db->transStatus() || !$this->db->transCommit()) {
                 throw new \RuntimeException('Unable to finish statement snapshot.');
             }

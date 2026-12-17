@@ -2597,17 +2597,19 @@ class Finance extends BaseController
                 'pagination' => ['more' => count($matches) > $size],
             ];
         }
-        $account = $accountId !== '' ? ($service->accounts($clinic, $kind, '',
-            $salaryKey ? (int) $anchor[2] : (int) $accountId, $salaryKey ? $anchor[1] : $through,
-            exactDate: $salaryKey)[0] ?? null) : null;
-        if ($accountId !== '' && $account === null) {
-            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        $account = $statement = null;
+        $scope = $kind === 'salary' ? '' : 0;
+        $base = null;
+        if ($accountId !== '') {
+            $selection = $service->selectedStatement($clinic, $kind, $salaryKey ? (int) $anchor[2] : (int) $accountId,
+                $salaryKey ? $anchor[1] : null, $start, $through, $interactive && $this->hasActorPermission('finance', 'edit'),
+                $interactive ? (int) $read('page') : null, (int) $read('event_page'), $currency, $emit);
+            if (!$selection) {
+                throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            }
+            ['account' => $account, 'scope' => $scope, 'base' => $base, 'statement' => $statement] = $selection;
+            $accountId = $account['key'] ?? $accountId;
         }
-        $base = \App\Services\ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
-        $scope = $kind === 'salary' ? ($account['name'] ?? '') : (int) ($account['id'] ?? 0);
-        $statement = $account ? $service->statement($clinic, $kind, $scope, $start, $through, $base,
-            $interactive && $this->hasActorPermission('finance', 'edit'),
-            $interactive ? (int) $read('page') : null, (int) $read('event_page'), $currency, $emit) : null;
         $statementCurrencies = $statement['currencies'] ?? [];
 
         $accounts = $account ? [] : $service->accounts($clinic, $kind, $query, asOf: $through,
