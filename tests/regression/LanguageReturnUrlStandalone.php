@@ -19,6 +19,10 @@ function redirect() { return new RedirectFixture(); }
 function lang($key) { return $key; }
 $n=0;
 function ck(bool $ok,string $why):void { global $n; if(!$ok)throw new RuntimeException($why);$n++; }
+foreach (['examination', 'examinations'] as $alias) {
+    ck($nav->isWorkflowUrl(base_url("$alias/12/duplicate?return_to=dashboard")), 'Copy excluded from Back');
+    ck(!$nav->isWorkflowUrl(base_url("$alias/12")), 'Source remains navigable');
+}
 foreach (['https://clinic.example/','https://clinic.example/dental-saas/'] as $base) {
     $prefix=parse_url($base,PHP_URL_PATH);$root=rtrim($base,'/');
     foreach (['patient/1?tab=visits#recent'=>$root.'/patient/1?tab=visits#recent',

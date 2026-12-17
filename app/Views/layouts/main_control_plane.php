@@ -1238,6 +1238,7 @@
     </script>
 
     <?php if (isset($loadSelect2) && $loadSelect2): ?>
+    <script src="<?= base_url('assets/js/search-recovery.js') ?>?v=<?= time() ?>"></script>
     <script src="<?= base_url('assets/js/select2-init.js') ?>?v=<?= time() ?>"></script>
     <?php endif; ?>
 </body>

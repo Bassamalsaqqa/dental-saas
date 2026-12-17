@@ -126,7 +126,7 @@ class NavigationService
         }
 
         return (bool) preg_match(
-            '#(^|/)(create|edit|store|update|delete|destroy)(/|$)#i',
+            '#(^|/)(create|edit|store|update|delete|destroy|duplicate)(/|$)#i',
             $path
         );
     }

@@ -219,15 +219,7 @@ document.addEventListener('DOMContentLoaded', async function() {
                         }
                         return payload;
                     },
-                    transport: function (params, success, failure) {
-                        if (params && params.data && params.data.__skip) {
-                            success({ results: [], total: 0, pagination: { more: false } });
-                            return { abort: function () {} };
-                        }
-                        const request = $.ajax(params);
-                        request.then(success).fail(failure);
-                        return request;
-                    },
+                    transport: window.searchTransport(select2Options),
                     processResults: function (data, params) {
                         params.page = params.page || 1;
                         
@@ -744,15 +736,7 @@ window.initAppSelects = async function initAppSelects(root) {
                     if (limit) payload.limit = limit;
                     return payload;
                 },
-                transport: function (params, success, failure) {
-                    if (params && params.data && params.data.__skip) {
-                        success({ results: [], total: 0, pagination: { more: false } });
-                        return { abort: function () {} };
-                    }
-                    const request = window.jQuery.ajax(params);
-                    request.then(success).fail(failure);
-                    return request;
-                },
+                transport: window.searchTransport(options),
                 processResults: function (data, params) {
                     params.page = params.page || 1;
                     const results = data.results || (Array.isArray(data) ? data : (data.data || []));

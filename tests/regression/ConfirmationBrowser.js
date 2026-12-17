@@ -27,6 +27,13 @@
     missing.delete('csrf_test_name');
     check([0, 403].includes((await request('POST', missing)).status), 'missing CSRF');
     if (!submit) return [head.status, get.status];
+    const field = path.startsWith('/auth/') ? 'confirm' : 'copy_token';
+    for (const value of [null, 'invalid']) {
+        const invalid = new FormData(form, button);
+        if (value === null) invalid.delete(field);
+        else invalid.set(field, value);
+        check((await request('POST', invalid)).status === 403, 'invalid confirmation');
+    }
     check(form.checkValidity(), 'complete the form first');
     // The driver must press Enter, observe the actual navigation response and
     // verify persisted changes independently. An opaque redirect proves neither.

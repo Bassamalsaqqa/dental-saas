@@ -85,6 +85,7 @@ $studioNav=[
 <?= view('components/studio_action_dialog',['studioIcon'=>$studioIcon]) ?>
 <script src="<?= base_url('assets/js/studio-dialogs.js') ?>?v=<?= esc(asset_version('assets/js/studio-dialogs.js')) ?>" defer></script>
 <?php if($v4Can('finance','edit')): ?><?= view('components/studio_settlement_assets') ?><?php endif; ?>
+<script src="<?= base_url('assets/js/search-recovery.js') ?>?v=<?= esc(asset_version('assets/js/search-recovery.js')) ?>"></script>
 <?= $this->renderSection('scripts') ?>
 <template id="studio-action-icons">
     <?php foreach (['edit','calendar','more','eye','print','export','plus','filter','check'] as $iconName): ?>

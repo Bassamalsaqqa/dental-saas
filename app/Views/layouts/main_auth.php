@@ -2799,6 +2799,7 @@
 
 <!-- Select2 Initialization - Only load on pages that need it -->
 <?php if ((isset($loadSelect2) && $loadSelect2) || !empty($layoutRendersQuickCreateModals)): ?>
+<script src="<?= base_url('assets/js/search-recovery.js') ?>?v=<?= esc(asset_version('assets/js/search-recovery.js')) ?>"></script>
 <script src="<?= base_url('assets/js/select2-init.js') ?>?v=<?= esc(asset_version('assets/js/select2-init.js')) ?>"></script>
 <?php endif; ?>
 <script src="<?= base_url('assets/js/app-modal.js') ?>?v=<?= esc(asset_version('assets/js/app-modal.js')) ?>"></script>
