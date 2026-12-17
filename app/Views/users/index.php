@@ -120,7 +120,7 @@
 <?php endif ?>
 <?php if ($v4Can('users','edit')): ?>
 <?php $doctorProfile = $v4Can('users','view') && \App\Services\ProviderDirectoryService::isDoctorRole($staff->slug ?? '', (int)$staff->is_doctor); ?>
-<a class="button secondary" href="<?= esc(workflow_context_url('users/'.(int)$staff->id.($doctorProfile ? '?tab=profile' : '/edit')), 'attr') ?>"><?= esc(lang('UserRole.edit')) ?></a>
+<a class="button secondary" href="<?= esc($self ? site_url('profile') : workflow_context_url('users/'.(int)$staff->id.($doctorProfile ? '?tab=profile' : '/edit')), 'attr') ?>"><?= esc(lang('UserRole.edit')) ?></a>
 <?php endif ?>
 <?php if (isset($bookable[$staff->id]) && $v4Can('appointments','create')): ?>
 <a class="button secondary" href="<?= esc(workflow_context_url('appointment/create?provider_user_id='.(int)$staff->id), 'attr') ?>"><?= esc(lang('Studio.book')) ?></a>

@@ -282,8 +282,8 @@ class Users extends BaseController
         $membershipStatus = $membership['status'] ?? ($user->membership_status ?? 'inactive');
         $user->membership_status = $membershipStatus;
         $user->is_globally_disabled = (int) ($user->active ?? 0) !== 1;
-        $currentRoleId = !empty($membership['role_id']) ? (int) $membership['role_id'] : 0;
-        $userRole = $currentRoleId > 0 ? $this->roleModel->find($currentRoleId) : null;
+        $userRole = $this->membershipRole($membership, (int) $clinicId);
+        $currentRoleId = (int) ($userRole['id'] ?? 0);
         $user->display_roles = $userRole ? [$this->displayRole($userRole)] : [];
 
         $assignableRoles = $this->roleModel->getAssignableRolesForClinic($clinicId, true);
@@ -392,6 +392,10 @@ class Users extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('User not found');
         }
         
+        $currentUser = $this->getCurrentUser();
+        if ((int) $id === (int) ($currentUser->id ?? 0)) {
+            return redirect()->to('profile');
+        }
         $user = (object)$userArray;
 
         // Get user role strictly from clinic_users
@@ -402,8 +406,8 @@ class Users extends BaseController
         $membershipStatus = $membership['status'] ?? ($user->membership_status ?? 'inactive');
         $user->membership_status = $membershipStatus;
         $user->is_globally_disabled = (int) ($user->active ?? 0) !== 1;
-        $currentRoleId = !empty($membership['role_id']) ? (int) $membership['role_id'] : 0;
-        $userRole = $currentRoleId > 0 ? $this->roleModel->find($currentRoleId) : null;
+        $userRole = $this->membershipRole($membership, (int) $clinicId);
+        $currentRoleId = (int) ($userRole['id'] ?? 0);
         $user->roles = $userRole ? [['role_id' => $currentRoleId, 'role_name' => $userRole['name'], 'role_slug' => $userRole['slug']]] : [];
         $user->current_role_id = $currentRoleId;
         
@@ -418,16 +422,13 @@ class Users extends BaseController
             $roles[$role['id']] = $this->displayRole($role)['name'];
         }
 
-        $currentUser = $this->getCurrentUser();
-        $isSelf = (int) $id === (int) ($currentUser->id ?? 0);
-
         // Prepare data for the view
         $data = [
             'title' => 'Edit User',
             'edited_user' => $user, // Keep the target separate from the layout actor.
             'roles' => $roles,
             'departments' => $this->getDepartments(),
-            'is_self' => $isSelf,
+            'is_self' => false,
             'membership_status' => $membershipStatus,
             'is_globally_disabled' => $user->is_globally_disabled,
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['users']),
@@ -690,6 +691,12 @@ class Users extends BaseController
         return $row;
     }
 
+    private function membershipRole(?array $membership, int $clinicId): ?array
+    {
+        $roleId = (int) ($membership['role_id'] ?? 0);
+        return $roleId > 0 ? $this->roleModel->findReadableRole($roleId, $clinicId) : null;
+    }
+
     public function getUserRoles($userId)
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
@@ -707,7 +714,7 @@ class Users extends BaseController
                 return [];
             }
 
-            $role = $this->roleModel->find((int) $membership['role_id']);
+            $role = $this->membershipRole($membership, $clinicId);
             return $role ? [$role] : [];
         } catch (\Exception $e) {
             return [];

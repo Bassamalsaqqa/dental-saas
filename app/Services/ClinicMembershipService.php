@@ -773,6 +773,13 @@ class ClinicMembershipService
             }
 
             $currentRoleId = (int) ($membership['role_id'] ?? 0);
+            if ($targetUserId === $actorUserId) {
+                // Compare the locked value so a stale form cannot restore revoked access.
+                return $currentRoleId === $newRoleId
+                    ? ['success' => true, 'code' => 'role_unchanged']
+                    : ['success' => false, 'code' => 'cannot_change_own_role'];
+            }
+
             $isCurrentManager = $this->isManagerRole($currentRoleId);
             $isNewManager = $this->isManagerRole($newRoleId);
 

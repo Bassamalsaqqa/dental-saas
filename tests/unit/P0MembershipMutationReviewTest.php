@@ -344,6 +344,46 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $this->assertSame(realpath($repoRoot . '/app/' . $path), realpath((new \ReflectionClass($class))->getFileName()));
         }
     }
+    public function testSelfRoleIsImmutableAndOtherStaffCanStillBeEdited(): void
+    {
+        $this->grantSearchPermissions();
+        $path = '/users/' . $this->actor;
+        $before = $this->membership($this->clinicA, $this->actor);
+        $show = $this->withSession(session()->get())->get($path);
+        $show->assertStatus(200);
+        self::assertStringNotContainsString('id="staff-role-dialog"', $show->response()->getBody());
+        $this->withSession(session()->get())->get($path . '/edit')->assertRedirectTo(site_url('profile'));
+        $this->postWithCsrf($path . '/inline-update-role', ['role_id'=>$this->actorRole])->assertStatus(200);
+        $this->postWithCsrf($path . '/inline-update-role', ['role_id'=>$this->staffRole])->assertStatus(422);
+        $this->postWithCsrf($path . '/update', ['role'=>$this->staffRole]);
+        self::assertSame($before, $this->membership($this->clinicA, $this->actor));
+        $this->postWithCsrf('/users/' . $this->target . '/update', ['role'=>$this->actorRole]);
+        self::assertSame($this->actorRole, (int) $this->membership($this->clinicA, $this->target)['role_id']);
+        self::assertSame($this->staffRole, (int) $this->membership($this->clinicB, $this->target)['role_id']);
+    }
+
+    public function testStaffRoleRequiresReadableClinicScope(): void
+    {
+        $this->grantSearchPermissions();
+        $foreign = $this->customRole('foreign', $this->clinicB);
+        $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinicA, 'user_id'=>$this->target])
+            ->update(['role_id'=>$foreign]);
+        $controller = new \App\Controllers\Users();
+        $lookup = new \ReflectionMethod($controller, 'membershipRole');
+        foreach ([null, ['role_id'=>null], ['role_id'=>$foreign]] as $membership) {
+            self::assertNull($lookup->invoke($controller, $membership, $this->clinicA));
+        }
+        self::assertSame([], $controller->getUserRoles($this->target));
+        foreach (['', '/edit'] as $suffix) {
+            $page = $this->withSession(session()->get())->get('/users/' . $this->target . $suffix);
+            $page->assertStatus(200);
+            $html = $page->response()->getBody();
+            self::assertStringNotContainsString($this->prefix . '-foreign', $html);
+            self::assertDoesNotMatchRegularExpression('/<option[^>]+value="\d+"[^>]*selected/', $html);
+        }
+        self::assertSame($foreign, (int) $this->membership($this->clinicA, $this->target)['role_id']);
+    }
+
     public function testIdentityMutationAliasesDenyForSelfAndColleagueWhileRoleRouteStillWorks(): void
     {
         foreach ([$this->actor, $this->target] as $id) {

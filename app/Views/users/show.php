@@ -19,7 +19,7 @@
 <?= esc(lang('UserRole.backToUsers')) ?>
 </a>
 <?php if($canEditUsers && empty($workspace)): ?>
-<a class="button primary" href="<?= esc(workflow_context_url('users/'.(int)$viewedUser->id.'/edit')) ?>">
+<a class="button primary" href="<?= esc($isSelf ? site_url('profile') : workflow_context_url('users/'.(int)$viewedUser->id.'/edit')) ?>">
 <?= esc(lang('UserRole.editUser')) ?>
 </a>
 <?php endif; ?>
@@ -38,6 +38,7 @@
 <?= esc($viewedUser->phone??'') ?>
 </p>
 <div class="account-groups">
+<?php if (empty($viewed_user_roles)): ?><span><?= esc(lang('UserRole.unknownRole')) ?></span><?php endif ?>
 <?php foreach(($viewed_user_roles??[]) as $role): ?>
 <span>
 <?= esc(is_array($role)?($role['name']??''):($role->name??'')) ?>
@@ -95,23 +96,25 @@
 </header>
 <div class="staff-profile-tools">
 <?php if($canEditUsers): ?>
+<?php if(!$isSelf): ?>
 <button class="button secondary" type="button" data-dialog="staff-role-dialog">
 <?= esc(lang('Studio.editRole')) ?>
 </button>
 <button class="button secondary" type="button" data-management-action data-url="<?= base_url('users/'.(int)$viewedUser->id.'/toggle-status') ?>" data-method="POST" data-confirm="<?= esc(lang('UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $globallyDisabled && $viewedUser->email && !$membershipActive ? 'disabled' : '' ?>>
 <?= esc(lang('UserRole.'.($membershipActive?'deactivate':'activate'))) ?>
 </button>
-<?php if($isSelf): ?>
+<?php else: ?>
 <a class="button secondary" href="<?= esc(workflow_context_url('users/'.(int)$viewedUser->id.'/change-password')) ?>">
 <?= esc(lang('UserRole.changePassword')) ?>
 </a>
-<?php elseif ($viewedUser->email && empty($workspace)): ?>
+<?php endif; ?>
+<?php if (!$isSelf && $viewedUser->email && empty($workspace)): ?>
 <p>
 <?= esc(lang('UserRole.cannotResetOtherUserPassword')) ?>
 </p>
 <?php endif; ?>
 <?php endif; ?>
-<?php if($canDeleteUsers): ?>
+<?php if($canDeleteUsers && !$isSelf): ?>
 <button class="button destructive" type="button" data-management-action data-url="<?= base_url('users/'.(int)$viewedUser->id) ?>" data-method="DELETE" data-confirm="<?= esc(lang('UserRole.confirmRemoveClinicAccess'),'attr') ?>">
 <?= esc(lang('UserRole.removeClinicAccess')) ?>
 </button>
@@ -323,7 +326,7 @@
 </section>
 <?php endif; ?>
 <?php if (!empty($workspace)): ?></div><?php endif ?>
-<?php if($canEditUsers): ?>
+<?php if($canEditUsers && !$isSelf): ?>
 <dialog id="staff-role-dialog" class="help-dialog" aria-labelledby="staff-role-title">
 <header>
 <h2 id="staff-role-title">
