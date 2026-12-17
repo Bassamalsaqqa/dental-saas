@@ -1549,6 +1549,23 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertCount(1,$salary);
             self::assertSame(250.0,(float) $salary[0]['paid']);
             self::assertSame(550.0,(float) $salary[0]['outstanding']);
+            self::assertSame('ILS', $salary[0]['currency']);
+            $read = new \App\Services\FinanceStatementReadService($db);
+            $today = date('Y-m-d');
+            $statement = $read->statement($clinic, 'employee', (int) $employee, $today, $today, 'ILS', page: 1);
+            self::assertSame(550.0, $statement['totals']['ILS']['closing']);
+            self::assertSame([250.0], array_column($statement['events'], 'amount_base'));
+            self::assertSame([$today], array_column($statement['events'], 'report_date'));
+            self::assertSame(800.0, (float) $salary[0]['outstanding'] + (float) $salary[0]['paid']);
+            $provider = $read->statement($clinic, 'provider', $doctor, $today, $today, 'ILS', page: 1);
+            self::assertSame([20.0], array_column($provider['events'], 'amount_original'));
+            self::assertSame([$today], array_column($provider['events'], 'report_date'));
+            $this->changeBaseToUsd();
+            $changed = $read->statement($clinic, 'employee', (int) $employee, '', '9999-12-31', 'USD', true, 1);
+            self::assertSame(['ILS'], array_keys($changed['totals']));
+            self::assertSame(550.0, $changed['totals']['ILS']['closing']);
+            self::assertSame([], $changed['current_settlements']);
+            self::assertSame($salary, $profile->read($clinic,$doctor,'finance',1)['payroll']['summary']);
             self::assertSame(20.0,(float) $row('provider_payout_payments')['amount']);
             self::assertSame(0.0,(float) $row('provider_payouts')['provider_balance_due']);
         } finally {
