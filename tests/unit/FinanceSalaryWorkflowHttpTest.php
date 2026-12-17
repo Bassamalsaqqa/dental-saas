@@ -1181,6 +1181,23 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(800.0, $later['totals']['ILS']['closing']);
         self::assertSame('Payee before', $read->accounts($this->clinic, 'salary', '', $id, '2026-11-30')[0]['name']);
 
+        $period = '?kind=salary&start_date=2026-12-01&end_date=2026-12-31';
+        $lookup = $this->withSession(session()->get())->get('/finance/statements'.$period.'&lookup=accounts&q=Payee');
+        $entries = json_decode($lookup->getJSON(), true, flags: JSON_THROW_ON_ERROR)['results'];
+        $key = 'salary-2026-11-30-'.$id;
+        self::assertSame([$id, $key], array_column($entries, 'id'));
+        $opening = $read->statement($this->clinic, 'salary', 'Payee before', '2026-12-01', '2026-12-31', 'ILS');
+        self::assertSame(['opening'=>1000.0, 'movement'=>-1000.0, 'closing'=>0.0], $opening['totals']['ILS']);
+        foreach (['', '/print'] as $suffix) {
+            $result = $this->withSession(session()->get())->get('/finance/statements'.$suffix.$period.'&account='.$key);
+            $result->assertOK();
+            self::assertStringContainsString('Payee before', (string) $result->getBody());
+            self::assertStringContainsString('-1,000.00', (string) $result->getBody());
+            self::assertStringNotContainsString('#record-payment', (string) $result->getBody());
+        }
+        $csv = $this->statementCsv('kind=salary&start_date=2026-12-01&end_date=2026-12-31&account='.$key);
+        self::assertSame(['ILS', '1000.00', '-1000.00', '0.00'], $csv[2]);
+
         $this->db->table('suppliers')->insert(['clinic_id' => $this->clinic, 'name' => 'Supplier before', 'is_active' => 1]);
         $supplier = (int) $this->db->insertID();
         $this->postFinance('/finance/expenses/store', [

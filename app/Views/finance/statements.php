@@ -35,7 +35,7 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
             <label for="statement-account"><?= esc(lang('Finance.statementChooseAccount')) ?></label>
             <select id="statement-account" name="account" data-studio-remote-picker
                 data-url="<?= esc(site_url('finance/statements?lookup=accounts'), 'attr') ?>"
-                data-picker-fields="kind end_date"
+                data-picker-fields="kind start_date end_date" data-picker-salary-keys data-clear-on-search
                 data-placeholder="<?= esc(lang($kind === 'patient' ? 'Finance.statementSearch' : 'Finance.statementSearchName'), 'attr') ?>"
                 data-clear-label="<?= esc(lang('Studio.clear'), 'attr') ?>"
                 data-search-loading="<?= esc(lang('Studio.loadingList'), 'attr') ?>"
@@ -43,7 +43,7 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
                 data-search-failed="<?= esc(lang('Studio.listFailed'), 'attr') ?>">
                 <option value=""><?= esc(lang('Finance.statementChooseAccount')) ?></option>
                 <?php if ($account): ?>
-                    <option selected value="<?= (int) $account['id'] ?>"><?= esc($account['name'] . ' · ' . ($account['code'] ?? '#' . $account['id'])) ?></option>
+                    <option selected value="<?= esc($filters['account'], 'attr') ?>"><?= esc($account['name'] . ' · ' . ($account['code'] ?? '#' . $account['id'])) ?></option>
                 <?php endif ?>
             </select>
             <noscript><label for="statement-q"><?= esc(lang('Finance.statementSearchName')) ?></label>
@@ -108,7 +108,7 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
             <?php if ($accounts): ?>
                 <ul class="money-export-actions">
                     <?php foreach ($accounts as $entry): ?>
-                        <li><a class="button secondary" href="<?= esc($url(['account' => (int) $entry['id']]), 'attr') ?>"><?= esc($entry['name'] . (isset($entry['code']) ? ' · ' . $entry['code'] : '')) ?></a></li>
+                        <li><a class="button secondary" href="<?= esc($url(['account' => $entry['key'] ?? (int) $entry['id']]), 'attr') ?>"><?= esc($entry['name'] . (isset($entry['code']) ? ' · ' . $entry['code'] : '')) ?></a></li>
                     <?php endforeach ?>
                 </ul>
             <?php endif ?>

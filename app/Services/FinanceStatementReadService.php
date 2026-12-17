@@ -14,24 +14,49 @@ final class FinanceStatementReadService
     {
     }
 
-    private function salaryAccounts(int $clinic, ?string $asOf)
+    /** A renamed bill can represent two distinct legacy groups in one period. */
+    private function salaryGroups(int $clinic, string $through, ?string $opening, ?int $id,
+        string $query, int $offset, int $limit): array
     {
         $employees = new FinanceEmployeePayees($this->db);
-        if ($asOf === null) {
-            $builder = $this->db->table('finances')->where('clinic_id', $clinic)->where('transaction_type', 'expense');
-        } else {
-            $projection = (new FinanceObligationReadService($this->db))->projection($clinic, $asOf, false);
-            $builder = $this->db->query("SELECT id, counterparty_name FROM ({$projection}) historical
-                WHERE expense_category='salaries' AND supplier_id IS NULL AND " . $employees->scope($clinic, 'historical.id', null));
-            return $builder->getResultArray();
+        $unlinked = $employees->scope($clinic, 'historical.id', null);
+        $sources = [];
+        foreach (array_filter([$through, $opening]) as $date) {
+            $projection = (new FinanceObligationReadService($this->db))->projection($clinic, $date, false);
+            $sources[] = "SELECT id, counterparty_name name, " . $this->db->escape($date) . " cutoff
+                FROM ({$projection}) historical
+                WHERE expense_category='salaries' AND supplier_id IS NULL AND {$unlinked}"
+                . ($id === null ? '' : " AND historical.id={$id}");
         }
-        return $builder->where('expense_category', 'salaries')
-            ->where('supplier_id', null)->where($employees->scope($clinic, 'finances.id', null), null, false)
-            ->where("TRIM(COALESCE(counterparty_name, '')) <> ''", null, false);
+        $sql = implode(' UNION ALL ', $sources);
+        // Order by the exact stored bytes, prefer the closing representative,
+        // and keep PHP's existing Unicode search and whitespace semantics.
+        $sql = "SELECT id, name, cutoff FROM (
+            SELECT candidates.*, ROW_NUMBER() OVER (PARTITION BY BINARY name ORDER BY cutoff DESC, id) rn
+            FROM ({$sql}) candidates
+            ) groups_by_name WHERE rn=1 ORDER BY BINARY name";
+        $found = [];
+        foreach ($this->stream($sql, self::PAGE_SIZE) as $batch) {
+            foreach ($batch as $row) {
+                $name = (string) $row['name'];
+                if (trim($name) === '' || ($query !== '' && mb_stripos($name, $query) === false) || $offset-- > 0) {
+                    continue;
+                }
+                $entry = ['id' => (int) $row['id'], 'name' => $name];
+                if ($row['cutoff'] === $opening) {
+                    $entry['key'] = 'salary-' . $opening . '-' . $entry['id'];
+                }
+                $found[] = $entry;
+                if (count($found) >= $limit) {
+                    return $found;
+                }
+            }
+        }
+        return $found;
     }
 
     public function accounts(int $clinic, string $kind, string $query, ?int $id = null, ?string $asOf = null,
-        int $offset = 0, int $limit = self::PAGE_SIZE): array
+        int $offset = 0, int $limit = self::PAGE_SIZE, ?string $opening = null, bool $exactDate = false): array
     {
         if ($kind === 'employee') {
             if (!(new FinanceEmployeePayees($this->db))->ready()) {
@@ -51,25 +76,17 @@ final class FinanceStatementReadService
         }
         if ($kind === 'salary') {
             if ($asOf !== null) {
-                $found = [];
-                foreach ($this->salaryAccounts($clinic, $asOf) as $row) {
-                    $name = (string) $row['counterparty_name'];
-                    if (trim($name) === '' || ($id !== null && (int) $row['id'] !== $id)
-                        || ($query !== '' && mb_stripos($name, $query) === false)) {
-                        continue;
-                    }
-                    $entry = ['id' => (int) $row['id'], 'name' => $name];
-                    if (!isset($found[$name]) || $entry['id'] < $found[$name]['id']) {
-                        $found[$name] = $entry;
-                    }
-                }
-                ksort($found, SORT_STRING);
-                if ($found) {
-                    return array_slice(array_values($found), $offset, $limit);
+                $found = $this->salaryGroups($clinic, $asOf, $opening, $id, $query, $offset, $limit);
+                if ($found || $exactDate || $offset > 0) {
+                    return $found;
                 }
                 // A later salary can be the selected account even when its period has no documents.
             }
-            $builder = $this->salaryAccounts($clinic, null);
+            $employees = new FinanceEmployeePayees($this->db);
+            $builder = $this->db->table('finances')->where('clinic_id', $clinic)->where('transaction_type', 'expense')
+                ->where('expense_category', 'salaries')->where('supplier_id', null)
+                ->where($employees->scope($clinic, 'finances.id', null), null, false)
+                ->where("TRIM(COALESCE(counterparty_name, '')) <> ''", null, false);
             if ($id !== null) {
                 return $builder->select('id, counterparty_name name')->where('id', $id)->get()->getResultArray();
             }

@@ -2535,30 +2535,37 @@ class Finance extends BaseController
             $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
             return $day && $day->format('Y-m-d') === $date;
         };
+        $salaryKey = $kind === 'salary'
+            && preg_match('/^salary-(\d{4}-\d{2}-\d{2})-([1-9]\d*)$/D', $accountId, $anchor)
+            && $validDate($anchor[1]) && $anchor[1] >= '1000-01-01';
         $employeeDirectory = new \App\Services\FinanceEmployeePayees($this->db);
         if (!in_array($kind, ['patient', 'supplier', 'provider', 'salary', 'employee'], true)
             || ($kind === 'employee' && !$employeeDirectory->ready())
-            || ($accountId !== '' && !ctype_digit($accountId))
+            || ($accountId !== '' && !$salaryKey && !ctype_digit($accountId))
             || ($currency !== '' && ($kind !== 'provider' || !preg_match('/^(?:[A-Z]{3}|UNKNOWN)$/D', $currency)))
             || ($start !== '' && (!$validDate($start) || $start < '1000-01-01'))
             || !$validDate($through) || $through < '1000-01-01' || $start > $through) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException(lang('Finance.statementInvalidFilters'));
         }
         $service = new \App\Services\FinanceStatementReadService($this->db);
+        $opening = $kind === 'salary' && $start > '1000-01-01'
+            ? (new \DateTimeImmutable($start))->modify('-1 day')->format('Y-m-d') : null;
         if ($lookup) {
             $size = 5;
             $page = max(1, min(1000000, (int) $this->request->getGet('page')));
             $matches = $service->accounts($clinic, $kind, $query, asOf: $through,
-                offset: ($page - 1) * $size, limit: $size + 1);
+                offset: ($page - 1) * $size, limit: $size + 1, opening: $opening);
             return [
                 'results' => array_map(static fn(array $row): array => [
-                    'id' => (int) $row['id'],
+                    'id' => $row['key'] ?? (int) $row['id'],
                     'text' => $row['name'] . ' · ' . ($row['code'] ?? '#' . $row['id']),
                 ], array_slice($matches, 0, $size)),
                 'pagination' => ['more' => count($matches) > $size],
             ];
         }
-        $account = $accountId !== '' ? ($service->accounts($clinic, $kind, '', (int) $accountId, $through)[0] ?? null) : null;
+        $account = $accountId !== '' ? ($service->accounts($clinic, $kind, '',
+            $salaryKey ? (int) $anchor[2] : (int) $accountId, $salaryKey ? $anchor[1] : $through,
+            exactDate: $salaryKey)[0] ?? null) : null;
         if ($accountId !== '' && $account === null) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
@@ -2570,7 +2577,7 @@ class Finance extends BaseController
         $statementCurrencies = $statement['currencies'] ?? [];
 
         $accounts = $account ? [] : $service->accounts($clinic, $kind, $query, asOf: $through,
-            offset: ($accountPage - 1) * $pageSize, limit: $pageSize + 1);
+            offset: ($accountPage - 1) * $pageSize, limit: $pageSize + 1, opening: $opening);
         return [
             'page_size' => $pageSize,
             'account_page' => $accountPage,

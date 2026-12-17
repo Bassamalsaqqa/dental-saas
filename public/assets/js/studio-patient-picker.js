@@ -1,7 +1,7 @@
 /* Studio combobox for authorized record searches and local options. */
 (()=>{'use strict';let activePicker=null;document.addEventListener('pointerdown',event=>{if(activePicker&&!activePicker.wrapper.contains(event.target)&&!activePicker.panel.contains(event.target))activePicker.close();});window.addEventListener('resize',()=>activePicker?.position());window.visualViewport?.addEventListener('resize',()=>activePicker?.position());window.visualViewport?.addEventListener('scroll',()=>activePicker?.position());window.addEventListener('scroll',event=>{if(activePicker&&!activePicker.panel.contains(event.target))activePicker.position();},true);window.initStudioPatientPickers=(root=document)=>{root.querySelectorAll('[data-studio-patient-picker],[data-studio-local-picker],[data-studio-remote-picker]').forEach(select=>{if(select.dataset.pickerBound)return;select.dataset.pickerBound='true';
 const local = select.hasAttribute('data-studio-local-picker');
-const preserveSelection = local || select.hasAttribute('data-studio-remote-picker');
+const preserveSelection = local || (select.hasAttribute('data-studio-remote-picker') && !select.hasAttribute('data-clear-on-search'));
 const localOptions = local
     ? Array.from(select.options).filter(option => option.value && !option.disabled && !option.hasAttribute('data-picker-retired'))
         .map(option => ({id: option.value, text: option.textContent.trim(), alias: option.dataset?.alias || ''}))
@@ -60,7 +60,9 @@ try {
         url.searchParams.set(name, select.form.elements.namedItem(name).value);
     }
     url.searchParams.set('q',searchTerm);url.searchParams.set('limit','5');url.searchParams.set('page',String(page));const response=await fetch(url,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'},signal:pending.signal});if(request!==version||!select.isConnected)return;if([401,403].includes(response.status)||(response.redirected&&new URL(response.url).pathname.includes('/auth/'))){select.value='';select.replaceChildren(new Option(select.options[0]?.textContent||'',''));select.dispatchEvent(new Event('change',{bubbles:true}));sync();}const data=await response.json();if(!response.ok||!Array.isArray(data.results))throw Error('Lookup unavailable');if(request!==version)return;
-choices=data.results.filter(r=>Number.isSafeInteger(Number(r.id))&&Number(r.id)>0);if(select.value&&!searchTerm&&!choices.some(r=>String(r.id)===select.value)){const current=select.selectedOptions[0];if(current)choices.unshift({id:select.value,text:current.textContent});}prev.hidden=page===1;next.hidden=!data.pagination?.more;renderChoices(choices);
+choices=data.results.filter(r=>(Number.isSafeInteger(Number(r.id))&&Number(r.id)>0) ||
+    (select.hasAttribute('data-picker-salary-keys') && /^salary-\d{4}-\d{2}-\d{2}-[1-9]\d*$/.test(r.id)));
+if(select.value&&!searchTerm&&!choices.some(r=>String(r.id)===select.value)){const current=select.selectedOptions[0];if(current)choices.unshift({id:select.value,text:current.textContent});}prev.hidden=page===1;next.hidden=!data.pagination?.more;renderChoices(choices);
 }catch(error){if(error.name==='AbortError'||request!==version)return;status.textContent=select.dataset.searchFailed||'';retry.hidden=false;position();}}
 if (local && typeof MutationObserver !== 'undefined') {
     new MutationObserver(sync).observe(select, {attributes: true, attributeFilter: ['disabled', 'required']});
