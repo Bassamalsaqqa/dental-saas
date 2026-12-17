@@ -41,6 +41,11 @@ final class ScheduleImpactUiRenderingTest extends PhaseBFixture
             $this->resetRenderer();
             $html = view('settings/schedule_impact_preview', $data);
             [$doc, $xpath] = $this->parse($html);
+            $proposal = $xpath->query('//form[@id="schedule-impact-apply"]//input[@name="proposed_dto_json"]');
+            self::assertSame(1, $proposal->length);
+            $submitted = json_decode($proposal->item(0)->getAttribute('value'), true, 512, JSON_THROW_ON_ERROR);
+            self::assertSame($data['current_dto'], (new \App\Services\ScheduleImpactService($this->db))
+                ->validateProposedHoursDto($submitted, $this->clinic));
             $fields = $xpath->query('//form[@id="schedule-impact-apply"]//textarea[starts-with(@name,"dispositions[")]');
             $ids = [];
             foreach ($fields as $field) {
@@ -88,6 +93,15 @@ final class ScheduleImpactUiRenderingTest extends PhaseBFixture
         }
     }
 
+    public function testMalformedHoursProposalIsRejected(): void
+    {
+        $proposal = json_decode($this->viewData('en')['proposed_dto_json'], true, 512, JSON_THROW_ON_ERROR);
+        $proposal['working_days'] = ['monday', 'invalid'];
+        $this->expectException(\DomainException::class);
+        $this->expectExceptionMessage('invalidInput');
+        (new \App\Services\ScheduleImpactService($this->db))->validateProposedHoursDto($proposal, $this->clinic);
+    }
+
     private function viewData(string $locale): array
     {
         $this->login($locale);
@@ -114,8 +128,9 @@ final class ScheduleImpactUiRenderingTest extends PhaseBFixture
                 'is_affected'=>$affected, 'is_new_conflict'=>$affected && $i !== 0, 'is_resolved'=>false,
                 'reschedulable'=>true, 'edit_url'=>$i === 0 ? base_url('appointment/700001/edit') : null];
         }
-        $dto = ['working_hours_start'=>'11:00','working_hours_end'=>'17:00','working_days'=>['monday'],
-            'appointment_duration'=>'30','dynamic_doctor_scheduling_enabled'=>'1'];
+        $dto = (new \App\Services\ScheduleImpactService($this->db))->validateProposedHoursDto(['working_hours_start'=>'11:00','working_hours_end'=>'17:00','working_days'=>['monday'],
+            'appointment_duration'=>'30'], $this->clinic);
+        self::assertSame(['monday'], $dto['working_days']);
         return ['title'=>'Synthetic impact regression', 'clinic'=>$clinic, 'current_clinic'=>$clinic,
             'user'=>(object)$user, 'user_clinics'=>[$clinic], 'active_clinic_id'=>$this->clinic,
             'is_rtl'=>$locale === 'ar', 'target_label'=>$hostile, 'target_type'=>'clinic_hours', 'target_id'=>null,

@@ -48,7 +48,9 @@ mobileRender('ScheduleImpactUiRenderingTest', binary, async (page, open) => {
         assert.equal(sent.acknowledged,'1');
         assert.equal(sent.target_type,'clinic_hours');
         assert.equal(sent.proof_token,'a'.repeat(64));
+        assert.equal(entries.filter(([key])=>key==='proposed_dto_json').length,1);
         assert.equal(sent.proposed_dto_json,data.proposal);
+        assert.deepEqual(JSON.parse(sent.proposed_dto_json).working_days,['monday']);
         assert.deepEqual(JSON.parse(sent.dispositions_json),Object.fromEntries(ids.map(id=>[id,{action:'retain',reason:reason(id)}])));
     }
 }).catch(error=>{console.error(error);process.exitCode=1;});
