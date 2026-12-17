@@ -258,7 +258,7 @@
                                 <?php endforeach ?>
                                 <div class="flex justify-between items-center py-2 px-3 bg-red-50 rounded-lg">
                                     <span class="text-sm font-medium text-gray-700"><?= lang('Finance.balanceDueLabel') ?>:</span>
-                                    <span class="text-sm font-semibold text-red-700"><bdi dir="ltr"><?= $documentMoney($finance['balance_due'] ?? $totalAmount) ?></bdi></span>
+                                    <span class="text-sm font-semibold text-red-700"><bdi dir="ltr"><?= $documentMoney($finance['correction_position']['remaining_base'] ?? $finance['balance_due'] ?? $totalAmount) ?></bdi></span>
                                 </div>
                                 <?php endif; ?>
                                 

@@ -4246,6 +4246,7 @@ class Finance extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found');
         }
 
+        $finance = $this->financeModel->withInvoiceCorrectionBalances([$finance], (int) $clinicId)[0];
         $patient = $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id']);
         $examination = $finance['examination_id'] ? $this->examinationModel->where('clinic_id', $clinicId)->find($finance['examination_id']) : null;
         $payments = [];

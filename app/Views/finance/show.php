@@ -48,7 +48,7 @@
     $expenseCategoryKey = $finance['expense_category'] ?? 'miscellaneous';
     $expenseCategoryLabel = $expenseCategoryMap[$expenseCategoryKey][service('request')->getLocale()] ?? ucfirst(str_replace('_', ' ', $expenseCategoryKey));
     $paidSoFar = floatval($finance['amount_paid'] ?? 0);
-    $balanceDue = floatval($finance['balance_due'] ?? max(0, $totalAmount - $paidSoFar));
+    $balanceDue = floatval($finance['correction_position']['remaining_base'] ?? $finance['balance_due'] ?? max(0, $totalAmount - $paidSoFar));
     $showSettlementSummary = $isInvoice || $isExpense;
     $showFinanceForms = $v4Can('finance', 'edit') && ($isInvoice || $isExpense);
     $showProviderPayoutForms = $v4Can('finance', 'edit') && !empty($provider_payouts);

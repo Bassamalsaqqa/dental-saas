@@ -351,6 +351,76 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringContainsString(",EUR,,5.00,,\n", $ledger);
     }
 
+    public function testCorrectedInvoiceDocumentsWithWritesOff(): void
+    {
+        self::assertFalse(config('InvoiceCorrections')->enabled);
+        helper(['form', 'url', 'settings', 'auth', 'navigation', 'html']);
+        $patient = $this->db->table('patients')->where('id',$this->patient)->get()->getRowArray();
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            service('request')->setLocale($locale);
+            \Config\Services::language()->setLocale($locale);
+            // Active allocations only. A returned allocation leaves neither a transfer nor new cash.
+            foreach ([
+                [100,20,60,0,0,20,0,'ILS'],
+                [80,0,0,0,25,55,0,'ILS'],
+                [80,0,0,0,80,0,0,'ILS'],
+                [100,40,100,30,0,0,10,'ILS'],
+                [100,40,100,0,0,0,40,'ILS'],
+                [80,0,0,0,0,80,0,'ILS'],
+                [100,20,60,0,0,20,0,null],
+                [100,20,null,0,0,0,0,'ILS'],
+                [100,null,null,0,0,0,0,'ILS'],
+                [100,null,0,0,0,100,0,'ILS'],
+            ] as [$gross,$credits,$cash,$out,$in,$due,$credit,$unit]) {
+                // Null cash models a fully settled historical invoice with no receipt evidence.
+                $ledger = $cash ?? $gross;
+                $finance = ['id'=>987,'transaction_type'=>'invoice','transaction_id'=>'DOC-987',
+                    'transaction_date'=>'2026-11-01','created_at'=>'2026-11-01 10:00:00',
+                    'service_type'=>'other','payment_method'=>'cash','description'=>'Synthetic',
+                    'service_details'=>'','notes'=>'','due_date'=>null,'amount'=>$gross,'total_amount'=>$gross,
+                    'discount_amount'=>0,'tax_amount'=>0,'amount_paid'=>$ledger,'balance_due'=>$gross-$ledger,
+                    'payment_status'=>$due ? 'pending' : 'paid'];
+                $payments = $cash ? [['id'=>1,'type'=>'payment','payment_date'=>'2026-12-01',
+                    'payment_method'=>'cash','amount'=>$cash,'booked_unit'=>$unit,'notes'=>'']] : [];
+                if ($credits !== null) {
+                    $position = \App\Services\InvoiceCorrectionPosition::calculate(
+                        $gross*100, $credits*100, ($cash ?? 0)*100, $cash === null ? $gross*100 : 0, $out*100, $in*100
+                    );
+                    $finance['correction_position'] = $position + [
+                        'credited_base'=>$position['credits'], 'incoming_base'=>$position['incoming_allocations'],
+                        'outgoing_base'=>$position['outgoing_allocations'], 'ledger_settled'=>(string)$ledger,
+                        'remaining_base'=>$position['outstanding'], 'patient_credit_base'=>$position['patient_credit'],
+                    ];
+                }
+                foreach (['show','invoice'] as $view) {
+                    $this->resetRenderer();
+                    $html = view('finance/'.$view, compact('finance','payments','patient') + [
+                        'clinic'=>settings()->getClinicInfo(),'examination'=>null,'supplier'=>null,
+                        'booked_unit'=>$unit,'base_currency'=>'USD','net_cash'=>$cash ?? 0,'paid_total'=>$cash ?? 0,
+                    ]);
+                    self::assertStringNotContainsString('/987/corrections', $html);
+                    $text = preg_replace('/\s+/u',' ',strip_tags($html));
+                    $currency = $unit ?? lang('Finance.providerCurrencyUnknown');
+                    $expected = [($view === 'show' ? 'totalAmount' : 'totalAmountUpper')=>$gross,
+                        'totalSettled'=>$ledger, ($view === 'show' ? 'balanceDue' : 'balanceDueLabel')=>$due];
+                    if ($credits !== null) {
+                        $expected += ['invoiceCredits'=>$credits,'correctedCharge'=>$gross-$credits,
+                            'creditAppliedHere'=>$in,'creditAppliedElsewhere'=>$out,
+                            'settledAfterTransfers'=>$ledger-$out+$in,'remainingPatientCredit'=>$credit];
+                    } else {
+                        self::assertStringNotContainsString(lang('Finance.correctedCharge'), $text);
+                    }
+                    $expected['netCashReceived'] = $unit ? $cash : null;
+                    foreach ($expected as $key=>$amount) {
+                        $value = $amount === null ? lang('Finance.unknown') : "$amount.00 $currency";
+                        self::assertMatchesRegularExpression('~'.preg_quote(lang('Finance.'.$key),'~').':?\s*'.preg_quote($value,'~').'~u', $text, "$locale $view $key");
+                    }
+                }
+            }
+        }
+    }
+
     public function testInvoiceEvidenceInBothLanguagesAndPrint(): void
     {
         $db = $this->db;
