@@ -234,10 +234,11 @@ class Prescription extends BaseController
             'patient_id' => 'required|integer',
             'instructions' => 'permit_empty|min_length[10]',
             'prescribed_date' => 'required|valid_date',
-            'expiry_date' => 'permit_empty|valid_date',
+            'expiry_date' => 'required|valid_date',
         ];
 
         if (!$this->validate($rules, [
+            'expiry_date' => ['required'=>'Prescription.expiry_required', 'valid_date'=>'Prescription.expiry_invalid'],
             'instructions' => ['min_length' => 'Prescription.instructions_min_length'],
         ])) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
@@ -420,11 +421,12 @@ class Prescription extends BaseController
             'patient_id' => 'required|integer',
             'instructions' => 'permit_empty|min_length[10]',
             'prescribed_date' => 'required|valid_date',
-            'expiry_date' => 'permit_empty|valid_date',
+            'expiry_date' => 'if_exist|required|valid_date',
             'status' => 'required|in_list[active,expired,cancelled,pending]',
         ];
 
         if (!$this->validate($rules, [
+            'expiry_date' => ['required'=>'Prescription.expiry_required', 'valid_date'=>'Prescription.expiry_invalid'],
             'instructions' => ['min_length' => 'Prescription.instructions_min_length'],
         ])) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
@@ -460,9 +462,11 @@ class Prescription extends BaseController
             'duration' => '', // Not used in new structure
             'instructions' => $this->request->getPost('instructions'),
             'prescribed_date' => $this->normalizePostedDateOnly('prescribed_date'),
-            'expiry_date' => $this->normalizePostedDateOnly('expiry_date'),
             'status' => $this->request->getPost('status'),
         ];
+        if (array_key_exists('expiry_date', $this->request->getPost())) {
+            $prescriptionData['expiry_date'] = $this->normalizePostedDateOnly('expiry_date');
+        }
 
         try {
             $updated = $this->prescriptionModel->updateForPatient((int) $clinicId, (int) $id, $prescriptionData, $this->request->getPost());

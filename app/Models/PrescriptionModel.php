@@ -48,7 +48,7 @@ class PrescriptionModel extends TenantAwareModel
         'duration' => 'permit_empty',
         'instructions' => 'permit_empty|min_length[10]',
         'prescribed_date' => 'required|valid_date',
-        'expiry_date' => 'permit_empty|valid_date',
+        'expiry_date' => 'required|valid_date',
         'status' => 'required|in_list[active,expired,cancelled,pending]',
     ];
 
@@ -69,7 +69,8 @@ class PrescriptionModel extends TenantAwareModel
             'valid_date' => 'Invalid date format'
         ],
         'expiry_date' => [
-            'valid_date' => 'Invalid date format'
+            'required' => 'Prescription.expiry_required',
+            'valid_date' => 'Prescription.expiry_invalid'
         ],
         'status' => [
             'required' => 'Status is required',

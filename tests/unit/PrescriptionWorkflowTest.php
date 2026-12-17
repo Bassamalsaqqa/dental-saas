@@ -107,6 +107,99 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    /** Read successful controls from the rejected form, including hidden attribution evidence. */
+    private function controls(string $html, string $patient, string $name, bool $linked): array
+    {
+        $doc = new \DOMDocument();
+        @$doc->loadHTML('<?xml encoding="UTF-8">'.$html);
+        $xpath = new \DOMXPath($doc);
+        $form = $xpath->query('//form[@id="prescription-form"]')->item(0);
+        self::assertNotNull($form);
+        $label = $xpath->query($linked ? './/input[@name="patient_id"]/following-sibling::strong'
+            : './/select[@name="patient_id"]/option[@selected]', $form);
+        self::assertSame(1, $label->length);
+        self::assertSame($name, explode(' · ', trim($label->item(0)->textContent))[0]);
+        $pairs = [];
+        foreach ($xpath->query('.//*[@name and not(@disabled) and (self::input or self::select or self::textarea)]', $form) as $node) {
+            $key = $node->getAttribute('name');
+            if ($key === config('Security')->tokenName) continue;
+            $value = match ($node->tagName) {
+                'textarea' => $node->textContent,
+                'select' => ($xpath->query('./option[@selected]', $node)->item(0) ?? $node->getElementsByTagName('option')->item(0))->getAttribute('value'),
+                default => $node->getAttribute('value'),
+            };
+            $pairs[] = urlencode($key).'='.urlencode($value);
+        }
+        parse_str(implode('&', $pairs), $values);
+        self::assertSame($patient, $values['patient_id']);
+        self::assertSame('', $values['expiry_date']);
+        self::assertSame(1, $xpath->query('.//input[@name="expiry_date" and @required and @aria-invalid="true" and @autofocus]', $form)->length);
+        return $values;
+    }
+
+    public function testBlankExpiryRoundTrip(): void
+    {
+        $this->db->table('patients')->insert(['clinic_id'=>$this->clinic,'patient_id'=>$this->prefix.'b',
+            'first_name'=>'Chosen','last_name'=>'Example','gender'=>'other','status'=>'active','created_by'=>$this->actor]);
+        $chosen = (string)$this->db->insertID();
+        $this->db->table('appointments')->insert($this->payload() + ['clinic_id'=>$this->clinic,
+            'appointment_id'=>'RX'.bin2hex(random_bytes(6)), 'created_by'=>$this->actor]);
+        $visit = (string)$this->db->insertID();
+        $read = fn() => $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
+        $medicines = [
+            ['name'=>'One & ثان','dosage'=>'Dose "1"','frequency'=>'F<1','duration'=>'Day 1'],
+            ['name'=>'Two <Rx>','dosage'=>'جرعة 2','frequency'=>'F&2','duration'=>'Day 2'],
+        ];
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            foreach (['general','changed','linked'] as $case) {
+                $linked = $case === 'linked';
+                $query = $case === 'general' ? '' : '?patient_id='.$this->patient.($linked ? '&appointment_id='.$visit : '');
+                foreach ([false,true] as $edit) {
+                    $before = $read();
+                    $id = $edit ? end($before)['id'] : null;
+                    $post = $edit ? "/prescription/$id/update" : '/prescription/store';
+                    $url = $edit ? "/prescription/$id/edit" : '/prescription/create'.$query;
+                    $posted = $edit && !$linked ? (string)$this->patient : $chosen;
+                    $expected = $linked ? (string)$this->patient : $posted;
+                    $rows = $edit ? array_reverse($medicines) : $medicines;
+                    $data = ['patient_id'=>$posted, 'treating_user_id'=>(string)$this->providers[0],
+                        'prescribed_date'=>'2026-12-01','expiry_date'=>'','medicines'=>[1=>$rows[0],3=>$rows[1]],
+                        'instructions'=>'Use after meals & مساءً '.($edit ? 'updated' : 'original')];
+                    if ($edit) $data += ['original_treating_user_id'=>$data['treating_user_id'],'status'=>'active'];
+                    elseif ($linked) $data['appointment_id'] = $visit;
+                    $this->submit($post,$data)->assertRedirect();
+                    self::assertSame($before, $read());
+                    $html = $this->withSession($_SESSION)->get($url)->response()->getBody();
+                    self::assertStringContainsString(lang('Prescription.expiry_required', [], $locale), $html);
+                    $retry = $this->controls($html, $expected, $expected === $chosen ? 'Chosen Example' : 'Synthetic Patient', $linked);
+                    self::assertSame($rows, $retry['medicines']);
+                    self::assertSame($data['instructions'], $retry['instructions']);
+                    $retry['expiry_date'] = $edit ? '2027-01-01' : '2026-12-31';
+                    $response = $this->submit($post,$retry);
+                    $after = $read();
+                    self::assertCount(count($before)+($edit ? 0 : 1), $after, (string)session('error'));
+                    $saved = end($after);
+                    if ($edit) self::assertSame($id, $saved['id']);
+                    self::assertSame($expected, (string)$saved['patient_id']);
+                    self::assertSame($linked ? $visit : '', (string)$saved['source_appointment_id']);
+                    self::assertSame($retry['expiry_date'], $saved['expiry_date']);
+                    self::assertSame($rows, json_decode($saved['medication_name'],true));
+                    self::assertSame($data['instructions'], $saved['instructions']);
+                    $response->assertRedirectTo(base_url($edit ? 'prescription' : ($linked ? 'appointment/'.$visit : 'patient/'.$expected)));
+                    if ($edit) {
+                        unset($retry['expiry_date']);
+                        $retry['instructions'] .= ' omitted date';
+                        $this->submit($post,$retry)->assertRedirect();
+                        $all = $read();
+                        self::assertSame($retry['instructions'], end($all)['instructions']);
+                        self::assertSame($saved['expiry_date'], end($all)['expiry_date']);
+                    }
+                }
+            }
+        }
+    }
+
     public function testAttributedCreateEditAndPrint(): void
     {
         $one = ['name'=>'أول <Rx>', 'dosage'=>'Dose & 1', 'frequency'=>'F<1', 'duration'=>'D>1'];

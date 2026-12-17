@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'expiry_required' => 'Enter an expiry date.',
+    'expiry_invalid' => 'Enter a valid expiry date.',
     'instructions_min_length' => 'Enter at least {param} characters for instructions or leave the field blank.',
     'na' => 'N/A',
     'unknown' => 'Unknown',

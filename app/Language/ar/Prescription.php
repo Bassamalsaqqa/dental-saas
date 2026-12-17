@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'expiry_required' => 'أدخل تاريخ الانتهاء.',
+    'expiry_invalid' => 'أدخل تاريخ انتهاء صحيحًا.',
     'instructions_min_length' => 'أدخل {param} أحرف على الأقل في التعليمات أو اترك الحقل فارغًا.',
     'na' => 'غير متوفر',
     'unknown' => 'غير معروف',
