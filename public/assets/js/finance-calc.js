@@ -1,12 +1,22 @@
 (() => {
   // Round each nonnegative input at its posted scale before multiplying, as FinanceModel does.
   const scaled = (value, places) => {
-    const [whole, fraction = ''] = String(value || '0').split('.');
-    if (!/^\d{0,15}$/.test(whole) || !/^\d*$/.test(fraction)) return 0n;
+    if (!/^(?:\d{1,15}(?:\.\d*)?|\.\d+)$/.test(String(value))) return null;
+    const [whole, fraction = ''] = String(value).split('.');
     const digits = fraction.slice(0, places).padEnd(places, '0');
     return BigInt(whole + digits) + (fraction[places] >= '5' ? 1n : 0n);
   };
   const money = cents => (Number(cents) / 100).toFixed(2);
+
+  const convert = (amount, rate, receipt = false) => {
+    const cents = scaled(amount, 2);
+    const micros = scaled(rate, 6);
+    if (!cents || !micros || cents > (receipt ? 999999999999999n : 999999999999n)
+        || micros > (receipt ? 999999999999999n : 999999999999n)) return '';
+    const converted = (cents * micros + 500000n) / 1000000n;
+    return converted && converted <= (receipt ? 99999999999999n : 9999999999n) ? money(converted) : '';
+  };
+  window.financeReceiptPreview = (amount, rate) => convert(amount, rate, true);
 
   const initForm = (target) => {
     const form = target?.matches?.('form') ? target : target?.closest?.('form');
@@ -44,20 +54,29 @@
 
     const baseCurrency = form.getAttribute('data-base-currency') || 'ILS';
 
+    const historical = form.hasAttribute('data-historical-expense');
     const updateTotal = () => {
-      if (!totalOutput) return;
-      const taxable = scaled(convertedOutput?.value, 2) - scaled(discountInput?.value, 2);
-      const tax = taxable > 0n ? (taxable * scaled(taxInput?.value, 2) + 5000n) / 10000n : 0n;
-      totalOutput.value = money(taxable + tax);
+      if (!totalOutput || historical) return;
+      const amount = scaled(convertedOutput?.value, 2);
+      const discount = scaled(discountInput?.value || '0', 2);
+      const percent = scaled(taxInput?.value || '0', 2);
+      let preview = '';
+      if (amount !== null && discount !== null && discount <= amount && percent !== null
+          && Number(taxInput?.value || 0) <= 100) {
+        const taxable = amount - discount;
+        const total = taxable + (taxable * percent + 5000n) / 10000n;
+        if (total <= 9999999999n) preview = money(total);
+      }
+      totalOutput.value = preview;
       form.dispatchEvent(new CustomEvent('finance:totalsUpdated'));
     };
 
     const updateConverted = () => {
-      const cents = scaled(amountInput?.value, 2);
+      if (historical) return;
       const currency = currencySelect?.value || baseCurrency;
-      const rate = currency === baseCurrency ? 1000000n : scaled(rateInput?.value, 6);
       if (convertedOutput) {
-        convertedOutput.value = money((cents * rate + 500000n) / 1000000n);
+        convertedOutput.value = amountInput?.value === '' && !amountInput.validity?.badInput
+          ? '0.00' : convert(amountInput?.value, currency === baseCurrency ? '1' : rateInput?.value);
       }
       updateTotal();
     };
@@ -88,7 +107,7 @@
       if (convertedField) {
         convertedField.style.display = requiresRate ? 'block' : 'none';
       }
-      if (rateInput) {
+      if (rateInput && !historical) {
         rateInput.required = requiresRate;
         if (!requiresRate) {
           rateInput.value = '1';

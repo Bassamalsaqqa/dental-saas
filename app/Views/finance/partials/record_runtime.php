@@ -17,26 +17,14 @@ function syncSettlementForm(form) {
     }
 
     const currency = currencyInput ? currencyInput.value : financeBaseCurrency;
-    let rate = parseFloat(rateInput ? rateInput.value : '1');
-    if (!Number.isFinite(rate) || rate <= 0) {
-        rate = 1;
-    }
-
-    if (currency === financeBaseCurrency && rateInput) {
-        rate = 1;
-        rateInput.value = '1';
-        rateInput.readOnly = true;
-
-    } else if (rateInput) {
-        rateInput.readOnly = false;
-
+    if (rateInput) {
+        rateInput.readOnly = currency === financeBaseCurrency;
+        if (rateInput.readOnly) rateInput.value = '1';
     }
 
     const fx = form.querySelector('[data-settlement-fx]');
     if (fx) fx.hidden = currency === financeBaseCurrency;
-    const amount = parseFloat(amountInput.value || '0');
-    const baseAmount = Number.isFinite(amount) ? (amount * rate) : 0;
-    baseOutput.value = baseAmount.toFixed(2);
+    baseOutput.value = window.financeReceiptPreview(amountInput.value, rateInput?.value ?? '1');
 }
 
 function initSettlementForm(form) {

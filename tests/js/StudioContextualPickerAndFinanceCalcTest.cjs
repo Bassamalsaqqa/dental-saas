@@ -246,25 +246,37 @@ class MockNode {
     doc.append(form);
 
     const timers = [];
+    const window = {};
     vm.runInNewContext(financeCalcSource, {
       document: doc,
-      window: {},
+      window,
       CustomEvent: class { constructor(type) { this.type = type; } },
       Event: class { constructor(type, opts = {}) { this.type = type; this.bubbles = !!opts.bubbles; } },
       setTimeout: (fn) => { timers.push(fn); return timers.length; },
     });
     while (timers.length) timers.shift()();
 
-    return { form, typeSelect, amount, currency, rate, tax, total, serviceType, serviceDetails, chargePicker, chargeTotal, checkbox };
+    return { receipt: window.financeReceiptPreview, form, typeSelect, amount, currency, rate, tax, total, serviceType, serviceDetails, chargePicker, chargeTotal, checkbox };
   }
 
   const bill = runFinanceCalc('expense');
+  assert.equal(bill.receipt('1', '1.005'), '1.01');
+  assert.equal(bill.receipt('10000', '3.123456'), '31234.56');
+  assert.equal(bill.receipt('1', '0'), '');
+  assert.equal(bill.receipt('1', '1000000'), '1000000.00');
   bill.currency.value = 'USD';
   for (const [amount, rate, tax, expected] of [
     ['1.00', '1.005', '0', '1.01'],
     ['1.04', '3.6', '10', '4.11'],
     ['25000', '3.0000004', '0', '75000.00'],
     ['0.05', '1', '10', '0.06'],
+    ['90909090.90', '1', '10', '99999999.99'],
+    ['90909090.91', '1', '10', ''],
+    ['10000000000', '0.009999', '0', ''],
+    ['1', '1000000', '0', ''],
+    ['1', '0', '0', ''],
+    ['-1', '1', '0', ''],
+    ['1', '1', '100.001', ''],
   ]) {
     bill.amount.value = amount;
     bill.rate.value = rate;

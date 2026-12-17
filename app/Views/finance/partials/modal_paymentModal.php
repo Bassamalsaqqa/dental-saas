@@ -55,7 +55,7 @@
                                 <span><?= lang('Finance.exchangeRate') ?></span>
                             </label>
                             <div >
-                                <input id="paymentModalField3" type="number" name="exchange_rate" data-settlement-rate step="0.0001" min="0.0001" value="1"
+                                <input id="paymentModalField3" type="number" name="exchange_rate" data-settlement-rate step="0.000001" min="0.000001" value="1"
                                        class="finance-show-input">
                             </div>
                         </div>

@@ -602,6 +602,7 @@ class Finance extends BaseController
                 : null,
             'expense_has_settlement_entries' => $hasSettlementEntries,
             'expense_settled_total' => $settledTotal,
+            'legacy_paid_expense' => !$hasSettlementEntries && (float) ($finance['amount_paid'] ?? 0) > 0,
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to') ?? $this->request->getPost('return_to'), ['finance', 'finance/payables', 'inventory/suppliers']),
         ];
     }
