@@ -188,6 +188,11 @@ class FinanceSettlementService
         throw new \DomainException('Transaction #' . $id . ' has unledgered legacy payment history requiring manual reconciliation.');
     }
 
+    protected function requireBookedCurrency(int $clinic, int $id, string $base): void
+    {
+        (new FinanceBookedCurrency($this->db))->requireCompatible($clinic, $id, $base);
+    }
+
     /**
      * Settles selected financial entries atomically in ascending ID order.
      *
@@ -341,6 +346,8 @@ class FinanceSettlementService
                     continue;
                 }
 
+                $this->requireBookedCurrency($clinicId, $id, $baseCurrency);
+
                 // Resolve payment method
                 $method = $methodOverride ?? strtolower(trim((string) ($row['payment_method'] ?? 'cash')));
                 if (!in_array($method, ['cash', 'card', 'bank_transfer', 'check', 'insurance', 'other'], true)) {
@@ -436,6 +443,11 @@ class FinanceSettlementService
                     throw new \RuntimeException('Failed to record settlement payment for transaction #' . $id . '.');
                 }
 
+                $receiptId = (int) $this->db->insertID();
+                if ($receiptId <= 0) {
+                    throw new \RuntimeException('Missing settlement receipt ID.');
+                }
+
                 // Synchronize parent status
                 $newPaid = round($baseSettledBeforeThis + $amountBase, 2);
                 $newBalance = round(max(0.0, (float) $remainingBase - $amountBase), 2);
@@ -461,6 +473,8 @@ class FinanceSettlementService
                     'currency' => $currency,
                     'amount_original' => $amountOriginal,
                     'exchange_rate' => $rate,
+                    'receipt_id' => $receiptId,
+                    'booked_currency' => $baseCurrency,
                     'rounding_delta_base' => $deltaBase,
                     'payment_method' => $method,
                     'liquidity_account' => $account,

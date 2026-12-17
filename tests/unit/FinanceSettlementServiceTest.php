@@ -330,6 +330,7 @@ class FinanceSettlementServiceTest extends CIUnitTestCase
         $mockDb->method('transStatus')->willReturn(true);
         $mockDb->method('transBegin')->willReturn(true);
         $mockDb->method('transCommit')->willReturn(true);
+        $mockDb->method('insertID')->willReturn(123);
         $mockDb->method('affectedRows')->willReturn(1);
         $mockDb->method('table')->willReturn($mockBuilder);
 
@@ -377,6 +378,8 @@ class FinanceSettlementServiceTest extends CIUnitTestCase
 
         // Assert: Checked audit metadata STILL retains currency, rate, original
         $this->assertNotNull($serviceLegacy->capturedAuditMetadata);
+        $this->assertSame(123, $serviceLegacy->capturedAuditMetadata['receipt_id']);
+        $this->assertSame('ILS', $serviceLegacy->capturedAuditMetadata['booked_currency']);
         $this->assertSame('ILS', $serviceLegacy->capturedAuditMetadata['currency']);
         $this->assertSame(100.00, $serviceLegacy->capturedAuditMetadata['amount_original']);
         $this->assertSame(1.0, $serviceLegacy->capturedAuditMetadata['exchange_rate']);
@@ -421,6 +424,8 @@ class IntentSpySettlementService extends FinanceSettlementService
     {
         return [];
     }
+
+    protected function requireBookedCurrency(int $clinic, int $id, string $base): void {}
 
     protected function audit(int $clinicId, int $actorId, string $action, int $financeId, string $description, array $metadata): void
     {

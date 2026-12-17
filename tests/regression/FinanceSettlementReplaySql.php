@@ -42,6 +42,15 @@ $seed['discount_amount'] = '0.00'; $seed['tax_amount'] = '0.00'; $seed['tax_perc
 $seed['description'] = 'Disposable settlement replay regression';
 if (!$db->table('finances')->insert($seed)) throw new RuntimeException('Fixture insert failed.');
 $id = (int)$db->insertID();
+$base = (string) settings()->get('currency', 'ILS');
+if (!$db->table('settings')->where(['clinic_id' => $clinic, 'setting_key' => 'currency'])->countAllResults()) {
+    $db->table('settings')->insert(['clinic_id' => $clinic, 'setting_key' => 'currency', 'setting_value' => $base, 'setting_type' => 'string']);
+}
+if (!$db->table('activity_logs')->insert([
+    'clinic_id' => $clinic, 'user_id' => $actor, 'entity_type' => 'finance', 'entity_id' => $id, 'action' => 'create',
+    'description' => 'Synthetic settlement document', 'metadata' => json_encode(['booked_currency' => $base], JSON_THROW_ON_ERROR),
+    'created_at' => date('Y-m-d H:i:s'),
+])) throw new RuntimeException('Missing synthetic booking evidence.');
 $wire = $guard->issue($clinic, $actor, 'mark_paid', [$id]);
 $stale = $guard->issue($clinic, $actor, 'mark_paid', [$id]);
 $state = static fn() => [

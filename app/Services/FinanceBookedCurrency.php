@@ -11,6 +11,78 @@ final class FinanceBookedCurrency
     {
     }
 
+    /** Read the tenant setting under the writer's transaction, independent of session caches. */
+    private function lockedSetting(int $clinic, ?string $expected): array
+    {
+        $query = $this->db->table('settings')->where(['clinic_id' => $clinic, 'setting_key' => 'currency'])
+            ->getCompiledSelect();
+        $rows = $this->db->query($query . ' FOR UPDATE')->getResultArray();
+        $unit = $rows[0]['setting_value'] ?? null;
+        if (count($rows) !== 1 || !in_array($unit, ['ILS', 'USD', 'EUR', 'GBP', 'JOD'], true)
+            || ($expected !== null && $unit !== $expected)) {
+            throw new \DomainException(lang('Finance.settlementConflictHelp'));
+        }
+        return $rows[0];
+    }
+
+    public function current(int $clinic, ?string $expected = null): string
+    {
+        return $this->lockedSetting($clinic, $expected)['setting_value'];
+    }
+
+    /** The caller holds the parent lock. All amounts contributing to its balance must agree. */
+    public function requireCompatible(int $clinic, int $id, ?string $expected = null): string
+    {
+        $query = $this->db->table('finances')->where(['clinic_id' => $clinic, 'id' => $id])->getCompiledSelect();
+        $parent = $this->db->query($query . ' FOR UPDATE')->getRowArray();
+        if (!$parent) {
+            throw new \DomainException(lang('Finance.settlementConflictHelp'));
+        }
+        $query = $this->db->table('finance_payments')->select('id, created_at')->where(['clinic_id' => $clinic, 'finance_id' => $id])
+            ->orderBy('id')->getCompiledSelect();
+        $payments = $this->db->query($query . ' FOR UPDATE')->getResultArray();
+        $setting = $this->lockedSetting($clinic, $expected);
+        $unit = $setting['setting_value'];
+        $since = $setting['updated_at'] ?? $setting['created_at'] ?? null;
+        $query = $this->db->table('activity_logs')->select('action, metadata')->where(['clinic_id' => $clinic, 'entity_type' => 'finance', 'entity_id' => $id])
+            ->whereIn('action', ['create', 'payment', 'refund', 'void', 'write_off', 'update'])->getCompiledSelect();
+        $proof = [];
+        foreach ($this->db->query($query . ' FOR UPDATE')->getResultArray() as $event) {
+            $data = json_decode($event['metadata'] ?? '', true);
+            if (!is_array($data) || !array_key_exists('booked_currency', $data)) {
+                continue;
+            }
+            if ($event['action'] === 'create') {
+                $proof[0][] = $data['booked_currency'];
+            }
+            if (isset($data['receipt_id']) && (is_int($data['receipt_id']) || is_string($data['receipt_id']))
+                && preg_match('/^[1-9][0-9]*$/D', (string) $data['receipt_id'])) {
+                $proof[(string) $data['receipt_id']][] = $data['booked_currency'];
+            }
+        }
+        foreach (array_merge([$parent], $payments) as $index => $entry) {
+            $recorded = $proof[$index === 0 ? 0 : $entry['id']] ?? [];
+            $dated = $since && $since > '0000-00-00 00:00:00' && $since < ($entry['created_at'] ?? '');
+            if ($recorded ? array_filter($recorded, static fn ($value) => $value !== $unit) : !$dated) {
+                throw new \DomainException(lang('Finance.settlementConflictHelp'));
+            }
+        }
+        return $unit;
+    }
+
+    public static function changesMoney(array $before, array $update): bool
+    {
+        if (isset($update['currency']) && $update['currency'] !== $before['currency']) {
+            return true;
+        }
+        foreach (['amount', 'amount_original', 'exchange_rate', 'discount_amount', 'tax_percentage', 'tax_amount', 'amount_paid', 'balance_due'] as $field) {
+            if (isset($update[$field]) && (float) $update[$field] !== (float) ($before[$field] ?? 0)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static function recorded(string $alias): string
     {
         return "JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID({$alias}.metadata), {$alias}.metadata, NULL), '$.booked_currency'))";

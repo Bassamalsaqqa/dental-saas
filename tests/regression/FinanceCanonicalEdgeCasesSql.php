@@ -700,6 +700,11 @@ try {
         'updated_at' => date('Y-m-d H:i:s')
     ]);
 
+    insertFixture($db, 'settings', [
+        'clinic_id' => $clinic, 'setting_key' => 'currency', 'setting_value' => 'ILS',
+        'setting_type' => 'string', 'created_at' => '2026-01-01 00:00:00', 'updated_at' => '2026-01-01 00:00:00',
+    ]);
+
     $foreignClinic = insertFixture($db, 'clinics', [
         'id' => 2,
         'name' => 'Foreign Synthetic Clinic',
@@ -1323,6 +1328,7 @@ try {
         'counterparty_name' => 'Synthetic Staff Member 1',
         'transaction_date' => '2026-11-06'
     ];
+    $raceExpense1['created_at'] = date('Y-m-d H:i:s');
     $raceId1 = insertFixture($db, 'finances', $raceExpense1);
     $wireRace1 = $guard->issue($clinic, $actor, 'mark_paid', [$raceId1]);
 
@@ -1375,6 +1381,7 @@ try {
         'counterparty_name' => 'Synthetic Staff Member 2',
         'transaction_date' => '2026-11-06'
     ];
+    $raceExpense2['created_at'] = date('Y-m-d H:i:s');
     $raceId2 = insertFixture($db, 'finances', $raceExpense2);
 
     $wireRace2A = $guard->issue($clinic, $actor, 'mark_paid', [$raceId2]);
@@ -1429,6 +1436,7 @@ try {
         'counterparty_name' => 'Synthetic Staff Member 3',
         'transaction_date' => '2026-11-06'
     ];
+    $raceExpense3['created_at'] = date('Y-m-d H:i:s');
     $raceId3 = insertFixture($db, 'finances', $raceExpense3);
     $wireRace3 = $guard->issue($clinic, $actor, 'mark_paid', [$raceId3]);
 

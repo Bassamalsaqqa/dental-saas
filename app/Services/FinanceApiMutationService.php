@@ -188,6 +188,40 @@ class FinanceApiMutationService
 
     }
 
+    /** Normalize the stored pair together, including partial API updates. */
+    public static function moneyFields(string $base, array $input, array $existing = []): array
+    {
+        $currency = array_key_exists('currency', $input) ? $input['currency'] : ($existing ? ($existing['currency'] ?? null) : $base);
+        if (!in_array($currency, ['USD', 'EUR', 'GBP', 'ILS', 'JOD'], true)) {
+            throw new FinanceValidationException(['currency' => 'Please select a valid currency.']);
+        }
+        $changed = $existing && $currency !== ($existing['currency'] ?? null);
+        if (($changed || (!$existing && $currency !== $base)) && !isset($input['amount_original'], $input['exchange_rate'])) {
+            throw new FinanceValidationException(['currency' => 'Specify amount_original and exchange_rate for this currency.']);
+        }
+        foreach (['amount', 'amount_original', 'exchange_rate'] as $key) {
+            if (array_key_exists($key, $input) && (!is_numeric($input[$key]) || !is_finite((float) $input[$key]) || (float) $input[$key] <= 0)) {
+                throw new FinanceValidationException([$key => 'Expected a finite positive number.']);
+            }
+        }
+        $raw = (float) ($input['exchange_rate'] ?? $existing['exchange_rate'] ?? ($currency === $base ? 1 : 0));
+        $rate = round($raw, 6);
+        if ($rate <= 0 || $rate > 999999.999999 || ($currency === $base && $raw !== 1.0)) {
+            throw new FinanceValidationException(['exchange_rate' => 'Invalid exchange rate for the selected currency.']);
+        }
+        $explicit = isset($input['amount']) ? round((float) $input['amount'], 2) : null;
+        $original = $input['amount_original'] ?? $existing['amount_original'] ?? null;
+        if ($explicit !== null && !isset($input['amount_original']) && ($currency === $base || !isset($input['exchange_rate']))) {
+            $original = $explicit / $rate;
+        }
+        $original = round((float) $original, 2);
+        $amount = round($original * $rate, 2);
+        if (!is_finite($amount) || $amount <= 0 || ($explicit !== null && $explicit !== $amount)) {
+            throw new FinanceValidationException(['amount' => 'Amount conflicts with the original amount and exchange rate.']);
+        }
+        return ['amount' => $amount, 'currency' => $currency, 'amount_original' => $original, 'exchange_rate' => $rate];
+    }
+
     public function updateFinance(int $clinicId, int $id, array $payload, ?int $actorId = null, bool $browserContext = false): array
     {
         $this->internalNote = null;
@@ -352,80 +386,11 @@ class FinanceApiMutationService
             }
 
             $type = (string) ($existing['transaction_type'] ?? '');
-            if (array_intersect(array_keys($payload), ['amount', 'currency', 'amount_original', 'exchange_rate']) !== []) {
-            // 5. FX, currencies, and amounts
-            $currentCurrency = (string) ($existing['currency'] ?? 'ILS');
-            $currentRate = (float) ($existing['exchange_rate'] ?? 1.0);
-            $currentAmountOriginal = (float) ($existing['amount_original'] ?? ($existing['amount'] ?? 0));
-
-            $hasCurrency = array_key_exists('currency', $fxInput);
-            $hasAmountOriginal = array_key_exists('amount_original', $fxInput);
-            $hasExchangeRate = array_key_exists('exchange_rate', $fxInput);
-            $hasAmount = array_key_exists('amount', $fxInput);
-
-            if ($hasCurrency) {
-                $newCurrency = (string) $fxInput['currency'];
-                if (!in_array($newCurrency, ['USD', 'EUR', 'GBP', 'ILS', 'JOD'], true)) {
-                    throw new FinanceValidationException(['currency' => 'Please select a valid currency.']);
+            if (array_intersect(array_keys($payload), ['amount', 'currency', 'amount_original', 'exchange_rate', 'discount_amount', 'tax_percentage'])) {
+                $base = (new FinanceBookedCurrency($this->db))->requireCompatible($clinicId, $id);
+                if (array_intersect_key($payload, $fxInput)) {
+                    $payload = self::moneyFields($base, $fxInput, $existing) + $payload;
                 }
-                if ($newCurrency !== $currentCurrency) {
-                    if (!$hasAmountOriginal || !$hasExchangeRate) {
-                        throw new FinanceValidationException([
-                            'currency' => 'Changing currency requires specifying amount_original and exchange_rate.'
-                        ]);
-                    }
-                }
-            }
-
-            if ($hasAmountOriginal) {
-                if (!is_numeric($fxInput['amount_original']) || !is_finite((float) $fxInput['amount_original']) || (float) $fxInput['amount_original'] <= 0) {
-                    throw new FinanceValidationException(['amount_original' => 'Amount must be a finite positive number.']);
-                }
-            }
-
-            if ($hasExchangeRate) {
-                if (!is_numeric($fxInput['exchange_rate']) || !is_finite((float) $fxInput['exchange_rate']) || (float) $fxInput['exchange_rate'] <= 0) {
-                    throw new FinanceValidationException(['exchange_rate' => 'Exchange rate must be a finite positive number.']);
-                }
-            }
-
-            if ($hasAmount) {
-                if (!is_numeric($fxInput['amount']) || !is_finite((float) $fxInput['amount']) || (float) $fxInput['amount'] <= 0) {
-                    throw new FinanceValidationException(['amount' => 'Amount must be a finite positive number.']);
-                }
-            }
-
-            $effRate = $hasExchangeRate ? round((float) $fxInput['exchange_rate'], 6) : $currentRate;
-            $effAmountOrig = $hasAmountOriginal ? round((float) $fxInput['amount_original'], 2) : $currentAmountOriginal;
-
-            if ($effRate <= 0 || !is_finite($effRate) || $effAmountOrig <= 0 || !is_finite($effAmountOrig)) {
-                throw new FinanceValidationException(['amount' => 'Amount and exchange rate must be finite positive numbers.']);
-            }
-
-            if ($hasAmountOriginal || $hasExchangeRate) {
-                $derivedAmount = round($effAmountOrig * $effRate, 2);
-                if ($hasAmount) {
-                    $explicitAmount = round((float) $fxInput['amount'], 2);
-                    if ($explicitAmount !== $derivedAmount) {
-                        throw new FinanceValidationException([
-                            'amount' => 'Explicit amount conflicts with derived amount from original amount and exchange rate.'
-                        ]);
-                    }
-                }
-                $payload['amount'] = $derivedAmount;
-                $payload['amount_original'] = $effAmountOrig;
-                $payload['exchange_rate'] = $effRate;
-            } elseif ($hasAmount) {
-                $newAmount = round((float) $fxInput['amount'], 2);
-                $payload['amount'] = $newAmount;
-                if ($effRate > 0) {
-                    $payload['amount_original'] = round($newAmount / $effRate, 2);
-                } else {
-                    $payload['amount_original'] = $newAmount;
-                    $payload['exchange_rate'] = 1.0;
-                }
-            }
-
             }
 
             // 6. Discounts & taxes

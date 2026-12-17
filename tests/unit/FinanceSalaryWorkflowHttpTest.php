@@ -114,12 +114,240 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $terms=['amount'=>'600.00','currency'=>'ILS','exchange_rate'=>'1','payment_method'=>'cash','liquidity_account'=>'safe_cash','payment_date'=>'2026-11-03','notes'=>'Synthetic salary final']+array_intersect_key($wire,array_flip(['request_key','settlement_revision']));
         $first=$this->postFinance('/finance/'.$id.'/payments',$terms);
         self::assertTrue(json_decode($first->getJSON(),true)['success']??false);
+        $this->changeBaseToUsd();
         $retry=$this->postFinance('/finance/'.$id.'/payments',$terms);
         self::assertTrue(json_decode($retry->getJSON(),true)['request_replayed']??false);
         $paid=$this->db->table('finances')->where('id',$id)->get()->getRowArray();
         self::assertSame('paid',$paid['payment_status']);self::assertSame(0.0,(float)$paid['balance_due']);
         $payments=$this->db->table('finance_payments')->where(['clinic_id'=>$this->clinic,'finance_id'=>$id])->get()->getResultArray();
         self::assertCount(2,$payments);self::assertSame(1000.0,array_sum(array_map('floatval',array_column($payments,'amount'))));
+    }
+
+    private function changeBaseToUsd(): void
+    {
+        $change = (new \App\Services\ClinicSchedulingConfigurationService($this->db))->configureSystem(
+            $this->clinic, ['timezone' => 'Asia/Hebron', 'currency' => 'USD'], $this->actor
+        );
+        self::assertTrue($change['success'], json_encode($change));
+        \Config\Services::resetSingle('settings');
+        $this->login();
+    }
+
+    public function testLinkedRefundVoidAndClosePreserveBookedReceiptProofAndReplay(): void
+    {
+        $this->db->table('finances')->insert([
+            'clinic_id' => $this->clinic, 'patient_id' => $this->patient,
+            'transaction_id' => 'REV' . bin2hex(random_bytes(7)), 'transaction_type' => 'invoice',
+            'amount' => 1, 'total_amount' => 1, 'amount_original' => 1, 'currency' => 'ILS', 'exchange_rate' => 1,
+            'amount_paid' => 0, 'balance_due' => 1, 'payment_status' => 'pending', 'payment_method' => 'cash',
+            'transaction_date' => '2026-11-01', 'created_at' => '2026-11-01 10:00:00', 'created_by' => $this->actor,
+        ]);
+        $id = (int) $this->db->insertID();
+        $requests = new \App\Services\FinanceSettlementRequestService($this->db);
+        $url = '/finance/' . $id;
+        $terms = ['currency' => 'ILS', 'exchange_rate' => '1', 'payment_method' => 'cash',
+            'liquidity_account' => 'safe_cash', 'payment_date' => '2026-11-03'];
+        $history = [];
+        $post = function ($operation, $suffix, $fields, $amount) use ($id, $requests, $url, &$history) {
+            $wire = $requests->issue($this->clinic, $this->actor, $operation, [$id]);
+            $input = $fields + array_intersect_key($wire, array_flip(['request_key', 'settlement_revision']));
+            $json = json_decode($this->postFinance($url . $suffix, $input)->getJSON(), true);
+            self::assertTrue($json['success'] ?? false, json_encode($json));
+            $history[] = [$suffix, $input, $json['settlement_result']];
+            $receipt = $json['settlement_result']['receipts']['finance'][0];
+            self::assertSame($amount, (float) $receipt['amount']);
+            $audit = $this->db->table('activity_logs')->where(['clinic_id' => $this->clinic, 'entity_type' => 'finance',
+                'entity_id' => $id, 'action' => $operation === 'close_balance' ? 'write_off' : $operation])->get()->getRowArray();
+            $proof = json_decode($audit['metadata'], true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame('ILS', $proof['booked_currency']);
+            self::assertSame((int) $receipt['id'], $proof['receipt_id']);
+            return (int) $receipt['id'];
+        };
+        $payment = $post('payment', '/payments', ['amount' => '0.30'] + $terms, 0.30);
+        $post('refund', '/payments/refund', ['related_payment_id' => $payment, 'amount' => '0.10'] + $terms, 0.10);
+        $post('void', '/payments/' . $payment . '/void', [], 0.20);
+        $type = $this->db->query("SHOW COLUMNS FROM finance_payments LIKE 'type'")->getRow('Type');
+        if (str_starts_with($type, 'enum(') && !str_contains($type, "'adjustment'")) {
+            $wire = $requests->issue($this->clinic, $this->actor, 'close_balance', [$id]);
+            $response = $this->postFinance($url . '/close-balance', ['reason' => 'Synthetic'] +
+                array_intersect_key($wire, array_flip(['request_key', 'settlement_revision'])));
+            self::assertFalse(json_decode($response->getJSON(), true)['success']);
+            self::assertSame(0, $this->db->table('finance_settlement_requests')->where('request_key', $wire['request_key'])->countAllResults());
+            self::assertSame(1.0, (float) $this->db->table('finances')->where('id', $id)->get()->getRow('balance_due'));
+        } else {
+            $post('close_balance', '/close-balance', ['reason' => 'Synthetic'], 1.0);
+        }
+        $this->changeBaseToUsd();
+        foreach ($history as [$suffix, $input, $original]) {
+            $retry = json_decode($this->postFinance($url . $suffix, $input)->getJSON(), true);
+            self::assertTrue($retry['request_replayed'] ?? false);
+            self::assertSame($original, $retry['settlement_result']);
+        }
+        self::assertSame(count($history), $this->db->table('finance_payments')->where('finance_id', $id)->countAllResults());
+    }
+
+    public function testExpenseRetryAfterBaseChangeReturnsOriginalReceiptAndRejectsChangedTerms(): void
+    {
+        $id = (int) $this->salary('Expense replay', 'pending', '0.00')['id'];
+        $requests = new \App\Services\FinanceSettlementRequestService($this->db);
+        $issue = fn () => array_intersect_key($requests->issue($this->clinic, $this->actor, 'update', [$id]),
+            array_flip(['request_key', 'settlement_revision']));
+        $terms = ['counterparty_name' => 'Expense replay', 'expense_category' => 'salaries', 'currency' => 'USD',
+            'exchange_rate' => '3.60', 'amount_original' => '100', 'payment_status' => 'partial', 'payment_method' => 'cash',
+            'amount_paid' => '40', 'paid_date' => '2026-11-03', 'transaction_date' => '2026-11-01'];
+        $wire = $issue();
+        $url = '/finance/' . $id . '/update';
+        $this->postFinance($url, $terms + $wire)->assertRedirect();
+        $receipts = fn () => $this->db->table('finance_payments')->where('finance_id', $id)->get()->getResultArray();
+        $before = $receipts();
+        self::assertCount(1, $before);
+        $audit = $this->db->table('activity_logs')->where(['entity_type' => 'finance', 'entity_id' => $id,
+            'clinic_id' => $this->clinic, 'action' => 'update'])->get()->getRowArray();
+        $proof = json_decode($audit['metadata'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame('ILS', $proof['booked_currency']);
+        self::assertSame((int) $before[0]['id'], $proof['receipt_id']);
+        $this->changeBaseToUsd();
+        $this->postFinance($url, $terms + $wire)->assertRedirectTo(base_url('finance/' . $id));
+        $this->postFinance($url, ['amount_original' => '120'] + $terms + $wire)->assertStatus(409);
+        $this->postFinance($url, ['notes' => 'Metadata only'] + $terms + $issue())->assertRedirect();
+        self::assertSame('Metadata only', $this->db->table('finances')->where('id', $id)->get()->getRow('notes'));
+        self::assertSame($before, $receipts());
+    }
+
+    public function testApiCreateUsesClinicCurrencyInsteadOfSessionAndAuditsTheStoredAmounts(): void
+    {
+        $this->changeBaseToUsd();
+        $create = function (array $money) {
+            $request = clone service('request');
+            $request->setBody(json_encode($money + [
+                'transaction_type' => 'invoice', 'patient_id' => $this->patient, 'transaction_date' => '2026-11-01',
+            ], JSON_THROW_ON_ERROR));
+            $controller = new \App\Controllers\Api\Finance();
+            $controller->initController($request, service('response', null, false), service('logger'));
+            return $controller->create();
+        };
+        try {
+            \App\Libraries\ApiRuntimeContext::setClinicId($this->clinic);
+            \App\Libraries\ApiRuntimeContext::setUserId($this->actor);
+            foreach ([
+                ['amount' => 10, 'currency' => 'USD', 'exchange_rate' => 2],
+                ['amount' => 10, 'currency' => 'ILS'],
+                ['amount' => 10, 'amount_original' => 5, 'currency' => 'ILS', 'exchange_rate' => 3],
+            ] as $invalid) {
+                self::assertSame(400, $create($invalid)->getStatusCode());
+            }
+            self::assertSame(0, $this->db->table('finances')->where('clinic_id', $this->clinic)->countAllResults());
+            $response = $create(['currency' => 'ILS', 'amount_original' => '1.04', 'exchange_rate' => '3.6']);
+            self::assertSame(201, $response->getStatusCode(), $response->getBody());
+            $row = json_decode($response->getBody(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame(3.74, (float) $row['amount']);
+            self::assertSame(3.74, (float) $row['balance_due']);
+            $audit = $this->db->table('activity_logs')->where(['clinic_id' => $this->clinic, 'entity_type' => 'finance',
+                'entity_id' => $row['id'], 'action' => 'create'])->get()->getRowArray();
+            self::assertSame('USD', json_decode($audit['metadata'], true, flags: JSON_THROW_ON_ERROR)['booked_currency']);
+        } finally {
+            \App\Libraries\ApiRuntimeContext::clear();
+        }
+    }
+
+    public function testApiPartialEditUsesLockedBookingAndDeniesWrongTenant(): void
+    {
+        $id = (int) $this->salary('API evidence', 'pending', '0.00')['id'];
+        $service = new \App\Services\FinanceApiMutationService($this->db);
+        $setContext = function (int $clinic): void {
+            \App\Libraries\ApiRuntimeContext::setClinicId($clinic);
+            \App\Libraries\ApiRuntimeContext::setUserId($this->actor);
+        };
+        try {
+            $setContext($this->clinic);
+            $row = $service->updateFinance($this->clinic, $id, ['currency' => 'USD', 'amount_original' => '20', 'exchange_rate' => '3.6']);
+            self::assertSame(72.0, (float) $row['amount']);
+            $row = $service->updateFinance($this->clinic, $id, ['amount_original' => '30']);
+            self::assertSame(108.0, (float) $row['amount']);
+            \App\Libraries\ApiRuntimeContext::clear();
+            $this->changeBaseToUsd();
+            $setContext($this->clinic);
+            try {
+                $service->updateFinance($this->clinic, $id, ['amount_original' => '40']);
+                self::fail('A historical document was repriced.');
+            } catch (\DomainException $e) {
+                self::assertSame(lang('Finance.settlementConflictHelp'), $e->getMessage());
+            }
+            $row = $service->updateFinance($this->clinic, $id, ['notes' => 'Preserve unit']);
+            self::assertSame(108.0, (float) $row['amount']);
+            self::assertSame('Preserve unit', $row['notes']);
+            $setContext($this->otherClinic);
+            $this->expectException(\App\Services\FinanceNotFoundException::class);
+            $service->updateFinance($this->otherClinic, $id, ['amount' => '10']);
+        } finally {
+            \App\Libraries\ApiRuntimeContext::clear();
+        }
+    }
+
+    public function testBulkReplaySurvivesCurrencyChangeButFreshRequestsFailClosed(): void
+    {
+        $requests = new \App\Services\FinanceSettlementRequestService($this->db);
+        $service = new \App\Services\FinanceSettlementService($this->db);
+        $paid = (int) $this->salary('Bulk paid', 'pending', '0.00')['id'];
+        $open = (int) $this->salary('Bulk open', 'pending', '0.00')['id'];
+        $issue = fn ($id) => $requests->issue($this->clinic, $this->actor, 'mark_paid', [$id]);
+        $settle = fn ($id, $wire, $terms = []) => $service->bulkSettle($this->clinic, [$id], $this->actor, $terms, $wire, 'mark_paid');
+        $wire = $issue($paid);
+        $stale = $issue($open);
+        $first = $settle($paid, $wire);
+        $payment = $first['settlement_result']['receipts']['finance'][0];
+        $audit = $this->db->table('activity_logs')->where(['clinic_id' => $this->clinic, 'entity_type' => 'finance',
+            'entity_id' => $paid, 'action' => 'payment'])->get()->getRowArray();
+        $meta = json_decode($audit['metadata'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame('ILS', $meta['booked_currency']);
+        self::assertSame((int) $payment['id'], $meta['receipt_id']);
+        $this->changeBaseToUsd();
+        $retry = $settle($paid, $wire);
+        self::assertTrue($retry['request_replayed']);
+        self::assertEquals($first['settlement_result'], $retry['settlement_result']);
+        self::assertSame(1, $settle($paid, $issue($paid))['skipped_count']);
+        foreach ([[$paid, $wire, ['notes' => 'changed'], 'SETTLEMENT_IDENTITY_CONFLICT'],
+                  [$open, $stale, [], 'SETTLEMENT_STALE'], [$open, $issue($open), [], lang('Finance.settlementConflictHelp')]] as [$id, $context, $terms, $error]) {
+            try {
+                $settle($id, $context, $terms);
+                self::fail('Rejected settlement was accepted.');
+            } catch (\DomainException $e) {
+                self::assertSame($error, $e->getMessage());
+            }
+        }
+        self::assertSame(0, $this->db->table('finance_payments')->where('finance_id', $open)->countAllResults());
+    }
+
+    public function testMixedBulkRollsBackAndReceiptEvidenceCannotCrossDocumentsOrClinics(): void
+    {
+        $first = (int) $this->salary('Valid first', 'pending', '0.00')['id'];
+        $second = (int) $this->salary('Missing evidence', 'partial', '40.00')['id'];
+        $where = ['clinic_id' => $this->clinic, 'entity_id' => $second, 'entity_type' => 'finance', 'action' => 'create'];
+        $log = $this->db->table('activity_logs')->where($where)->get()->getRowArray();
+        $original = json_decode($log['metadata'], true, flags: JSON_THROW_ON_ERROR);
+        $this->db->table('settings')->where(['clinic_id' => $this->clinic, 'setting_key' => 'currency'])
+            ->update(['updated_at' => '2030-01-01 00:00:00']);
+        $this->db->table('activity_logs')->insert(array_replace($where, ['clinic_id' => $this->otherClinic,
+            'user_id' => $this->actor, 'metadata' => $log['metadata'], 'description' => 'Foreign evidence']));
+        $requests = new \App\Services\FinanceSettlementRequestService($this->db);
+        $service = new \App\Services\FinanceSettlementService($this->db);
+        foreach ([[], ['booked_currency' => 'ILS', 'receipt_id' => $original['receipt_id'] + 1], $original] as $metadata) {
+            $this->db->table('activity_logs')->where('id', $log['id'])->update(['metadata' => json_encode($metadata)]);
+            if ($metadata === $original) {
+                $this->db->table('activity_logs')->insert(array_replace($where, ['action' => 'payment', 'user_id' => $this->actor,
+                    'metadata' => json_encode(['booked_currency' => 'USD', 'receipt_id' => $original['receipt_id']]), 'description' => 'Conflicting receipt']));
+            }
+            $wire = $requests->issue($this->clinic, $this->actor, 'bulk_settle', [$first, $second]);
+            try {
+                $service->bulkSettle($this->clinic, [$first, $second], $this->actor, [], $wire);
+                self::fail('Unproved currency was accepted.');
+            } catch (\DomainException $e) {
+                self::assertSame(lang('Finance.settlementConflictHelp'), $e->getMessage());
+            }
+            self::assertSame('pending', $this->db->table('finances')->where('id', $first)->get()->getRow('payment_status'));
+            self::assertSame(0, $this->db->table('finance_payments')->where('finance_id', $first)->countAllResults());
+            self::assertSame(0, $this->db->table('finance_settlement_requests')->where('request_key', $wire['request_key'])->countAllResults());
+        }
     }
 
     public function testFinanceViewOnlyOverviewWithReportsDisabledKeepsOtherAuthoritiesDenied(): void
@@ -716,6 +944,16 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame([40.0], array_column($linked['events'], 'amount_base'));
             self::assertSame(140.0, $service->statement($this->clinic, 'employee', $sameName, '2026-11-01', '2026-11-30', 'ILS')['totals']['ILS']['closing']);
             self::assertSame(1000.0, $service->statement($this->clinic, 'salary', 'Same synthetic name', '2026-11-01', '2026-11-30', 'ILS')['totals']['ILS']['closing']);
+            $fx = ['employee_id' => (string) $sameName, 'employee_request_key' => str_repeat('e', 32),
+                'currency' => 'USD', 'exchange_rate' => '3.60'] + $terms;
+            $this->postFinance('/finance/expenses/store', $fx)->assertRedirect();
+            $fxId = $this->db->table('finance_employee_payees')->where(['clinic_id' => $this->clinic,
+                'request_key' => $fx['employee_request_key']])->get()->getRow('finance_id');
+            self::assertNotEmpty($fxId);
+            $this->changeBaseToUsd();
+            $this->postFinance('/finance/expenses/store', $fx)->assertRedirectTo(site_url('finance/' . $fxId));
+            $this->postFinance('/finance/expenses/store', ['amount_original' => '200'] + $fx)->assertStatus(409);
+            self::assertSame(1, $this->db->table('finance_payments')->where('finance_id', $fxId)->countAllResults());
             $path = '?kind=employee&account=' . $employee . '&start_date=2026-11-01&end_date=2026-11-30';
             $this->withSession(session()->get())->get('/finance/statements' . $path)->assertOK();
             $this->withSession(session()->get())->get('/finance/statements/export' . $path)->assertStatus(403);

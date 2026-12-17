@@ -103,4 +103,30 @@ final class FinanceSettlementInputGuardTest extends CIUnitTestCase
         $this->expectException(\DomainException::class);
         $this->document(100.0, '2', true);
     }
+
+    public function testApiCreationAndPartialEditsUsePostedCurrencyAndRatePrecision(): void
+    {
+        $normalize = \App\Services\FinanceApiMutationService::moneyFields(...);
+        self::assertSame('USD', $normalize('USD', ['amount' => 15])['currency']);
+        $foreign = $normalize('ILS', ['currency' => 'USD', 'amount_original' => 1.04, 'exchange_rate' => 3.60]);
+        self::assertSame(3.74, $foreign['amount']);
+        self::assertSame(7.2, $normalize('ILS', ['amount_original' => 2], $foreign)['amount']);
+        self::assertSame(3.12, $normalize('ILS', ['exchange_rate' => 3], $foreign)['amount']);
+        foreach ([
+            [['currency' => 'USD', 'amount' => 20], []],
+            [['amount' => 20, 'exchange_rate' => 2], []],
+            [['amount' => 20, 'amount_original' => 21], []],
+            [['amount' => 0.01], $foreign],
+            [['amount' => 5], ['amount' => 2, 'currency' => null]],
+            [['currency' => 'ILS', 'exchange_rate' => 2, 'amount_original' => 5], $foreign],
+            [['amount_original' => 1, 'exchange_rate' => 0.0000001], $foreign],
+        ] as [$input, $existing]) {
+            try {
+                $normalize('ILS', $input, $existing);
+                self::fail('Invalid FX terms were accepted.');
+            } catch (\App\Services\FinanceValidationException $error) {
+                self::assertNotEmpty($error->getErrors());
+            }
+        }
+    }
 }

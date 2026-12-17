@@ -116,12 +116,6 @@ class Finance extends ResourceController
         $payload['service_type'] = $payload['service_type'] ?? 'other';
         $payload['payment_method'] = $payload['payment_method'] ?? 'cash';
         $payload['payment_status'] = $payload['payment_status'] ?? (($payload['transaction_type'] === 'invoice') ? 'pending' : 'paid');
-        if (!isset($payload['amount_original']) && isset($payload['amount'])) {
-            $payload['amount_original'] = $payload['amount'];
-        }
-        if (!isset($payload['exchange_rate'])) {
-            $payload['exchange_rate'] = 1;
-        }
         if (!isset($payload['amount_paid'])) {
             $payload['amount_paid'] = 0;
         }
@@ -153,6 +147,8 @@ class Finance extends ResourceController
                 throw new \RuntimeException($invoice ? 'Unable to start invoice creation transaction.' : 'Unable to start finance creation transaction.');
             }
             $ownedTransaction = true;
+            $base = (new \App\Services\FinanceBookedCurrency($db))->current($clinicId);
+            $payload = \App\Services\FinanceApiMutationService::moneyFields($base, $payload) + $payload;
             $payload['created_by'] = $actorId;
 
             if (!$this->model->insert($payload)) {
@@ -168,13 +164,13 @@ class Finance extends ResourceController
                     throw new \RuntimeException('Unable to persist new invoice balance.');
                 }
                 $row = $this->model->where('clinic_id', $clinicId)->find($id);
-                if (!$db->table('activity_logs')->insert([
-                    'clinic_id'=>$clinicId,'user_id'=>$actorId,'action'=>'create','entity_type'=>'finance','entity_id'=>$id,
-                    'description'=>'Invoice created through API; issuance is not proven unissued.',
-                    'metadata'=>json_encode(['finance_after'=>$row], JSON_THROW_ON_ERROR),'created_at'=>date('Y-m-d H:i:s'),
-                ])) {
-                    throw new \RuntimeException('Unable to audit invoice creation.');
-                }
+            }
+            if (!$db->table('activity_logs')->insert([
+                'clinic_id'=>$clinicId,'user_id'=>$actorId,'action'=>'create','entity_type'=>'finance','entity_id'=>$id,
+                'description'=>$invoice ? 'Invoice created through API; issuance is not proven unissued.' : 'Finance entry created through API.',
+                'metadata'=>json_encode(['booked_currency'=>$base, 'finance_after'=>$row], JSON_THROW_ON_ERROR),'created_at'=>date('Y-m-d H:i:s'),
+            ])) {
+                throw new \RuntimeException('Unable to audit finance creation.');
             }
             if (!$db->transStatus() || !$db->transCommit()) {
                 throw new \RuntimeException($invoice ? 'Unable to commit audited invoice creation.' : 'Unable to commit finance creation.');
