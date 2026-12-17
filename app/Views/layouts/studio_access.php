@@ -1,7 +1,11 @@
 <?php
 helper(['asset','form']);include APPPATH.'Views/layouts/partials/studio_icons.php';
 $accessLocale=strtolower((string)($locale??service('request')->getLocale()));
-$accessReturn=current_url(true)->__toString();
+$otherLocale = $accessLocale === 'ar' ? 'en' : 'ar';
+// Activation credentials must never be copied into a language redirect.
+$languageUrl = !empty($localLanguageSwitch)
+    ? '?lang=' . $otherLocale
+    : base_url('auth/language/' . $otherLocale . '?return_to=' . urlencode((string) current_url(true)));
 ?>
 <!doctype html>
 <html lang="<?= esc($accessLocale) ?>" dir="<?= $accessLocale==='ar'?'rtl':'ltr' ?>">
@@ -29,7 +33,7 @@ $accessReturn=current_url(true)->__toString();
 <?= $studioIcon('tooth') ?>
 <span>denta+</span>
 </a>
-<a class="access-language" href="<?= base_url('auth/language/'.($accessLocale==='ar'?'en':'ar').'?return_to='.urlencode($accessReturn)) ?>" lang="<?= $accessLocale==='ar'?'en':'ar' ?>">
+<a class="access-language" href="<?= esc($languageUrl, 'attr') ?>" lang="<?= $accessLocale==='ar'?'en':'ar' ?>">
 <?= $studioIcon('globe') ?>
 <?= esc(lang('Studio.otherLanguage')) ?>
 </a>

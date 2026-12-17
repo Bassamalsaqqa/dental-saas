@@ -427,7 +427,7 @@ class Auth extends BaseController
 		$response = $this->response;
 		$resetPath = parse_url(base_url('auth/reset-password/'), PHP_URL_PATH);
 		\CodeIgniter\Events\Events::on('post_system', static function () use ($session, $response, $resetPath): void {
-			$response->setHeader('Referrer-Policy', 'no-referrer');
+			$response->setHeader('Referrer-Policy', 'strict-origin');
 			$response->setHeader('Cache-Control', 'no-store');
 			$previousPath = parse_url((string) $session->get('_ci_previous_url'), PHP_URL_PATH);
 			if (is_string($resetPath) && is_string($previousPath) && str_starts_with($previousPath, $resetPath)) {
@@ -526,7 +526,7 @@ class Auth extends BaseController
 	 */
 	public function activate(int $id, string $code = ''): \CodeIgniter\HTTP\ResponseInterface
 	{
-		$this->response->noCache()->setHeader('Referrer-Policy', 'no-referrer');
+		$this->response->noCache()->setHeader('Referrer-Policy', 'strict-origin');
 		if ($code === '') {
 			if ($redirect = $this->requirePlatformSuperAdmin()) {
 				return $redirect;
@@ -541,6 +541,7 @@ class Auth extends BaseController
 			$this->session->set($key, $token);
 			return $this->response->setBody(view('auth/activate', [
 				'confirmation' => $token,
+				'localLanguageSwitch' => true,
 				'title' => lang('Studio.activateAccount'),
 				'accountId' => $code === '' ? $id : null,
 			]));
