@@ -151,66 +151,83 @@ for (const [id, suffix] of [['invoicePaymentForm','payments'],['invoiceRefundFor
     });
 }
 
+let voidLocked = false;
 async function voidPayment(paymentId) {
-    if (!window.StudioDialogs) return;
-    let context;try{context=await window.StudioSettlement.forUrl(`<?= base_url('finance') ?>/<?= (int)$finance['id'] ?>/payments/${paymentId}/void`);}catch{window.StudioDialogs.notice(window.StudioSettlement?.labels.settlementConflictHelp);return;}
-    if (context.booking_conflict) {
-        window.StudioDialogs.notice(<?= json_encode(lang('Finance.bookingConflict')) ?>);
-        return;
-    }
-    const receipt = context.reversible?.[paymentId];
-    if (!receipt) {
-        window.StudioDialogs.notice(<?= json_encode(lang('Finance.nothingToReverse')) ?>);
-        return;
-    }
-    const isolate = value => '\u2066' + value + '\u2069';
-    const date = receipt.date ? (window.formatClinicDateFromIso?.(receipt.date) || receipt.date) : <?= json_encode(lang('Finance.unknown')) ?>;
-    const reason = await window.StudioDialogs.reason(
-        <?= json_encode(lang('Finance.reverseRemainder')) ?>,
-        <?= json_encode(lang('Finance.voidReasonPrompt')) ?>, {
-            title: <?= json_encode(lang('Finance.voidPayment')) ?>,
-            confirmLabel: <?= json_encode(lang('Finance.voidPayment')) ?>,
-            subject: [isolate(context.transaction_id), <?= json_encode(lang('Finance.receiptLabel')) ?> + ' ' + isolate('#' + paymentId),
-                isolate(date), isolate(receipt.amount + ' ' + context.currency)].join(' · '),
-            destructive: true
-        });
-    if (reason === null) return;
-    const formData = new FormData();
-    formData.append('notes', reason);
-    window.StudioSettlement.fields(formData,context);
-
-    const csrfHeader = window.csrfConfig?.header || 'X-CSRF-TOKEN';
-    const csrfToken = window.getCsrfToken ? window.getCsrfToken() : '';
-
-    fetch(`<?= base_url('finance') ?>/<?= $finance['id'] ?>/payments/${paymentId}/void`, {
-        method: 'POST',
-        headers: {
-            'X-Requested-With': 'XMLHttpRequest',
-            [csrfHeader]: csrfToken
-        },
-        body: formData
-    })
-    .then(async response => {
-        if (response.redirected || response.status >= 500) throw Error();
-        if ([401, 403].includes(response.status)) {
-            window.StudioDialogs.notice(<?= json_encode(lang('Studio.financeDenied')) ?>);
+    const task = window.StudioFinanceTask;
+    const panel = document.getElementById('void-task');
+    if (voidLocked || !task || !panel || !window.StudioDialogs) return;
+    voidLocked = true;
+    const controls = [...document.querySelectorAll('[data-finance-void-payment], [data-finance-open="paymentModal"], [data-finance-open="refundModal"]')]
+        .filter(button => !button.disabled);
+    controls.forEach(button => button.disabled = true);
+    const box = panel.querySelector('.finance-task-feedback');
+    const url = `<?= base_url('finance') ?>/<?= (int)$finance['id'] ?>/payments/${paymentId}/void`;
+    let submitted = false;
+    try {
+        const context = await window.StudioSettlement.forUrl(url);
+        if (context.booking_conflict) {
+            window.StudioDialogs.notice(<?= json_encode(lang('Finance.bookingConflict')) ?>);
             return;
         }
-        const data = await response.json();
-        if (data.csrf_token) window.refreshCsrfToken(data.csrf_token);
-        if (response.ok && data.success === true) {
-            location.reload();
-        } else if (data.success === false && data.message) {
-            window.StudioDialogs.notice(data.message);
-        } else {
-            throw Error();
+        const receipt = context.reversible?.[paymentId];
+        if (!receipt) {
+            window.StudioDialogs.notice(<?= json_encode(lang('Finance.nothingToReverse')) ?>);
+            return;
         }
-    })
-    .catch(() => {
-        document.querySelectorAll('[data-finance-void-payment]').forEach(button => button.disabled = true);
-        window.StudioDialogs.notice(<?= json_encode(lang('Studio.financeUnconfirmed')) ?>);
-    });
+        const isolate = value => '\u2066' + value + '\u2069';
+        const date = receipt.date ? (window.formatClinicDateFromIso?.(receipt.date) || receipt.date) : <?= json_encode(lang('Finance.unknown')) ?>;
+        const reason = await window.StudioDialogs.reason(
+            <?= json_encode(lang('Finance.reverseRemainder')) ?>,
+            <?= json_encode(lang('Finance.voidReasonPrompt')) ?>, {
+                title: <?= json_encode(lang('Finance.voidPayment')) ?>,
+                confirmLabel: <?= json_encode(lang('Finance.voidPayment')) ?>,
+                subject: [isolate(context.transaction_id), <?= json_encode(lang('Finance.receiptLabel')) ?> + ' ' + isolate('#' + paymentId),
+                    isolate(date), isolate(receipt.amount + ' ' + context.currency)].join(' · '),
+                destructive: true
+            });
+        if (reason === null) return;
+        const formData = new FormData();
+        formData.append('notes', reason);
+        window.StudioSettlement.fields(formData,context);
+
+        const token = window.getCsrfToken?.() || '';
+        task.feedback(panel, 'financePending');
+        box.scrollIntoView({block:'nearest'});
+        submitted = true;
+        const {response, result} = await task.post(url, formData, token);
+        if (result === null) {
+            task.feedback(panel, 'financeDenied', true);
+            return;
+        }
+        if (response.status >= 500) throw Error('Unconfirmed reversal');
+        if (result.csrf_token) window.refreshCsrfToken?.(result.csrf_token);
+        if (response.ok && result.success === true) {
+            location.reload();
+        } else if (result.success === false && typeof result.message === 'string' && result.message) {
+            task.feedback(panel, 'financeRequestFailed', true);
+            box.querySelector('p').textContent = result.message;
+        } else {
+            throw Error('Unconfirmed reversal');
+        }
+    } catch {
+        if (submitted) task.feedback(panel, 'financeUnconfirmed', true);
+        else window.StudioDialogs.notice(window.StudioSettlement?.labels.settlementConflictHelp);
+    } finally {
+        if (!submitted) {
+            box.hidden = true;
+            controls.forEach(button => button.disabled = false);
+            voidLocked = false;
+        }
+    }
 }
+
+// A fragment-only navigation can expose stale receipts on a second review.
+document.querySelector('#void-task a')?.addEventListener('click', event => {
+    if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    history.replaceState(history.state, '', event.currentTarget.href);
+    location.reload();
+});
 
 function syncExpenseSettlementLiquidityField() {
     const settlementMethod = document.querySelector('#invoicePaymentForm select[name="payment_method"]');

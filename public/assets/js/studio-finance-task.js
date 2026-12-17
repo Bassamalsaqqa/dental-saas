@@ -117,6 +117,34 @@
       form.querySelector('.finance-task-feedback p').textContent=window.StudioSettlement?.labels.settlementConflictHelp||labels.financeRequestFailed;
     } finally {if (task.contextVersion === contextVersion) form.removeAttribute('aria-busy');}
   }
+  // Bound the entire acknowledgement, including JSON decoding. A late response
+  // cannot change the UI even if the transport ignores cancellation.
+  async function post(url, data, csrfToken) {
+    const controller = new AbortController();
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        reject(Error('Unconfirmed response'));
+        controller.abort();
+      }, 20000);
+    });
+    try {
+      const header = window.csrfConfig?.header || 'X-CSRF-TOKEN';
+      const request = fetch(url, {
+        method:'POST', credentials:'same-origin',
+        headers:{'X-Requested-With':'XMLHttpRequest', [header]:csrfToken},
+        body:data, signal:controller.signal
+      }).then(async response => {
+        const denied = response.redirected || [401,403].includes(response.status);
+        const result = denied ? null : await response.json();
+        if (!denied && !result) throw Error('Missing acknowledgement');
+        return {response, result};
+      });
+      return await Promise.race([request, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   async function submit(form, url, prepare) {
     const task = state(form);
     if (task.phase !== 'idle') return;
@@ -134,22 +162,13 @@
     const button = Array.from(form.elements).find(field => field.type === 'submit');
     button.disabled = true;
     feedback(form, 'financePending');
-    const controller = new AbortController();
-    // Aborting a read of the response does not prove that the server rolled back.
-    const timer = setTimeout(() => controller.abort(), 20000);
     try {
-      const header = window.csrfConfig?.header || 'X-CSRF-TOKEN';
-      const response = await fetch(url, {
-        method:'POST', credentials:'same-origin',
-        headers:{'X-Requested-With':'XMLHttpRequest', [header]:csrfToken},
-        body:data, signal:controller.signal
-      });
-      if (response.redirected || [401,403].includes(response.status)) {
+      const {response, result} = await post(url, data, csrfToken);
+      if (result === null) {
         task.phase = 'denied';
         feedback(form, 'financeDenied', true);
         return;
       }
-      const result = await response.json();
       if ([409,503].includes(response.status) && typeof result.error==='string' && result.error.startsWith('SETTLEMENT_')) {
         task.phase='conflict';feedback(form,'financeRequestFailed',true);form.querySelector('.finance-task-feedback p').textContent=result.message||window.StudioSettlement.labels.settlementConflictHelp;return;
       }
@@ -178,7 +197,6 @@
       task.phase = 'uncertain';
       feedback(form, 'financeUnconfirmed', true);
     } finally {
-      clearTimeout(timer);
       form.removeAttribute('aria-busy');
     }
   }
@@ -235,5 +253,5 @@
   window.addEventListener('pageshow', event => {
     if (event.persisted && Array.from(document.querySelectorAll('dialog[data-finance-modal-root] form')).some(form => state(form).phase === 'confirmed')) location.reload();
   });
-  window.StudioFinanceTask = {open, requestClose, submit};
+  window.StudioFinanceTask = {open, requestClose, submit, post, feedback};
 })();

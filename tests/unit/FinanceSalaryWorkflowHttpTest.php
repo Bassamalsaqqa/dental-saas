@@ -282,7 +282,22 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $post('refund', '/payments/refund', ['related_payment_id' => $payment, 'amount' => '0.10'] + $terms, 0.10);
         $preview = fn () => $requests->issue($this->clinic, $this->actor, 'void', [$id])['reversible'];
         self::assertSame([$payment => ['amount'=>'0.20', 'date'=>'2026-11-03']], $preview());
-        $post('void', '/payments/' . $payment . '/void', [], 0.20);
+        $void = $post('void', '/payments/' . $payment . '/void', [], 0.20);
+        // Reconcile from a new GET without relying on a client acknowledgement.
+        foreach (['en', 'ar'] as $locale) {
+            $this->login($locale);
+            $page = $this->withSession($_SESSION)->get($url.'?review=payments');
+            $page->assertStatus(200);
+            $html = $page->response()->getBody();
+            self::assertStringContainsString('id="payment-history"', $html);
+            self::assertStringContainsString('?review=payments#payment-history', html_entity_decode($html));
+            self::assertStringContainsString(lang('Studio.financeCheckHistory', [], $locale), $html);
+            self::assertSame(1, substr_count($html, 'id="receipt-'.$void.'"'));
+            self::assertStringNotContainsString('data-finance-void-payment="'.$payment.'"', $html);
+        }
+        self::assertSame(1, $this->db->table('finance_payments')->where([
+            'clinic_id'=>$this->clinic, 'finance_id'=>$id, 'related_payment_id'=>$payment, 'type'=>'void',
+        ])->countAllResults());
         self::assertSame([], $preview());
         $cash = fn () => (new \App\Services\FinanceCashReadService($this->db))
             ->ledger($this->clinic, null, '2099-12-31')['summary'];

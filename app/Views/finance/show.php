@@ -808,6 +808,14 @@
                     <div>
                         <h3 id="payment-history" tabindex="-1"><?= esc($ui['history']) ?></h3>
                         <p ><?= esc($ui['historyHelp']) ?></p>
+                        <?php if ($showFinanceForms): ?>
+                        <div id="void-task">
+                            <div class="finance-task-feedback" role="status" aria-live="polite" hidden>
+                                <p></p>
+                                <a class="button secondary" hidden href="<?= esc(base_url('finance/'.(int)$finance['id']).'?review=payments#payment-history','attr') ?>"><?= esc(lang('Studio.financeCheckHistory')) ?></a>
+                            </div>
+                        </div>
+                        <?php endif ?>
                     </div>
                 </div>
                 <div >
