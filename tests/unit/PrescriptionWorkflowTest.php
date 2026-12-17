@@ -151,6 +151,8 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
             ['name'=>'Two <Rx>','dosage'=>'جرعة 2','frequency'=>'F&2','duration'=>'Day 2'],
         ];
         foreach (['en','ar'] as $locale) {
+            $this->setting('date_format', $locale === 'ar' ? 'd/m/Y' : 'm/d/Y');
+            \Config\Services::resetSingle('settings');
             $this->login($locale);
             foreach (['general','changed','linked'] as $case) {
                 $linked = $case === 'linked';
@@ -175,7 +177,14 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
                     $retry = $this->controls($html, $expected, $expected === $chosen ? 'Chosen Example' : 'Synthetic Patient', $linked);
                     self::assertSame($rows, $retry['medicines']);
                     self::assertSame($data['instructions'], $retry['instructions']);
-                    $retry['expiry_date'] = $edit ? '2027-01-01' : '2026-12-31';
+                    foreach (['tomorrow', '2026-02-30', '2027-02-29', '31/02/2026'] as $invalid) {
+                        $retry['expiry_date'] = $invalid;
+                        $this->submit($post, $retry)->assertRedirect();
+                        self::assertSame($before, $read());
+                        $html = $this->withSession($_SESSION)->get($url)->response()->getBody();
+                        self::assertStringContainsString(lang('Prescription.expiry_invalid', [], $locale), $html);
+                    }
+                    $retry['expiry_date'] = $edit ? '2028-02-29' : ($locale === 'ar' ? '29/02/2028' : '02/29/2028');
                     $response = $this->submit($post,$retry);
                     $after = $read();
                     self::assertCount(count($before)+($edit ? 0 : 1), $after, (string)session('error'));
@@ -183,7 +192,7 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
                     if ($edit) self::assertSame($id, $saved['id']);
                     self::assertSame($expected, (string)$saved['patient_id']);
                     self::assertSame($linked ? $visit : '', (string)$saved['source_appointment_id']);
-                    self::assertSame($retry['expiry_date'], $saved['expiry_date']);
+                    self::assertSame('2028-02-29', $saved['expiry_date']);
                     self::assertSame($rows, json_decode($saved['medication_name'],true));
                     self::assertSame($data['instructions'], $saved['instructions']);
                     $response->assertRedirectTo(base_url($edit ? 'prescription' : ($linked ? 'appointment/'.$visit : 'patient/'.$expected)));

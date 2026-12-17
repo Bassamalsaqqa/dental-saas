@@ -223,6 +223,26 @@ class Prescription extends BaseController
         return $this->view('prescription/create', $data);
     }
 
+    private function expiryCalendarRule(): \Closure
+    {
+        return function ($value, $data, &$error): bool {
+            $error = lang('Prescription.expiry_invalid');
+            if (!is_string($value)) {
+                return false;
+            }
+            if (preg_match('~^(\d{4})-(\d{2})-(\d{2})$~D', $value, $parts)) {
+                return checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1]);
+            }
+            $format = $this->getClinicDateFormat();
+            if (!in_array($format, ['d/m/Y', 'm/d/Y'], true)
+                || !preg_match('~^(\d{1,2})/(\d{1,2})/(\d{4})$~D', $value, $parts)) {
+                return false;
+            }
+            [$month, $day] = $format === 'm/d/Y' ? [$parts[1], $parts[2]] : [$parts[2], $parts[1]];
+            return checkdate((int) $month, (int) $day, (int) $parts[3]);
+        };
+    }
+
     public function store()
     {
         $clinicId = session()->get('active_clinic_id');
@@ -234,11 +254,11 @@ class Prescription extends BaseController
             'patient_id' => 'required|integer',
             'instructions' => 'permit_empty|min_length[10]',
             'prescribed_date' => 'required|valid_date',
-            'expiry_date' => 'required|valid_date',
+            'expiry_date' => ['required', $this->expiryCalendarRule()],
         ];
 
         if (!$this->validate($rules, [
-            'expiry_date' => ['required'=>'Prescription.expiry_required', 'valid_date'=>'Prescription.expiry_invalid'],
+            'expiry_date' => ['required'=>'Prescription.expiry_required'],
             'instructions' => ['min_length' => 'Prescription.instructions_min_length'],
         ])) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
@@ -421,12 +441,12 @@ class Prescription extends BaseController
             'patient_id' => 'required|integer',
             'instructions' => 'permit_empty|min_length[10]',
             'prescribed_date' => 'required|valid_date',
-            'expiry_date' => 'if_exist|required|valid_date',
+            'expiry_date' => ['if_exist', 'required', $this->expiryCalendarRule()],
             'status' => 'required|in_list[active,expired,cancelled,pending]',
         ];
 
         if (!$this->validate($rules, [
-            'expiry_date' => ['required'=>'Prescription.expiry_required', 'valid_date'=>'Prescription.expiry_invalid'],
+            'expiry_date' => ['required'=>'Prescription.expiry_required'],
             'instructions' => ['min_length' => 'Prescription.instructions_min_length'],
         ])) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
