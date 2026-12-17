@@ -50,6 +50,55 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         return $this->withSession(session()->get())->withHeaders(['Cookie'=>$config->cookieName.'='.$hash,'X-CSRF-TOKEN'=>$hash,'X-Requested-With'=>'XMLHttpRequest'])->post($url,$data+[$config->tokenName=>$hash]);
     }
 
+    public static function clinicalExchangeRates(): iterable
+    {
+        yield ['3.60', 432.0];
+        yield ['1.00', 120.0];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('clinicalExchangeRates')]
+    public function testClinicalCurrencyMustMatchBeforeReceiptAndClaim(string $rate, float $base): void
+    {
+        $config = config('FinanceCheckout');
+        $previous = $config->enabled;
+        $config->enabled = true;
+        try {
+            $this->db->table('clinical_charge_lines')->insert([
+                'clinic_id'=>$this->clinic, 'patient_id'=>$this->patient, 'procedure_name'=>'Synthetic charge',
+                'unit_price'=>120, 'gross_amount'=>120, 'net_production_amount'=>120,
+                'currency'=>'USD', 'charge_date'=>date('Y-m-d'), 'status'=>'completed',
+            ]);
+            $line = (int) $this->db->insertID();
+            $terms = [
+                'patient_id'=>$this->patient, 'transaction_type'=>'invoice','currency'=>'USD','exchange_rate'=>$rate,
+                'clinical_charge_line_ids'=>[$line], 'service_type'=>'treatment', 'payment_method'=>'cash',
+                'transaction_date'=>date('Y-m-d'), 'initial_receipt'=>'1', 'initial_payment_amount'=>'120.00',
+                'checkout_request_key'=>bin2hex(random_bytes(24)), 'liquidity_account'=>'safe_cash',
+            ];
+            $rows = fn($table) => $this->db->table($table)->where('clinic_id', $this->clinic)->get()->getResultArray();
+            $snapshot = fn() => array_map($rows, ['finances','finance_payments','finance_checkout_requests','activity_logs','clinical_charge_lines']);
+            $before = $snapshot();
+            foreach (['ILS', ''] as $wrong) {
+                $this->postFinance('/finance/store', ['currency'=>$wrong, 'exchange_rate'=>'1.00'] + $terms)->assertRedirect();
+                self::assertSame(lang('Finance.chargeCurrencyMismatch'), session()->getFlashdata('error'));
+                self::assertSame($before, $snapshot());
+            }
+            $this->postFinance('/finance/store', $terms)->assertRedirect();
+            $saved = $snapshot();
+            self::assertCount(1, $saved[0], (string) session()->getFlashdata('error'));
+            self::assertCount(1, $saved[1]);
+            self::assertCount(1, $saved[2]);
+            self::assertSame($base, (float) $saved[0][0]['total_amount']);
+            self::assertSame($base, (float) $saved[1][0]['amount']);
+            self::assertSame($saved[0][0]['id'], $saved[4][0]['finance_id']);
+            $this->postFinance('/finance/store', $terms)->assertRedirect();
+            self::assertSame($saved, $snapshot());
+        } finally {
+            $config->enabled = $previous;
+            $this->db->table('finance_checkout_requests')->where('clinic_id', $this->clinic)->delete();
+        }
+    }
+
     private function salary(string $name,string $status,string $paid): array
     {
         $response=$this->postFinance('/finance/expenses/store',['counterparty_name'=>$name,'expense_category'=>'salaries','amount_original'=>'1000.00','currency'=>'ILS','exchange_rate'=>'1','payment_method'=>'cash','payment_status'=>$status,'amount_paid'=>$paid,'transaction_date'=>'2026-11-01','paid_date'=>'2026-11-02','due_date'=>date('Y-m-d', strtotime('+1 day'))]);

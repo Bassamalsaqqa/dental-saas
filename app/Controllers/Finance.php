@@ -1575,6 +1575,11 @@ class Finance extends BaseController
             if (!$clinicalChargeSelection['success']) {
                 return redirect()->back()->withInput()->with('error', $clinicalChargeSelection['message']);
             }
+            // Completed checkout retries have already returned above. A fresh
+            // quote is valid only for the currency the operator reviewed.
+            if ($this->request->getPost('currency') !== $clinicalChargeSelection['currency']) {
+                return redirect()->back()->withInput()->with('error', lang('Finance.chargeCurrencyMismatch'));
+            }
         }
 
         // Calculate total amount

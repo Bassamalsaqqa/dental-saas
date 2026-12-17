@@ -221,6 +221,7 @@ class MockNode {
     const amount = new MockNode('input', { id: 'amountOriginal', name: 'amount_original' });
     const currency = new MockNode('select', { id: 'currencySelect', name: 'currency' });
     currency.value = 'ILS';
+    currency.options = [{ value: 'ILS' }, { value: 'USD' }];
     const rate = new MockNode('input', { id: 'exchangeRate', name: 'exchange_rate' });
     rate.value = '1';
     const tax = new MockNode('input', { id: 'taxPercentage', name: 'tax_percentage' });
@@ -302,6 +303,19 @@ class MockNode {
   foreign.rate.value = '3.60';
   foreign.rate.fire('input');
   assert.equal(foreign.total.value, '432.00');
+
+  assert.equal(foreign.currency.options[0].disabled, true);
+  foreign.currency.value = 'ILS';
+  foreign.currency.fire('change');
+  assert.equal(foreign.currency.value, 'USD');
+  assert.equal(foreign.rate.value, '3.60');
+  assert.equal(foreign.total.value, '432.00');
+  foreign.checkbox.checked = false;
+  foreign.checkbox.fire('change');
+  assert.equal(foreign.currency.options[0].disabled, false);
+  foreign.currency.value = 'ILS';
+  foreign.currency.fire('change');
+  assert.equal(foreign.rate.value, '1.00');
 
   const edit = runFinanceCalc('payment');
   Object.assign(edit.form.dataset, { bookedCurrency: 'USD', bookedRate: '', bookedOriginal: '100',

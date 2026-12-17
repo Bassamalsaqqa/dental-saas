@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'chargeCurrencyMismatch' => 'يجب أن تطابق العملة عملة البنود المختارة. راجع البنود وسعر الصرف.',
     'allHistory' => 'كل الفترات',
     'balanceAsOf' => 'حتى {date}',
     'clinicOverview' => 'الوضع المالي للعيادة',

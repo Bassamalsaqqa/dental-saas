@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'chargeCurrencyMismatch' => 'The currency must match the selected charges. Review the charges and exchange rate.',
     'allHistory' => 'All dates',
     'balanceAsOf' => 'As of {date}',
     'clinicOverview' => 'Clinic finances',

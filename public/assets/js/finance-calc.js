@@ -116,7 +116,11 @@
       }
     };
 
+    // Keep the select successful in FormData. Only its alternatives are locked.
+    const currencyOptions = Array.from(currencySelect?.options || []).filter(option => !option.disabled);
+    let chargeCurrency = null;
     const toggleCurrencyFields = () => {
+      if (currencySelect && chargeCurrency) currencySelect.value = chargeCurrency;
       const currency = currencySelect?.value || baseCurrency;
       const requiresRate = currency !== baseCurrency;
       const rateField = field('[data-exchange-rate-field], #exchangeRateField');
@@ -201,6 +205,10 @@
       const selected = selectedChargeLines();
       const total = selected.reduce((sum, checkbox) => sum + (parseFloat(checkbox.dataset.amount || '0') || 0), 0);
       const currencies = Array.from(new Set(selected.map((checkbox) => checkbox.dataset.currency || baseCurrency)));
+      chargeCurrency = currencies.length === 1 ? currencies[0] : null;
+      currencyOptions.forEach(option => {
+        option.disabled = chargeCurrency !== null && option.value !== chargeCurrency;
+      });
       if (chargeTotal) {
         chargeTotal.textContent = selected.length > 0 && currencies.length === 1
           ? currencies[0] + ' ' + total.toFixed(2)
