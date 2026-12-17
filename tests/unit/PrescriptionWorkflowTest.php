@@ -137,6 +137,34 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         return $values;
     }
 
+    public function testBlankClinicFormatUsesDayFirstForExpiry(): void
+    {
+        $this->setting('date_format', '');
+        \Config\Services::resetSingle('settings');
+        $this->login();
+        $read = fn() => $this->db->table('prescriptions')->where('clinic_id', $this->clinic)->get()->getResultArray();
+        $data = ['patient_id'=>$this->patient, 'treating_user_id'=>$this->providers[0],
+            'prescribed_date'=>'2026-12-01', 'instructions'=>'Synthetic instructions',
+            'medicines'=>[['name'=>'One','dosage'=>'Dose','frequency'=>'Once','duration'=>'One day']]];
+        $this->submit('/prescription/store', $data)->assertRedirect();
+        self::assertSame([], $read());
+        $this->submit('/prescription/store', $data + ['expiry_date'=>'03/04/2028'])->assertRedirect();
+        $rows = $read();
+        self::assertCount(1, $rows);
+        self::assertSame('2028-04-03', $rows[0]['expiry_date']);
+        $url = '/prescription/'.$rows[0]['id'].'/update';
+        $data += ['original_treating_user_id'=>$this->providers[0], 'status'=>'active'];
+        $this->submit($url, $data + ['expiry_date'=>'29/02/2028'])->assertRedirect();
+        self::assertSame('2028-02-29', $read()[0]['expiry_date']);
+        $data['instructions'] = 'Changed without expiry';
+        $this->submit($url, $data)->assertRedirect();
+        $after = $read();
+        self::assertCount(1, $after);
+        self::assertSame($rows[0]['id'], $after[0]['id']);
+        self::assertSame($data['instructions'], $after[0]['instructions']);
+        self::assertSame('2028-02-29', $after[0]['expiry_date']);
+    }
+
     public function testBlankExpiryRoundTrip(): void
     {
         $this->db->table('patients')->insert(['clinic_id'=>$this->clinic,'patient_id'=>$this->prefix.'b',

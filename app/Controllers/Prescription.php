@@ -223,23 +223,29 @@ class Prescription extends BaseController
         return $this->view('prescription/create', $data);
     }
 
+    private function expiryDateIso(mixed $value): ?string
+    {
+        if (!is_string($value)) {
+            return null;
+        }
+        if (preg_match('~^(\d{4})-(\d{2})-(\d{2})$~D', $value, $parts)) {
+            return checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1]) ? $value : null;
+        }
+        $format = $this->getClinicDateFormat();
+        if (!in_array($format, ['d/m/Y', 'm/d/Y'], true)
+            || !preg_match('~^(\d{1,2})/(\d{1,2})/(\d{4})$~D', $value, $parts)) {
+            return null;
+        }
+        [$month, $day] = $format === 'm/d/Y' ? [$parts[1], $parts[2]] : [$parts[2], $parts[1]];
+        return checkdate((int) $month, (int) $day, (int) $parts[3])
+            ? sprintf('%04d-%02d-%02d', $parts[3], $month, $day) : null;
+    }
+
     private function expiryCalendarRule(): \Closure
     {
         return function ($value, $data, &$error): bool {
             $error = lang('Prescription.expiry_invalid');
-            if (!is_string($value)) {
-                return false;
-            }
-            if (preg_match('~^(\d{4})-(\d{2})-(\d{2})$~D', $value, $parts)) {
-                return checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1]);
-            }
-            $format = $this->getClinicDateFormat();
-            if (!in_array($format, ['d/m/Y', 'm/d/Y'], true)
-                || !preg_match('~^(\d{1,2})/(\d{1,2})/(\d{4})$~D', $value, $parts)) {
-                return false;
-            }
-            [$month, $day] = $format === 'm/d/Y' ? [$parts[1], $parts[2]] : [$parts[2], $parts[1]];
-            return checkdate((int) $month, (int) $day, (int) $parts[3]);
+            return $this->expiryDateIso($value) !== null;
         };
     }
 
@@ -298,7 +304,7 @@ class Prescription extends BaseController
             'duration' => '', // Not used in new structure
             'instructions' => $this->request->getPost('instructions') ?: '',
             'prescribed_date' => $this->normalizePostedDateOnly('prescribed_date'),
-            'expiry_date' => $this->normalizePostedDateOnly('expiry_date'),
+            'expiry_date' => $this->expiryDateIso($this->request->getPost('expiry_date')),
             'status' => 'active',
             'created_by' => $currentUserId,
         ];
@@ -485,7 +491,7 @@ class Prescription extends BaseController
             'status' => $this->request->getPost('status'),
         ];
         if (array_key_exists('expiry_date', $this->request->getPost())) {
-            $prescriptionData['expiry_date'] = $this->normalizePostedDateOnly('expiry_date');
+            $prescriptionData['expiry_date'] = $this->expiryDateIso($this->request->getPost('expiry_date'));
         }
 
         try {
