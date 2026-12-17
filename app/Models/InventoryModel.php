@@ -131,6 +131,7 @@ class InventoryModel extends TenantAwareModel
         }
 
         return $builder->orderBy($orderColumn, $orderDir)
+            ->orderBy('id', 'ASC')
             ->limit($limit, $offset)
             ->findAll();
     }

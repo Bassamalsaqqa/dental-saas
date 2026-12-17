@@ -244,7 +244,7 @@ class NavigationService
 
         $target = ltrim($target, '/');
         if (!preg_match('#^[a-zA-Z0-9/_\\-?=&.]+$#', $target)) {
-            return \App\Libraries\DirectoryReturn::normalize($target, ['users', 'appointments', 'inventory', 'prescriptions']);
+            return \App\Libraries\DirectoryReturn::normalize($target, ['users', 'appointment', 'appointments', 'inventory', 'prescriptions']);
         }
 
         return $target;
