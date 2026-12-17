@@ -82,6 +82,7 @@ return [
     'statusNoShow' => 'No Show',
 
     // Server-side messages
+    'msgAskReception' => 'Please ask reception for help.',
     'msgInvalidPin' => 'Invalid kiosk PIN.',
     'msgEnterPinFirst' => 'Please enter the kiosk PIN first.',
     'msgInvalidMobile' => 'Please enter a valid mobile number.',

@@ -82,6 +82,7 @@ return [
     'statusNoShow' => 'لم يحضر',
 
     // Server-side messages
+    'msgAskReception' => 'يرجى مراجعة مكتب الاستقبال للمساعدة.',
     'msgInvalidPin' => 'رمز العيادة غير صحيح.',
     'msgEnterPinFirst' => 'أدخل رمز العيادة أولاً.',
     'msgInvalidMobile' => 'أدخل رقم جوال صحيح.',

@@ -167,6 +167,7 @@ $routes->group('kiosk', function ($routes) {
     $routes->get('(:segment)/check-in/reset', 'Kiosk::reset/$1');
     $routes->post('(:segment)/unlock', 'Kiosk::unlock/$1');
     $routes->post('(:segment)/lookup', 'Kiosk::lookup/$1');
+    $routes->post('(:segment)/activity', 'Kiosk::activity/$1');
     $routes->post('(:segment)/confirm', 'Kiosk::confirm/$1');
     $routes->post('(:segment)/update-details', 'Kiosk::updateDetails/$1');
     $routes->post('(:segment)/sign-contract', 'Kiosk::signContract/$1');

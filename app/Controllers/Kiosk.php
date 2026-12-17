@@ -20,6 +20,8 @@ use CodeIgniter\Exceptions\PageNotFoundException;
 
 class Kiosk extends BaseController
 {
+    public const PATIENT_IDLE_SECONDS = 90;
+
     protected ClinicModel $clinicModel;
     protected SettingsModel $settingsModel;
     protected AppointmentModel $appointmentModel;
@@ -65,9 +67,14 @@ class Kiosk extends BaseController
             throw PageNotFoundException::forPageNotFound();
         }
 
-        if ($this->request->getGet('reset')) {
-            $this->clearKioskSession();
+        $verified = $this->isPinVerified((int) $clinic['id']);
+        $completion = session()->getFlashdata('kiosk_completion');
+        if (!$verified || $this->request->getGet('reset')
+            || ($completion['clinic_id'] ?? null) !== (int) $clinic['id']
+            || ($completion['expires'] ?? 0) <= time()) {
+            $completion = null;
         }
+        $this->clearKioskSession();
 
         $data = [
             'title' => $this->tr('title'),
@@ -76,11 +83,11 @@ class Kiosk extends BaseController
             'locale' => $locale,
             'is_rtl' => $this->localeResolver->isRtl($locale),
             'pin_required' => true,
-            'pin_verified' => $this->isPinVerified((int) $clinic['id']),
+            'pin_verified' => $verified,
             'appointments' => [],
             'lookup_phone' => '',
             'balance_summary' => null,
-            'completion' => session()->getFlashdata('kiosk_completion'),
+            'completion' => $completion,
         ];
 
         return $this->view('kiosk/check_in', $data);
@@ -110,11 +117,19 @@ class Kiosk extends BaseController
             throw PageNotFoundException::forPageNotFound();
         }
 
-        $pin = trim((string) $this->request->getPost('kiosk_pin'));
-        if ($pin === '' || !$this->verifyPin($settings, $pin)) {
-            return redirect()->back()->withInput()->with('error', $this->tr('msgInvalidPin'));
+        $this->clearKioskSession();
+        $key = 'kiosk_pin_' . $clinic['id'] . '_' . hash('sha256', $this->request->getIPAddress());
+        if (!$this->rateLimit($key, 5, 600)) {
+            return $this->respondKioskError($clinic, $this->tr('msgTooManyAttempts'));
         }
 
+        $pin = trim((string) $this->request->getPost('kiosk_pin'));
+        if ($pin === '' || !$this->verifyPin($settings, $pin)) {
+            return redirect()->back()->with('error', $this->tr('msgInvalidPin'));
+        }
+
+        cache()->delete($key);
+        session()->regenerate(true);
         $this->setPinVerified((int) $clinic['id']);
 
         return redirect()->to(base_url('kiosk/' . $clinic['uuid'] . '/check-in'));
@@ -138,33 +153,32 @@ class Kiosk extends BaseController
                 ->with('error', $this->tr('msgEnterPinFirst'));
         }
 
+        $this->clearKioskSession();
         $rawPhone = trim((string) $this->request->getPost('phone'));
         if ($rawPhone === '' || !preg_match('/^[0-9\s\-()+]{6,20}$/', $rawPhone)) {
-            return redirect()->back()->withInput()->with('error', $this->tr('msgInvalidMobile'));
+            return $this->respondKioskError($clinic, $this->tr('msgInvalidMobile'));
         }
 
         $normalizedPhone = $this->normalizePhone($rawPhone);
         if ($normalizedPhone === '') {
-            return redirect()->back()->withInput()->with('error', $this->tr('msgInvalidMobile'));
+            return $this->respondKioskError($clinic, $this->tr('msgInvalidMobile'));
         }
 
-        $ipAddress = $this->request->getIPAddress() ?? '0.0.0.0';
+        $ipAddress = hash('sha256', $this->request->getIPAddress());
         $phoneKey = sha1($normalizedPhone);
 
         if (!$this->rateLimit('kiosk_lookup_ip_' . $clinic['id'] . '_' . $ipAddress, 30, 600)) {
-            return redirect()->back()->withInput()->with('error', $this->tr('msgTooManyAttempts'));
+            return $this->respondKioskError($clinic, $this->tr('msgTooManyAttempts'));
         }
 
         if (!$this->rateLimit('kiosk_lookup_phone_' . $clinic['id'] . '_' . $phoneKey, 5, 600)) {
-            return redirect()->back()->withInput()->with('error', $this->tr('msgTooManyAttempts'));
+            return $this->respondKioskError($clinic, $this->tr('msgTooManyAttempts'));
         }
 
-        $patients = $this->patientModel
-            ->select('id, first_name, last_name, phone, email')
-            ->where('clinic_id', (int) $clinic['id'])
-            ->orderBy('first_name', 'ASC')
-            ->orderBy('last_name', 'ASC')
-            ->findAll();
+        $patients = $this->patientModel->kioskPhoneMatches((int) $clinic['id'], $normalizedPhone);
+        if (count($patients) > PatientModel::KIOSK_MATCH_LIMIT) {
+            return $this->respondKioskError($clinic, $this->tr('msgAskReception'));
+        }
 
         $patientMap = [];
         foreach ($patients as $patient) {
@@ -185,7 +199,7 @@ class Kiosk extends BaseController
         if (!empty($allowedPatients)) {
             $today = $this->clinicToday($settings);
             $appointments = $this->appointmentModel->scheduleBuilder()
-                ->select('appointments.id, appointments.appointment_date, appointments.appointment_time, appointments.appointment_type, appointments.status, patients.id as patient_id, patients.first_name, patients.last_name, patients.phone, patients.email')
+                ->select('appointments.id, appointments.appointment_date, appointments.appointment_time, appointments.appointment_type, appointments.status, patients.id as patient_id, patients.first_name, patients.last_name')
                 ->join('patients', 'patients.id = appointments.patient_id')
                 ->where('appointments.clinic_id', (int) $clinic['id'])
                 ->where('patients.clinic_id', (int) $clinic['id'])
@@ -205,7 +219,10 @@ class Kiosk extends BaseController
         }
         $contractsEnabled = $this->planGuard->isFeatureEnabled((int) $clinic['id'], 'contracts.enabled', false);
         $signatureEnabled = $this->planGuard->isFeatureEnabled((int) $clinic['id'], 'contracts.signature.enabled', false);
-        $balanceSummary = $this->buildBalanceSummary((int) $clinic['id'], $allowedPatients);
+        // A shared number does not establish a financial relationship.
+        $balanceSummary = count($allowedPatients) === 1
+            ? $this->buildBalanceSummary((int) $clinic['id'], $allowedPatients)
+            : null;
         $contracts = [];
         if ($contractsEnabled && !empty($allowedPatients)) {
             foreach ($allowedPatients as $patientId) {
@@ -233,8 +250,11 @@ class Kiosk extends BaseController
             }
         }
 
+        $activityKey = $allowedPatients ? bin2hex(random_bytes(16)) : '';
         session()->set([
+            'kiosk_activity_key' => $activityKey,
             'kiosk_last_phone' => $normalizedPhone,
+            'kiosk_patient_until' => time() + self::PATIENT_IDLE_SECONDS,
             'kiosk_last_clinic' => (int) $clinic['id'],
             'kiosk_allowed_appointments' => $allowedIds,
             'kiosk_allowed_patients' => $allowedPatients,
@@ -250,7 +270,8 @@ class Kiosk extends BaseController
             'pin_required' => true,
             'pin_verified' => true,
             'appointments' => $matching,
-            'lookup_phone' => $normalizedPhone,
+            'activity_key' => $activityKey,
+            'lookup_phone' => $this->maskPhone($normalizedPhone),
             'patients' => array_values($patientMap),
             'contracts' => $contracts,
             'contracts_enabled' => $contractsEnabled,
@@ -269,7 +290,8 @@ class Kiosk extends BaseController
             return $this->response->setJSON([
                 'success' => true,
                 'appointments' => $matching,
-                'lookup_phone' => $normalizedPhone,
+                'activity_key' => $activityKey,
+                'lookup_phone' => $this->maskPhone($normalizedPhone),
                 'info_message' => $data['info_message'] ?? '',
                 'patients' => array_values($patientMap),
                 'contracts' => $contracts,
@@ -282,6 +304,22 @@ class Kiosk extends BaseController
         }
 
         return $this->view('kiosk/check_in', $data);
+    }
+
+    public function activity(string $clinicUuid)
+    {
+        $clinic = $this->resolveClinic($clinicUuid);
+        $clinicId = (int) $clinic['id'];
+        $key = session()->get('kiosk_activity_key');
+        if (!is_string($key) || $key === '' || $this->request->getPost('activity_key') !== $key
+            || !$this->isKioskFeatureEnabled($clinicId)
+            || !$this->isKioskEnabled($this->getClinicSettings($clinicId))
+            || !$this->isPinVerified($clinicId) || !$this->hasPatientSession($clinicId)) {
+            return $this->response->setStatusCode(403)->setJSON(['success' => false]);
+        }
+
+        session()->set('kiosk_patient_until', time() + self::PATIENT_IDLE_SECONDS);
+        return $this->response->setJSON(['success' => true]);
     }
 
     public function confirm(string $clinicUuid)
@@ -300,6 +338,10 @@ class Kiosk extends BaseController
         if (!$this->isPinVerified((int) $clinic['id'])) {
             return redirect()->to(base_url('kiosk/' . $clinic['uuid'] . '/check-in'))
                 ->with('error', $this->tr('msgEnterPinFirst'));
+        }
+
+        if (!$this->hasPatientSession((int) $clinic['id'])) {
+            return $this->respondKioskError($clinic, $this->tr('msgReenterMobile'));
         }
 
         $appointmentId = (int) $this->request->getPost('appointment_id');
@@ -346,10 +388,10 @@ class Kiosk extends BaseController
             return redirect()->back()->with('error', $this->tr('msgUnableConfirmAppointment'));
         }
 
-        $remaining = array_values(array_filter($allowed, static fn($id) => (int) $id !== $appointmentId));
-        session()->set('kiosk_allowed_appointments', $remaining);
-
+        $this->clearKioskSession();
         $completion = [
+            'expires' => time() + self::PATIENT_IDLE_SECONDS,
+            'clinic_id' => (int) $clinic['id'],
             'message' => $this->tr('msgAppointmentConfirmed'),
             'patient_name' => trim(($appointment['first_name'] ?? '') . ' ' . ($appointment['last_name'] ?? '')),
             'appointment_date' => $appointment['appointment_date'] ?? '',
@@ -375,6 +417,10 @@ class Kiosk extends BaseController
         }
         if (!$this->isPinVerified((int) $clinic['id'])) {
             return $this->respondKioskError($clinic, $this->tr('msgEnterPinFirst'));
+        }
+
+        if (!$this->hasPatientSession((int) $clinic['id'])) {
+            return $this->respondKioskError($clinic, $this->tr('msgReenterMobile'));
         }
 
         $patientId = (int) $this->request->getPost('patient_id');
@@ -419,6 +465,10 @@ class Kiosk extends BaseController
         }
         if (!$this->isPinVerified((int) $clinic['id'])) {
             return $this->respondKioskError($clinic, $this->tr('msgEnterPinFirst'));
+        }
+
+        if (!$this->hasPatientSession((int) $clinic['id'])) {
+            return $this->respondKioskError($clinic, $this->tr('msgReenterMobile'));
         }
 
         // Plan guard (preserved)
@@ -563,11 +613,12 @@ class Kiosk extends BaseController
         $pinClinic = (int) (session()->get('kiosk_pin_clinic_id') ?? 0);
         $pinUntil = (int) (session()->get('kiosk_pin_ok_until') ?? 0);
 
-        if ($pinClinic !== $clinicId) {
+        if ($pinClinic !== $clinicId || $pinUntil <= time()) {
+            $this->clearKioskSession();
             return false;
         }
 
-        return $pinUntil > time();
+        return true;
     }
 
     private function setPinVerified(int $clinicId): void
@@ -578,9 +629,23 @@ class Kiosk extends BaseController
         ]);
     }
 
+    private function hasPatientSession(int $clinicId): bool
+    {
+        if (session()->get('kiosk_last_clinic') !== $clinicId
+            || (int) session()->get('kiosk_patient_until') <= time()) {
+            $this->clearKioskSession();
+            return false;
+        }
+
+        return true;
+    }
+
     private function clearKioskSession(): void
     {
         session()->remove([
+            'kiosk_activity_key',
+            'kiosk_completion',
+            'kiosk_patient_until',
             'kiosk_last_phone',
             'kiosk_last_clinic',
             'kiosk_allowed_appointments',
@@ -643,7 +708,7 @@ class Kiosk extends BaseController
     {
         $length = strlen($phone);
         if ($length <= 2) {
-            return $phone;
+            return str_repeat('*', $length);
         }
 
         return str_repeat('*', max(0, $length - 2)) . substr($phone, -2);
@@ -802,9 +867,7 @@ class Kiosk extends BaseController
         }
 
         $entries[] = $now;
-        $cache->save($key, $entries, $windowSeconds);
-
-        return true;
+        return $cache->save($key, $entries, $windowSeconds);
     }
 
     private function isKioskFeatureEnabled(int $clinicId): bool

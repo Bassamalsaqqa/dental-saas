@@ -6,6 +6,23 @@ use CodeIgniter\Model;
 
 class PatientModel extends TenantAwareModel
 {
+    public const KIOSK_MATCH_LIMIT = 20;
+
+    /** Fetch one extra match so a large collision set is never silently truncated. */
+    public function kioskPhoneMatches(int $clinicId, string $digits): array
+    {
+        if ($clinicId <= 0 || !preg_match('/^[0-9]+$/D', $digits)) {
+            throw new \DomainException('Clinic and normalized phone required.');
+        }
+
+        return $this->select('id, first_name, last_name, phone, email')
+            ->where('clinic_id', $clinicId)
+            ->where("REGEXP_REPLACE(phone, '[^0-9]', '') =", $digits)
+            ->orderBy('first_name', 'ASC')
+            ->orderBy('last_name', 'ASC')
+            ->findAll(self::KIOSK_MATCH_LIMIT + 1);
+    }
+
     /** Explicit clinic lookup; equality follows the database email collation. */
     public function emailExistsInClinic(?string $email, int $clinicId, ?int $excludePatientId = null): bool
     {

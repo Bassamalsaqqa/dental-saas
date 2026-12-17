@@ -1,7 +1,7 @@
 <?= $this->extend('layouts/kiosk') ?>
 <?= $this->section('content') ?>
 <?php $localeCode=$locale??'ar';$isArabic=str_starts_with($localeCode,'ar');$kk=static fn($key)=>esc(lang('Studio.kk'.$key));$hasAppointments=!empty($appointments);$hasPatients=!empty($patients);$hasContracts=!empty($contracts);$hasConfirmable=false;foreach($appointments??[] as $appointment){if(!empty($appointment['can_confirm'])){$hasConfirmable=true;break;}}$primaryAction=$hasConfirmable?'checkin':($hasPatients?'details':($hasContracts?'contracts':'checkin'));$balanceSummary=$balance_summary??null;$completionState=$completion??null;$completionBalance=$completionState['balance_summary']??null;$logoPath=$settings['clinic_logo_path']??'';$logoSrc=$logoPath!==''?((str_starts_with($logoPath,'http://')||str_starts_with($logoPath,'https://'))?$logoPath:base_url(ltrim($logoPath,'/'))):''; ?>
-<div id="kioskSessionRoot" data-pin-verified="<?= !empty($pin_verified)?'1':'0' ?>" data-reset-url="<?= esc(base_url('kiosk/'.$clinic['uuid'].'/check-in/reset')) ?>" data-timeout-ms="90000">
+<div id="kioskSessionRoot" data-pin-verified="<?= !empty($pin_verified)?'1':'0' ?>" data-reset-url="<?= esc(base_url('kiosk/'.$clinic['uuid'].'/check-in/reset')) ?>" data-timeout-ms="<?= \App\Controllers\Kiosk::PATIENT_IDLE_SECONDS * 1000 ?>" data-activity-url="<?= esc(base_url('kiosk/'.$clinic['uuid'].'/activity'),'attr') ?>" data-activity-key="<?= esc($activity_key??'','attr') ?>">
 <header class="kiosk-header">
 <div class="kiosk-clinic-brand">
 <?php if($logoSrc): ?>
@@ -217,7 +217,8 @@
 <label for="kioskPatientSelect">
 <?= esc(lang('Kiosk.selectPatient')) ?>
 </label>
-<select name="patient_id" id="kioskPatientSelect">
+<select name="patient_id" id="kioskPatientSelect" required>
+<?php if(count($patients??[])>1): ?><option value=""><?= esc(lang('Kiosk.selectPatient')) ?></option><?php endif; ?>
 <?php foreach($patients??[] as $patient): ?>
 <option value="<?= (int)$patient['id'] ?>" data-phone="<?= esc($patient['phone']??'','attr') ?>" data-email="<?= esc($patient['email']??'','attr') ?>">
 <?= esc($patient['name']??'') ?>
@@ -345,6 +346,7 @@
 </div>
 <script>
 const kioskI18n = <?= json_encode([
+    'selectPatient' => lang('Kiosk.selectPatient'),
     'resultsFor' => lang('Kiosk.resultsFor'),
     'confirmToday' => lang('Kiosk.confirmToday'),
     'confirmAvailableOnDay' => lang('Kiosk.confirmAvailableOnDay'),
@@ -545,8 +547,10 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 
     if (form && results && resultsTitle && resultsList) {
+        let lookingUp = false;
         form.addEventListener('submit', async function (event) {
             event.preventDefault();
+            if (lookingUp) return;
             const phone = input.value.trim();
             if (!phone) {
                 if (window.showToast) {
@@ -555,6 +559,22 @@ document.addEventListener('DOMContentLoaded', function () {
                 return;
             }
 
+            lookingUp = true;
+            kioskSessionRoot.dataset.activityKey = '';
+            input.value = '';
+            results.classList.add('hidden');
+            resultsTitle.textContent = '';
+            if (phonePreview) phonePreview.textContent = '';
+            clearNode(resultsList);
+            ['kioskPatientSelect', 'kioskContractList', 'kioskBalanceAmount', 'kioskContractMeta',
+                'kioskContractItems', 'kioskContractSnapshot'].forEach(id => clearNode(document.getElementById(id)));
+            document.getElementById('kioskBalanceSummaryCard')?.classList.add('hidden');
+            document.querySelectorAll('#kioskDetailsForm input:not([type=hidden]), #kioskSignerName, #kioskSignatureData')
+                .forEach(field => { field.value = ''; });
+            if (kioskSignatureCanvas) {
+                kioskSignatureCanvas.getContext('2d').clearRect(0, 0, kioskSignatureCanvas.width, kioskSignatureCanvas.height);
+            }
+            refreshKioskActionBar({});
             const csrfName = form.dataset.csrfName || '';
             const csrfToken = form.dataset.csrfToken || '';
             const formData = new FormData();
@@ -584,6 +604,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     form.dataset.csrfToken = data.csrf_token;
                 }
 
+                kioskSessionRoot.dataset.activityKey = data.activity_key || '';
                 resultsTitle.textContent = `${kioskI18n.resultsFor} ${data.lookup_phone || ''}`;
                 if (phonePreview) {
                     phonePreview.textContent = data.lookup_phone || '';
@@ -608,6 +629,9 @@ document.addEventListener('DOMContentLoaded', function () {
                 let hasPatients = false;
                 if (patientDetails && patientSelect) {
                     clearNode(patientSelect);
+                    if (data.patients?.length > 1) {
+                        patientSelect.appendChild(new Option(kioskI18n.selectPatient, ''));
+                    }
                     (data.patients || []).forEach((patient) => {
                         const option = document.createElement('option');
                         option.value = patient.id;
@@ -680,9 +704,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
                 if (balanceCard && balanceAmount && balanceHelp && balanceIcon) {
                     const summary = data.balance_summary || null;
-                    if (!summary) {
-
-                    } else {
+                    if (summary) {
 
                         const hasDue = !!summary.has_due;
                         balanceCard.classList.toggle('has-due',hasDue);
@@ -709,6 +731,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 if (window.showToast) {
                     window.showToast('error', kioskI18n.error, kioskI18n.lookupFailedTryAgain);
                 }
+            } finally {
+                lookingUp = false;
             }
         });
     }
@@ -717,20 +741,45 @@ document.addEventListener('DOMContentLoaded', function () {
 const kioskSessionRoot = document.getElementById('kioskSessionRoot');
 if (kioskSessionRoot?.dataset.pinVerified === '1') {
     const resetUrl = kioskSessionRoot.dataset.resetUrl || '';
-    const timeoutMs = Number(kioskSessionRoot.dataset.timeoutMs || '90000');
-    let inactivityTimer = null;
+    const timeoutMs = Number(kioskSessionRoot.dataset.timeoutMs);
+    let inactivityTimer;
+    let lastRefresh = Date.now();
+    let lastActivity = Date.now();
+    const reset = () => {
+        kioskSessionRoot.hidden = true;
+        window.location.replace(resetUrl);
+    };
+    window.addEventListener('pagehide', () => { kioskSessionRoot.hidden = true; });
+    window.addEventListener('pageshow', event => { if (event.persisted) reset(); });
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && Date.now() - lastActivity >= timeoutMs) reset();
+    });
 
     const restartInactivityTimer = () => {
-        if (!resetUrl || !timeoutMs) return;
-        if (inactivityTimer) {
-            clearTimeout(inactivityTimer);
-        }
-        inactivityTimer = setTimeout(() => {
-            window.location.href = resetUrl;
-        }, timeoutMs);
+        const now = Date.now();
+        if (now - lastActivity >= timeoutMs) return reset();
+        lastActivity = now;
+        clearTimeout(inactivityTimer);
+        inactivityTimer = setTimeout(reset, timeoutMs);
+
+        // Only real interactions extend the current lookup, never a background timer.
+        const key = kioskSessionRoot.dataset.activityKey;
+        const form = document.getElementById('kioskLookupForm');
+        if (!key || !form || now - lastRefresh < timeoutMs / 3) return;
+        lastRefresh = now;
+        const body = new FormData();
+        body.set('activity_key', key);
+        body.set(form.dataset.csrfName, form.dataset.csrfToken);
+        fetch(kioskSessionRoot.dataset.activityUrl, {
+            method: 'POST', body, headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        }).then(response => response.json()).then(data => {
+            if (!data.success && kioskSessionRoot.dataset.activityKey === key) reset();
+        }).catch(() => {
+            if (kioskSessionRoot.dataset.activityKey === key) reset();
+        });
     };
 
-    ['pointerdown', 'pointermove', 'keydown', 'scroll', 'touchstart'].forEach((eventName) => {
+    ['pointerdown', 'keydown', 'scroll', 'touchstart', 'input'].forEach(eventName => {
         window.addEventListener(eventName, restartInactivityTimer, { passive: true });
     });
     restartInactivityTimer();
