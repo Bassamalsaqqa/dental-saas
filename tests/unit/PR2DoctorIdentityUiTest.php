@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit;
 
+use Tests\Support\MobileRender;
 use App\Libraries\ProviderDisplayLabel;
 use App\Services\ProviderDirectoryService;
 use Tests\Support\PhaseBFixture;
@@ -81,6 +82,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
 
             $this->resetRenderer();
             $html = view('appointment/create', $data);
+            MobileRender::save('create', $locale, $html, $this->providers);
             $doc = new \DOMDocument();
             @$doc->loadHTML('<?xml encoding="UTF-8">' . $html);
             $xpath = new \DOMXPath($doc);
@@ -162,6 +164,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
 
             $this->resetRenderer();
             $html = view('appointment/edit', $data);
+            MobileRender::save('edit', $locale, $html, $this->providers);
             $doc = new \DOMDocument();
             @$doc->loadHTML('<?xml encoding="UTF-8">' . $html);
             $xpath = new \DOMXPath($doc);
@@ -263,6 +266,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
 
             $modalOptions = $xpathModal->query('//select[@name="provider_user_id"]/option[@value!=""]');
             $this->assertSame(4, $modalOptions->length);
+            MobileRender::save('quick', $locale, $docModal->saveHTML($modalOptions->item(0)->parentNode), $this->providers);
             $modalTexts = [];
             foreach ($modalOptions as $opt) {
                 $txt = trim($opt->textContent);
@@ -312,6 +316,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
 
             $drawerOptions = $xpathDrawer->query('//select[@name="provider_user_id"]/option[@value!=""]');
             $this->assertSame(4, $drawerOptions->length);
+            MobileRender::save('drawer', $locale, $docDrawer->saveHTML($drawerOptions->item(0)->parentNode), $this->providers);
             $selectedDrawer = $xpathDrawer->query('//select[@name="provider_user_id"]/option[@selected]');
             $this->assertSame(1, $selectedDrawer->length);
             $this->assertSame((string) $this->providers[3], $selectedDrawer->item(0)->getAttribute('value'));
@@ -348,6 +353,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
                 'selected_date' => '2026-11-09',
             ]);
             self::assertStringNotContainsString('data-dayboard-legacy-column="1"', $assigned);
+            MobileRender::save('calendar', $locale, $assigned, $this->providers);
             $this->resetRenderer();
             $dayboardHtml = view('appointment/partials/doctor_dayboard', [
                 'booking_context' => $this->bookingContext,

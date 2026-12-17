@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Tests\Unit;
 
 use Tests\Support\PhaseBFixture;
+use Tests\Support\MobileRender;
 
 /** Actual view rendering; fixtures contain synthetic data only and need no remote assets. */
 final class ScheduleImpactUiRenderingTest extends PhaseBFixture
@@ -53,7 +54,7 @@ final class ScheduleImpactUiRenderingTest extends PhaseBFixture
             $refresh = $xpath->query('//form[@id="schedule-impact-apply"]//button[@name="refresh_preview"]');
             $this->assertSame(1, $refresh->length);
             $this->assertTrue($refresh->item(0)->hasAttribute('formnovalidate'));
-            $this->writeBrowserFixture($doc, $data, 'preview', $locale);
+            $this->writeBrowserFixture($doc, $html, $data, 'preview', $locale);
         }
     }
 
@@ -77,7 +78,7 @@ final class ScheduleImpactUiRenderingTest extends PhaseBFixture
             $this->assertSame(1, $review->length);
             $this->assertSame('post', strtolower($review->item(0)->getAttribute('method')));
             $this->assertSame(1, $xpath->query('//main//input[@name="proposed_dto_json"]')->length);
-            $this->writeBrowserFixture($doc, $data, 'recheck', $locale);
+            $this->writeBrowserFixture($doc, $html, $data, 'recheck', $locale);
         }
     }
 
@@ -176,7 +177,7 @@ final class ScheduleImpactUiRenderingTest extends PhaseBFixture
         $this->assertStringNotContainsString('DoctorScheduleSettings.', $text);
     }
 
-    private function writeBrowserFixture(\DOMDocument $doc, array $data, string $surface, string $locale): void
+    private function writeBrowserFixture(\DOMDocument $doc, string $render, array $data, string $surface, string $locale): void
     {
         $xpath = new \DOMXPath($doc);
         $main = $xpath->query('//main')->item(0);
@@ -188,6 +189,7 @@ final class ScheduleImpactUiRenderingTest extends PhaseBFixture
             'before_reason'=>$data['report']['items'][0]['before_outcome']['reason'],
             'after_reason'=>$data['report']['items'][0]['after_outcome']['reason'],
             'retain_reason'=>$data['retained_exceptions'][700001]['reason']];
+        MobileRender::save($surface, $locale, $render, $metadata + ['proposal'=>$data['proposed_dto_json']]);
         $json = json_encode($metadata,JSON_THROW_ON_ERROR|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT);
         $css = 'file:///'.str_replace('\\','/',ROOTPATH).'public/assets/css/tailwind.css';
         $dir = $locale === 'ar' ? 'rtl' : 'ltr';
