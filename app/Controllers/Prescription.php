@@ -199,6 +199,9 @@ class Prescription extends BaseController
         } catch (\DomainException $e) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
+        if (!$appointmentContext && old('patient_id', null, false) !== null) {
+            $selectedPatient = $this->resolveActiveClinicPatient((int) $clinicId, old('patient_id', null, false));
+        }
         $returnTo = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']);
         if ($appointmentContext) {
             $returnTo = 'appointment/' . (int) $appointmentContext['id'];
@@ -234,7 +237,9 @@ class Prescription extends BaseController
             'expiry_date' => 'permit_empty|valid_date',
         ];
 
-        if (!$this->validate($rules)) {
+        if (!$this->validate($rules, [
+            'instructions' => ['min_length' => 'Prescription.instructions_min_length'],
+        ])) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
@@ -377,6 +382,9 @@ class Prescription extends BaseController
         }
 
         $patient = $this->patientModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($prescription['patient_id']);
+        if ($prescription['source_appointment_id'] === null && old('patient_id', null, false) !== null) {
+            $patient = $this->resolveActiveClinicPatient((int) $clinicId, old('patient_id', null, false));
+        }
         if (!$patient && $prescription['source_appointment_id'] !== null) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Prescription not found');
         }
@@ -416,7 +424,9 @@ class Prescription extends BaseController
             'status' => 'required|in_list[active,expired,cancelled,pending]',
         ];
 
-        if (!$this->validate($rules)) {
+        if (!$this->validate($rules, [
+            'instructions' => ['min_length' => 'Prescription.instructions_min_length'],
+        ])) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 

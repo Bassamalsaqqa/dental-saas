@@ -1,6 +1,6 @@
 <?php
 include APPPATH.'Views/layouts/partials/studio_icons.php';
-$editing=!empty($editing);$prescription=$prescription??[];$patient=$selected_patient??($patients[0]??[]);$patientId=(string)old('patient_id',$prescription['patient_id']??$patient['id']??'');
+$editing=!empty($editing);$prescription=$prescription??[];$patient=$selected_patient??($patients[0]??[]);$patientId=(string)($patient['id']??'');
 $medicines=old('medicines', null, false);if(!is_array($medicines))$medicines=\App\Services\PrescriptionMedicines::rows($prescription);if(!$medicines)$medicines=[['name'=>'','dosage'=>'','frequency'=>'','duration'=>'']];
 ?>
 <?php if (!$editing && isset($visit['id'])): ?><input type="hidden" name="appointment_id" value="<?= (int) $visit['id'] ?>"><?php endif ?>
@@ -9,9 +9,9 @@ $medicines=old('medicines', null, false);if(!is_array($medicines))$medicines=\Ap
     'existing' => $editing ? $prescription : null, 'locked' => !empty($doctorLocked),
 ]) ?>
 
-<section class="form-section"><header><h2><?= esc(lang('Studio.patientIdentity')) ?></h2></header><div class="form-field"><?php if ($editing && !empty($prescription['source_appointment_id'])): ?>
-<input type="hidden" name="patient_id" value="<?= (int) $prescription['patient_id'] ?>">
-<strong><?= esc(trim(($patient['first_name'] ?? '').' '.($patient['last_name'] ?? '')) ?: '#'.(int) $prescription['patient_id']) ?></strong>
+<section class="form-section"><header><h2><?= esc(lang('Studio.patientIdentity')) ?></h2></header><div class="form-field"><?php if (!empty($visit['id']) || !empty($prescription['source_appointment_id'])): ?>
+<input type="hidden" name="patient_id" value="<?= (int) $patientId ?>">
+<strong><?= esc(trim(($patient['first_name'] ?? '').' '.($patient['last_name'] ?? '')) ?: '#'.(int) $patientId) ?></strong>
 <?php else: ?><label for="patientSelect"><?= esc(lang('Prescription.patient_required')) ?></label><select name="patient_id" id="patientSelect" required data-studio-patient-picker data-search-empty="<?= esc(lang('Studio.searchEmpty'),'attr') ?>" data-search-loading="<?= esc(lang('Studio.loadingList'),'attr') ?>" data-search-failed="<?= esc(lang('Studio.searchFail'),'attr') ?>" data-url="<?= base_url('api/search/patients') ?>" data-placeholder="<?= esc(lang('Prescription.search_patients_placeholder'),'attr') ?>"><option value=""><?= esc(lang('Prescription.select_patient')) ?></option><?php if($patientId!==''): ?><option value="<?= esc($patientId,'attr') ?>" selected><?= esc($patient&&(string)($patient['id']??'')===$patientId?trim(($patient['first_name']??'').' '.($patient['last_name']??'')).' · '.($patient['phone']??$patientId):lang('Studio.patientNumber',['id'=>$patientId])) ?></option><?php endif; ?></select><?php endif ?></div></section>
 <section class="form-section"><header class="care-actions"><h2><?= esc(lang('Prescription.medicines')) ?></h2><button class="button secondary" id="add-medicine" type="button"><?= esc(lang('Prescription.add_medicine')) ?></button></header><div id="medicines-container">
 <?php foreach(array_values($medicines) as $index=>$medicine): ?><div class="medicine-item" data-medicine-row>
@@ -19,4 +19,6 @@ $medicines=old('medicines', null, false);if(!is_array($medicines))$medicines=\Ap
 <section class="form-section"><header><h2><?= esc(lang('Studio.prescriptionInstructions')) ?></h2></header><div class="prescription-date-grid">
 <?php foreach(['prescribed_date'=>'prescribed_date_required','expiry_date'=>'expiry_date'] as $name=>$label): ?><div class="form-field"><label for="rx-<?= $name ?>"><?= esc(lang('Prescription.'.$label)) ?></label><input id="rx-<?= $name ?>" type="date" name="<?= $name ?>" value="<?= esc(old($name,$prescription[$name]??($name==='prescribed_date'?date('Y-m-d'):date('Y-m-d',strtotime('+30 days')))),'attr') ?>" <?= $name==='prescribed_date'?'required':'' ?>></div><?php endforeach; ?>
 <?php if($editing): ?><div class="form-field"><label for="rx-status"><?= esc(lang('Prescription.status_required')) ?></label><select id="rx-status" name="status" required><?php foreach(['active','expired','cancelled','pending'] as $value): ?><option value="<?= $value ?>" <?= old('status',$prescription['status']??'active')===$value?'selected':'' ?>><?= esc(lang('Prescription.status_'.$value)) ?></option><?php endforeach; ?></select></div><?php endif; ?></div>
-<div class="form-field rx-instructions"><label for="rx-instructions"><?= esc(lang('Prescription.instructions')) ?></label><textarea id="rx-instructions" name="instructions" minlength="10" rows="4"><?= esc(old('instructions',$prescription['instructions']??'', false)) ?></textarea></div></section>
+<div class="form-field rx-instructions"><label for="rx-instructions"><?= esc(lang('Prescription.instructions')) ?></label><textarea id="rx-instructions" name="instructions" rows="4" <?php if (isset($errors['instructions'])): ?>autofocus aria-invalid="true" aria-describedby="rx-instructions-error"<?php endif ?>><?= esc(old('instructions',$prescription['instructions']??'', false)) ?></textarea>
+<?php if (isset($errors['instructions'])): ?><span id="rx-instructions-error"><?= esc($errors['instructions']) ?></span><?php endif ?>
+</div></section>

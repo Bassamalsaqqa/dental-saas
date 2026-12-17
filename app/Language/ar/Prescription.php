@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'instructions_min_length' => 'أدخل {param} أحرف على الأقل في التعليمات أو اترك الحقل فارغًا.',
     'na' => 'غير متوفر',
     'unknown' => 'غير معروف',
     'doctor_prefix' => 'د.',

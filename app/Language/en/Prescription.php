@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'instructions_min_length' => 'Enter at least {param} characters for instructions or leave the field blank.',
     'na' => 'N/A',
     'unknown' => 'Unknown',
     'doctor_prefix' => 'Dr.',

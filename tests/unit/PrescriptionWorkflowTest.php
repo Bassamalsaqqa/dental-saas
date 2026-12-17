@@ -50,10 +50,58 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
 
     private function submit(string $url, array $data)
     {
+        service("validation")->reset();
         $hash = service('security')->getHash();
         $config = config('Security');
         return $this->withSession(session()->get())->withHeaders(['Cookie'=>$config->cookieName.'='.$hash,
             'X-CSRF-TOKEN'=>$hash])->post($url, $data + [$config->tokenName=>$hash]);
+    }
+
+    public function testRejectedPatientChangeAndRetry(): void
+    {
+        $ids = [];
+        foreach (['Chosen','Deleted','Foreign'] as $name) {
+            $this->db->table('patients')->insert([
+                'clinic_id'=>$name === 'Foreign' ? $this->otherClinic : $this->clinic,
+                'patient_id'=>$this->prefix.$name, 'first_name'=>$name, 'last_name'=>'Example',
+                'gender'=>'other', 'status'=>'active', 'created_by'=>$this->actor,
+                'deleted_at'=>$name === 'Deleted' ? date('Y-m-d H:i:s') : null,
+            ]);
+            $ids[$name] = (string)$this->db->insertID();
+        }
+        $medicine = ['name'=>'One & ثان','dosage'=>'Dose & 1','frequency'=>'Daily','duration'=>'Week'];
+        $data = ['patient_id'=>$ids['Chosen'], 'treating_user_id'=>(string)$this->providers[0],
+            'original_treating_user_id'=>(string)$this->providers[0], 'status'=>'active',
+            'prescribed_date'=>'2026-12-01','expiry_date'=>'2026-12-31','medicines'=>[3=>$medicine],'instructions'=>'A&B'];
+        $read = fn() => $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->get()->getRowArray();
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            foreach ([false,true] as $edit) {
+                $before = $read();
+                $path = $edit ? '/prescription/'.$before['id'] : '/prescription';
+                $post = $path.($edit ? '/update' : '/store');
+                $form = $path.($edit ? '/edit' : '/create?patient_id='.$this->patient);
+                foreach (['Deleted','Foreign','Chosen'] as $name) {
+                    $this->submit($post, ['patient_id'=>$ids[$name]] + $data)->assertRedirect();
+                    self::assertSame($before, $read());
+                    $html = $this->withSession($_SESSION)->get($form)->response()->getBody();
+                    self::assertStringContainsString(lang('Prescription.instructions_min_length', ['param'=>10], $locale), $html);
+                    self::assertStringContainsString('autofocus aria-invalid="true"', $html);
+                    self::assertStringContainsString('>A&amp;B</textarea>', $html);
+                    self::assertStringContainsString('value="'.esc($medicine['dosage'],'attr').'"', $html);
+                    self::assertStringNotContainsString('Deleted Example', $html);
+                    self::assertStringNotContainsString('Foreign Example', $html);
+                    if ($name === 'Chosen') {
+                        self::assertStringContainsString('value="'.$ids[$name].'" selected>Chosen Example', $html);
+                    }
+                }
+                $this->submit($post, ['instructions'=>'Use after meals', 'patient_id'=>$edit ? $ids['Chosen'] : (string)$this->patient] + $data)->assertRedirect();
+                self::assertNotNull($read(), (string)session()->getFlashdata("error").json_encode(session()->getFlashdata("errors")));
+                self::assertSame($edit ? (int)$ids['Chosen'] : $this->patient, (int)$read()['patient_id']);
+                self::assertSame([$medicine], json_decode($read()['medication_name'], true));
+            }
+            $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->delete();
+        }
     }
 
     public function testAttributedCreateEditAndPrint(): void

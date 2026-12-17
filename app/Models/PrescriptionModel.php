@@ -62,7 +62,7 @@ class PrescriptionModel extends TenantAwareModel
             'min_length' => 'Medication data must be valid'
         ],
         'instructions' => [
-            'min_length' => 'Instructions must be at least 10 characters long if provided'
+            'min_length' => 'Prescription.instructions_min_length'
         ],
         'prescribed_date' => [
             'required' => 'Prescribed date is required',
