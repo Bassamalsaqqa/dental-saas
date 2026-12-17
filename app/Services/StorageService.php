@@ -143,6 +143,94 @@ class StorageService
         return $attachment;
     }
 
+    /** Only committed attachment metadata makes a private report downloadable. */
+    public function storeReport(\Generator $chunks, string $fileName, int $clinicId, string $format): array
+    {
+        $purpose = 'report_' . $format;
+        $mime = match ($format) {
+            'html' => 'text/html',
+            'csv', 'excel' => 'text/csv',
+        };
+        $this->planGuard->assertFeature($clinicId, 'exports.enabled');
+        $tenant = 'clinic_' . $clinicId;
+        $directory = $this->basePath . DIRECTORY_SEPARATOR . $tenant;
+        if ((!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory))
+            || is_link($directory) || is_link($this->basePath)) {
+            throw new \RuntimeException('Report directory unavailable.');
+        }
+
+        $db = db_connect();
+        $name = bin2hex(random_bytes(16)) . '_' . basename($fileName);
+        $path = $directory . DIRECTORY_SEPARATOR . $name;
+        $stream = fopen($path, 'xb');
+        if (!$stream) {
+            throw new \RuntimeException('Report creation failed.');
+        }
+        $identity = fstat($stream);
+        $remove = true;
+        try {
+            $bytes = 0;
+            $hash = hash_init('md5');
+            try {
+                if (!$identity || !chmod($path, 0600)) {
+                    throw new \RuntimeException('Report permissions failed.');
+                }
+                foreach ($chunks as $chunk) {
+                    $length = strlen($chunk);
+                    for ($offset = 0; $offset < $length; $offset += $written) {
+                        $written = fwrite($stream, substr($chunk, $offset));
+                        if (!$written) {
+                            throw new \RuntimeException('Report write failed.');
+                        }
+                    }
+                    hash_update($hash, $chunk);
+                    $bytes += $length;
+                }
+                if (!$bytes || !fflush($stream) || !fsync($stream) || fstat($stream)['size'] !== $bytes) {
+                    throw new \RuntimeException('Incomplete report.');
+                }
+            } finally {
+                if (!fclose($stream)) {
+                    throw new \RuntimeException('Report close failed.');
+                }
+            }
+
+            $this->planGuard->assertQuota($clinicId, 'exports', 1);
+            $entity = ['entity_type'=>'report', 'entity_id'=>0, 'purpose'=>$purpose];
+            $this->planGuard->assertQuota($clinicId, 'storage_gb', $bytes, $entity);
+            if ($db->transDepth !== 0 || !$db->transBegin()) {
+                throw new \RuntimeException('Report metadata transaction unavailable.');
+            }
+            // Keep the file if the database cannot confirm rollback or commit.
+            $remove = false;
+            try {
+                $id = $this->attachmentModel->insert($entity + [
+                    'clinic_id'=>$clinicId, 'file_name'=>$name, 'original_name'=>$fileName,
+                    'file_path'=>$tenant . DIRECTORY_SEPARATOR . $name, 'mime_type'=>$mime,
+                    'file_size'=>$bytes, 'file_hash'=>hash_final($hash), 'created_by'=>session()->get('user_id') ?? 0,
+                ]);
+                $attachment = $id ? $this->attachmentModel->find($id) : null;
+                if (!$attachment || !$db->transStatus()) {
+                    throw new \RuntimeException('Report metadata unavailable.');
+                }
+            } catch (\Throwable $error) {
+                $remove = $db->transRollback();
+                throw $error;
+            }
+            if (!$db->transCommit()) {
+                throw new \RuntimeException('Report metadata commit unconfirmed.');
+            }
+            return $attachment;
+        } finally {
+            clearstatcache(true, $path);
+            $current = $remove ? @lstat($path) : false;
+            if ($current && (!$identity || $current['dev'] !== $identity['dev']
+                || $current['ino'] !== $identity['ino'] || !@unlink($path))) {
+                log_message('error', 'Private report cleanup failed.');
+            }
+        }
+    }
+
     /**
      * Get the absolute path for a file attachment
      */

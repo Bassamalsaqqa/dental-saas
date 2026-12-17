@@ -550,12 +550,19 @@ class Reports extends BaseController
 
     private function csvLine(array $cells): string
     {
-        $fp = fopen('php://temp', 'r+');
-        fputcsv($fp, array_map(fn($cell) => $this->csvCell($cell), $cells));
-        rewind($fp);
-        $line = stream_get_contents($fp) ?: '';
-        fclose($fp);
-        return $line;
+        $fp = fopen('php://memory', 'w+');
+        if (!$fp) {
+            throw new \RuntimeException('CSV buffer unavailable.');
+        }
+        try {
+            $length = fputcsv($fp, array_map($this->csvCell(...), $cells), ',', '"', '');
+            if (!$length || !rewind($fp) || strlen($line = stream_get_contents($fp)) !== $length) {
+                throw new \RuntimeException('CSV encoding failed.');
+            }
+            return $line;
+        } finally {
+            fclose($fp);
+        }
     }
 
     public function index()
@@ -762,27 +769,18 @@ class Reports extends BaseController
             $compareWindow = ($filters['compare_mode'] ?? 'none') === 'previous_period'
                 ? ['start_date' => $filters['compare_start_date'], 'end_date' => $filters['compare_end_date']]
                 : null;
-            $data['reports'] = $reportType === 'overview'
-                ? $this->getOverviewReports($startDate, $endDate, $compareWindow) : [];
-
-            // Exports use the entire filtered period, independent of browser pagination.
-            if ($reportType !== 'overview') {
-                $data['reports'][$reportType] = $this->detailQuery($reportType, $filters)
-                    ->orderBy('id', 'DESC')->get()->getResultArray();
-            }
-
-            if ($format === 'pdf') {
-                $attachment = $this->generatePDF($data);
-            } elseif ($format === 'excel') {
-                $attachment = $this->generateExcel($data);
-            } else {
-                $attachment = $this->generateCSV($data);
-            }
+            $extension = $format === 'pdf' ? 'html' : 'csv';
+            $attachment = $this->storageService->storeReport(
+                $this->reportChunks($data, $filters, $compareWindow, $extension),
+                'report_' . $reportType . '_' . date('Y-m-d') . '.' . $extension,
+                (int) $clinicId,
+                $format === 'pdf' ? 'html' : $format
+            );
 
             return redirect()->to(base_url('file/download/' . $attachment['id']));
         } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
             throw $e;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             log_message('error', 'Export error: ' . $e->getMessage());
             
             // Return a simple error response
@@ -1309,71 +1307,49 @@ class Reports extends BaseController
         return $query->groupBy('status')->findAll();
     }
 
-    private function generatePDF($data)
+    private function reportChunks(array $data, array $filters, ?array $compareWindow, string $extension): \Generator
     {
-        $clinicId = session()->get('active_clinic_id');
-        // Placeholder: stores HTML until a real PDF renderer is integrated.
-        $html = $this->generateReportHTML($data);
-        
-        // Persist artifact
-        $fileName = 'report_' . $data['report_type'] . '_' . date('Y-m-d') . '.html';
-        $attachment = $this->storageService->storeExport(
-            $html, 
-            $fileName, 
-            'text/html', 
-            $clinicId, 
-            'report', 
-            0, 
-            'report_html'
-        );
-        
-        return $attachment;
+        if ($this->db->transDepth !== 0
+            || !$this->db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+            || !$this->db->transBegin()) {
+            throw new \RuntimeException('Report snapshot unavailable.');
+        }
+        try {
+            $type = $filters['report_type'];
+            $data['reports'] = $type === 'overview'
+                ? $this->getOverviewReports($filters['start_date'], $filters['end_date'], $compareWindow)
+                : [$type => $this->exportRows($filters)];
+            yield from $extension === 'html' ? $this->generateReportHTML($data) : $this->generateReportCSV($data);
+            if (!$this->db->transStatus() || !$this->db->transCommit()) {
+                throw new \RuntimeException('Report snapshot failed.');
+            }
+        } finally {
+            if ($this->db->transDepth > 0) {
+                $this->db->transRollback();
+            }
+        }
     }
 
-    private function generateExcel($data)
+    private function exportRows(array $filters): \Generator
     {
-        $clinicId = session()->get('active_clinic_id');
-        // CSV-compatible export (Excel-readable) until XLSX support is added.
-        $csv = $this->generateReportCSV($data);
-        
-        // Persist artifact
-        $fileName = 'report_' . $data['report_type'] . '_' . date('Y-m-d') . '.csv';
-        $attachment = $this->storageService->storeExport(
-            $csv, 
-            $fileName, 
-            'text/csv', 
-            $clinicId, 
-            'report', 
-            0, 
-            'report_excel'
-        );
-        
-        return $attachment;
+        $before = null;
+        $size = 200;
+        do {
+            $query = $this->detailQuery($filters['report_type'], $filters);
+            if ($before !== null) {
+                $query->where('id <', $before);
+            }
+            $rows = $query->orderBy('id', 'DESC')->get($size)->getResultArray();
+            foreach ($rows as $row) {
+                $before = $row['id'];
+                yield $row;
+            }
+        } while (count($rows) === $size);
     }
 
-    private function generateCSV($data)
+    private function generateReportHTML(array $data): \Generator
     {
-        $clinicId = session()->get('active_clinic_id');
-        $csv = $this->generateReportCSV($data);
-        
-        // Persist artifact
-        $fileName = 'report_' . $data['report_type'] . '_' . date('Y-m-d') . '.csv';
-        $attachment = $this->storageService->storeExport(
-            $csv, 
-            $fileName, 
-            'text/csv', 
-            $clinicId, 
-            'report', 
-            0, 
-            'report_csv'
-        );
-        
-        return $attachment;
-    }
-
-    private function generateReportHTML($data)
-    {
-        $html = '<!DOCTYPE html>
+        yield '<!DOCTYPE html>
 <html>
 <head>
     <meta charset="UTF-8">
@@ -1401,25 +1377,25 @@ class Reports extends BaseController
     </div>';
 
         if (isset($data['reports']['summary'])) {
-            $html .= '<div class="section">
+            yield '<div class="section">
                 <h2>Summary</h2>
                 <div class="summary">';
             
             foreach ($data['reports']['summary'] as $key => $value) {
                 $label = ucwords(str_replace('_', ' ', (string) $key));
-                $displayValue = $value === null ? lang('Finance.providerCurrencyUnavailable') : (is_array($value) ? json_encode($value, JSON_UNESCAPED_UNICODE) : (is_numeric($value) ? number_format((float) $value, 2) : (string) $value));
-                $html .= '<div class="summary-item">
+                $displayValue = $value === null ? lang('Finance.providerCurrencyUnavailable') : (is_iterable($value) ? json_encode($value, JSON_UNESCAPED_UNICODE) : (is_numeric($value) ? number_format((float) $value, 2) : (string) $value));
+                yield '<div class="summary-item">
                     <h3>' . $this->html($label) . '</h3>
                     <p>' . $this->html($displayValue) . '</p>
                 </div>';
             }
             
-            $html .= '</div></div>';
+            yield '</div></div>';
         }
 
         // Add detailed data tables
-        if (isset($data['reports']['patients']) && is_array($data['reports']['patients'])) {
-            $html .= '<div class="section">
+        if (isset($data['reports']['patients']) && is_iterable($data['reports']['patients'])) {
+            yield '<div class="section">
                 <h2>Patients</h2>
                 <table>
                     <thead>
@@ -1434,7 +1410,7 @@ class Reports extends BaseController
                     <tbody>';
             
             foreach ($data['reports']['patients'] as $patient) {
-                $html .= '<tr>
+                yield '<tr>
                     <td>' . $this->html((string) ($patient['id'] ?? '')) . '</td>
                     <td>' . $this->html(trim((string) (($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')))) . '</td>
                     <td>' . $this->html((string) ($patient['phone'] ?? '')) . '</td>
@@ -1443,11 +1419,11 @@ class Reports extends BaseController
                 </tr>';
             }
             
-            $html .= '</tbody></table></div>'; 
+            yield '</tbody></table></div>';
         }
 
-        if (isset($data['reports']['examinations']) && is_array($data['reports']['examinations'])) {
-            $html .= '<div class="section">
+        if (isset($data['reports']['examinations']) && is_iterable($data['reports']['examinations'])) {
+            yield '<div class="section">
                 <h2>Examinations</h2>
                 <table>
                     <thead> 
@@ -1462,7 +1438,7 @@ class Reports extends BaseController
                     <tbody>';
             
             foreach ($data['reports']['examinations'] as $exam) {
-                $html .= '<tr>
+                yield '<tr>
                     <td>' . $this->html((string) ($exam['id'] ?? '')) . '</td>
                     <td>' . $this->html((string) ($exam['patient_id'] ?? '')) . '</td>
                     <td>' . $this->html((string) ($exam['examination_type'] ?? '')) . '</td>
@@ -1471,11 +1447,11 @@ class Reports extends BaseController
                 </tr>';
             }
             
-            $html .= '</tbody></table></div>';
+            yield '</tbody></table></div>';
         }
 
-        if (isset($data['reports']['appointments']) && is_array($data['reports']['appointments'])) {
-            $html .= '<div class="section">
+        if (isset($data['reports']['appointments']) && is_iterable($data['reports']['appointments'])) {
+            yield '<div class="section">
                 <h2>Appointments</h2>
                 <table>
                     <thead>
@@ -1493,7 +1469,7 @@ class Reports extends BaseController
                     <tbody>';
             
             foreach ($data['reports']['appointments'] as $appointment) {
-                $html .= '<tr>
+                yield '<tr>
                     <td>' . $this->html((string) ($appointment['id'] ?? '')) . '</td>
                     <td>' . $this->html((string) ($appointment['patient_id'] ?? '')) . '</td>
                     <td>' . $this->html((string) ($appointment['appointment_date'] ?? '')) . '</td>
@@ -1505,11 +1481,11 @@ class Reports extends BaseController
                 </tr>';
             }
             
-            $html .= '</tbody></table></div>';
+            yield '</tbody></table></div>';
         }
 
-        if (isset($data['reports']['transactions']) && is_array($data['reports']['transactions'])) {
-            $html .= '<div class="section">
+        if (isset($data['reports']['transactions']) && is_iterable($data['reports']['transactions'])) {
+            yield '<div class="section">
                 <h2>' . $this->html(lang('TenantMisc.financialTransactions')) . '</h2>
                 <table>
                     <thead>
@@ -1531,7 +1507,7 @@ class Reports extends BaseController
                 if ($subject === '') {
                     $subject = (string) ($transaction['counterparty_name'] ?? '');
                 }
-                $html .= '<tr>
+                yield '<tr>
                     <td>' . $this->html((string) ($transaction['report_date'] ?? '')) . '</td>
                     <td>' . $this->html((string) ($transaction['created_at'] ?? '')) . '</td>
                     <td>' . $this->html((string) ($transaction['transaction_id'] ?? '')) . '</td>
@@ -1543,52 +1519,50 @@ class Reports extends BaseController
                 </tr>';
             }
             
-            $html .= '</tbody></table></div>';
+            yield '</tbody></table></div>';
         }
 
         if (isset($data['reports']['treatments'])) {
-            $html .= '<h2>Treatments</h2><table><thead><tr><th>ID</th><th>Patient ID</th><th>Type</th><th>Start</th><th>Status</th></tr></thead><tbody>';
+            yield '<h2>Treatments</h2><table><thead><tr><th>ID</th><th>Patient ID</th><th>Type</th><th>Start</th><th>Status</th></tr></thead><tbody>';
             foreach ($data['reports']['treatments'] as $row) {
-                $html .= '<tr>';
+                yield '<tr>';
                 foreach (['id', 'patient_id', 'treatment_type', 'start_date', 'status'] as $key) {
-                    $html .= '<td>' . $this->html((string) ($row[$key] ?? '')) . '</td>';
+                    yield '<td>' . $this->html((string) ($row[$key] ?? '')) . '</td>';
                 }
-                $html .= '</tr>';
+                yield '</tr>';
             }
-            $html .= '</tbody></table>';
+            yield '</tbody></table>';
         }
-        $html .= '</body></html>';
+        yield '</body></html>';
         
-        return $html;
     }
 
-    private function generateReportCSV($data)
+    private function generateReportCSV(array $data): \Generator
     {
-        $csv = '';
-        $csv .= $this->csvLine(['Dental Practice Report']);
-        $csv .= $this->csvLine(['Generated on', date('Y-m-d H:i:s')]);
-        $csv .= $this->csvLine(['Report Type', ucfirst((string) ($data['report_type'] ?? 'overview'))]);
-        $csv .= $this->csvLine(['Date Range', (string) ($data['start_date'] ?? ''), (string) ($data['end_date'] ?? '')]);
-        $csv .= "\n";
+        yield $this->csvLine(['Dental Practice Report']);
+        yield $this->csvLine(['Generated on', date('Y-m-d H:i:s')]);
+        yield $this->csvLine(['Report Type', ucfirst((string) ($data['report_type'] ?? 'overview'))]);
+        yield $this->csvLine(['Date Range', (string) ($data['start_date'] ?? ''), (string) ($data['end_date'] ?? '')]);
+        yield "\n";
 
         if (isset($data['reports']['summary'])) {
-            $csv .= $this->csvLine(['SUMMARY']);
-            $csv .= $this->csvLine(['Metric', 'Value']);
+            yield $this->csvLine(['SUMMARY']);
+            yield $this->csvLine(['Metric', 'Value']);
             
             foreach ($data['reports']['summary'] as $key => $value) {
                 $label = ucwords(str_replace('_', ' ', $key));
-                $csv .= $this->csvLine([$label, is_numeric($value) ? number_format((float) $value, 2, '.', '') : (string) $value]);
+                yield $this->csvLine([$label, is_numeric($value) ? number_format((float) $value, 2, '.', '') : (string) $value]);
             }
-            $csv .= "\n";
+            yield "\n";
         }
 
         // Add detailed data based on report type
-        if (isset($data['reports']['patients']) && is_array($data['reports']['patients'])) {
-            $csv .= $this->csvLine(['PATIENTS']);
-            $csv .= $this->csvLine(['ID', 'First Name', 'Last Name', 'Phone', 'Email', 'Created Date']);
+        if (isset($data['reports']['patients']) && is_iterable($data['reports']['patients'])) {
+            yield $this->csvLine(['PATIENTS']);
+            yield $this->csvLine(['ID', 'First Name', 'Last Name', 'Phone', 'Email', 'Created Date']);
             
             foreach ($data['reports']['patients'] as $patient) {
-                $csv .= $this->csvLine([
+                yield $this->csvLine([
                     $patient['id'] ?? '',
                     $patient['first_name'] ?? '',
                     $patient['last_name'] ?? '',
@@ -1599,12 +1573,12 @@ class Reports extends BaseController
             }
         }
 
-        if (isset($data['reports']['examinations']) && is_array($data['reports']['examinations'])) {
-            $csv .= "\n" . $this->csvLine(['EXAMINATIONS']);
-            $csv .= $this->csvLine(['ID', 'Patient ID', 'Examination Type', 'Examination Date', 'Notes']);
+        if (isset($data['reports']['examinations']) && is_iterable($data['reports']['examinations'])) {
+            yield "\n" . $this->csvLine(['EXAMINATIONS']);
+            yield $this->csvLine(['ID', 'Patient ID', 'Examination Type', 'Examination Date', 'Notes']);
             
             foreach ($data['reports']['examinations'] as $exam) {
-                $csv .= $this->csvLine([
+                yield $this->csvLine([
                     $exam['id'] ?? '',
                     $exam['patient_id'] ?? '',
                     $exam['examination_type'] ?? '',
@@ -1614,12 +1588,12 @@ class Reports extends BaseController
             }
         }
 
-        if (isset($data['reports']['appointments']) && is_array($data['reports']['appointments'])) {
-            $csv .= "\n" . $this->csvLine(['APPOINTMENTS']);
-            $csv .= $this->csvLine(['ID', 'Patient ID', 'Appointment Date', 'Time', 'Schedule Revision', 'Appointment Type', 'Status', 'Notes']);
+        if (isset($data['reports']['appointments']) && is_iterable($data['reports']['appointments'])) {
+            yield "\n" . $this->csvLine(['APPOINTMENTS']);
+            yield $this->csvLine(['ID', 'Patient ID', 'Appointment Date', 'Time', 'Schedule Revision', 'Appointment Type', 'Status', 'Notes']);
             
             foreach ($data['reports']['appointments'] as $appointment) {
-                $csv .= $this->csvLine([
+                yield $this->csvLine([
                     $appointment['id'] ?? '',
                     $appointment['patient_id'] ?? '',
                     $appointment['appointment_date'] ?? '',
@@ -1632,9 +1606,9 @@ class Reports extends BaseController
             }
         }
 
-        if (isset($data['reports']['transactions']) && is_array($data['reports']['transactions'])) {
-            $csv .= "\n" . $this->csvLine([lang('TenantMisc.financialTransactions')]);
-            $csv .= $this->csvLine([
+        if (isset($data['reports']['transactions']) && is_iterable($data['reports']['transactions'])) {
+            yield "\n" . $this->csvLine([lang('TenantMisc.financialTransactions')]);
+            yield $this->csvLine([
                 lang('TenantMisc.reportDate'),
                 lang('TenantMisc.recordedAt'),
                 lang('TenantMisc.transaction'),
@@ -1650,7 +1624,7 @@ class Reports extends BaseController
                 if ($subject === '') {
                     $subject = (string) ($transaction['counterparty_name'] ?? '');
                 }
-                $csv .= $this->csvLine([
+                yield $this->csvLine([
                     $transaction['report_date'] ?? '',
                     $transaction['created_at'] ?? '',
                     $transaction['transaction_id'] ?? '',
@@ -1663,10 +1637,10 @@ class Reports extends BaseController
             }
         }
 
-        if (isset($data['reports']['ar_aging_summary']) && is_array($data['reports']['ar_aging_summary'])) {
+        if (isset($data['reports']['ar_aging_summary']) && is_iterable($data['reports']['ar_aging_summary'])) {
             $s = $data['reports']['ar_aging_summary'];
-            $csv .= "\n" . $this->csvLine([lang('TenantMisc.arAgingDistribution')]);
-            $csv .= $this->csvLine([lang('TenantMisc.bucket'), lang('TenantMisc.totalAmount')]);
+            yield "\n" . $this->csvLine([lang('TenantMisc.arAgingDistribution')]);
+            yield $this->csvLine([lang('TenantMisc.bucket'), lang('TenantMisc.totalAmount')]);
             foreach ([
                 'current' => lang('TenantMisc.current'),
                 'days_1_30' => lang('TenantMisc.days1to30'),
@@ -1675,13 +1649,13 @@ class Reports extends BaseController
                 'days_91_plus' => lang('TenantMisc.days91Plus'),
                 'total_balance_due' => lang('TenantMisc.totalAmount'),
             ] as $key => $label) {
-                $csv .= $this->csvLine([$label, $s[$key] ?? lang('Finance.historicalBalanceUnavailable')]);
+                yield $this->csvLine([$label, $s[$key] ?? lang('Finance.historicalBalanceUnavailable')]);
             }
         }
 
-        if (isset($data['reports']['ar_aging_detail']) && is_array($data['reports']['ar_aging_detail'])) {
-            $csv .= "\n" . $this->csvLine([lang('TenantMisc.arAgingDetail')]);
-            $csv .= $this->csvLine([
+        if (isset($data['reports']['ar_aging_detail']) && is_iterable($data['reports']['ar_aging_detail'])) {
+            yield "\n" . $this->csvLine([lang('TenantMisc.arAgingDetail')]);
+            yield $this->csvLine([
                 lang('TenantMisc.invoice'),
                 lang('TenantMisc.patient'),
                 lang('TenantMisc.dueDate'),
@@ -1690,7 +1664,7 @@ class Reports extends BaseController
                 lang('TenantMisc.balanceDue'),
             ]);
             foreach ($data['reports']['ar_aging_detail'] as $row) {
-                $csv .= $this->csvLine([
+                yield $this->csvLine([
                     $row['transaction_id'] ?? ('#' . ($row['id'] ?? '')),
                     trim((string) (($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''))),
                     $row['due_date'] ?? '',
@@ -1701,11 +1675,11 @@ class Reports extends BaseController
             }
         }
 
-        if (isset($data['reports']['provider_payout_breakdown']) && is_array($data['reports']['provider_payout_breakdown'])) {
-            $csv .= "\n" . $this->csvLine(['PROVIDER PAYOUT BREAKDOWN']);
-            $csv .= $this->csvLine(['Provider', 'Payout Count', 'Gross', 'Provider Share', 'Provider Paid', 'Provider Balance', 'Currency']);
+        if (isset($data['reports']['provider_payout_breakdown']) && is_iterable($data['reports']['provider_payout_breakdown'])) {
+            yield "\n" . $this->csvLine(['PROVIDER PAYOUT BREAKDOWN']);
+            yield $this->csvLine(['Provider', 'Payout Count', 'Gross', 'Provider Share', 'Provider Paid', 'Provider Balance', 'Currency']);
             foreach ($data['reports']['provider_payout_breakdown'] as $row) {
-                $csv .= $this->csvLine([
+                yield $this->csvLine([
                     $row['provider_label'] ?? 'Unknown',
                     $row['payout_count'] ?? 0,
                     $row['gross_amount_total'] ?? 0,
@@ -1717,11 +1691,11 @@ class Reports extends BaseController
             }
         }
 
-        if (isset($data['reports']['provider_payout_rows']) && is_array($data['reports']['provider_payout_rows'])) {
-            $csv .= "\n" . $this->csvLine(['PROVIDER PAYOUT ROWS']);
-            $csv .= $this->csvLine(['Transaction', 'Patient #', 'Patient', 'Provider', 'Status', 'Gross', 'Provider Share', 'Paid', 'Balance', 'Currency']);
+        if (isset($data['reports']['provider_payout_rows']) && is_iterable($data['reports']['provider_payout_rows'])) {
+            yield "\n" . $this->csvLine(['PROVIDER PAYOUT ROWS']);
+            yield $this->csvLine(['Transaction', 'Patient #', 'Patient', 'Provider', 'Status', 'Gross', 'Provider Share', 'Paid', 'Balance', 'Currency']);
             foreach ($data['reports']['provider_payout_rows'] as $row) {
-                $csv .= $this->csvLine([
+                yield $this->csvLine([
                     $row['transaction_id'] ?? '',
                     $row['patient_number'] ?? '',
                     $row['patient_name'] ?? '',
@@ -1737,13 +1711,12 @@ class Reports extends BaseController
         }
 
         if (isset($data['reports']['treatments'])) {
-            $csv .= "\n" . $this->csvLine(['TREATMENTS']);
-            $csv .= $this->csvLine(['ID', 'Patient ID', 'Type', 'Start', 'Status']);
+            yield "\n" . $this->csvLine(['TREATMENTS']);
+            yield $this->csvLine(['ID', 'Patient ID', 'Type', 'Start', 'Status']);
             foreach ($data['reports']['treatments'] as $row) {
-                $csv .= $this->csvLine([$row['id'], $row['patient_id'], $row['treatment_type'], $row['start_date'], $row['status']]);
+                yield $this->csvLine([$row['id'], $row['patient_id'], $row['treatment_type'], $row['start_date'], $row['status']]);
             }
         }
-        return $csv;
     }
 
     private function getBasicReports()

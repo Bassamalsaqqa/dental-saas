@@ -28,6 +28,55 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
         $this->db->transBegin();
     }
 
+    public function testReportFailureAndIdenticalExportsPreservePriorFiles(): void
+    {
+        $this->db->transRollback();
+        $root = sys_get_temp_dir() . '/report-' . bin2hex(random_bytes(12));
+        $directory = $root . '/clinic_' . $this->clinic;
+        $storage = new \App\Services\StorageService();
+        $guard = $this->createMock(\App\Services\PlanGuard::class);
+        $guard->expects(self::exactly(4))->method('assertFeature');
+        $guard->expects(self::exactly(6))->method('assertQuota');
+        (new \ReflectionProperty($storage, 'planGuard'))->setValue($storage, $guard);
+        (new \ReflectionProperty($storage, 'basePath'))->setValue($storage, $root);
+        $chunks = static function (bool $fail = false): \Generator {
+            yield 'first';
+            if ($fail) {
+                throw new \RuntimeException('Injected interruption');
+            }
+            yield 'second';
+        };
+        $save = fn(bool $fail = false) => $storage->storeReport($chunks($fail), 'same.csv', $this->clinic, 'csv');
+        try {
+            $first = $save();
+            $second = $save();
+            self::assertNotSame($first['file_path'], $second['file_path']);
+            self::assertSame($first['file_hash'], $second['file_hash']);
+            $model = $this->getMockBuilder(\App\Models\FileAttachmentModel::class)->onlyMethods(['find'])->getMock();
+            $model->method('find')->willReturn(null);
+            (new \ReflectionProperty($storage, 'attachmentModel'))->setValue($storage, $model);
+            foreach ([true, false] as $fail) {
+                try {
+                    $save($fail);
+                    self::fail('Expected persistence failure');
+                } catch (\RuntimeException $e) {
+                    self::assertSame($fail ? 'Injected interruption' : 'Report metadata unavailable.', $e->getMessage());
+                }
+                self::assertSame(0, $this->db->transDepth);
+                self::assertCount(2, glob($directory . '/*'));
+                self::assertSame(2, $this->db->table('file_attachments')->where('clinic_id', $this->clinic)->countAllResults());
+                self::assertSame('firstsecond', file_get_contents($root . '/' . $first['file_path']));
+            }
+        } finally {
+            $this->db->table('file_attachments')->where('clinic_id', $this->clinic)->delete();
+            foreach (glob($directory . '/*') as $path) {
+                unlink($path);
+            }
+            if (is_dir($directory)) rmdir($directory);
+            if (is_dir($root)) rmdir($root);
+        }
+    }
+
     private function report(string $method, mixed ...$args): mixed
     {
         return (new \ReflectionMethod(Reports::class, $method))->invoke(new Reports(), ...$args);
@@ -64,10 +113,11 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
             self::assertSame([end($ids)], array_column($filtered['rows'], 'id'));
         }
         $filters = $period + ['report_type'=>'appointments', 'page'=>2, 'per_page'=>10];
-        $query = $this->report('detailQuery', 'appointments', $filters);
-        $csv = $this->report('generateReportCSV', ['reports'=>['appointments'=>$query->orderBy('id','DESC')->get()->getResultArray()]]);
+        $rows = $this->report('exportRows', $filters);
         $stream = fopen('php://temp','w+');
-        fwrite($stream, $csv);
+        foreach ($this->report('generateReportCSV', ['reports'=>['appointments'=>$rows]]) as $chunk) {
+            fwrite($stream, $chunk);
+        }
         rewind($stream);
         $parsed = [];
         while (($line = fgetcsv($stream, null, ',', '"', '')) !== false) {
