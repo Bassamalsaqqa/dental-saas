@@ -299,6 +299,51 @@ final class FinanceCashReadService
         return [$financeRows, $invoicePaymentRows, $payoutPaymentRows];
     }
 
+    /** Same signed inflows as ledger(), before resolving the historical unit. */
+    private function positiveEvents(int $clinic, ?string $start, string $end): \CodeIgniter\Database\BaseBuilder
+    {
+        [$direct, $payments] = $this->sources($clinic, $start, $end);
+        $documents = $this->db->newQuery()->fromSubquery($direct, 'd')
+            ->select("id, 0 AS source_rank, report_date, created_at, patient_id, CONVERT(payment_method USING utf8mb4) AS payment_method,
+                payment_status, CONVERT(COALESCE(transaction_id, CONCAT('F-',id)) USING utf8mb4) AS transaction_id,
+                IF(transaction_type='refund',-amount_base,amount_base) AS total_amount, CONVERT(booked_currency USING utf8mb4) AS booked_currency", false)
+            ->whereIn('transaction_type', ['payment','refund']);
+        $settlements = $this->db->newQuery()->fromSubquery($payments, 's')
+            ->select("id, 1 AS source_rank, payment_date, created_at, patient_id, CONVERT(payment_method USING utf8mb4) AS payment_method, NULL,
+                CONVERT(CASE WHEN finance_transaction_type='expense'
+                     THEN CONCAT(COALESCE(invoice_transaction_id,'Expense'),' / EXP-',id)
+                     ELSE CONCAT(COALESCE(invoice_transaction_id,'Invoice'),' / PMT-',id) END USING utf8mb4),
+                CASE WHEN (finance_transaction_type='expense') = (type IN ('refund','void'))
+                     THEN amount ELSE -amount END, CONVERT(booked_currency USING utf8mb4)", false)
+            ->where('type !=', 'adjustment');
+        return $this->db->newQuery()->fromSubquery($documents->unionAll($settlements), 'receipts')
+            ->where('total_amount >', 0);
+    }
+
+    public function receiptKeys(int $clinic, ?string $start, string $end): \CodeIgniter\Database\BaseBuilder
+    {
+        $unit = ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
+        return $this->positiveEvents($clinic, $start, $end)
+            ->where('UPPER(TRIM(booked_currency))', $unit)
+            ->where('UPPER(TRIM(booked_currency)) !=', 'UNKNOWN');
+    }
+
+    /** Like ledger()['summary']['inflow_total'], an unresolved positive event makes the comparison unknown. */
+    public function comparisonInflow(int $clinic, string $start, string $end): ?float
+    {
+        $unit = ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
+        $groups = $this->positiveEvents($clinic, $start, $end)
+            ->select('booked_currency')->selectSum('total_amount')->groupBy('booked_currency')->get()->getResultArray();
+        $total = 0.0;
+        foreach ($groups as $row) {
+            if ($unit === 'UNKNOWN' || ProviderCurrencySummary::currency($row['booked_currency']) !== $unit) {
+                return null;
+            }
+            $total += (float) $row['total_amount'];
+        }
+        return round($total, 2);
+    }
+
     /** Same scope as ledger(), before any LIMIT. Direct transactions precede receipts on ties. */
     public function statementKeys(int $clinic, string $start, string $end, array $account): string
     {
@@ -508,7 +553,7 @@ final class FinanceCashReadService
         if ($startDate !== null && $startDate !== '') {
             $transferRowsBuilder = $transferRowsBuilder->where('ft.transfer_date >=', $startDate);
         }
-        $transferRows = $account !== null ? [] : $transferRowsBuilder
+        $transferRows = $account !== null || $keys !== null ? [] : $transferRowsBuilder
             ->where('ft.transfer_date <=', $endDate)
             ->orderBy('ft.transfer_date', 'DESC')
             ->orderBy('ft.id', 'DESC')
