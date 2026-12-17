@@ -120,6 +120,50 @@ class UserModel extends Model
         return $data;
     }
 
+    public function staffPage(int $clinicId, array $filters, int $page): array
+    {
+        $size = 100;
+        $members = $this->db->table('clinic_users m')
+            ->join('users u', 'u.id = m.user_id')
+            ->where('m.clinic_id', $clinicId);
+        $totals = (clone $members)->select("COUNT(*) AS total_users,
+            SUM(m.status = 'active') AS active_users, SUM(u.active = 1) AS globally_active_users", false)
+            ->get()->getRowArray();
+
+        // Keep memberships visible even when their role is missing or out of scope.
+        $members->join('roles r', 'r.id = m.role_id AND (r.clinic_id IS NULL OR r.clinic_id = m.clinic_id)', 'left');
+        if ($filters['role']) {
+            $members->where('r.id', $filters['role']);
+        }
+        if ($filters['status'] !== '') {
+            $members->where('m.status', $filters['status']);
+        }
+        if ($filters['search'] !== '') {
+            $term = $filters['search'];
+            // LOCATE treats percent and underscore literally, including in the full name.
+            $needle = $this->db->escape($term);
+            $members->groupStart()
+                ->where("LOCATE($needle, CONCAT_WS(' ', u.first_name, u.last_name)) > 0", null, false)
+                ->orWhere("LOCATE($needle, u.email) > 0", null, false)
+                ->orWhere("LOCATE($needle, u.phone) > 0", null, false)
+                ->orWhere("LOCATE($needle, r.name) > 0", null, false);
+            if (mb_stripos(lang('UserRole.doctor'), $term) !== false) {
+                $members->orGroupStart()->where('r.slug', 'doctor')->where('r.name', 'Doctor')->groupEnd();
+            }
+            $members->groupEnd();
+        }
+        $filtered = (clone $members)->countAllResults();
+        $pages = max(1, (int) ceil($filtered / $size));
+        $page = max(1, min($pages, $page));
+        $users = $members->select('u.id, u.first_name, u.last_name, u.email, u.phone, u.active,
+                m.status AS membership_status, r.id AS role_id, r.slug, r.name AS role_name, r.is_doctor')
+            ->orderBy('u.first_name')->orderBy('u.id')
+            ->get($size, ($page - 1) * $size)->getResult();
+        $totals['inactive_users'] = $totals['total_users'] - $totals['active_users'];
+        $totals['globally_disabled_users'] = $totals['total_users'] - $totals['globally_active_users'];
+        return array_map('intval', $totals) + compact('users', 'page', 'pages', 'filtered', 'filters');
+    }
+
     public function getUsersByClinic($clinicId)
     {
         return $this->select('users.*, 

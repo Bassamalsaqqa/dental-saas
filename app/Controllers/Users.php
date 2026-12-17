@@ -95,84 +95,35 @@ class Users extends BaseController
                 return redirect()->to('/clinic/select');
             }
 
-            // Get users scoped to clinic
-            $userModel = new \App\Models\UserModel();
-            $usersArray = $userModel->getUsersByClinic($clinicId);
-            
-            // Convert to objects to match existing view expectation (if view expects objects)
-            // or modify view. IonAuth returns objects. findAll returns arrays.
-            // Let's cast to objects to be safe with existing view logic
-            $users = array_map(function($user) {
-                return (object)$user;
-            }, $usersArray);
-            
-            // Get RBAC roles for each user strictly from clinic membership (no IonAuth fallback)
-            foreach ($users as $user) {
+            $query = $this->request->getGet();
+            $status = $query['status'] ?? '';
+            $filters = [
+                'search' => is_string($query['search'] ?? null) ? trim($query['search']) : '',
+                'role' => max(0, (int) filter_var($query['role'] ?? null, FILTER_VALIDATE_INT)),
+                'status' => in_array($status, ['active', 'inactive'], true) ? $status : '',
+            ];
+            $data = (new \App\Models\UserModel())->staffPage(
+                (int) $clinicId, $filters, (int) filter_var($query['page'] ?? null, FILTER_VALIDATE_INT)
+            );
+            $bookable = [];
+            if (has_permission('appointments', 'create')) {
                 try {
-                    $userRoles = $this->getUserRoles($user->id);
-                    $user->roles = $userRoles;
-                    $user->permissions = $this->getUserPermissions($user->id);
-                    $user->display_roles = array_map([$this, 'displayRole'], $userRoles);
-                } catch (\Exception $e) {
-                    $user->roles = [];
-                    $user->permissions = [];
-                    $user->display_roles = [];
+                    $bookable = (new \App\Services\ProviderDirectoryService())->bookableStaffIds(
+                        (int) $clinicId, array_column($data['users'], 'id')
+                    );
+                } catch (\Throwable $e) {
+                    log_message('warning', 'Staff availability unavailable: {exceptionClass}', ['exceptionClass' => get_class($e)]);
                 }
             }
-
-            // Get all available groups for the filter
-            $availableGroups = $this->ionAuthModel->groups()->result();
-            
-            // Get RBAC data if system is ready
-            $roles = [];
-            $permissions = [];
-            $diagnostics = [
-                'rbac_ready' => false,
-                'total_permissions' => 0,
-                'total_roles' => 0,
-                'total_user_roles' => 0
-            ];
-            
-            try {
-                $clinicId = session()->get('active_clinic_id');
-                $roles = $this->roleModel->getAssignableRolesForClinic($clinicId, true);
-                $permissions = $this->permissionModel->getGroupedByModule();
-                
-                // Clinic-scoped counts for UI diagnostics (avoid leaking global directory totals)
-                $diagnostics['total_permissions'] = count($permissions);
-                $diagnostics['total_roles'] = count($roles);
-                $diagnostics['total_user_roles'] = count(array_filter($users, function($u) {
-                    return !empty($u->roles);
-                }));
-                $diagnostics['rbac_ready'] = !empty($roles);
-            } catch (\Exception $e) {
-                // RBAC not ready yet
-                log_message('debug', 'RBAC not ready in Users index: ' . $e->getMessage());
+            foreach ($data['users'] as $user) {
+                $user->role_name = $this->displayRole(['name' => $user->role_name, 'slug' => $user->slug])['name'];
             }
-
-            $totalClinicMembers = count($users);
-            $activeMembershipUsers = count(array_filter($users, function($user) {
-                return ($user->membership_status ?? '') === 'active';
-            }));
-            $inactiveMembershipUsers = $totalClinicMembers - $activeMembershipUsers;
-            $globallyActiveUsers = count(array_filter($users, function($user) {
-                return (int) ($user->active ?? 0) === 1;
-            }));
-            $globallyDisabledUsers = $totalClinicMembers - $globallyActiveUsers;
-
-            $data = [
+            $roles = $this->roleModel->getAssignableRolesForClinic($clinicId, true);
+            $data += [
                 'title' => 'User Management',
-                'users' => $users,
-                'available_groups' => $availableGroups,
-                'roles' => $roles,
+                'bookable' => array_fill_keys($bookable, true),
+                'roles' => array_map([$this, 'displayRole'], $roles),
                 'departments' => $this->getDepartments(),
-                'permissions' => $permissions,
-                'diagnostics' => $diagnostics,
-                'total_users' => $totalClinicMembers,
-                'active_users' => $activeMembershipUsers,
-                'inactive_users' => $inactiveMembershipUsers,
-                'globally_active_users' => $globallyActiveUsers,
-                'globally_disabled_users' => $globallyDisabledUsers,
                 'current_user' => $this->getCurrentUser(),
                 'loadSelect2' => true,
             ];

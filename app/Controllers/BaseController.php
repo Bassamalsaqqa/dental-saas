@@ -559,7 +559,7 @@ abstract class BaseController extends Controller
         }
 
         if (!preg_match('#^[a-zA-Z0-9/_\\-?=&]+$#', $target)) {
-            return null;
+            return \App\Libraries\DirectoryReturn::normalize($target, $allowedPrefixes);
         }
 
         foreach ($allowedPrefixes as $prefix) {

@@ -51,7 +51,15 @@ class ProviderDirectoryService
         return $this->fetchProvidersForClinic($clinicId, $schemaReady, $forUpdate, $onlyUserId);
     }
 
-    private function fetchProvidersForClinic(int $clinicId, bool $schemaReady, bool $forUpdate = false, ?int $onlyUserId = null): array
+    public function bookableStaffIds(int $clinicId, array $ids): array
+    {
+        if (!$ids || $clinicId <= 0 || !$this->isSchemaReady()) {
+            return [];
+        }
+        return array_column($this->fetchProvidersForClinic($clinicId, true, false, $ids), 'user_id');
+    }
+
+    private function fetchProvidersForClinic(int $clinicId, bool $schemaReady, bool $forUpdate = false, int|array|null $onlyUserId = null): array
     {
         // Verify active clinic
         $clinic = $this->db->table('clinics')
@@ -97,7 +105,9 @@ class ProviderDirectoryService
             $builder->join('clinic_provider_profiles cpp', "cpp.clinic_id = {$clinicId} AND cpp.user_id = users.id", 'left');
         }
 
-        if ($onlyUserId !== null) $builder->where('users.id', $onlyUserId);
+        if ($onlyUserId !== null) {
+            $builder->whereIn('users.id', (array) $onlyUserId);
+        }
 
         $builder->orderBy('users.first_name', 'ASC')
             ->orderBy('users.last_name', 'ASC')

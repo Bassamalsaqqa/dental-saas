@@ -261,7 +261,8 @@ class Appointment extends BaseController
         $providerPrefill = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('provider_user_id'));
         if ($providerPrefill && !$this->providerDirectoryService->findBookable((int)$clinicId,$providerPrefill)) $providerPrefill=null;
 
-        $returnTo = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'appointment', 'appointments', 'treatment', 'treatments']);
+        $returnTo = \App\Libraries\DirectoryReturn::normalize((string) $this->request->getGet('return_to'), ['users'])
+            ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'appointment', 'appointments', 'treatment', 'treatments']);
         if (!$returnTo) {
             if ($examinationId) {
                 $returnTo = 'examination/' . $examinationId;
@@ -400,6 +401,10 @@ class Appointment extends BaseController
 
     private function resolveCreateReturnTo(int $patientId, $examinationIdRaw, $returnToRaw): ?string
     {
+        $staff = \App\Libraries\DirectoryReturn::normalize((string) $returnToRaw, ['users']);
+        if ($staff !== null) {
+            return $staff;
+        }
         $returnTo = $this->sanitizeInternalReturnTo((string) $returnToRaw, ['patient', 'patients', 'examination', 'appointment', 'appointments', 'treatment', 'treatments']);
         if (!$returnTo) {
             return null;
