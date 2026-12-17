@@ -12,11 +12,15 @@ module.exports = async function mobileRender(test, binary, exercise) {
     const dir = fs.mkdtempSync(path.join(tmp, 'denta-mobile-'));
     let browser;
     try {
-        const run = (...args) => execFileSync('php', ['scripts/safe_test_runner.php', ...args], {
-            env: {...process.env, DENTA_MOBILE_RENDER: dir}, stdio: 'inherit'
-        });
-        run('--check-only');
-        run('--no-coverage', '--no-logging', '--do-not-cache-result', 'tests/unit/' + test + '.php');
+        const runner = 'scripts/safe_test_runner.php';
+        const env = {...process.env, DENTA_MOBILE_RENDER: dir};
+        assert(process.getuid() > 0, 'Use a non-root synthetic runtime');
+        const preflight = execFileSync('php', [runner, '--check-only'], {env, encoding:'utf8'});
+        // Check-only also exits successfully for an absent provisioning target.
+        assert.match(preflight, /Target Database Status:\s+EXISTS\s*$/m);
+        assert.match(preflight, /Target Host:\s+127\.0\.0\.1:3307\s*$/m);
+        execFileSync('php', [runner, '--no-coverage', '--no-logging', '--do-not-cache-result',
+            'tests/unit/' + test + '.php'], {env, stdio:'inherit'});
         browser = await chromium.launch({chromiumSandbox:true, executablePath:binary,
             env:{HOME:dir, PATH:process.env.PATH, TMPDIR:dir}, args:['--disable-background-networking']});
         const page = await browser.newPage({serviceWorkers:'block'});

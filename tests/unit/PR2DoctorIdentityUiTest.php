@@ -21,6 +21,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
 
     protected function setUp(): void
     {
+        MobileRender::checkTarget();
         parent::setUp();
         helper(['form', 'url', 'settings', 'auth', 'navigation', 'html']);
         $this->db->table('clinic_rooms')->insert([

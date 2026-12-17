@@ -13,6 +13,12 @@ final class ScheduleImpactUiRenderingTest extends PhaseBFixture
     private ?string $privateTempDir = null;
     private array $tempFiles = [];
 
+    protected function setUp(): void
+    {
+        MobileRender::checkTarget();
+        parent::setUp();
+    }
+
     protected function tearDown(): void
     {
         foreach ($this->tempFiles as $file) {
