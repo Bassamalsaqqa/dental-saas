@@ -11,11 +11,12 @@ use Tests\Support\PhaseBFixture;
 
 /**
  * Validates distinct visible doctor identities and stable option values across
- * full create/edit/shared/global quick/patient drawer and dayboard column headers/actions.
+ * full create/edit/Studio quick/patient drawer and dayboard column headers/actions.
  */
 final class PR2DoctorIdentityUiTest extends PhaseBFixture
 {
     private ProviderDirectoryService $directoryService;
+    private int $room;
     private array $bookingContext;
     private array $viewUserContext;
 
@@ -28,6 +29,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
             'clinic_id' => $this->clinic, 'name' => 'Synthetic room', 'is_active' => 1,
             'created_at' => '2026-01-01 09:00:00', 'updated_at' => '2026-01-01 09:00:00',
         ]);
+        $this->room = (int) $this->db->insertID();
         $this->directoryService = new ProviderDirectoryService($this->db);
         $this->bookingContext = $this->directoryService->getBookingContext($this->clinic);
 
@@ -240,87 +242,36 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
         }
     }
 
-    public function testSharedQuickModalAndPatientDrawerRenderDistinctOptions(): void
+    // patient/show declares global functions, as in a single web request.
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    #[\PHPUnit\Framework\Attributes\TestWith(['en'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['ar'])]
+    public function testStudioBookingAndPatientDrawerRenderDistinctOptions(string $locale): void
     {
-        $patientRow = $this->db->table('patients')->where('id', $this->patient)->get()->getRowArray();
-
-        foreach (['en', 'ar'] as $locale) {
-            service('request')->setLocale($locale);
-            \Config\Services::language()->setLocale($locale);
-
-            // 1. Shared quick create modal
-            $modalData = [
-                'isRtl' => ($locale === 'ar'),
-                'return_to' => 'appointment',
-                'selected_patient' => $patientRow,
-                'chair_options' => ['Legacy room'],
-                'booking_context' => $this->bookingContext,
-                'provider_id_prefill' => null,
-                'requested_date' => '2026-11-09',
-            ];
-
+        foreach (['quick' => '/appointments', 'drawer' => "/patient/{$this->patient}?tab=appointments"] as $surface => $url) {
+            $this->login($locale);
             $this->resetRenderer();
-            $modalHtml = view('appointment/partials/quick_create_modal', $modalData);
-            $docModal = new \DOMDocument();
-            @$docModal->loadHTML('<?xml encoding="UTF-8">' . $modalHtml);
-            $xpathModal = new \DOMXPath($docModal);
-
-            $modalOptions = $xpathModal->query('//select[@name="provider_user_id"]/option[@value!=""]');
-            $this->assertSame(4, $modalOptions->length);
-            MobileRender::save('quick', $locale, $docModal->saveHTML($modalOptions->item(0)->parentNode), $this->providers);
-            $modalTexts = [];
-            foreach ($modalOptions as $opt) {
-                $txt = trim($opt->textContent);
-                $modalTexts[] = $txt;
-                $this->assertStringStartsWith('#' . $opt->getAttribute('value') . ' - ', $txt);
+            $response = $this->get($url);
+            $response->assertStatus(200);
+            $html = $response->getBody();
+            $doc = new \DOMDocument();
+            @$doc->loadHTML('<?xml encoding="UTF-8">' . $html);
+            $xpath = new \DOMXPath($doc);
+            $path = $surface === 'quick'
+                ? '//dialog[@id="booking-create-dialog"]//form//select[@id="providerSelect"]'
+                : '//form[@id="patientAppointmentDrawerForm"]//select[@id="contextual_providerSelect"]';
+            $ids = [];
+            foreach ($xpath->query($path . '/option[@value!=""]') as $option) {
+                $id = (int) $option->getAttribute('value');
+                self::assertStringStartsWith("#$id - ", trim($option->textContent));
+                self::assertStringContainsString('Duplicate Doctor', $option->textContent);
+                $ids[] = $id;
             }
-            $this->assertCount(4, array_unique($modalTexts));
-
-            // 2. Global quick create modals
-            $globalData = [
-                'is_rtl' => ($locale === 'ar'),
-                'chair_options' => ['Legacy room'],
-                'booking_context' => $this->bookingContext,
-                'requested_date' => '2026-11-09',
-            ];
-            $this->resetRenderer();
-            $globalHtml = view('components/global_quick_create_modals', $globalData);
-            $docGlobal = new \DOMDocument();
-            @$docGlobal->loadHTML('<?xml encoding="UTF-8">' . $globalHtml);
-            $xpathGlobal = new \DOMXPath($docGlobal);
-
-            $globalOptions = $xpathGlobal->query('//select[@name="provider_user_id"]/option[@value!=""]');
-            $this->assertSame(4, $globalOptions->length);
-            $globalTexts = [];
-            foreach ($globalOptions as $opt) {
-                $txt = trim($opt->textContent);
-                $globalTexts[] = $txt;
-                $this->assertStringStartsWith('#' . $opt->getAttribute('value') . ' - ', $txt);
-            }
-            $this->assertCount(4, array_unique($globalTexts));
-
-            // 3. Patient appointment drawer (form_fields)
-            $drawerData = [
-                'contextual' => true,
-                'selected_patient' => $patientRow,
-                'chair_options' => ['Legacy room'],
-                'booking_context' => $this->bookingContext,
-                'provider_id_prefill' => $this->providers[3],
-                'requested_date' => '2026-11-09',
-                'field_id_prefix' => 'patient_drawer_',
-            ];
-            $this->resetRenderer();
-            $drawerHtml = view('appointment/partials/form_fields', $drawerData);
-            $docDrawer = new \DOMDocument();
-            @$docDrawer->loadHTML('<?xml encoding="UTF-8">' . $drawerHtml);
-            $xpathDrawer = new \DOMXPath($docDrawer);
-
-            $drawerOptions = $xpathDrawer->query('//select[@name="provider_user_id"]/option[@value!=""]');
-            $this->assertSame(4, $drawerOptions->length);
-            MobileRender::save('drawer', $locale, $docDrawer->saveHTML($drawerOptions->item(0)->parentNode), $this->providers);
-            $selectedDrawer = $xpathDrawer->query('//select[@name="provider_user_id"]/option[@selected]');
-            $this->assertSame(1, $selectedDrawer->length);
-            $this->assertSame((string) $this->providers[3], $selectedDrawer->item(0)->getAttribute('value'));
+            self::assertSame($this->providers, $ids, $url);
+            MobileRender::save($surface, $locale, $html, [
+                'ids' => $ids, 'patient' => $this->patient, 'room' => $this->room, 'url' => $url,
+            ]);
         }
     }
 

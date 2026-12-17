@@ -27,10 +27,10 @@ module.exports = async function mobileRender(test, binary, exercise) {
         page.setDefaultTimeout(5000);
         const errors = [];
         page.on('pageerror', e => errors.push(e.message));
-        let html;
+        let html, documentUrl;
         await page.route('**/*', route => {
             const url = new URL(route.request().url());
-            if (url.href === 'https://fixture.invalid/') return route.fulfill({contentType:'text/html',body:html});
+            if (url.href === documentUrl && route.request().method() === 'GET') return route.fulfill({contentType:'text/html',body:html});
             if (/^\/assets\/(css|js)\/[\w.-]+\.(css|js)$/.test(url.pathname))
                 return route.fulfill({path:path.join(root,'public',url.pathname)});
             if (url.pathname === '/appointment/available-time-slots')
@@ -43,7 +43,8 @@ module.exports = async function mobileRender(test, binary, exercise) {
             const open = async (surface, fragment) => {
                 const fixture = JSON.parse(fs.readFileSync(path.join(dir, surface+'-'+locale+'.json')));
                 html = fragment ? fragment(fixture.html,dirAttr) : fixture.html;
-                await page.goto('https://fixture.invalid/');
+                documentUrl = fixture.expected.url ? new URL(fixture.expected.url, "https://example.com").href : "https://fixture.invalid/";
+                await page.goto(documentUrl);
                 const size = await page.evaluate(() => [innerWidth,document.documentElement.dir,document.documentElement.scrollWidth]);
                 assert.deepEqual(size.slice(0,2),[width,dirAttr],surface);
                 assert(size[2]<=width+1, surface+' '+locale+' overflow '+size);
