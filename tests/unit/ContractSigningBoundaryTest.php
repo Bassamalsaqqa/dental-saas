@@ -29,6 +29,31 @@ final class ContractSigningBoundaryTest extends CIUnitTestCase
         return $service;
     }
 
+    public function testSigningAuditRequiresOneConsistentActorAndBothIdentities(): void
+    {
+        $contract = ['clinic_id' => 1, 'patient_id' => 2];
+        foreach ([null, 17] as $user) {
+            $meta = ['signature_id' => 9, 'operation' => str_repeat('a', 32),
+                'actor_type' => $user === null ? 'kiosk' : 'staff', 'staff_user_id' => $user];
+            $row = ['user_id' => $user, 'metadata' => json_encode($meta)];
+            $matches = function (array $rows) use ($contract, $meta, $user): bool {
+                $db = $this->createMock(BaseConnection::class);
+                $db->method('query')->willReturn($this->rowsResult($rows));
+                return $this->bareService($db)->hasSigningAudit($contract, $meta, ['created_by' => $user]);
+            };
+            $this->assertTrue($matches([$row]));
+            $this->assertFalse($matches([]));
+            $this->assertFalse($matches([$row, $row]));
+            $this->assertFalse($matches([['user_id' => 99] + $row]));
+            foreach (['actor_type' => 'unknown', 'staff_user_id' => 99, 'signature_id' => 10,
+                'operation' => str_repeat('b', 32)] as $key => $wrong) {
+                $conflict = ['metadata' => json_encode([$key => $wrong] + $meta)] + $row;
+                $this->assertFalse($matches([$conflict]));
+                $this->assertFalse($matches([$row, $conflict]));
+            }
+        }
+    }
+
     public function testWaitingCaptureReadsCommittedWinnerAfterClinicLock(): void
     {
         $db = $this->createMock(BaseConnection::class);

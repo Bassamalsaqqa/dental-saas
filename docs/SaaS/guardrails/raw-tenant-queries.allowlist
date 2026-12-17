@@ -9,11 +9,11 @@ app/Controllers/Api/Finance.php:162:                if (!$db->table('finances')-
 app/Controllers/Api/Finance.php:168:            if (!$db->table('activity_logs')->insert([
 
 # Authenticated global identity plus canonical tenant role, scoped attachment/entity/finance/patient/settings, entity permissions and path confinement.
-app/Controllers/FileController.php:216:        $userRow = $db->table('users')->where('id', $userId)->where('active', 1)->get()->getRowArray();
-app/Controllers/FileController.php:251:            $query = $db->table($config['table'])
-app/Controllers/FileController.php:277:                $record = $db->table('finances')
-app/Controllers/FileController.php:316:            $setting = $db->table('settings')
-app/Controllers/FileController.php:387:        return $db->table('patients')
+app/Controllers/FileController.php:230:        $userRow = $db->table('users')->where('id', $userId)->where('active', 1)->get()->getRowArray();
+app/Controllers/FileController.php:265:            $query = $db->table($config['table'])
+app/Controllers/FileController.php:291:                $record = $db->table('finances')
+app/Controllers/FileController.php:330:            $setting = $db->table('settings')
+app/Controllers/FileController.php:406:        return $db->table('patients')
 
 # Scoped report/history projections and clinic-id-bound settlement locks/updates under routed finance view/edit authority and checked transactions.
 app/Controllers/Finance.php:1838:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')

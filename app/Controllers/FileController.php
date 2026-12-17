@@ -88,6 +88,20 @@ class FileController extends BaseController
         $safeFileName = basename($attachment['original_name'] ?: 'file');
         $safeFileName = str_replace(["\r", "\n", '"'], '', $safeFileName);
 
+        if (($attachment['purpose'] ?? '') === 'contract_pdf') {
+            try {
+                $bytes = (new \App\Services\ContractSigningService())->signedOriginal(
+                    $auth['clinic_id'], (int) $attachment['entity_id'], (int) $id
+                );
+            } catch (\Throwable $e) {
+                throw new PageNotFoundException('File not found');
+            }
+            return $this->response->download($safeFileName, $bytes)
+                ->setContentType('application/octet-stream')
+                ->setHeader('X-Content-Type-Options', 'nosniff')
+                ->noCache();
+        }
+
         $finfo = finfo_open(FILEINFO_MIME_TYPE);
         $detectedMime = $finfo ? finfo_file($finfo, $realFilePath) : false;
         if ($finfo) {
@@ -329,6 +343,11 @@ class FileController extends BaseController
             }
         } else {
             // Unknown/unsupported entity family: fail closed
+            throw new PageNotFoundException('File not found');
+        }
+
+        if (($purpose === 'contract_pdf' || ($entityType === 'contract' && (int) $record['signed_attachment_id'] === $id))
+            && ($entityType !== 'contract' || $purpose !== 'contract_pdf' || $mode !== 'download')) {
             throw new PageNotFoundException('File not found');
         }
 

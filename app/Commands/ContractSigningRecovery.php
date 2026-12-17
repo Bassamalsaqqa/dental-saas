@@ -66,16 +66,7 @@ class ContractSigningRecovery extends BaseCommand
                         && hash_equals((string) $artifact['hash'], (string) ($meta['artifact_sha256'] ?? ''))
                         && hash_equals((string) $c['signature_hash'], $expected)
                         && $signing->verifyAttachment($a);
-                    if ($complete) {
-                        $auditRows = $db->query("SELECT metadata FROM activity_logs WHERE clinic_id=? AND action='contract_sign' AND entity_type='patient' AND entity_id=?", [$clinicId, $c['patient_id']])->getResultArray();
-                        $auditMatched = false;
-                        foreach ($auditRows as $auditRow) {
-                            $auditMeta = json_decode($auditRow['metadata'] ?? '', true);
-                            if (($auditMeta['operation'] ?? null) === $operation
-                                && (int) ($auditMeta['signature_id'] ?? 0) === (int) $s['id']) { $auditMatched = true; }
-                        }
-                        $complete = $auditMatched;
-                    }
+                    $complete = $complete && $signing->hasSigningAudit($c, $meta, $a);
                     $state = $complete ? 'committed' : 'partial-or-ambiguous';
                     if ($complete && $reconcile) {
                         $journal->markCommitted($artifact, (int) $s['id'], (int) $a['id']);

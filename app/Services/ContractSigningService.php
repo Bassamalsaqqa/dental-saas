@@ -100,7 +100,7 @@ class ContractSigningService
         });
         $this->checkRevision($capture, $expectedRevision);
         if ($capture['contract']['status'] === 'signed') {
-            return $this->existing($capture, $signerName, $signatureData);
+            return $this->existing($capture, $signerName, $signatureData, $actorType, $staffUserId);
         }
         $this->assertDraft($capture);
         $fingerprint = $this->fingerprint($capture);
@@ -172,7 +172,7 @@ class ContractSigningService
         }
         if (isset($result['winner'])) {
             $this->checkRevision($result['winner'], $expectedRevision);
-            $winner = $this->existing($result['winner'], $signerName, $signatureData);
+            $winner = $this->existing($result['winner'], $signerName, $signatureData, $actorType, $staffUserId);
             $this->journal->markUnreferenced($artifact, 'Concurrent complete winner');
             return $winner;
         }
@@ -261,7 +261,69 @@ class ContractSigningService
     }
 
     /** Run only after releasing database locks; verify legacy MD5 or new SHA-256 evidence. */
-    private function existing(array $capture, string $name, string $signature): array
+    /** Call only after attachment and patient authorization. Serve the exact bytes checked. */
+    public function signedOriginal(int $clinicId, int $contractId, int $attachmentId): string
+    {
+        $capture = $this->transaction(fn () => $this->capture($clinicId, $contractId, null, null));
+        if ((int) $capture['contract']['signed_attachment_id'] !== $attachmentId) {
+            throw new \RuntimeException('SIGN_ERR_PARTIAL_STATE: Original link mismatch.');
+        }
+        return $this->verifiedEvidence($capture)['bytes'];
+    }
+
+    private function existing(array $capture, string $name, string $signature, string $actor, ?int $staffId): array
+    {
+        $result = $this->verifiedEvidence($capture);
+        $s = $result['signature'];
+        $c = $result['contract'];
+        $meta = json_decode($c['signature_meta_json'], true);
+        if ($s['signer_name'] !== $name || !hash_equals($s['signature_data'], $signature)
+            || ($meta['actor_type'] ?? null) !== $actor || ($meta['staff_user_id'] ?? null) !== $staffId) {
+            throw new \RuntimeException('SIGN_ERR_CONFLICT: Different consent input or actor.');
+        }
+        if (!$this->hasSigningAudit($c, $meta, $result['attachment'])) {
+            throw new \RuntimeException('SIGN_ERR_PARTIAL_STATE: Signing audit mismatch.');
+        }
+        unset($result['bytes']);
+        return $result;
+    }
+
+    public function hasSigningAudit(array $contract, array $meta, array $attachment): bool
+    {
+        $staff = $meta['staff_user_id'] ?? null;
+        $actor = $meta['actor_type'] ?? null;
+        if (!array_key_exists('staff_user_id', $meta)
+            || !($actor === self::ACTOR_KIOSK && $staff === null
+                || $actor === self::ACTOR_STAFF && is_int($staff) && $staff > 0)
+            || ($attachment['created_by'] === null ? null : (int) $attachment['created_by']) !== $staff
+            || !is_int($meta['signature_id'] ?? null) || $meta['signature_id'] < 1
+            || !preg_match('/^[a-f0-9]{32}$/D', $meta['operation'] ?? '')) {
+            return false;
+        }
+
+        $rows = $this->rows("SELECT user_id, metadata FROM activity_logs WHERE clinic_id=? AND action='contract_sign' AND entity_type='patient' AND entity_id=?",
+            [$contract['clinic_id'], $contract['patient_id']]);
+        $matches = 0;
+        foreach ($rows as $row) {
+            $audit = json_decode($row['metadata'] ?? '', true);
+            // A competing claim on either identity makes reconciliation ambiguous.
+            if (($audit['operation'] ?? null) !== $meta['operation']
+                && (int) ($audit['signature_id'] ?? 0) !== $meta['signature_id']) {
+                continue;
+            }
+            if (++$matches > 1 || ($row['user_id'] === null ? null : (int) $row['user_id']) !== $staff) {
+                return false;
+            }
+            foreach ($meta as $key => $value) {
+                if (!array_key_exists($key, $audit) || $audit[$key] !== $value) {
+                    return false;
+                }
+            }
+        }
+        return $matches === 1;
+    }
+
+    private function verifiedEvidence(array $capture): array
     {
         $c = $capture['contract'];
         $meta = json_decode($c['signature_meta_json'] ?? '', true);
@@ -270,15 +332,18 @@ class ContractSigningService
             throw new \RuntimeException('SIGN_ERR_PARTIAL_STATE: Incomplete signed consent.');
         }
         $s = $capture['signatures'][0];
-        if ($s['signer_name'] !== $name || !hash_equals($s['signature_data'], $signature)) {
-            throw new \RuntimeException('SIGN_ERR_CONFLICT: Different consent input.');
-        }
+        $name = $s['signer_name'];
+        $signature = $s['signature_data'];
         if ((int) ($meta['signature_id'] ?? 0) !== (int) $s['id']
             || ($meta['signer_name'] ?? null) !== $name || $s['signed_at'] !== $c['signed_at']) {
             throw new \RuntimeException('SIGN_ERR_PARTIAL_STATE: Signature metadata mismatch.');
         }
         $validHash = false;
-        if (!empty($meta['operation'])) {
+        if (array_key_exists('operation', $meta)) {
+            if (!preg_match('/^[a-f0-9]{32}$/D', $meta['operation'] ?? '')
+                || !preg_match('/^[a-f0-9]{64}$/D', $meta['artifact_sha256'] ?? '')) {
+                throw new \RuntimeException('SIGN_ERR_PARTIAL_STATE: Invalid publication metadata.');
+            }
             $currentConsent = $this->immutableConsentFingerprint($c, $capture['items'], $capture['snapshot']);
             if (!hash_equals((string) ($meta['consent_fingerprint'] ?? ''), $currentConsent)) {
                 throw new \RuntimeException('SIGN_ERR_PARTIAL_STATE: Immutable consent changed.');
@@ -303,16 +368,18 @@ class ContractSigningService
         foreach ($capture['attachments'] as $candidate) {
             if ((int) $candidate['id'] === (int) $c['signed_attachment_id'] && empty($candidate['deleted_at'])) { $a = $candidate; }
         }
-        if (!$a || $a['mime_type'] !== 'text/html' || !$this->verifyAttachment($a)) {
+        if (!$a || $a['mime_type'] !== 'text/html' || (isset($meta['operation'])
+            && $a['file_path'] !== 'clinic_' . $c['clinic_id'] . '/contract_' . $c['id'] . '_' . $meta['operation'] . '.html')
+            || !$this->verifyAttachment($a, $bytes)) {
             throw new \RuntimeException('SIGN_ERR_PARTIAL_STATE: Missing or invalid signed artifact.');
         }
         if (isset($meta['artifact_sha256']) && !hash_equals($meta['artifact_sha256'], $a['file_hash'])) {
             throw new \RuntimeException('SIGN_ERR_PARTIAL_STATE: Artifact metadata mismatch.');
         }
-        return ['contract' => $c, 'signature' => $s, 'attachment' => $a];
+        return ['contract' => $c, 'signature' => $s, 'attachment' => $a, 'bytes' => $bytes];
     }
 
-    public function verifyAttachment(array $a): bool
+    public function verifyAttachment(array $a, ?string &$bytes = null): bool
     {
         $relative = str_replace('\\', '/', (string) $a['file_path']);
         if (!preg_match('#^clinic_' . (int) $a['clinic_id'] . '/[^/]+\.html$#D', $relative)
@@ -335,7 +402,12 @@ class ContractSigningService
             || filesize($real) !== (int) $a['file_size']) { return false; }
         $hash = (string) $a['file_hash'];
         $algorithm = strlen($hash) === 64 ? 'sha256' : (strlen($hash) === 32 ? 'md5' : null);
-        return $algorithm !== null && hash_equals($hash, hash_file($algorithm, $real));
+        $content = file_get_contents($real);
+        if ($algorithm === null || $content === false || !hash_equals($hash, hash($algorithm, $content))) {
+            return false;
+        }
+        $bytes = $content;
+        return true;
     }
 
     private function samePath(string $a, string $b): bool
