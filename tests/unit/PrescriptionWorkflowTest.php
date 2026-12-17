@@ -50,7 +50,7 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
 
     private function submit(string $url, array $data)
     {
-        service("validation")->reset();
+        service('validation')->reset();
         $hash = service('security')->getHash();
         $config = config('Security');
         return $this->withSession(session()->get())->withHeaders(['Cookie'=>$config->cookieName.'='.$hash,
@@ -93,6 +93,9 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
                     self::assertStringNotContainsString('Foreign Example', $html);
                     if ($name === 'Chosen') {
                         self::assertStringContainsString('value="'.$ids[$name].'" selected>Chosen Example', $html);
+                    } else {
+                        self::assertSame(1, preg_match('/<select [^>]*id="patientSelect"[^>]*>(.*?)<\/select>/s', $html, $picker));
+                        self::assertStringNotContainsString(' selected', $picker[1]);
                     }
                 }
                 $this->submit($post, ['instructions'=>'Use after meals', 'patient_id'=>$edit ? $ids['Chosen'] : (string)$this->patient] + $data)->assertRedirect();
