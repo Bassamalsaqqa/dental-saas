@@ -154,7 +154,26 @@ for (const [id, suffix] of [['invoicePaymentForm','payments'],['invoiceRefundFor
 async function voidPayment(paymentId) {
     if (!window.StudioDialogs) return;
     let context;try{context=await window.StudioSettlement.forUrl(`<?= base_url('finance') ?>/<?= (int)$finance['id'] ?>/payments/${paymentId}/void`);}catch{window.StudioDialogs.notice(window.StudioSettlement?.labels.settlementConflictHelp);return;}
-    const reason = await window.StudioDialogs.reason(<?= json_encode(lang('Finance.confirmVoidPayment'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,<?= json_encode(lang('Finance.voidReasonPrompt'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,{title:<?= json_encode(lang('Finance.voidPayment'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,confirmLabel:<?= json_encode(lang('Finance.voidPayment'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,subject:<?= json_encode((string)($finance['invoice_number']??$finance['id']),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>+' Â· #'+paymentId,destructive:true});
+    if (context.booking_conflict) {
+        window.StudioDialogs.notice(<?= json_encode(lang('Finance.bookingConflict')) ?>);
+        return;
+    }
+    const receipt = context.reversible?.[paymentId];
+    if (!receipt) {
+        window.StudioDialogs.notice(<?= json_encode(lang('Finance.nothingToReverse')) ?>);
+        return;
+    }
+    const isolate = value => '\u2066' + value + '\u2069';
+    const date = receipt.date ? (window.formatClinicDateFromIso?.(receipt.date) || receipt.date) : <?= json_encode(lang('Finance.unknown')) ?>;
+    const reason = await window.StudioDialogs.reason(
+        <?= json_encode(lang('Finance.reverseRemainder')) ?>,
+        <?= json_encode(lang('Finance.voidReasonPrompt')) ?>, {
+            title: <?= json_encode(lang('Finance.voidPayment')) ?>,
+            confirmLabel: <?= json_encode(lang('Finance.voidPayment')) ?>,
+            subject: [isolate(context.transaction_id), <?= json_encode(lang('Finance.receiptLabel')) ?> + ' ' + isolate('#' + paymentId),
+                isolate(date), isolate(receipt.amount + ' ' + context.currency)].join(' · '),
+            destructive: true
+        });
     if (reason === null) return;
     const formData = new FormData();
     formData.append('notes', reason);
@@ -171,20 +190,25 @@ async function voidPayment(paymentId) {
         },
         body: formData
     })
-    .then(response => response.json())
-    .then(data => {
-        if (data.csrf_token) {
-            window.refreshCsrfToken(data.csrf_token);
+    .then(async response => {
+        if (response.redirected || response.status >= 500) throw Error();
+        if ([401, 403].includes(response.status)) {
+            window.StudioDialogs.notice(<?= json_encode(lang('Studio.financeDenied')) ?>);
+            return;
         }
-        if (data.success) {
+        const data = await response.json();
+        if (data.csrf_token) window.refreshCsrfToken(data.csrf_token);
+        if (response.ok && data.success === true) {
             location.reload();
+        } else if (data.success === false && data.message) {
+            window.StudioDialogs.notice(data.message);
         } else {
-            window.StudioDialogs.notice('<?= esc(lang('Finance.errorPrefix')) ?>: ' + data.message);
+            throw Error();
         }
     })
-    .catch(error => {
-        console.error('Error:', error);
-        window.StudioDialogs.notice('<?= esc(lang('Finance.errorVoidingPayment')) ?>');
+    .catch(() => {
+        document.querySelectorAll('[data-finance-void-payment]').forEach(button => button.disabled = true);
+        window.StudioDialogs.notice(<?= json_encode(lang('Studio.financeUnconfirmed')) ?>);
     });
 }
 

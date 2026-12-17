@@ -160,10 +160,22 @@ class FinanceSettlementRequestService  {
                     $result['facts']=['paid'=>number_format((float)$canonical['base_settled_before'],2,'.',''),'due'=>number_format((float)$canonical['remaining_base'],2,'.',''),'total'=>number_format((float)$canonical['total_amount'],2,'.','')];
                 }
             }
-            if($operation==='refund') {
+            if (in_array($operation, ['payment', 'refund', 'void'], true)) {
+                // Preview only. Exact replays still resolve before the writer checks currency.
+                try {
+                    (new FinanceBookedCurrency($this->db))->requireCompatible($clinic, (int) $parent['id'], $result['currency']);
+                } catch (\DomainException $error) {
+                    $result['booking_conflict'] = true;
+                }
+            }
+            if(in_array($operation, ['refund', 'void'], true)) {
                 $corrections=new InvoiceCorrectionService($this->db);
                 $refundable=$corrections->supportsSchema() ? (float)$corrections->position($clinic,(int)$parent['id'],true)['refundable_base'] : (new \App\Models\FinancePaymentModel($this->db))->getNetCashPaidTotal($clinic,(int)$parent['id']);
-                $result['facts']['refundable']=number_format($refundable,2,'.','');
+                if ($operation === 'void') {
+                    $result['reversible'] = \App\Models\FinancePaymentModel::reversibleReceipts($snapshot['state'][0]['payments'], $refundable);
+                } else {
+                    $result['facts']['refundable']=number_format($refundable,2,'.','');
+                }
             }
             if(!$this->db->transStatus()||!$this->db->transCommit())throw new \RuntimeException('Unable to read settlement context.');
             return $result;

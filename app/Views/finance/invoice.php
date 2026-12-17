@@ -8,7 +8,8 @@
     if (!$taxPercent && $taxableBase > 0 && !empty($finance['tax_amount'])) {
         $taxPercent = round((floatval($finance['tax_amount']) / $taxableBase) * 100, 2);
     }
-    $baseCurrency = $base_currency ?? ($finance['currency'] ?? 'ILS');
+    $baseCurrency = $booked_unit ?? $base_currency ?? lang('Finance.providerCurrencyUnknown');
+    $documentMoney = static fn($amount) => number_format((float) $amount, 2) . ' ' . esc($baseCurrency);
     $amountOriginal = $finance['amount_original'] ?? $finance['amount'];
     $exchangeRate = $finance['exchange_rate'] ?? 1;
     $isConverted = !empty($finance['currency']) && $finance['currency'] !== $baseCurrency;
@@ -127,7 +128,7 @@
                         <div class="space-y-2">
                             <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.serviceTypeLabel') ?>:</span> <?= esc($serviceTypeLabel) ?></p>
                             <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.paymentMethodLabel') ?>:</span> <?= esc($paymentMethodLabel) ?></p>
-                            <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.createdByLabel') ?>:</span> <?= $creatorName !== '' ? 'Dr. ' . esc($creatorName) : lang('Finance.unknown') ?></p>
+                            <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.createdByLabel') ?>:</span> <?= $creatorName !== '' ? esc($creatorName) : lang('Finance.unknown') ?></p>
                             <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.currency') ?>:</span> <?= esc($baseCurrency) ?></p>
                             <?php if ($isConverted): ?>
                             <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.original') ?>:</span> <?= number_format($amountOriginal, 2) ?> <?= esc($finance['currency']) ?></p>
@@ -167,7 +168,7 @@
                                         <?= esc($serviceTypeLabel) ?>
                                     </td>
                                     <td class="border border-gray-300 px-4 py-3 text-right text-sm font-semibold text-gray-900">
-                                        <?= formatCurrency($finance['amount']) ?>
+                                        <bdi dir="ltr"><?= $documentMoney($finance['amount']) ?></bdi>
                                     </td>
                                 </tr>
                             </tbody>
@@ -209,7 +210,7 @@
                             <div class="space-y-3">
                                 <div class="flex justify-between items-center py-2 px-3 bg-gray-50 rounded-lg">
                                     <span class="text-sm font-medium text-gray-700"><?= lang('Finance.serviceAmountLabel') ?>:</span>
-                                    <span class="text-sm font-semibold text-gray-900"><?= formatCurrency($finance['amount']) ?></span>
+                                    <span class="text-sm font-semibold text-gray-900"><bdi dir="ltr"><?= $documentMoney($finance['amount']) ?></bdi></span>
                                 </div>
                                 <?php if ($isConverted): ?>
                                 <div class="flex justify-between items-center py-2 px-3 bg-gray-50 rounded-lg">
@@ -221,32 +222,32 @@
                                 <?php if ($finance['discount_amount'] > 0): ?>
                                 <div class="flex justify-between items-center py-2 px-3 bg-green-50 rounded-lg">
                                     <span class="text-sm font-medium text-gray-700"><?= lang('Finance.discountLabel') ?>:</span>
-                                    <span class="text-sm font-semibold text-green-600">-<?= formatCurrency($finance['discount_amount']) ?></span>
+                                    <span class="text-sm font-semibold text-green-600"><bdi dir="ltr">-<?= $documentMoney($finance['discount_amount']) ?></bdi></span>
                                 </div>
                                 <?php endif; ?>
                                 
                                 <?php if ($finance['tax_amount'] > 0): ?>
                                 <div class="flex justify-between items-center py-2 px-3 bg-gray-50 rounded-lg">
                                     <span class="text-sm font-medium text-gray-700"><?= lang('Finance.taxLabel') ?> (<?= number_format($taxPercent, 2) ?>%):</span>
-                                    <span class="text-sm font-semibold text-gray-900"><?= formatCurrency($finance['tax_amount']) ?></span>
+                                    <span class="text-sm font-semibold text-gray-900"><bdi dir="ltr"><?= $documentMoney($finance['tax_amount']) ?></bdi></span>
                                 </div>
                                 <?php endif; ?>
 
                                 <?php if ($finance['transaction_type'] === 'invoice'): ?>
                                 <div class="flex justify-between items-center py-2 px-3 bg-emerald-50 rounded-lg">
                                     <span class="text-sm font-medium text-gray-700"><?= lang('Finance.amountPaidLabel') ?>:</span>
-                                    <span class="text-sm font-semibold text-emerald-700"><?= formatCurrency($finance['amount_paid'] ?? 0) ?></span>
+                                    <span class="text-sm font-semibold text-emerald-700"><bdi dir="ltr"><?= $documentMoney($finance['amount_paid'] ?? 0) ?></bdi></span>
                                 </div>
                                 <div class="flex justify-between items-center py-2 px-3 bg-red-50 rounded-lg">
                                     <span class="text-sm font-medium text-gray-700"><?= lang('Finance.balanceDueLabel') ?>:</span>
-                                    <span class="text-sm font-semibold text-red-700"><?= formatCurrency($finance['balance_due'] ?? $totalAmount) ?></span>
+                                    <span class="text-sm font-semibold text-red-700"><bdi dir="ltr"><?= $documentMoney($finance['balance_due'] ?? $totalAmount) ?></bdi></span>
                                 </div>
                                 <?php endif; ?>
                                 
                                 <div class="border-t-2 border-gray-400 pt-3">
                                     <div class="flex justify-between items-center py-3 px-3 bg-blue-50 rounded-lg">
                                         <span class="text-lg font-bold text-gray-900"><?= lang('Finance.totalAmountUpper') ?>:</span>
-                                        <span class="text-xl font-bold text-blue-600"><?= formatCurrency($totalAmount) ?></span>
+                                        <span class="text-xl font-bold text-blue-600"><bdi dir="ltr"><?= $documentMoney($totalAmount) ?></bdi></span>
                                     </div>
                                 </div>
                             </div>
@@ -275,17 +276,17 @@
                                 <?php $type = $payment['type'] ?? 'payment'; ?>
                                 <tr>
                                     <td class="border border-gray-300 px-4 py-3 text-sm text-gray-700"><?= formatDate($payment['payment_date']) ?></td>
-                                    <td class="border border-gray-300 px-4 py-3 text-sm text-gray-700"><?= esc(lang('Finance.' . $type)) ?></td>
-                                    <td class="border border-gray-300 px-4 py-3 text-sm text-gray-700"><?= esc(lang('Finance.' . $payment['payment_method'])) ?></td>
+                                    <td class="border border-gray-300 px-4 py-3 text-sm text-gray-700"><?= esc(lang('Finance.' . ($type === 'adjustment' ? 'noncashWriteOff' : $type))) ?></td>
+                                    <td class="border border-gray-300 px-4 py-3 text-sm text-gray-700"><?= $type === 'adjustment' ? '—' : esc(lang('Finance.' . $payment['payment_method'])) ?></td>
                                     <?php $paymentCreator = trim(($payment['creator_first_name'] ?? '') . ' ' . ($payment['creator_last_name'] ?? '')); ?>
-                                    <td class="border border-gray-300 px-4 py-3 text-sm text-gray-700"><?= $paymentCreator !== '' ? 'Dr. ' . esc($paymentCreator) : lang('Finance.unknown') ?></td>
+                                    <td class="border border-gray-300 px-4 py-3 text-sm text-gray-700"><?= $paymentCreator !== '' ? esc($paymentCreator) : lang('Finance.unknown') ?></td>
                                     <?php
                                         $prefix = '+';
                                         if ($type === 'refund' || $type === 'void') {
                                             $prefix = '-';
                                         }
                                     ?>
-                                    <td class="border border-gray-300 px-4 py-3 text-right text-sm font-semibold text-gray-900"><?= $prefix . formatCurrency($payment['amount']) ?></td>
+                                    <td class="border border-gray-300 px-4 py-3 text-right text-sm font-semibold text-gray-900"><bdi dir="ltr"><?= $prefix . number_format((float) $payment['amount'], 2) ?> <?= esc($payment['booked_unit'] ?? lang('Finance.providerCurrencyUnknown')) ?></bdi></td>
                                     <td class="border border-gray-300 px-4 py-3 text-sm text-gray-600"><?= $payment['notes'] ? nl2br(htmlspecialchars($payment['notes'])) : '-' ?></td>
                                 </tr>
                                 <?php endforeach; ?>

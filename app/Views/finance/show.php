@@ -12,9 +12,10 @@
         $taxPercent = round((floatval($finance['tax_amount']) / $taxableBase) * 100, 2);
     }
     $baseCurrency = $base_currency ?? ($finance['currency'] ?? 'ILS');
+    $documentUnit = $booked_unit ?? $baseCurrency;
     $amountOriginal = $finance['amount_original'] ?? $finance['amount'];
     $exchangeRate = $finance['exchange_rate'] ?? 1;
-    $isConverted = !empty($finance['currency']) && $finance['currency'] !== $baseCurrency;
+    $isConverted = !empty($finance['currency']) && $finance['currency'] !== $documentUnit;
     $creatorName = trim(($finance['creator_first_name'] ?? '') . ' ' . ($finance['creator_last_name'] ?? ''));
     $isExpense = (($finance['transaction_type'] ?? '') === 'expense');
     $isInvoice = (($finance['transaction_type'] ?? '') === 'invoice');
@@ -248,7 +249,18 @@
         ];
     $providerPayoutPaymentHistory = $provider_payout_payment_history ?? [];
 ?>
-<div class="finance-record"><header class="fr-heading"><div><h1><?= esc($transactionTypeLabel) ?> <?= esc('#'.$finance['transaction_id']) ?></h1></div><a class="button secondary" href="<?= esc(workflow_back('finance',$return_to??null)) ?>"><?= esc($ui['back']) ?></a></header><dl class="fr-context"><div><dt><?= esc(lang('Finance.status')) ?></dt><dd><?= esc($paymentStatusLabel) ?></dd></div><div><dt><?= esc($ui['date']) ?></dt><dd><?= !empty($finance['transaction_date'])?formatDate($finance['transaction_date']):esc(lang('Finance.unknown')) ?></dd></div><div><dt><?= esc($ui['method']) ?></dt><dd><?= esc(lang('Finance.'.$finance['payment_method'])) ?></dd></div><div><dt><?= esc(lang('Finance.currency')) ?></dt><dd><?= esc($baseCurrency) ?></dd></div></dl><div class="fr-layout"><div class="fr-main">                <!-- Financial Details & Breakdown -->
+<div class="finance-record"><header class="fr-heading"><div><h1><?= esc($transactionTypeLabel) ?> <?= esc('#'.$finance['transaction_id']) ?></h1></div><a class="button secondary" href="<?= esc(workflow_back('finance',$return_to??null)) ?>"><?= esc($ui['back']) ?></a></header>
+<?php if (!empty($settlementNotice)): ?>
+<section class="fr-panel" role="status" tabindex="-1" autofocus>
+    <strong><?= esc(lang('Finance.' . $settlementNotice['key'])) ?></strong>
+    <?= esc(lang('Finance.balanceDue')) ?> <bdi dir="ltr"><?= number_format($balanceDue, 2) ?> <?= esc($documentUnit) ?></bdi>
+    <?php $receipt = (int) $settlementNotice['receipt']; ?>
+    <a class="button secondary" href="<?= $receipt ? '#receipt-'.$receipt : '#payment-history' ?>">
+        <?= esc(lang('Studio.financeCheckHistory')) ?> <?php if ($receipt): ?><bdi dir="ltr">#<?= $receipt ?></bdi><?php endif ?>
+    </a>
+</section>
+<?php endif ?>
+<dl class="fr-context"><div><dt><?= esc(lang('Finance.status')) ?></dt><dd><?= esc($paymentStatusLabel) ?></dd></div><div><dt><?= esc($ui['date']) ?></dt><dd><?= !empty($finance['transaction_date'])?formatDate($finance['transaction_date']):esc(lang('Finance.unknown')) ?></dd></div><div><dt><?= esc($ui['method']) ?></dt><dd><?= esc(lang('Finance.' . $finance['payment_method'])) ?></dd></div><div><dt><?= esc(lang('Finance.currency')) ?></dt><dd><?= esc($documentUnit) ?></dd></div></dl><div class="fr-layout"><div class="fr-main">                <!-- Financial Details & Breakdown -->
                 <div class="fr-panel">
                     <div class="fr-panel-heading">
                         <div >
@@ -273,7 +285,7 @@
                                 <div class="fr-fact">
                                     <label class="fr-label"><?= lang('Finance.createdByLabel') ?></label>
                                     <div >
-                                        <?= $creatorName !== '' ? 'Dr. ' . esc($creatorName) : lang('Finance.unknown') ?>
+                                        <?= $creatorName !== '' ? esc($creatorName) : lang('Finance.unknown') ?>
                                     </div>
                                 </div>
                                 <?php if ($isExpense && !empty($finance['counterparty_name'])): ?>
@@ -305,12 +317,12 @@
                                 <div class="fr-lines">
                                     <div >
                                         <span ><?= lang('Finance.subtotal') ?></span>
-                                        <span ><?= number_format($finance['amount'], 2) ?> <?= esc($baseCurrency) ?></span>
+                                        <span dir="ltr"><?= number_format($finance['amount'], 2) ?> <?= esc($documentUnit) ?></span>
                                     </div>
                                     <?php if ($isConverted): ?>
                                     <div >
                                         <span ><?= lang('Finance.original') ?></span>
-                                        <span >
+                                        <span dir="ltr">
                                             <?= number_format($amountOriginal, 2) ?> <?= esc($finance['currency']) ?>
                                             @ <?= esc(\App\Services\FinanceWebMoney::rate($exchangeRate)) ?>
                                         </span>
@@ -319,18 +331,18 @@
                                     <?php if ($finance['discount_amount'] > 0): ?>
                                     <div >
                                         <span ><?= lang('Finance.discount') ?></span>
-                                        <span >-<?= number_format($finance['discount_amount'], 2) ?> <?= esc($baseCurrency) ?></span>
+                                        <span dir="ltr">-<?= number_format($finance['discount_amount'], 2) ?> <?= esc($documentUnit) ?></span>
                                     </div>
                                     <?php endif; ?>
                                     <?php if ($finance['tax_amount'] > 0): ?>
                                     <div >
                                         <span ><?= lang('Finance.taxPercent') ?> (<?= number_format($taxPercent, 2) ?>%)</span>
-                                        <span >+<?= number_format($finance['tax_amount'], 2) ?> <?= esc($baseCurrency) ?></span>
+                                        <span dir="ltr">+<?= number_format($finance['tax_amount'], 2) ?> <?= esc($documentUnit) ?></span>
                                     </div>
                                     <?php endif; ?>
                                     <div >
                                         <span ><?= lang('Finance.total') ?></span>
-                                        <span ><?= number_format($totalAmount, 2) ?> <span ><?= esc($baseCurrency) ?></span></span>
+                                        <span dir="ltr"><?= number_format($totalAmount, 2) ?> <span ><?= esc($documentUnit) ?></span></span>
                                     </div>
 
                                 </div>
@@ -629,7 +641,7 @@
                                                         <?php foreach ($providerPayoutPayments as $paymentRow): ?>
                                                             <tr >
                                                                 <td ><?= !empty($paymentRow['paid_date']) ? esc(formatDate($paymentRow['paid_date'])) : '-' ?></td>
-                                                                <td ><?= esc(lang('Finance.' . ($paymentRow['payment_method'] ?? 'cash'))) ?></td>
+                                                                <td ><?= esc(lang('Finance.' . ($paymentRow['payment_method'] ?? ''))) ?></td>
                                                                 <td ><?= esc(\App\Services\ProviderCurrencySummary::native($paymentRow['amount'] ?? 0, $providerPayout['currency'] ?? null)) ?></td>
                                                                 <td ><?= !empty($paymentRow['notes']) ? esc($paymentRow['notes']) : '-' ?></td>
                                                             </tr>
@@ -676,9 +688,9 @@
                     </div>
                 </div>
                 <?php endif; ?>
-</div><aside class="fr-side"><section id="finance-settlement" class="fr-panel fr-settlement" tabindex="-1"><h2><?= esc($settlementCardTitle) ?></h2><dl class="fr-position"><div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($baseCurrency) ?></dd></div><div><dt><?= esc(lang('Finance.paidToDate')) ?></dt><dd dir="ltr"><?= number_format($paidSoFar,2) ?> <?= esc($baseCurrency) ?></dd></div><div><dt><?= esc(lang('Finance.balanceDue')) ?></dt><dd dir="ltr"><?= number_format($balanceDue,2) ?> <?= esc($baseCurrency) ?></dd></div></dl><div class="fr-actions fr-actions--stack">
+</div><aside class="fr-side"><section id="finance-settlement" class="fr-panel fr-settlement" tabindex="-1"><h2><?= esc($settlementCardTitle) ?></h2><dl class="fr-position"><div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></dd></div><div><dt><?= esc(lang('Finance.paidToDate')) ?></dt><dd dir="ltr"><?= number_format($paidSoFar,2) ?> <?= esc($documentUnit) ?></dd></div><div><dt><?= esc(lang('Finance.balanceDue')) ?></dt><dd dir="ltr"><?= number_format($balanceDue,2) ?> <?= esc($documentUnit) ?></dd></div></dl><div class="fr-actions fr-actions--stack">
 <?php if($showFinanceForms && $showSettlementSummary && ($finance['payment_status'] ?? '') !== 'cancelled' && floatval($finance['balance_due']??0)>0): ?><button type="button" id="record-payment" class="button primary" data-finance-open="paymentModal"><?= esc($ui['recordPayment']) ?></button><?php endif; ?>
-<?php if($showFinanceForms && $isInvoice): ?><button type="button" class="button secondary" data-finance-open="refundModal"><?= esc($ui['recordRefund']) ?></button><?php endif; ?>
+<?php if($showFinanceForms && $isInvoice && ($refundable_cash ?? 0) > 0): ?><button type="button" class="button secondary" data-finance-open="refundModal"><?= esc($ui['recordRefund']) ?></button><?php endif; ?>
 <a class="button secondary" href="<?= workflow_context_url('finance/'.$finance['id'].'/edit',$return_to??null) ?>"><?= esc($ui['edit']) ?></a>
 <?php if($isInvoice && config('InvoiceCorrections')->enabled===true): ?><a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id'].'/corrections'),'attr') ?>"><?= esc(lang('InvoiceCorrections.title')) ?></a><?php endif; ?>
 <?php if (!empty($stock_receipt)): ?>
@@ -794,7 +806,7 @@
                 <div >
                     <span ></span>
                     <div>
-                        <h3 ><?= esc($ui['history']) ?></h3>
+                        <h3 id="payment-history" tabindex="-1"><?= esc($ui['history']) ?></h3>
                         <p ><?= esc($ui['historyHelp']) ?></p>
                     </div>
                 </div>
@@ -881,40 +893,42 @@
                                 } elseif ($type === 'void') {
                                     $typeClass = 'bg-slate-100 text-slate-500 line-through';
                                     $amountClass = 'text-slate-400 line-through';
-                                    $prefix = '';
+                                    $prefix = '-';
                                 } elseif ($type === 'adjustment') {
                                     $typeClass = 'bg-amber-100 text-amber-700';
                                     $amountClass = 'text-amber-700';
                                     $prefix = '+';
                                 }
                             ?>
-                            <tr >
+                            <tr id="receipt-<?= (int) $payment['id'] ?>" tabindex="-1">
                                 <td >
-                                    <?= formatDate($payment['payment_date']) ?>
+                                    <bdi><?= esc(formatDate($payment['payment_date'])) ?></bdi>
+                                    <bdi dir="ltr">#<?= (int) $payment['id'] ?></bdi>
                                 </td>
                                 <td >
                                     <span >
-                                        <?= lang('Finance.' . $type) ?>
+                                        <?= esc(lang('Finance.' . ($type === 'adjustment' ? 'noncashWriteOff' : $type))) ?>
                                     </span>
                                 </td>
                                 <td >
-                                    <?= lang('Finance.' . $payment['payment_method']) ?>
+                                    <?= $type === 'adjustment' ? '—' : esc(lang('Finance.' . $payment['payment_method'])) ?>
                                 </td>
                                 <td >
                                     <?php $paymentCreator = trim(($payment['creator_first_name'] ?? '') . ' ' . ($payment['creator_last_name'] ?? '')); ?>
-                                    <?= $paymentCreator !== '' ? 'Dr. ' . esc($paymentCreator) : lang('Finance.unknown') ?>
+                                    <?= $paymentCreator !== '' ? esc($paymentCreator) : lang('Finance.unknown') ?>
                                 </td>
                                 <td >
                                     <?php
-                                        $paymentCurrency = $payment['currency'] ?? $baseCurrency;
+                                        $receiptUnit = $payment['booked_unit'] ?? lang('Finance.providerCurrencyUnknown');
+                                        $paymentCurrency = $payment['currency'] ?? $receiptUnit;
                                         $paymentExchangeRate = floatval($payment['exchange_rate'] ?? 1);
                                         $paymentOriginalAmount = isset($payment['amount_original']) ? floatval($payment['amount_original']) : floatval($payment['amount']);
                                     ?>
                                     <div >
                                         <span >
-                                            <?= $prefix . number_format($paymentOriginalAmount, 2) ?> <?= esc($paymentCurrency) ?>
+                                            <bdi dir="ltr"><?= $prefix . number_format($paymentOriginalAmount, 2) ?> <?= esc($paymentCurrency) ?></bdi>
                                         </span>
-                                        <?php if ($paymentCurrency !== $baseCurrency || abs($paymentExchangeRate - 1) > 0.0001): ?>
+                                        <?php if ($paymentCurrency !== $receiptUnit || abs($paymentExchangeRate - 1) > 0.0001): ?>
                                             <span >
                                                 <?= lang('Finance.rateShort') ?> <?= esc(\App\Services\FinanceWebMoney::rate($paymentExchangeRate)) ?>
                                             </span>
@@ -922,7 +936,7 @@
                                     </div>
                                 </td>
                                 <td >
-                                    <?= $prefix . formatCurrency($payment['amount']) ?>
+                                    <bdi dir="ltr"><?= $prefix . number_format((float) $payment['amount'], 2) ?> <?= esc($receiptUnit) ?></bdi>
                                 </td>
                                 <td >
                                     <?php if (!empty($payment['notes'])): ?>
@@ -933,7 +947,7 @@
                                 </td>
                                 <?php if ($v4Can('finance', 'edit')): ?>
                                 <td >
-                                    <?php if ($type === 'payment'): ?>
+                                    <?php if (isset($reversible[$payment['id']])): ?>
                                         <button type="button" data-finance-void-payment="<?= (int) $payment['id'] ?>"  title="<?= esc(lang('Finance.voidPayment')) ?>">
 <?= esc(lang('Finance.voidPayment')) ?></button>
                                     <?php endif; ?>
@@ -960,7 +974,7 @@
 <?php if ($showFinanceForms): ?>
     <?php include APPPATH.'Views/finance/partials/modal_paymentModal.php'; ?>
 
-    <?php if ($isInvoice): ?>
+    <?php if ($isInvoice && ($refundable_cash ?? 0) > 0): ?>
     <?php include APPPATH.'Views/finance/partials/modal_refundModal.php'; ?>
     <?php endif; ?>
 <?php endif; ?>

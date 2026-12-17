@@ -83,6 +83,39 @@ class FinancePaymentModel extends TenantAwareModel
             ->countAllResults() > 0;
     }
 
+    public static function receiptRemaining(float $paid, float $reversed): float
+    {
+        // Both inputs are posted two-decimal amounts. Subtract whole cents before comparing caps.
+        return max(0, (int) round($paid * 100) - (int) round($reversed * 100)) / 100;
+    }
+
+    /** Preview from the scoped ledger. The writer rechecks both caps under lock. */
+    public static function reversibleReceipts(array $entries, float $cash): array
+    {
+        if ($cash <= 0) {
+            return [];
+        }
+        $adjustments = [];
+        foreach ($entries as $entry) {
+            if (in_array($entry['type'], ['refund', 'void'], true) && !empty($entry['related_payment_id'])) {
+                $id = (int) $entry['related_payment_id'];
+                $adjustments[$id] = ($adjustments[$id] ?? 0) + (int) round($entry['amount'] * 100);
+            }
+        }
+        $receipts = [];
+        foreach ($entries as $entry) {
+            if ($entry['type'] !== 'payment') {
+                continue;
+            }
+            $id = (int) $entry['id'];
+            $amount = min($cash, self::receiptRemaining((float) $entry['amount'], ($adjustments[$id] ?? 0) / 100));
+            if ($amount > 0) {
+                $receipts[$id] = ['amount' => number_format($amount, 2, '.', ''), 'date' => $entry['payment_date']];
+            }
+        }
+        return $receipts;
+    }
+
     public function getRelatedAdjustmentsTotal(int $clinicId, int $paymentId): float
     {
         $row = $this->selectSum('amount', 'total_amount')

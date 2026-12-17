@@ -56,11 +56,25 @@ final class FinanceSettlementInputGuardTest extends CIUnitTestCase
 
     public function testLinkedRefundAndVoidRetainTheFinalCent(): void
     {
-        $remaining = new \ReflectionMethod(Finance::class, 'receiptRemaining');
         foreach ([[0.30, 0.10, 0.20], [4.11, 4.10, 0.01], [3.00, 3.00, 0.00],
             [3.00, 3.01, 0.00], [10000000000.01, 10000000000.00, 0.01]] as [$paid, $reversed, $expected]) {
-            $this->assertSame($expected, $remaining->invoke(null, $paid, $reversed));
+            $this->assertSame($expected, \App\Models\FinancePaymentModel::receiptRemaining($paid, $reversed));
         }
+    }
+
+    public function testReversibleReceiptsRespectBothCaps(): void
+    {
+        $entries = [
+            ['id'=>1, 'type'=>'payment', 'amount'=>'20.00', 'payment_date'=>'2026-12-01'],
+            ['id'=>2, 'type'=>'refund', 'amount'=>'3.50', 'related_payment_id'=>1],
+            ['id'=>3, 'type'=>'adjustment', 'amount'=>'5.00'],
+        ];
+        $preview = static fn($rows, $cap) => \App\Models\FinancePaymentModel::reversibleReceipts($rows, $cap);
+        self::assertSame([1=>['amount'=>'16.50', 'date'=>'2026-12-01']], $preview($entries, 25));
+        self::assertSame('4.01', $preview($entries, 4.01)[1]['amount']);
+        self::assertSame([], $preview($entries, 0));
+        $entries[] = ['id'=>4, 'type'=>'void', 'amount'=>'16.50', 'related_payment_id'=>1];
+        self::assertSame([], $preview($entries, 10));
     }
 
     public function testConversionUsesReceiptRatePrecision(): void

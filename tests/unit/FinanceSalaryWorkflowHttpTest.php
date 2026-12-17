@@ -280,7 +280,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         };
         $payment = $post('payment', '/payments', ['amount' => '0.30'] + $terms, 0.30);
         $post('refund', '/payments/refund', ['related_payment_id' => $payment, 'amount' => '0.10'] + $terms, 0.10);
+        $preview = fn () => $requests->issue($this->clinic, $this->actor, 'void', [$id])['reversible'];
+        self::assertSame([$payment => ['amount'=>'0.20', 'date'=>'2026-11-03']], $preview());
         $post('void', '/payments/' . $payment . '/void', [], 0.20);
+        self::assertSame([], $preview());
         $cash = fn () => (new \App\Services\FinanceCashReadService($this->db))
             ->ledger($this->clinic, null, '2099-12-31')['summary'];
         $beforeClose = $cash();
@@ -331,6 +334,43 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringNotContainsString(lang('Finance.undatedExpenseCash'), $ledger);
         self::assertStringContainsString(",USD,3.60,10.00,36.00,-36.00\n", $ledger);
         self::assertStringContainsString(",EUR,,5.00,,\n", $ledger);
+    }
+
+    public function testPaymentRecoveryMessagesAndHistory(): void
+    {
+        $id = (int) $this->salary('Recovery', 'pending', '0.00')['id'];
+        $url = '/finance/' . $id;
+        $requests = new \App\Services\FinanceSettlementRequestService($this->db);
+        $issue = fn () => array_intersect_key($requests->issue($this->clinic, $this->actor, 'payment', [$id]),
+            array_flip(['request_key', 'settlement_revision']));
+        $terms = ['currency'=>'ILS', 'exchange_rate'=>'1', 'payment_method'=>'bank_transfer',
+            'liquidity_account'=>'bank', 'payment_date'=>'2026-11-03'];
+        $submit = fn ($wire, $amount) => $this->postFinance($url.'/payments', $wire + $terms + ['amount'=>$amount]);
+        $show = fn () => $this->withSession($_SESSION)->get($url)->response()->getBody();
+        $wire = $issue();
+        $stale = $issue();
+        foreach (['en', 'ar'] as $locale) {
+            $this->login($locale);
+            $result = json_decode($submit($wire, '1000.01')->getJSON(), true);
+            self::assertSame(lang('Finance.invalidPaymentAmount', [], $locale), $result['message']);
+        }
+        $result = json_decode($submit($wire, '1000.00')->getJSON(), true);
+        self::assertTrue($result['success'], json_encode($result));
+        $receipt = $result['settlement_result']['receipts']['finance'][0]['id'];
+        $html = $show();
+        self::assertStringContainsString(lang('Finance.paymentRecordedNotice'), $html);
+        self::assertStringContainsString('href="#receipt-'.$receipt.'"', $html);
+        self::assertStringContainsString(lang('Finance.bankTransfer'), $html);
+        self::assertTrue(json_decode($submit($wire, '1000.00')->getJSON(), true)['request_replayed']);
+        self::assertStringContainsString(lang('Finance.replayNotice'), $show());
+        self::assertSame('SETTLEMENT_STALE', json_decode($submit($stale, '1.00')->getJSON(), true)['error']);
+        self::assertTrue(json_decode($submit($issue(), '1.00')->getJSON(), true)['settlement_result']['outcome']['already_paid']);
+        self::assertStringContainsString(lang('Finance.alreadyPaidNotice'), $show());
+        self::assertSame(1, $this->db->table('finance_payments')->where('finance_id', $id)->countAllResults());
+        $this->changeBaseToUsd();
+        self::assertTrue($requests->issue($this->clinic, $this->actor, 'payment', [$id])['booking_conflict']);
+        self::assertTrue(json_decode($submit($wire, '1000.00')->getJSON(), true)['request_replayed']);
+        self::assertStringContainsString('0.00 ILS', $show());
     }
 
     public function testWebPrecisionIsCheckedAfterExactPaymentReplay(): void

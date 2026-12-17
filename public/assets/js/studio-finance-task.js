@@ -23,13 +23,16 @@
     box.setAttribute('role', history ? 'alert' : 'status');
     if (history) { box.scrollIntoView({block:'nearest'}); box.querySelector('a').focus({preventScroll:true}); }
   }
-  function resetDraft(form, task) {
-    form.reset();
+  function displayDates(form) {
     for (const field of form.querySelectorAll('[data-clinic-date]')) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(field.value) && window.formatClinicDateFromIso) {
         field.value = window.formatClinicDateFromIso(field.value);
       }
     }
+  }
+  function resetDraft(form, task) {
+    form.reset();
+    displayDates(form);
     for (const select of form.querySelectorAll('select')) select.dispatchEvent(new Event('change', {bubbles:true}));
     window.syncSettlementForm?.(form);
     task.baseline = snapshot(form);
@@ -42,6 +45,10 @@
     const task = state(form);
     if (['context_loading','context_error'].includes(task.phase)) {modal.close();return;}
     if (['pending','uncertain','denied','conflict'].includes(task.phase)) {
+      if (task.phase === 'conflict') {
+        form.querySelector('[data-finance-reconcile]')?.focus();
+        return;
+      }
       const key = task.phase === 'pending' ? 'financePending' : task.phase === 'denied' ? 'financeDenied' : 'financeUnconfirmed';
       feedback(form, key, task.phase !== 'pending');
       return;
@@ -91,6 +98,14 @@
       if(!target||!window.StudioSettlement)throw Error('Missing settlement context');
       const context=await window.StudioSettlement.forUrl(target);
       if (task.contextVersion !== contextVersion || !modal.open) return;
+      const facts = form.querySelector('.finance-task-context dl');
+      if (facts) facts.hidden = !!context.booking_conflict;
+      if (context.booking_conflict) {
+        task.phase = 'context_error';
+        feedback(form, 'financeRequestFailed', true);
+        preparing.querySelector('p').textContent = window.StudioSettlement.labels.bookingConflict;
+        return;
+      }
       window.StudioSettlement.bind(form,context);
       window.StudioSettlement.present(form,context);
       controls.forEach(([field,disabled])=>field.disabled=disabled);
@@ -107,6 +122,7 @@
     if (task.phase !== 'idle') return;
     // Capture successful controls before disabling editing; retain the canonical payload.
     const data = new FormData(form);
+    displayDates(form);
     prepare?.(data);
     const csrfName = document.querySelector('meta[name=csrf-name]')?.content;
     const csrfToken = document.querySelector('meta[name=csrf-token]')?.content || window.getCsrfToken?.() || '';
@@ -153,7 +169,11 @@
       for (const [field, disabled] of task.disabled) field.disabled = disabled;
       button.disabled = false;
       feedback(form, 'financeRequestFailed');
-      if (typeof result.message === 'string') form.querySelector('.finance-task-feedback p').textContent = result.message;
+      const feedbackText = form.querySelector('.finance-task-feedback p');
+      if (typeof result.message === 'string') feedbackText.textContent = result.message;
+      feedbackText.tabIndex = -1;
+      feedbackText.focus();
+      feedbackText.scrollIntoView({block:'nearest'});
     } catch {
       task.phase = 'uncertain';
       feedback(form, 'financeUnconfirmed', true);
