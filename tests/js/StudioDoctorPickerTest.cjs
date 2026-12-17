@@ -65,7 +65,7 @@ class Element {
   get scrollHeight() { return 400; }
 }
 
-function mount(locale, names, { local = true, initialValue = '2', required = true } = {}) {
+function mount(locale, names, { lookup, local = true, initialValue = '2', required = true } = {}) {
   const select = new Element();
   if (local) {
     select.setAttribute('data-studio-local-picker', '');
@@ -111,6 +111,7 @@ function mount(locale, names, { local = true, initialValue = '2', required = tru
     },
   };
   const window = {
+    searchRecovery: code => String(code || 'offline'),
     visualViewport: { width: 360, height: 555, addEventListener() {} },
     jQuery: local ? { fn: { select2() { assert.fail('Local picker invoked Select2'); } } } : undefined,
     addEventListener() {},
@@ -124,7 +125,7 @@ function mount(locale, names, { local = true, initialValue = '2', required = tru
     Event: class { constructor(type) { this.type = type; } },
     fetch: local
       ? () => { assert.fail('Local picker made a network request'); }
-      : () => Promise.resolve({ ok: true, status: 200, redirected: false, url: 'https://synthetic.invalid/api/search/patients', json: async () => ({ results: [{ id: 99, text: 'Remote Match' }], pagination: { more: false } }) }),
+      : lookup || (() => Promise.resolve({ ok: true, status: 200, redirected: false, url: 'https://synthetic.invalid/api/search/patients', json: async () => ({ results: [{ id: 99, text: 'Remote Match' }], pagination: { more: false } }) })),
   });
   return { document, select, timers };
 }
@@ -318,7 +319,7 @@ for (const locale of ['en', 'ar']) {
   assert.equal(retired.select.value, String(variants.length + 1));
   assert.equal(retiredChanges, 0);
 
-  // Shared remote patient picker preserves existing input behavior
+  // Patient replacement cannot submit the previous ID or notify clinical listeners before selection
   const remote = mount(locale, ['Patient One'], { local: false, initialValue: '1' });
   const [remoteSearch] = remote.select.wrapper.children;
   let remoteChanges = 0;
@@ -326,7 +327,70 @@ for (const locale of ['en', 'ar']) {
   remoteSearch.value = 'Patient Two';
   remoteSearch.fire('input');
   assert.equal(remote.select.value, '');
-  assert.equal(remoteChanges, 1);
+  assert.equal(remoteChanges, 0);
   assert.equal(remoteSearch.value, 'Patient Two');
+  remoteSearch.fire('keydown', { key: 'Escape' });
+  assert.equal(remote.select.value, '1');
+  assert.equal(remoteSearch.value, 'Patient One');
+  assert.equal(remoteChanges, 0);
+  remoteSearch.value = 'Next';
+  remoteSearch.fire('input');
+  remote.select.wrapper.children[1].fire('click');
+  remoteSearch.fire('keydown', { key: 'Escape' });
+  assert.equal(remote.select.value, '');
+  assert.equal(remoteChanges, 1);
 }
-console.log('Studio doctor picker: EN/AR search, cancel/Escape/outside/Tab query reset, replacement/clear events, retired preservation and remote patient compatibility passed.');
+async function patientRecovery(locale) {
+  const names = locale === 'ar' ? ['أمل', 'ليلى'] : ['Amal', 'Leila'];
+  const response = { ok: true, status: 200, json: async () => ({ results: [{ id: 2, text: names[1] }] }) };
+  let mode, finish;
+  const lookup = async url => {
+    assert.equal(url.searchParams.get('q'), names[1]);
+    if (mode === 'late') return new Promise(resolve => { finish = resolve; });
+    if (mode === 'offline') throw Error('offline');
+    return mode === 200 ? response : { status: mode };
+  };
+  const { select, timers } = mount(locale, names, { local: false, initialValue: '1', lookup });
+  const [search, , , panel] = select.wrapper.children;
+  const [list, status, retry] = panel.children;
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const key = key => search.fire('keydown', { key });
+  const replace = async () => {
+    search.value = names[1];
+    search.fire('input');
+    assert.equal(select.value, '');
+    timers.pop()();
+    await flush();
+  };
+  let changes = 0;
+  select.addEventListener('change', () => changes++);
+  for (mode of [401, 403, 'offline']) {
+    await replace();
+    assert.equal(status.textContent, String(mode));
+    assert.equal(retry.hidden, mode === 403);
+    assert.equal(search.value, names[0]);
+    assert.equal(select.value, '1');
+    key('Escape');
+  }
+  mode = 'late';
+  await replace();
+  key('Escape');
+  finish(response);
+  await flush();
+  assert.equal(list.children.length, 0);
+  assert.equal(search.value, names[0]);
+  assert.equal(changes, 0);
+  mode = 401;
+  await replace();
+  mode = 200;
+  key('Enter');
+  await flush();
+  key('ArrowDown');
+  key('Enter');
+  assert.equal(select.value, '2');
+  assert.equal(search.value, names[1]);
+  assert.equal(changes, 1);
+}
+Promise.all(['en', 'ar'].map(patientRecovery)).then(() => {
+  console.log('Studio doctor and patient pickers passed EN/AR selection, cancellation, recovery and delayed response checks.');
+}).catch(error => { console.error(error); process.exitCode = 1; });
