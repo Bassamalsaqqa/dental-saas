@@ -143,6 +143,38 @@ class StorageService
         return $attachment;
     }
 
+    private function writeReportSnapshot(\CodeIgniter\Database\BaseConnection $db, $stream, \Generator $chunks): array
+    {
+        if ($db->transDepth !== 0 || !$db->transStatus()
+            || !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+            || !$db->transBegin()) {
+            throw new \RuntimeException('Report snapshot unavailable.');
+        }
+        try {
+            $bytes = 0;
+            $hash = hash_init('md5');
+            foreach ($chunks as $chunk) {
+                $length = strlen($chunk);
+                for ($offset = 0; $offset < $length; $offset += $written) {
+                    $written = fwrite($stream, substr($chunk, $offset));
+                    if (!$written) {
+                        throw new \RuntimeException('Report write failed.');
+                    }
+                }
+                hash_update($hash, $chunk);
+                $bytes += $length;
+            }
+            if (!$db->transStatus() || !$db->transCommit()) {
+                throw new \RuntimeException('Report snapshot failed.');
+            }
+            return [$bytes, hash_final($hash)];
+        } finally {
+            if ($db->transDepth > 0) {
+                $db->transRollback();
+            }
+        }
+    }
+
     /** Only committed attachment metadata makes a private report downloadable. */
     public function storeReport(\Generator $chunks, string $fileName, int $clinicId, string $format): array
     {
@@ -169,23 +201,11 @@ class StorageService
         $identity = fstat($stream);
         $remove = true;
         try {
-            $bytes = 0;
-            $hash = hash_init('md5');
             try {
                 if (!$identity || !chmod($path, 0600)) {
                     throw new \RuntimeException('Report permissions failed.');
                 }
-                foreach ($chunks as $chunk) {
-                    $length = strlen($chunk);
-                    for ($offset = 0; $offset < $length; $offset += $written) {
-                        $written = fwrite($stream, substr($chunk, $offset));
-                        if (!$written) {
-                            throw new \RuntimeException('Report write failed.');
-                        }
-                    }
-                    hash_update($hash, $chunk);
-                    $bytes += $length;
-                }
+                [$bytes, $hash] = $this->writeReportSnapshot($db, $stream, $chunks);
                 if (!$bytes || !fflush($stream) || !fsync($stream) || fstat($stream)['size'] !== $bytes) {
                     throw new \RuntimeException('Incomplete report.');
                 }
@@ -207,7 +227,7 @@ class StorageService
                 $id = $this->attachmentModel->insert($entity + [
                     'clinic_id'=>$clinicId, 'file_name'=>$name, 'original_name'=>$fileName,
                     'file_path'=>$tenant . DIRECTORY_SEPARATOR . $name, 'mime_type'=>$mime,
-                    'file_size'=>$bytes, 'file_hash'=>hash_final($hash), 'created_by'=>session()->get('user_id') ?? 0,
+                    'file_size'=>$bytes, 'file_hash'=>$hash, 'created_by'=>session()->get('user_id') ?? 0,
                 ]);
                 $attachment = $id ? $this->attachmentModel->find($id) : null;
                 if (!$attachment || !$db->transStatus()) {

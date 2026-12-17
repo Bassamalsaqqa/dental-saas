@@ -77,6 +77,31 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testSnapshotDoesNotMixConcurrentChanges(): void
+    {
+        $this->db->transRollback();
+        $writer = \Config\Database::connect('tests', false);
+        $stream = fopen('php://memory', 'w+');
+        try {
+            $chunks = (function () use ($writer) {
+                $read = fn() => $this->db->table('patients')->where(['clinic_id'=>$this->clinic, 'id'=>$this->patient])
+                    ->get()->getRow('first_name');
+                yield $read();
+                $writer->table('patients')->where(['clinic_id'=>$this->clinic, 'id'=>$this->patient])
+                    ->update(['first_name'=>'Concurrent']);
+                yield $read();
+            })();
+            $method = new \ReflectionMethod(\App\Services\StorageService::class, 'writeReportSnapshot');
+            $method->invoke(new \App\Services\StorageService(), $this->db, $stream, $chunks);
+            rewind($stream);
+            self::assertSame('SyntheticSynthetic', stream_get_contents($stream));
+            self::assertSame('Concurrent', $this->db->table('patients')->where('id', $this->patient)->get()->getRow('first_name'));
+        } finally {
+            fclose($stream);
+            $writer->close();
+        }
+    }
+
     private function report(string $method, mixed ...$args): mixed
     {
         return (new \ReflectionMethod(Reports::class, $method))->invoke(new Reports(), ...$args);
@@ -87,7 +112,7 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
         $date = '2026-12-15';
         $period = ['start_date'=>$date, 'end_date'=>$date];
         $rows = [];
-        foreach (range(1, 257) as $index) {
+        foreach (range(1, 557) as $index) {
             $rows[] = ['clinic_id'=>$this->clinic, 'patient_id'=>$this->patient, 'appointment_id'=>bin2hex(random_bytes(9)),
                 'appointment_date'=>$date, 'appointment_time'=>'10:00', 'appointment_type'=>'consultation',
                 'status'=>$index === 1 ? 'confirmed' : 'scheduled', 'notes'=>'Visit '.$index];
@@ -96,16 +121,16 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
         $this->db->table('appointments')->insertBatch($rows);
         $ids = array_column($this->db->table('appointments')->where('clinic_id', $this->clinic)
             ->orderBy('id', 'DESC')->get()->getResultArray(), 'id');
-        self::assertCount(257, $ids);
+        self::assertCount(557, $ids);
         foreach (['appointments','overview'] as $type) {
             $filters = $period + ['report_type'=>$type];
             $tables = $this->report('buildDetailTables', $type);
             $table = end($tables);
             $all = [];
-            foreach ([1=>100,2=>100,99=>57] as $page=>$count) {
+            foreach ([1=>100,2=>100,3=>100,4=>100,5=>100,99=>57] as $page=>$count) {
                 $result = $this->report('detailPage', $table, $filters, $page);
                 self::assertCount($count, $result['rows']);
-                self::assertSame(257, $result['pagination']['total_rows']);
+                self::assertSame(557, $result['pagination']['total_rows']);
                 array_push($all, ...array_column($result['rows'], 'id'));
             }
             self::assertSame($ids, $all);

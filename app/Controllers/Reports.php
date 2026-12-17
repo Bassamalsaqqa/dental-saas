@@ -1309,25 +1309,11 @@ class Reports extends BaseController
 
     private function reportChunks(array $data, array $filters, ?array $compareWindow, string $extension): \Generator
     {
-        if ($this->db->transDepth !== 0
-            || !$this->db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
-            || !$this->db->transBegin()) {
-            throw new \RuntimeException('Report snapshot unavailable.');
-        }
-        try {
-            $type = $filters['report_type'];
-            $data['reports'] = $type === 'overview'
-                ? $this->getOverviewReports($filters['start_date'], $filters['end_date'], $compareWindow)
-                : [$type => $this->exportRows($filters)];
-            yield from $extension === 'html' ? $this->generateReportHTML($data) : $this->generateReportCSV($data);
-            if (!$this->db->transStatus() || !$this->db->transCommit()) {
-                throw new \RuntimeException('Report snapshot failed.');
-            }
-        } finally {
-            if ($this->db->transDepth > 0) {
-                $this->db->transRollback();
-            }
-        }
+        $type = $filters['report_type'];
+        $data['reports'] = $type === 'overview'
+            ? $this->getOverviewReports($filters['start_date'], $filters['end_date'], $compareWindow)
+            : [$type => $this->exportRows($filters)];
+        yield from $extension === 'html' ? $this->generateReportHTML($data) : $this->generateReportCSV($data);
     }
 
     private function exportRows(array $filters): \Generator
