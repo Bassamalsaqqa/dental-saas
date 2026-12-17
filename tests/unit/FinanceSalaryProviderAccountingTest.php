@@ -20,6 +20,13 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         helper('settings');
     }
 
+    protected function tearDown(): void
+    {
+        Services::resetSingle('request');
+        Services::resetSingle('settings');
+        parent::tearDown();
+    }
+
     private function createFinanceControllerWithGetAndPost(array $getData = [], array $postData = []): Finance
     {
         $request = $this->createMock(IncomingRequest::class);
@@ -136,8 +143,9 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
     public function testSalaryExpenseRejectsPaidExceedingTotal(): void
     {
         $controller = $this->createFinanceControllerWithPost([
-            'payment_status' => 'partial',
+            'payment_status' => 'paid',
             'amount_paid' => '1001.00',
+            'payment_method' => 'cash', 'paid_date' => '2026-11-02',
         ]);
 
         $method = new \ReflectionMethod(Finance::class, 'buildExpensePaymentState');
@@ -151,6 +159,7 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $controller = $this->createFinanceControllerWithPost([
             'payment_status' => 'partial',
             'amount_paid' => '-50.00',
+            'payment_method' => 'cash', 'paid_date' => '2026-11-02',
         ]);
 
         $method = new \ReflectionMethod(Finance::class, 'buildExpensePaymentState');

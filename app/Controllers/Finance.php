@@ -337,7 +337,8 @@ class Finance extends BaseController
             throw new \DomainException(lang('Finance.invalidDocumentRate'));
         }
         $original = round($original, 2);
-        $converted = round($original * $rate, 2);
+        $converted = $original > 0 && $original <= 9999999999.99
+            ? FinanceModel::convertedAmount($original, $rate) : 0.0;
         if (!is_finite($original) || $original <= 0 || $original > 9999999999.99
             || $converted > 99999999.99 || $converted <= 0) {
             throw new \DomainException(lang('Finance.invalidDocumentAmount'));
@@ -345,7 +346,7 @@ class Finance extends BaseController
         $discount = $this->request->getPost('discount_amount') ?? 0;
         $tax = $this->request->getPost('tax_percentage') ?? 0;
         $totals = $this->financeModel->computeGuardedTotals(
-            $original * $rate, $discount === '' ? 0 : $discount, $tax === '' ? 0 : $tax
+            $converted, $discount === '' ? 0 : $discount, $tax === '' ? 0 : $tax
         );
         return [$original, $rate, ...$totals];
     }
@@ -454,7 +455,11 @@ class Finance extends BaseController
         }
 
         $exchangeRate = self::settlementRate($exchangeRate);
-        $amountBase = round($amountOriginal * $exchangeRate, 2);
+        try {
+            $amountBase = FinanceModel::convertedAmount($amountOriginal, $exchangeRate);
+        } catch (\InvalidArgumentException $e) {
+            throw new \DomainException('Settlement amount exceeds storage range.', 0, $e);
+        }
         if (!is_finite($amountBase) || $amountBase <= 0 || $amountBase > 999999999999.99) {
             throw new \DomainException('Settlement amount must be a finite number greater than 0.');
         }
@@ -2084,13 +2089,13 @@ class Finance extends BaseController
         $dueDate = $this->normalizePostedDateOnly('due_date');
         $paidDate = $this->normalizePostedDateOnly('paid_date');
         $transactionDate = $this->resolveFinanceTransactionDate(
-            $this->normalizePostedDateOnly('transaction_date'),
+            $this->normalizePostedDateOnly('transaction_date') ?: ($finance['transaction_date'] ?? null),
             $paidDate ?: ($finance['paid_date'] ?? null)
         );
         if ($currentType !== 'invoice') {
             $amountPaid = $totalAmount;
             $paymentStatus = 'paid';
-            $paidDate = $paidDate ?: date('Y-m-d');
+            $paidDate = $paidDate ?: ($finance['paid_date'] ?? null);
             $dueDate = null;
             $transactionDate = $this->resolveFinanceTransactionDate($transactionDate, $paidDate);
         }
@@ -2135,6 +2140,9 @@ class Finance extends BaseController
             }
             if (\App\Services\FinanceBookedCurrency::changesMoney($before, $financeData)) {
                 $this->requireEditCurrency((int) $clinicId, (int) $id, $baseCurrency);
+            } else {
+                // Keep historical tax cents out of the new posting calculation callback.
+                unset($financeData['amount'], $financeData['discount_amount'], $financeData['tax_percentage'], $financeData['tax_amount']);
             }
             if ($this->financeModel->update($id, $financeData)) {
                 $checkFile = $this->request->getFile('check_scan');
@@ -2171,7 +2179,7 @@ class Finance extends BaseController
                 if (!$this->activityLogger->logFinanceActivity(
                     'update',
                     $id,
-                    "Financial transaction updated for {$patientName} - {$financeData['transaction_type']} of " . settings()->getCurrencySymbol() . number_format($financeData['amount'], 2)
+                    "Financial transaction updated for {$patientName} - {$financeData['transaction_type']} of " . settings()->getCurrencySymbol() . number_format($amount, 2)
                 )) {
                     throw new \RuntimeException('Finance update audit failed.');
                 }
@@ -2290,7 +2298,15 @@ class Finance extends BaseController
             $expensePaymentState = $this->buildExpensePaymentState(
                 $totalAmount, $exchangeRate, $before, $hasSettlementEntries ? $settled : null
             );
-            $update += $expensePaymentState;
+            if (!$hasSettlementEntries && (float) $before['amount_paid'] > 0) {
+                // Legacy payment history has no receipt ledger to reconstruct it from.
+                if (\App\Services\FinanceBookedCurrency::changesMoney($before, $update)
+                    || $expensePaymentState['due_date'] !== $before['due_date']) {
+                    throw new \DomainException(lang('Finance.settlementConflictHelp'));
+                }
+            } else {
+                $update += $expensePaymentState;
+            }
             $newReceipt = !$hasSettlementEntries && !(float) $before['amount_paid'] && $expensePaymentState['amount_paid'] > 0;
             $update['transaction_date'] = $this->resolveFinanceTransactionDate(
                 $this->normalizePostedDateOnly('transaction_date') ?: $before['transaction_date'], $before['paid_date']
@@ -2344,7 +2360,7 @@ class Finance extends BaseController
                 ]);
             }
 
-            if (!$this->syncFinanceSettlementStatus($id, $clinicId)) {
+            if (($hasSettlementEntries || $newReceipt) && !$this->syncFinanceSettlementStatus($id, $clinicId)) {
                 throw new \RuntimeException('Unable to synchronize expense settlement.');
             }
 

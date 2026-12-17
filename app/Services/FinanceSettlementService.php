@@ -410,7 +410,7 @@ class FinanceSettlementService
                     }
 
                     // Honest bounded rounding policy: verify minor-unit rounding delta
-                    $reconciledBase = round($amountOriginal * $rate, 2);
+                    $reconciledBase = \App\Models\FinanceModel::convertedAmount($amountOriginal, $rate);
                     $deltaBase = round($reconciledBase - $amountBase, 2);
                     $maxToleratedDelta = max(0.05, round($rate * 0.01 + 0.01, 2));
                     if (abs($deltaBase) > $maxToleratedDelta) {

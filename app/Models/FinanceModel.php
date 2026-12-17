@@ -428,6 +428,26 @@ class FinanceModel extends TenantAwareModel
         return $data;
     }
 
+    /** Apply a six-place rate to cents. Split both factors so even receipt limits fit 64-bit integers. */
+    public static function convertedAmount(float $original, float $rate): float
+    {
+        if (!is_finite($original) || !is_finite($rate) || $original < 0 || $original > 9999999999999.99
+            || $rate <= 0 || $rate > 999999999.999999) {
+            throw new \InvalidArgumentException('Invalid conversion basis.');
+        }
+        $cents = (int) round($original * 100);
+        $micros = (int) round($rate * 1000000);
+        $whole = intdiv($micros, 1000000);
+        $fraction = $micros % 1000000;
+        // The fractional terms together are at most the original cents.
+        if ($cents > intdiv(PHP_INT_MAX, $whole + 1)) {
+            throw new \InvalidArgumentException('Converted amount exceeds storage range.');
+        }
+        $converted = $cents * $whole + intdiv($cents, 1000000) * $fraction
+            + intdiv(($cents % 1000000) * $fraction + 500000, 1000000);
+        return $converted / 100;
+    }
+
     /**
      * Validates and rounds monetary basis inputs and calculates tax and total amounts.
      * Rejects malformed/nonfinite/negative inputs, discounts exceeding amount, and invalid tax percentages.
@@ -456,11 +476,18 @@ class FinanceModel extends TenantAwareModel
             throw new \InvalidArgumentException('Discount amount cannot exceed amount.');
         }
 
-        $taxableBase = round($amount - $discount, 2);
-        $taxAmount = round($taxableBase * ($taxPercent / 100.0), 2);
-        $totalAmount = round($taxableBase + $taxAmount, 2);
+        if ($amount > 99999999.99) {
+            throw new \InvalidArgumentException(lang('Finance.invalidDocumentAmount'));
+        }
+        $taxableCents = (int) round($amount * 100) - (int) round($discount * 100);
+        $basisPoints = (int) round($taxPercent * 100);
+        $taxCents = intdiv($taxableCents * $basisPoints + 5000, 10000);
+        $totalCents = $taxableCents + $taxCents;
+        if ($totalCents > 9999999999) {
+            throw new \InvalidArgumentException(lang('Finance.invalidDocumentAmount'));
+        }
 
-        return [$amount, $discount, $taxPercent, $taxAmount, $totalAmount];
+        return [$amount, $discount, $taxPercent, $taxCents / 100.0, $totalCents / 100.0];
     }
 
     public function hasTotalAmountField(): bool

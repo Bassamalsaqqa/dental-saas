@@ -150,6 +150,11 @@ class FinanceSettlementRequestService  {
                         $result['currency']=ProviderCurrencySummary::currency($p['currency']??null);
                     }
                 }
+                elseif ($operation === 'update' && $parent['transaction_type'] === 'expense'
+                    && !$snapshot['state'][0]['payments'] && (float) $parent['amount_paid'] > 0) {
+                    // Editing metadata can show the recorded position. Settlement still requires reconciliation.
+                    $result['facts'] = ['paid' => $parent['amount_paid'], 'due' => $parent['balance_due'], 'total' => $parent['total_amount']];
+                }
                 else {
                     $canonical=(new FinanceSettlementService($this->db))->getLockedSettlementState($clinic,$parent);
                     $result['facts']=['paid'=>number_format((float)$canonical['base_settled_before'],2,'.',''),'due'=>number_format((float)$canonical['remaining_base'],2,'.',''),'total'=>number_format((float)$canonical['total_amount'],2,'.','')];
