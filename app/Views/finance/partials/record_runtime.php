@@ -157,6 +157,8 @@ async function voidPayment(paymentId) {
     const panel = document.getElementById('void-task');
     if (voidLocked || !task || !panel || !window.StudioDialogs) return;
     voidLocked = true;
+    const trigger = document.activeElement;
+    let cancelled = false;
     const controls = [...document.querySelectorAll('[data-finance-void-payment], [data-finance-open="paymentModal"], [data-finance-open="refundModal"]')]
         .filter(button => !button.disabled);
     controls.forEach(button => button.disabled = true);
@@ -185,7 +187,10 @@ async function voidPayment(paymentId) {
                     isolate(date), isolate(receipt.amount + ' ' + context.currency)].join(' · '),
                 destructive: true
             });
-        if (reason === null) return;
+        if (reason === null) {
+            cancelled = true;
+            return;
+        }
         const formData = new FormData();
         formData.append('notes', reason);
         window.StudioSettlement.fields(formData,context);
@@ -217,6 +222,16 @@ async function voidPayment(paymentId) {
             box.hidden = true;
             controls.forEach(button => button.disabled = false);
             voidLocked = false;
+            if (cancelled && trigger?.dataset.financeVoidPayment === String(paymentId)) {
+                // Let Studio finish its own dialog focus restoration first.
+                requestAnimationFrame(() => {
+                    const active = document.activeElement;
+                    if (trigger.isConnected && !trigger.disabled
+                        && (active === document.body || active?.closest("#studio-action-dialog:not([open])"))) {
+                        trigger.focus();
+                    }
+                });
+            }
         }
     }
 }

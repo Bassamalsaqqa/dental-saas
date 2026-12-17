@@ -247,11 +247,12 @@
             'save' => 'Save Payment',
             'balanceReady' => 'Amount ready to pay',
         ];
+    $reviewPayments = service('request')->getGet('review') === 'payments';
     $providerPayoutPaymentHistory = $provider_payout_payment_history ?? [];
 ?>
 <div class="finance-record"><header class="fr-heading"><div><h1><?= esc($transactionTypeLabel) ?> <?= esc('#'.$finance['transaction_id']) ?></h1></div><a class="button secondary" href="<?= esc(workflow_back('finance',$return_to??null)) ?>"><?= esc($ui['back']) ?></a></header>
 <?php if (!empty($settlementNotice)): ?>
-<section class="fr-panel" role="status" tabindex="-1" autofocus>
+<section class="fr-panel" role="status" tabindex="-1"<?= $reviewPayments ? '' : ' autofocus' ?>>
     <strong><?= esc(lang('Finance.' . $settlementNotice['key'])) ?></strong>
     <?= esc(lang('Finance.balanceDue')) ?> <bdi dir="ltr"><?= number_format($balanceDue, 2) ?> <?= esc($documentUnit) ?></bdi>
     <?php $receipt = (int) $settlementNotice['receipt']; ?>
@@ -806,7 +807,7 @@
                 <div >
                     <span ></span>
                     <div>
-                        <h3 id="payment-history" tabindex="-1"><?= esc($ui['history']) ?></h3>
+                        <h3 id="payment-history" tabindex="-1"<?= $reviewPayments ? ' autofocus' : '' ?>><?= esc($ui['history']) ?></h3>
                         <p ><?= esc($ui['historyHelp']) ?></p>
                         <?php if ($showFinanceForms): ?>
                         <div id="void-task">

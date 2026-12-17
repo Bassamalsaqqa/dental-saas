@@ -19,20 +19,23 @@ async function exercise(outcome) {
     const message = {};
     const box = {setAttribute:noop,scrollIntoView:noop,querySelector:key=>key==='a'?link:message};
     const controls = [{disabled:false},{disabled:false},{disabled:true}];
+    const body = {};
+    Object.assign(controls[0], {isConnected:true, dataset:{financeVoidPayment:'9'}, focus:()=>focused=true});
     const config = {
         'finance-task-config':{financePending:'pending',financeUnconfirmed:'uncertain',financeDenied:'denied'},
         'studio-settlement-config':{url:'/finance/settlement-context',base:'/finance',labels:{settlementConflictHelp:'refresh'}}
     };
     const ctx = vm.createContext({
-        URL,FormData,URLSearchParams,AbortController,AbortSignal,addEventListener:noop,
+        requestAnimationFrame:cb=>cb(),URL,FormData,URLSearchParams,AbortController,AbortSignal,addEventListener:noop,
         history:{replaceState:(_,__,url)=>destination=url},
         location:{origin:'https://fixture.invalid',href:'https://fixture.invalid/finance/17',reload:()=>reloads++},
         setTimeout:(cb,ms)=>{assert.equal(ms,20000);timer=cb;return 1;},clearTimeout:noop,
-        document:{addEventListener:noop,querySelector:()=>link,querySelectorAll:key=>key.includes('void-payment')?controls:[],
+        document:{body,activeElement:controls[0],addEventListener:noop,querySelector:()=>link,querySelectorAll:key=>key.includes('void-payment')?controls:[],
             getElementById:id=>id==='void-task'?{querySelector:()=>box}:{textContent:JSON.stringify(config[id])}},
         StudioDialogs:{notice:value=>notices.push(value),reason:async (_,__,options)=>{
             confirmed=options.subject;
-            return outcome==='cancel'?null:'Correction';
+            ctx.document.activeElement=outcome==='moved'?{closest:()=>null}:body;
+            return ['cancel','moved'].includes(outcome)?null:'Correction';
         }},
         fetch:async (url,options)=>{
             requests.push([String(url),options]);
@@ -55,10 +58,11 @@ async function exercise(outcome) {
     assert.equal(requests.length,1);
     assert(controls.every(button=>button.disabled));
     await tick();
-    if (['cancel','failed'].includes(outcome)) {
+    if (['cancel','moved','failed'].includes(outcome)) {
         await first;
         assert.equal(requests.length,1);
         assert.deepEqual(controls.map(button=>button.disabled),[false,false,true]);
+        assert.equal(focused,outcome==='cancel');
         assert.equal(notices.length,outcome==='failed'?1:0);
         return;
     }
@@ -88,6 +92,6 @@ async function exercise(outcome) {
 }
 
 (async()=>{
-    for (const outcome of ['cancel','failed','success','lost','late','denied']) await exercise(outcome);
-    console.log('FinanceVoidTest passed 6 scenarios');
+    for (const outcome of ['cancel','moved','failed','success','lost','late','denied']) await exercise(outcome);
+    console.log('FinanceVoidTest passed 7 scenarios');
 })().catch(error=>{console.error(error);process.exitCode=1;});

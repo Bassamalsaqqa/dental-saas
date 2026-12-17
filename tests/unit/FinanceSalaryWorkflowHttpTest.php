@@ -289,7 +289,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $page = $this->withSession($_SESSION)->get($url.'?review=payments');
             $page->assertStatus(200);
             $html = $page->response()->getBody();
-            self::assertStringContainsString('id="payment-history"', $html);
+            self::assertStringContainsString('id="payment-history" tabindex="-1" autofocus', $html);
             self::assertStringContainsString('?review=payments#payment-history', html_entity_decode($html));
             self::assertStringContainsString(lang('Studio.financeCheckHistory', [], $locale), $html);
             self::assertSame(1, substr_count($html, 'id="receipt-'.$void.'"'));
