@@ -1,7 +1,7 @@
 <?php
 include APPPATH.'Views/layouts/partials/studio_icons.php';
 $editing=!empty($editing);$prescription=$prescription??[];$patient=$selected_patient??($patients[0]??[]);$patientId=(string)old('patient_id',$prescription['patient_id']??$patient['id']??'');
-$medicines=old('medicines');if(!is_array($medicines))$medicines=json_decode($prescription['medication_name']??'[]',true);if(!is_array($medicines))$medicines=!empty($prescription['medication_name'])?[['name'=>(string)$prescription['medication_name'],'dosage'=>$prescription['dosage']??'','frequency'=>$prescription['frequency']??'','duration'=>$prescription['duration']??'']]:[];if(isset($medicines['name']))$medicines=[$medicines];if(!$medicines)$medicines=[['name'=>'','dosage'=>'','frequency'=>'','duration'=>'']];
+$medicines=old('medicines');if(!is_array($medicines))$medicines=\App\Services\PrescriptionMedicines::rows($prescription);if(!$medicines)$medicines=[['name'=>'','dosage'=>'','frequency'=>'','duration'=>'']];
 ?>
 <?php if (!$editing && isset($visit['id'])): ?><input type="hidden" name="appointment_id" value="<?= (int) $visit['id'] ?>"><?php endif ?>
 <?= view('components/treating_doctor', [

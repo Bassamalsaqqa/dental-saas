@@ -258,7 +258,7 @@ class Prescription extends BaseController
         }
 
         // Create prescription with medicines as JSON
-        $medicinesJson = json_encode($medicines);
+        $medicinesJson = json_encode(array_values($medicines));
         
         $currentUser = $this->getCurrentUser();
         $currentUserId = $currentUser ? (int) $currentUser->id : (session()->get('user_id') ? (int) session()->get('user_id') : null);
@@ -440,7 +440,7 @@ class Prescription extends BaseController
         }
 
         // Create prescription with medicines as JSON
-        $medicinesJson = json_encode($medicines);
+        $medicinesJson = json_encode(array_values($medicines));
         
         $prescriptionData = [
             'patient_id' => (int) $patient['id'],
@@ -547,7 +547,7 @@ class Prescription extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic.');
         }
 
-        $prescription = $this->prescriptionModel->select('prescriptions.*, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as creator_first_name, users.last_name as creator_last_name')
+        $prescription = $this->prescriptionModel->select('prescriptions.*, patients.patient_id as patient_number, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as creator_first_name, users.last_name as creator_last_name')
                     ->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id')
                     ->join('users', 'users.id = prescriptions.created_by', 'left')
                     ->where('prescriptions.clinic_id', $clinicId)

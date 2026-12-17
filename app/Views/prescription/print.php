@@ -1,7 +1,7 @@
 <?php
 $sections = [
     [trim($prescription['first_name'] . ' ' . $prescription['last_name']), [
-        'Prescription.patient_id' => $prescription['patient_id'],
+        'Prescription.patient_id' => $prescription['patient_number'] ?? '',
         'Prescription.phone' => $prescription['phone'],
         'Prescription.email' => $prescription['email'],
         'Prescription.prescribed_date' => formatDate($prescription['prescribed_date']),
@@ -12,18 +12,7 @@ $sections = [
         'Prescription.created_by' => trim($prescription['creator_first_name'] . ' ' . $prescription['creator_last_name']),
     ]],
 ];
-$raw = (string) $prescription['medication_name'];
-$medicines = json_decode($raw, true);
-if (!is_array($medicines)) {
-    $medicines = $raw === '' ? [] : [[
-        'name' => $raw,
-        'dosage' => $prescription['dosage'] ?? '',
-        'frequency' => $prescription['frequency'] ?? '',
-        'duration' => $prescription['duration'] ?? '',
-    ]];
-} elseif (!array_is_list($medicines)) {
-    $medicines = [$medicines];
-}
+$medicines = \App\Services\PrescriptionMedicines::rows($prescription);
 if (!$medicines) {
     $sections[] = [lang('Prescription.no_medication_information_available'), []];
 }

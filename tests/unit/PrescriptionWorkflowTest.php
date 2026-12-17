@@ -1,0 +1,144 @@
+<?php
+declare(strict_types=1);
+namespace Tests\Unit;
+
+use Scripts\TestDatabasePreflight;
+
+require_once dirname(__DIR__).'/_support/PhaseBFixture.php';
+require_once dirname(__DIR__, 2).'/scripts/TestDatabasePreflight.php';
+
+/** Requires the owned synthetic schema and scripts/safe_test_runner.php. */
+final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
+{
+
+    protected function setUp(): void
+    {
+        $config = config('Database');
+        if ($config->defaultGroup !== 'tests' || TestDatabasePreflight::validateConfigBeforeConnection($config->tests, $config->default)) {
+            throw new \RuntimeException('Isolated test configuration required.');
+        }
+        $db = \Config\Database::connect('tests');
+        if (TestDatabasePreflight::validateLiveConnection($db) || !$db->tableExists('_test_db_marker')
+            || !TestDatabasePreflight::verifyOwnershipForReset($db)['allowed']) {
+            throw new \RuntimeException('Isolated test ownership required.');
+        }
+        parent::setUp();
+        foreach (['create','edit','view','print','delete'] as $action) {
+            $id = $this->db->table('permissions')->where(['module'=>'prescriptions','action'=>$action])->get()->getRow('id');
+            self::assertNotEmpty($id, $action);
+            $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$id,'granted'=>1]);
+        }
+        $this->db->table('plans')->where('id',$this->plan)->update([
+            'features_json'=>'{"exports":{"enabled":true}}', 'limits_json'=>'{"exports":-1,"storage_gb":-1}',
+        ]);
+    }
+
+    protected function tearDown(): void
+    {
+        if (isset($this->clinic)) {
+            $files = $this->db->table('file_attachments')->where('clinic_id',$this->clinic)->get()->getResultArray();
+            foreach ($files as $file) {
+                $path = WRITEPATH . 'uploads/clinic_' . $this->clinic . '/' . basename($file['file_name']);
+                if (is_file($path)) unlink($path);
+            }
+            foreach (['file_attachments','prescriptions','plan_audits'] as $table) {
+                $this->db->table($table)->where('clinic_id',$this->clinic)->delete();
+            }
+        }
+        parent::tearDown();
+    }
+
+    private function submit(string $url, array $data)
+    {
+        $hash = service('security')->getHash();
+        $config = config('Security');
+        return $this->withSession(session()->get())->withHeaders(['Cookie'=>$config->cookieName.'='.$hash,
+            'X-CSRF-TOKEN'=>$hash])->post($url, $data + [$config->tokenName=>$hash]);
+    }
+
+    public function testAttributedCreateEditAndPrint(): void
+    {
+        $one = ['name'=>'أول <Rx>', 'dosage'=>'Dose & 1', 'frequency'=>'F<1', 'duration'=>'D>1'];
+        $two = ['name'=>'Second & ثان', 'dosage'=>'Dose <2>', 'frequency'=>'F&2', 'duration'=>'D<2'];
+        $data = ['patient_id'=>(string)$this->patient, 'treating_user_id'=>(string)$this->providers[0],
+            'instructions'=>'Take after meals for seven days', 'prescribed_date'=>'2026-12-01',
+            'expiry_date'=>'2026-12-31', 'medicines'=>[1=>$one,3=>$two]];
+        $this->db->table('patients')->insert(['clinic_id'=>$this->otherClinic,'patient_id'=>$this->prefix.'b',
+            'first_name'=>'Other','last_name'=>'Patient','gender'=>'other','status'=>'active','created_by'=>$this->actor]);
+        $foreign = (string)$this->db->insertID();
+        $this->submit('/prescription/store', ['patient_id'=>$foreign] + $data)->assertRedirect();
+        self::assertSame('Selected patient does not belong to the active clinic.', session()->getFlashdata('error'));
+        $create = $this->submit('/prescriptions/store', $data);
+        $create->assertRedirect();
+        self::assertSame('Prescription has been created successfully!', session()->getFlashdata('success'), (string)session()->getFlashdata('error'));
+        $read = fn() => $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->get()->getRowArray();
+        $row = $read();
+        self::assertSame(1, $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->countAllResults());
+        self::assertSame($this->providers[0], (int)$row['treating_user_id']);
+        self::assertNotEmpty($row['treating_name_snapshot']);
+        self::assertSame([$one,$two], json_decode($row['medication_name'],true));
+        $id = $row['id'];
+        $data['instructions'] = 'Verified active clinic update instructions';
+        $data['medicines'] = [3=>$two];
+        $data['original_treating_user_id'] = $data['treating_user_id'];
+        $data['status'] = 'active';
+        $this->submit("/prescriptions/$id/update", ['patient_id'=>$foreign] + $data)->assertRedirect();
+        self::assertSame('Selected patient does not belong to the active clinic.', session()->getFlashdata('error'));
+        self::assertSame($row, $read());
+        $this->submit("/prescription/$id/update", $data)->assertRedirect();
+        self::assertSame('Prescription has been updated successfully!', session()->getFlashdata('success'), (string)session()->getFlashdata('error'));
+        self::assertSame($data['instructions'], $read()['instructions']);
+        self::assertSame($row['treating_name_snapshot'], $read()['treating_name_snapshot']);
+        self::assertSame([$two], json_decode($read()['medication_name'],true));
+
+        foreach (['en','ar'] as $locale) {
+            foreach ([
+                [[$two], [$two]],
+                [[1=>$two], [$two]],
+                [[7=>$two,4=>$one], [$two,$one]],
+                [$one, [$one]],
+                [$two['name'], [$two]],
+            ] as [$form, $expected]) {
+                $this->login($locale);
+                $raw = is_string($form) ? $form : json_encode($form);
+                $this->db->table('prescriptions')->where('id',$id)->update(['medication_name'=>$raw,
+                    'dosage'=>$two['dosage'],'frequency'=>$two['frequency'],'duration'=>$two['duration']]);
+                $live = $this->submit("/prescription/$id/print", ['print_request'=>bin2hex(random_bytes(16))]);
+                $live->assertStatus(200);
+                $html = $live->response()->getBody();
+                self::assertStringContainsString($this->prefix, $html);
+                self::assertStringContainsString('lang="'.$locale.'"', $html);
+                self::assertSame(count($expected)+1, substr_count($html,'<section>'));
+                $detail = $this->get("/prescription/$id")->response()->getBody();
+                $edit = $this->get("/prescription/$id/edit")->response()->getBody();
+                if (count($expected) === 1) {
+                    $removed = $expected[0] === $one ? $two : $one;
+                    self::assertStringNotContainsString(esc($removed['name']), $html);
+                }
+                $offset = 0;
+                foreach ($expected as $medicine) {
+                    foreach ($medicine as $field) {
+                        $pos = strpos($html, esc($field), $offset);
+                        self::assertNotFalse($pos, $field);
+                        $offset = $pos + 1;
+                        self::assertStringContainsString(esc($field), $detail);
+                        self::assertStringContainsString(esc($field,'attr'), $edit);
+                    }
+                }
+                $file = $this->db->table('file_attachments')->where(['clinic_id'=>$this->clinic,'entity_id'=>$id,
+                    'purpose'=>'prescription_print'])->orderBy('id','DESC')->get()->getRowArray();
+                self::assertNotEmpty($file);
+                $archive = file_get_contents(WRITEPATH.'uploads/'.$file['file_path']);
+                self::assertSame(str_replace('<script>window.print()</script>', '', $html), $archive);
+                $download = $this->get('/file/download/'.$file['id'])->response();
+                self::assertInstanceOf(\CodeIgniter\HTTP\DownloadResponse::class, $download);
+                ob_start();
+                $download->sendBody();
+                self::assertSame($archive, ob_get_clean());
+                self::assertSame($raw, $read()['medication_name']);
+            }
+        }
+        $this->submit("/prescription/remove/$id", [])->assertRedirect();
+        self::assertSame(0, $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->where('deleted_at',null)->countAllResults());
+    }
+}
