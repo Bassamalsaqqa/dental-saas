@@ -35,6 +35,26 @@ final class RoleBoundaryTest extends CIUnitTestCase
         parent::tearDown();
     }
 
+    public function testPermissionMaintenanceUsesControlPlanePostOnly(): void
+    {
+        $routes = service('routes', false);
+        $routes->loadRoutes();
+        $writes = ['controlplane/roles/sync' => 'sync', 'rbac/sync' => 'sync', 'rbac/init' => 'init'];
+        foreach (['GET', 'HEAD'] as $verb) {
+            foreach (['roles/sync', ...array_keys($writes)] as $path) {
+                self::assertArrayNotHasKey($path, $routes->getRoutes($verb));
+            }
+        }
+        self::assertArrayNotHasKey('roles/sync', $routes->getRoutes('POST'));
+        foreach ($writes as $path => $action) {
+            self::assertStringEndsWith('SyncController::' . $action, $routes->getRoutes('POST')[$path]);
+            self::assertContains('controlplane', $routes->getFiltersForRoute($path, 'POST'));
+        }
+        foreach (['rbac/status', 'rbac/setup'] as $path) {
+            self::assertContains('controlplane', $routes->getFiltersForRoute($path, 'GET'));
+        }
+    }
+
     public function testReadableRoleScope(): void
     {
         self::assertSame(2, $this->roles->findReadableRole(2, 10)['id']);

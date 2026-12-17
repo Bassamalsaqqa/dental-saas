@@ -6,7 +6,6 @@ use App\Models\RoleModel;
 use App\Models\PermissionModel;
 use App\Models\UserRoleModel;
 use App\Services\PermissionService;
-use App\Services\PermissionSyncService;
 use App\Libraries\IonAuth;
 
 class RoleController extends BaseController
@@ -15,7 +14,6 @@ class RoleController extends BaseController
     protected $permissionModel;
     protected $userRoleModel;
     protected $permissionService;
-    protected $syncService;
     protected $ionAuth;
 
     public function __construct()
@@ -24,7 +22,6 @@ class RoleController extends BaseController
         $this->permissionModel = new PermissionModel();
         $this->userRoleModel = new UserRoleModel();
         $this->permissionService = new PermissionService();
-        $this->syncService = new PermissionSyncService();
         $this->ionAuth = new IonAuth(); 
     }
 
@@ -440,28 +437,6 @@ class RoleController extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
         return redirect()->to('/' . $this->getRolesRoute());
-    }
-
-    /**
-     * Sync permissions from config
-     */
-    public function sync()
-    { 
-        if ($response = $this->ensureControlPlane()) return $response;
-
-        try {
-            $result = $this->syncService->fullSync();
-            $message = "Successfully synced {$result['permissions_synced']} permissions and {$result['roles_synced']} roles.";
-            
-            if (isset($result['admin_assigned']) && $result['admin_assigned'] > 0) {
-                $message .= " Assigned {$result['admin_assigned']} admin user(s) to Super Admin role.";
-            }
-            
-            return redirect()->to('/' . $this->getRolesRoute())->with('success', $message);
-        } catch (\Exception $e) {
-            log_message('error', 'Permission sync failed: ' . $e->getMessage());
-            return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Failed to sync permissions: ' . $e->getMessage());
-        }
     }
 
     /**

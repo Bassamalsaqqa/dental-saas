@@ -638,7 +638,7 @@ abstract class BaseController extends Controller
         $appConfig = config('App');
         $supported = $appConfig->supportedLocales ?? ['en', 'ar'];
         $defaultLocale = strtolower((string) ($appConfig->defaultLocale ?? 'en'));
-        $isControlPlane = str_starts_with($uriPath, 'controlplane');
+        $isControlPlane = str_starts_with($uriPath, 'controlplane') || str_starts_with($uriPath, 'rbac/');
 
         $settingsLocale = '';
         if (!$isControlPlane) {

@@ -25,30 +25,38 @@ class SyncController extends BaseController
         return session()->get('global_mode') === true;
     }
 
-    /**
-     * Sync permissions from config to database
-     */
+    private function canChangeAccess(): bool
+    {
+        // Browser context checks supplement the global CSRF filter.
+        $origin = $this->request->getHeaderLine('Origin');
+        $site = $this->request->getHeaderLine('Sec-Fetch-Site');
+        $uri = $this->request->getUri();
+
+        return $this->request->is('post')
+            && ($site === '' || $site === 'same-origin')
+            && ($origin === '' || $origin === $uri->getScheme() . '://' . $uri->getAuthority())
+            && $this->checkPlatformAccess();
+    }
+
+    public function setup()
+    {
+        return view('rbac/setup');
+    }
+
     public function sync()
     {
-        if (!$this->checkPlatformAccess()) {
-            return redirect()->to('/dashboard')->with('error', 'You must be a platform administrator in global mode to sync permissions.');
+        if (!$this->canChangeAccess()) {
+            return $this->response->setStatusCode(403);
         }
 
         try {
-            $syncService = new PermissionSyncService();
-            $result = $syncService->fullSync();
-
-            $message = "Successfully synced {$result['permissions_synced']} permissions and {$result['roles_synced']} roles.";
-            
-            if ($result['admin_assigned'] > 0) {
-                $message .= " Assigned {$result['admin_assigned']} admin user(s) to Super Admin role.";
-            }
-            
-            return redirect()->to('/rbac/setup')->with('success', $message);
-            
+            $result = (new PermissionSyncService())->fullSync();
+            return redirect()->to('/rbac/setup')->with('success', lang('Studio.maintenanceSyncDone', [
+                $result['permissions_synced'], $result['roles_synced'],
+            ]));
         } catch (\Exception $e) {
             log_message('error', 'Permission sync failed: ' . $e->getMessage());
-            return redirect()->to('/rbac/setup')->with('error', 'Failed to sync permissions: ' . $e->getMessage());
+            return redirect()->to('/rbac/setup')->with('error', lang('Studio.maintenanceWriteFailed'));
         }
     }
 
@@ -71,8 +79,9 @@ class SyncController extends BaseController
             ]);
             
         } catch (\Exception $e) {
-            return $this->response->setJSON([
-                'error' => 'Failed to get sync status: ' . $e->getMessage()
+            log_message('error', 'Permission status failed: ' . $e->getMessage());
+            return $this->response->setStatusCode(500)->setJSON([
+                'error' => lang('Studio.maintenanceFailed')
             ]);
         }
     }
@@ -82,26 +91,18 @@ class SyncController extends BaseController
      */
     public function init()
     {
-        if (!$this->checkPlatformAccess()) {
-            return redirect()->to('/dashboard')->with('error', 'You must be a platform administrator in global mode to initialize RBAC.');
+        if (!$this->canChangeAccess()) {
+            return $this->response->setStatusCode(403);
         }
 
         try {
             $syncService = new PermissionSyncService();
-            
-            // Sync permissions
-            $permissionResult = $syncService->syncPermissions();
-            
-            // Sync roles
-            $roleResult = $syncService->syncRoles();
-
-            $message = "RBAC system initialized successfully! Synced {$permissionResult} permissions and {$roleResult} roles.";
-            
-            return redirect()->to('/rbac/setup')->with('success', $message);
-            
+            $permissions = $syncService->syncPermissions();
+            $roles = $syncService->syncRoles();
+            return redirect()->to('/rbac/setup')->with('success', lang('Studio.maintenanceInitDone', [$permissions, $roles]));
         } catch (\Exception $e) {
             log_message('error', 'RBAC initialization failed: ' . $e->getMessage());
-            return redirect()->to('/rbac/setup')->with('error', 'Failed to initialize RBAC: ' . $e->getMessage());
+            return redirect()->to('/rbac/setup')->with('error', lang('Studio.maintenanceWriteFailed'));
         }
     }
 }

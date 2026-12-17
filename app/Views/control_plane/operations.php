@@ -128,11 +128,9 @@ $opsTab=service('request')->getGet('tab')==='audit'?'audit':'health';$healthLabe
 <a href="<?= base_url('rbac/status') ?>">
 <?= esc(lang('Studio.platformRbacStatus')) ?>
 </a>
-<?php foreach([['rbac/sync','platformSyncPermissions'],['rbac/init','platformInitializeRbac'],['rbac/setup','platformRbacSetup']] as [$url,$key]): ?>
-<a href="<?= base_url($url) ?>" data-review-maintenance>
-<?= esc(lang('Studio.'.$key)) ?>
+<a href="<?= base_url('rbac/setup') ?>">
+<?= esc(lang('Studio.platformRbacSetup')) ?>
 </a>
-<?php endforeach; ?>
 </nav>
 </section>
 </section>
@@ -198,34 +196,9 @@ $opsTab=service('request')->getGet('tab')==='audit'?'audit':'health';$healthLabe
 </p>
 </section>
 <?php endif; ?>
-<dialog id="platform-maintenance-confirm" class="help-dialog" aria-labelledby="maintenance-confirm-title">
-<header>
-<h2 id="maintenance-confirm-title">
-<?= esc(lang('Studio.platformMaintenance')) ?>
-</h2>
-<button class="icon-button" type="button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>">
-<?= $studioIcon('close') ?>
-</button>
-</header>
-<div class="platform-maintenance-warning">
-<h3>
-</h3>
-<p>
-<?= esc(lang('Studio.platformMaintenanceConfirm')) ?>
-</p>
-</div>
-<footer class="platform-task-actions">
-<button class="button secondary" type="button" data-close>
-<?= esc(lang('Studio.cancel')) ?>
-</button>
-<a class="button primary" data-maintenance-proceed href="#">
-<?= esc(lang('Studio.confirm')) ?>
-</a>
-</footer>
-</dialog>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
 <script>
-(()=>{'use strict';const search=document.getElementById('planEnforcementSearch'),rows=[...document.querySelectorAll('.plan-enforcement-row')];search?.addEventListener('input',()=>{const q=search.value.trim().toLowerCase();rows.forEach(row=>row.hidden=!row.textContent.toLowerCase().includes(q));document.querySelector('.platform-audit-search-empty').hidden=!rows.length||rows.some(row=>!row.hidden);});document.querySelectorAll('.plan-enforcement-row').forEach(row=>row.addEventListener('click',e=>{if(e.defaultPrevented||e.button!==0||e.target.closest('a,button,input,select,textarea,label')||String(getSelection()).length)return;const link=row.querySelector('.platform-audit-clinic');if(e.ctrlKey||e.metaKey)window.open(link.href,'_blank','noopener');else location.href=link.href;}));const dialog=document.getElementById('platform-maintenance-confirm');let opener;dialog.addEventListener('close',()=>opener?.focus());document.querySelectorAll('[data-review-maintenance]').forEach(link=>link.addEventListener('click',e=>{if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();opener=link;dialog.querySelector('h3').textContent=link.textContent;dialog.querySelector('[data-maintenance-proceed]').href=link.href;dialog.showModal();}));})();
+(()=>{'use strict';const search=document.getElementById('planEnforcementSearch'),rows=[...document.querySelectorAll('.plan-enforcement-row')];search?.addEventListener('input',()=>{const q=search.value.trim().toLowerCase();rows.forEach(row=>row.hidden=!row.textContent.toLowerCase().includes(q));document.querySelector('.platform-audit-search-empty').hidden=!rows.length||rows.some(row=>!row.hidden);});document.querySelectorAll('.plan-enforcement-row').forEach(row=>row.addEventListener('click',e=>{if(e.defaultPrevented||e.button!==0||e.target.closest('a,button,input,select,textarea,label')||String(getSelection()).length)return;const link=row.querySelector('.platform-audit-clinic');if(e.ctrlKey||e.metaKey)window.open(link.href,'_blank','noopener');else location.href=link.href;}));})();
 </script>
 <?= $this->endSection() ?>

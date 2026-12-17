@@ -597,7 +597,6 @@ $routes->group('roles', ['filter' => ['auth', 'tenant', 'subscription']], functi
     $routes->get('create', 'RoleController::create', ['filter' => 'permission:users,create']);
     $routes->post('store', 'RoleController::store', ['filter' => 'permission:users,create']);
     $routes->get('stats', 'RoleController::stats', ['filter' => 'permission:users,view']);
-    $routes->get('sync', 'RoleController::sync', ['filter' => 'permission:users,edit']);
     $routes->get('(:num)', 'RoleController::show/$1', ['filter' => 'permission:users,view']);
     $routes->get('(:num)/edit', 'RoleController::edit/$1', ['filter' => 'permission:users,edit']);
     $routes->post('(:num)/update', 'RoleController::update/$1', ['filter' => 'permission:users,edit']);
@@ -611,7 +610,7 @@ $routes->group('controlplane/roles', ['filter' => ['auth', 'controlplane']], fun
     $routes->get('create', 'RoleController::create');
     $routes->post('store', 'RoleController::store');
     $routes->get('stats', 'RoleController::stats');
-    $routes->get('sync', 'RoleController::sync');
+    $routes->post('sync', 'SyncController::sync');
     $routes->get('(:num)', 'RoleController::show/$1');
     $routes->get('(:num)/edit', 'RoleController::edit/$1');
     $routes->post('(:num)/update', 'RoleController::update/$1');
@@ -717,12 +716,10 @@ $routes->post('language/switch', 'Settings::switchLanguage', ['filter' => ['auth
 
 // RBAC Sync routes (Control Plane)
 $routes->group('rbac', ['filter' => 'controlplane'], function ($routes) {
-    $routes->get('sync', 'SyncController::sync');
+    $routes->post('sync', 'SyncController::sync');
     $routes->get('status', 'SyncController::status');
-    $routes->get('init', 'SyncController::init');
-    $routes->get('setup', function () {
-        return view('rbac/setup');
-    });
+    $routes->post('init', 'SyncController::init');
+    $routes->get('setup', 'SyncController::setup');
 });
 
 

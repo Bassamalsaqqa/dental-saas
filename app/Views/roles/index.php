@@ -13,7 +13,7 @@
 </div>
 <div class="management-actions">
 <?php if($global_mode&&$v4Can('settings','edit')): ?>
-<a class="button secondary" href="<?= base_url($rolesRoute.'/sync') ?>">
+<a class="button secondary" href="<?= base_url('rbac/setup') ?>">
 <?= esc(lang('UserRole.syncPermissions')) ?>
 </a>
 <?php endif; ?>
