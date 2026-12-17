@@ -29,7 +29,7 @@
 </button>
 <?php endforeach; ?>
 <?= form_close() ?>
-<a class="access-back" href="<?= base_url('auth/logout') ?>">
+<form method="post" action="<?= base_url('auth/logout') ?>"><?= csrf_field() ?><button type="submit" class="access-back">
 <?= esc(lang('Studio.signOut')) ?>
-</a>
+</button></form>
 <?= $this->endSection() ?>

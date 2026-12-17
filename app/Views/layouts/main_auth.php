@@ -1112,7 +1112,7 @@
                         </a>
                     </div>
                     <!-- Clinic Switcher (Moved here) -->
-                    <?php if (isset($user_memberships) && count($user_memberships) > 1): ?>
+                    <?php if (session('is_impersonating') !== true && isset($user_memberships) && count($user_memberships) > 1): ?>
                     <div class="relative group mobile-hide-compact" id="clinic-switcher">
                         <button onclick="toggleClinicSwitcher()" class="tenant-header-button">
                             <i class="fas fa-hospital text-sm"></i>
@@ -1131,7 +1131,7 @@
                             </div>
                             <div class="p-2 max-h-64 overflow-y-auto">
                                 <?php foreach ($user_memberships as $m): ?>
-                                    <a href="<?= base_url('clinic/switch/' . $m['clinic_id']) ?>" class="tenant-menu-row justify-between mb-1 <?= ($m['clinic_id'] == session()->get('active_clinic_id')) ? '!bg-blue-50 !text-blue-700' : '' ?>">
+                                    <form method="post" action="<?= base_url('clinic/switch') ?>"><?= csrf_field() ?><button type="submit" name="clinic_id" value="<?= (int) $m['clinic_id'] ?>" class="tenant-menu-row w-full text-start justify-between mb-1 <?= ($m['clinic_id'] == session()->get('active_clinic_id')) ? '!bg-blue-50 !text-blue-700' : '' ?>">
                                         <span class="flex min-w-0 items-center gap-3">
                                             <span class="tenant-menu-row__icon <?= ($m['clinic_id'] == session()->get('active_clinic_id')) ? '!bg-gradient-to-br !from-blue-500 !to-cyan-600 !text-white shadow-sm shadow-blue-500/20' : '' ?>">
                                                 <i class="fas fa-hospital text-sm"></i>
@@ -1146,7 +1146,7 @@
                                                 <i class="fas fa-check text-white text-[8px]"></i>
                                             </span>
                                         <?php endif; ?>
-                                    </a>
+                                    </button></form>
                                 <?php endforeach; ?>
                             </div>
                             <div class="tenant-header-dropdown__footer p-3 text-center">
@@ -1274,19 +1274,19 @@
                                 <?php endif; ?>
 
                                 <div class="border-t border-gray-100 my-2"></div>
-                                <a href="<?= base_url('auth/logout') ?>" class="tenant-menu-row tenant-menu-row--danger">
+                                <form method="post" action="<?= base_url('auth/logout') ?>"><?= csrf_field() ?><button type="submit" class="tenant-menu-row w-full text-start tenant-menu-row--danger">
                                     <span class="tenant-menu-row__icon"><i class="fas fa-sign-out-alt text-sm"></i></span>
                                     <span><?= lang('UI.signOut') ?></span>
-                                </a>
+                                </button></form>
                             </div>
                         </div>
                     </div>
                     
                     <!-- Logout Button -->
                     <div class="relative group mobile-hide-compact">
-                        <a href="<?= base_url('auth/logout') ?>" class="tenant-header-button hover:!text-red-600">
+                        <form method="post" action="<?= base_url('auth/logout') ?>"><?= csrf_field() ?><button type="submit" aria-label="<?= esc(lang('UI.logout'),'attr') ?>" class="tenant-header-button hover:!text-red-600">
                             <i class="fas fa-sign-out-alt text-sm"></i>
-                        </a>
+                        </button></form>
                         <div class="absolute top-full mt-2 left-1/2 transform -translate-x-1/2 bg-gray-900 text-white text-xs font-medium px-2 py-1 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity duration-200 whitespace-nowrap pointer-events-none z-50">
                             <?= lang('UI.logout') ?>
                             <div class="absolute -top-1 left-1/2 transform -translate-x-1/2 w-2 h-2 bg-gray-900 rotate-45"></div>

@@ -9,9 +9,9 @@
 </p>
 </header>
 <div class="access-actions">
-<a class="access-button secondary" href="<?= base_url('auth/logout') ?>">
+<form method="post" action="<?= base_url('auth/logout') ?>"><?= csrf_field() ?><button type="submit" class="access-button secondary">
 <?= esc(lang('Studio.signOut')) ?>
-</a>
+</button></form>
 <?php if(!empty($is_super_admin)): ?>
 <form action="<?= base_url('controlplane/enter') ?>" method="post">
 <?= csrf_field() ?>

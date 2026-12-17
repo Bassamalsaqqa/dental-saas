@@ -122,7 +122,6 @@ $routes->group('auth', function ($routes) {
     $routes->get('login', 'Auth::login');
     $routes->post('login', 'Auth::login');
     $routes->get('language/(:segment)', 'Auth::switchLanguage/$1');
-    $routes->get('logout', 'Auth::logout');
     $routes->post('logout', 'Auth::logout');
     $routes->get('forgot-password', 'Auth::forgot_password');
     $routes->post('forgot-password', 'Auth::forgot_password');
@@ -145,7 +144,6 @@ $routes->group('auth', function ($routes) {
 });
 
 // Logout route (outside auth group for easy access)
-$routes->get('logout', 'Auth::logout');
 $routes->post('logout', 'Auth::logout');
 
 // Root entrypoint (auth-aware redirect)
@@ -181,7 +179,7 @@ $routes->group('clinic', ['filter' => 'auth'], function($routes) {
     $routes->post('select', 'ClinicSelector::processSelect');
     $routes->get('no-clinic', 'ClinicSelector::noClinic');
     $routes->post('switch', 'ClinicSelector::switchClinic');
-    $routes->get('switch/(:num)', 'ClinicSelector::switch/$1');
+    $routes->post('switch/(:num)', 'ClinicSelector::switchClinic/$1');
 });
 
 // --------------------------------------------------------------------

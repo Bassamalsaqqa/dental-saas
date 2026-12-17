@@ -231,12 +231,18 @@ class Auth extends BaseController
 	/**
 	 * Log the user out
 	 *
-	 * @return \CodeIgniter\HTTP\RedirectResponse
+	 * @return \CodeIgniter\HTTP\ResponseInterface
 	 */
 	public function logout()
 	{
-		$this->data['title'] = 'Logout';
+		if (!$this->isSameOriginPost()) {
+			return $this->response->setStatusCode(403);
+		}
+		return $this->finishLogout();
+	}
 
+	private function finishLogout()
+	{
 		// log the user out
 		$this->ionAuth->logout();
 
@@ -307,7 +313,7 @@ class Auth extends BaseController
 			{
 				//if the password was successfully changed
 				$this->session->setFlashdata('message', $this->ionAuth->messages());
-				return $this->logout();
+				return $this->finishLogout();
 			}
 			else
 			{
