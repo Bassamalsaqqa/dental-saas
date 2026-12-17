@@ -222,7 +222,7 @@ $errorText = static function (string $field) use ($fieldErrors): string {
                         <select id="role" name="role"
                                 class="<?= esc($fieldClass) ?> focus:ring-green-500/20 focus:border-green-500 <?= $fieldError('role') ? 'border-red-500 ring-red-500/20' : '' ?>"
                                 data-searchable-select
-                                data-search-url="<?= base_url('api/v1/search/roles') ?>"
+                                data-search-url="<?= base_url('api/search/roles') ?>"
                                 data-placeholder="<?= lang('UserRole.searchRoles') ?>"
                                 required>
                             <option value=""><?= lang('UserRole.selectRole') ?></option>
@@ -252,7 +252,7 @@ $errorText = static function (string $field) use ($fieldErrors): string {
                         <select id="department" name="department"
                                 class="<?= esc($fieldClass) ?> focus:ring-green-500/20 focus:border-green-500"
                                 data-searchable-select
-                                data-search-url="<?= base_url('api/v1/search/departments') ?>"
+                                data-search-url="<?= base_url('api/search/departments') ?>"
                                 data-placeholder="<?= lang('UserRole.searchDepartments') ?>">
                             <option value=""><?= lang('UserRole.selectDepartment') ?></option>
                             <?php foreach (($departments ?? []) as $key => $department): ?>

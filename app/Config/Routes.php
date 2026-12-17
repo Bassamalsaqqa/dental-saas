@@ -726,7 +726,7 @@ $routes->group('rbac', ['filter' => 'controlplane'], function ($routes) {
 
 // API routes (Tenant Plane)
 $routes->group('api', function ($routes) {
-    $routes->get('session-token', 'Api\\Auth::sessionToken', ['filter' => ['auth', 'tenant', 'subscription']]);
+    $routes->match(['get', 'head', 'post'], 'session-token', 'Api\\Auth::sessionToken');
 
     // First-party session search (web Select2 controls)
     $routes->group('search', ['filter' => ['appauth', 'sessionsearch', 'appsubscription']], static function ($routes) {

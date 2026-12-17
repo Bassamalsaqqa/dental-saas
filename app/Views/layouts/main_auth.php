@@ -105,7 +105,6 @@
     <meta name="csrf-token" content="<?= csrf_hash() ?>">
     <meta name="csrf-header" content="<?= csrf_header() ?>">
     <meta name="active-clinic-id" content="<?= (int)session('active_clinic_id') ?>">
-    <meta name="api-session-token-url" content="<?= base_url('api/session-token') ?>">
     <meta name="google" content="notranslate">
 
     <style>

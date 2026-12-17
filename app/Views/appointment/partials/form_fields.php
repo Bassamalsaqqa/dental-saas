@@ -56,7 +56,7 @@ if ($clinicToday === null) {
     <?php else: ?>
         <div>
             <label for="<?= esc($fieldPrefix) ?>patientSelect" ><?= esc(lang('UI.appointmentPatientRequired')) ?></label>
-            <select name="patient_id" id="<?= esc($fieldPrefix) ?>patientSelect" class="<?= esc($inputClass) ?>" data-searchable-select data-minimum-input-length="0" data-limit="5" data-search-url="<?= base_url('api/v1/search/patients') ?>" data-placeholder="<?= esc(lang('UI.appointmentSearchPatientPlaceholder')) ?>" required<?= $fieldError('patient_id') !== '' ? ' aria-invalid="true"' : '' ?>>
+            <select name="patient_id" id="<?= esc($fieldPrefix) ?>patientSelect" class="<?= esc($inputClass) ?>" data-searchable-select data-minimum-input-length="0" data-limit="5" data-search-url="<?= base_url('api/search/patients') ?>" data-placeholder="<?= esc(lang('UI.appointmentSearchPatientPlaceholder')) ?>" required<?= $fieldError('patient_id') !== '' ? ' aria-invalid="true"' : '' ?>>
                 <option value=""><?= esc(lang('UI.appointmentSelectPatient')) ?></option>
                 <?php if (!empty($selectedPatient)): ?><option value="<?= (int) $selectedPatient['id'] ?>" selected><?= esc($selectedPatient['first_name'] . ' ' . $selectedPatient['last_name']) ?> (<?= esc($selectedPatient['phone'] ?? $selectedPatient['patient_id'] ?? 'N/A') ?>)</option><?php endif; ?>
             </select>
