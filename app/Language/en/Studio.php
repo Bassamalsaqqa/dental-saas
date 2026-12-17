@@ -183,6 +183,7 @@ return [
 'paymentCount'=>'{count} payments',
 'back'=>'Back',
 'selectRecords'=>'Select',
+'stockUnavailableItem'=>'Item unavailable',
 'stockBeforeAfter'=>'Before / after',
 'accessTitle'=>'Your clinic, ready for the day',
 'accessIntro'=>'Sign in to open your clinic workspace.',

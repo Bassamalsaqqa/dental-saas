@@ -183,6 +183,7 @@ return [
 'paymentCount'=>'عدد الدفعات: {count}',
 'back'=>'رجوع',
 'selectRecords'=>'تحديد',
+'stockUnavailableItem'=>'صنف غير متاح',
 'stockBeforeAfter'=>'قبل / بعد',
 'accessTitle'=>'عيادتك جاهزة ليوم العمل',
 'accessIntro'=>'سجّل الدخول لفتح مساحة عمل عيادتك.',
