@@ -83,6 +83,28 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testConvertedExpenseAndItsInitialReceiptUseThePostedTaxBasis(): void
+    {
+        $this->postFinance('/finance/expenses/store', [
+            'counterparty_name' => 'Synthetic converted salary', 'expense_category' => 'salaries',
+            'amount_original' => '1.04', 'currency' => 'USD', 'exchange_rate' => '3.60',
+            'tax_percentage' => '10', 'payment_method' => 'cash', 'payment_status' => 'paid',
+            'amount_paid' => '4.11', 'transaction_date' => '2026-11-01', 'paid_date' => '2026-11-02',
+        ])->assertRedirect();
+
+        $bill = $this->db->table('finances')->where('clinic_id', $this->clinic)->get()->getRowArray();
+        self::assertNotEmpty($bill);
+        // 104 cents × 3.60 rounds to 374 cents. Tax rounds separately to 37 cents.
+        self::assertSame('3.74', $bill['amount']);
+        self::assertSame('0.37', $bill['tax_amount']);
+        self::assertSame('4.11', $bill['total_amount']);
+        self::assertSame('0.00', $bill['balance_due']);
+        $payments = $this->db->table('finance_payments')
+            ->where(['clinic_id' => $this->clinic, 'finance_id' => $bill['id']])->get()->getResultArray();
+        self::assertCount(1, $payments);
+        self::assertSame('4.11', $payments[0]['amount']);
+    }
+
     public function testSalaryRemainingPaymentAndReplayUseRegisteredRoutes(): void
     {
         $row=$this->salary('Synthetic partial settlement','partial','400.00');$id=(int)$row['id'];

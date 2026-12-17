@@ -10,7 +10,7 @@ return [
     'disable' => 'Disable login only',
     'resume' => 'Restore login',
     'saveDetails' => 'Save doctor details',
-    'paid' => 'Salary paid',
+    'paid' => 'Salary settled',
     'outstanding' => 'Salary remaining',
     'recordSalary' => 'Record salary',
     'createSalary' => 'Create salary record for this doctor',

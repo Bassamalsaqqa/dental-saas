@@ -53,4 +53,54 @@ final class FinanceSettlementInputGuardTest extends CIUnitTestCase
             }
         }
     }
+
+    public function testLinkedRefundAndVoidRetainTheFinalCent(): void
+    {
+        $remaining = new \ReflectionMethod(Finance::class, 'receiptRemaining');
+        foreach ([[0.30, 0.10, 0.20], [4.11, 4.10, 0.01], [3.00, 3.00, 0.00],
+            [3.00, 3.01, 0.00], [10000000000.01, 10000000000.00, 0.01]] as [$paid, $reversed, $expected]) {
+            $this->assertSame($expected, $remaining->invoke(null, $paid, $reversed));
+        }
+    }
+
+    public function testConversionUsesReceiptRatePrecision(): void
+    {
+        $rate = new \ReflectionMethod(Finance::class, 'settlementRate');
+        $this->assertSame(75000.0, round(25000 * $rate->invoke(null, 3.0000004), 2));
+        $this->assertSame(3.000001, $rate->invoke(null, 3.0000005));
+        $this->expectException(\DomainException::class);
+        $rate->invoke(null, 0.0000004);
+    }
+
+    private function document(float $amount, string $rate, bool $base, string $tax = '0'): array
+    {
+        $posted = ['exchange_rate' => $rate, 'tax_percentage' => $tax];
+        $request = $this->createMock(IncomingRequest::class);
+        $request->method('getPost')->willReturnCallback(static fn ($key) => $posted[$key] ?? null);
+        $controller = (new \ReflectionClass(Finance::class))->newInstanceWithoutConstructor();
+        $model = (new \ReflectionClass(\App\Models\FinanceModel::class))->newInstanceWithoutConstructor();
+        (new \ReflectionProperty($controller, 'request'))->setValue($controller, $request);
+        (new \ReflectionProperty($controller, 'financeModel'))->setValue($controller, $model);
+        return (new \ReflectionMethod($controller, 'documentTotals'))->invoke($controller, $amount, $base);
+    }
+
+    public function testDocumentAndReceiptUseTheSameRoundedConversion(): void
+    {
+        $rate = new \ReflectionMethod(Finance::class, 'settlementRate');
+        foreach (['3.0000004', '2.9999996'] as $input) {
+            [$original, $stored, $converted, , , , $total] = $this->document(25000.0, $input, false);
+            $this->assertSame(3.0, $stored);
+            $this->assertSame(75000.0, $converted);
+            $this->assertSame(75000.0, $total);
+            $this->assertSame($total, round($original * $rate->invoke(null, (float) $input), 2));
+        }
+        $this->assertSame([1.04, 3.6, 3.74, 0.0, 10.0, 0.37, 4.11], $this->document(1.04, '3.60', false, '10'));
+    }
+
+    public function testClinicCurrencyCannotBeMultipliedByAForeignRate(): void
+    {
+        $this->assertSame(100.0, $this->document(100.0, '', true)[6]);
+        $this->expectException(\DomainException::class);
+        $this->document(100.0, '2', true);
+    }
 }

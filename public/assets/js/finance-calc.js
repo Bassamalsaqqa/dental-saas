@@ -87,7 +87,7 @@
       }
       if (rateInput) {
         rateInput.required = requiresRate;
-        if (!requiresRate && (!rateInput.value || parseFloat(rateInput.value) <= 0)) {
+        if (!requiresRate) {
           rateInput.value = '1';
         }
       }

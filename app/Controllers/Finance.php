@@ -322,9 +322,46 @@ class Finance extends BaseController
             && $this->db->fieldExists('exchange_rate', 'finance_payments');
     }
 
-    private function normalizeSettlementAmount(float $amountOriginal, float $exchangeRate): float
+    /** Use the stored document basis for payments, allocations and the model callbacks. */
+    private function documentTotals(float $original, bool $baseCurrency): array
     {
-        return round($amountOriginal * $exchangeRate, 2);
+        $rawRate = $this->request->getPost('exchange_rate');
+        if ($baseCurrency && ($rawRate === null || $rawRate === '')) {
+            $rawRate = 1;
+        }
+        if ($baseCurrency && (!is_numeric($rawRate) || (float) $rawRate !== 1.0)) {
+            throw new \DomainException(lang('Finance.checkoutBaseRate'));
+        }
+        $rate = is_numeric($rawRate) ? round((float) $rawRate, 6) : 0.0;
+        if (!is_finite($rate) || $rate <= 0 || $rate > 999999.999999) {
+            throw new \DomainException(lang('Finance.invalidDocumentRate'));
+        }
+        $original = round($original, 2);
+        if ($original <= 0 || round($original * $rate, 2) <= 0) {
+            throw new \DomainException(lang('Finance.invalidDocumentAmount'));
+        }
+        $discount = $this->request->getPost('discount_amount') ?? 0;
+        $tax = $this->request->getPost('tax_percentage') ?? 0;
+        $totals = $this->financeModel->computeGuardedTotals(
+            $original * $rate, $discount === '' ? 0 : $discount, $tax === '' ? 0 : $tax
+        );
+        return [$original, $rate, ...$totals];
+    }
+
+    private static function receiptRemaining(float $paid, float $reversed): float
+    {
+        // Both inputs are posted two-decimal amounts. Subtract whole cents before comparing caps.
+        return max(0, (int) round($paid * 100) - (int) round($reversed * 100)) / 100;
+    }
+
+    private static function settlementRate(float $rate): float
+    {
+        // Match the receipt column and the existing replay fingerprint before converting money.
+        $rate = round($rate, 6);
+        if ($rate <= 0 || $rate > 999999999.999999) {
+            throw new \DomainException('Exchange rate out of allowable range.');
+        }
+        return $rate;
     }
 
     private function normalizeFinanceSettlementInput(array $finance, ?float $maxBaseAmount = null, ?array $input = null): array
@@ -369,7 +406,8 @@ class Finance extends BaseController
             throw new \RuntimeException('Exchange rate is required for non-default currency.');
         }
 
-        $amountBase = $this->normalizeSettlementAmount($amountOriginal, $exchangeRate);
+        $exchangeRate = self::settlementRate($exchangeRate);
+        $amountBase = round($amountOriginal * $exchangeRate, 2);
         if (!is_finite($amountBase) || $amountBase <= 0) {
             throw new \DomainException('Settlement amount must be a finite number greater than 0.');
         }
@@ -1112,28 +1150,12 @@ class Finance extends BaseController
         }
         $currency = $this->request->getPost('currency') ?: settings()->get('currency', 'ILS');
         $baseCurrency = settings()->get('currency', 'ILS');
-        $exchangeRate = floatval($this->request->getPost('exchange_rate') ?? 0);
-        if ($currency === $baseCurrency) {
-            $exchangeRate = $exchangeRate > 0 ? $exchangeRate : 1.0;
-        } elseif ($exchangeRate <= 0) {
-            return redirect()->back()->withInput()->with('error', 'Exchange rate is required for non-default currency.');
+        try {
+            [$amountOriginal, $exchangeRate, $amount, $discountAmount, $taxPercentage, $taxAmount, $totalAmount]
+                = $this->documentTotals($amountOriginal, $currency === $baseCurrency);
+        } catch (\DomainException | \InvalidArgumentException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
-
-        $amount = $amountOriginal * $exchangeRate;
-        $rawDiscount = $this->request->getPost('discount_amount');
-        if ($rawDiscount !== null && $rawDiscount !== '') {
-            if (!is_numeric($rawDiscount) || !is_finite((float) $rawDiscount) || (float) $rawDiscount < 0) {
-                return redirect()->back()->withInput()->with('error', 'Discount amount must be a non-negative number.');
-            }
-        }
-        $discountAmount = floatval($rawDiscount ?? 0);
-        if ($discountAmount > $amount) {
-            return redirect()->back()->withInput()->with('error', 'Discount amount cannot exceed the total amount.');
-        }
-        $taxPercentage = floatval($this->request->getPost('tax_percentage') ?? 0);
-        $taxableBase = max(0, $amount - $discountAmount);
-        $taxAmount = $taxableBase * ($taxPercentage / 100);
-        $totalAmount = $amount - $discountAmount + $taxAmount;
         $status = $this->request->getPost('payment_status') ?: 'pending';
         $paymentMethod = $this->request->getPost('payment_method');
         $enteredAmount = round((float) $this->request->getPost('amount_paid'), 2);
@@ -1279,7 +1301,9 @@ class Finance extends BaseController
                     throw new \RuntimeException('Expense attachment record could not be saved.');
                 }
             }
-            $this->syncFinanceSettlementStatus($financeId, (int) $clinicId);
+            if (!$this->syncFinanceSettlementStatus($financeId, (int) $clinicId)) {
+                throw new \RuntimeException('Unable to synchronize expense settlement.');
+            }
             $audit = ['booked_currency' => $baseCurrency, 'receipt_id' => $initialReceiptId];
             if ($receipt) {
                 $audit['stock_receipt_request'] = ['receipt_id' => $receiptId, 'fingerprint' => $receiptFingerprint];
@@ -1492,33 +1516,12 @@ class Finance extends BaseController
             ? (string) $clinicalChargeSelection['currency']
             : ($this->request->getPost('currency') ?: settings()->get('currency', 'ILS'));
         $baseCurrency = settings()->get('currency', 'ILS');
-        $rawExchangeRate = $this->request->getPost('exchange_rate');
-        $exchangeRate = floatval($rawExchangeRate ?? 0);
-        if ($currency === $baseCurrency) {
-            if ($checkoutRequested && $rawExchangeRate !== null && $rawExchangeRate !== ''
-                && (!is_numeric($rawExchangeRate) || !is_finite($exchangeRate) || $exchangeRate !== 1.0)) {
-                throw new \DomainException(lang('Finance.checkoutBaseRate'));
-            }
-            $exchangeRate = $exchangeRate > 0 ? $exchangeRate : 1.0;
-        } elseif ($exchangeRate <= 0) {
-            return redirect()->back()->withInput()->with('error', 'Exchange rate is required for non-default currency.');
+        try {
+            [$amountOriginal, $exchangeRate, $amount, $discountAmount, $taxPercentage, $taxAmount, $totalAmount]
+                = $this->documentTotals($amountOriginal, $currency === $baseCurrency);
+        } catch (\DomainException | \InvalidArgumentException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
-
-        $amount = $amountOriginal * $exchangeRate;
-        $rawDiscount = $this->request->getPost('discount_amount');
-        if ($rawDiscount !== null && $rawDiscount !== '') {
-            if (!is_numeric($rawDiscount) || !is_finite((float) $rawDiscount) || (float) $rawDiscount < 0) {
-                return redirect()->back()->withInput()->with('error', 'Discount amount must be a non-negative number.');
-            }
-        }
-        $discountAmount = floatval($rawDiscount ?? 0);
-        if ($discountAmount > $amount) {
-            return redirect()->back()->withInput()->with('error', 'Discount amount cannot exceed the total amount.');
-        }
-        $taxPercentage = floatval($this->request->getPost('tax_percentage') ?? 0);
-        $taxableBase = max(0, $amount - $discountAmount);
-        $taxAmount = $taxableBase * ($taxPercentage / 100);
-        $totalAmount = $amount - $discountAmount + $taxAmount;
         $transactionType = $this->request->getPost('transaction_type');
         $dueDate = $this->normalizePostedDateOnly('due_date');
         $paidDate = $this->normalizePostedDateOnly('paid_date');
@@ -2034,28 +2037,12 @@ class Finance extends BaseController
         $amountOriginal = floatval($this->request->getPost('amount_original'));
         $currency = $this->request->getPost('currency') ?: settings()->get('currency', 'ILS');
         $baseCurrency = settings()->get('currency', 'ILS');
-        $exchangeRate = floatval($this->request->getPost('exchange_rate') ?? 0);
-        if ($currency === $baseCurrency) {
-            $exchangeRate = $exchangeRate > 0 ? $exchangeRate : 1.0;
-        } elseif ($exchangeRate <= 0) {
-            return redirect()->back()->withInput()->with('error', 'Exchange rate is required for non-default currency.');
+        try {
+            [$amountOriginal, $exchangeRate, $amount, $discountAmount, $taxPercentage, $taxAmount, $totalAmount]
+                = $this->documentTotals($amountOriginal, $currency === $baseCurrency);
+        } catch (\DomainException | \InvalidArgumentException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
-
-        $amount = $amountOriginal * $exchangeRate;
-        $rawDiscount = $this->request->getPost('discount_amount');
-        if ($rawDiscount !== null && $rawDiscount !== '') {
-            if (!is_numeric($rawDiscount) || !is_finite((float) $rawDiscount) || (float) $rawDiscount < 0) {
-                return redirect()->back()->withInput()->with('error', 'Discount amount must be a non-negative number.');
-            }
-        }
-        $discountAmount = floatval($rawDiscount ?? 0);
-        if ($discountAmount > $amount) {
-            return redirect()->back()->withInput()->with('error', 'Discount amount cannot exceed the total amount.');
-        }
-        $taxPercentage = floatval($this->request->getPost('tax_percentage') ?? 0);
-        $taxableBase = max(0, $amount - $discountAmount);
-        $taxAmount = $taxableBase * ($taxPercentage / 100);
-        $totalAmount = $amount - $discountAmount + $taxAmount;
         $requestedType = (string) $this->request->getPost('transaction_type');
         $currentType = (string) ($finance['transaction_type'] ?? '');
         if ($requestedType !== $currentType) {
@@ -2212,28 +2199,12 @@ class Finance extends BaseController
         }
         $currency = $this->request->getPost('currency') ?: settings()->get('currency', 'ILS');
         $baseCurrency = settings()->get('currency', 'ILS');
-        $exchangeRate = floatval($this->request->getPost('exchange_rate') ?? 0);
-        if ($currency === $baseCurrency) {
-            $exchangeRate = $exchangeRate > 0 ? $exchangeRate : 1.0;
-        } elseif ($exchangeRate <= 0) {
-            return redirect()->back()->withInput()->with('error', 'Exchange rate is required for non-default currency.');
+        try {
+            [$amountOriginal, $exchangeRate, $amount, $discountAmount, $taxPercentage, $taxAmount, $totalAmount]
+                = $this->documentTotals($amountOriginal, $currency === $baseCurrency);
+        } catch (\DomainException | \InvalidArgumentException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
-
-        $amount = round($amountOriginal * $exchangeRate, 2);
-        $rawDiscount = $this->request->getPost('discount_amount');
-        if ($rawDiscount !== null && $rawDiscount !== '') {
-            if (!is_numeric($rawDiscount) || !is_finite((float) $rawDiscount) || (float) $rawDiscount < 0) {
-                return redirect()->back()->withInput()->with('error', 'Discount amount must be a non-negative number.');
-            }
-        }
-        $discountAmount = floatval($rawDiscount ?? 0);
-        if ($discountAmount > $amount) {
-            return redirect()->back()->withInput()->with('error', 'Discount amount cannot exceed the total amount.');
-        }
-        $taxPercentage = floatval($this->request->getPost('tax_percentage') ?? 0);
-        $taxableBase = max(0, $amount - $discountAmount);
-        $taxAmount = $taxableBase * ($taxPercentage / 100);
-        $totalAmount = $amount - $discountAmount + $taxAmount;
         $update = [
             'patient_id' => $finance['patient_id'] ?? null,
             'examination_id' => $finance['examination_id'] ?? null,
@@ -2321,7 +2292,9 @@ class Finance extends BaseController
                 ]);
             }
 
-            $this->syncFinanceSettlementStatus($id, $clinicId);
+            if (!$this->syncFinanceSettlementStatus($id, $clinicId)) {
+                throw new \RuntimeException('Unable to synchronize expense settlement.');
+            }
 
             $after = $this->lockOwnedFinanceRow($clinicId, $id);
             $fields = array_flip(\App\Services\FinanceHistoryAudit::DOCUMENT_FIELDS);
@@ -3582,7 +3555,7 @@ class Finance extends BaseController
                 }
 
                 $refunded = $this->financePaymentModel->getRelatedAdjustmentsTotal((int) $clinicId, $relatedPaymentId);
-                $receiptRemaining = max(0.0, floatval($payment['amount']) - $refunded);
+                $receiptRemaining = self::receiptRemaining((float) $payment['amount'], $refunded);
                 if ($amount > $receiptRemaining) {
                     $this->db->transRollback();
                     return $this->response->setJSON([
@@ -3728,7 +3701,7 @@ class Finance extends BaseController
             }
 
             $refunded = $this->financePaymentModel->getRelatedAdjustmentsTotal((int) $clinicId, (int) $paymentId);
-            $receiptRemaining = max(0.0, floatval($payment['amount']) - $refunded);
+            $receiptRemaining = self::receiptRemaining((float) $payment['amount'], $refunded);
             if ($receiptRemaining <= 0) {
                 $this->db->transRollback();
                 return $this->response->setJSON([
