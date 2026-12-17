@@ -223,6 +223,7 @@ class MockNode {
     currency.value = 'ILS';
     const rate = new MockNode('input', { id: 'exchangeRate', name: 'exchange_rate' });
     rate.value = '1';
+    const tax = new MockNode('input', { id: 'taxPercentage', name: 'tax_percentage' });
     const converted = new MockNode('input', { id: 'amountConverted', 'data-finance-converted': '' });
     const total = new MockNode('input', { id: 'totalAmountLive', 'data-finance-total': '' });
     const serviceType = new MockNode('select', { name: 'service_type' });
@@ -241,7 +242,7 @@ class MockNode {
     checkbox.dataset = { amount: '120.00', currency: 'ILS', label: 'Composite Filling' };
     chargePicker.append(chargeTotal, checkbox);
 
-    form.append(typeSelect, amount, currency, rate, converted, total, serviceType, serviceDetails, chargePicker);
+    form.append(typeSelect, amount, currency, rate, tax, converted, total, serviceType, serviceDetails, chargePicker);
     doc.append(form);
 
     const timers = [];
@@ -254,8 +255,27 @@ class MockNode {
     });
     while (timers.length) timers.shift()();
 
-    return { form, typeSelect, amount, currency, total, serviceType, serviceDetails, chargePicker, chargeTotal, checkbox };
+    return { form, typeSelect, amount, currency, rate, tax, total, serviceType, serviceDetails, chargePicker, chargeTotal, checkbox };
   }
+
+  const bill = runFinanceCalc('expense');
+  bill.currency.value = 'USD';
+  for (const [amount, rate, tax, expected] of [
+    ['1.00', '1.005', '0', '1.01'],
+    ['1.04', '3.6', '10', '4.11'],
+    ['25000', '3.0000004', '0', '75000.00'],
+    ['0.05', '1', '10', '0.06'],
+  ]) {
+    bill.amount.value = amount;
+    bill.rate.value = rate;
+    bill.tax.value = tax;
+    bill.amount.fire('input');
+    assert.equal(bill.total.value, expected);
+  }
+  bill.rate.value = '3.6';
+  bill.currency.value = 'ILS';
+  bill.currency.fire('change');
+  assert.equal(bill.rate.value, '1');
 
   // Starting blank must preserve checked state (via disabled) so selecting Invoice restores 120.00
   const blank = runFinanceCalc('');

@@ -1,4 +1,13 @@
 (() => {
+  // Round each nonnegative input at its posted scale before multiplying, as FinanceModel does.
+  const scaled = (value, places) => {
+    const [whole, fraction = ''] = String(value || '0').split('.');
+    if (!/^\d{0,15}$/.test(whole) || !/^\d*$/.test(fraction)) return 0n;
+    const digits = fraction.slice(0, places).padEnd(places, '0');
+    return BigInt(whole + digits) + (fraction[places] >= '5' ? 1n : 0n);
+  };
+  const money = cents => (Number(cents) / 100).toFixed(2);
+
   const initForm = (target) => {
     const form = target?.matches?.('form') ? target : target?.closest?.('form');
     if (!form || form.dataset.financeCalcBound === '1') return;
@@ -37,24 +46,18 @@
 
     const updateTotal = () => {
       if (!totalOutput) return;
-      const converted = parseFloat(convertedOutput?.value || '0') || 0;
-      const discount = parseFloat(discountInput?.value || '0') || 0;
-      const taxPercent = parseFloat(taxInput?.value || '0') || 0;
-      const taxable = Math.max(0, converted - discount);
-      const tax = taxable * (taxPercent / 100);
-      const total = converted - discount + tax;
-      totalOutput.value = total.toFixed(2);
+      const taxable = scaled(convertedOutput?.value, 2) - scaled(discountInput?.value, 2);
+      const tax = taxable > 0n ? (taxable * scaled(taxInput?.value, 2) + 5000n) / 10000n : 0n;
+      totalOutput.value = money(taxable + tax);
       form.dispatchEvent(new CustomEvent('finance:totalsUpdated'));
     };
 
     const updateConverted = () => {
-      const amount = parseFloat(amountInput?.value || '0') || 0;
-      const rate = parseFloat(rateInput?.value || '0') || 0;
+      const cents = scaled(amountInput?.value, 2);
       const currency = currencySelect?.value || baseCurrency;
-      const effectiveRate = currency === baseCurrency ? 1 : rate;
-      const converted = amount * (effectiveRate || 0);
+      const rate = currency === baseCurrency ? 1000000n : scaled(rateInput?.value, 6);
       if (convertedOutput) {
-        convertedOutput.value = converted.toFixed(2);
+        convertedOutput.value = money((cents * rate + 500000n) / 1000000n);
       }
       updateTotal();
     };
