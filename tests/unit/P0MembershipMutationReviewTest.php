@@ -357,6 +357,10 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $show->assertStatus(200);
         self::assertStringNotContainsString('id="staff-role-dialog"', $show->response()->getBody());
         $this->withSession(session()->get())->get($path . '/edit')->assertRedirectTo(site_url('profile'));
+        $this->postWithCsrf('/profile/update', [
+            'first_name'=>'Updated', 'last_name'=>'Fixture', 'email'=>$this->prefix.'-actor@example.test', 'phone'=>'',
+        ])->assertRedirectTo(site_url('profile'));
+        self::assertSame('Updated', $this->db->table('users')->where('id',$this->actor)->get()->getRow('first_name'));
         $this->postWithCsrf($path . '/inline-update-role', ['role_id'=>$this->actorRole])->assertStatus(200);
         $this->postWithCsrf($path . '/inline-update-role', ['role_id'=>$this->staffRole])->assertStatus(422);
         $this->postWithCsrf($path . '/update', ['role'=>$this->staffRole]);
