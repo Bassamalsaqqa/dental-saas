@@ -61,7 +61,8 @@ class ContractSigningRecovery extends BaseCommand
                         && $consentFingerprint !== ''
                         && hash_equals((string) ($meta['consent_fingerprint'] ?? ''), $consentFingerprint)
                         && hash_equals((string) ($artifact['metadata']['consent_fingerprint'] ?? ''), $consentFingerprint)
-                        && ($meta['source_fingerprint'] ?? null) === ($artifact['metadata']['source_fingerprint'] ?? null)
+                        && ContractDocumentJournal::matchesCommit($artifact, (int) $s['id'], (int) $a['id'],
+                            $meta['source_fingerprint'] ?? null)
                         && hash_equals((string) $artifact['hash'], (string) $a['file_hash'])
                         && hash_equals((string) $artifact['hash'], (string) ($meta['artifact_sha256'] ?? ''))
                         && hash_equals((string) $c['signature_hash'], $expected)

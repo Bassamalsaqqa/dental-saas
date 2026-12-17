@@ -292,7 +292,8 @@ class ContractSigningService
     {
         $staff = $meta['staff_user_id'] ?? null;
         $actor = $meta['actor_type'] ?? null;
-        if (!array_key_exists('staff_user_id', $meta)
+        if (!ContractDocumentJournal::validFingerprint($meta['source_fingerprint'] ?? null)
+            || !array_key_exists('staff_user_id', $meta)
             || !($actor === self::ACTOR_KIOSK && $staff === null
                 || $actor === self::ACTOR_STAFF && is_int($staff) && $staff > 0)
             || ($attachment['created_by'] === null ? null : (int) $attachment['created_by']) !== $staff

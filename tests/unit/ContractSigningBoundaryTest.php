@@ -6,6 +6,7 @@ namespace Tests\Unit;
 
 use App\Models\ActivityLogModel;
 use App\Services\ContractSigningService;
+use App\Services\ContractDocumentJournal;
 use CodeIgniter\Database\{BaseConnection, BaseResult};
 use CodeIgniter\Test\CIUnitTestCase;
 
@@ -33,15 +34,21 @@ final class ContractSigningBoundaryTest extends CIUnitTestCase
     {
         $contract = ['clinic_id' => 1, 'patient_id' => 2];
         foreach ([null, 17] as $user) {
-            $meta = ['signature_id' => 9, 'operation' => str_repeat('a', 32),
+            $meta = ['source_fingerprint' => str_repeat('c', 64), 'signature_id' => 9, 'operation' => str_repeat('a', 32),
                 'actor_type' => $user === null ? 'kiosk' : 'staff', 'staff_user_id' => $user];
             $row = ['user_id' => $user, 'metadata' => json_encode($meta)];
-            $matches = function (array $rows) use ($contract, $meta, $user): bool {
+            $matches = function (array $rows, ?array $claim = null) use ($contract, $meta, $user): bool {
                 $db = $this->createMock(BaseConnection::class);
                 $db->method('query')->willReturn($this->rowsResult($rows));
-                return $this->bareService($db)->hasSigningAudit($contract, $meta, ['created_by' => $user]);
+                return $this->bareService($db)->hasSigningAudit($contract, $claim ?? $meta, ['created_by' => $user]);
             };
             $this->assertTrue($matches([$row]));
+            $missing = $meta;
+            unset($missing['source_fingerprint']);
+            $incomplete = ['metadata' => json_encode($missing)] + $row;
+            self::assertFalse($matches([$incomplete]));
+            self::assertFalse($matches([$incomplete], $missing));
+            self::assertFalse($matches([['metadata' => json_encode(['source_fingerprint' => str_repeat('d', 64)] + $meta)] + $row]));
             $this->assertFalse($matches([]));
             $this->assertFalse($matches([$row, $row]));
             $this->assertFalse($matches([['user_id' => 99] + $row]));
@@ -51,6 +58,24 @@ final class ContractSigningBoundaryTest extends CIUnitTestCase
                 $this->assertFalse($matches([$conflict]));
                 $this->assertFalse($matches([$row, $conflict]));
             }
+        }
+    }
+
+    public function testJournalRecoveryRequiresSourceAndConsistentCommittedIds(): void
+    {
+        $source = str_repeat('a', 64);
+        $published = ['state' => 'published', 'metadata' => ['source_fingerprint' => $source]];
+        $committed = ['state' => 'committed', 'signature_id' => 7, 'attachment_id' => 11] + $published;
+        self::assertTrue(ContractDocumentJournal::matchesCommit($published, 7, 11, $source));
+        self::assertTrue(ContractDocumentJournal::matchesCommit($committed, 7, 11, $source));
+        self::assertFalse(ContractDocumentJournal::matchesCommit($committed, 8, 11, $source));
+        self::assertFalse(ContractDocumentJournal::matchesCommit($committed, 7, 12, $source));
+        self::assertFalse(ContractDocumentJournal::matchesCommit($published + ['signature_id' => 8], 7, 11, $source));
+        self::assertFalse(ContractDocumentJournal::matchesCommit($published, 7, 11, str_repeat('b', 64)));
+        self::assertFalse(ContractDocumentJournal::matchesCommit(['state' => 'published'], 7, 11, null));
+        foreach ([null, '', 'invalid', str_repeat('g', 64), []] as $invalid) {
+            $entry = ['metadata' => ['source_fingerprint' => $invalid]] + $committed;
+            self::assertFalse(ContractDocumentJournal::matchesCommit($entry, 7, 11, $invalid));
         }
     }
 

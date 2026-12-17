@@ -50,17 +50,37 @@ class ContractDocumentJournal
         } catch (\Throwable $e) { return false; }
     }
 
+    /** Apply the same identity checks during inspection and under the journal lock. */
+    public static function matchesCommit(array $entry, int $signatureId, int $attachmentId, mixed $source): bool
+    {
+        if ($signatureId < 1 || $attachmentId < 1 || !self::validFingerprint($source)
+            || ($entry['metadata']['source_fingerprint'] ?? null) !== $source) {
+            return false;
+        }
+        return match ($entry['state'] ?? null) {
+            'published' => !array_key_exists('signature_id', $entry) && !array_key_exists('attachment_id', $entry),
+            'committed' => ($entry['signature_id'] ?? null) === $signatureId
+                && ($entry['attachment_id'] ?? null) === $attachmentId,
+            default => false,
+        };
+    }
+
+    public static function validFingerprint(mixed $value): bool
+    {
+        return is_string($value) && preg_match('/^[a-f0-9]{64}$/D', $value) === 1;
+    }
+
     public function markCommitted(array $artifact, int $signatureId, int $attachmentId): void
     {
         if ($signatureId < 1 || $attachmentId < 1) throw new \InvalidArgumentException('Positive evidence IDs required');
         $this->locked($artifact['operation'] ?? '', function () use ($artifact, $signatureId, $attachmentId): void {
             $entry=$this->owned($artifact);
-            if ($entry['state']==='committed') {
-                if (($entry['signature_id']??null)!==$signatureId || ($entry['attachment_id']??null)!==$attachmentId)
-                    throw new \RuntimeException('Committed evidence ID conflict');
+            if (!self::matchesCommit($entry, $signatureId, $attachmentId, $artifact['metadata']['source_fingerprint'] ?? null)) {
+                throw new \RuntimeException('Journal signing evidence conflict');
+            }
+            if ($entry['state'] === 'committed') {
                 return;
             }
-            if ($entry['state']!=='published') throw new \RuntimeException('Journal state cannot become committed');
             $entry['state']='committed';$entry['signature_id']=$signatureId;$entry['attachment_id']=$attachmentId;
             $entry['committed_at']=date('Y-m-d H:i:s');$this->writeJournal($entry);
         });
@@ -135,7 +155,7 @@ class ContractDocumentJournal
         $out=[];
         foreach ($data as $key=>$value) {
             if (in_array($key,['source_fingerprint','consent_fingerprint'],true)) {
-                if (!is_string($value)||!preg_match('/^[a-f0-9]{64}$/D',$value)) throw new \RuntimeException('Invalid evidence fingerprint');
+                if (!self::validFingerprint($value)) throw new \RuntimeException('Invalid evidence fingerprint');
                 $out[$key]=$value;
             } elseif (in_array($key,['staff_user_id','actor_user_id'],true)&&is_int($value)&&$value>=0) $out[$key]=$value;
             else throw new \RuntimeException('Unsupported private journal metadata');
