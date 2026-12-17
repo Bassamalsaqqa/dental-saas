@@ -17,7 +17,12 @@ if(navList){try{const saved=Number(sessionStorage.getItem(navScrollKey));if(Numb
 const dialogOpeners=new WeakMap();
 function requestDialogClose(dialog){if(dialog.dispatchEvent(new Event('studio:request-close',{cancelable:true})))dialog.close();}
 function openDialog(id,trigger){const d=document.getElementById(id);if(!d||d.open)return;if(app.classList.contains('nav-open'))closeNav();dialogOpeners.set(d,trigger||document.activeElement);d.showModal();if(id==='search-dialog'){const field=$('#patient-search');field?.focus();field?.dispatchEvent(new Event('input'));}}
-$$('[data-dialog]').forEach(b=>b.addEventListener('click',()=>openDialog(b.dataset.dialog,b)));
+{
+const bindDoctorControls = root => root.querySelectorAll('[data-dialog]').forEach(b=>b.addEventListener('click',()=>openDialog(b.dataset.dialog,b)));
+bindDoctorControls(document);
+document.addEventListener('studio:doctor-panel', event => bindDoctorControls(event.target));
+}
+
 $$('dialog').forEach(d=>{ $$('[data-close]',d).forEach(button=>button.addEventListener('click',()=>requestDialogClose(d)));d.addEventListener('click',e=>{if(e.target===d){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)requestDialogClose(d);}});d.addEventListener('close',()=>{const opener=dialogOpeners.get(d);if(opener?.isConnected)opener.focus();});d.addEventListener('keydown',e=>{if(e.key!=='Tab')return;const all=focusable(d);if(!all.length)return;const first=all[0],last=all.at(-1);if(e.shiftKey&&(document.activeElement===first||document.activeElement===d)){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}});});
 document.addEventListener('keydown',e=>{if(e.defaultPrevented)return;if(e.key==='Escape'){const d=document.activeElement?.closest('dialog[open]')||$$('dialog[open]').at(-1);if(d){e.preventDefault();requestDialogClose(d);return;}}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&$('[data-dialog="search-dialog"]')){e.preventDefault();openDialog('search-dialog',$('[data-dialog="search-dialog"]'));}});
 const popoverAnchors=new Map();

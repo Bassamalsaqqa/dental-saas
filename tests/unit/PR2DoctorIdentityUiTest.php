@@ -342,6 +342,13 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
             \Config\Services::language()->setLocale($locale);
 
             $this->resetRenderer();
+            $assigned = view('appointment/partials/doctor_dayboard', [
+                'booking_context' => $this->bookingContext,
+                'appointments' => array_slice($rows, 0, -1),
+                'selected_date' => '2026-11-09',
+            ]);
+            self::assertStringNotContainsString('data-dayboard-legacy-column="1"', $assigned);
+            $this->resetRenderer();
             $dayboardHtml = view('appointment/partials/doctor_dayboard', [
                 'booking_context' => $this->bookingContext,
                 'appointments' => $rows,

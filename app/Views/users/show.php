@@ -322,6 +322,7 @@
 </section>
 </section>
 <?php endif; ?>
+<?php if (!empty($workspace)): ?></div><?php endif ?>
 <?php if($canEditUsers): ?>
 <dialog id="staff-role-dialog" class="help-dialog" aria-labelledby="staff-role-title">
 <header>
@@ -427,6 +428,9 @@
 <?= view('users/partials/studio_action_dialog') ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
+<?php if (!empty($workspace)): ?>
+<script src="<?= base_url('assets/js/doctor-workspace.js') ?>?v=<?= esc(asset_version('assets/js/doctor-workspace.js')) ?>" defer></script>
+<?php endif ?>
 <script src="<?= base_url('assets/js/studio-management.js') ?>?v=<?= esc(asset_version('assets/js/studio-management.js')) ?>" defer>
 </script>
 <?php if($canEditFinance): ?><?= view('components/studio_finance_task_assets') ?><?php endif; ?>

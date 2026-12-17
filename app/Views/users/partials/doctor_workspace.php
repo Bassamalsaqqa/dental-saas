@@ -3,11 +3,14 @@ $url = static fn(string $tab, int $page = 1) => site_url('users/'.(int) $viewedU
 $tab = $workspace['tab'];
 $page = $workspace['page'];
 ?>
-<nav class="doctor-tabs" aria-label="<?= esc($name, 'attr') ?>">
+<nav class="doctor-tabs" data-doctor-context="<?= (int) session('active_clinic_id') ?>-<?= (int) $viewedUser->id ?>-<?= (int) ($current_user->id ?? 0) ?>" aria-label="<?= esc($name, 'attr') ?>">
     <?php foreach ($workspace['tabs'] as $key): ?>
-        <a class="button <?= $tab === $key ? 'primary' : 'secondary' ?>" <?= $tab === $key ? 'aria-current="page"' : '' ?> href="<?= esc($url($key), 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.tabs.'.$key)) ?></a>
+        <a data-section="<?= esc($key, 'attr') ?>" class="button <?= $tab === $key ? 'primary' : 'secondary' ?>" <?= $tab === $key ? 'aria-current="page"' : '' ?> href="<?= esc($url($key), 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.tabs.'.$key)) ?></a>
     <?php endforeach ?>
 </nav>
+<div role="status" data-doctor-status data-loading="<?= esc(lang('Studio.loadingList'), 'attr') ?>" data-error="<?= esc(lang('Studio.requestFailed'), 'attr') ?>" hidden></div>
+<button type="button" class="button secondary" data-doctor-retry hidden><?= esc(lang('Studio.retry')) ?></button>
+<div data-doctor-panel="<?= esc($tab, 'attr') ?>" data-page="<?= (int) $page ?>">
 <?php if (!in_array($tab, ['profile', 'finance'], true)): ?>
 <section class="form-section">
     <?php foreach ($workspace['rows'] as $record): ?>
@@ -20,7 +23,7 @@ $page = $workspace['page'];
         </a>
     <?php endforeach ?>
     <?php if (!$workspace['rows']): ?><p><?= esc(lang('DoctorScheduleSettings.noRecords')) ?></p><?php endif ?>
-    <?php if ($page > 1): ?><a class="button secondary" href="<?= esc($url($tab, $page-1), 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.previous')) ?></a><?php endif ?>
-    <?php if ($workspace['more']): ?><a class="button secondary" href="<?= esc($url($tab, $page+1), 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.next')) ?></a><?php endif ?>
+    <?php if ($page > 1): ?><a data-doctor-page class="button secondary" href="<?= esc($url($tab, $page-1), 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.previous')) ?></a><?php endif ?>
+    <?php if ($workspace['more']): ?><a data-doctor-page class="button secondary" href="<?= esc($url($tab, $page+1), 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.next')) ?></a><?php endif ?>
 </section>
 <?php endif ?>

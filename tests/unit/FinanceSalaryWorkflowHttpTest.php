@@ -663,6 +663,20 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testZeroPartialSalaryCannotCreateAnObligationOrReceipt(): void
+    {
+        $this->login();
+        $this->postFinance('/finance/expenses/store', [
+            'counterparty_name'=>'Zero partial', 'expense_category'=>'salaries',
+            'amount_original'=>'100.00', 'currency'=>'ILS', 'payment_method'=>'cash',
+            'payment_status'=>'partial', 'amount_paid'=>'0.00',
+            'transaction_date'=>date('Y-m-d'), 'paid_date'=>date('Y-m-d'),
+        ])->assertSessionHas('error', lang('Finance.billPaymentDetailsRequired'));
+        foreach (['finances','finance_payments'] as $table) {
+            self::assertSame(0, $this->db->table($table)->where('clinic_id', $this->clinic)->countAllResults());
+        }
+    }
+
     public function testInvalidSalarySubmissionPreservesOldInputAndInsertsZeroPayments(): void
     {
         $this->login();
