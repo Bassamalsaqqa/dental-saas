@@ -253,7 +253,8 @@ class Examination extends BaseController
                     ->with('success', lang('Studio.noticeExamCreated'));
             }
 
-            $returnTo = $this->resolveCreateReturnTo((int) $examinationData['patient_id'], $this->request->getPost('return_to'));
+            $returnTo = ($copyFrom ? \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'examinations') : null)
+                ?? $this->resolveCreateReturnTo((int) $examinationData['patient_id'], $this->request->getPost('return_to'));
             if ($returnTo) {
                 return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
                     ->with('success', lang('Studio.noticeExamCreated'));
@@ -1092,6 +1093,8 @@ class Examination extends BaseController
                 'selected_patient' => $patient,
                 'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic($clinic),
                 'copyBack' => 'examination/' . (int) $id,
+                'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'examinations')
+                    ?? $this->resolveCreateReturnTo((int) $patient['id'], $this->request->getGet('return_to')),
             ]);
         }
         if (!$this->isSameOriginPost() || !is_string(session($key))
