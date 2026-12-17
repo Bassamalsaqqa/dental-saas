@@ -836,6 +836,23 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame([$this->patient], array_column($lookup(['q' => 'Synthetic Patient'])['results'], 'id'));
     }
 
+    private function statementBody($result): string
+    {
+        $response = $result->response();
+        if (!$response instanceof \CodeIgniter\HTTP\DownloadResponse) {
+            return (string) $result->getBody();
+        }
+        self::assertStringStartsWith('inline', $response->getHeaderLine('Content-Disposition'));
+        self::assertStringStartsWith('text/html', $response->getHeaderLine('Content-Type'));
+        ob_start();
+        try {
+            $response->sendBody();
+            return ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+    }
+
     private function statementCsv(string $query): array
     {
         $db = $this->db;
@@ -935,6 +952,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($full['rows'], $export['rows']);
         self::assertSame($full['events'], $export['events']);
 
+        $print = $this->withSession(session()->get())->get('/finance/statements/print?kind=supplier&account='.$supplier.'&page=2&event_page=3');
+        $html = $this->statementBody($print);
+        self::assertStringContainsString('3,514.00', $html);
+        preg_match_all('~=ST[a-f0-9]{12}(?: / EXP-\d+)?~', $html, $references);
+        self::assertSame([...array_column($full['rows'], 'reference'), ...array_column($full['events'], 'reference')], $references[0]);
+
         $csv = $this->statementCsv('kind=supplier&account='.$supplier.'&page=2&event_page=3');
         self::assertCount(1011, $csv);
         self::assertSame(['ILS', '0.00', '3514.00', '3514.00'], $csv[2]);
@@ -983,9 +1006,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertCount(1, $history['events']);
         foreach (['', '/print'] as $format) {
             $all = $this->withSession(session()->get())->get('/finance/statements'.$format.'?kind=supplier&account='.$supplier);
-            $all->assertOK();
-            self::assertStringContainsString('300.00', (string) $all->getBody());
-            self::assertStringContainsString('50.00', (string) $all->getBody());
+            $all->assertStatus(200);
+            self::assertStringContainsString('300.00', $this->statementBody($all));
+            self::assertStringContainsString('50.00', $this->statementBody($all));
         }
         $path = '?kind=supplier&account='.$supplier.'&start_date=2026-11-01&end_date=2026-11-30';
         $screen = $this->withSession(session()->get())->get('/finance/statements'.$path);
@@ -996,9 +1019,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $open->assertOK();
         self::assertStringContainsString('#record-payment', (string) $open->getBody(), 'A NULL status with an open legacy balance remains payable.');
         $print = $this->withSession(session()->get())->get('/finance/statements/print'.$path);
-        $print->assertOK();
-        self::assertStringContainsString('-300.00', (string) $print->getBody());
-        self::assertStringNotContainsString('Prepare supplier bill', (string) $print->getBody());
+        $print->assertStatus(200);
+        self::assertStringContainsString('-300.00', $this->statementBody($print));
+        self::assertStringNotContainsString('Prepare supplier bill', $this->statementBody($print));
 
         $db->table('activity_logs')->insert([
             'clinic_id'=>$this->clinic,'user_id'=>$this->actor,'entity_type'=>'finance','entity_id'=>$bill,
@@ -1007,7 +1030,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $changed = $first->statement($this->clinic, 'supplier', $supplier, '2026-11-01', '2026-11-30', 'ILS');
         self::assertSame(['opening'=>null,'movement'=>null,'closing'=>null], $changed['totals']['ILS']);
         $print = $this->withSession(session()->get())->get('/finance/statements/print'.$path);
-        self::assertStringContainsString(lang('Finance.historicalBalanceUnavailable'), (string) $print->getBody());
+        self::assertStringContainsString(lang('Finance.historicalBalanceUnavailable'), $this->statementBody($print));
         $deleted = $base;
         $deleted['id'] = 999999;
         $db->table('activity_logs')->insert([
@@ -1047,9 +1070,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $path = '?kind=salary&account=' . $bill['id'] . '&start_date=2026-11-02&end_date=2026-11-30';
         foreach (['/finance/statements', '/finance/statements/print'] as $route) {
             $response = $this->withSession(session()->get())->get($route . $path);
-            $response->assertOK();
-            self::assertStringContainsString(lang('Finance.statementSalaryHistory'), (string) $response->getBody());
-            self::assertStringNotContainsString('/finance/' . $other['id'] . '?', (string) $response->getBody());
+            $response->assertStatus(200);
+            self::assertStringContainsString(lang('Finance.statementSalaryHistory'), $this->statementBody($response));
+            self::assertStringNotContainsString('/finance/' . $other['id'] . '?', $this->statementBody($response));
         }
     }
 
@@ -1278,10 +1301,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(['opening'=>1000.0, 'movement'=>-1000.0, 'closing'=>0.0], $opening['totals']['ILS']);
         foreach (['', '/print'] as $suffix) {
             $result = $this->withSession(session()->get())->get('/finance/statements'.$suffix.$period.'&account='.$key);
-            $result->assertOK();
-            self::assertStringContainsString('Payee before', (string) $result->getBody());
-            self::assertStringContainsString('-1,000.00', (string) $result->getBody());
-            self::assertStringNotContainsString('#record-payment', (string) $result->getBody());
+            $result->assertStatus(200);
+            self::assertStringContainsString('Payee before', $this->statementBody($result));
+            self::assertStringContainsString('-1,000.00', $this->statementBody($result));
+            self::assertStringNotContainsString('#record-payment', $this->statementBody($result));
         }
         $csv = $this->statementCsv('kind=salary&start_date=2026-12-01&end_date=2026-12-31&account='.$key);
         self::assertSame(['ILS', '1000.00', '-1000.00', '0.00'], $csv[2]);

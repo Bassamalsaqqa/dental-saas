@@ -17,7 +17,7 @@
 <body>
     <main>
         <h1><?= esc($title) ?></h1>
-        <?= view('finance/partials/statement_results', array_merge($this->getData(), ['rows' => $statement['rows'], 'events' => $statement['events'], 'interactive' => false])) ?>
+        <?php require __DIR__ . '/partials/statement_results.php'; ?>
     </main>
 </body>
 </html>

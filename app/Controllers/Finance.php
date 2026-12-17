@@ -2652,11 +2652,12 @@ class Finance extends BaseController
 
     public function printStatement()
     {
-        $data = $this->statementData();
+        $print = new \App\Services\FinanceStatementPrint();
+        $data = $this->statementData(emit: $print->append(...));
         if (!$data['account']) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
-        return $this->view('finance/statement_print', $data);
+        return $print->render($data);
     }
 
     public function exportStatement()
