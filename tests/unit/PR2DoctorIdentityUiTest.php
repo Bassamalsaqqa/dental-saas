@@ -22,6 +22,10 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
     {
         parent::setUp();
         helper(['form', 'url', 'settings', 'auth', 'navigation', 'html']);
+        $this->db->table('clinic_rooms')->insert([
+            'clinic_id' => $this->clinic, 'name' => 'Synthetic room', 'is_active' => 1,
+            'created_at' => '2026-01-01 09:00:00', 'updated_at' => '2026-01-01 09:00:00',
+        ]);
         $this->directoryService = new ProviderDirectoryService($this->db);
         $this->bookingContext = $this->directoryService->getBookingContext($this->clinic);
 
@@ -329,6 +333,9 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
                 'last_name' => 'Patient ' . $i,
             ];
         }
+
+        // The historical column appears only when a visit lacks a roster match.
+        $rows[] = array_replace($rows[0], ['id' => 400, 'provider_user_id' => null, 'last_name' => 'Legacy']);
 
         foreach (['en', 'ar'] as $locale) {
             service('request')->setLocale($locale);
