@@ -56,16 +56,24 @@
     const baseCurrency = form.getAttribute('data-base-currency') || 'ILS';
 
     const historical = form.hasAttribute('data-historical-expense');
-    const retainBooking = () => rateInput?.dataset?.bookedAmount !== undefined &&
-      rateInput.value === '' && currencySelect?.value === rateInput.dataset.bookedCurrency;
+    const booking = form.dataset;
+    const rates = new Map();
+    if (booking.bookedCurrency) rates.set(booking.bookedCurrency, booking.bookedRate);
+    let activeCurrency = currencySelect?.value || baseCurrency;
     const updateTotal = () => {
       if (!totalOutput || historical) return;
-      if (retainBooking()) {
-        const unchanged = [amountInput, discountInput, taxInput].every(input =>
-          !input || Number(input.value) === Number(input.defaultValue));
-        rateInput.required = !unchanged;
-        convertedOutput.value = unchanged ? rateInput.dataset.bookedAmount : '';
-        totalOutput.value = unchanged ? rateInput.dataset.bookedTotal : '';
+      const foreign = currencySelect?.value !== baseCurrency;
+      const sameCurrency = booking.bookedCurrency && currencySelect?.value === booking.bookedCurrency;
+      const sameRate = booking.bookedRate === '' ? rateInput?.value === ''
+        : Number(rateInput?.value) === Number(booking.bookedRate);
+      const unchanged = sameCurrency && sameRate && amountInput.value !== '' &&
+        Number(amountInput.value) === Number(booking.bookedOriginal) &&
+        Number(discountInput?.value || 0) === Number(booking.bookedDiscount) &&
+        Number(taxInput?.value || 0) === Number(booking.bookedTax);
+      if (rateInput) rateInput.required = foreign && !(unchanged && booking.bookedRate === '');
+      if (unchanged) {
+        convertedOutput.value = booking.bookedAmount;
+        totalOutput.value = booking.bookedTotal;
         form.dispatchEvent(new CustomEvent('finance:totalsUpdated'));
         return;
       }
@@ -120,6 +128,11 @@
         convertedField.style.display = requiresRate ? 'block' : 'none';
       }
       if (rateInput && !historical) {
+        if (activeCurrency !== currency) {
+          rates.set(activeCurrency, rateInput.value);
+          rateInput.value = rates.get(currency) ?? '';
+          activeCurrency = currency;
+        }
         rateInput.required = requiresRate;
         if (!requiresRate) {
           rateInput.value = '1.00';
@@ -201,9 +214,7 @@
         }
         if (currencySelect && currencies.length === 1) {
           currencySelect.value = currencies[0];
-          if (window.jQuery) {
-            window.jQuery(currencySelect).val(currencies[0]).trigger('change');
-          }
+          currencySelect.dispatchEvent(new Event('change', { bubbles: true }));
         }
         if (serviceTypeSelect) {
           serviceTypeSelect.value = 'treatment';
@@ -223,9 +234,9 @@
 
     bindLive(amountInput, updateConverted);
     bindLive(rateInput, updateConverted);
-    bindLive(discountInput, updateTotal);
-    bindLive(taxInput, updateTotal);
-    bindLive(currencySelect, updateConverted);
+    bindLive(discountInput, updateConverted);
+    bindLive(taxInput, updateConverted);
+
 
     currencySelect?.addEventListener('change', () => {
       toggleCurrencyFields();

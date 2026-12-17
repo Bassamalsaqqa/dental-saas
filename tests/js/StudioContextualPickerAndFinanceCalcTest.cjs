@@ -291,6 +291,43 @@ class MockNode {
   bill.currency.fire('change');
   assert.equal(bill.rate.value, '1.00');
 
+  const foreign = runFinanceCalc('');
+  foreign.checkbox.dataset.currency = 'USD';
+  foreign.typeSelect.value = 'invoice';
+  foreign.typeSelect.fire('change');
+  assert.equal(foreign.currency.value, 'USD');
+  assert.equal(foreign.rate.required, true);
+  assert.equal(foreign.rate.value, '');
+  assert.equal(foreign.total.value, '');
+  foreign.rate.value = '3.60';
+  foreign.rate.fire('input');
+  assert.equal(foreign.total.value, '432.00');
+
+  const edit = runFinanceCalc('payment');
+  Object.assign(edit.form.dataset, { bookedCurrency: 'USD', bookedRate: '', bookedOriginal: '100',
+    bookedAmount: '345.68', bookedTotal: '345.68', bookedTax: '0', bookedDiscount: '0' });
+  const switchTo = code => { edit.currency.value = code; edit.currency.fire('change'); };
+  edit.amount.value = '100';
+  switchTo('USD');
+  switchTo('ILS');
+  switchTo('USD');
+  assert.equal(edit.rate.value, '');
+  assert.equal(edit.total.value, '345.68');
+  edit.amount.value = edit.amount.defaultValue = '110';
+  edit.amount.fire('input');
+  assert.equal(edit.rate.required, true);
+  assert.equal(edit.total.value, '');
+  edit.rate.value = '3.62';
+  switchTo('ILS');
+  switchTo('USD');
+  assert.equal(edit.total.value, '398.20');
+  Object.assign(edit.form.dataset, { bookedCurrency: 'ILS', bookedRate: '1.00', bookedOriginal: '17.15',
+    bookedAmount: '17.15', bookedTotal: '18.86', bookedTax: '10' });
+  edit.amount.value = '17.15';
+  edit.tax.value = '10';
+  switchTo('ILS');
+  assert.equal(edit.total.value, '18.86');
+
   // Starting blank must preserve checked state (via disabled) so selecting Invoice restores 120.00
   const blank = runFinanceCalc('');
   assert.equal(blank.chargePicker.classList.contains('hidden'), true);

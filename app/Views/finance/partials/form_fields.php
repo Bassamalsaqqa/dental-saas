@@ -77,7 +77,7 @@ $showOptionalDetails = old('examination_id') !== null
         </div>
         <div id="<?= esc($fieldId('exchangeRateField')) ?>" data-exchange-rate-field>
             <label ><?= lang('Finance.exchangeRateRequired') ?></label>
-            <input type="number" name="exchange_rate" id="<?= esc($fieldId('exchangeRate')) ?>" value="<?= old('exchange_rate', '1.00') ?>" step="0.01" min="0.01" class="<?= esc($inputClass) ?>" placeholder="1.00">
+            <input type="number" name="exchange_rate" id="<?= esc($fieldId('exchangeRate')) ?>" value="<?= esc(old('exchange_rate', old('currency', $baseCurrency) === $baseCurrency ? '1.00' : ''), 'attr') ?>" step="0.01" min="0.01" class="<?= esc($inputClass) ?>">
             <p ><?= lang('Finance.exchangeRateHelp') ?> (<?= esc($baseCurrency) ?>).</p>
         </div>
         <div data-finance-converted-field>
