@@ -86,6 +86,14 @@ class ExaminationNoteGovernanceService
         }
     }
 
+    public function assertCopySource(int $clinicId, int $id, int $patientId): void
+    {
+        $source = $this->lockUnsignedExamination($clinicId, $id);
+        if ((int) $source['patient_id'] !== $patientId || !empty($source['deleted_at'])) {
+            throw new DomainException(lang('Studio.copyUnavailable'));
+        }
+    }
+
     private function lockUnsignedExamination(int $clinicId, int $examinationId, ?int $targetPatientId = null): array
     {
         $row = fn(string $sql, array $args) => $this->db->query($sql, $args)->getRowArray();

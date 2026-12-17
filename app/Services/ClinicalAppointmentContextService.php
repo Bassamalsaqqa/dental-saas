@@ -102,10 +102,13 @@ class ClinicalAppointmentContextService
         return $change;
     }
 
-    public function insert(\CodeIgniter\Model $model, int $clinicId, array $row, ?array $visit, array $input)
+    public function insert(\CodeIgniter\Model $model, int $clinicId, array $row, ?array $visit, array $input, ?int $copyFrom = null)
     {
         if (!$this->db->transBegin()) throw new DomainException(lang('DoctorScheduleSettings.clinicalFailure'));
         try {
+            if ($copyFrom !== null) {
+                (new ExaminationNoteGovernanceService($this->db))->assertCopySource($clinicId, $copyFrom, (int) $row['patient_id']);
+            }
             $row += $this->attribution($clinicId, (int) $row['patient_id'], $visit, $input);
             $id = $model->insert($row);
             if (!$id || !$this->db->transStatus() || !$this->db->transCommit()) {

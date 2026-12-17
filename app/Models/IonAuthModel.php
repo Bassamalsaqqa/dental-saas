@@ -381,7 +381,7 @@ class IonAuthModel
 		if ($user)
 		{
 			// Check the hash against the validator
-			if ($this->verifyPassword($token->validator, $user->activation_code))
+			if (isset($user->activation_code) && $this->verifyPassword($token->validator, $user->activation_code))
 			{
 				return $user;
 			}
@@ -419,7 +419,16 @@ class IonAuthModel
 			];
 
 			$this->triggerEvents('extra_where');
-			$this->db->table($this->tables['users'])->update($data, ['id' => $id]);
+			$where = ['id' => $id];
+			if ($code) {
+				// A replacement or consumed token must invalidate an in-flight confirmation.
+				$where['activation_selector'] = $user->activation_selector;
+				$where['activation_code'] = $user->activation_code;
+			}
+			$this->db->table($this->tables['users'])
+				->where('email IS NOT NULL', null, false)
+				->where('password IS NOT NULL', null, false)
+				->update($data, $where);
 
 			if ($this->db->affectedRows() === 1)
 			{

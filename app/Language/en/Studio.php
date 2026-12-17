@@ -1,5 +1,11 @@
 <?php
 return [
+    'activateAccount' => 'Activate account',
+    'activateConfirm' => 'Confirm that you want to activate this account.',
+    'copyExam' => 'Copy examination',
+    'copyReview' => 'Review the copied details and update the health questions before saving a new examination.',
+    'copySigned' => 'Signed examinations cannot be copied.',
+    'copyUnavailable' => 'Reopen the examination and try again.',
     'noticeAppointmentBooked' => 'Appointment created successfully',
     'noticeAppointmentDeleted' => 'Appointment deleted successfully',
     'noticeClinicSaved' => 'Clinic information updated successfully!',

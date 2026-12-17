@@ -1,5 +1,11 @@
 <?php
 return [
+    'activateAccount' => 'تفعيل الحساب',
+    'activateConfirm' => 'أكّد رغبتك في تفعيل هذا الحساب.',
+    'copyExam' => 'نسخ الفحص',
+    'copyReview' => 'راجع التفاصيل المنسوخة وحدّث الإجابات الصحية قبل حفظ الفحص الجديد.',
+    'copySigned' => 'لا يمكن نسخ فحص موقّع.',
+    'copyUnavailable' => 'افتح الفحص من جديد وحاول مرة أخرى.',
     'noticeAppointmentBooked' => 'تم حجز الموعد.',
     'noticeAppointmentDeleted' => 'تم حذف الموعد.',
     'noticeClinicSaved' => 'تم حفظ بيانات العيادة.',

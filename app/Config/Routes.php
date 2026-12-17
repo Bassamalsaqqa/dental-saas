@@ -130,8 +130,8 @@ $routes->group('auth', function ($routes) {
     $routes->post('reset-password/(:any)', 'Auth::reset_password/$1');
     $routes->get('change-password', 'Auth::change_password');
     $routes->post('change-password', 'Auth::change_password');
-    $routes->get('activate/(:num)/(:any)', 'Auth::activate/$1/$2');
-    $routes->get('activate/(:num)', 'Auth::activate/$1');
+    $routes->match(['get', 'post'], 'activate/(:num)/(:segment)', 'Auth::activate/$1/$2');
+    $routes->match(['get', 'post'], 'activate/(:num)', 'Auth::activate/$1');
     $routes->get('deactivate/(:num)', 'Auth::deactivate/$1');
     $routes->post('deactivate/(:num)', 'Auth::deactivate/$1');
     $routes->get('create-user', 'Auth::create_user');
@@ -295,7 +295,7 @@ $routes->group('examination', ['filter' => ['auth', 'tenant', 'subscription']], 
     $routes->post('(:num)/clinical-note/sign', 'Examination::signClinicalNote/$1', ['filter' => 'permission:examinations,edit']);
     $routes->post('(:num)/clinical-note/addendum', 'Examination::addClinicalNoteAddendum/$1', ['filter' => 'permission:examinations,edit']);
     $routes->get('(:num)/print', 'Examination::print/$1', ['filter' => 'permission:examinations,view']);
-    $routes->get('(:num)/duplicate', 'Examination::duplicate/$1', ['filter' => 'permission:examinations,create']);
+    $routes->match(['get', 'post'], '(:num)/duplicate', 'Examination::duplicate/$1', ['filter' => 'permission:examinations,create']);
     $routes->delete('(:num)/delete', 'Examination::delete/$1', ['filter' => 'permission:examinations,delete']);
     $routes->post('update-tooth-condition', 'Examination::updateToothCondition', ['filter' => 'permission:examinations,edit']);
     $routes->get('(:num)/data', 'Examination::getExaminationData/$1', ['filter' => 'permission:examinations,view']);
@@ -319,7 +319,7 @@ $routes->group('examinations', ['filter' => ['auth', 'tenant', 'subscription']],
     $routes->post('(:num)/clinical-note/sign', 'Examination::signClinicalNote/$1', ['filter' => 'permission:examinations,edit']);
     $routes->post('(:num)/clinical-note/addendum', 'Examination::addClinicalNoteAddendum/$1', ['filter' => 'permission:examinations,edit']);
     $routes->get('(:num)/print', 'Examination::print/$1', ['filter' => 'permission:examinations,view']);
-    $routes->get('(:num)/duplicate', 'Examination::duplicate/$1', ['filter' => 'permission:examinations,create']);
+    $routes->match(['get', 'post'], '(:num)/duplicate', 'Examination::duplicate/$1', ['filter' => 'permission:examinations,create']);
     $routes->delete('(:num)/delete', 'Examination::delete/$1', ['filter' => 'permission:examinations,delete']);
     $routes->post('update-tooth-condition', 'Examination::updateToothCondition', ['filter' => 'permission:examinations,edit']);
     $routes->get('(:num)/data', 'Examination::getExaminationData/$1', ['filter' => 'permission:examinations,view']);

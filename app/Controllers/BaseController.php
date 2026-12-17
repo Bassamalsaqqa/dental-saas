@@ -173,10 +173,18 @@ abstract class BaseController extends Controller
     }
 
     /**
-     * Check if user is logged in
-     *
-     * @return bool
+     * Supplement the global CSRF filter on confirmation forms.
      */
+    protected function isSameOriginPost(): bool
+    {
+        $origin = $this->request->getHeaderLine('Origin');
+        $site = $this->request->getHeaderLine('Sec-Fetch-Site');
+        $uri = $this->request->getUri();
+        return $this->request->is('post')
+            && ($site === '' || $site === 'same-origin')
+            && ($origin === '' || $origin === $uri->getScheme() . '://' . $uri->getAuthority());
+    }
+
     protected function isLoggedIn()
     {
         return $this->ionAuth->loggedIn();

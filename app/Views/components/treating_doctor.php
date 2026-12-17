@@ -4,7 +4,7 @@ $booked = $visit['provider_user_id'] ?? '';
 $correcting = isset($existing);
 $current = (int) ($existing['treating_user_id'] ?? 0);
 $default = $booked ?: (count($doctors) === 1 ? reset($doctors)['user_id'] : '');
-$selected = old('treating_user_id', $correcting ? $current : $default);
+$selected = !empty($freshCopy) ? $default : old('treating_user_id', $correcting ? $current : $default);
 if ($correcting && $current && !in_array($current, array_map('intval', array_column($doctors, 'user_id')), true)) {
     $doctors[] = ['user_id'=>$current, 'name'=>$existing['treating_name_snapshot'] ?: '#'.$current];
 }

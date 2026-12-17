@@ -522,24 +522,35 @@ class Auth extends BaseController
 	 * @param integer $id   The user ID
 	 * @param string  $code The activation code
 	 *
-	 * @return \CodeIgniter\HTTP\RedirectResponse
+	 * @return \CodeIgniter\HTTP\ResponseInterface
 	 */
-	public function activate(int $id, string $code = ''): \CodeIgniter\HTTP\RedirectResponse
+	public function activate(int $id, string $code = ''): \CodeIgniter\HTTP\ResponseInterface
 	{
-		$activation = false;
-
-		if ($code)
-		{
-			$activation = $this->ionAuth->activate($id, $code);
-		}
-		else
-		{
-			$redirect = $this->requirePlatformSuperAdmin();
-			if ($redirect) {
+		$this->response->noCache()->setHeader('Referrer-Policy', 'no-referrer');
+		if ($code === '') {
+			if ($redirect = $this->requirePlatformSuperAdmin()) {
 				return $redirect;
 			}
-			$activation = $this->ionAuth->activate($id);
+		} elseif (!preg_match('/^[a-f0-9]+\.[a-f0-9]+$/D', $code)) {
+			return $this->response->setStatusCode(404);
 		}
+
+		$key = 'activation_' . hash('sha256', $id . ':' . $code);
+		if ($this->request->is('get')) {
+			$token = $this->session->get($key) ?? bin2hex(random_bytes(24));
+			$this->session->set($key, $token);
+			return $this->response->setBody(view('auth/activate', [
+				'confirmation' => $token,
+				'title' => lang('Studio.activateAccount'),
+				'accountId' => $code === '' ? $id : null,
+			]));
+		}
+		if (!$this->isSameOriginPost() || !is_string($this->session->get($key))
+			|| $this->request->getPost('confirm') !== $this->session->get($key)) {
+			return $this->response->setStatusCode(403);
+		}
+		$this->session->remove($key);
+		$activation = $this->ionAuth->activate($id, $code);
 
 		if ($activation)
 		{

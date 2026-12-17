@@ -120,6 +120,11 @@ class Examination extends BaseController
 
     public function store()
     {
+        return $this->saveNewExamination();
+    }
+
+    private function saveNewExamination(?int $copyFrom = null)
+    {
         $clinicId = (int) session()->get('active_clinic_id');
         if ($clinicId <= 0) {
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic.');
@@ -221,7 +226,7 @@ class Examination extends BaseController
 
         try {
             $inserted = $this->appointmentContextService->insert(
-                $this->examinationModel, (int) $clinicId, $examinationData, $appointmentContext, (array) $this->request->getPost()
+                $this->examinationModel, (int) $clinicId, $examinationData, $appointmentContext, (array) $this->request->getPost(), $copyFrom
             );
         } catch (\DomainException $e) {
             return redirect()->back()->withInput()->with('error', $e->getMessage());
@@ -1059,34 +1064,44 @@ class Examination extends BaseController
 
     public function duplicate($id)
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-            return redirect()->to('/clinic/select')->with('error', 'Please select a clinic.');
+        $clinic = (int) session('active_clinic_id');
+        if (!$clinic || !$this->hasPermission('examinations', 'view')) {
+            return $this->response->setStatusCode(403);
+        }
+        $source = $this->examinationModel->where('clinic_id', $clinic)->find($id);
+        if (!$source || !($patient = $this->patientModel->where('clinic_id', $clinic)->find($source['patient_id']))) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException();
+        }
+        if ($this->noteGovernanceService->isSigned($clinic, (int) $id)) {
+            return $this->response->setStatusCode(409)->setBody(esc(lang('Studio.copySigned')));
         }
 
-        $examination = $this->examinationModel->where('clinic_id', $clinicId)->find($id);
-        
-        if (!$examination) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Examination not found');
+        $key = 'exam_copy_' . $clinic . '_' . (int) session('user_id') . '_' . (int) $id;
+        if ($this->request->is('get')) {
+            $token = session($key) ?? bin2hex(random_bytes(24));
+            session()->set($key, $token);
+            return $this->view('examination/create', [
+                'title' => lang('Studio.copyExam'),
+                'copyToken' => $token,
+                'freshCopy' => old('copy_source') !== (string) $id,
+                'copySource' => (int) $id,
+                'copyDefaults' => array_intersect_key($source, array_flip([
+                    'examination_type', 'chief_complaint', 'dental_history', 'clinical_findings',
+                    'diagnosis', 'examination_notes', 'history_of_present_illness', 'prognosis', 'recommendations',
+                ])),
+                'selected_patient' => $patient,
+                'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic($clinic),
+                'copyBack' => 'examination/' . (int) $id,
+            ]);
         }
-
-        // Remove the original ID and examination_id to create a new record
-        unset($examination['id']);
-        unset($examination['examination_id']);
-        unset($examination['created_at']);
-        unset($examination['updated_at']);
-        unset($examination['deleted_at']);
-        
-        // Update the examination date to today
-        $examination['examination_date'] = date('Y-m-d');
-        $examination['status'] = 'pending';
-        
-        // Insert the duplicated examination
-        if ($newExaminationId = $this->examinationModel->insert($examination)) {
-            return redirect()->to(base_url('examination/' . $newExaminationId))->with('success', lang('Studio.noticeExamCopied'));
-        } else {
-            return redirect()->back()->with('error', 'Failed to duplicate examination');
+        if (!$this->isSameOriginPost() || !is_string(session($key))
+            || session($key) !== $this->request->getPost('copy_token')
+            || (string) $patient['id'] !== $this->request->getPost('patient_id')
+            || ($this->request->getPost('appointment_id') ?? '') !== '') {
+            return $this->response->setStatusCode(403);
         }
+        session()->remove($key);
+        return $this->saveNewExamination((int) $id);
     }
 
     public function delete($id)
