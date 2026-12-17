@@ -9,7 +9,21 @@ const source=document.createElement('footer');source.className='directory-table-
 function elementNode(tag,value,cls){const e=document.createElement(tag);if(value!==undefined)e.textContent=String(value??'');if(cls)e.className=cls;return e;}const parser=value=>new DOMParser().parseFromString(String(value??''),'text/html').body,plain=value=>parser(value).textContent||'',url=id=>element.dataset.recordBase.replace(/\/$/,'')+'/'+Number(id);
 function cell(row,value){const td=elementNode('td',value);row.append(td);return td;}function anchor(td,value,href){const a=elementNode('a',value);a.href=href;a.dataset.recordLink='';td.append(a);return a;}
 function render(data){body.replaceChildren();data.forEach(item=>{const row=elementNode('tr');if(element.dataset.lowStockSource){if(!Number.isSafeInteger(Number(item[0]))||Number(item[0])<=0)return;anchor(cell(row),item[1],url(item[0]));cell(row,labels.categories?.[item[2]]||item[2]);cell(row,plain(item[3]));cell(row,item[4]);cell(row,baseMoney(item[5]));const supplier=cell(row),parsed=parser(item[6]);supplier.append(elementNode('span',parsed.textContent));parsed.querySelectorAll('a[href]').forEach(a=>{try{const u=new URL(a.getAttribute('href'));if(!['tel:','mailto:'].includes(u.protocol)&&!(u.protocol==='https:'&&u.hostname==='wa.me'))return;const link=elementNode('a',a.textContent,'button secondary');link.href=u.href;link.target='_blank';link.rel='noopener noreferrer';supplier.append(link);}catch{}});cell(row,item[7]);anchor(cell(row),labels.actions,url(item[0])).className='button secondary';}
-else if(element.dataset.rxSource){if(!Number.isSafeInteger(Number(item.id))||Number(item.id)<=0)return;anchor(cell(row),item.prescription_id,url(item.id));const patient=cell(row);patient.append(elementNode('strong',item.patient_name),elementNode('small',item.patient_number));let meds=item.medication_name;try{const decoded=JSON.parse(meds);meds=Array.isArray(decoded)?decoded.map(m=>m.name).join(', '):decoded.name||meds;}catch{}cell(row,meds);cell(row,item.phone);cell(row,item.prescribed_date_formatted);cell(row,labels.statuses?.[item.status]||item.status);anchor(cell(row),labels.actions,url(item.id)).className='button secondary';}
+else if(element.dataset.rxSource){if(!Number.isSafeInteger(Number(item.id))||Number(item.id)<=0)return;if(item.has_patient===true)anchor(cell(row),item.prescription_id,url(item.id));
+else cell(row,item.prescription_id);
+const patient=cell(row);patient.append(elementNode('strong',item.patient_name),elementNode('small',item.patient_number));let meds=item.medication_name;try{const decoded=JSON.parse(meds);meds=Array.isArray(decoded)?decoded.map(m=>m.name).join(', '):decoded.name||meds;}catch{}cell(row,meds);cell(row,item.phone);cell(row,item.prescribed_date_formatted);cell(row,labels.statuses?.[item.status]||item.status);const actions=elementNode('div',undefined,'care-actions');
+cell(row).append(actions);
+const {view,edit,print}=element.dataset;
+if(item.has_patient===true)anchor(actions,view,url(item.id)).className='button secondary';
+if(edit)anchor(actions,edit,url(item.id)+'/edit').className='button secondary';
+if(print&&item.has_patient===true){
+    const link=elementNode('a',print,'button secondary');
+    link.href=url(item.id)+'/print';
+    link.target='_blank';
+    link.rel='noopener';
+    actions.append(link);
+}
+}
 else{cell(row,item[0]);cell(row,item[1]==='Unknown Patient'?labels.unknown:item[1]);cell(row,plain(item[2]));cell(row,item[3]);cell(row,baseMoney(plain(item[4])));cell(row,item[5]);const match=/\bviewUsageDetails\((\d+)\)/.exec(String(item[6]||'')),id=Number(match?.[1]),td=cell(row);if(Number.isSafeInteger(id)&&id>0){const b=elementNode('button',labels.actions,'button secondary');b.type='button';b.dataset.usageId=id;td.append(b);}}body.append(row);});all=[...body.rows];filtered=all;}
 function annotate(){element.querySelectorAll('tbody tr').forEach(row=>[...row.cells].forEach((td,i)=>{const th=element.tHead.rows[0]?.cells[i];td.dataset.label=th?.textContent||'';if(th?.hasAttribute('data-no-export'))td.dataset.noExport='';}));}
 function pagination(){const begin=total?page*length+1:0,end=Math.min((page+1)*length,total);count.textContent=total?begin+'–'+end+' / '+total:labels.empty;element.hidden=total===0;previous.disabled=page===0;next.disabled=end>=total;annotate();}

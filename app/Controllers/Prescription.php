@@ -131,10 +131,9 @@ class Prescription extends BaseController
             // Format data
             $data = [];
             foreach ($prescriptions as $prescription) {
-                $matchedPatient = array_key_exists('matched_patient_id', $prescription)
-                    ? !empty($prescription['matched_patient_id'])
-                    : true;
+                $matchedPatient = !empty($prescription['matched_patient_id']);
                 $data[] = [
+                    'has_patient' => $matchedPatient,
                     'id' => intval($prescription['id'] ?? 0),
                     'prescription_id' => 'RX-' . str_pad($prescription['id'], 6, '0', STR_PAD_LEFT),
                     'patient_name' => $matchedPatient ? trim(($prescription['first_name'] ?? '') . ' ' . ($prescription['last_name'] ?? '')) : '',
