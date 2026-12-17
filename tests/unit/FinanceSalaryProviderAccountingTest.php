@@ -164,7 +164,7 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
 
         $method = new \ReflectionMethod(Finance::class, 'buildExpensePaymentState');
         $this->expectException(\DomainException::class);
-        $this->expectExceptionMessage(lang('Finance.billPaymentDetailsRequired'));
+        $this->expectExceptionMessage(lang('Finance.twoDecimalAmount'));
         $method->invoke($controller, 1000.00, 1.0);
     }
 
@@ -460,6 +460,7 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
                 'transaction_type' => 'expense',
                 'expense_category' => 'rent',
                 'amount' => 1000.00,
+                'total_amount' => 1000.00,
                 'amount_paid' => 1000.00,
                 'payment_status' => 'paid',
                 'currency' => 'ILS',
@@ -523,6 +524,7 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
                 'expense_category' => 'rent',
                 'amount' => 500.00,
                 'currency' => 'ILS',
+                'total_amount' => 500.00,
             ],
         ]);
         $editLabHtml = view('finance/partials/studio_transaction_form', $editLabData);
