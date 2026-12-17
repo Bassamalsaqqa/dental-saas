@@ -227,7 +227,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             ['event_type'=>'refund', 'currency'=>'USD', 'exchange_rate'=>'3.60',
                 'amount_original'=>10, 'amount_base'=>36, 'signed_amount_base'=>-36],
             ['event_type'=>'provider_payout_payment', 'currency'=>'EUR', 'amount_original'=>5],
-        ]);
+        ], '', '', false);
+        self::assertStringNotContainsString(lang('Finance.undatedExpenseCash'), $ledger);
         self::assertStringContainsString(",USD,3.60,10.00,36.00,-36.00\n", $ledger);
         self::assertStringContainsString(",EUR,,5.00,,\n", $ledger);
     }
@@ -1612,6 +1613,48 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $db->table('inventory_stock_movements')->where(['clinic_id' => $this->clinic, 'inventory_id' => $item])->delete();
             $db->table('inventory')->where(['clinic_id' => $this->clinic, 'id' => $item])->delete();
         }
+    }
+
+    public function testUndatedExpenseIsUnknownAcrossWindowsUntilDatedOrSuperseded(): void
+    {
+        $db = $this->db;
+        $base = ['clinic_id'=>$this->clinic, 'transaction_type'=>'expense', 'amount'=>100, 'total_amount'=>100,
+            'amount_original'=>100, 'currency'=>'ILS', 'exchange_rate'=>1, 'payment_method'=>'cash',
+            'payment_status'=>'partial', 'amount_paid'=>30, 'balance_due'=>70, 'service_type'=>'other',
+            'transaction_date'=>'2026-01-31', 'created_at'=>'2026-01-31 09:00:00', 'created_by'=>$this->actor];
+        $db->table('finances')->insert(['transaction_id'=>'C'.bin2hex(random_bytes(6))] + $base);
+        $id = (int) $db->insertID();
+        $db->table('finances')->insert(['transaction_id'=>'C'.bin2hex(random_bytes(6)), 'transaction_type'=>'payment',
+            'transaction_date'=>'2026-02-01', 'paid_date'=>'2026-02-01'] + $base);
+        $db->table('finances')->insert(['transaction_id'=>'C'.bin2hex(random_bytes(6)), 'source_entity_type'=>'inventory_usage',
+            'source_entity_id'=>98765, 'expense_category'=>'inventory_cogs'] + $base);
+        $model = new \App\Models\FinanceModel($db);
+        $feb = [$this->clinic, '2026-02-01', '2026-02-28'];
+        $jan = [$this->clinic, '2026-01-01', '2026-01-31'];
+        foreach ([$jan, $feb] as $window) {
+            $stats = $model->getFinanceStatsByClinic(...$window);
+            foreach (['total_expenses', 'net_income', 'average_transaction'] as $field) {
+                self::assertNull($stats[$field]);
+            }
+        }
+        self::assertSame(100.0, $stats['total_revenue']);
+        $cash = new \App\Services\FinanceCashReadService($db);
+        $ledger = $cash->ledger(...$feb);
+        self::assertNotContains($id, array_column($ledger['rows'], 'finance_id'));
+        $controller = (new \ReflectionClass(\App\Controllers\Finance::class))->newInstanceWithoutConstructor();
+        $csv = new \ReflectionMethod($controller, 'generateLedgerCSVContent');
+        $output = $csv->invoke($controller, $ledger['rows'], $feb[1], $feb[2], $ledger['summary']['undated_expense_cash']);
+        self::assertStringContainsString(lang('Finance.undatedExpenseCash'), $output);
+        $bill = ['clinic_id'=>$this->clinic, 'id'=>$id];
+        $db->table('finances')->where($bill)->update(['paid_date'=>'2026-02-01']);
+        self::assertSame(30.0, $model->getFinanceStatsByClinic(...$feb)['total_expenses']);
+        $db->table('finances')->where($bill)->update(['paid_date'=>'2026-01-31']);
+        $db->table('finance_payments')->insert(['clinic_id'=>$this->clinic, 'finance_id'=>$id, 'amount'=>25,
+            'type'=>'payment', 'payment_method'=>'cash', 'payment_date'=>'2026-02-01',
+            'created_at'=>'2026-02-01 09:00:00', 'created_by'=>$this->actor]);
+        self::assertSame(0.0, $model->getFinanceStatsByClinic(...$jan)['total_expenses']);
+        self::assertSame(25.0, $model->getFinanceStatsByClinic(...$feb)['total_expenses']);
+        self::assertFalse($cash->hasUndatedExpenseCash($this->clinic));
     }
 
     public function testCashConsumersUseDatedLegacyReceiptsRefundVoidAndExcludeNoncashAndTransfers(): void

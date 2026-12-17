@@ -75,17 +75,44 @@ final class FinanceCashReadService
         return $this->undatedExpenseAccounts($clinicId, $account, $method) !== [];
     }
 
+    private function legacyExpenses(int $clinicId): \CodeIgniter\Database\BaseBuilder
+    {
+        $payments = $this->db->escapeIdentifiers($this->db->prefixTable('finance_payments'));
+        return $this->db->table('finances f')->where('f.clinic_id', $clinicId)
+            ->where('f.transaction_type', 'expense')
+            ->where('f.amount_paid >', 0)
+            ->where("NOT (BINARY f.source_entity_type <=> BINARY 'inventory_usage')", null, false)
+            ->where("NOT EXISTS (SELECT 1 FROM {$payments} p WHERE p.clinic_id=f.clinic_id AND p.finance_id=f.id)", null, false);
+    }
+
+    /** Preserve unknown cash dates even when no dated payment falls in this window. */
+    public function legacyExpenseTotal(int $clinicId, ?string $start, ?string $end): ?float
+    {
+        if ($clinicId <= 0) {
+            throw new \DomainException('Invalid clinic.');
+        }
+        $query = $this->legacyExpenses($clinicId);
+        $query->groupStart()->where('f.paid_date', null)->orGroupStart()->where('f.paid_date IS NOT NULL', null, false);
+        if ($start) {
+            $query->where('f.paid_date >=', $start);
+        }
+        if ($end) {
+            $query->where('f.paid_date <=', $end);
+        }
+        $gross = $this->db->fieldExists('total_amount', 'finances')
+            ? 'f.total_amount' : '(f.amount - f.discount_amount + f.tax_amount)';
+        $row = $query->groupEnd()->groupEnd()
+            ->select("MAX(f.paid_date IS NULL) undated, SUM(LEAST({$gross}, f.amount_paid)) paid", false)
+            ->get()->getRowArray();
+        return $row['undated'] ? null : (float) $row['paid'];
+    }
+
     private function undatedExpenseAccounts(int $clinicId, ?array $account, string $method): array
     {
         if ($clinicId <= 0 || ($account && !in_array($account[0], ['supplier', 'salary', 'employee'], true))) {
             return [];
         }
-        $payments = $this->db->escapeIdentifiers($this->db->prefixTable('finance_payments'));
-        $query = $this->db->table('finances f')->where('f.clinic_id', $clinicId)
-            ->where('f.transaction_type', 'expense')->where('f.paid_date', null)
-            ->where('f.amount_paid >', 0)
-            ->where("COALESCE(f.source_entity_type, '') <> 'inventory_usage'", null, false)
-            ->where("NOT EXISTS (SELECT 1 FROM {$payments} p WHERE p.clinic_id=f.clinic_id AND p.finance_id=f.id)", null, false);
+        $query = $this->legacyExpenses($clinicId)->where('f.paid_date', null);
         if ($method !== '') {
             $query->where('f.payment_method', $method);
         }

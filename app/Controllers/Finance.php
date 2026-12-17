@@ -4424,7 +4424,8 @@ class Finance extends BaseController
             if ($includeAllEvents && $startDate && $endDate) {
                 $ledger = $this->buildFinancialLedger((int) $clinicId, (string) $startDate, (string) $endDate);
                 $events = \App\Services\FinanceCashReadService::filterEvents($ledger['rows'], $this->cashEventQuery(), $this->cashEventDirection());
-                $content = $this->generateLedgerCSVContent($events, (string) $startDate, (string) $endDate);
+                $content = $this->generateLedgerCSVContent($events, (string) $startDate, (string) $endDate,
+                    $ledger['summary']['undated_expense_cash']);
                 $mimeType = 'text/csv';
                 $fileName = 'financial_cash_report_' . $startDate . '_to_' . $endDate . '_' . date('H-i-s') . '.csv';
 
@@ -4560,7 +4561,7 @@ class Finance extends BaseController
         return "\xEF\xBB\xBF" . $content;
     }
 
-    private function generateLedgerCSVContent(array $rows, string $startDate = '', string $endDate = ''): string
+    private function generateLedgerCSVContent(array $rows, string $startDate, string $endDate, bool $undated): string
     {
         $output = fopen('php://temp', 'r+');
 
@@ -4569,6 +4570,9 @@ class Finance extends BaseController
         fputcsv($output, ['Business Date Rule', 'Payments, refunds, expenses, invoice settlements, and provider payouts are grouped by settlement date.']);
         if ($startDate !== '' || $endDate !== '') {
             fputcsv($output, ['Date Range', trim($startDate . ' to ' . $endDate)]);
+        }
+        if ($undated) {
+            fputcsv($output, [lang('Finance.undatedExpenseCash')]);
         }
         fputcsv($output, []);
 

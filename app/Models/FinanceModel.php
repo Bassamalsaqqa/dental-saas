@@ -754,34 +754,12 @@ class FinanceModel extends TenantAwareModel
                 ->getRow()
                 ->total_amount ?? 0;
 
-            // Legacy paid/partial expense fallback only if no ledger exists and category not inventory_cogs
-            $legacyExpenseBuilder = $this->db->table('finances f')
-                ->where('f.clinic_id', $clinicId)
-                ->where('f.transaction_type', 'expense')
-                ->groupStart()
-                    ->where('f.expense_category', null)
-                    ->orWhere('f.expense_category !=', 'inventory_cogs')
-                ->groupEnd()
-                ->where('COALESCE(f.amount_paid, 0) >', 0)
-                ->where('NOT EXISTS (SELECT 1 FROM finance_payments fp WHERE fp.clinic_id = f.clinic_id AND fp.finance_id = f.id)', null, false);
-            $expenseDateExpr = "COALESCE(f.paid_date, f.transaction_date, DATE(f.created_at))";
-            if ($startDate) {
-                $legacyExpenseBuilder->where($expenseDateExpr . ' >= ' . $this->db->escape($startDate), null, false);
-            }
-            if ($endDate) {
-                $legacyExpenseBuilder->where($expenseDateExpr . ' <= ' . $this->db->escape($endDate), null, false);
-            }
-            $legacyExpensePaidExpr = "LEAST(" . $sumField . ", COALESCE(f.amount_paid, 0))";
-            $legacyExpenses = $legacyExpenseBuilder
-                ->select("SUM({$legacyExpensePaidExpr}) AS total_amount", false)
-                ->get()
-                ->getRow()
-                ->total_amount ?? 0;
-
-            $expenses = floatval($expenseSettlements) + floatval($legacyExpenses);
+            $legacyExpenses = (new \App\Services\FinanceCashReadService($this->db))
+                ->legacyExpenseTotal($clinicId, $startDate, $endDate);
+            $expenses = $legacyExpenses === null ? null : (float) $expenseSettlements + $legacyExpenses;
             $totalRevenue = floatval($standalonePayments) + floatval($invoicePayments) - floatval($refunds);
-            $netIncome = $totalRevenue - floatval($expenses);
-            $averageTransaction = $totalTransactions > 0 ? ($netIncome / $totalTransactions) : 0;
+            $netIncome = $expenses === null ? null : $totalRevenue - $expenses;
+            $averageTransaction = $netIncome === null ? null : ($totalTransactions > 0 ? ($netIncome / $totalTransactions) : 0);
 
             return [
                 'total_revenue' => $totalRevenue,
@@ -795,7 +773,7 @@ class FinanceModel extends TenantAwareModel
                 'overdue_payments' => floatval($overduePayments),
                 'monthly_revenue' => $monthlyRevenue,
                 'outstanding_invoices' => intval($outstandingInvoices),
-                'total_expenses' => floatval($expenses),
+                'total_expenses' => $expenses,
                 'net_income' => $netIncome,
                 'total_transactions' => intval($totalTransactions),
                 'average_transaction' => $averageTransaction,
