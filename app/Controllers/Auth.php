@@ -532,7 +532,7 @@ class Auth extends BaseController
 	 */
 	public function activate(int $id, string $code = ''): \CodeIgniter\HTTP\ResponseInterface
 	{
-		$this->response->noCache()->setHeader('Referrer-Policy', 'strict-origin');
+		$this->response->noCache();
 		if ($code === '') {
 			if ($redirect = $this->requirePlatformSuperAdmin()) {
 				return $redirect;

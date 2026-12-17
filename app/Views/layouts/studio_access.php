@@ -11,6 +11,10 @@ $languageUrl = !empty($localLanguageSwitch)
 <html lang="<?= esc($accessLocale) ?>" dir="<?= $accessLocale==='ar'?'rtl':'ltr' ?>">
 <head>
 <meta charset="utf-8">
+<?php if (!empty($localLanguageSwitch)): ?>
+<!-- CI4 SecureHeaders sets same-origin. Never send the activation path as a referrer. -->
+<meta name="referrer" content="strict-origin">
+<?php endif; ?>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#153f36">
 <title>
