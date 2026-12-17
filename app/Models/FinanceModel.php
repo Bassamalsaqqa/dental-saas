@@ -303,7 +303,7 @@ class FinanceModel extends TenantAwareModel
         if (!isset($data['data']['transaction_id'])) {
             $type = (string) ($data['data']['transaction_type'] ?? 'txn');
             $prefix = strtoupper(substr($type, 0, 3));
-            $data['data']['transaction_id'] = $prefix . date('YmdHis') . str_pad((string) random_int(0, 99), 2, '0', STR_PAD_LEFT);
+            $data['data']['transaction_id'] = $prefix . strtoupper(bin2hex(random_bytes(8)));
         }
         return $data;
     }

@@ -320,12 +320,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $row = json_decode($response->getBody(), true, flags: JSON_THROW_ON_ERROR);
             self::assertSame(3.74, (float) $row['amount']);
             self::assertSame(3.74, (float) $row['balance_due']);
+            $firstReference = $row['transaction_id'];
+            self::assertMatchesRegularExpression('/^INV[A-F0-9]{16}$/D', $firstReference);
             $audit = $this->db->table('activity_logs')->where(['clinic_id' => $this->clinic, 'entity_type' => 'finance',
                 'entity_id' => $row['id'], 'action' => 'create'])->get()->getRowArray();
             self::assertSame('USD', json_decode($audit['metadata'], true, flags: JSON_THROW_ON_ERROR)['booked_currency']);
             $converted = $create(['currency' => 'ILS', 'amount_original' => '5000', 'exchange_rate' => '3.000031', 'tax_percentage' => 10]);
             self::assertSame(201, $converted->getStatusCode(), $converted->getBody());
             $row = json_decode($converted->getBody(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertNotSame($firstReference, $row['transaction_id']);
             self::assertSame(15000.16, (float) $row['amount']);
             self::assertSame(16500.18, (float) $row['balance_due']);
         } finally {
