@@ -59,7 +59,7 @@ $input = json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR
 session()->set(['user_id' => $input['actor'], 'identity' => $input['email'], 'active_clinic_id' => $input['clinic'],
     'global_mode' => false, 'is_impersonating' => false, 'impersonated_clinic_id' => null]);
 $db->probePath = $argv[2];
-file_put_contents($argv[3], 'ready');
+file_put_contents($argv[3], !empty($input['report_connection']) ? (string) $db->connID->thread_id : 'ready');
 try {
     if ($input['operation'] === 'hours') {
         $result = (new \App\Services\ClinicSchedulingConfigurationService($db))->configureHours($input['clinic'], $input['payload'], $input['actor']);

@@ -103,7 +103,7 @@ final class PR3SameClinicSchedulingRaceTest extends ScheduleImpactFixture
         }
     }
 
-    public function testExistingRevisionRemainsVisibleAndLockedWithWritesOff(): void
+    private function completedRevision(): array
     {
         self::assertFalse(config('ClinicOperations')->linkedScheduleAmendments);
         $service = new AppointmentSchedulingService($this->db);
@@ -124,6 +124,30 @@ final class PR3SameClinicSchedulingRaceTest extends ScheduleImpactFixture
         $history = fn() => $this->db->table(AppointmentEffectiveSchedule::TABLE)->where('clinic_id',$this->clinic)->get()->getResultArray();
         $before = $history();
         self::assertCount(1, $before);
+        return [$service, $id, $original, $history, $before];
+    }
+
+    public function testDisabledAmendmentPreservesCompletedRevision(): void
+    {
+        [$service, $id, $original, $history, $before] = $this->completedRevision();
+        $effective = new AppointmentEffectiveSchedule($this->db);
+        self::assertTrue($effective->ready());
+        self::assertFalse($effective->writable());
+        $result = $service->updateForClinic($this->clinic, $id, [
+            'amendment_key' => bin2hex(random_bytes(16)), 'amendment_revision' => '1',
+            'amendment_reason' => 'Correct recorded start time',
+            'appointment_date' => '2026-01-06', 'appointment_time' => '11:00',
+            'duration' => 30, 'provider_user_id' => $this->providers[0], 'room_id' => $this->room,
+        ], $this->actor);
+        self::assertFalse($result['success']);
+        self::assertSame('SCHEMA_NOT_READY', $result['code']);
+        self::assertSame($original, $this->visits());
+        self::assertSame($before, $history());
+    }
+
+    public function testExistingRevisionRemainsVisibleAndLockedWithWritesOff(): void
+    {
+        [$service, $id, $original, $history, $before] = $this->completedRevision();
         $model = new \App\Models\AppointmentModel($this->db);
         self::assertSame([], $model->getAppointmentsByDateByClinic($this->clinic,'2026-01-05'));
         $rows = $model->getAppointmentsByDateByClinic($this->clinic,'2026-01-06');
@@ -140,12 +164,17 @@ final class PR3SameClinicSchedulingRaceTest extends ScheduleImpactFixture
     {
         $directory = sys_get_temp_dir() . '/pr3-same-clinic-' . bin2hex(random_bytes(12));
         self::assertTrue(mkdir($directory, 0700));
-        $processes = $pipes = [];
+        $processes = $pipes = $waiting = [];
+        $expected = [
+            "SELECT id FROM roles WHERE id = {$this->role} FOR UPDATE",
+            "SELECT id, status FROM clinics WHERE id = {$this->clinic} FOR UPDATE",
+        ];
         try {
             $this->db->transBegin();
             $this->db->query('SELECT id FROM roles WHERE id=? FOR UPDATE', [$this->role]);
             // Start the first writer. Its blocked role query proves it already owns the clinic mutex.
             foreach ($cases as $i => $case) {
+                $case['report_connection'] = true;
                 file_put_contents($directory . '/input' . $i . '.json', json_encode($case, JSON_THROW_ON_ERROR));
                 $processes[$i] = proc_open([PHP_BINARY, ROOTPATH . 'tests/_support/pr3_lock_order_worker.php',
                     $directory . '/input' . $i . '.json', $directory . '/probe' . $i, $directory . '/ready' . $i],
@@ -162,19 +191,37 @@ final class PR3SameClinicSchedulingRaceTest extends ScheduleImpactFixture
                         throw new \RuntimeException('Worker exited before deterministic barrier: '
                             . file_get_contents($directory . '/stderr' . $i) . ' ' . file_get_contents($directory . '/stdout' . $i));
                     }
-                    $queries = '';
-                    foreach (is_file($directory . '/probe' . $i) ? file($directory . '/probe' . $i, FILE_IGNORE_NEW_LINES) : [] as $line) {
-                        $entry = json_decode($line, true);
-                        $queries .= ' ' . ($entry['sql'] ?? '');
+                    $ready = $directory . '/ready' . $i;
+                    $id = is_file($ready) ? (int) file_get_contents($ready) : 0;
+                    if ($id > 0) {
+                        $waiting[$id] = $expected[$i];
+                        $live = array_column($this->db->query('SHOW FULL PROCESSLIST')->getResultArray(), 'Info', 'Id');
+                        $entered = count($waiting) === $i + 1 && !array_diff_assoc($waiting, $live);
+                        if ($entered) { break; }
                     }
-                    $entered = is_file($directory . '/ready' . $i)
-                        && ($i === 0 ? preg_match('/\bFROM\s+roles\b/i', $queries) === 1 : preg_match('/\bFROM\s+clinics\b/i', $queries) === 1);
-                    if ($entered) { break; }
                     usleep(10000);
                 } while (microtime(true) < $deadline);
                 $this->assertTrue($entered, 'Actual mutator must reach its deterministic SQL barrier.');
             }
-            // Both workers are now live: first owns clinic and waits role, booking waits clinic.
+            // The same account can see both statements without PROCESS privileges.
+            $probe = \Config\Database::connect('tests', false);
+            try {
+                foreach (['roles' => $this->role, 'clinics' => $this->clinic] as $table => $row) {
+                    $probe->transBegin();
+                    try {
+                        $probe->connID->query("SELECT id FROM $table WHERE id = $row FOR UPDATE NOWAIT");
+                        self::assertSame(1205, $probe->connID->errno, $table);
+                    } catch (\mysqli_sql_exception $e) {
+                        self::assertSame(1205, $e->getCode(), $table);
+                    } finally {
+                        $probe->transRollback();
+                    }
+                }
+            } finally {
+                $probe->close();
+            }
+            $live = array_column($this->db->query('SHOW FULL PROCESSLIST')->getResultArray(), 'Info', 'Id');
+            self::assertSame([], array_diff_assoc($waiting, $live));
             $this->db->transCommit();
             $results = [];
             foreach ($processes as $i => $process) {
