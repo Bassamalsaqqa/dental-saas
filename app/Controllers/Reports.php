@@ -7,6 +7,7 @@ use App\Models\ExaminationModel;
 use App\Models\AppointmentModel;
 use App\Models\TreatmentModel;
 use App\Services\PlanGuard;
+use App\Services\FinanceCashReadService;
 
 class Reports extends BaseController
 {
@@ -30,7 +31,7 @@ class Reports extends BaseController
         'no_show',
         'pending',
     ];
-    private const ALLOWED_TREATMENT_STATUSES = ['planned', 'in_progress', 'completed', 'cancelled', 'on_hold'];
+    private const ALLOWED_TREATMENT_STATUSES = ['active', 'planned', 'in_progress', 'completed', 'cancelled', 'on_hold'];
 
     protected $patientModel;
     protected $examinationModel;
@@ -184,14 +185,12 @@ class Reports extends BaseController
         $treatmentType = $this->sanitizeTokenFilter($this->request->{$input}('treatment_type'));
         $patientId = null;
 
-        if ($clinicId && $patientIdRaw > 0) {
+        if ($clinicId && $patientIdRaw !== 0) {
             $patientExists = $this->patientModel
                 ->where('clinic_id', (int) $clinicId)
                 ->where('id', $patientIdRaw)
                 ->first();
-            if (!empty($patientExists)) {
-                $patientId = $patientIdRaw;
-            }
+            $patientId = $patientExists ? $patientIdRaw : -1;
         }
 
         if ($dateMode === 'custom') {
@@ -240,14 +239,13 @@ class Reports extends BaseController
         ];
     }
 
-    private function makeDetailTable(string $id, string $title, array $columns, array $rows): array
+    private function makeDetailTable(string $id, string $title, array $columns): array
     {
         return [
             'id' => $id,
             'title' => $title,
             'columns' => $columns,
-            'rows' => $rows,
-            'row_count' => count($rows),
+            'rows' => [],
         ];
     }
 
@@ -299,83 +297,10 @@ class Reports extends BaseController
         };
     }
 
-    private function buildPatientLabelMap(array $rows): array
+    private function buildDetailTables(string $reportType): array
     {
-        $clinicId = $this->requireTenantClinicId();
-        if (!$clinicId || empty($rows)) {
-            return [];
-        }
-
-        $patientIds = [];
-        foreach ($rows as $row) {
-            $id = (int) ($row['patient_id'] ?? 0);
-            if ($id > 0) {
-                $patientIds[$id] = true;
-            }
-        }
-        if (empty($patientIds)) {
-            return [];
-        }
-
-        $patients = $this->patientModel
-            ->select('id, first_name, last_name')
-            ->where('clinic_id', $clinicId)
-            ->whereIn('id', array_keys($patientIds))
-            ->findAll();
-
-        $map = [];
-        foreach ($patients as $patient) {
-            $id = (int) ($patient['id'] ?? 0);
-            if ($id <= 0) {
-                continue;
-            }
-            $name = trim((string) (($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')));
-            if ($name === '') {
-                $name = 'Patient #' . $id;
-            }
-            $map[$id] = $name;
-        }
-
-        return $map;
-    }
-
-    private function applyPatientLabels(array $rows, array $patientLabelMap): array
-    {
-        if (empty($rows) || empty($patientLabelMap)) {
-            return $rows;
-        }
-
-        foreach ($rows as &$row) {
-            $id = (int) ($row['patient_id'] ?? 0);
-            if ($id > 0 && isset($patientLabelMap[$id])) {
-                $row['patient_id'] = $patientLabelMap[$id];
-                if (!isset($row['patient_name']) || trim((string) $row['patient_name']) === '') {
-                    $row['patient_name'] = $patientLabelMap[$id];
-                }
-            }
-        }
-        unset($row);
-
-        return $rows;
-    }
-
-    private function buildDetailTables(string $reportType, array $reports): array
-    {
-        $patientLabelMap = $this->buildPatientLabelMap(array_merge(
-            $reports['detail_rows']['finance_transactions'] ?? [],
-            $reports['detail_rows']['examinations'] ?? [],
-            $reports['detail_rows']['appointments'] ?? [],
-            $reports['examinations'] ?? [],
-            $reports['appointments'] ?? [],
-            $reports['treatments'] ?? [],
-            $reports['transactions'] ?? []
-        ));
-
         switch ($reportType) {
             case 'overview':
-                $overviewFinanceRows = $this->applyPatientLabels($reports['detail_rows']['finance_transactions'] ?? [], $patientLabelMap);
-                $overviewExamRows = $this->applyPatientLabels($reports['detail_rows']['examinations'] ?? [], $patientLabelMap);
-                $overviewAppointmentRows = $this->applyPatientLabels($reports['detail_rows']['appointments'] ?? [], $patientLabelMap);
                 return [
                     $this->makeDetailTable('overview_finance_transactions', lang('Finance.moneyReceived'), [
                         ['key' => 'month_label', 'label' => lang('TenantMisc.month')],
@@ -386,20 +311,20 @@ class Reports extends BaseController
                         ['key' => 'total_amount', 'label' => lang('TenantMisc.totalAmount')],
                         ['key' => 'report_date', 'label' => lang('TenantMisc.reportDate')],
                         ['key' => 'created_at', 'label' => lang('TenantMisc.created')],
-                    ], $overviewFinanceRows),
+                    ]),
                     $this->makeDetailTable('overview_examinations', lang('TenantMisc.overviewExaminations'), [
                         ['key' => 'examination_type', 'label' => lang('TenantMisc.type')],
                         ['key' => 'patient_id', 'label' => lang('TenantMisc.patient')],
                         ['key' => 'examination_date', 'label' => lang('TenantMisc.date')],
                         ['key' => 'notes', 'label' => lang('TenantMisc.notes')],
-                    ], $overviewExamRows),
+                    ]),
                     $this->makeDetailTable('overview_appointments', lang('TenantMisc.overviewAppointments'), [
                         ['key' => 'status', 'label' => lang('TenantMisc.status')],
                         ['key' => 'appointment_type', 'label' => lang('TenantMisc.type')],
                         ['key' => 'patient_id', 'label' => lang('TenantMisc.patient')],
                         ['key' => 'appointment_date', 'label' => lang('TenantMisc.date')],
                         ['key' => 'notes', 'label' => lang('TenantMisc.notes')],
-                    ], $overviewAppointmentRows),
+                    ]),
                 ];
             case 'patients':
                 return [
@@ -409,18 +334,9 @@ class Reports extends BaseController
                         ['key' => 'phone', 'label' => lang('TenantMisc.phone')],
                         ['key' => 'email', 'label' => lang('TenantMisc.email')],
                         ['key' => 'created_at', 'label' => lang('TenantMisc.created')],
-                    ], array_map(static function ($row) {
-                        return [
-                            'patient_id' => $row['patient_id'] ?? $row['id'] ?? '',
-                            'full_name' => trim((string) (($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''))),
-                            'phone' => $row['phone'] ?? '',
-                            'email' => $row['email'] ?? '',
-                            'created_at' => $row['created_at'] ?? '',
-                        ];
-                    }, $reports['patients'] ?? [])),
+                    ]),
                 ];
             case 'examinations':
-                $examRows = $this->applyPatientLabels($reports['examinations'] ?? [], $patientLabelMap);
                 return [
                     $this->makeDetailTable('examinations', lang('TenantMisc.examinationsIncluded'), [
                         ['key' => 'id', 'label' => lang('TenantMisc.id')],
@@ -428,10 +344,9 @@ class Reports extends BaseController
                         ['key' => 'examination_type', 'label' => lang('TenantMisc.type')],
                         ['key' => 'examination_date', 'label' => lang('TenantMisc.date')],
                         ['key' => 'notes', 'label' => lang('TenantMisc.notes')],
-                    ], $examRows),
+                    ]),
                 ];
             case 'appointments':
-                $appointmentRows = $this->applyPatientLabels($reports['appointments'] ?? [], $patientLabelMap);
                 return [
                     $this->makeDetailTable('appointments', lang('TenantMisc.appointmentsIncluded'), [
                         ['key' => 'id', 'label' => lang('TenantMisc.id')],
@@ -439,10 +354,9 @@ class Reports extends BaseController
                         ['key' => 'appointment_date', 'label' => lang('TenantMisc.date')],
                         ['key' => 'appointment_type', 'label' => lang('TenantMisc.type')],
                         ['key' => 'status', 'label' => lang('TenantMisc.status')],
-                    ], $appointmentRows),
+                    ]),
                 ];
             case 'treatments':
-                $treatmentRows = $this->applyPatientLabels($reports['treatments'] ?? [], $patientLabelMap);
                 return [
                     $this->makeDetailTable('treatments', lang('TenantMisc.treatmentsIncluded'), [
                         ['key' => 'id', 'label' => lang('TenantMisc.id')],
@@ -450,7 +364,7 @@ class Reports extends BaseController
                         ['key' => 'treatment_type', 'label' => lang('TenantMisc.type')],
                         ['key' => 'start_date', 'label' => lang('TenantMisc.start')],
                         ['key' => 'status', 'label' => lang('TenantMisc.status')],
-                    ], $treatmentRows),
+                    ]),
                 ];
             default:
                 return [];
@@ -474,58 +388,149 @@ class Reports extends BaseController
         }
     }
 
-    private function paginateDetailRows(array $rows, int $page, int $perPage, string $search = '', ?string $drillQuery = null, ?string $sortBy = null, string $sortDir = 'asc'): array
+    private function detailQuery(string $type, array $filters): \CodeIgniter\Database\BaseBuilder
     {
-        $search = trim($search);
-        $drillQuery = trim((string) ($drillQuery ?? ''));
-
-        if ($search !== '' || $drillQuery !== '') {
-            $rows = array_values(array_filter($rows, static function ($row) use ($search, $drillQuery): bool {
-                $blob = strtolower(json_encode($row, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '');
-                $searchMatch = ($search === '') || str_contains($blob, strtolower($search));
-                $drillMatch = ($drillQuery === '') || str_contains($blob, strtolower($drillQuery));
-                return $searchMatch && $drillMatch;
-            }));
+        $clinic = (int) $this->requireTenantClinicId();
+        $start = $filters['start_date'];
+        $end = $filters['end_date'];
+        // Overview aggregates and details use the same clinic-wide period.
+        if ($filters['report_type'] === 'overview') {
+            $filters = [];
         }
-
-        $sortBy = trim((string) ($sortBy ?? ''));
-        $sortDir = strtolower($sortDir) === 'desc' ? 'desc' : 'asc';
-        if ($sortBy !== '') {
-            usort($rows, static function ($a, $b) use ($sortBy, $sortDir) {
-                $va = $a[$sortBy] ?? null;
-                $vb = $b[$sortBy] ?? null;
-                $cmp = 0;
-                if (is_numeric($va) && is_numeric($vb)) {
-                    $cmp = (float) $va <=> (float) $vb;
-                } else {
-                    $cmp = strcasecmp((string) $va, (string) $vb);
+        if ($type === 'finance_transactions') {
+            return (new FinanceCashReadService($this->db))->receiptKeys($clinic, $start, $end)
+                ->select("receipts.*, DATE_FORMAT(report_date,'%b %Y') AS month_label", false);
+        }
+        if ($type === 'appointments') {
+            return $this->appointmentReportQuery($start, $end, $filters);
+        }
+        [$model, $date] = match ($type) {
+            'patients' => [$this->patientModel, 'created_at'],
+            'examinations' => [$this->examinationModel, 'examination_date'],
+            'treatments' => [$this->treatmentModel, 'start_date'],
+        };
+        $query = (clone $model->builder())->where('clinic_id', $clinic)
+            ->where($date . ' >=', $start)
+            ->where($date . ' <=', $type === 'patients' ? $end . ' 23:59:59' : $end);
+        if (!empty($filters['patient_id'])) {
+            $query->where($type === 'patients' ? 'id' : 'patient_id', $filters['patient_id']);
+        }
+        if ($type === 'patients') {
+            $query->select("patients.*, TRIM(CONCAT_WS(' ',first_name,last_name)) AS full_name", false);
+        } elseif ($type === 'examinations') {
+            $query->select('examinations.*, examination_notes AS notes');
+            if (!empty($filters['examination_type'])) {
+                $query->where('examination_type', $filters['examination_type']);
+            }
+        } else {
+            foreach (['treatment_type'=>'treatment_type', 'treatment_status'=>'status'] as $filter => $column) {
+                if (!empty($filters[$filter])) {
+                    $query->where($column, $filters[$filter]);
                 }
-                return $sortDir === 'desc' ? -$cmp : $cmp;
-            });
+            }
         }
+        return $query;
+    }
 
-        $total = count($rows);
-        $page = max(1, $page);
-        $perPage = max(10, min($perPage, 200));
-        $lastPage = max(1, (int) ceil($total / $perPage));
-        $page = min($page, $lastPage);
+    private function detailPage(array $table, array $filters, int $page = 1, int $perPage = 100,
+        string $search = '', string $drill = '', string $sortBy = '', string $sortDir = 'asc'): array
+    {
+        $type = preg_replace('/^overview_/', '', $table['id']);
+        $cash = $type === 'finance_transactions';
+        $clinic = (int) $this->requireTenantClinicId();
+        $columns = array_column($table['columns'], 'key');
+        $sortBy = in_array($sortBy, $columns, true) ? $sortBy : '';
+        $sortDir = $sortDir === 'desc' ? 'desc' : 'asc';
+        $perPage = max(10, min(200, $perPage));
+        $query = $this->db->newQuery()->fromSubquery($this->detailQuery($type, $filters), 'r');
+        $fields = [];
+        foreach ($columns as $column) {
+            $fields[$column] = 'r.' . $column;
+        }
+        if ($type !== 'patients') {
+            $query->join('patients p', 'p.id=r.patient_id AND p.clinic_id=' . $clinic, 'left');
+            $fields['patient_id'] = "COALESCE(NULLIF(TRIM(CONCAT_WS(' ',p.first_name,p.last_name)),''),r.patient_id)";
+        }
+        $drillColumn = match ($table['id']) {
+            'overview_finance_transactions' => 'r.month_label',
+            'overview_examinations' => 'r.examination_type',
+            'overview_appointments' => 'r.status',
+            default => null,
+        };
+        if ($drillColumn && trim($drill) !== '') {
+            $query->where($drillColumn, trim($drill));
+            $drill = '';
+        }
+        foreach ([trim($search), trim($drill)] as $term) {
+            if ($term === '') {
+                continue;
+            }
+            $query->groupStart();
+            foreach ($fields as $field) {
+                $query->orLike(new \CodeIgniter\Database\RawSql($field), $term);
+            }
+            $query->groupEnd();
+        }
+        $total = (clone $query)->countAllResults();
+        $last = max(1, (int) ceil($total / $perPage));
+        $page = min(max(1, $page), $last);
         $offset = ($page - 1) * $perPage;
-
+        if ($sortBy !== '') {
+            $query->orderBy($fields[$sortBy], $sortDir, false);
+        } else {
+            $query->orderBy('r.' . match ($type) {
+                'patients'=>'created_at', 'examinations'=>'examination_date', 'appointments'=>'appointment_date',
+                'treatments'=>'start_date', 'finance_transactions'=>'report_date',
+            }, 'DESC');
+        }
+        if ($cash) {
+            $query->orderBy('r.source_rank');
+        }
+        $query->orderBy('r.id', 'DESC');
+        foreach ($fields as $key => $field) {
+            $query->select($field . ' AS ' . $key, false);
+        }
+        if (!isset($fields['id'])) {
+            $query->select('r.id');
+        }
+        if ($cash) {
+            $query->select('r.source_rank');
+        }
+        $rows = $query->limit($perPage, $offset)->get()->getResultArray();
+        if ($cash && $rows) {
+            $service = new FinanceCashReadService($this->db);
+            $ledger = $service->ledger($clinic, $filters['start_date'], $filters['end_date'], null, $rows);
+            $events = [];
+            foreach ($service::filterEvents($ledger['rows'], '', 'in') as $event) {
+                $rank = $event['event_source'] === 'direct_transaction' ? 0 : 1;
+                $events[$rank][$event['id']] = $event;
+            }
+            foreach ($rows as &$row) {
+                $event = $events[$row['source_rank']][$row['id']] ?? throw new \RuntimeException('Receipt changed');
+                $row['total_amount'] = $event['signed_amount_base'];
+                foreach (['currency', 'base_currency', 'amount_original', 'exchange_rate', 'event_source'] as $key) {
+                    $row[$key] = $event[$key];
+                }
+            }
+            unset($row);
+        }
         return [
-            'rows' => array_slice($rows, $offset, $perPage),
-            'pagination' => [
-                'page' => $page,
-                'per_page' => $perPage,
-                'total_rows' => $total,
-                'last_page' => $lastPage,
-                'from' => $total > 0 ? ($offset + 1) : 0,
-                'to' => min($offset + $perPage, $total),
-            ],
-            'sorting' => [
-                'sort_by' => $sortBy,
-                'sort_dir' => $sortDir,
-            ],
+            'rows' => $rows,
+            'pagination' => ['page'=>$page, 'per_page'=>$perPage, 'total_rows'=>$total, 'last_page'=>$last,
+                'from'=>$total ? $offset + 1 : 0, 'to'=>min($offset + $perPage, $total)],
+            'sorting' => ['sort_by'=>$sortBy, 'sort_dir'=>$sortDir],
         ];
+    }
+
+    private function firstPages(array $filters): array
+    {
+        $tables = $this->buildDetailTables($filters['report_type']);
+        foreach ($tables as &$table) {
+            $page = $this->detailPage($table, $filters);
+            $table['rows'] = $page['rows'];
+            $table['row_count'] = $page['pagination']['total_rows'];
+        }
+        return $tables;
     }
 
     private function html(string $value): string
@@ -596,7 +601,7 @@ class Reports extends BaseController
 
             $data['reports'] = $this->buildReportDataByType($reportType, $startDate, $endDate, $compareWindow, $filters);
 
-            $data['detail_tables'] = $this->buildDetailTables($reportType, $data['reports']);
+            $data['detail_tables'] = $this->firstPages($filters);
 
 
             return $this->view('reports/index', $data);
@@ -652,7 +657,7 @@ class Reports extends BaseController
                 : null;
             $data = $this->buildReportDataByType($reportType, $startDate, $endDate, $compareWindow, $filters);
             
-            $data['_detail_tables'] = $this->buildDetailTables($reportType, $data);
+            $data['_detail_tables'] = $this->buildDetailTables($reportType);
             $data['_filters'] = $filters;
             return $this->response->setJSON($data);
         } catch (\Exception $e) {
@@ -682,11 +687,7 @@ class Reports extends BaseController
             $drillTable = trim((string) ($this->request->getGet('drill_table') ?? ''));
             $drillQuery = (string) ($this->request->getGet('drill_query') ?? '');
 
-            $compareWindow = ($filters['compare_mode'] ?? 'none') === 'previous_period'
-                ? ['start_date' => $filters['compare_start_date'], 'end_date' => $filters['compare_end_date']]
-                : null;
-            $reports = $this->buildReportDataByType($reportType, $startDate, $endDate, $compareWindow, $filters);
-            $detailTables = $this->buildDetailTables($reportType, $reports);
+            $detailTables = $this->buildDetailTables($reportType);
 
             $table = null;
             foreach ($detailTables as $candidate) {
@@ -701,11 +702,7 @@ class Reports extends BaseController
             }
 
             $appliedDrillQuery = ($drillTable !== '' && $drillTable === $tableId) ? $drillQuery : '';
-            $allowedSortKeys = array_map(static fn($c) => (string) ($c['key'] ?? ''), $table['columns'] ?? []);
-            if (!in_array($sortBy, $allowedSortKeys, true)) {
-                $sortBy = '';
-            }
-            $paged = $this->paginateDetailRows($table['rows'] ?? [], $page, $perPage, $search, $appliedDrillQuery, $sortBy, $sortDir);
+            $paged = $this->detailPage($table, $filters, $page, $perPage, $search, $appliedDrillQuery, $sortBy, $sortDir);
 
             return $this->response->setJSON([
                 'table' => [
@@ -761,9 +758,14 @@ class Reports extends BaseController
             $compareWindow = ($filters['compare_mode'] ?? 'none') === 'previous_period'
                 ? ['start_date' => $filters['compare_start_date'], 'end_date' => $filters['compare_end_date']]
                 : null;
-            $data['reports'] = $this->buildReportDataByType($reportType, $startDate, $endDate, $compareWindow, $filters);
+            $data['reports'] = $reportType === 'overview'
+                ? $this->getOverviewReports($startDate, $endDate, $compareWindow) : [];
 
-            $data['detail_tables'] = $this->buildDetailTables($reportType, $data['reports']);
+            // Exports use the entire filtered period, independent of browser pagination.
+            if ($reportType !== 'overview') {
+                $data['reports'][$reportType] = $this->detailQuery($reportType, $filters)
+                    ->orderBy('id', 'DESC')->get()->getResultArray();
+            }
 
             if ($format === 'pdf') {
                 $attachment = $this->generatePDF($data);
@@ -774,13 +776,15 @@ class Reports extends BaseController
             }
 
             return redirect()->to(base_url('file/download/' . $attachment['id']));
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            throw $e;
         } catch (\Exception $e) {
             log_message('error', 'Export error: ' . $e->getMessage());
             
             // Return a simple error response
             $this->response->setStatusCode(500);
             return $this->response->setJSON([
-                'error' => 'Export failed: ' . $e->getMessage()
+                'error' => lang('Studio.exportFailed')
             ]);
         }
     }
@@ -802,34 +806,20 @@ class Reports extends BaseController
         }
 
         $cash = new \App\Services\FinanceCashReadService($this->db);
-        $closingReceipts = $cash::filterEvents($cash->ledger((int) $clinicId, null, $endDate)['rows'], '', 'in');
-        $periodReceipts = array_values(array_filter(
-            $closingReceipts, static fn(array $row): bool => $row['report_date'] >= $startDate
-        ));
-        $monthlyRevenueData = $this->groupFinanceCashLedgerByMonth($periodReceipts);
+        $receipts = $cash->receiptKeys((int) $clinicId, null, $endDate);
+        $closing = (clone $receipts)->selectSum('total_amount')->get()->getRow('total_amount');
+        $monthlyRevenueData = $receipts->where('report_date >=', $startDate)
+            ->select("DATE_FORMAT(report_date,'%Y-%m-01') AS period, SUM(total_amount) AS total_amount", false)
+            ->groupBy('period')->orderBy('period')->get()->getResultArray();
+        foreach ($monthlyRevenueData as &$month) {
+            $month['month'] = date('M Y', strtotime($month['period']));
+            $month['total_amount'] = (float) $month['total_amount'];
+            unset($month['period']);
+        }
+        unset($month);
         $examinationTypesData = $this->getExaminationTypesData($startDate, $endDate);
         $appointmentStatusData = $this->appointmentReportQuery($startDate, $endDate)
             ->select('status, COUNT(*) as count')->groupBy('status')->get()->getResultArray();
-        $overviewFinanceTransactions = array_map(static fn(array $row): array => $row + [
-            'transaction_id' => $row['reference'],
-            'total_amount' => $row['signed_amount_base'],
-            'month_label' => date('M Y', strtotime($row['report_date'])),
-        ], array_slice($periodReceipts, 0, 250));
-
-        $overviewExaminations = $this->examinationModel
-            ->where('clinic_id', $clinicId)
-            ->where('examination_date >=', $startDate)
-            ->where('examination_date <=', $endDate)
-            ->orderBy('examination_date', 'DESC')
-            ->findAll(250);
-
-        $overviewAppointments = $this->appointmentModel->scheduleBuilder((int) $clinicId, $startDate, $endDate)
-            ->where('clinic_id', $clinicId)
-            ->where('appointment_date >=', $startDate)
-            ->where('appointment_date <=', $endDate)
-            ->orderBy('appointment_date', 'DESC')
-            ->limit(250)->get()->getResultArray();
-
         $result = [
             'summary' => [
                 'total_patients' => $this->patientModel->where('clinic_id', $clinicId)->countAllResults(),
@@ -838,8 +828,8 @@ class Reports extends BaseController
                 'examinations_this_period' => $this->examinationModel->where('clinic_id', $clinicId)->where('examination_date >=', $startDate)->where('examination_date <=', $endDate)->countAllResults(),
                 'total_appointments' => $this->appointmentModel->where('clinic_id', $clinicId)->countAllResults(),
                 'appointments_this_period' => array_sum(array_column($appointmentStatusData, 'count')),
-                'total_revenue' => round(array_sum(array_column($closingReceipts, 'signed_amount_base')), 2),
-                'revenue_this_period' => round(array_sum(array_column($periodReceipts, 'signed_amount_base')), 2),
+                'total_revenue' => round((float) $closing, 2),
+                'revenue_this_period' => round(array_sum(array_column($monthlyRevenueData, 'total_amount')), 2),
             ],
             'charts' => [
                 'monthly_patients' => $this->getMonthlyPatientsData($startDate, $endDate),
@@ -847,24 +837,19 @@ class Reports extends BaseController
                 'examination_types' => $examinationTypesData,
                 'appointment_status' => $appointmentStatusData,
             ],
-            'detail_rows' => [
-                'finance_transactions' => $overviewFinanceTransactions,
-                'examinations' => $overviewExaminations,
-                'appointments' => $overviewAppointments,
-            ],
         ];
 
         if ($compareWindow && !empty($compareWindow['start_date']) && !empty($compareWindow['end_date'])) {
             $compareStart = (string) $compareWindow['start_date'];
             $compareEnd = (string) $compareWindow['end_date'];
-            $compareCash = $cash->ledger((int) $clinicId, $compareStart, $compareEnd)['summary'];
+            $compareCash = $cash->comparisonInflow((int) $clinicId, $compareStart, $compareEnd);
             $result['comparison'] = [
                 'label' => $compareStart . ' to ' . $compareEnd,
                 'summary' => [
                     'new_patients' => $this->patientModel->where('clinic_id', $clinicId)->where('created_at >=', $compareStart . ' 00:00:00')->where('created_at <=', $compareEnd . ' 23:59:59')->countAllResults(),
                     'examinations_this_period' => $this->examinationModel->where('clinic_id', $clinicId)->where('examination_date >=', $compareStart)->where('examination_date <=', $compareEnd)->countAllResults(),
                     'appointments_this_period' => $this->appointmentModel->scheduleBuilder((int) $clinicId, $compareStart, $compareEnd)->where('clinic_id', $clinicId)->where('appointment_date >=', $compareStart)->where('appointment_date <=', $compareEnd)->countAllResults(),
-                    'revenue_this_period' => $compareCash['inflow_total'],
+                    'revenue_this_period' => $compareCash,
                 ],
             ];
         }
@@ -884,14 +869,6 @@ class Reports extends BaseController
             ];
         }
 
-        $patientsQuery = $this->patientModel
-            ->where('clinic_id', $clinicId)
-            ->where('created_at >=', $startDate . ' 00:00:00')
-            ->where('created_at <=', $endDate . ' 23:59:59');
-        if (!empty($filters['patient_id'])) {
-            $patientsQuery->where('id', (int) $filters['patient_id']);
-        }
-
         $snapshot = (new \App\Services\FinanceObligationReadService($this->db))->patientSnapshot(
             (int) $clinicId,
             $endDate,
@@ -903,7 +880,6 @@ class Reports extends BaseController
         unset($row);
 
         return [
-            'patients' => $patientsQuery->findAll(),
             'age_groups' => $this->getAgeGroupData($filters),
             'gender_distribution' => $this->getGenderDistributionData($startDate, $endDate, $filters),
             'new_vs_returning' => $this->getNewVsReturningData($startDate, $endDate, $filters),
@@ -924,19 +900,7 @@ class Reports extends BaseController
             ];
         }
 
-        $examQuery = $this->examinationModel
-            ->where('clinic_id', $clinicId)
-            ->where('examination_date >=', $startDate)
-            ->where('examination_date <=', $endDate);
-        if (!empty($filters['patient_id'])) {
-            $examQuery->where('patient_id', (int) $filters['patient_id']);
-        }
-        if (!empty($filters['examination_type'])) {
-            $examQuery->where('examination_type', (string) $filters['examination_type']);
-        }
-
         return [
-            'examinations' => $examQuery->findAll(),
             'examination_types' => $this->getExaminationTypesData($startDate, $endDate, $filters),
             'monthly_examinations' => $this->getMonthlyExaminationsData($startDate, $endDate, $filters),
             'tooth_conditions' => $this->getToothConditionsData(),
@@ -957,7 +921,6 @@ class Reports extends BaseController
 
         $appointments = $this->appointmentReportQuery($startDate, $endDate, $filters);
         return [
-            'appointments' => (clone $appointments)->get()->getResultArray(),
             'appointment_types' => (clone $appointments)->select('appointment_type, COUNT(*) as count')
                 ->groupBy('appointment_type')->get()->getResultArray(),
             'monthly_appointments' => $this->getMonthlyAppointmentsData($startDate, $endDate, $filters),
@@ -1072,25 +1035,6 @@ class Reports extends BaseController
         ];
     }
 
-    private function groupFinanceCashLedgerByMonth(array $rows): array
-    {
-        $monthly = [];
-        foreach ($rows as $row) {
-            $date = (string) ($row['report_date'] ?? '');
-            if ($date === '') {
-                continue;
-            }
-            $monthKey = date('Y-m-01', strtotime($date));
-            $monthLabel = date('M Y', strtotime($monthKey));
-            if (!isset($monthly[$monthKey])) {
-                $monthly[$monthKey] = ['month' => $monthLabel, 'total_amount' => 0.0];
-            }
-            $monthly[$monthKey]['total_amount'] += floatval($row['signed_amount_base'] ?? 0);
-        }
-        ksort($monthly);
-        return array_values($monthly);
-    }
-
     private function getTreatmentReports($startDate, $endDate, array $filters = [])
     {
         $clinicId = session()->get('active_clinic_id');
@@ -1103,22 +1047,7 @@ class Reports extends BaseController
             ];
         }
 
-        $treatmentQuery = $this->treatmentModel
-            ->where('clinic_id', $clinicId)
-            ->where('start_date >=', $startDate)
-            ->where('start_date <=', $endDate);
-        if (!empty($filters['patient_id'])) {
-            $treatmentQuery->where('patient_id', (int) $filters['patient_id']);
-        }
-        if (!empty($filters['treatment_status'])) {
-            $treatmentQuery->where('status', (string) $filters['treatment_status']);
-        }
-        if (!empty($filters['treatment_type'])) {
-            $treatmentQuery->where('treatment_type', (string) $filters['treatment_type']);
-        }
-
         return [
-            'treatments' => $treatmentQuery->findAll(),
             'treatment_types' => $this->getTreatmentTypesData($startDate, $endDate, $filters),
             'monthly_treatments' => $this->getMonthlyTreatmentsData($startDate, $endDate, $filters),
             'status_distribution' => $this->getTreatmentStatusData($startDate, $endDate, $filters),
@@ -1280,7 +1209,7 @@ class Reports extends BaseController
         $newQuery = $this->patientModel->where('clinic_id', $clinicId)
             ->where('created_at >=', $startDate . ' 00:00:00')
             ->where('created_at <=', $endDate . ' 23:59:59');
-        $returningQuery = $this->patientModel->where('clinic_id', $clinicId)->where('created_at <', $startDate);
+        $returningQuery = (new PatientModel($this->db))->where('clinic_id', $clinicId)->where('created_at <', $startDate);
         if (!empty($filters['patient_id'])) {
             $newQuery->where('id', (int) $filters['patient_id']);
             $returningQuery->where('id', (int) $filters['patient_id']);
@@ -1613,6 +1542,17 @@ class Reports extends BaseController
             $html .= '</tbody></table></div>';
         }
 
+        if (isset($data['reports']['treatments'])) {
+            $html .= '<h2>Treatments</h2><table><thead><tr><th>ID</th><th>Patient ID</th><th>Type</th><th>Start</th><th>Status</th></tr></thead><tbody>';
+            foreach ($data['reports']['treatments'] as $row) {
+                $html .= '<tr>';
+                foreach (['id', 'patient_id', 'treatment_type', 'start_date', 'status'] as $key) {
+                    $html .= '<td>' . $this->html((string) ($row[$key] ?? '')) . '</td>';
+                }
+                $html .= '</tr>';
+            }
+            $html .= '</tbody></table>';
+        }
         $html .= '</body></html>';
         
         return $html;
@@ -1792,6 +1732,13 @@ class Reports extends BaseController
             }
         }
 
+        if (isset($data['reports']['treatments'])) {
+            $csv .= "\n" . $this->csvLine(['TREATMENTS']);
+            $csv .= $this->csvLine(['ID', 'Patient ID', 'Type', 'Start', 'Status']);
+            foreach ($data['reports']['treatments'] as $row) {
+                $csv .= $this->csvLine([$row['id'], $row['patient_id'], $row['treatment_type'], $row['start_date'], $row['status']]);
+            }
+        }
         return $csv;
     }
 

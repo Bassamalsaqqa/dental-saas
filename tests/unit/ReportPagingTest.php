@@ -1,0 +1,122 @@
+<?php
+declare(strict_types=1);
+namespace Tests\Unit;
+
+use App\Controllers\Reports;
+use App\Services\FinanceCashReadService;
+use Scripts\TestDatabasePreflight;
+
+require_once dirname(__DIR__).'/_support/PhaseBFixture.php';
+require_once dirname(__DIR__, 2).'/scripts/TestDatabasePreflight.php';
+
+/** Requires the owned synthetic schema and scripts/safe_test_runner.php. */
+final class ReportPagingTest extends \Tests\Support\PhaseBFixture
+{
+
+    protected function setUp(): void
+    {
+        $config = config('Database');
+        if ($config->defaultGroup !== 'tests' || TestDatabasePreflight::validateConfigBeforeConnection($config->tests, $config->default)) {
+            throw new \RuntimeException('Isolated test configuration required.');
+        }
+        $db = \Config\Database::connect('tests');
+        if (TestDatabasePreflight::validateLiveConnection($db) || !$db->tableExists('_test_db_marker')
+            || !TestDatabasePreflight::verifyOwnershipForReset($db)['allowed']) {
+            throw new \RuntimeException('Isolated test ownership required.');
+        }
+        parent::setUp();
+        $this->db->transBegin();
+    }
+
+    private function report(string $method, mixed ...$args): mixed
+    {
+        return (new \ReflectionMethod(Reports::class, $method))->invoke(new Reports(), ...$args);
+    }
+
+    public function testCompletePagesFiltersAndParsedExports(): void
+    {
+        $date = '2026-12-15';
+        $period = ['start_date'=>$date, 'end_date'=>$date];
+        $rows = [];
+        foreach (range(1, 257) as $index) {
+            $rows[] = ['clinic_id'=>$this->clinic, 'patient_id'=>$this->patient, 'appointment_id'=>bin2hex(random_bytes(9)),
+                'appointment_date'=>$date, 'appointment_time'=>'10:00', 'appointment_type'=>'consultation',
+                'status'=>$index === 1 ? 'confirmed' : 'scheduled', 'notes'=>'Visit '.$index];
+        }
+        $rows[] = array_replace($rows[0], ['clinic_id'=>$this->otherClinic, 'appointment_id'=>bin2hex(random_bytes(9))]);
+        $this->db->table('appointments')->insertBatch($rows);
+        $ids = array_column($this->db->table('appointments')->where('clinic_id', $this->clinic)
+            ->orderBy('id', 'DESC')->get()->getResultArray(), 'id');
+        self::assertCount(257, $ids);
+        foreach (['appointments','overview'] as $type) {
+            $filters = $period + ['report_type'=>$type];
+            $tables = $this->report('buildDetailTables', $type);
+            $table = end($tables);
+            $all = [];
+            foreach ([1=>100,2=>100,99=>57] as $page=>$count) {
+                $result = $this->report('detailPage', $table, $filters, $page);
+                self::assertCount($count, $result['rows']);
+                self::assertSame(257, $result['pagination']['total_rows']);
+                array_push($all, ...array_column($result['rows'], 'id'));
+            }
+            self::assertSame($ids, $all);
+            $filtered = $this->report('detailPage', $table, $filters, 1, 10, 'Synthetic Patient', 'confirmed', 'patient_id');
+            self::assertSame([end($ids)], array_column($filtered['rows'], 'id'));
+        }
+        $filters = $period + ['report_type'=>'appointments', 'page'=>2, 'per_page'=>10];
+        $query = $this->report('detailQuery', 'appointments', $filters);
+        $csv = $this->report('generateReportCSV', ['reports'=>['appointments'=>$query->orderBy('id','DESC')->get()->getResultArray()]]);
+        $stream = fopen('php://temp','w+');
+        fwrite($stream, $csv);
+        rewind($stream);
+        $parsed = [];
+        while (($line = fgetcsv($stream, null, ',', '"', '')) !== false) {
+            if (ctype_digit((string) $line[0])) $parsed[] = (int) $line[0];
+        }
+        fclose($stream);
+        self::assertSame(array_map('intval', $ids), $parsed);
+        $this->db->table('patients')->where('id',$this->patient)->update(['created_at'=>$date.' 10:00:00']);
+        self::assertSame(['new'=>1,'returning'=>0], $this->report('getNewVsReturningData', $date, $date));
+    }
+
+    public function testReceiptKeysMatchRecognizedLedgerAcrossPages(): void
+    {
+        $date = '2026-12-15';
+        $this->setting('currency', 'ILS');
+        $this->db->table('settings')->where(['clinic_id'=>$this->clinic,'setting_key'=>'currency'])
+            ->update(['updated_at'=>'2026-12-01 00:00:00']);
+        $rows = [];
+        foreach (range(1, 254) as $index) {
+            $rows[] = ['clinic_id'=>$this->clinic,'transaction_id'=>bin2hex(random_bytes(9)),
+                'transaction_type'=>$index === 254 ? 'refund' : 'payment','amount'=>2,'total_amount'=>2,
+                'currency'=>'ILS','payment_method'=>'cash','payment_status'=>'paid','transaction_date'=>$date,
+                'created_at'=>$index === 253 ? '2026-11-01 00:00:00' : $date.' 09:00:00'];
+        }
+        $this->db->table('finances')->insertBatch($rows);
+        foreach (['invoice'=>'payment', 'expense'=>'refund'] as $kind=>$event) {
+            $this->db->table('finances')->insert(array_replace($rows[0], [
+                'transaction_type'=>$kind, 'transaction_id'=>bin2hex(random_bytes(9)),
+            ]));
+            $this->db->table('finance_payments')->insert([
+                'finance_id'=>$this->db->insertID(), 'clinic_id'=>$this->clinic, 'amount'=>2, 'type'=>$event,
+                'payment_method'=>'cash', 'payment_date'=>$date, 'created_at'=>$rows[0]['created_at'],
+                'updated_at'=>$rows[0]['created_at'],
+            ]);
+        }
+        $cash = new FinanceCashReadService($this->db);
+        $expected = $cash::filterEvents($cash->ledger($this->clinic, $date, $date)['rows'], '', 'in');
+        self::assertCount(254, $expected);
+        self::assertNull($cash->comparisonInflow($this->clinic, $date, $date));
+        $filters = ['report_type'=>'overview','start_date'=>$date,'end_date'=>$date];
+        $table = $this->report('buildDetailTables','overview')[0];
+        $actual = [];
+        foreach ([1,2,3] as $page) {
+            $result = $this->report('detailPage', $table, $filters, $page);
+            array_push($actual, ...$result['rows']);
+        }
+        self::assertSame(array_column($expected,'reference'), array_column($actual,'transaction_id'));
+        self::assertSame(array_column($expected,'base_currency'), array_column($actual,'base_currency'));
+        $overview = $this->report('getOverviewReports', $date, $date);
+        self::assertSame(508.0, $overview['summary']['revenue_this_period']);
+    }
+}
