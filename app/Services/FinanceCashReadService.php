@@ -303,10 +303,11 @@ final class FinanceCashReadService
     private function positiveEvents(int $clinic, ?string $start, string $end): \CodeIgniter\Database\BaseBuilder
     {
         [$direct, $payments] = $this->sources($clinic, $start, $end);
+        $normalized = FinanceBookedCurrency::normalizedUnit('booked_currency');
         $documents = $this->db->newQuery()->fromSubquery($direct, 'd')
             ->select("id, 0 AS source_rank, report_date, created_at, patient_id, CONVERT(payment_method USING utf8mb4) AS payment_method,
                 payment_status, CONVERT(COALESCE(transaction_id, CONCAT('F-',id)) USING utf8mb4) AS transaction_id,
-                IF(transaction_type='refund',-amount_base,amount_base) AS total_amount, CONVERT(booked_currency USING utf8mb4) AS booked_currency", false)
+                IF(transaction_type='refund',-amount_base,amount_base) AS total_amount, {$normalized} AS booked_currency", false)
             ->whereIn('transaction_type', ['payment','refund']);
         $settlements = $this->db->newQuery()->fromSubquery($payments, 's')
             ->select("id, 1 AS source_rank, payment_date, created_at, patient_id, CONVERT(payment_method USING utf8mb4) AS payment_method, NULL,
@@ -314,7 +315,7 @@ final class FinanceCashReadService
                      THEN CONCAT(COALESCE(invoice_transaction_id,'Expense'),' / EXP-',id)
                      ELSE CONCAT(COALESCE(invoice_transaction_id,'Invoice'),' / PMT-',id) END USING utf8mb4),
                 CASE WHEN (finance_transaction_type='expense') = (type IN ('refund','void'))
-                     THEN amount ELSE -amount END, CONVERT(booked_currency USING utf8mb4)", false)
+                     THEN amount ELSE -amount END, {$normalized}", false)
             ->where('type !=', 'adjustment');
         return $this->db->newQuery()->fromSubquery($documents->unionAll($settlements), 'receipts')
             ->where('total_amount >', 0);
@@ -324,8 +325,8 @@ final class FinanceCashReadService
     {
         $unit = ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
         return $this->positiveEvents($clinic, $start, $end)
-            ->where('UPPER(TRIM(booked_currency))', $unit)
-            ->where('UPPER(TRIM(booked_currency)) !=', 'UNKNOWN');
+            ->where('booked_currency', $unit)
+            ->where('booked_currency !=', 'UNKNOWN');
     }
 
     /** Like ledger()['summary']['inflow_total'], an unresolved positive event makes the comparison unknown. */

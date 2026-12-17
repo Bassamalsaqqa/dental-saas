@@ -658,6 +658,10 @@ class Reports extends BaseController
             $data = $this->buildReportDataByType($reportType, $startDate, $endDate, $compareWindow, $filters);
             
             $data['_detail_tables'] = $this->buildDetailTables($reportType);
+            foreach ($data['_detail_tables'] as $index => $table) {
+                $type = preg_replace('/^overview_/', '', $table['id']);
+                $data['_detail_tables'][$index]['row_count'] = $this->detailQuery($type, $filters)->countAllResults();
+            }
             $data['_filters'] = $filters;
             return $this->response->setJSON($data);
         } catch (\Exception $e) {

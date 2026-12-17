@@ -93,6 +93,13 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
                 'created_at'=>$index === 253 ? '2026-11-01 00:00:00' : $date.' 09:00:00'];
         }
         $this->db->table('finances')->insertBatch($rows);
+        foreach (["\tils\r\n", 'I LS', 'ÍLS'] as $unit) {
+            $this->db->table('finances')->insert(array_replace($rows[0], ['transaction_id'=>bin2hex(random_bytes(9))]));
+            $this->db->table('activity_logs')->insert([
+                'clinic_id'=>$this->clinic, 'entity_type'=>'finance', 'entity_id'=>$this->db->insertID(),
+                'action'=>'create', 'user_id'=>$this->actor, 'metadata'=>json_encode(['booked_currency'=>$unit]),
+            ]);
+        }
         foreach (['invoice'=>'payment', 'expense'=>'refund'] as $kind=>$event) {
             $this->db->table('finances')->insert(array_replace($rows[0], [
                 'transaction_type'=>$kind, 'transaction_id'=>bin2hex(random_bytes(9)),
@@ -105,7 +112,7 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
         }
         $cash = new FinanceCashReadService($this->db);
         $expected = $cash::filterEvents($cash->ledger($this->clinic, $date, $date)['rows'], '', 'in');
-        self::assertCount(254, $expected);
+        self::assertCount(255, $expected);
         self::assertNull($cash->comparisonInflow($this->clinic, $date, $date));
         $filters = ['report_type'=>'overview','start_date'=>$date,'end_date'=>$date];
         $table = $this->report('buildDetailTables','overview')[0];
@@ -117,6 +124,6 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
         self::assertSame(array_column($expected,'reference'), array_column($actual,'transaction_id'));
         self::assertSame(array_column($expected,'base_currency'), array_column($actual,'base_currency'));
         $overview = $this->report('getOverviewReports', $date, $date);
-        self::assertSame(508.0, $overview['summary']['revenue_this_period']);
+        self::assertSame(510.0, $overview['summary']['revenue_this_period']);
     }
 }
