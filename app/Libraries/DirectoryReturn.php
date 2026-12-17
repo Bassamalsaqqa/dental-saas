@@ -32,9 +32,9 @@ final class DirectoryReturn
             if ($key === 'lang' && !in_array($value, ['en', 'ar'], true)) {
                 return null;
             }
-            // Only search accepts apostrophes and embedded single slashes.
+            // Only search accepts apostrophes, Arabic commas and embedded single slashes.
             $pattern = $key === 'search'
-                ? '~^(?!/)(?!.*//)[\p{L}\p{M}\p{N} ._@%+\x27/\-]*$~uD'
+                ? '~^(?!/)(?!.*//)[\p{L}\p{M}\p{N} ._@%+\x27’،/\-]*$~uD'
                 : '~^[\p{L}\p{M}\p{N} ._@%+\-]*$~uD';
             if (!preg_match($pattern, $value)
                 || preg_match('/%[a-f0-9]{2}/i', $value)) {
