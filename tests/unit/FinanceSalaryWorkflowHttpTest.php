@@ -693,6 +693,24 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(400.0, $mixed['currency_buckets']['ILS']['total_provider_balance']);
         self::assertSame(20.0, $mixed['currency_buckets']['USD']['total_provider_balance']);
 
+        $usd = (int) $db->table('provider_payouts')->where(['clinic_id'=>$this->clinic, 'currency'=>'USD'])->get()->getRow('id');
+        $db->table('provider_payouts')->where('id', $usd)->update([
+            'provider_type'=>'user', 'provider_user_id'=>$this->providers[0], 'provider_paid_amount'=>5,
+            'provider_balance_due'=>15, 'status'=>'partial',
+        ]);
+        $db->table('provider_payout_payments')->insert(['clinic_id'=>$this->clinic, 'provider_payout_id'=>$usd,
+            'amount'=>5, 'payment_method'=>'cash', 'paid_date'=>'2026-12-05']);
+        $read = new \App\Services\FinanceStatementReadService($db);
+        $args = [$this->clinic, 'provider', $this->providers[0], '', '9999-12-31', 'ILS'];
+        $filtered = $read->statement(...$args, withSettlements: true, page: 1, currency: 'USD');
+        self::assertSame(['ILS', 'USD'], $filtered['currencies']);
+        self::assertSame(['USD'], array_keys($filtered['totals']));
+        self::assertSame(15.0, $filtered['totals']['USD']['closing']);
+        self::assertSame([$usd], array_column($filtered['rows'], 'id'));
+        self::assertSame([$usd], array_column($filtered['events'], 'provider_payout_id'));
+        self::assertNull($filtered['events'][0]['amount_base']);
+        self::assertSame([$usd], array_keys($filtered['current_settlements']));
+
     }
 
     public function testSupplierDirectoryAndDetailUseTheSamePostedBalancesAsStatements(): void
@@ -750,6 +768,56 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame([], array_intersect(array_column($first['results'], 'id'), array_column($lookup(['page' => 2])['results'], 'id')));
         self::assertSame([$expected], array_column($lookup(['q' => 'ياسمين القدس'])['results'], 'id'));
         self::assertSame([$this->patient], array_column($lookup(['q' => 'Synthetic Patient'])['results'], 'id'));
+    }
+
+    public function testStatementPagesAndBatchesRetainFullScope(): void
+    {
+        $db = $this->db;
+        $db->table('suppliers')->insert(['clinic_id'=>$this->clinic, 'name'=>'Synthetic Paging Supplier', 'is_active'=>1]);
+        $supplier = (int) $db->insertID();
+        $documents = $payments = [];
+        for ($i = 0; $i < 102; $i++) {
+            $documents[] = [
+                'transaction_id'=>'=ST'.bin2hex(random_bytes(6)), 'clinic_id'=>$this->clinic,
+                'transaction_type'=>'expense', 'supplier_id'=>$supplier, 'amount'=>10, 'total_amount'=>10,
+                'amount_original'=>10, 'currency'=>'ILS', 'exchange_rate'=>1, 'payment_method'=>'cash',
+                'payment_status'=>'partial', 'amount_paid'=>3, 'balance_due'=>7, 'service_type'=>'other',
+                'transaction_date'=>'2026-11-01', 'paid_date'=>'2026-11-02',
+                'created_at'=>'2026-11-01 09:00:00', 'created_by'=>$this->actor,
+            ];
+        }
+        $db->table('finances')->insertBatch($documents);
+        $ids = array_map('intval', array_column($db->table('finances')->where('clinic_id', $this->clinic)
+            ->where('supplier_id', $supplier)->orderBy('id', 'DESC')->get()->getResultArray(), 'id'));
+        $direct = array_pop($ids);
+        foreach ($ids as $id) {
+            $payments[] = [
+                'clinic_id'=>$this->clinic, 'finance_id'=>$id, 'type'=>'payment', 'amount'=>3,
+                'payment_method'=>'cash', 'currency'=>'ILS', 'amount_original'=>3, 'exchange_rate'=>1,
+                'payment_date'=>'2026-11-02', 'created_at'=>'2026-11-02 09:00:00', 'created_by'=>$this->actor,
+            ];
+        }
+        $db->table('finance_payments')->insertBatch($payments);
+        $read = new \App\Services\FinanceStatementReadService($db);
+        $args = [$this->clinic, 'supplier', $supplier, '', '9999-12-31', 'ILS'];
+        $full = $read->statement(...$args);
+        self::assertSame([...$ids, $direct], array_column($full['rows'], 'id'));
+        self::assertSame([$direct, ...array_reverse($ids)], array_column($full['events'], 'finance_id'));
+        self::assertSame(714.0, $full['totals']['ILS']['closing']);
+        foreach ([[1, 2], [2, 1], [999, 999]] as [$page, $eventPage]) {
+            $part = $read->statement(...$args, withSettlements: true, page: $page, eventPage: $eventPage);
+            self::assertSame($full['totals'], $part['totals']);
+            self::assertSame(array_slice($full['rows'], $page === 1 ? 0 : 100, 100), $part['rows']);
+            self::assertSame(array_slice($full['events'], $eventPage === 1 ? 0 : 100, 100), $part['events']);
+            self::assertEqualsCanonicalizing(array_column($part['rows'], 'id'), array_keys($part['current_settlements']));
+        }
+        $export = [];
+        $summary = $read->statement(...$args, emit: static function ($section, $batch) use (&$export): void {
+            $export[$section] = array_merge($export[$section] ?? [], $batch);
+        });
+        self::assertSame($full['totals'], $summary['totals']);
+        self::assertSame($full['rows'], $export['rows']);
+        self::assertSame($full['events'], $export['events']);
     }
 
     public function testStatementsShareUnpaginatedDatedPositionsAndCurrencyEvidence(): void

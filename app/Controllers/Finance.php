@@ -2514,7 +2514,7 @@ class Finance extends BaseController
         return $this->view('finance/reports', $data);
     }
 
-    private function statementData(bool $lookup = false, bool $interactive = false): array
+    private function statementData(bool $lookup = false, bool $interactive = false, ?callable $emit = null): array
     {
         $clinic = (int) session()->get('active_clinic_id');
         if ($clinic <= 0 || !$this->hasActorPermission('finance', 'view')) {
@@ -2564,20 +2564,9 @@ class Finance extends BaseController
         $base = \App\Services\ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
         $scope = $kind === 'salary' ? ($account['name'] ?? '') : (int) ($account['id'] ?? 0);
         $statement = $account ? $service->statement($clinic, $kind, $scope, $start, $through, $base,
-            $interactive && $this->hasActorPermission('finance', 'edit')) : null;
-
-        $statementCurrencies = array_values(array_unique(array_merge(
-            array_keys($statement['totals'] ?? []),
-            array_column($statement['events'] ?? [], 'currency')
-        )));
-        if ($currency !== '' && $statement) {
-            $statement['totals'] = array_intersect_key($statement['totals'], [$currency => true]);
-            foreach (['rows', 'events'] as $section) {
-                $statement[$section] = array_values(array_filter(
-                    $statement[$section], static fn(array $row): bool => $row['currency'] === $currency
-                ));
-            }
-        }
+            $interactive && $this->hasActorPermission('finance', 'edit'),
+            $interactive ? (int) $read('page') : null, (int) $read('event_page'), $currency, $emit) : null;
+        $statementCurrencies = $statement['currencies'] ?? [];
 
         $accounts = $account ? [] : $service->accounts($clinic, $kind, $query, asOf: $through,
             offset: ($accountPage - 1) * $pageSize, limit: $pageSize + 1);
@@ -2613,8 +2602,8 @@ class Finance extends BaseController
             return $this->response->noCache()->setJSON($this->statementData(true));
         }
         $data = $this->statementData(interactive: true);
-        $data['page'] = max(1, min((int) ceil(count($data['statement']['rows'] ?? []) / $data['page_size']), (int) $this->request->getGet('page')));
-        $data['event_page'] = max(1, min((int) ceil(count($data['statement']['events'] ?? []) / $data['page_size']), (int) $this->request->getGet('event_page')));
+        $data['page'] = $data['statement']['rows_page'] ?? 1;
+        $data['event_page'] = $data['statement']['events_page'] ?? 1;
         $data['current_settlements'] = $data['statement']['current_settlements'] ?? [];
         return $this->view('finance/statements', $data);
     }
@@ -2635,51 +2624,78 @@ class Finance extends BaseController
             || !$this->planGuard->isFeatureEnabled($clinic, 'exports.enabled', false)) {
             return $this->response->setStatusCode(403);
         }
-        $data = $this->statementData();
-        if (!$data['account']) {
-            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
-        }
-        $csv = fopen('php://temp', 'w+');
         $safe = static fn(string $text): string => preg_match('/^\s*[=+\-@]|^[\t\r\n]/u', $text) ? "'" . $text : $text;
         $amount = static fn(?float $value): string => $value === null
             ? lang('Finance.historicalBalanceUnavailable') : number_format($value, 2, '.', '');
-        fwrite($csv, "\xEF\xBB\xBF");
-        fputcsv($csv, [lang('Finance.accountStatements'), $safe($data['account']['name']), $data['start'], $data['end'], $data['statement_currency']], ',', '"', '');
+        // Stage in private temporary files. No response is sent until every batch,
+        // the snapshot commit and the final write have all succeeded.
+        $csv = tmpfile();
+        $detail = tmpfile();
+        $line = fopen('php://memory', 'w+');
+        $write = static function ($stream, array $fields) use ($line): void {
+            if (!rewind($line) || !ftruncate($line, 0)
+                || ($length = fputcsv($line, $fields, ',', '"', '')) === false
+                || !rewind($line) || stream_copy_to_stream($line, $stream) !== $length) {
+                throw new \RuntimeException('Statement export write failed.');
+            }
+        };
+        $eventsStarted = false;
+        $emit = static function (string $section, array $batch) use ($detail, $write, $safe, $amount, &$eventsStarted): void {
+            if ($section === 'rows') {
+                foreach ($batch as $row) {
+                    $write($detail, [$safe($row['reference'] ?? ''), $row['document_date'], $row['currency'] === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $row['currency'],
+                        $amount($row['opening']), $amount($row['movement']), $amount($row['closing'])]);
+                }
+                return;
+            }
+            if (!$eventsStarted) {
+                $eventsStarted = true;
+                $write($detail, []);
+                $write($detail, [
+                    lang('Finance.transactionId'), lang('Finance.date'), lang('Finance.type'),
+                    lang('Finance.statementBaseMovement'), lang('Finance.bookedCurrency'),
+                    lang('Finance.statementOriginalAmount'), lang('Finance.currency'),
+                ]);
+            }
+            foreach ($batch as $event) {
+                $write($detail, [
+                    $safe($event['reference']),
+                    $event['report_date'],
+                    lang('Finance.' . ($event['event_type'] === 'provider_payout_payment' ? 'providerPayout' : $event['event_type'])),
+                    $amount($event['signed_amount_base']),
+                    $event['base_currency'] === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $event['base_currency'],
+                    $amount($event['amount_original']),
+                    $event['currency'] === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $event['currency'],
+                ]);
+            }
+        };
+        $data = $this->statementData(emit: $emit);
+        if (!$data['account']) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $emit('events', []);
+        if (fwrite($csv, "\xEF\xBB\xBF") !== 3) {
+            throw new \RuntimeException('Statement export header failed.');
+        }
+        $write($csv, [lang('Finance.accountStatements'), $safe($data['account']['name']), $data['start'], $data['end'], $data['statement_currency']]);
         if ($data['statement']['undated_expense_cash']) {
-            fputcsv($csv, [lang('Finance.undatedExpenseCash')], ',', '"', '');
+            $write($csv, [lang('Finance.undatedExpenseCash')]);
         }
         $balanceLabels = array_map(static fn(string $key): string => lang('Finance.statement' . $key), ['Opening', 'Movement', 'Closing']);
-        fputcsv($csv, [lang('Finance.currency'), ...$balanceLabels], ',', '"', '');
+        $write($csv, [lang('Finance.currency'), ...$balanceLabels]);
         foreach ($data['statement']['totals'] as $currency => $values) {
-            fputcsv($csv, [$currency === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $currency, ...array_map($amount, array_values($values))], ',', '"', '');
+            $write($csv, [$currency === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $currency, ...array_map($amount, array_values($values))]);
         }
-        fputcsv($csv, [], ',', '"', '');
-        fputcsv($csv, [lang('Finance.transactionId'), lang('Finance.transactionDate'), lang('Finance.currency'), ...$balanceLabels], ',', '"', '');
-        foreach ($data['statement']['rows'] as $row) {
-            fputcsv($csv, [$safe($row['reference'] ?? ''), $row['document_date'], $row['currency'] === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $row['currency'],
-                $amount($row['opening']), $amount($row['movement']), $amount($row['closing'])], ',', '"', '');
+        $write($csv, []);
+        $write($csv, [lang('Finance.transactionId'), lang('Finance.transactionDate'), lang('Finance.currency'), ...$balanceLabels]);
+        $size = ftell($detail);
+        if ($size === false || !rewind($detail) || stream_copy_to_stream($detail, $csv) !== $size || !fflush($csv)) {
+            throw new \RuntimeException('Statement export incomplete.');
         }
-        fputcsv($csv, [], ',', '"', '');
-        fputcsv($csv, [
-            lang('Finance.transactionId'), lang('Finance.date'), lang('Finance.type'),
-            lang('Finance.statementBaseMovement'), lang('Finance.bookedCurrency'),
-            lang('Finance.statementOriginalAmount'), lang('Finance.currency'),
-        ], ',', '"', '');
-        foreach ($data['statement']['events'] as $event) {
-            fputcsv($csv, [
-                $safe($event['reference']),
-                $event['report_date'],
-                lang('Finance.' . ($event['event_type'] === 'provider_payout_payment' ? 'providerPayout' : $event['event_type'])),
-                $amount($event['signed_amount_base']),
-                $event['base_currency'] === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $event['base_currency'],
-                $amount($event['amount_original']),
-                $event['currency'] === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $event['currency'],
-            ], ',', '"', '');
-        }
-        rewind($csv);
-        $body = stream_get_contents($csv);
-        fclose($csv);
-        return $this->response->download('account-statement.csv', $body, true);
+        // CI sends file downloads after the controller returns. Retain the handle until shutdown.
+        register_shutdown_function(static fn() => fclose($csv));
+        return $this->response->download(stream_get_meta_data($csv)['uri'], null)
+            ->setFileName('account-statement.csv')->setContentType('text/csv');
     }
 
     public function transfers()

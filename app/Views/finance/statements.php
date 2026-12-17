@@ -80,21 +80,21 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
     <?php if ($kind === 'provider'): ?><p class="money-context-note"><?= esc(lang('Finance.providerStatementScope')) ?> <a href="<?= base_url('finance/payouts') ?>"><?= esc(lang('Studio.providerBalances')) ?></a></p><?php endif ?>
     <?php if ($account): ?>
         <?= view('finance/partials/statement_results', array_merge($this->getData(), [
-            'rows' => array_slice($statement['rows'], ($page - 1) * $page_size, $page_size),
+            'rows' => $statement['rows'],
             'interactive' => true,
-            'events' => array_slice($statement['events'], ($event_page - 1) * $page_size, $page_size),
+            'events' => $statement['events'],
             'statement_return' => 'finance/statements?' . http_build_query(array_replace($filters, ['q' => '', 'page' => $page, 'event_page' => $event_page])),
         ])) ?>
-        <?php if ($page > 1 || count($statement['rows']) > $page * $page_size): ?>
+        <?php if ($page > 1 || $statement['rows_count'] > $page * $page_size): ?>
             <nav class="money-export-actions" aria-label="<?= esc(lang('Studio.pageSize'), 'attr') ?>">
                 <?php if ($page > 1): ?><a class="button secondary" href="<?= esc($url(['event_page' => $event_page, 'page' => $page - 1]), 'attr') ?>"><?= esc(lang('Finance.previous')) ?></a><?php endif ?>
-                <?php if (count($statement['rows']) > $page * $page_size): ?><a class="button secondary" href="<?= esc($url(['event_page' => $event_page, 'page' => $page + 1]), 'attr') ?>"><?= esc(lang('Finance.next')) ?></a><?php endif ?>
+                <?php if ($statement['rows_count'] > $page * $page_size): ?><a class="button secondary" href="<?= esc($url(['event_page' => $event_page, 'page' => $page + 1]), 'attr') ?>"><?= esc(lang('Finance.next')) ?></a><?php endif ?>
             </nav>
         <?php endif ?>
-        <?php if ($event_page > 1 || count($statement['events']) > $event_page * $page_size): ?>
+        <?php if ($event_page > 1 || $statement['events_count'] > $event_page * $page_size): ?>
             <nav class="money-export-actions" aria-label="<?= esc(lang('Finance.statementEvents'), 'attr') ?>">
                 <?php if ($event_page > 1): ?><a class="button secondary" href="<?= esc($url(['event_page' => $event_page - 1, 'page' => $page]) . '#statement-events', 'attr') ?>"><?= esc(lang('Finance.previous')) ?></a><?php endif ?>
-                <?php if (count($statement['events']) > $event_page * $page_size): ?><a class="button secondary" href="<?= esc($url(['event_page' => $event_page + 1, 'page' => $page]) . '#statement-events', 'attr') ?>"><?= esc(lang('Finance.next')) ?></a><?php endif ?>
+                <?php if ($statement['events_count'] > $event_page * $page_size): ?><a class="button secondary" href="<?= esc($url(['event_page' => $event_page + 1, 'page' => $page]) . '#statement-events', 'attr') ?>"><?= esc(lang('Finance.next')) ?></a><?php endif ?>
             </nav>
         <?php endif ?>
     <?php else: ?>
