@@ -1658,6 +1658,17 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame(550.0, $changed['totals']['ILS']['closing']);
             self::assertSame([], $changed['current_settlements']);
             self::assertSame($salary, $profile->read($clinic,$doctor,'finance',1)['payroll']['summary']);
+            // Simulate a legacy payroll document without a recorded unit or a setting in effect at booking.
+            $salaryId = $row('finance_employee_payees')['finance_id'];
+            $db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_type'=>'finance',
+                'entity_id'=>$salaryId, 'action'=>'create'])->update(['metadata'=>'{}']);
+            $db->table('settings')->where(['clinic_id'=>$clinic, 'setting_key'=>'currency'])
+                ->update(['updated_at'=>'2099-01-01 00:00:00']);
+            $unproved = $read->statement($clinic, 'employee', (int) $employee, '', '9999-12-31', 'USD', true, 1);
+            self::assertSame(['UNKNOWN'=>['opening'=>null, 'movement'=>null, 'closing'=>null]], $unproved['totals']);
+            self::assertSame([], $unproved['current_settlements']);
+            self::assertSame([['currency'=>'UNKNOWN', 'paid'=>null, 'outstanding'=>null]],
+                $profile->read($clinic,$doctor,'finance',1)['payroll']['summary']);
             self::assertSame(20.0,(float) $row('provider_payout_payments')['amount']);
             self::assertSame(0.0,(float) $row('provider_payouts')['provider_balance_due']);
         } finally {

@@ -240,7 +240,7 @@ final class FinanceStatementReadService
 
         // A historical edit can leave an opening-only obligation. Prefer the closing
         // identity when both exist, and propagate missing evidence before summing.
-        $unit = self::unit('currency');
+        $unit = FinanceBookedCurrency::normalizedUnit('currency');
         $before = $openingGap ? 'NULL' : "IF(currency='UNKNOWN' OR opening_unknown, NULL, opening_amount)";
         $after = $closingGap ? 'NULL' : "IF(currency='UNKNOWN' OR closing_unknown, NULL, closing_amount)";
         $balances = "SELECT id, finance_id, transaction_id, document_date, currency,
@@ -324,7 +324,7 @@ final class FinanceStatementReadService
             $totals[$baseCurrency] = ['opening' => 0.0, 'movement' => 0.0, 'closing' => 0.0];
         }
         ksort($totals);
-        $unit = self::unit('unit');
+        $unit = FinanceBookedCurrency::normalizedUnit('unit');
         $eventCounts = [];
         foreach ($this->db->query("SELECT {$unit} code, COUNT(*) n FROM ({$keys}) cash GROUP BY code")->getResultArray() as $row) {
             $eventCounts[$row['code']] = (int) $row['n'];
@@ -436,18 +436,6 @@ final class FinanceStatementReadService
                 $cursor->freeResult();
             }
         }
-    }
-
-    private static function unit(string $column): string
-    {
-        // PHP trim() also strips these five control bytes. Replacing them
-        // with spaces leaves embedded whitespace invalid, just like the reader.
-        $value = $column;
-        foreach ([0, 9, 10, 11, 13] as $byte) {
-            $value = "REPLACE({$value},CHAR({$byte}),' ')";
-        }
-        $value = "TRIM({$value})";
-        return "CAST(IF(BINARY {$value} REGEXP '^[A-Za-z]{3}$', UPPER(CONVERT({$value} USING utf8mb4)), 'UNKNOWN') AS CHAR(7))";
     }
 
     private static function amounts(array $row): array

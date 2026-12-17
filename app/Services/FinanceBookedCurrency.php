@@ -83,6 +83,18 @@ final class FinanceBookedCurrency
         return false;
     }
 
+    public static function normalizedUnit(string $column): string
+    {
+        // PHP trim() also strips these five control bytes. Replacing them
+        // with spaces leaves embedded whitespace invalid, just like the reader.
+        $value = $column;
+        foreach ([0, 9, 10, 11, 13] as $byte) {
+            $value = "REPLACE({$value},CHAR({$byte}),' ')";
+        }
+        $value = "TRIM({$value})";
+        return "CAST(IF(BINARY {$value} REGEXP '^[A-Za-z]{3}$', UPPER(CONVERT({$value} USING utf8mb4)), 'UNKNOWN') AS CHAR(7))";
+    }
+
     public static function recorded(string $alias): string
     {
         return "JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID({$alias}.metadata), {$alias}.metadata, NULL), '$.booked_currency'))";
