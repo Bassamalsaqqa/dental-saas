@@ -30,15 +30,18 @@ else if(element.dataset.rxSource){if(!Number.isSafeInteger(Number(item.id))||Num
 else cell(row,item.prescription_id);
 const patient=cell(row);patient.append(elementNode('strong',item.patient_name),elementNode('small',item.patient_number));let meds=item.medication_name;try{const decoded=JSON.parse(meds);meds=Array.isArray(decoded)?decoded.map(m=>m.name).join(', '):decoded.name||meds;}catch{}cell(row,meds);cell(row,item.phone);cell(row,item.prescribed_date_formatted);cell(row,labels.statuses?.[item.status]||item.status);const actions=elementNode('div',undefined,'care-actions');
 cell(row).append(actions);
-const {view,edit,print}=element.dataset;
+const {view,edit}=element.dataset;
 if(item.has_patient===true)anchor(actions,view,prescriptionUrl(item.id)).className='button secondary';
-if(edit)anchor(actions,edit,prescriptionUrl(item.id,'/edit')).className='button secondary';
-if(print&&item.has_patient===true){
-    const link=elementNode('a',print,'button secondary');
-    link.href=url(item.id)+'/print';
-    link.target='_blank';
-    link.rel='noopener';
+if(edit&&(item.has_patient===true||item.can_correct_patient===true)){
+    const link=elementNode('a',edit,'button secondary');
+    link.href=prescriptionUrl(item.id,'/edit');
     actions.append(link);
+}
+const template=document.getElementById('rx-print');
+if(template&&item.has_patient===true){
+    const form=template.content.querySelector('form').cloneNode(true);
+    form.action=url(item.id)+'/print';
+    actions.append(form);
 }
 }
 else{cell(row,item[0]);cell(row,item[1]==='Unknown Patient'?labels.unknown:item[1]);cell(row,plain(item[2]));cell(row,item[3]);cell(row,baseMoney(plain(item[4])));cell(row,item[5]);const match=/\bviewUsageDetails\((\d+)\)/.exec(String(item[6]||'')),id=Number(match?.[1]),td=cell(row);if(Number.isSafeInteger(id)&&id>0){const b=elementNode('button',labels.actions,'button secondary');b.type='button';b.dataset.usageId=id;td.append(b);}}body.append(row);});all=[...body.rows];filtered=all;}

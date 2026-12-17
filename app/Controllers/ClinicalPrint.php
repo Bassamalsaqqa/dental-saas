@@ -1,0 +1,38 @@
+<?php
+
+namespace App\Controllers;
+
+trait ClinicalPrint
+{
+    private function printDocument(string $html, string $fileName, int $clinicId, string $entity, int $id)
+    {
+        $response = $this->response->noCache()->setContentType('text/html');
+        if (!$this->request->is('post')) {
+            return $response->setBody($html);
+        }
+
+        // The session lock serializes retries. Claim before storage, including ambiguous failures.
+        $key = $this->request->getPost('print_request');
+        if (!is_string($key) || !preg_match('/^[a-f0-9]{32}$/D', $key)) {
+            return $response->setStatusCode(400)->setBody('');
+        }
+        $claims = session()->get('clinical_print_requests') ?? [];
+        $identity = "$clinicId:$entity:$id:$key";
+        if (!isset($claims[$identity])) {
+            $claims[$identity] = true;
+            session()->set('clinical_print_requests', $claims);
+            try {
+                $this->storageService->storeExport($html, $fileName, 'text/html', $clinicId, $entity, $id, $entity . '_print');
+            } catch (\Throwable $error) {
+                log_message('warning', 'Clinical print archive failed: event={event} id={id} exception={exception}', [
+                    'event' => strtoupper($entity) . '_PRINT_EXPORT_' . ($error instanceof \CodeIgniter\Exceptions\PageNotFoundException ? 'BLOCKED' : 'FAILED'),
+                    'id' => $id,
+                    'exception' => get_class($error),
+                ]);
+            }
+        }
+
+        // Keep the archive passive. Only the live print tab opens the native dialog.
+        return $response->setBody(str_replace('</body>', '<script>window.print()</script></body>', $html));
+    }
+}

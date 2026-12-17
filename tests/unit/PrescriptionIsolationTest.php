@@ -133,6 +133,7 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
                 gender TEXT NOT NULL,
                 status TEXT DEFAULT "active",
                 created_at TEXT,
+                deleted_at TEXT,
                 updated_at TEXT
             )'
         );
@@ -141,6 +142,7 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 clinic_id INTEGER NOT NULL,
                 prescription_id TEXT,
+                source_appointment_id INTEGER,
                 patient_id INTEGER NOT NULL,
                 medication_name TEXT NOT NULL,
                 dosage TEXT,
@@ -153,6 +155,7 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
                 notes TEXT,
                 created_by INTEGER,
                 created_at TEXT,
+                deleted_at TEXT,
                 updated_at TEXT
             )'
         );
@@ -356,6 +359,35 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
         return null;
     }
 
+    public function testPrintPreviewRetryAndDeliberateReprint(): void
+    {
+        $id = $this->seedPrescription($this->clinicA, $this->patientAId);
+        $this->sqlite->table('prescriptions')->where('id', $id)->update([
+            'medication_name' => json_encode(['name' => '<script>أمل</script>', 'dosage' => '3/4']),
+        ]);
+        $controller = $this->buildController();
+        $saved = [];
+        $storage = $this->getProtected($controller, Prescription::class, 'storageService');
+        $storage->expects(self::exactly(2))->method('storeExport')->willReturnCallback(
+            static function ($bytes) use (&$saved) {
+                $saved[] = $bytes;
+                throw new \RuntimeException('Storage unavailable');
+            }
+        );
+        $path = "prescription/{$id}/print";
+        foreach (['GET', 'HEAD', 'POST', 'POST', 'POST'] as $i => $method) {
+            $request = $this->attachRequest($controller, $path, ['print_request' => str_repeat($i === 4 ? 'b' : 'a', 32)]);
+            $request->setMethod($method);
+            $html = $controller->print($id)->getBody();
+            self::assertStringContainsString('&lt;script&gt;أمل&lt;/script&gt;', $html);
+            self::assertStringContainsString('3/4', $html);
+            self::assertSame($method === 'POST', str_contains($html, 'window.print()'));
+            self::assertCount([0, 0, 1, 1, 2][$i], $saved);
+        }
+        self::assertStringNotContainsString('<script', $saved[0]);
+        self::assertStringNotContainsString('csrf', $saved[0]);
+    }
+
     public function testBothSingularAndPluralRouteAliasesEnforceTenantAndPermissions(): void
     {
         $routes = service('routes')->loadRoutes();
@@ -368,6 +400,8 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
             ['GET', 'get-prescriptions', '\App\Controllers\Prescription::getPrescriptionsData', 'permission:prescriptions,view'],
             ['POST', 'get-prescriptions', '\App\Controllers\Prescription::getPrescriptionsData', 'permission:prescriptions,view'],
             ['GET', '([0-9]+)/print', '\App\Controllers\Prescription::print/$1', 'permission:prescriptions,print'],
+            ['HEAD', '([0-9]+)/print', '\App\Controllers\Prescription::print/$1', 'permission:prescriptions,print'],
+            ['POST', '([0-9]+)/print', '\App\Controllers\Prescription::print/$1', 'permission:prescriptions,print'],
             ['GET', '([0-9]+)/edit', '\App\Controllers\Prescription::edit/$1', 'permission:prescriptions,edit'],
             ['POST', '([0-9]+)/update', '\App\Controllers\Prescription::update/$1', 'permission:prescriptions,edit'],
             ['DELETE', '([0-9]+)', '\App\Controllers\Prescription::delete/$1', 'permission:prescriptions,delete'],

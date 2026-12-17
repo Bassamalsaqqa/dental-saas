@@ -8,6 +8,8 @@ use App\Services\ActivityLogger;
 
 class Prescription extends BaseController
 {
+    use ClinicalPrint;
+
     protected $prescriptionModel;
     protected $patientModel;
     protected $activityLogger;
@@ -134,6 +136,7 @@ class Prescription extends BaseController
                 $matchedPatient = !empty($prescription['matched_patient_id']);
                 $data[] = [
                     'has_patient' => $matchedPatient,
+                    'can_correct_patient' => $prescription['source_appointment_id'] === null,
                     'id' => intval($prescription['id'] ?? 0),
                     'prescription_id' => 'RX-' . str_pad($prescription['id'], 6, '0', STR_PAD_LEFT),
                     'patient_name' => $matchedPatient ? trim(($prescription['first_name'] ?? '') . ' ' . ($prescription['last_name'] ?? '')) : '',
@@ -183,7 +186,7 @@ class Prescription extends BaseController
         $patientId = $this->request->getGet('patient_id');
         $selectedPatient = null;
         if ($patientId) {
-            $selectedPatient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
+            $selectedPatient = $this->patientModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($patientId);
             if (!$selectedPatient) {
                 throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
             }
@@ -323,6 +326,8 @@ class Prescription extends BaseController
                     ->join('users', 'users.id = prescriptions.created_by', 'left')
                     ->where('prescriptions.clinic_id', $clinicId)
                     ->where('patients.clinic_id', $clinicId)
+                    ->where('patients.deleted_at', null)
+                    ->where('prescriptions.deleted_at', null)
                     ->where('prescriptions.id', $id)
                     ->first();
         
@@ -365,13 +370,16 @@ class Prescription extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic to edit prescriptions.');
         }
 
-        $prescription = $this->prescriptionModel->where('clinic_id', $clinicId)->find($id);
+        $prescription = $this->prescriptionModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($id);
         
         if (!$prescription) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Prescription not found');
         }
 
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($prescription['patient_id']);
+        $patient = $this->patientModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($prescription['patient_id']);
+        if (!$patient && $prescription['source_appointment_id'] !== null) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException('Prescription not found');
+        }
 
         $data = [
             'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
@@ -394,7 +402,7 @@ class Prescription extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic.');
         }
 
-        $prescription = $this->prescriptionModel->where('clinic_id', $clinicId)->find($id);
+        $prescription = $this->prescriptionModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($id);
         
         if (!$prescription) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Prescription not found');
@@ -486,7 +494,7 @@ class Prescription extends BaseController
             return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
         }
 
-        $prescription = $this->prescriptionModel->where('clinic_id', $clinicId)->find($id);
+        $prescription = $this->prescriptionModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($id);
         
         if (!$prescription) {
             if ($this->request->isAJAX()) {
@@ -497,7 +505,7 @@ class Prescription extends BaseController
 
         if ($this->prescriptionModel->delete($id)) {
             // Get patient name for the activity log (scoped)
-            $patient = $this->patientModel->where('clinic_id', $clinicId)->find($prescription['patient_id']);
+            $patient = $this->patientModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($prescription['patient_id']);
             $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
             
             // Log the prescription deletion activity
@@ -544,6 +552,8 @@ class Prescription extends BaseController
                     ->join('users', 'users.id = prescriptions.created_by', 'left')
                     ->where('prescriptions.clinic_id', $clinicId)
                     ->where('patients.clinic_id', $clinicId)
+                    ->where('patients.deleted_at', null)
+                    ->where('prescriptions.deleted_at', null)
                     ->where('prescriptions.id', $id)
                     ->first();
         
@@ -559,33 +569,8 @@ class Prescription extends BaseController
 
         $html = view('prescription/print', $data);
         
-        // Persist artifact (best-effort; do not block print on plan limits)
         $fileName = 'prescription_' . str_pad($prescription['id'], 6, '0', STR_PAD_LEFT) . '.html';
-        try {
-            $this->storageService->storeExport(
-                $html, 
-                $fileName, 
-                'text/html', 
-                $clinicId, 
-                'prescription', 
-                $id, 
-                'prescription_print'
-            );
-        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
-            log_message('warning', 'Prescription print export blocked: event=PRESCRIPTION_PRINT_EXPORT_BLOCKED id={id}', [
-                'id' => (int) $id,
-            ]);
-        } catch (\Exception $e) {
-            log_message('error', 'Prescription print export failed: event=PRESCRIPTION_PRINT_EXPORT_FAILED id={id} exception={exception}', [
-                'id' => (int) $id,
-                'exception' => get_class($e),
-            ]);
-        }
-
-        return $this->response
-            ->setHeader('Content-Type', 'text/html')
-            ->setHeader('Content-Disposition', 'inline; filename="' . $fileName . '"')
-            ->setBody($html);
+        return $this->printDocument($html, $fileName, (int) $clinicId, 'prescription', (int) $id);
     }
 
     public function getPrescriptionStats()
@@ -623,7 +608,7 @@ class Prescription extends BaseController
             return null;
         }
 
-        return $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
+        return $this->patientModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($patientId);
     }
 
     private function getMedications()

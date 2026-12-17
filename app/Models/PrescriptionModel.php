@@ -198,7 +198,8 @@ class PrescriptionModel extends TenantAwareModel
 
     public function countPrescriptionsByClinic($clinicId, $searchValue = null)
     {
-        $builder = $this->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id', 'left')
+        $builder = $this->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id AND patients.deleted_at IS NULL', 'left')
+                        ->where('prescriptions.deleted_at', null)
                         ->where('prescriptions.clinic_id', $clinicId);
 
         if (!empty($searchValue)) {
@@ -218,7 +219,8 @@ class PrescriptionModel extends TenantAwareModel
     public function getPrescriptionsByClinic($clinicId, $limit = 10, $offset = 0, $searchValue = null, $orderColumn = 'prescriptions.id', $orderDir = 'desc')
     {
         $builder = $this->select('prescriptions.*, patients.id as matched_patient_id, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone')
-                        ->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id', 'left')
+                        ->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id AND patients.deleted_at IS NULL', 'left')
+                        ->where('prescriptions.deleted_at', null)
                         ->where('prescriptions.clinic_id', $clinicId);
 
         if (!empty($searchValue)) {

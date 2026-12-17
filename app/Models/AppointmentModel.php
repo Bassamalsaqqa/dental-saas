@@ -135,6 +135,7 @@ class AppointmentModel extends TenantAwareModel
 
         return $query->orderBy('appointment_date', 'DESC')
             ->orderBy('appointment_time', 'ASC')
+            ->orderBy('appointments.id', 'ASC')
             ->limit($limit, $offset)
             ->get()->getResultArray();
     }
@@ -153,6 +154,8 @@ class AppointmentModel extends TenantAwareModel
         $query
             ->join('patients', 'patients.id = appointments.patient_id')
             ->where('appointments.clinic_id', $clinicId)
+            ->where('appointments.deleted_at', null)
+            ->where('patients.deleted_at', null)
             ->where('patients.clinic_id', $clinicId); // Extra join guard
 
         // Apply search filter
@@ -227,8 +230,11 @@ class AppointmentModel extends TenantAwareModel
             ->join('patients', 'patients.id = appointments.patient_id')
             ->where('appointments.clinic_id', $clinicId)
             ->where('patients.clinic_id', $clinicId) // Join guard
+            ->where('patients.deleted_at', null)
+            ->where('appointments.deleted_at', null)
             ->where('appointments.appointment_date', $date)
             ->orderBy('appointment_time', 'ASC')
+            ->orderBy('appointments.id', 'ASC')
             ->get()->getResultArray();
     }
 
@@ -271,8 +277,10 @@ class AppointmentModel extends TenantAwareModel
     public function getAppointmentWithPatient($appointmentId, $clinicId = null)
     {
         $builder = $this->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email, users.first_name as creator_first_name, users.last_name as creator_last_name')
-            ->join('patients', 'patients.id = appointments.patient_id')
+            ->join('patients', 'patients.id = appointments.patient_id AND patients.clinic_id = appointments.clinic_id')
             ->join('users', 'users.id = appointments.created_by', 'left')
+            ->where('appointments.deleted_at', null)
+            ->where('patients.deleted_at', null)
             ->where('appointments.id', $appointmentId);
 
         if ($clinicId) {

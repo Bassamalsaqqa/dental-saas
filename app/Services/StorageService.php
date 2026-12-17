@@ -107,7 +107,10 @@ class StorageService
         }
 
         $fileHash = md5($content);
-        $uniqueName = $fileHash . '_' . $fileName;
+        // A failed reprint must never truncate an earlier attachment with identical bytes.
+        $prefix = in_array($purpose, ['appointment_print', 'prescription_print'], true)
+            ? bin2hex(random_bytes(16)) : $fileHash;
+        $uniqueName = $prefix . '_' . $fileName;
         $fullPath = $uploadPath . DIRECTORY_SEPARATOR . $uniqueName;
 
         // Preserve previous exports until the new artifact and metadata exist.

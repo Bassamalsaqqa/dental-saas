@@ -19,6 +19,8 @@ use App\Services\AppointmentSchedulingService;
 
 class Appointment extends BaseController
 {
+    use ClinicalPrint;
+
     protected $appointmentModel;
     protected $patientModel;
     protected $activityLogger;
@@ -1221,32 +1223,8 @@ class Appointment extends BaseController
 
         $html = view('appointment/print', $data);
         
-        // Persist artifact (best-effort; do not block print on plan limits)
         $fileName = 'appointment_' . ($appointment['appointment_id'] ?? $id) . '.html';
-        try {
-            $this->storageService->storeExport(
-                $html, 
-                $fileName, 
-                'text/html', 
-                $clinicId, 
-                'appointment', 
-                $id, 
-                'appointment_print'
-            );
-        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
-            log_message('warning', 'Appointment print export blocked: event=APPOINTMENT_PRINT_EXPORT_BLOCKED id={id}', [
-                'id' => (int) $id,
-            ]);
-        } catch (\Exception $e) {
-            log_message('error', 'Appointment print export failed: event=APPOINTMENT_PRINT_EXPORT_FAILED id={id} exception={exception}', [
-                'id' => (int) $id,
-                'exception' => get_class($e),
-            ]);
-        }
-
-        return $this->response
-            ->setHeader('Content-Type', 'text/html')
-            ->setBody($html);
+        return $this->printDocument($html, $fileName, (int) $clinicId, 'appointment', (int) $id);
     }
 
     public function calendar()

@@ -18,7 +18,7 @@
 <a class="button secondary" href="<?= esc(workflow_context_url($visitPath.'/edit'), 'attr') ?>"><?= esc(lang('UserRole.edit')) ?></a>
 <?php endif ?>
 <?php if ($v4Can('appointments','view')): ?>
-<a class="button secondary" href="<?= base_url($visitPath.'/print') ?>" target="_blank" rel="noopener"><?= esc(lang('Examination.print')) ?></a>
+<?= view('components/clinical_print', ['printPath' => $visitPath]) ?>
 <?php endif ?>
 </div>
 </td></tr><?php endforeach; ?></tbody></table><?php if(empty($appointments)): ?><p class="records-note"><?= esc(lang('Studio.emptyList')) ?></p><?php endif; ?><footer class="records-actions visit-pagination"><?php if($page>1): ?><a class="button secondary" href="<?= esc($filterUrl(['page'=>$page-1]),'attr') ?>"><?= esc(lang('Studio.previous')) ?></a><?php endif; ?><span><?= esc(lang('Studio.pageNumber',['page'=>$page])) ?></span><?php if(!empty($pagination['has_more'])): ?><a class="button secondary" href="<?= esc($filterUrl(['page'=>$page+1]),'attr') ?>"><?= esc(lang('Studio.next')) ?></a><?php endif; ?></footer></section><?php endif; ?>
