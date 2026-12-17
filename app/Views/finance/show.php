@@ -12,14 +12,16 @@
         $taxPercent = round((floatval($finance['tax_amount']) / $taxableBase) * 100, 2);
     }
     $baseCurrency = $base_currency ?? ($finance['currency'] ?? 'ILS');
-    $documentUnit = $booked_unit ?? $baseCurrency;
-    $amountOriginal = $finance['amount_original'] ?? $finance['amount'];
-    $exchangeRate = $finance['exchange_rate'] ?? 1;
-    $isConverted = !empty($finance['currency']) && $finance['currency'] !== $documentUnit;
+    $documentUnit = $booked_unit ?? lang('Finance.providerCurrencyUnknown');
+    $amountOriginal = $finance['amount_original'] ?? null;
+    $exchangeRate = $finance['exchange_rate'] ?? null;
+    $isConverted = $amountOriginal !== null && !empty($finance['currency']) && $finance['currency'] !== $documentUnit;
+    $settlementRows = $finance['transaction_type'] === 'invoice'
+        ? \App\Services\FinanceDocumentSummary::settlement($finance, $payments ?? [], $net_cash ?? null, $paid_total ?? null, $documentUnit)
+        : [];
     $creatorName = trim(($finance['creator_first_name'] ?? '') . ' ' . ($finance['creator_last_name'] ?? ''));
     $isExpense = (($finance['transaction_type'] ?? '') === 'expense');
     $isInvoice = (($finance['transaction_type'] ?? '') === 'invoice');
-    $currencySymbol = settings()->getCurrencySymbol();
     $supportsPaymentExchangeFields = !empty($supports_payment_exchange_fields);
     $paymentStatusKey = $finance['payment_status'] ?? 'pending';
     $paymentStatusLabel = lang('Finance.' . $paymentStatusKey);
@@ -53,13 +55,11 @@
     $billedClinicalChargeLines = $billed_clinical_charge_lines ?? [];
     $billedInventoryUsageRows = $billed_inventory_usage_rows ?? [];
     $billedInventoryUsageByTreatmentId = [];
-    $billedInventoryUsageTotal = 0.0;
     foreach ($billedInventoryUsageRows as $usageRow) {
         $usageTreatmentId = (int) ($usageRow['treatment_id'] ?? 0);
         if ($usageTreatmentId > 0) {
             $billedInventoryUsageByTreatmentId[$usageTreatmentId][] = $usageRow;
         }
-        $billedInventoryUsageTotal += max(0, (float) ($usageRow['total_cost'] ?? 0));
     }
     $summarizeInventoryUsage = static function (array $row): string {
         $items = json_decode((string) ($row['items_used'] ?? ''), true);
@@ -87,7 +87,6 @@
         $remaining = count($items) - count($labels);
         return implode(', ', $labels) . ($remaining > 0 ? ' +' . $remaining : '');
     };
-    $billedClinicalTotal = array_reduce($billedClinicalChargeLines, static fn(float $carry, array $row): float => $carry + (float) ($row['net_production_amount'] ?? 0), 0.0);
     $billedClinicalTreatmentIds = [];
     $billedClinicalExaminationIds = [];
     $billedClinicalProviderNames = [];
@@ -325,7 +324,7 @@
                                         <span ><?= lang('Finance.original') ?></span>
                                         <span dir="ltr">
                                             <?= number_format($amountOriginal, 2) ?> <?= esc($finance['currency']) ?>
-                                            @ <?= esc(\App\Services\FinanceWebMoney::rate($exchangeRate)) ?>
+                                            @ <?= $exchangeRate === null ? esc(lang('Finance.unknown')) : esc(\App\Services\FinanceWebMoney::rate($exchangeRate)) ?>
                                         </span>
                                     </div>
                                     <?php endif; ?>
@@ -365,7 +364,7 @@
                             </div>
                         </div>
                         <span  dir="ltr">
-                            <?= esc(formatCurrency($billedClinicalTotal)) ?>
+                            <?= esc(\App\Services\FinanceDocumentSummary::totals($billedClinicalChargeLines, 'net_production_amount', 'currency')) ?>
                         </span>
                     </div>
                     <div class="fr-panel-body">
@@ -408,7 +407,7 @@
                                 </div>
                                 <div class="fr-trace-stat">
                                     <p ><?= esc(lang('UI.moneyTrailInventoryCost')) ?></p>
-                                    <p  dir="ltr"><?= esc(formatCurrency($billedInventoryUsageTotal)) ?></p>
+                                    <p  dir="ltr"><?= esc(\App\Services\FinanceDocumentSummary::totals($billedInventoryUsageRows, 'total_cost', 'cost_unit')) ?></p>
                                 </div>
                             </div>
                         </div>
@@ -443,7 +442,6 @@
                                                 $sourceType = trim((string) ($line['source_entity_type'] ?? ''));
                                                 $sourceId = (int) ($line['source_entity_id'] ?? 0);
                                                 $lineInventoryRows = $treatmentId > 0 ? ($billedInventoryUsageByTreatmentId[$treatmentId] ?? []) : [];
-                                                $lineInventoryCost = array_reduce($lineInventoryRows, static fn(float $carry, array $row): float => $carry + max(0, (float) ($row['total_cost'] ?? 0)), 0.0);
                                             ?>
                                             <tr >
                                                 <td >
@@ -483,8 +481,8 @@
                                                 <td ><?= esc($providerDisplay) ?></td>
                                                 <td ><?= !empty($line['service_date']) ? esc(formatDate($line['service_date'])) : esc(lang('Finance.notAvailable')) ?></td>
                                                 <td >
-                                                    <?php if ($lineInventoryCost > 0.009): ?>
-                                                        <div  dir="ltr"><?= esc(formatCurrency($lineInventoryCost)) ?></div>
+                                                    <?php if ($lineInventoryRows): ?>
+                                                        <div  dir="ltr"><?= esc(\App\Services\FinanceDocumentSummary::totals($lineInventoryRows, 'total_cost', 'cost_unit')) ?></div>
                                                         <div >
                                                             <?php foreach (array_slice($lineInventoryRows, 0, 2) as $usageRow): ?>
                                                                 <?php $usageFinanceId = (int) ($usageRow['finance_entry_id'] ?? 0); ?>
@@ -505,7 +503,7 @@
                                                         <span ><?= esc(lang('Finance.notAvailable')) ?></span>
                                                     <?php endif; ?>
                                                 </td>
-                                                <td  dir="ltr"><?= esc(formatCurrency($line['net_production_amount'] ?? 0)) ?></td>
+                                                <td  dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($line['net_production_amount'] ?? null, $line['currency'] ?? null)) ?></td>
                                             </tr>
                                         <?php endforeach; ?>
                                     </tbody>
@@ -689,7 +687,15 @@
                     </div>
                 </div>
                 <?php endif; ?>
-</div><aside class="fr-side"><section id="finance-settlement" class="fr-panel fr-settlement" tabindex="-1"><h2><?= esc($settlementCardTitle) ?></h2><dl class="fr-position"><div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></dd></div><div><dt><?= esc(lang('Finance.paidToDate')) ?></dt><dd dir="ltr"><?= number_format($paidSoFar,2) ?> <?= esc($documentUnit) ?></dd></div><div><dt><?= esc(lang('Finance.balanceDue')) ?></dt><dd dir="ltr"><?= number_format($balanceDue,2) ?> <?= esc($documentUnit) ?></dd></div></dl><div class="fr-actions fr-actions--stack">
+</div><aside class="fr-side"><section id="finance-settlement" class="fr-panel fr-settlement" tabindex="-1"><h2><?= esc($settlementCardTitle) ?></h2><dl class="fr-position"><div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></dd></div>
+<?php if ($isInvoice): ?>
+    <?php foreach ($settlementRows as $label => $value): ?>
+        <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi dir="ltr"><?= esc($value) ?></bdi></dd></div>
+    <?php endforeach ?>
+<?php else: ?>
+    <div><dt><?= esc(lang('Finance.paidToDate')) ?></dt><dd dir="ltr"><?= number_format($paidSoFar,2) ?> <?= esc($documentUnit) ?></dd></div>
+<?php endif ?>
+<div><dt><?= esc(lang('Finance.balanceDue')) ?></dt><dd dir="ltr"><?= number_format($balanceDue,2) ?> <?= esc($documentUnit) ?></dd></div></dl><div class="fr-actions fr-actions--stack">
 <?php if($showFinanceForms && $showSettlementSummary && ($finance['payment_status'] ?? '') !== 'cancelled' && floatval($finance['balance_due']??0)>0): ?><button type="button" id="record-payment" class="button primary" data-finance-open="paymentModal"><?= esc($ui['recordPayment']) ?></button><?php endif; ?>
 <?php if($showFinanceForms && $isInvoice && ($refundable_cash ?? 0) > 0): ?><button type="button" class="button secondary" data-finance-open="refundModal"><?= esc($ui['recordRefund']) ?></button><?php endif; ?>
 <a class="button secondary" href="<?= workflow_context_url('finance/'.$finance['id'].'/edit',$return_to??null) ?>"><?= esc($ui['edit']) ?></a>
@@ -927,25 +933,17 @@
                                     <?= $paymentCreator !== '' ? esc($paymentCreator) : lang('Finance.unknown') ?>
                                 </td>
                                 <td >
-                                    <?php
-                                        $receiptUnit = $payment['booked_unit'] ?? lang('Finance.providerCurrencyUnknown');
-                                        $paymentCurrency = $payment['currency'] ?? $receiptUnit;
-                                        $paymentExchangeRate = floatval($payment['exchange_rate'] ?? 1);
-                                        $paymentOriginalAmount = isset($payment['amount_original']) ? floatval($payment['amount_original']) : floatval($payment['amount']);
-                                    ?>
-                                    <div >
-                                        <span >
-                                            <bdi dir="ltr"><?= $prefix . number_format($paymentOriginalAmount, 2) ?> <?= esc($paymentCurrency) ?></bdi>
-                                        </span>
-                                        <?php if ($paymentCurrency !== $receiptUnit || abs($paymentExchangeRate - 1) > 0.0001): ?>
-                                            <span >
-                                                <?= lang('Finance.rateShort') ?> <?= esc(\App\Services\FinanceWebMoney::rate($paymentExchangeRate)) ?>
-                                            </span>
-                                        <?php endif; ?>
-                                    </div>
+                                    <?php if (isset($payment['amount_original'])): ?>
+                                    <bdi dir="ltr"><?= esc($prefix . \App\Services\ProviderCurrencySummary::native($payment['amount_original'], $payment['currency'] ?? null)) ?></bdi>
+                                    <?php if (isset($payment['exchange_rate']) && (($payment['currency'] ?? null) !== ($payment['booked_unit'] ?? null) || (float) $payment['exchange_rate'] !== 1.0)): ?>
+                                        <?= esc(lang('Finance.rateShort')) ?> <bdi dir="ltr"><?= esc(\App\Services\FinanceWebMoney::rate($payment['exchange_rate'])) ?></bdi>
+                                    <?php endif ?>
+                                    <?php else: ?>
+                                        —
+                                    <?php endif ?>
                                 </td>
                                 <td >
-                                    <bdi dir="ltr"><?= $prefix . number_format((float) $payment['amount'], 2) ?> <?= esc($receiptUnit) ?></bdi>
+                                    <bdi dir="ltr"><?= esc($prefix . \App\Services\ProviderCurrencySummary::native($payment['amount'], $payment['booked_unit'] ?? null)) ?></bdi>
                                 </td>
                                 <td >
                                     <?php if (!empty($payment['notes'])): ?>

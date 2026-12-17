@@ -351,6 +351,85 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringContainsString(",EUR,,5.00,,\n", $ledger);
     }
 
+    public function testInvoiceEvidenceInBothLanguagesAndPrint(): void
+    {
+        $db = $this->db;
+        $owner = ['clinic_id'=>$this->clinic, 'patient_id'=>$this->patient];
+        $db->table('finances')->insert($owner + [
+            'transaction_id'=>'DOC'.bin2hex(random_bytes(6)), 'transaction_type'=>'invoice',
+            'amount'=>100,'amount_original'=>100,'currency'=>'ILS','exchange_rate'=>1,
+            'amount_paid'=>0,'balance_due'=>100,'payment_status'=>'pending','payment_method'=>'cash',
+            'transaction_date'=>'2026-11-01','created_at'=>'2026-11-01 10:00:00','created_by'=>$this->actor,
+        ]);
+        $id = $db->insertID();
+        $finance = $db->table('finances')->where('id',$id)->get()->getRowArray();
+        $db->table('treatments')->insert($owner + ['treatment_id'=>'TX'.bin2hex(random_bytes(5)),
+            'treatment_type'=>'other','treatment_name'=>'Synthetic treatment']);
+        $treatment = $db->insertID();
+        $db->table('clinical_charge_lines')->insert($owner + ['treatment_id'=>$treatment,
+            'procedure_name'=>'Synthetic charge','currency'=>'ILS','net_production_amount'=>100,
+            'finance_id'=>$id,'charge_date'=>'2026-11-01']);
+        $usage = ['clinic_id'=>$this->clinic,'treatment_id'=>$treatment,'total_cost'=>16,
+            'usage_date'=>'2026-11-01','items_used'=>'[]','recorded_by'=>$this->actor];
+        $db->table('inventory_usage')->insert($usage);
+        $usageId = $db->insertID();
+        $detail = fn () => $this->withSession(session()->get())->get('/finance/'.$id)->response()->getBody();
+        self::assertStringContainsString('16.00 '.lang('Finance.providerCurrencyUnknown'),$detail());
+        (new \App\Services\FinanceLedgerService())->upsertInventoryUsageCogsExpense(
+            $this->clinic,$usageId,$usage,$this->patient,$this->actor
+        );
+        $this->changeBaseToUsd();
+        $screen = $detail();
+        self::assertStringContainsString('16.00 ILS',$screen);
+        self::assertStringContainsString('100.00 ILS',$screen);
+        self::assertStringNotContainsString('16.00 USD',$screen);
+
+        // Render synthetic adjustment rows even on profiles whose payment enum predates write-offs.
+        $patient = $this->db->table('patients')->where('id',$this->patient)->get()->getRowArray();
+        $lines = [];
+        foreach ([['ILS',12],['EUR',30],['ILS',8],[null,7],[null,9]] as $i=>[$unit,$net]) {
+            $lines[] = ['id'=>$i+1,'treatment_id'=>1,'procedure_name'=>'Example <A>',
+                'currency'=>$unit,'net_production_amount'=>$net];
+        }
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            service('request')->setLocale($locale);
+            $payments = [];
+            foreach ([
+                [null,0,null,100,0], ['payment',60,60,60,40], ['adjustment',40,60,100,0],
+                ['refund',15,45,85,15], ['void',45,0,40,60],
+            ] as [$type,$amount,$cash,$settled,$due]) {
+                if ($type) {
+                    $payments[] = ['id'=>count($payments)+1,'type'=>$type,'payment_date'=>'2026-12-01',
+                        'payment_method'=>'cash','amount'=>$amount,'booked_unit'=>'ILS','notes'=>''];
+                }
+                $finance['amount_paid'] = $settled;
+                $finance['balance_due'] = $due;
+                $finance['payment_status'] = $due ? 'partial' : 'paid';
+                foreach (['show','invoice'] as $view) {
+                    $this->resetRenderer();
+                    $html = view('finance/'.$view, compact('finance','payments','patient') + [
+                        'clinic'=>settings()->getClinicInfo(),'examination'=>null,'supplier'=>null,
+                        'booked_unit'=>'ILS','base_currency'=>'USD','net_cash'=>$cash ?? 0,
+                        'paid_total'=>$payments ? $settled : 0,'billed_clinical_charge_lines'=>$lines,
+                        'billed_inventory_usage_rows'=>[['treatment_id'=>1,'total_cost'=>6]],
+                    ]);
+                    $text = preg_replace('/\s+/u',' ',strip_tags($html));
+                    $expected = ['netCashReceived'=>$cash === null ? lang('Finance.unknown') : "$cash.00 ILS",
+                        'totalSettled'=>"$settled.00 ILS", ($view === 'show' ? 'balanceDue' : 'balanceDueLabel')=>"$due.00 ILS"];
+                    if (count($payments) >= 2) $expected['noncashWriteOff'] = '40.00 ILS';
+                    foreach ($expected as $key=>$value) {
+                        self::assertTrue((bool) preg_match('~'.preg_quote(lang('Finance.'.$key),'~').':?\s*'.preg_quote($value,'~').'~u',$text), "$locale $view $key $value");
+                    }
+                    $unknown = lang('Finance.providerCurrencyUnknown');
+                    self::assertStringContainsString("20.00 ILS · 30.00 EUR · 7.00 $unknown · 9.00 $unknown",$text);
+                    if ($view === 'show') self::assertStringContainsString("6.00 $unknown",$text);
+                    self::assertStringNotContainsString('66.00 USD',$text);
+                }
+            }
+        }
+    }
+
     public function testPaymentRecoveryMessagesAndHistory(): void
     {
         $id = (int) $this->salary('Recovery', 'pending', '0.00')['id'];

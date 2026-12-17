@@ -503,6 +503,8 @@ return [
     'settlementOverviewHelp' => 'This shows the document total, what has already been settled, and what still remains due.',
     'expenseSettlementLockedHelp' => 'Existing settlement history controls the paid amount for this expense. Record additional payments from the expense detail page.',
     'optionalNotesPlaceholder' => 'Optional notes...',
+    'netCashReceived' => 'Net cash received',
+    'totalSettled' => 'Total settled',
     'paidToDate' => 'Paid So Far',
     'paidToProvider' => 'Paid',
     'patientInformation' => 'Patient Information',

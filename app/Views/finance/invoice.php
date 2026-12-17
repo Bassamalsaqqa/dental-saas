@@ -8,11 +8,14 @@
     if (!$taxPercent && $taxableBase > 0 && !empty($finance['tax_amount'])) {
         $taxPercent = round((floatval($finance['tax_amount']) / $taxableBase) * 100, 2);
     }
-    $baseCurrency = $booked_unit ?? $base_currency ?? lang('Finance.providerCurrencyUnknown');
+    $baseCurrency = $booked_unit ?? lang('Finance.providerCurrencyUnknown');
     $documentMoney = static fn($amount) => number_format((float) $amount, 2) . ' ' . esc($baseCurrency);
-    $amountOriginal = $finance['amount_original'] ?? $finance['amount'];
-    $exchangeRate = $finance['exchange_rate'] ?? 1;
-    $isConverted = !empty($finance['currency']) && $finance['currency'] !== $baseCurrency;
+    $amountOriginal = $finance['amount_original'] ?? null;
+    $exchangeRate = $finance['exchange_rate'] ?? null;
+    $isConverted = $amountOriginal !== null && !empty($finance['currency']) && $finance['currency'] !== $baseCurrency;
+    $settlementRows = $finance['transaction_type'] === 'invoice'
+        ? \App\Services\FinanceDocumentSummary::settlement($finance, $payments ?? [], $net_cash ?? null, $paid_total ?? null, $baseCurrency)
+        : [];
     $creatorName = trim(($finance['creator_first_name'] ?? '') . ' ' . ($finance['creator_last_name'] ?? ''));
     $paymentStatusLabel = lang('Finance.' . ($finance['payment_status'] ?? 'pending'));
     if ($paymentStatusLabel === 'Finance.' . ($finance['payment_status'] ?? 'pending')) {
@@ -132,7 +135,7 @@
                             <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.currency') ?>:</span> <?= esc($baseCurrency) ?></p>
                             <?php if ($isConverted): ?>
                             <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.original') ?>:</span> <?= number_format($amountOriginal, 2) ?> <?= esc($finance['currency']) ?></p>
-                            <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.exchangeRate') ?>:</span> <?= esc(\App\Services\FinanceWebMoney::rate($exchangeRate)) ?></p>
+                            <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.exchangeRate') ?>:</span> <?= $exchangeRate === null ? esc(lang('Finance.unknown')) : esc(\App\Services\FinanceWebMoney::rate($exchangeRate)) ?></p>
                             <?php endif; ?>
                             <?php if (!empty($check_attachment)): ?>
                             <p class="text-sm text-gray-600"><span class="font-semibold"><?= lang('Finance.checkScanLabel') ?>:</span> <a class="text-blue-600" href="<?= base_url('file/download/' . $check_attachment['id']) ?>" target="_blank" rel="noopener"><?= lang('Finance.download') ?></a></p>
@@ -159,9 +162,9 @@
                             <tbody>
                                 <tr>
                                     <td class="border border-gray-300 px-4 py-3 text-sm text-gray-700">
-                                        <?= $finance['description'] ?: lang('Finance.defaultDentalServiceDescription') ?>
+                                        <?= esc($finance['description'] ?: lang('Finance.defaultDentalServiceDescription')) ?>
                                         <?php if ($finance['service_details']): ?>
-                                        <br><span class="text-xs text-gray-500 mt-1 block"><?= $finance['service_details'] ?></span>
+                                        <br><span class="text-xs text-gray-500 mt-1 block"><?= esc($finance['service_details']) ?></span>
                                         <?php endif; ?>
                                     </td>
                                     <td class="border border-gray-300 px-4 py-3 text-center text-sm text-gray-700">
@@ -175,6 +178,19 @@
                         </table>
                     </div>
                 </div>
+
+                <?php if (!empty($billed_clinical_charge_lines)): ?>
+                <section class="mb-6">
+                    <h3 class="font-bold"><?= esc(lang('Finance.clinicalWorkBilled')) ?></h3>
+                    <?php foreach ($billed_clinical_charge_lines as $line): ?>
+                    <div class="flex justify-between">
+                        <span><?= esc($line['procedure_name'] ?? lang('Finance.clinicalChargeLine')) ?></span>
+                        <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($line['net_production_amount'] ?? null, $line['currency'] ?? null)) ?></bdi>
+                    </div>
+                    <?php endforeach ?>
+                    <strong><bdi dir="ltr"><?= esc(\App\Services\FinanceDocumentSummary::totals($billed_clinical_charge_lines, 'net_production_amount', 'currency')) ?></bdi></strong>
+                </section>
+                <?php endif ?>
 
                 <!-- Examination Details (if available) -->
                 <?php if ($examination): ?>
@@ -234,10 +250,12 @@
                                 <?php endif; ?>
 
                                 <?php if ($finance['transaction_type'] === 'invoice'): ?>
+                                <?php foreach ($settlementRows as $label => $value): ?>
                                 <div class="flex justify-between items-center py-2 px-3 bg-emerald-50 rounded-lg">
-                                    <span class="text-sm font-medium text-gray-700"><?= lang('Finance.amountPaidLabel') ?>:</span>
-                                    <span class="text-sm font-semibold text-emerald-700"><bdi dir="ltr"><?= $documentMoney($finance['amount_paid'] ?? 0) ?></bdi></span>
+                                    <span class="text-sm font-medium text-gray-700"><?= esc(lang('Finance.' . $label)) ?>:</span>
+                                    <span class="text-sm font-semibold text-emerald-700"><bdi dir="ltr"><?= esc($value) ?></bdi></span>
                                 </div>
+                                <?php endforeach ?>
                                 <div class="flex justify-between items-center py-2 px-3 bg-red-50 rounded-lg">
                                     <span class="text-sm font-medium text-gray-700"><?= lang('Finance.balanceDueLabel') ?>:</span>
                                     <span class="text-sm font-semibold text-red-700"><bdi dir="ltr"><?= $documentMoney($finance['balance_due'] ?? $totalAmount) ?></bdi></span>
@@ -286,7 +304,7 @@
                                             $prefix = '-';
                                         }
                                     ?>
-                                    <td class="border border-gray-300 px-4 py-3 text-right text-sm font-semibold text-gray-900"><bdi dir="ltr"><?= $prefix . number_format((float) $payment['amount'], 2) ?> <?= esc($payment['booked_unit'] ?? lang('Finance.providerCurrencyUnknown')) ?></bdi></td>
+                                    <td class="border border-gray-300 px-4 py-3 text-right text-sm font-semibold text-gray-900"><bdi dir="ltr"><?= esc($prefix . \App\Services\ProviderCurrencySummary::native($payment['amount'], $payment['booked_unit'] ?? null)) ?></bdi></td>
                                     <td class="border border-gray-300 px-4 py-3 text-sm text-gray-600"><?= $payment['notes'] ? nl2br(htmlspecialchars($payment['notes'])) : '-' ?></td>
                                 </tr>
                                 <?php endforeach; ?>
@@ -319,7 +337,7 @@
                 <div class="mb-8">
                     <h4 class="text-sm font-bold text-gray-700 mb-3"><?= strtoupper(lang('Finance.notes')) ?></h4>
                     <div class="bg-yellow-50 p-4 border border-yellow-200 rounded-lg">
-                        <p class="text-sm text-gray-700"><?= $finance['notes'] ?></p>
+                        <p class="text-sm text-gray-700"><?= esc($finance['notes']) ?></p>
                     </div>
                 </div>
                 <?php endif; ?>

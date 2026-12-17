@@ -503,6 +503,8 @@ return [
     'settlementOverviewHelp' => 'يوضح هذا القسم إجمالي المستند، وما تم تسويته بالفعل، وما تبقى مستحقاً.',
     'expenseSettlementLockedHelp' => 'سجل التسويات الحالي هو الذي يتحكم بالمبلغ المدفوع لهذا المصروف. سجّل أي دفعات إضافية من صفحة تفاصيل المصروف.',
     'optionalNotesPlaceholder' => 'ملاحظات اختيارية...',
+    'netCashReceived' => 'صافي المقبوضات النقدية',
+    'totalSettled' => 'إجمالي المبلغ المسوّى',
     'paidToDate' => 'المدفوع حتى الآن',
     'paidToProvider' => 'تم دفعه',
     'patientInformation' => 'بيانات المريض',
