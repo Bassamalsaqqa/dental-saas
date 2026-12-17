@@ -1919,6 +1919,7 @@ class Finance extends BaseController
 
         $data = [
             'title' => 'Financial Transaction Details - ' . $finance['transaction_id'],
+            'salaryGroup' => $salaryTag,
             'finance' => $finance,
             'patient' => $patient,
             'supplier' => $supplier,

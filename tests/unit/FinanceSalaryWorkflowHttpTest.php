@@ -154,6 +154,57 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame('4.11', $payments[0]['amount']);
     }
 
+    public function testSalaryStatementSelectionSurvivesModalRefreshButCannotPayRenamedBill(): void
+    {
+        $bill = $this->salary('Selection A', 'pending', '0.00');
+        $id = (int) $bill['id'];
+        $this->login();
+        $tag = fn(string $name) => \App\Services\FinanceStatementReadService::salaryTag($this->clinic, $name);
+        $original = $tag('Selection A');
+        $this->withSession(session()->get())->get('/finance/'.$id.'?salary_group='.$original)
+            ->assertSeeInField('salary_group', $original);
+        $issue = function () use ($id): array {
+            $response = $this->withSession(session()->get())->get('/finance/settlement-context?operation=payment&targets='.$id);
+            $response->assertOK();
+            return array_intersect_key(json_decode($response->getJSON(), true, flags: JSON_THROW_ON_ERROR)['context'],
+                array_flip(['request_key', 'settlement_revision']));
+        };
+        $opened = $issue();
+        $writer = \Config\Database::connect('tests', false);
+        try {
+            self::assertTrue($writer->table('finances')->where(['clinic_id'=>$this->clinic, 'id'=>$id])
+                ->update(['counterparty_name'=>'Selection B']));
+        } finally {
+            $writer->close();
+        }
+        $refreshed = $issue();
+        $terms = ['amount'=>'1000.00','currency'=>'ILS','exchange_rate'=>'1','payment_method'=>'cash',
+            'liquidity_account'=>'safe_cash','payment_date'=>'2026-11-03'];
+        $post = fn(array $context, string $selection) => $this->postFinance('/finance/'.$id.'/payments',
+            $terms + $context + ['salary_group'=>$selection]);
+        $snapshot = fn() => array_map(fn($table) => $this->db->table($table)->where('clinic_id', $this->clinic)
+            ->orderBy('id')->get()->getResultArray(), ['finances','finance_payments','finance_settlement_requests','activity_logs']);
+        $before = $snapshot();
+        foreach ([$opened, $refreshed] as $context) {
+            $response = $post($context, $original);
+            $response->assertStatus(409);
+            self::assertSame('SETTLEMENT_STALE', json_decode($response->getJSON(), true)['error']);
+            self::assertSame($before, $snapshot());
+        }
+        $expired = $tag('Selection B');
+        session()->remove('statement_salary_secret');
+        $post($refreshed, $expired)->assertStatus(409);
+        self::assertSame($before, $snapshot());
+        $fresh = $tag('Selection B');
+        self::assertTrue(json_decode($post($refreshed, $fresh)->getJSON(), true)['success']);
+        $paid = $snapshot();
+        self::assertCount(count($before[1]) + 1, $paid[1]);
+        self::assertSame(0.0, (float) $this->db->table('finances')->where('id', $id)->get()->getRow('balance_due'));
+        session()->remove('statement_salary_secret');
+        self::assertTrue(json_decode($post($refreshed, $fresh)->getJSON(), true)['request_replayed']);
+        self::assertSame($paid, $snapshot());
+    }
+
     public function testSalaryRemainingPaymentAndReplayUseRegisteredRoutes(): void
     {
         $row=$this->salary('Synthetic partial settlement','partial','400.00');$id=(int)$row['id'];

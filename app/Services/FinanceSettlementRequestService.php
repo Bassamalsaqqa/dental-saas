@@ -192,6 +192,16 @@ class FinanceSettlementRequestService  {
             return ['id'=>(int)$row['id'],'replayed'=>true,'result'=>$result];
         }
         if(!hash_equals($snapshot['revision'],$revision))throw new FinanceSettlementConflict('SETTLEMENT_STALE');
+        // A statement can predate modal context issuance. Check its original
+        // selection against the locked bill only after exact replay resolution.
+        if ($operation === 'payment' && array_key_exists('salary_group', $input)) {
+            $bill = $snapshot['parents'][$targets[0]];
+            if (!is_string($input['salary_group']) || ($bill['expense_category'] ?? '') !== 'salaries'
+                || !hash_equals(FinanceStatementReadService::salaryTag($clinic, (string) $bill['counterparty_name']), $input['salary_group'])
+                || (new FinanceEmployeePayees($this->db))->bill($clinic, (int) $bill['id']) !== null) {
+                throw new FinanceSettlementConflict('SETTLEMENT_STALE');
+            }
+        }
         if(!$this->db->table('finance_settlement_requests')->insert(['clinic_id'=>$clinic,'actor_id'=>$actor,'operation'=>$operation,'target_hash'=>$targetHash,'request_key'=>$key,'input_hash'=>$hash,'expected_revision'=>$revision,'created_at'=>date('Y-m-d H:i:s')]))throw new \RuntimeException('Unable to persist settlement request.');
         return ['id'=>(int)$this->db->insertID(),'replayed'=>false,'clinic'=>$clinic,'operation'=>$operation,'targets'=>$targets,'snapshot'=>$snapshot];
     }
