@@ -160,8 +160,44 @@ final class PR3SameClinicSchedulingRaceTest extends ScheduleImpactFixture
         self::assertSame($before, $history());
     }
 
-    private function queue(array $cases): array
+    public static function startupFailures(): array
     {
+        return ['first worker' => [0], 'after first SQL barrier' => [1]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('startupFailures')]
+    public function testFailedWorkerStartupCleansQueue(int $failAt): void
+    {
+        $case = ['operation' => 'booking', 'actor' => $this->actor, 'email' => $this->email,
+            'clinic' => $this->clinic, 'payload' => $this->payload(['appointment_date' => '2030-01-08'])];
+        $directory = null;
+        $started = [];
+        $open = static function ($command, $descriptors, &$pipes, $cwd) use ($failAt, &$directory, &$started) {
+            $directory = dirname($command[2]);
+            if (count($started) === $failAt) {
+                return false;
+            }
+            return $started[] = proc_open($command, $descriptors, $pipes, $cwd);
+        };
+
+        try {
+            $this->queue([$case, $case], $open);
+            self::fail('Expected simulated startup failure.');
+        } catch (\RuntimeException $e) {
+            self::assertSame("Unable to start scheduling worker {$failAt}.", $e->getMessage());
+        }
+        self::assertCount($failAt, $started);
+        foreach ($started as $worker) {
+            self::assertSame('resource (closed)', gettype($worker));
+        }
+        self::assertDirectoryDoesNotExist($directory);
+        self::assertSame(0, $this->db->transDepth);
+        self::assertSame([], $this->visits());
+    }
+
+    private function queue(array $cases, ?callable $open = null): array
+    {
+        $open ??= proc_open(...);
         $directory = sys_get_temp_dir() . '/pr3-same-clinic-' . bin2hex(random_bytes(12));
         self::assertTrue(mkdir($directory, 0700));
         $processes = $pipes = $waiting = [];
@@ -176,10 +212,14 @@ final class PR3SameClinicSchedulingRaceTest extends ScheduleImpactFixture
             foreach ($cases as $i => $case) {
                 $case['report_connection'] = true;
                 file_put_contents($directory . '/input' . $i . '.json', json_encode($case, JSON_THROW_ON_ERROR));
-                $processes[$i] = proc_open([PHP_BINARY, ROOTPATH . 'tests/_support/pr3_lock_order_worker.php',
+                $process = $open([PHP_BINARY, ROOTPATH . 'tests/_support/pr3_lock_order_worker.php',
                     $directory . '/input' . $i . '.json', $directory . '/probe' . $i, $directory . '/ready' . $i],
                     [0 => ['pipe', 'r'], 1 => ['file', $directory . '/stdout' . $i, 'w'],
                         2 => ['file', $directory . '/stderr' . $i, 'w']], $pipes[$i], ROOTPATH);
+                if (!is_resource($process)) {
+                    throw new \RuntimeException("Unable to start scheduling worker {$i}.");
+                }
+                $processes[$i] = $process;
                 $this->assertIsResource($processes[$i]);
                 fclose($pipes[$i][0]);
                 $deadline = microtime(true) + 6;
@@ -241,10 +281,23 @@ final class PR3SameClinicSchedulingRaceTest extends ScheduleImpactFixture
             }
             return $results;
         } finally {
-            while ($this->db->transDepth > 0) { $this->db->transRollback(); }
-            foreach ($processes as $process) { proc_terminate($process); proc_close($process); }
-            foreach (glob($directory . '/*') ?: [] as $path) { if (is_file($path)) { unlink($path); } }
-            rmdir($directory);
+            try {
+                // Stop blocked writers before releasing the parent lock on failure.
+                foreach ($processes as $process) {
+                    try {
+                        proc_terminate($process);
+                    } finally {
+                        proc_close($process);
+                    }
+                }
+            } finally {
+                try {
+                    while ($this->db->transDepth > 0) { $this->db->transRollback(); }
+                } finally {
+                    foreach (glob($directory . '/*') ?: [] as $path) { if (is_file($path)) { unlink($path); } }
+                    rmdir($directory);
+                }
+            }
         }
     }
 }

@@ -2,6 +2,11 @@
 
 ## Revision B · December 17
 
+### QA · PR3 worker cleanup · December 18
+
+- Following 69d2ae48, PR3SameClinicSchedulingRaceTest registers only successful process resources. On startup failure it stops blocked writers before releasing the parent lock and cleans scratch in a nested finally. Injected false returns before any start and after one real worker reached its SQL barrier. Both retained the expected startup error with no visit, transaction or directory left. The second case also verified the first process handle closed. No deliberate resource exhaustion or OS fault injection.
+- Full focused race file including existing successful contention checks passed 9 tests / 157 assertions. PHP lint, SaaS guardrails and diff checks passed. Same private synthetic copy as diagnostics below. Initial database startup hit the local thread limit, then passed with reduced private server thread settings. Verified clean shutdown, both listeners closed and owned scratch removed. Next assess other process harnesses for partial startup cleanup.
+
 ### SEC-04/08 · DX-03 · F08/F27 · December 18 · Partial
 
 - From c0d970bf, both PHP entries suppress early display. Generic incompatible-version response precedes polyfills. CI4 development boot unchanged. CI4 Debug Exceptions logs the outer failure and previous causes before rendering. Application file handler now summarizes multiline and malformed diagnostics, bounds DB connection metadata and suppresses recognizable sensitive fields. Fixed events replace raw exception messages in tenant and Control Plane ActivityLog and BaseController. Existing DebugController guardrail observation moved six lines, same expression.
