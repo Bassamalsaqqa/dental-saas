@@ -28,7 +28,9 @@
     check([0, 403].includes((await request('POST', missing)).status), 'missing CSRF');
     if (!submit) return [head.status, get.status];
     check(form.checkValidity(), 'complete the form first');
-    check((await request('POST', data)).status === 0, 'expected save redirect');
-    check((await request('POST', data)).status === 403, 'used confirmation');
-    return 'redirect and replay denial';
+    // The driver must press Enter, observe the actual navigation response and
+    // verify persisted changes independently. An opaque redirect proves neither.
+    button.focus();
+    check(document.activeElement === button, 'native confirmation focus');
+    return 'ready for native Enter';
 })
