@@ -59,6 +59,29 @@ final class ContractSigningBoundaryTest extends CIUnitTestCase
         self::assertSame('signed', $capture['contract']['status']);
     }
 
+    public function testReviewedConsentRejectsChangedTermsItemsAndFrozenChart(): void
+    {
+        $service = $this->bareService($this->createMock(BaseConnection::class));
+        $check = new \ReflectionMethod($service, 'checkRevision');
+        $capture = ['contract' => ['id' => 7, 'payment_terms' => 'original'],
+            'items' => [['id' => 1, 'price' => '5.00']], 'snapshot' => ['svg_snapshot' => 'frozen']];
+        $revision = $service->immutableConsentFingerprint(...array_values($capture));
+        $signed = $capture;
+        $signed['contract']['status'] = 'signed';
+        $signed['contract']['signed_attachment_id'] = 12;
+        $check->invoke($service, $signed, $revision);
+        foreach (['contract' => ['payment_terms' => 'changed'], 'items' => [['id' => 1, 'price' => '6.00']],
+            'snapshot' => ['svg_snapshot' => 'changed']] as $field => $change) {
+            $changed = array_replace_recursive($capture, [$field => $change]);
+            try {
+                $check->invoke($service, $changed, $revision);
+                self::fail('Accepted changed ' . $field);
+            } catch (\RuntimeException $e) {
+                self::assertStringStartsWith('SIGN_ERR_STALE:', $e->getMessage());
+            }
+        }
+    }
+
     public function testMissingClinicNeverReadsContractIdentity(): void
     {
         $db = $this->createMock(BaseConnection::class);

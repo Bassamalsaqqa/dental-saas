@@ -36,9 +36,52 @@ class ContractSigningService
         $this->audit = new ActivityLogModel($this->db);
     }
 
+    public function reviewDraft(int $clinicId, int $contractId, int $patientId): array
+    {
+        $capture = $this->transaction(fn() => $this->capture($clinicId, $contractId, $patientId, null));
+        $this->assertDraft($capture);
+        $contract = $capture['contract'];
+        $revision = $this->immutableConsentFingerprint($contract, $capture['items'], $capture['snapshot']);
+        $plan = array_intersect_key($contract, array_flip([
+            'currency', 'total_cost', 'cost_details', 'terms_conditions', 'payment_terms', 'duration_plan', 'notes',
+        ]));
+        $plan['id'] = $contractId;
+        $plan['patient_id'] = $patientId;
+        $plan['revision'] = $revision;
+        $plan['items'] = array_map(static fn($item) => array_intersect_key($item, array_flip([
+            'procedure_code', 'tooth_no', 'description', 'qty', 'price',
+        ])), $capture['items']);
+        $plan['snapshot_svg'] = (new OdontogramSvgSnapshotService())->decode($capture['snapshot']['svg_snapshot'] ?? null);
+        // Match the print view's fallback when the frozen chart has no SVG.
+        if (!$plan['snapshot_svg']) {
+            $conditions = json_decode($capture['snapshot']['data_snapshot_json'] ?? '', true);
+            foreach (is_array($conditions) ? $conditions : [] as $condition) {
+                if (empty($condition['condition_type']) || $condition['condition_type'] === 'healthy') {
+                    continue;
+                }
+                $plan['conditions'][] = [
+                    'tooth' => $condition['tooth_number'] ?? '--',
+                    'condition' => str_replace('_', ' ', $condition['condition_type']),
+                    'notes' => ($condition['condition_description'] ?? '') ?: ($condition['treatment_notes'] ?? '—'),
+                ];
+            }
+        }
+        return $plan;
+    }
+
+    private function checkRevision(array $capture, ?string $expected): void
+    {
+        if ($expected !== null && !hash_equals(
+            $this->immutableConsentFingerprint($capture['contract'], $capture['items'], $capture['snapshot']),
+            $expected
+        )) {
+            throw new \RuntimeException('SIGN_ERR_STALE: Review the changed draft.');
+        }
+    }
+
     public function sign(int $clinicId, int $contractId, int $patientId, string $signerName,
         string $signatureData, string $actorType, ?int $staffUserId, string $ipAddress,
-        string $userAgent, callable $renderHtml, ?int $examinationId = null): array
+        string $userAgent, callable $renderHtml, ?int $examinationId = null, ?string $expectedRevision = null): array
     {
         $this->validateInput($signerName, $signatureData);
         if (!in_array($actorType, [self::ACTOR_STAFF, self::ACTOR_KIOSK], true)
@@ -49,9 +92,13 @@ class ContractSigningService
         if ($actorType === self::ACTOR_KIOSK && !$this->audit->supportsKioskContractSigning()) {
             throw new \RuntimeException('SIGN_ERR_SCHEMA: Non-staff signing audit schema unavailable.');
         }
+        if ($actorType === self::ACTOR_KIOSK && !$expectedRevision) {
+            throw new \RuntimeException('SIGN_ERR_STALE: Missing reviewed revision.');
+        }
         $capture = $this->transaction(function () use ($clinicId, $contractId, $patientId, $examinationId) {
             return $this->capture($clinicId, $contractId, $patientId, $examinationId);
         });
+        $this->checkRevision($capture, $expectedRevision);
         if ($capture['contract']['status'] === 'signed') {
             return $this->existing($capture, $signerName, $signatureData);
         }
@@ -68,6 +115,8 @@ class ContractSigningService
         }
         $data = ['contract' => $capture['contract'], 'patient' => $capture['patient'],
             'clinic' => $capture['clinic'], 'items' => $capture['items'], 'snapshot' => $snapshot, 'signature' => $sig];
+        // The published document represents the signature being committed, not the draft status.
+        $data['contract']['status'] = 'signed';
         $this->phase('render');
         $html = $this->renderHtmlFn ? ($this->renderHtmlFn)($data) : $renderHtml($data);
         if (!is_string($html) || strlen($html) < 50) {
@@ -122,6 +171,7 @@ class ContractSigningService
             throw $e;
         }
         if (isset($result['winner'])) {
+            $this->checkRevision($result['winner'], $expectedRevision);
             $winner = $this->existing($result['winner'], $signerName, $signatureData);
             $this->journal->markUnreferenced($artifact, 'Concurrent complete winner');
             return $winner;

@@ -20,6 +20,12 @@ final class KioskPrivacyTest extends CIUnitTestCase
 {
     private Kiosk $controller;
     private const PATIENT_STATE = [
+        'kiosk_selected' => 11,
+        'kiosk_revision' => 'revision',
+        'kiosk_draft' => 21,
+        'kiosk_pending' => ['step' => 'review'],
+        'kiosk_cursors' => [0, 20],
+        'kiosk_start' => 'initial',
         'kiosk_last_clinic' => 7,
         'kiosk_last_phone' => '0501234567',
         'kiosk_activity_key' => 'synthetic',
@@ -127,9 +133,22 @@ final class KioskPrivacyTest extends CIUnitTestCase
             }
         };
         self::assertSame([11, 12], array_column($model->kioskPhoneMatches(7, '0501234567'), 'id'));
+        $model->kioskPhoneMatches(7, '0501234567', 42);
+        self::assertContains(['where', ['id >', 42]], $model->calls);
+        self::assertContains(['orderBy', ['id', 'ASC']], $model->calls);
         self::assertContains(['where', ['clinic_id', 7]], $model->calls);
         self::assertContains(['where', ["REGEXP_REPLACE(phone, '[^0-9]', '') =", '0501234567']], $model->calls);
         self::assertContains(['findAll', [PatientModel::KIOSK_MATCH_LIMIT + 1]], $model->calls);
+    }
+
+    public function testStaleOrSiblingActionsStopBeforeReadingPatient(): void
+    {
+        $request = $this->createMock(IncomingRequest::class);
+        $request->method('getPost')->willReturnOnConsecutiveCalls(11, 'old', 12, 'synthetic', 11, 'synthetic');
+        (new ReflectionClass(Kiosk::class))->getProperty('request')->setValue($this->controller, $request);
+        self::assertNull($this->invoke('selectedPatient', 7));
+        self::assertNull($this->invoke('selectedPatient', 7));
+        self::assertNull($this->invoke('selectedPatient', 8));
     }
 
     public function testSharedNumberRequiresExplicitSelectionInBothDirections(): void
@@ -142,10 +161,13 @@ final class KioskPrivacyTest extends CIUnitTestCase
                 $html = view('kiosk/check_in', [
                     'locale' => $locale, 'is_rtl' => $dir === 'rtl', 'pin_verified' => true,
                     'clinic' => ['uuid' => 'synthetic', 'name' => 'Example'],
-                    'patients' => [['id' => 11, 'name' => 'A'], ['id' => 12, 'name' => 'B']],
+                    'previous' => false, 'next' => false, 'choices' => [['id' => 11, 'name' => 'A'], ['id' => 12, 'name' => 'B']],
                     'settings' => [], 'appointments' => [], 'contracts' => [],
                     'lookup_phone' => '********67', 'activity_key' => 'synthetic',
                 ]);
+                self::assertStringNotContainsString('data-email=', $html);
+                self::assertStringNotContainsString('kioskBalance', $html);
+                self::assertStringNotContainsString('id="kioskDetailsForm"', $html);
                 self::assertStringContainsString('dir="' . $dir . '"', $html);
                 self::assertStringContainsString('data-timeout-ms="90000"', $html);
                 self::assertStringContainsString('id="kioskPatientSelect" required', $html);

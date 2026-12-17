@@ -572,6 +572,7 @@ class TreatmentContracts extends BaseController
 
         $items = $this->itemModel->where('contract_id', $contractId)->findAll();
         $snapshot = $this->snapshotModel->where('contract_id', $contractId)->first();
+        $revision = $this->contractSigningService->immutableConsentFingerprint($contract, $items, $snapshot);
         if ($snapshot) {
             $snapshot['svg_snapshot'] = $this->odontogramSvgSnapshotService->decode($snapshot['svg_snapshot'] ?? null);
         }
@@ -584,6 +585,7 @@ class TreatmentContracts extends BaseController
             'items' => $items,
             'snapshot' => $snapshot,
             'signature' => $signature,
+            'revision' => $revision,
             'signature_enabled' => $this->planGuard->isFeatureEnabled($clinicId, 'contracts.signature.enabled', false),
             'return_to' => $returnTo,
             'condition_types' => $this->odontogramModel->getConditionTypes()
@@ -637,10 +639,14 @@ class TreatmentContracts extends BaseController
                 function (array $viewData): string {
                     return view('contracts/print', $viewData);
                 },
-                !empty($contract['examination_id']) ? (int) $contract['examination_id'] : null
+                !empty($contract['examination_id']) ? (int) $contract['examination_id'] : null,
+                (string) $this->request->getPost('revision')
             );
         } catch (\RuntimeException $e) {
             $code = explode(':', $e->getMessage())[0];
+            if (in_array($code, ['SIGN_ERR_STALE', 'SIGN_ERR_CHANGED'], true)) {
+                return redirect()->back()->with('error', lang('Kiosk.draftChanged'));
+            }
             if ($code === 'SIGN_ERR_MISSING_INPUT') {
                 return redirect()->back()->with('error', 'Signature and name are required.');
             }
@@ -700,6 +706,7 @@ class TreatmentContracts extends BaseController
             'clinic' => $this->clinicModel->find($clinicId),
             'items' => $items,
             'snapshot' => $snapshot,
+            'regenerated' => $contract['status'] === 'signed',
             'signature' => $signature
         ]);
     }

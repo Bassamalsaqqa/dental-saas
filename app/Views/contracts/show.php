@@ -203,11 +203,11 @@ if (!empty($snapshot['data_snapshot_json'])) {
 </a>
 <?php endif; ?>
 <a class="button secondary" href="<?= base_url('contracts/'.$contract['id'].'/print') ?>">
-<?= $ct('Print') ?>
+<?= !empty($contract['signed_attachment_id']) ? esc(lang('Kiosk.copy')) : $ct('Print') ?>
 </a>
 <?php if(!empty($contract['signed_attachment_id'])): ?>
 <a class="button secondary" href="<?= base_url('file/download/'.$contract['signed_attachment_id']) ?>">
-<?= $ct('Download') ?>
+<?= esc(lang('Kiosk.original')) ?>
 </a>
 <?php endif; ?>
 </section>
@@ -236,6 +236,7 @@ if (!empty($snapshot['data_snapshot_json'])) {
 <?php elseif(($contract['status']??'draft')==='draft'&&!empty($signature_enabled)):$signAction=base_url('contracts/'.$contract['id'].'/sign');if(!empty($return_to))$signAction.='?return='.urlencode($return_to);$defaultSignerName=trim(($patient['first_name']??'').' '.($patient['last_name']??'')); ?>
 <form class="studio-form" action="<?= $signAction ?>" method="post" id="signatureForm">
 <?= csrf_field() ?>
+<input type="hidden" name="revision" value="<?= esc($revision??'','attr') ?>">
 <input type="hidden" name="signature_data" id="signatureData">
 <?php if(!empty($return_to)): ?>
 <input type="hidden" name="return" value="<?= esc($return_to) ?>">

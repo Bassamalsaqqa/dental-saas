@@ -7,24 +7,27 @@ const view = fs.readFileSync(path.join(__dirname, '../../app/Views/kiosk/check_i
 const script = view.split('<script>')[1].split('</script>')[0];
 new vm.Script(script.replace(/<\?=[\s\S]*?\?>/g, '{}'));
 const start = script.indexOf('const kioskSessionRoot =');
-const end = script.indexOf('\nconst patientSelect =', start);
+const end = script.indexOf('\nconst detailsForm =', start);
 assert.ok(start > 0 && end > start);
 
-function fixture() {
+function fixture(remainingMs = '90000', activityKey = 'first') {
     let now = 0;
     const events = {};
     const requests = [];
     const replacements = [];
     const root = { dataset: { pinVerified: '1', timeoutMs: '90000', resetUrl: '/reset',
-        activityUrl: '/activity', activityKey: 'first' } };
-    const form = { dataset: { csrfName: 'csrf', csrfToken: 'synthetic' } };
+        activityUrl: '/activity', activityKey, remainingMs } };
+
     const addEventListener = (name, fn) => { events[name] = fn; };
     vm.runInNewContext(script.slice(start, end), {
-        Date: { now: () => now }, FormData,
-        setTimeout: (fn, ms) => { assert.equal(ms, 90000); events.timeout = fn; },
+        Date: { now: () => now }, performance: { now: () => 0 }, FormData,
+        setTimeout: (fn, ms) => { events.delay = ms; events.timeout = fn; },
         clearTimeout: () => {},
         window: { addEventListener, location: { replace: url => replacements.push(url) } },
-        document: { addEventListener, getElementById: id => id === 'kioskSessionRoot' ? root : form },
+        document: {
+            addEventListener, getElementById: () => root,
+            querySelector: s => ({ content: s.includes('csrf-name') ? 'csrf' : 'synthetic' }),
+        },
         fetch: (url, options) => new Promise(resolve => requests.push({ url, options, resolve })),
     });
     return { root, events, requests, replacements, advance: ms => { now += ms; } };
@@ -51,6 +54,39 @@ function fixture() {
     assert.equal(page.root.hidden, true);
     assert.deepEqual(page.replacements, ['/reset']);
     assert.equal(page.requests.length, 1);
+
+    const completion = fixture('4200', '');
+    completion.advance(2000);
+    completion.events.keydown();
+    assert.equal(completion.events.delay, 4200);
+    assert.equal(completion.requests.length, 0);
+
+    const renewed = fixture();
+    renewed.advance(30000);
+    const renewal = renewed.events.input();
+    renewed.advance(2000);
+    renewed.requests[0].resolve({ ok: true, json: async () => ({
+        success: true, deadline: 150, server_time: 80,
+    }) });
+    await renewal;
+    assert.equal(renewed.events.delay, 68000);
+    renewed.advance(68001);
+    renewed.events.visibilitychange();
+    assert.deepEqual(renewed.replacements, ['/reset']);
+
+    const failed = fixture();
+    failed.advance(30000);
+    const attempt = failed.events.keydown();
+    failed.requests[0].resolve({ ok: false, json: async () => ({ success: false }) });
+    await attempt;
+    assert.deepEqual(failed.replacements, ['/reset']);
+
+    const pending = fixture();
+    pending.advance(31000);
+    pending.events.input();
+    pending.advance(60000);
+    pending.events.visibilitychange();
+    assert.deepEqual(pending.replacements, ['/reset']);
 
     const history = fixture();
     history.events.pagehide();

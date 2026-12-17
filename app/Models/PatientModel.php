@@ -9,17 +9,17 @@ class PatientModel extends TenantAwareModel
     public const KIOSK_MATCH_LIMIT = 20;
 
     /** Fetch one extra match so a large collision set is never silently truncated. */
-    public function kioskPhoneMatches(int $clinicId, string $digits): array
+    public function kioskPhoneMatches(int $clinicId, string $digits, int $after = 0): array
     {
         if ($clinicId <= 0 || !preg_match('/^[0-9]+$/D', $digits)) {
             throw new \DomainException('Clinic and normalized phone required.');
         }
 
-        return $this->select('id, first_name, last_name, phone, email')
+        return $this->select('id, first_name, last_name, phone')
             ->where('clinic_id', $clinicId)
             ->where("REGEXP_REPLACE(phone, '[^0-9]', '') =", $digits)
-            ->orderBy('first_name', 'ASC')
-            ->orderBy('last_name', 'ASC')
+            ->where('id >', $after)
+            ->orderBy('id', 'ASC')
             ->findAll(self::KIOSK_MATCH_LIMIT + 1);
     }
 

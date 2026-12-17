@@ -1,7 +1,7 @@
 <?= $this->extend('layouts/kiosk') ?>
 <?= $this->section('content') ?>
-<?php $localeCode=$locale??'ar';$isArabic=str_starts_with($localeCode,'ar');$kk=static fn($key)=>esc(lang('Studio.kk'.$key));$hasAppointments=!empty($appointments);$hasPatients=!empty($patients);$hasContracts=!empty($contracts);$hasConfirmable=false;foreach($appointments??[] as $appointment){if(!empty($appointment['can_confirm'])){$hasConfirmable=true;break;}}$primaryAction=$hasConfirmable?'checkin':($hasPatients?'details':($hasContracts?'contracts':'checkin'));$balanceSummary=$balance_summary??null;$completionState=$completion??null;$completionBalance=$completionState['balance_summary']??null;$logoPath=$settings['clinic_logo_path']??'';$logoSrc=$logoPath!==''?((str_starts_with($logoPath,'http://')||str_starts_with($logoPath,'https://'))?$logoPath:base_url(ltrim($logoPath,'/'))):''; ?>
-<div id="kioskSessionRoot" data-pin-verified="<?= !empty($pin_verified)?'1':'0' ?>" data-reset-url="<?= esc(base_url('kiosk/'.$clinic['uuid'].'/check-in/reset')) ?>" data-timeout-ms="<?= \App\Controllers\Kiosk::PATIENT_IDLE_SECONDS * 1000 ?>" data-activity-url="<?= esc(base_url('kiosk/'.$clinic['uuid'].'/activity'),'attr') ?>" data-activity-key="<?= esc($activity_key??'','attr') ?>">
+<?php $localeCode=$locale??'ar';$isArabic=str_starts_with($localeCode,'ar');$kk=static fn($key)=>esc(lang('Studio.kk'.$key));$hasAppointments=!empty($appointments);$hasPatients=!empty($patients);$hasContracts=!empty($has_draft);$hasConfirmable=false;foreach($appointments??[] as $appointment){if(!empty($appointment['can_confirm'])){$hasConfirmable=true;break;}}$primaryAction=$hasConfirmable?'checkin':($hasPatients?'details':($hasContracts?'contracts':'checkin'));$completionState=$completion??null;$logoPath=$settings['clinic_logo_path']??'';$logoSrc=$logoPath!==''?((str_starts_with($logoPath,'http://')||str_starts_with($logoPath,'https://'))?$logoPath:base_url(ltrim($logoPath,'/'))):''; ?>
+<div id="kioskSessionRoot" data-remaining-ms="<?= isset($deadline) ? max(0, (int)(($deadline-microtime(true))*1000)) : '' ?>" data-pin-verified="<?= !empty($pin_verified)?'1':'0' ?>" data-reset-url="<?= esc(base_url('kiosk/'.$clinic['uuid'].'/check-in/reset')) ?>" data-timeout-ms="<?= \App\Controllers\Kiosk::PATIENT_IDLE_SECONDS * 1000 ?>" data-activity-url="<?= esc(base_url('kiosk/'.$clinic['uuid'].'/activity'),'attr') ?>" data-activity-key="<?= esc($activity_key??'','attr') ?>">
 <header class="kiosk-header">
 <div class="kiosk-clinic-brand">
 <?php if($logoSrc): ?>
@@ -63,33 +63,34 @@
 <p>
 <?= esc($completionState['message']??lang('Kiosk.msgAppointmentConfirmed')) ?>
 </p>
-<div class="kiosk-completion-facts">
-<?php foreach(['patient_name','appointment_date','appointment_time','appointment_type'] as $field):if(!empty($completionState[$field])): ?>
-<span>
-<?= esc($completionState[$field]) ?>
-</span>
-<?php endif;endforeach; ?>
-</div>
 <p>
 <?= esc(lang('Kiosk.completionNextStepHelp')) ?>
 </p>
-<div class="kiosk-balance <?= !empty($completionBalance['has_due'])?'has-due':'' ?>">
-<h3>
-<?= esc(lang('Kiosk.balanceCardTitle')) ?>
-</h3>
-<strong>
-<?= !empty($completionBalance['has_due'])?esc($completionBalance['outstanding_formatted']??formatCurrency(0)):esc(lang('Kiosk.balanceClearTitle')) ?>
-</strong>
-<p>
-<?= esc(lang(!empty($completionBalance['has_due'])?'Kiosk.balancePayAtReception':'Kiosk.balanceClearHelp')) ?>
-</p>
-</div>
 <a class="kiosk-button" href="<?= base_url('kiosk/'.$clinic['uuid'].'/check-in/reset') ?>">
 <?= esc(lang('Kiosk.notYouReenter')) ?>
 </a>
 </section>
+<?php elseif(!empty($choices)): ?>
+<section class="kiosk-panel">
+<form class="kiosk-form" method="post" action="<?= base_url('kiosk/'.$clinic['uuid'].'/lookup') ?>" autocomplete="off">
+<?= csrf_field() ?>
+<input type="hidden" name="activity_key" value="<?= esc($activity_key??'','attr') ?>">
+<label for="kioskPatientSelect"><?= esc(lang('Kiosk.selectPatient')) ?></label>
+<select name="patient_id" id="kioskPatientSelect" required autofocus>
+<option value=""><?= esc(lang('Kiosk.selectPatient')) ?></option>
+<?php foreach ($choices as $choice): ?>
+<option value="<?= (int)$choice['id'] ?>"><?= esc($choice['name']) ?></option>
+<?php endforeach; ?>
+</select>
+<button class="kiosk-button" name="step" value="select"><?= esc(lang('Kiosk.findRecord')) ?></button>
+<?php foreach (['previous'=>$previous,'next'=>$next] as $step=>$available): if ($available): ?>
+<button class="kiosk-button secondary" formnovalidate name="step" value="<?= $step ?>"><?= esc(lang('Kiosk.'.$step)) ?></button>
+<?php endif; endforeach; ?>
+</form>
+</section>
 <?php else: ?>
 <div class="kiosk-find-layout">
+<?php if (!$hasPatients): ?>
 <section class="kiosk-panel">
 <h2>
 <?= esc(lang('Kiosk.checkIn')) ?>
@@ -99,6 +100,7 @@
 </p>
 <form class="kiosk-form" id="kioskLookupForm" action="<?= base_url('kiosk/'.$clinic['uuid'].'/lookup') ?>" method="POST" data-csrf-name="<?= csrf_token() ?>" data-csrf-token="<?= csrf_hash() ?>">
 <?= csrf_field() ?>
+<input type="hidden" name="start" value="<?= esc($start??'','attr') ?>">
 <label for="kioskPhoneInput">
 <?= esc(lang('Kiosk.mobileNumber')) ?>
 </label>
@@ -115,6 +117,7 @@
 </button>
 </form>
 </section>
+<?php endif; ?>
 <aside class="kiosk-panel kiosk-task-panel">
 <h2>
 <?= $kk('AvailableTasks') ?>
@@ -127,7 +130,7 @@
 <?php endforeach; ?>
 </nav>
 <p class="kiosk-help">
-<?= $kk('TasksHelp') ?>
+<?= $hasPatients ? esc($display_name??'') : $kk('TasksHelp') ?>
 </p>
 <div class="kiosk-current-record">
 <span>
@@ -137,21 +140,9 @@
 <?= esc($lookup_phone??'—') ?>
 </strong>
 </div>
-<div id="kioskBalanceSummaryCard" class="kiosk-balance <?= !$balanceSummary?'hidden':'' ?> <?= !empty($balanceSummary['has_due'])?'has-due':'' ?>">
-<span id="kioskBalanceIcon" aria-hidden="true">
-</span>
-<h3>
-<?= esc(lang('Kiosk.balanceCardTitle')) ?>
-</h3>
-<strong id="kioskBalanceAmount">
-<?= esc(!empty($balanceSummary['has_due'])?($balanceSummary['outstanding_formatted']??formatCurrency(0)):lang('Kiosk.balanceClearTitle')) ?>
-</strong>
-<p id="kioskBalanceHelp">
-<?= esc(lang(!empty($balanceSummary['has_due'])?'Kiosk.balancePayAtReception':'Kiosk.balanceLookupHelp')) ?>
-</p>
-</div>
 </aside>
 </div>
+<?php if ($hasPatients): ?>
 <div id="kioskResults" class="kiosk-results <?= $hasAppointments||$hasPatients||$hasContracts||!empty($info_message)?'':'hidden' ?>">
 <header>
 <h2 id="kioskResultsTitle">
@@ -184,6 +175,8 @@
 <?php if(!empty($appointment['can_confirm'])): ?>
 <form action="<?= base_url('kiosk/'.$clinic['uuid'].'/confirm') ?>" method="POST">
 <?= csrf_field() ?>
+<input type="hidden" name="activity_key" value="<?= esc($activity_key??'','attr') ?>">
+<input type="hidden" name="patient_id" value="<?= (int)($patients[0]??0) ?>">
 <input type="hidden" name="appointment_id" value="<?= (int)($appointment['id']??0) ?>">
 <button class="kiosk-button" type="submit">
 <?= esc(lang('Kiosk.confirmToday')) ?>
@@ -198,7 +191,7 @@
 <?php endforeach; ?>
 <?php if(empty($appointments)): ?>
 <p class="kiosk-note">
-<?= esc($info_message??lang('Kiosk.noUpcomingForMobile')) ?>
+<?= esc(lang('Kiosk.todayOnly')) ?>
 </p>
 <?php endif; ?>
 </div>
@@ -210,22 +203,11 @@
 <p>
 <?= esc(lang('Kiosk.detailsHint')) ?>
 </p>
-<form class="kiosk-form" id="kioskDetailsForm" action="<?= base_url('kiosk/'.$clinic['uuid'].'/update-details') ?>" method="POST" data-csrf-name="<?= csrf_token() ?>" data-csrf-token="<?= csrf_hash() ?>">
+<form class="kiosk-form" autocomplete="off" id="kioskDetailsForm" action="<?= base_url('kiosk/'.$clinic['uuid'].'/update-details') ?>" method="POST" data-csrf-name="<?= csrf_token() ?>" data-csrf-token="<?= csrf_hash() ?>">
 <?= csrf_field() ?>
+<input type="hidden" name="activity_key" value="<?= esc($activity_key??'','attr') ?>">
+<input type="hidden" name="patient_id" value="<?= (int)($patients[0]??0) ?>">
 <div class="kiosk-detail-fields">
-<div>
-<label for="kioskPatientSelect">
-<?= esc(lang('Kiosk.selectPatient')) ?>
-</label>
-<select name="patient_id" id="kioskPatientSelect" required>
-<?php if(count($patients??[])>1): ?><option value=""><?= esc(lang('Kiosk.selectPatient')) ?></option><?php endif; ?>
-<?php foreach($patients??[] as $patient): ?>
-<option value="<?= (int)$patient['id'] ?>" data-phone="<?= esc($patient['phone']??'','attr') ?>" data-email="<?= esc($patient['email']??'','attr') ?>">
-<?= esc($patient['name']??'') ?>
-</option>
-<?php endforeach; ?>
-</select>
-</div>
 <div>
 <label for="kioskPhoneUpdate">
 <?= esc(lang('Kiosk.mobileNumber')) ?>
@@ -242,6 +224,7 @@
 <button class="kiosk-button" type="submit">
 <?= esc(lang('Kiosk.updateDetailsButton')) ?>
 </button>
+<div role="alert" aria-atomic="true" id="detailsMessage"></div>
 </form>
 </section>
 <section id="kioskContracts" class="kiosk-panel <?= !$hasContracts?'hidden':'' ?>">
@@ -252,6 +235,14 @@
 <?= esc(lang('Kiosk.treatmentPlanHint')) ?>
 </p>
 <div id="kioskContractList">
+<?php if ($hasContracts && empty($contracts)): ?>
+<form method="post" action="<?= base_url('kiosk/'.$clinic['uuid'].'/lookup') ?>">
+<?= csrf_field() ?>
+<input type="hidden" name="activity_key" value="<?= esc($activity_key??'','attr') ?>">
+<input type="hidden" name="patient_id" value="<?= (int)($patients[0]??0) ?>">
+<button class="kiosk-button" name="step" value="review"><?= esc(lang('Kiosk.reviewAndSign')) ?></button>
+</form>
+<?php endif; ?>
 <?php foreach($contracts??[] as $contract): ?>
 <article class="kiosk-record">
 <div>
@@ -271,6 +262,7 @@
 </div>
 </section>
 </div>
+<?php endif; ?>
 <?php endif; ?>
 <footer class="kiosk-footer">
 <p>
@@ -315,8 +307,18 @@
 </tbody>
 </table>
 </div>
+<p><?= esc(lang('Kiosk.acceptance')) ?></p>
+<?php foreach (['cost_details'=>'CostDetails','terms_conditions'=>'TermsConditions','payment_terms'=>'PaymentTerms','duration_plan'=>'Duration','notes'=>'Notes'] as $field=>$label):
+$value=$contracts[0][$field]??'';
+if ($value!==''): ?>
+<h3><?= esc(lang('Studio.cr'.$label)) ?></h3>
+<p dir="auto"><?= nl2br(esc($value)) ?></p>
+<?php endif; endforeach; ?>
 <form class="kiosk-form" id="kioskContractForm" action="<?= base_url('kiosk/'.$clinic['uuid'].'/sign-contract') ?>" method="POST" data-csrf-name="<?= csrf_token() ?>" data-csrf-token="<?= csrf_hash() ?>">
 <?= csrf_field() ?>
+<input type="hidden" name="activity_key" value="<?= esc($activity_key??'','attr') ?>">
+<input type="hidden" name="revision" value="<?= esc($contracts[0]['revision']??'','attr') ?>">
+<div role="alert" aria-atomic="true" id="signMessage"></div>
 <input type="hidden" name="contract_id" id="kioskContractId">
 <input type="hidden" name="patient_id" id="kioskContractPatientId">
 <input type="hidden" name="signature_data" id="kioskSignatureData">
@@ -346,31 +348,15 @@
 </div>
 <script>
 const kioskI18n = <?= json_encode([
-    'selectPatient' => lang('Kiosk.selectPatient'),
-    'resultsFor' => lang('Kiosk.resultsFor'),
-    'confirmToday' => lang('Kiosk.confirmToday'),
-    'confirmAvailableOnDay' => lang('Kiosk.confirmAvailableOnDay'),
-    'total' => lang('Kiosk.total'),
-    'reviewAndSign' => lang('Kiosk.reviewAndSign'),
-    'planItems' => lang('Kiosk.planItems'),
     'noSnapshot' => lang('Kiosk.noSnapshot'),
     'noItems' => lang('Kiosk.noItems'),
-    'lookupFailedTryAgain' => lang('Kiosk.lookupFailedTryAgain'),
-    'lookupFailed' => lang('Kiosk.lookupFailed'),
-    'noUpcomingForMobile' => lang('Kiosk.noUpcomingForMobile'),
-    'pleaseEnterMobile' => lang('Kiosk.pleaseEnterMobile'),
-    'updated' => lang('Kiosk.updated'),
     'unableUpdateDetails' => lang('Kiosk.unableUpdateDetails'),
     'unableUpdateDetailsNow' => lang('Kiosk.unableUpdateDetailsNow'),
     'signed' => lang('Kiosk.signed'),
     'unableSignPlan' => lang('Kiosk.unableSignPlan'),
     'unableSignPlanNow' => lang('Kiosk.unableSignPlanNow'),
-    'error' => lang('Kiosk.error'),
     'planPrefix' => lang('Kiosk.planPrefix'),
-    'balanceCardTitle' => lang('Kiosk.balanceCardTitle'),
-    'balanceClearTitle' => lang('Kiosk.balanceClearTitle'),
-    'balanceLookupHelp' => lang('Kiosk.balanceLookupHelp'),
-    'balancePayAtReception' => lang('Kiosk.balancePayAtReception'),
+    'required' => lang('Kiosk.msgSignatureRequired'),
 ], JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?>;
 const kioskActionBar = document.getElementById('kioskActionBar');
 const kioskActionButtons = Array.from(document.querySelectorAll('[data-kiosk-action-btn]'));
@@ -434,99 +420,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     const input = document.getElementById('kioskPhoneInput');
     const keys = document.querySelectorAll('.kiosk-key');
-    const form = document.getElementById('kioskLookupForm');
-    const results = document.getElementById('kioskResults');
-    const resultsTitle = document.getElementById('kioskResultsTitle');
-    const resultsList = document.getElementById('kioskAppointmentRows');
-    const phonePreview = document.getElementById('kioskLookupPhonePreview');
     if (!input || !keys.length) return;
-
-    const clearNode = (node) => {
-        if (!node) return;
-        while (node.firstChild) {
-            node.removeChild(node.firstChild);
-        }
-    };
-
-    const appendText = (node, text) => {
-        if (!node) return;
-        node.appendChild(document.createTextNode(text || ''));
-    };
-
-    const createElement = (tag, className, text) => {
-        const el = document.createElement(tag);
-        if (className) {
-            el.className = className;
-        }
-        if (text !== undefined && text !== null) {
-            el.textContent = text;
-        }
-        return el;
-    };
-
-    const createAppointmentRow = (appointment, lookupForm) => {
-        const row = document.createElement('div');
-        row.className = 'kiosk-record';
-
-        const info = document.createElement('div');
-        info.className = 'kiosk-record-copy';
-
-        const name = document.createElement('p');
-        name.className = 'kiosk-record-name';
-        name.setAttribute('dir', 'auto');
-        name.style.unicodeBidi = 'plaintext';
-        name.textContent = appointment.patient_display || '';
-
-        const meta = document.createElement('p');
-        meta.className = 'kiosk-muted';
-        const dateLabel = appointment.appointment_date ? `${appointment.appointment_date} - ` : '';
-        const statusLabel = appointment.status_label ? ` - ${appointment.status_label}` : '';
-        meta.textContent = `${dateLabel}${appointment.appointment_time || ''} - ${appointment.appointment_type || ''}${statusLabel}`;
-
-        info.appendChild(name);
-        info.appendChild(meta);
-        row.appendChild(info);
-
-        if (appointment.can_confirm) {
-            const confirmForm = document.createElement('form');
-            confirmForm.method = 'POST';
-            confirmForm.action = '<?= base_url('kiosk/' . $clinic['uuid'] . '/confirm') ?>';
-
-            const confirmCsrf = document.createElement('input');
-            confirmCsrf.type = 'hidden';
-            const confirmCsrfName = lookupForm.dataset.csrfName || '<?= csrf_token() ?>';
-            const confirmCsrfToken = lookupForm.dataset.csrfToken || '<?= csrf_hash() ?>';
-            confirmCsrf.name = confirmCsrfName;
-            confirmCsrf.value = confirmCsrfToken;
-
-            const appointmentId = document.createElement('input');
-            appointmentId.type = 'hidden';
-            appointmentId.name = 'appointment_id';
-            appointmentId.value = appointment.id || '';
-
-            const confirmBtn = document.createElement('button');
-            confirmBtn.type = 'submit';
-            confirmBtn.className = 'kiosk-button';
-
-            const icon = document.createElement('i');
-            icon.className = 'kiosk-icon-check';
-            confirmBtn.appendChild(icon);
-            confirmBtn.appendChild(document.createTextNode(kioskI18n.confirmToday));
-
-            confirmForm.appendChild(confirmCsrf);
-            confirmForm.appendChild(appointmentId);
-            confirmForm.appendChild(confirmBtn);
-            row.appendChild(confirmForm);
-        } else {
-            const note = document.createElement('span');
-            note.className = 'kiosk-muted';
-            note.textContent = kioskI18n.confirmAvailableOnDay;
-            row.appendChild(note);
-        }
-
-        return row;
-    };
-
     const applyKey = (value) => {
         if (value === 'clear') {
             input.value = '';
@@ -545,253 +439,63 @@ document.addEventListener('DOMContentLoaded', function () {
             input.focus();
         });
     });
-
-    if (form && results && resultsTitle && resultsList) {
-        let lookingUp = false;
-        form.addEventListener('submit', async function (event) {
-            event.preventDefault();
-            if (lookingUp) return;
-            const phone = input.value.trim();
-            if (!phone) {
-                if (window.showToast) {
-                    window.showToast('error', kioskI18n.error, kioskI18n.pleaseEnterMobile);
-                }
-                return;
-            }
-
-            lookingUp = true;
-            kioskSessionRoot.dataset.activityKey = '';
-            input.value = '';
-            results.classList.add('hidden');
-            resultsTitle.textContent = '';
-            if (phonePreview) phonePreview.textContent = '';
-            clearNode(resultsList);
-            ['kioskPatientSelect', 'kioskContractList', 'kioskBalanceAmount', 'kioskContractMeta',
-                'kioskContractItems', 'kioskContractSnapshot'].forEach(id => clearNode(document.getElementById(id)));
-            document.getElementById('kioskBalanceSummaryCard')?.classList.add('hidden');
-            document.querySelectorAll('#kioskDetailsForm input:not([type=hidden]), #kioskSignerName, #kioskSignatureData')
-                .forEach(field => { field.value = ''; });
-            if (kioskSignatureCanvas) {
-                kioskSignatureCanvas.getContext('2d').clearRect(0, 0, kioskSignatureCanvas.width, kioskSignatureCanvas.height);
-            }
-            refreshKioskActionBar({});
-            const csrfName = form.dataset.csrfName || '';
-            const csrfToken = form.dataset.csrfToken || '';
-            const formData = new FormData();
-            formData.append('phone', phone);
-            if (csrfName && csrfToken) {
-                formData.append(csrfName, csrfToken);
-            }
-
-            try {
-                const response = await fetch(form.action, {
-                    method: 'POST',
-                    headers: {
-                        'X-Requested-With': 'XMLHttpRequest'
-                    },
-                    body: formData
-                });
-                const data = await response.json();
-                if (!data || !data.success) {
-                    if (window.showToast) {
-                        window.showToast('error', kioskI18n.error, data?.message || kioskI18n.lookupFailed);
-                    }
-                    return;
-                }
-
-                if (data.csrf_name && data.csrf_token) {
-                    form.dataset.csrfName = data.csrf_name;
-                    form.dataset.csrfToken = data.csrf_token;
-                }
-
-                kioskSessionRoot.dataset.activityKey = data.activity_key || '';
-                resultsTitle.textContent = `${kioskI18n.resultsFor} ${data.lookup_phone || ''}`;
-                if (phonePreview) {
-                    phonePreview.textContent = data.lookup_phone || '';
-                }
-                clearNode(resultsList);
-
-                if (data.appointments && data.appointments.length) {
-                    data.appointments.forEach((appointment) => {
-                        resultsList.appendChild(createAppointmentRow(appointment, form));
-                    });
-                } else {
-                    const empty = document.createElement('div');
-                    empty.className = 'kiosk-note';
-                    empty.textContent = data.info_message || kioskI18n.noUpcomingForMobile;
-                    resultsList.appendChild(empty);
-                }
-
-                const patientDetails = document.getElementById('kioskPatientDetails');
-                const patientSelect = document.getElementById('kioskPatientSelect');
-                const phoneUpdate = document.getElementById('kioskPhoneUpdate');
-                const emailUpdate = document.getElementById('kioskEmailUpdate');
-                let hasPatients = false;
-                if (patientDetails && patientSelect) {
-                    clearNode(patientSelect);
-                    if (data.patients?.length > 1) {
-                        patientSelect.appendChild(new Option(kioskI18n.selectPatient, ''));
-                    }
-                    (data.patients || []).forEach((patient) => {
-                        const option = document.createElement('option');
-                        option.value = patient.id;
-                        option.dataset.phone = patient.phone || '';
-                        option.dataset.email = patient.email || '';
-                        option.textContent = patient.name || '';
-                        patientSelect.appendChild(option);
-                    });
-                    if ((data.patients || []).length) {
-                        hasPatients = true;
-                        patientDetails.classList.remove('hidden');
-                        const selected = patientSelect.options[0];
-                        if (selected) {
-                            phoneUpdate.value = selected.dataset.phone || '';
-                            emailUpdate.value = selected.dataset.email || '';
-                        }
-                    } else {
-                        patientDetails.classList.add('hidden');
-                    }
-                }
-
-                const contractsWrap = document.getElementById('kioskContracts');
-                const contractsList = document.getElementById('kioskContractList');
-                const balanceCard = document.getElementById('kioskBalanceSummaryCard');
-                const balanceAmount = document.getElementById('kioskBalanceAmount');
-                const balanceHelp = document.getElementById('kioskBalanceHelp');
-                const balanceIcon = document.getElementById('kioskBalanceIcon');
-                let hasContracts = false;
-                if (contractsWrap && contractsList) {
-                    clearNode(contractsList);
-                    (data.contracts || []).forEach((contract) => {
-                        const card = document.createElement('div');
-                        card.className = 'kiosk-record';
-
-                        const info = createElement('div', 'kiosk-record-copy');
-                        const title = createElement('p', 'kiosk-record-name', `${kioskI18n.planPrefix}${contract.id}`);
-                        const totalValue = Number(contract.total_cost || 0).toFixed(2);
-                        const total = createElement('p', 'kiosk-muted', `${kioskI18n.total}: ${contract.currency} ${totalValue}`);
-                        info.appendChild(title);
-                        info.appendChild(total);
-
-                        const button = createElement('button', 'kiosk-sign-btn kiosk-button');
-                        button.type = 'button';
-                        const icon = createElement('i', 'kiosk-icon-sign');
-                        button.appendChild(icon);
-                        appendText(button, kioskI18n.reviewAndSign);
-
-                        card.appendChild(info);
-                        card.appendChild(button);
-
-                        button.addEventListener('click', () => {
-                            openContractModal(contract);
-                        });
-                        contractsList.appendChild(card);
-                    });
-                    if ((data.contracts || []).length) {
-                        hasContracts = true;
-                        contractsWrap.classList.remove('hidden');
-                    } else {
-                        contractsWrap.classList.add('hidden');
-                    }
-                }
-
-                refreshKioskActionBar({
-                    hasAppointments: !!(data.appointments && data.appointments.length),
-                    hasPatients,
-                    hasContracts,
-                    hasConfirmable: !!(data.appointments || []).some((item) => !!item.can_confirm),
-                });
-
-                if (balanceCard && balanceAmount && balanceHelp && balanceIcon) {
-                    const summary = data.balance_summary || null;
-                    if (summary) {
-
-                        const hasDue = !!summary.has_due;
-                        balanceCard.classList.toggle('has-due',hasDue);
-                        if (hasDue) {
-
-
-
-
-                            balanceAmount.textContent = summary.outstanding_formatted || '';
-                            balanceHelp.textContent = kioskI18n.balancePayAtReception;
-                        } else {
-
-
-
-
-                            balanceAmount.textContent = kioskI18n.balanceClearTitle;
-                            balanceHelp.textContent = kioskI18n.balanceLookupHelp;
-                        }
-                    }
-                }
-
-                results.classList.remove('hidden');
-            } catch (error) {
-                if (window.showToast) {
-                    window.showToast('error', kioskI18n.error, kioskI18n.lookupFailedTryAgain);
-                }
-            } finally {
-                lookingUp = false;
-            }
-        });
-    }
 });
 
 const kioskSessionRoot = document.getElementById('kioskSessionRoot');
 if (kioskSessionRoot?.dataset.pinVerified === '1') {
     const resetUrl = kioskSessionRoot.dataset.resetUrl || '';
     const timeoutMs = Number(kioskSessionRoot.dataset.timeoutMs);
-    let inactivityTimer;
-    let lastRefresh = Date.now();
-    let lastActivity = Date.now();
+    const remaining = kioskSessionRoot.dataset.remainingMs;
+    // Subtract navigation time and renewal latency so local activity cannot extend a grant.
+    const started = Date.now();
+    let deadline = remaining ? started + Number(remaining) - performance.now() : started + timeoutMs;
+    let timer;
+    let pending = false;
+    let lastRefresh = started;
     const reset = () => {
         kioskSessionRoot.hidden = true;
         window.location.replace(resetUrl);
     };
+    const arm = () => {
+        clearTimeout(timer);
+        const delay = deadline - Date.now();
+        if (!(delay > 0)) return reset();
+        timer = setTimeout(reset, delay);
+    };
     window.addEventListener('pagehide', () => { kioskSessionRoot.hidden = true; });
     window.addEventListener('pageshow', event => { if (event.persisted) reset(); });
-    document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && Date.now() - lastActivity >= timeoutMs) reset();
-    });
-
-    const restartInactivityTimer = () => {
+    document.addEventListener('visibilitychange', arm);
+    const refresh = async () => {
         const now = Date.now();
-        if (now - lastActivity >= timeoutMs) return reset();
-        lastActivity = now;
-        clearTimeout(inactivityTimer);
-        inactivityTimer = setTimeout(reset, timeoutMs);
-
-        // Only real interactions extend the current lookup, never a background timer.
+        if (now >= deadline) return reset();
         const key = kioskSessionRoot.dataset.activityKey;
-        const form = document.getElementById('kioskLookupForm');
-        if (!key || !form || now - lastRefresh < timeoutMs / 3) return;
+        if (!key || pending || now - lastRefresh < timeoutMs / 3) return;
+        pending = true;
         lastRefresh = now;
         const body = new FormData();
         body.set('activity_key', key);
-        body.set(form.dataset.csrfName, form.dataset.csrfToken);
-        fetch(kioskSessionRoot.dataset.activityUrl, {
-            method: 'POST', body, headers: { 'X-Requested-With': 'XMLHttpRequest' }
-        }).then(response => response.json()).then(data => {
-            if (!data.success && kioskSessionRoot.dataset.activityKey === key) reset();
-        }).catch(() => {
-            if (kioskSessionRoot.dataset.activityKey === key) reset();
-        });
+        body.set(document.querySelector('meta[name="csrf-name"]').content,
+            document.querySelector('meta[name="csrf-token"]').content);
+        try {
+            const response = await fetch(kioskSessionRoot.dataset.activityUrl, {
+                method: 'POST', body, headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            });
+            const data = await response.json();
+            if (key !== kioskSessionRoot.dataset.activityKey) return;
+            const duration = (data.deadline - data.server_time) * 1000;
+            if (!response.ok || !data.success || !(duration > 0) || Date.now() >= deadline) return reset();
+            deadline = now + Math.min(duration, timeoutMs);
+            arm();
+        } catch {
+            if (key === kioskSessionRoot.dataset.activityKey) reset();
+        } finally {
+            pending = false;
+        }
     };
-
-    ['pointerdown', 'keydown', 'scroll', 'touchstart', 'input'].forEach(eventName => {
-        window.addEventListener(eventName, restartInactivityTimer, { passive: true });
+    ['pointerdown', 'keydown', 'scroll', 'touchstart', 'input'].forEach(name => {
+        window.addEventListener(name, refresh, { passive: true });
     });
-    restartInactivityTimer();
-}
-
-const patientSelect = document.getElementById('kioskPatientSelect');
-if (patientSelect) {
-    patientSelect.addEventListener('change', () => {
-        const option = patientSelect.options[patientSelect.selectedIndex];
-        document.getElementById('kioskPhoneUpdate').value = option?.dataset?.phone || '';
-        document.getElementById('kioskEmailUpdate').value = option?.dataset?.email || '';
-    });
+    arm();
 }
 
 const detailsForm = document.getElementById('kioskDetailsForm');
@@ -818,17 +522,11 @@ if (detailsForm) {
                 detailsForm.dataset.csrfToken = data.csrf_token;
             }
 
-            if (window.showToast) {
-                if (response.ok && data?.success) {
-                    window.showToast('success', kioskI18n.updated, data.message || kioskI18n.updated);
-                } else {
-                    window.showToast('error', kioskI18n.error, data?.message || kioskI18n.unableUpdateDetails);
-                }
-            }
-        } catch (error) {
-            if (window.showToast) {
-                window.showToast('error', kioskI18n.error, kioskI18n.unableUpdateDetailsNow);
-            }
+            const message = document.getElementById('detailsMessage');
+            message.textContent = data?.message || kioskI18n.unableUpdateDetails;
+            if (response.ok && data?.success) detailsForm.reset();
+        } catch {
+            document.getElementById('detailsMessage').textContent = kioskI18n.unableUpdateDetailsNow;
         }
     });
 }
@@ -846,6 +544,7 @@ const kioskSignatureCanvas = document.getElementById('kioskSignatureCanvas');
 const kioskSignatureData = document.getElementById('kioskSignatureData');
 const kioskClearSignature = document.getElementById('kioskClearSignature');
 
+let hasInk = false;
 const openContractModal = (contract) => {
     if (!kioskModal) return;
     kioskContractId.value = contract.id;
@@ -855,11 +554,16 @@ const openContractModal = (contract) => {
         kioskSnapshot.removeChild(kioskSnapshot.firstChild);
     }
     if (contract.snapshot_svg) {
-        const parser = new DOMParser();
-        const doc = parser.parseFromString(contract.snapshot_svg, 'image/svg+xml');
-        const svg = doc.querySelector('svg');
-        if (svg) {
-            kioskSnapshot.appendChild(document.importNode(svg, true));
+        const image = document.createElement('img');
+        image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(contract.snapshot_svg);
+        image.alt = kioskI18n.planItems;
+        image.style.maxWidth = '100%';
+        kioskSnapshot.appendChild(image);
+    } else if (contract.conditions?.length) {
+        for (const row of contract.conditions) {
+            const line = document.createElement('p');
+            line.textContent = [row.tooth, row.condition, row.notes].join(' · ');
+            kioskSnapshot.appendChild(line);
         }
     } else {
         const emptySnapshot = document.createElement('p');
@@ -877,7 +581,7 @@ const openContractModal = (contract) => {
         toothCell.textContent = item.tooth_no || '-';
         const descCell = document.createElement('td');
         descCell.className = 'px-3 py-3';
-        descCell.textContent = item.description || '-';
+        descCell.textContent = [item.procedure_code, item.description].filter(Boolean).join(' · ') || '-';
         const qtyCell = document.createElement('td');
         qtyCell.className = 'px-3 py-3';
         qtyCell.textContent = item.qty || 1;
@@ -907,6 +611,7 @@ const openContractModal = (contract) => {
         kioskSignerName.value = contract.patient_name || '';
     }
     kioskSignatureData.value = '';
+    hasInk = false;
     kioskModal.classList.remove('hidden');
 };
 
@@ -917,6 +622,7 @@ document.querySelectorAll('.kiosk-sign-btn').forEach((btn) => {
         openContractModal(JSON.parse(payload));
     });
 });
+window.addEventListener('DOMContentLoaded', () => document.querySelector('.kiosk-sign-btn')?.click());
 
 kioskClose?.addEventListener('click', () => {
     kioskModal?.classList.add('hidden');
@@ -958,6 +664,7 @@ if (kioskSignatureCanvas) {
         ctx.strokeStyle = '#111827';
         ctx.lineTo(pos.x, pos.y);
         ctx.stroke();
+        hasInk = true;
     };
     const end = (e) => {
         if (e && e.cancelable) e.preventDefault();
@@ -974,6 +681,7 @@ if (kioskSignatureCanvas) {
     kioskSignatureCanvas.addEventListener('touchcancel', end, { passive: false });
 
     kioskClearSignature?.addEventListener('click', () => {
+        hasInk = false;
         ctx.clearRect(0, 0, kioskSignatureCanvas.width, kioskSignatureCanvas.height);
     });
 }
@@ -981,6 +689,12 @@ if (kioskSignatureCanvas) {
 if (kioskForm) {
     kioskForm.addEventListener('submit', async (event) => {
         event.preventDefault();
+        const message = document.getElementById('signMessage');
+        if (!hasInk) {
+            message.textContent = kioskI18n.required;
+            message.scrollIntoView({block: 'nearest'});
+            return;
+        }
         try {
             if (kioskSignatureCanvas) {
                 kioskSignatureData.value = kioskSignatureCanvas.toDataURL('image/png');
@@ -1002,20 +716,17 @@ if (kioskForm) {
                 kioskForm.dataset.csrfName = data.csrf_name;
                 kioskForm.dataset.csrfToken = data.csrf_token;
             }
-            if (window.showToast) {
-                if (response.ok && data?.success) {
-                    window.showToast('success', kioskI18n.signed, data.message || kioskI18n.signed);
-                } else {
-                    window.showToast('error', kioskI18n.error, data?.message || kioskI18n.unableSignPlan);
-                }
-            }
             if (response.ok && data?.success) {
-                kioskModal?.classList.add('hidden');
+                kioskModal.classList.add('hidden');
+                document.getElementById('kioskContractList').textContent = data.message || kioskI18n.signed;
+                window.showToast?.('success', kioskI18n.signed, data.message);
+            } else {
+                message.textContent = data?.message || kioskI18n.unableSignPlan;
+                message.scrollIntoView({block: 'nearest'});
             }
-        } catch (error) {
-            if (window.showToast) {
-                window.showToast('error', kioskI18n.error, kioskI18n.unableSignPlanNow);
-            }
+        } catch {
+            message.textContent = kioskI18n.unableSignPlanNow;
+            message.scrollIntoView({block: 'nearest'});
         }
     });
 }

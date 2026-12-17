@@ -34,6 +34,9 @@
     </style>
 </head>
 <body class="bg-white text-gray-900">
+<?php if (!empty($regenerated)): ?>
+<p><strong><?= esc(lang('Kiosk.copy')) ?></strong></p>
+<?php endif; ?>
     <?php
     $snapshotRows = [];
     if (!empty($snapshot['data_snapshot_json'])) {
