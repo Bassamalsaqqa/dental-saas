@@ -11,6 +11,8 @@ final class DirectoryReturn
         $keys = match ($path) {
             'users' => ['search', 'role', 'status', 'page'],
             'appointments' => ['search', 'view', 'date', 'status', 'page'],
+            'prescriptions' => ['search', 'size', 'page'],
+            'inventory' => ['search', 'size', 'page', 'sort'],
             default => [],
         };
         if (!$keys || !in_array($path, $allowed, true)) {

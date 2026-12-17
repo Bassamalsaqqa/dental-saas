@@ -1,0 +1,73 @@
+<?php
+declare(strict_types=1);
+namespace Tests\Unit;
+
+use App\Models\UserModel;
+use Scripts\TestDatabasePreflight;
+
+require_once dirname(__DIR__).'/_support/PhaseBFixture.php';
+require_once dirname(__DIR__, 2).'/scripts/TestDatabasePreflight.php';
+
+/** Requires the owned synthetic schema and scripts/safe_test_runner.php. */
+final class StaffDirectoryTest extends \Tests\Support\PhaseBFixture
+{
+
+    protected function setUp(): void
+    {
+        $config = config('Database');
+        if ($config->defaultGroup !== 'tests' || TestDatabasePreflight::validateConfigBeforeConnection($config->tests, $config->default)) {
+            throw new \RuntimeException('Isolated test configuration required.');
+        }
+        $db = \Config\Database::connect('tests');
+        if (TestDatabasePreflight::validateLiveConnection($db) || !$db->tableExists('_test_db_marker')
+            || !TestDatabasePreflight::verifyOwnershipForReset($db)['allowed']) {
+            throw new \RuntimeException('Isolated test ownership required.');
+        }
+        parent::setUp();
+        $this->db->transBegin();
+    }
+
+    public function testClinicPagesLiteralSearchAndEligibility(): void
+    {
+        $doctor = (int) $this->db->table('roles')->where('slug', 'doctor')->get()->getRow('id');
+        $ids = [];
+        for ($i = 0; $i < 232; $i++) {
+            $this->db->table('users')->insert([
+                'first_name' => ['سارة', 'Test%', 'Test_'][$i] ?? 'Same',
+                'last_name' => 'Roster', 'created_on' => time(), 'updated_at' => time(), 'active' => 0,
+            ]);
+            $ids[] = $id = (int) $this->db->insertID();
+            $this->membership($id, $this->clinic, $doctor);
+        }
+        // A role owned by a different clinic must not supply a label or eligibility.
+        $this->membership($ids[0], $this->otherClinic, $this->role);
+        $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinic, 'user_id'=>$ids[1]])
+            ->update(['status'=>'inactive']);
+        $model = new UserModel($this->db);
+        $filters = ['search'=>'', 'role'=>0, 'status'=>''];
+        $seen = [];
+        foreach ([1=>100, 2=>100, 3=>37] as $page => $expected) {
+            $result = $model->staffPage($this->clinic, $filters, $page);
+            $this->assertCount($expected, $result['users']);
+            $this->assertSame(237, $result['total_users']);
+            $this->assertSame(236, $result['active_users']);
+            $this->assertSame(232, $result['globally_disabled_users']);
+            $this->assertFalse(property_exists($result['users'][0], 'password'));
+            array_push($seen, ...array_column($result['users'], 'id'));
+        }
+        $this->assertCount(237, array_unique($seen));
+        $this->assertSame(array_slice($ids, 3), array_values(array_intersect(array_map('intval', $seen), array_slice($ids, 3))));
+        foreach (['سارة', 'Test%', 'Test_'] as $i => $search) {
+            $found = $model->staffPage($this->clinic, ['search'=>$search] + $filters, 3);
+            $this->assertSame(1, $found['filtered']);
+            $this->assertSame($ids[$i], (int) $found['users'][0]->id);
+        }
+        $inactive = $model->staffPage($this->clinic, ['role'=>$doctor, 'status'=>'inactive'] + $filters, 1);
+        $this->assertSame(1, $inactive['filtered']);
+        $other = $model->staffPage($this->otherClinic, $filters, 1);
+        $this->assertNull($other['users'][0]->role_name);
+        $providers = new \App\Services\ProviderDirectoryService($this->db);
+        $this->assertSame([$ids[0]], $providers->bookableStaffIds($this->clinic, array_slice($ids, 0, 2)));
+        $this->assertSame([], $providers->bookableStaffIds($this->otherClinic, [$ids[0]]));
+    }
+}
