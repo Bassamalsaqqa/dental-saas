@@ -343,14 +343,15 @@ for (const locale of ['en', 'ar']) {
 async function patientRecovery(locale) {
   const names = locale === 'ar' ? ['أمل', 'ليلى'] : ['Amal', 'Leila'];
   const response = { ok: true, status: 200, json: async () => ({ results: [{ id: 2, text: names[1] }] }) };
-  let mode, finish;
+  let mode, finish, calls = 0;
   const lookup = async url => {
+    calls++;
     assert.equal(url.searchParams.get('q'), names[1]);
     if (mode === 'late') return new Promise(resolve => { finish = resolve; });
     if (mode === 'offline') throw Error('offline');
     return mode === 200 ? response : { status: mode };
   };
-  const { select, timers } = mount(locale, names, { local: false, initialValue: '1', lookup });
+  const { document, select, timers } = mount(locale, names, { local: false, initialValue: '1', lookup });
   const [search, , , panel] = select.wrapper.children;
   const [list, status, retry] = panel.children;
   const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -362,15 +363,32 @@ async function patientRecovery(locale) {
     timers.pop()();
     await flush();
   };
+  const optional = mount(locale, names, { local:false, initialValue:'1', required:false }).select;
+  const [filter, clearFilter] = optional.wrapper.children;
+  filter.value = names[1];
+  filter.fire('input');
+  filter.fire('keydown', {key:'Tab'});
+  assert.ok(filter.validation);
+  clearFilter.fire('click');
+  assert.equal(filter.validation, '');
+  assert.equal(optional.value, '');
   let changes = 0;
   select.addEventListener('change', () => changes++);
   for (mode of [401, 403, 'offline']) {
     await replace();
     assert.equal(status.textContent, String(mode));
     assert.equal(retry.hidden, mode === 403);
-    assert.equal(search.value, names[0]);
-    assert.equal(select.value, '1');
+    assert.equal(search.value, names[1]);
+    assert.equal(select.value, '');
+    if (mode === 403) {
+      const before = calls;
+      key('Enter');
+      assert.equal(calls, before);
+    }
+    document.fire('pointerdown', { target: document.createElement('button') });
+    assert.equal(select.value, '');
     key('Escape');
+    assert.equal(select.value, '1');
   }
   mode = 'late';
   await replace();
@@ -390,6 +408,13 @@ async function patientRecovery(locale) {
   assert.equal(select.value, '2');
   assert.equal(search.value, names[1]);
   assert.equal(changes, 1);
+  mode = 'late';
+  await replace();
+  select.wrapper.children[1].fire('click');
+  finish(response);
+  await flush();
+  assert.equal(list.children.length, 0);
+  assert.equal(select.value, '');
 }
 Promise.all(['en', 'ar'].map(patientRecovery)).then(() => {
   console.log('Studio doctor and patient pickers passed EN/AR selection, cancellation, recovery and delayed response checks.');
