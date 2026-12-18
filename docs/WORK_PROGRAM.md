@@ -21,7 +21,7 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |Area|E|S|I|H / G|Evidence or outstanding scope|
 |---|---|---|---|---|---|
 |Baseline|BASE-03|BASE-01 BASE-02 BASE-04|BASE-05 BASE-06 BASE-07| |Census above, dictionary and customer evidence open|
-|Boundaries|SEC-01 SEC-02 SEC-03 SEC-04 SEC-05 SEC-08 SEC-09| |SEC-06 SEC-07 SEC-10| |Framework, confirmations, subscription, diagnostics and limited kiosk abuse controls|
+|Boundaries|SEC-01 SEC-02 SEC-03 SEC-04 SEC-05 SEC-07 SEC-08 SEC-09| |SEC-06 SEC-10| |Framework, confirmations, subscription, diagnostics limited kiosk abuse controls and clinical file references|
 |Experience|UX-02 UX-04 UX-05 UX-07 UX-08 UX-09| |UX-03 UX-06 UX-10|H UX-01|Session picker, report paging, movement ledger, drawer recovery and print|
 |Clinic|OPS-02 OPS-04 OPS-06 OPS-07| |OPS-01 OPS-03 OPS-05 OPS-08 OPS-09 OPS-10| |Scheduling replay, DoctorIdentityWorkflow and doctor workspace|
 |Patients|PAT-03 PAT-04| |PAT-01 PAT-02 PAT-05 PAT-06 PAT-07| |History oracle and deletion locks at c78a03f5|
@@ -38,14 +38,13 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |Market| | |COM-01 COM-02 COM-03 COM-04 COM-05 COM-06| |Scope decisions in §12.2, no market validation|
 |Quality|QA-01 QA-02 QA-03 QA-05| |QA-06|H QA-04|Selected replay and independent review only, final preservation open|
 
-**Offline reconciliation** · 55 E, three S, 71 I, three H and four G. Compare the ID multisets from the brief’s bold checkbox headings and first-column finding rows with the two index tables alone, excluding cross-references. All 136 tasks and 27 findings occur once in their respective indexes. Local file links, SaaS guardrails and whitespace checks passed.
+**Offline reconciliation** · 56 E, three S, 70 I, three H and four G. Compare the ID multisets from the brief’s bold checkbox headings and first-column finding rows with the two index tables alone, excluding cross-references. All 136 tasks and 27 findings occur once in their respective indexes. Local file links, SaaS guardrails and whitespace checks passed.
 
-**P0 inventory boundaries.** Six of the nine previously inventory-only items remain here. ADM-01, ADM-06 and SEC-05 moved to bounded checks below. G records inventory plus a gate.
+**P0 inventory boundaries.** Five of the nine previously inventory-only items remain here. ADM-01, ADM-06, SEC-05 and SEC-07 moved to bounded checks below. G records inventory plus a gate.
 
 |Task|Starting evidence and missing proof|
 |---|---|
 |SEC-06|main_auth and Filters require dependency, browser policy and edge reconciliation. Local asset hashes cover versioning only.|
-|SEC-07|FileController and ClinicalFileAuthorizationTest are leads. Expense scan and consent checks leave upload, derivative and historical retention coverage open.|
 |FIN-13|FinanceCheckout and InvoiceCorrections default false. [Correction policy](M2C_INVOICE_CORRECTION_POLICY.md) applies. Effective deployment flags unverified, no activation.|
 |ENG-03|DispatchServiceTest and WhatsAppTriggerCatalogTest are leads. [Messaging record](WHATSAPP_CURRENT_STATE.md) cannot establish current delivery, consent or pilot readiness. No dispatch.|
 |REL-02|December 13 restore in PROJECT_STATE covers the installed checkpoint only. A fresh compatible backup and independent restore need authorization.|
@@ -165,7 +164,7 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 - Same supervisor with the [membership](../tests/unit/P0MembershipMutationReviewTest.php) filter testDoctorLoginRosterQuotaAndDeparture, testSignedIn and testPlatformStatusAuditFailure passed 13 tests / 3,793 assertions. Corrected the old empty request fixture and moved profile setup after login grant. EN/AR covered both departure methods with role and profile-only doctors. Forced failure after platform audit insertion rolled back the login change and event as observed independently. StaffMilestoneTest passed 4 tests / 60 assertions.
 - Offline sandboxed Chromium with the synthetic staff renderer adapted in memory passed 12 profile/edit checks at 390, 768 and 1366 px, EN/LTR and AR/RTL. Checked Enter, guidance, Escape, focus and intercepted POST intent after correcting fixture helpers and retrying a crashed browser target. No live sign-in, directory browser interaction or network submission.
 - Serial stopped synthetic donor copies passed digest, ownership, capacity, private storage, owned loopback PID, tests group, exact datadir, events off, check-only EXISTS and sole disposable marker before writes. Verified shutdown, closed port and scratch retirement. PHP lint, guardrails, privacy, whitespace and 136 task / 27 finding reconciliation passed. No broad suite, production, DDL, activation, sync or dispatch.
-- **Next bounded P0 · SEC-07.** Trace clinical originals and thumbnail references through storage and authorized retrieval. Reconcile existing two-clinic tests and historical retention coverage before any fixture work.
+- **Handoff to SEC-07.** Trace clinical originals and thumbnail references through storage and authorized retrieval. Reconcile existing two-clinic tests and historical retention coverage before any fixture work.
 
 ### BASE-03 · December 18 · Independent offline listing · IN_PROGRESS
 
@@ -1022,3 +1021,12 @@ Do not fabricate staff, assign visits by inference, grant memberships or bypass 
 ## Verification and cleanup
 
 Follow [isolated setup](DEVELOPER_ONBOARDING.md#4-test-tiers--execution-rules) and verify target ownership before any reuse. Preserve release proofs and unique work. [Project state](PROJECT_STATE.md) records the installed source and recovery baseline.
+
+### SEC-07 · December 18 · Clinical originals and thumbnail references · IN_PROGRESS
+
+- 3cbb04c9. [StorageService](../app/Services/StorageService.php) and contract publication write originals directly under the clinic directory. [AttachmentPath](../app/Services/AttachmentPath.php) checks the registered filename, location and directory identities for authorized delivery and derivative reads. Noncanonical layouts and aliases fail closed. No historical records or files converted. Five existing controller query references moved by line number only.
+- [Derivative verification](../app/Services/AttachmentDerivativeService.php) binds the registered path to clinic, attachment, kind, source SHA-256 and format. Reads check size against the configured source byte ceiling, digest, MIME and dimensions. Delivery uses those same bytes after comparing the authorized attachment row. Publication rechecks the parent and digest under lock. The default-off report uses the same artifact checks.
+- [ClinicalFileAuthorizationTest](../tests/unit/ClinicalFileAuthorizationTest.php) plus three [record print](../tests/unit/RecordPrintHttpTest.php) cases covering retired patients, historical access and original linkage passed 22 tests / 264 assertions. Both preview kinds covered two-clinic concealment, missing permission and no-store fallback. Synthetic metadata covered kind, size, dimensions, digest, changed source reference, derivative-as-original rejection and retained hashes after soft deletion. Historical print cases checked linked records and archive integrity.
+- Used [administrator supervisor](../tests/regression/administrator/run.py) with in-memory PHPUnit selection on fresh stopped synthetic donor copies. Verified digest, ownership, capacity, private writable storage, loopback PID, tests group, exact datadir, events off, check-only EXISTS and sole disposable marker. Verified shutdown, port closure and scratch retirement. PHP lint, guardrails, added-line privacy scan, whitespace and 136 task / 27 finding reconciliation passed.
+- Derivatives remained off. No enabled delivery, builder contention, legacy DDL harness, Windows or real storage verification. The old derivative SQL fixture omits attachment name, entity and purpose metadata. No migration, activation, deployment or release inference.
+- **Next bounded P0 · SEC-07.** Check patient attachment upload admission and failure recovery through the registered routes with synthetic images and PDFs in two clinics. Verify clinic and patient ownership, rejected content and size, quota and retained evidence on retry and soft deletion.
