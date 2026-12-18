@@ -182,7 +182,7 @@ foreach (($clinic_providers ?? []) as $provider) {
                         </div>
                         <div >
                             <label ><?= lang('Finance.method') ?></label>
-                            <select name="provider_paid_method[]" data-force-select2 data-allow-clear="false" class="provider-paid-method">
+                            <select name="provider_paid_method[]" data-force-select2 data-allow-clear="false" class="provider-paid-method"><option value=""><?= esc(lang('Finance.selectMethod')) ?></option>
                                 <option value="cash" ><?= lang('Finance.cash') ?></option>
                                 <option value="card" ><?= lang('Finance.card') ?></option>
                                 <option value="bank_transfer" ><?= lang('Finance.bankTransfer') ?></option>

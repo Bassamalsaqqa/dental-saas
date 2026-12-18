@@ -135,6 +135,7 @@ function initialize(section, form, recovery, pending) {
         if (markPaidInput) {
             markPaidInput.value = active ? '1' : '0';
         }
+        row.querySelector('.provider-paid-method').required = active;
         setVisible(paidFields, active);
         syncToggleVisual(row);
         if (active) {
@@ -252,12 +253,17 @@ function initialize(section, form, recovery, pending) {
             provider_split_value: row.split_value ?? '',
             provider_split_notes: row.notes || '',
             provider_paid_amount: row.provider_paid_amount ?? '',
-            provider_paid_method: ['cash', 'card', 'bank_transfer', 'check', 'other'].includes(row.provider_paid_method) ? row.provider_paid_method : 'cash',
+            provider_paid_method: row.provider_paid_method ?? 'cash',
             provider_paid_date: row.provider_paid_date ?? section.dataset.providerDate,
         };
         Object.entries(values).forEach(([name, value]) => {
             const field = element.querySelector(`[name="${name}[]"]`);
             field.value = String(value);
+            // A missing selection omits the column and invokes the server's absent-method default.
+            if (name === 'provider_paid_method' && field.selectedIndex < 0) {
+                field.value = '';
+                if (field.selectedIndex < 0) throw new Error('Missing payment method prompt');
+            }
         });
         element.querySelector('.provider-paid-toggle').checked = !!row.mark_paid_now;
         allocationsList.appendChild(element);
