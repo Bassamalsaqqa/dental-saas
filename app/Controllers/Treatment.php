@@ -829,7 +829,7 @@ class Treatment extends BaseController
             $treatment['examination_id'], (int) $treatment['patient_id']
         );
         $lockedQuery = $this->db->query(
-            'SELECT id, patient_id, examination_id, treatment_type, treating_user_id, status FROM ' . $this->db->escapeIdentifiers($this->db->prefixTable('treatments'))
+            'SELECT id, patient_id, examination_id, treatment_type, treating_user_id, status, completion_date, end_date FROM ' . $this->db->escapeIdentifiers($this->db->prefixTable('treatments'))
             . ' WHERE clinic_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE NOWAIT', [(int) $clinicId, (int) $id]
         );
         $lockedTreatment = $lockedQuery === false ? null : $lockedQuery->getRowArray();
@@ -856,13 +856,6 @@ class Treatment extends BaseController
             return $this->response->setJSON(['success' => false, 'message' => 'Treatment not found']);
         }
 
-        $updateData = [
-            'status' => 'completed',
-            'completion_date' => date('Y-m-d H:i:s'),
-            'end_date' => date('Y-m-d'),
-            'updated_at' => date('Y-m-d H:i:s'),
-        ];
-
         $currentUser = $this->getCurrentUser();
         $currentUserId = $currentUser ? (int) $currentUser->id : (int) session()->get('user_id');
         if ($currentUserId <= 0) {
@@ -870,13 +863,28 @@ class Treatment extends BaseController
         }
 
         try {
-            ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $id, $currentUserId, $treatment, $updateData) {
+            ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $id, $currentUserId, $treatment) {
                 $locked = $this->lockTreatment((int) $clinicId, (int) $id, $treatment, $treatment['patient_id']);
-                $procedure = $this->treatmentProcedureService->completeForTreatment((int) $clinicId, (int) $id, $currentUserId);
+                $completed = $locked['status'] === 'completed';
+                $procedure = $this->treatmentProcedureService->completeForTreatment((int) $clinicId, (int) $id, $currentUserId, $completed);
                 if ($procedure && ((int) $procedure['patient_id'] !== (int) $locked['patient_id']
                     || (int) $procedure['treatment_id'] !== (int) $id || $procedure['status'] !== 'completed')) {
                     throw new RuntimeException('Treatment procedure mismatch.');
                 }
+                if ($completed) {
+                    if (empty($locked['completion_date']) || empty($locked['end_date'])
+                        || substr($locked['completion_date'], 0, 10) !== $locked['end_date']) {
+                        throw new RuntimeException('Inconsistent treatment completion dates.');
+                    }
+                    return;
+                }
+                $now = date('Y-m-d H:i:s');
+                $updateData = [
+                    'status' => 'completed',
+                    'completion_date' => $now,
+                    'end_date' => substr($now, 0, 10),
+                    'updated_at' => $now,
+                ];
                 if (!$this->treatmentModel->update($id, $updateData)) {
                     throw new RuntimeException('Treatment update failed.');
                 }

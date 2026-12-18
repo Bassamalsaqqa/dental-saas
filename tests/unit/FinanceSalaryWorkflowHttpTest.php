@@ -3238,6 +3238,18 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame('completed',$saved['clinical_procedures'][0]['status']);
         self::assertCount(4,$saved['clinical_procedure_status_history']);
         self::assertSame(1,$activity());
+        $evidence = fn() => [$this->stockEvidence($probe),$probe->table('activity_logs')
+            ->where(['clinic_id'=>$this->clinic,'entity_type'=>'treatment','action'=>'complete'])->orderBy('id')->get()->getResultArray()];
+        $db->table('treatments')->where('id',$id)->update(['completion_date'=>'2026-01-02 10:30:00','end_date'=>'2026-01-02']);
+        $earlier = $evidence();
+        $this->postFinance($path, [])->assertOK();
+        self::assertSame($earlier,$evidence());
+        $conflict = $create();
+        $db->table('treatments')->where('id',$conflict)->update(['status'=>'completed',
+            'completion_date'=>'2026-01-02 10:30:00','end_date'=>'2026-01-02']);
+        $inconsistent = $evidence();
+        $this->postFinance("/treatment/$conflict/complete", [])->assertStatus(422);
+        self::assertSame($inconsistent,$evidence());
         foreach (['en','ar'] as $index=>$locale) {
             $id = $create();
             $this->login($locale);
@@ -3249,8 +3261,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame(lang('Treatment.completionUnconfirmed', [], $locale),$body['message']);
             self::assertSame($index+2,$activity());
             $saved = $this->stockEvidence($probe);
-            self::assertSame('completed',$saved['treatments'][$index+1]['status']);
-            self::assertCount(4*($index+2),$saved['clinical_procedure_status_history']);
+            self::assertSame('completed',$saved['treatments'][$index+2]['status']);
+            self::assertCount(4*($index+2)+1,$saved['clinical_procedure_status_history']);
+            $committed = $evidence();
+            $this->postFinance("/treatment/$id/complete", [])->assertOK();
+            self::assertSame($committed,$evidence());
         }
     }
 
