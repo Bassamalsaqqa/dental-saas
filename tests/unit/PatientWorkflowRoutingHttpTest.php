@@ -431,12 +431,25 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
 
     public function testBearerPatientAndExaminationMutationBoundaries(): void
     {
+        $token = (new \App\Models\ApiTokenModel())->generateToken($this->actor, 'patient-boundary');
+        foreach (['patients','examinations'] as $resource) {
+            foreach (['post','put','delete'] as $method) {
+                $path = '/api/v1/'.$resource.($method === 'post' ? '' : '/0');
+                foreach ([['invalid',$this->clinic,401],[$token,0,422],[$token,$this->otherClinic,403],[$token,$this->clinic,403]] as [$bearer,$clinic,$status]) {
+                    $response = $this->withHeaders(['Authorization'=>'Bearer '.$bearer,'X-Clinic-Id'=>(string)$clinic,
+                        'Content-Type'=>'application/json'])->withBody('{}')->call($method,$path);
+                    $response->assertStatus($status);
+                    $error = json_decode($response->getJSON(),true,512,JSON_THROW_ON_ERROR)['error'];
+                    self::assertNotEmpty($error['code']);
+                    if ($status === 403 && $clinic === $this->clinic) self::assertSame('forbidden',$error['code']);
+                }
+            }
+        }
         foreach (['patients','examinations'] as $module) {
             foreach (['create','edit','delete'] as $action) {
                 $this->grantPermission($module, $action);
             }
         }
-        $token = (new \App\Models\ApiTokenModel())->generateToken($this->actor, 'patient-boundary');
         $check = function (string $verb, string $path, int $status) use ($token) {
             $response = $this->withHeaders(['Authorization'=>'Bearer '.$token,
                 'X-Clinic-Id'=>(string)$this->clinic,'Content-Type'=>'application/json'])

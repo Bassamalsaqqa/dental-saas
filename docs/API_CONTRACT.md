@@ -114,7 +114,9 @@ Error JSON shape:
 }
 ```
 
-Client rule: Clients MUST use `error.code` and MUST NOT parse `error.message`.
+The six unsupported Bearer mutations (POST to `patients` or `examinations`, PUT or DELETE to either resource by ID) retain the legacy CodeIgniter 501 response with numeric `status` and a `messages` object. Treat HTTP 501 as unsupported and never parse the localized message. Authentication, clinic, subscription and permission failures precede record lookup. Authorized examination updates and deletes still return 404 for concealed records and 409 for signed notes before reaching the unsupported operation. These controller errors also use the legacy envelope. The first-party session API is separate.
+
+For the standard envelope, clients MUST use `error.code` and MUST NOT parse `error.message`.
 
 ---
 
