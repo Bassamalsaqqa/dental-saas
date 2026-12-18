@@ -307,6 +307,35 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
     }
     if (recovery) {
         if (allocationsList.children.length !== initialRows.length) throw new Error('Incomplete provider rows');
+        const patient = form.elements.namedItem('patient_id');
+        const type = form.elements.namedItem('transaction_type');
+        const notice = form.querySelector('[data-provider-cleared]');
+        let expectedPatient = recovery.dataset.recoveryPatient;
+        let expectedType = recovery.dataset.recoveryType;
+        const changed = () => patient.value !== expectedPatient || type.value !== expectedType;
+        const resetContext = () => {
+            if (!changed()) return;
+            splitToggle.checked = splitToggle.defaultChecked = false;
+            allocationsList.replaceChildren();
+            section.removeAttribute('data-provider-rows');
+            addRow();
+            syncSplitToggleState();
+            expectedPatient = patient.value;
+            expectedType = type.value;
+            notice.hidden = false;
+        };
+        // Search temporarily clears the patient without a committed change.
+        for (const field of [patient, type]) {
+            field.addEventListener('change', resetContext);
+            if (window.jQuery) window.jQuery(field).on('change', resetContext);
+        }
+        form.addEventListener('submit', event => {
+            if (!changed()) return;
+            event.preventDefault();
+            resetContext();
+            notice.focus();
+        }, true);
+        resetContext();
         recovery.disabled = false;
         form.querySelector('[data-provider-retry]').hidden = true;
         pending.disabled = true;
