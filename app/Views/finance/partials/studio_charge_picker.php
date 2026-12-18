@@ -4,16 +4,14 @@ $selectedIds = $picker['ids'];
 $quote = $picker['quote'];
 ?>
 <input type="hidden" name="source_modal" value="<?= esc($picker['source'], 'attr') ?>">
-<?php if ($picker['blocked'] || $chargeLines): ?>
-    <section class="finance-charge-picker" data-clinical-charge-picker data-reselect="<?= (int) $picker['blocked'] ?>" data-currency-error="<?= esc(lang('Finance.chargeSelectionUnavailable'), 'attr') ?>">
-        <?php if ($picker['blocked']): ?>
-            <p role="alert" class="booking-warning" data-charge-warning>
-                <?= esc(lang('Finance.chargeSelectionUnavailable')) ?>
-                <a href="<?= esc(base_url('finance/create?' . http_build_query([
-                    'patient_id' => (int) $patientId, 'transaction_type' => 'invoice', 'return_to' => $return_to ?? null,
-                ])), 'attr') ?>"><?= esc(lang('Finance.startManualInvoice')) ?></a>
-            </p>
-        <?php endif; ?>
+<?php if ($picker['requiresSelection'] || $chargeLines): ?>
+    <section class="finance-charge-picker" data-clinical-charge-picker data-reselect="<?= (int) $picker['requiresSelection'] ?>" data-currency-error="<?= esc(lang('Finance.chargeSelectionUnavailable'), 'attr') ?>">
+        <p role="alert" class="booking-warning" data-charge-warning <?= $picker['blocked'] ? '' : 'hidden' ?>>
+            <?= esc(lang('Finance.chargeSelectionUnavailable')) ?>
+            <a href="<?= esc(base_url('finance/create?' . http_build_query([
+                'patient_id' => (int) $patientId, 'transaction_type' => 'invoice', 'return_to' => $return_to ?? null,
+            ])), 'attr') ?>"><?= esc(lang('Finance.startManualInvoice')) ?></a>
+        </p>
         <div >
             <div>
                 <p ><?= esc(lang('Finance.billClinicalWork')) ?></p>

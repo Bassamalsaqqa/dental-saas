@@ -168,6 +168,7 @@ class MockNode {
       if (s === 'select:not([disabled])') return this.tagName === 'SELECT' && !this.disabled;
       if (s === 'textarea:not([disabled])') return this.tagName === 'TEXTAREA' && !this.disabled;
       if (s === '[name="transaction_type"]') return this.name === 'transaction_type';
+      if (s === '[name="source_modal"]') return this.name === 'source_modal';
       if (s === '[name="service_type"]') return this.name === 'service_type';
       if (s === '[name="service_details"]') return this.name === 'service_details';
       if (s === '[name="transaction_type"][type="hidden"]') return this.name === 'transaction_type' && this.type === 'hidden';
@@ -247,7 +248,10 @@ class MockNode {
     checkbox.checked = true;
     checkbox.setCustomValidity = message => { checkbox.validationMessage = message; };
     checkbox.dataset = { amount: '120.00', currency: 'ILS', label: 'Composite Filling' };
-    chargePicker.append(chargeTotal, checkbox);
+    const source = new MockNode('input', { name: 'source_modal', value: 'patientChargeDrawer' });
+    chargePicker.dataset.currencyError = 'Selection required';
+    amount.setCustomValidity = message => { amount.validationMessage = message; };
+    chargePicker.append(chargeTotal, checkbox, source);
 
     form.append(typeSelect, amount, currency, rate, tax, converted, total, serviceType, serviceDetails, chargePicker);
     doc.append(form);
@@ -263,7 +267,7 @@ class MockNode {
     });
     while (timers.length) timers.shift()();
 
-    return { receipt: window.financeReceiptPreview, form, typeSelect, amount, currency, rate, tax, total, serviceType, serviceDetails, chargePicker, chargeTotal, checkbox };
+    return { receipt: window.financeReceiptPreview, source, form, typeSelect, amount, currency, rate, tax, total, serviceType, serviceDetails, chargePicker, chargeTotal, checkbox };
   }
 
   const bill = runFinanceCalc('expense');
@@ -318,6 +322,14 @@ class MockNode {
   assert.equal(foreign.total.value, '432.00');
   foreign.checkbox.checked = false;
   foreign.checkbox.fire('change');
+  assert.equal(foreign.source.value, 'patientChargeDrawer_reselect');
+  assert.equal(foreign.amount.validationMessage, 'Selection required');
+  foreign.typeSelect.value = 'payment';
+  foreign.typeSelect.fire('change');
+  assert.equal(foreign.amount.validationMessage, '');
+  foreign.typeSelect.value = 'invoice';
+  foreign.typeSelect.fire('change');
+  assert.equal(foreign.amount.validationMessage, 'Selection required');
   assert.equal(foreign.currency.options[0].disabled, false);
   foreign.currency.value = 'ILS';
   foreign.currency.fire('change');

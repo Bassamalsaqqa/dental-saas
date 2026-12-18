@@ -218,6 +218,11 @@
       chargeCurrency = currencies.size === 1 && unit && currencyOptions.some(option => option.value === unit) ? unit : null;
       const sum = selected.reduce((value, checkbox) => value + scaled(checkbox.dataset.amount, 2), 0n);
       if (sum <= 0n) chargeCurrency = null;
+      if (selected.length && chargePicker && chargePicker.dataset.reselect !== '1') {
+        chargePicker.dataset.reselect = '1';
+        const source = field('[name="source_modal"]');
+        if (source && !source.value.endsWith('_reselect')) source.value += '_reselect';
+      }
       const needsSelection = isInvoice && chargePicker?.dataset.reselect === '1' && !selected.length;
       invalidSelection = needsSelection || (selected.length > 0 && !chargeCurrency);
       if (invalidSelection && selected.length) selected[0].setCustomValidity(chargePicker.dataset.currencyError);

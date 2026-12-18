@@ -296,6 +296,12 @@ final class AppointmentCheckoutInvoiceContextTest extends CIUnitTestCase
         }
         $post = ['source_modal'=>'finance_create','patient_id'=>'263','transaction_type'=>'invoice'];
         foreach (['finance_create', 'patientChargeDrawer'] as $form) {
+            $marked = $form . '_reselect';
+            self::assertSame($marked, $resolve([1], [], $form)['source']);
+            $recovered = $resolve([], ['source_modal'=>$marked, 'clinical_charge_line_ids'=>['1']] + $post, $form);
+            self::assertFalse($recovered['blocked']);
+            self::assertSame($marked, $recovered['source']);
+            self::assertTrue($resolve([], ['source_modal'=>$recovered['source']] + $post, $form)['blocked']);
             foreach ([[null,4,false], ['ILS',4,false], ['USD',5,false], ['USD',1,false], ['USD',4,true]] as [$unit,$id,$restore]) {
                 $state = $resolve([], [
                     'source_modal'=>$form, 'clinical_charge_line_ids'=>[$id], 'currency'=>$unit, 'exchange_rate'=>'1.00',
@@ -312,6 +318,7 @@ final class AppointmentCheckoutInvoiceContextTest extends CIUnitTestCase
         $retry = ['source_modal'=>'finance_create_reselect'] + $post;
         self::assertTrue($resolve([], $retry)['blocked']);
         self::assertFalse($resolve([], ['transaction_type'=>'payment'] + $retry)['blocked']);
+        self::assertTrue($resolve([], ['transaction_type'=>'payment'] + $retry)['requiresSelection']);
         $drawer = ['source_modal'=>'patientChargeDrawer','clinical_charge_line_ids'=>['1','99']] + $post;
         self::assertFalse($resolve([], $drawer)['restore']);
         self::assertTrue($resolve([], $drawer, 'patientChargeDrawer')['blocked']);

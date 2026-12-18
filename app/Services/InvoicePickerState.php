@@ -27,9 +27,11 @@ final class InvoicePickerState
             $ids = [];
             $type = $type ?: 'invoice';
         }
-        $source = $form . ($blocked ? '_reselect' : '');
+        // A populated quote still needs its lines after validation or native Enter submission.
+        $requiresSelection = $blocked || ($restore && $retry) || ($type === 'invoice' && $quote !== null);
+        $source = $form . ($requiresSelection ? '_reselect' : '');
         // A redirected quote may have changed units since the form was submitted.
         $restoreRate = $restore && (!$quote || ($post['currency'] ?? null) === $quote['currency']);
-        return compact('restoreRate', 'ids', 'quote', 'blocked', 'source', 'restore', 'type');
+        return compact('requiresSelection', 'restoreRate', 'ids', 'quote', 'blocked', 'source', 'restore', 'type');
     }
 }
