@@ -135,6 +135,7 @@ class Client:
         original = session()
         stats, body = self.request('/patient/'+str(self.fixture['other']))
         assert stats['status'] == 404 and 'ForeignSentinel' not in body
+        assert stats['queries'] > 0 and stats['errors'] == 0
         assert session() == original
         self.probe('patient')
         assert session() == original
@@ -155,7 +156,7 @@ def source():
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=host.repo, text=True).strip()
 
-    assert not git('status', '--porcelain', '--untracked-files=all', '--', 'app', 'system', 'composer.lock',
+    assert not git('status', '--porcelain', '--untracked-files=all', '--', 'app', 'public/assets', 'system', 'composer.lock',
                    'scripts', 'tests/regression/perf-http', 'tests/regression/provider-live/check.php')
     inputs = [host.here/name for name in ('collect.py','isolate.py','router.php','fixture.php')]
     inputs.append(host.here.parent/'provider-live/check.php')
@@ -300,8 +301,9 @@ def run(out):
     record = dict(run=run_id,inventory=inventory)
     summary = accept(out,record)
     host.checkpoint()
-    write(out/'complete.json',record)
     write(out/'summary.json',summary)
+    host.checkpoint()
+    write(out/'complete.json',record)
 
 
 def report(out):

@@ -125,6 +125,21 @@ class EvidenceTest(unittest.TestCase):
         self.assertFalse((self.out/'complete.json').exists())
         self.assertFalse((self.out/'summary.json').exists())
 
+    def test_cancel_before_completion(self):
+        write = collect.write
+
+        def publish(path, value):
+            result = write(path, value)
+            if path.name == 'summary.json':
+                isolate.cancel()
+            return result
+
+        with patch.object(collect,'write',publish), self.assertRaises(InterruptedError):
+            collect.run(self.out)
+        isolate.cancelled = False
+        with self.assertRaises(FileNotFoundError):
+            collect.report(self.out)
+
     def test_inventory(self):
         collect.run(self.out)
         collect.report(self.out)
@@ -186,6 +201,19 @@ class EvidenceTest(unittest.TestCase):
 
 
 class ContractTest(unittest.TestCase):
+    def test_asset_change_between_profiles(self):
+        def git(args, **kwargs):
+            if args[1] == 'status' and 'public/assets' in args and changed:
+                return ' M public/assets/style.css'
+            return ''
+
+        with patch.object(collect.subprocess, 'check_output', git):
+            changed = False
+            collect.source()
+            changed = True
+            with self.assertRaises(AssertionError):
+                collect.source()
+
     def test_navigation(self):
         for location in ('https://example.test/dashboard','/x/dashboard','/dashboard?x','//evil/dashboard',''):
             with self.assertRaises(AssertionError):
@@ -203,7 +231,11 @@ class ContractTest(unittest.TestCase):
             client.request = Mock(return_value=({'status':status},body))
             with self.assertRaises(AssertionError):
                 client.check()
-        client.request = Mock(return_value=({'status':404},''))
+        for queries,errors in [(0,0),(1,1)]:
+            client.request = Mock(return_value=(dict(status=404,queries=queries,errors=errors),''))
+            with self.assertRaises(AssertionError):
+                client.check()
+        client.request = Mock(return_value=(dict(status=404,queries=1,errors=0),''))
         client.check()
         self.assertEqual(('patient',),client.probe.call_args_list[0].args)
 
