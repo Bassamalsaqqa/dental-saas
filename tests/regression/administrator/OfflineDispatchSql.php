@@ -60,6 +60,8 @@ final class OfflinePlan
 final class OfflineChannel
 {
     public static ?int $disabledClinic = null;
+    public static ?int $unconfiguredClinic = null;
+    public static ?int $unvalidatedClinic = null;
     private array $filters = [];
 
     public function withoutTenantScope(): self { return $this; }
@@ -76,7 +78,12 @@ final class OfflineChannel
         if (!isset($filters['clinic_id']) || ($filters['channel_type'] ?? null) !== 'whatsapp') {
             throw new LogicException('Expected clinic-scoped WhatsApp lookup');
         }
-        return ['enabled_by_superadmin' => (int) ($filters['clinic_id'] !== self::$disabledClinic), 'configured_by_clinic' => 1, 'validated' => 1];
+        $clinic = $filters['clinic_id'];
+        return [
+            'enabled_by_superadmin' => (int) ($clinic !== self::$disabledClinic),
+            'configured_by_clinic' => (int) ($clinic !== self::$unconfiguredClinic),
+            'validated' => (int) ($clinic !== self::$unvalidatedClinic),
+        ];
     }
     public function getConfig(): array { return ['offline' => true]; }
 }
@@ -254,15 +261,17 @@ final class OfflineDispatchSql extends CIUnitTestCase
 
         // Each gate changes after queueing. Restoring it must not resend the old revision.
         foreach ([
-            4 => [OfflinePlan::class, 'blocked', 'PLAN_FEATURE_DISABLED_AT_DISPATCH'],
-            6 => [OfflineChannel::class, 'failed', 'CHANNEL_NOT_READY_AT_DISPATCH'],
-        ] as $revision => [$gate, $status, $reason]) {
+            4 => [OfflinePlan::class, 'disabledClinic', 'blocked', 'PLAN_FEATURE_DISABLED_AT_DISPATCH'],
+            6 => [OfflineChannel::class, 'disabledClinic', 'failed', 'CHANNEL_NOT_READY_AT_DISPATCH'],
+            8 => [OfflineChannel::class, 'unconfiguredClinic', 'failed', 'CHANNEL_NOT_READY_AT_DISPATCH'],
+            10 => [OfflineChannel::class, 'unvalidatedClinic', 'failed', 'CHANNEL_NOT_READY_AT_DISPATCH'],
+        ] as $revision => [$gate, $property, $status, $reason]) {
             $amend($revision);
             $denied = $queue($revision);
-            $gate::$disabledClinic = 1;
+            $gate::${$property} = 1;
             $dispatch($denied, $status, $reason, expectAttempt: false);
             $terminal = $ledger($denied);
-            $gate::$disabledClinic = null;
+            $gate::${$property} = null;
             self::assertSame(0, $dispatcher->dispatchPendingForClinic(1, 'whatsapp')['processed']);
             self::assertSame($calls, RecordingTransport::$calls);
             self::assertSame($terminal, $ledger($denied));
@@ -270,22 +279,22 @@ final class OfflineDispatchSql extends CIUnitTestCase
 
             $amend($revision + 1);
             $fresh = $queue($revision + 1);
-            $gate::$disabledClinic = $foreign;
+            $gate::${$property} = $foreign;
             $dispatch($fresh, 'sent', null, ['wa_number' => null, 'bsuid' => 'offline_subject', 'parent_bsuid' => null]);
-            self::assertSame($foreign, $gate::$disabledClinic);
+            self::assertSame($foreign, $gate::${$property});
             self::assertSame($terminal, $ledger($denied));
-            $gate::$disabledClinic = null;
+            $gate::${$property} = null;
         }
 
         // Change all identifiers after queueing. Only the foreign clinic has a matching STOP.
-        $amend(8);
-        $current = $queue(8);
-        self::assertTrue($identities->upsertForPatient(1, $patient, $address(8)));
-        $optout($foreign, $address(8));
-        $dispatch($current, 'sent', null, $address(8));
+        $amend(12);
+        $current = $queue(12);
+        self::assertTrue($identities->upsertForPatient(1, $patient, $address(12)));
+        $optout($foreign, $address(12));
+        $dispatch($current, 'sent', null, $address(12));
 
         // Exercise each current identifier independently, without a patient link.
-        foreach ([9 => 'wa_number', 10 => 'bsuid', 11 => 'parent_bsuid'] as $revision => $field) {
+        foreach ([13 => 'wa_number', 14 => 'bsuid', 15 => 'parent_bsuid'] as $revision => $field) {
             $amend($revision);
             $current = $queue($revision);
             $next = $address($revision);
@@ -294,18 +303,18 @@ final class OfflineDispatchSql extends CIUnitTestCase
             $dispatch($current, 'blocked', 'WHATSAPP_RECIPIENT_OPTOUT');
         }
 
-        $amend(12);
-        self::assertTrue($identities->upsertForPatient(1, $patient, $address(12)));
-        $current = $queue(12);
-        $optout(1, ['patient_id' => $patient] + $address(12));
+        $amend(16);
+        self::assertTrue($identities->upsertForPatient(1, $patient, $address(16)));
+        $current = $queue(16);
+        $optout(1, ['patient_id' => $patient] + $address(16));
         $dispatch($current, 'blocked', 'WHATSAPP_RECIPIENT_OPTOUT');
 
-        $amend(13);
-        $current = $queue(13);
-        self::assertTrue($identities->upsertForPatient(1, $patient, $address(13)));
+        $amend(17);
+        $current = $queue(17);
+        self::assertTrue($identities->upsertForPatient(1, $patient, $address(17)));
         self::assertSame(1, $db->table('whatsapp_optouts')->where('clinic_id', 1)->where('patient_id', $patient)->countAllResults());
         // Characterization only. No documented transfer rule for a STOP on the old identifiers.
-        $dispatch($current, 'sent', null, $address(13));
+        $dispatch($current, 'sent', null, $address(17));
 
         // A different, resolvable patient must never receive the appointment confirmation.
         self::assertTrue($db->table('patients')->insert([
@@ -314,9 +323,9 @@ final class OfflineDispatchSql extends CIUnitTestCase
         ]));
         $other = (int) $db->insertID();
         self::assertNotSame($patient, $other);
-        self::assertTrue($db->table('patient_whatsapp')->insert(['clinic_id' => 1, 'patient_id' => $other] + $address(14)));
-        $amend(14);
-        $current = $queue(14);
+        self::assertTrue($db->table('patient_whatsapp')->insert(['clinic_id' => 1, 'patient_id' => $other] + $address(18)));
+        $amend(18);
+        $current = $queue(18);
         self::assertTrue($db->table('notifications')->where('clinic_id', 1)->where('id', $current['id'])
             ->update(['recipient_id' => $other]));
         $current['recipient_id'] = $other;
