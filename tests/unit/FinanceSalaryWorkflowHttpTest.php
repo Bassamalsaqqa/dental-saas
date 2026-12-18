@@ -999,6 +999,50 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($before, $receipts());
     }
 
+    public function testApiFinanceUnexpectedFailuresLogOnlyFixedEventsAndRollBack(): void
+    {
+        $id = (int) $this->salary('Synthetic private marker', 'pending', '0.00')['id'];
+        $before = $this->invoiceSnapshot();
+        try {
+            \App\Libraries\ApiRuntimeContext::setClinicId($this->clinic);
+            \App\Libraries\ApiRuntimeContext::setUserId($this->actor);
+            foreach (['create','update','delete'] as $operation) {
+                $request = clone service('request');
+                $request->setBody(json_encode($operation === 'create' ? [
+                    'transaction_type'=>'invoice','patient_id'=>$this->patient,'transaction_date'=>'2026-11-01',
+                    'amount'=>100,'currency'=>'ILS',
+                ] : ['notes'=>'Synthetic change'], JSON_THROW_ON_ERROR));
+                $controller = new \App\Controllers\Api\Finance();
+                $controller->initController($request, service('response', null, false), service('logger'));
+                $fail = static function ($query) use ($operation): void {
+                    $sql = str_replace('`', '', (string) $query);
+                    $pattern = match ($operation) {
+                        'create'=>'/INSERT INTO finances/i',
+                        'update'=>'/UPDATE finances/i',
+                        'delete'=>'/FROM finances.*FOR UPDATE/is',
+                    };
+                    if (preg_match($pattern, $sql)) {
+                        throw new \RuntimeException('SYNTHETIC_PRIVATE_FINANCE_DETAIL');
+                    }
+                };
+                \CodeIgniter\Events\Events::on('DBQuery', $fail);
+                try {
+                    $response = $operation === 'create' ? $controller->create() : $controller->$operation($id);
+                } finally {
+                    \CodeIgniter\Events\Events::removeListener('DBQuery', $fail);
+                }
+                self::assertSame(500, $response->getStatusCode(), $operation);
+                $this->assertLogged('error', 'API_FINANCE_'.strtoupper($operation).'_FAILED');
+                self::assertFalse(\CodeIgniter\Test\TestLogger::didLog('error', 'SYNTHETIC_PRIVATE_FINANCE_DETAIL', false));
+                self::assertStringNotContainsString('SYNTHETIC_PRIVATE_FINANCE_DETAIL', $response->getBody());
+                self::assertSame(0, $this->db->transDepth);
+                self::assertSame($before, $this->invoiceSnapshot());
+            }
+        } finally {
+            \App\Libraries\ApiRuntimeContext::clear();
+        }
+    }
+
     public function testApiCreateUsesClinicCurrencyInsteadOfSessionAndAuditsTheStoredAmounts(): void
     {
         $this->changeBaseToUsd();

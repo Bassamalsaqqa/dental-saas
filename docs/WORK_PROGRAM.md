@@ -2,6 +2,10 @@
 
 ## Revision B · December 17
 
+### SEC-08 · Finance API exceptions · December 18
+
+- Replaced only the three unexpected failure log messages with fixed operation events. Injected synthetic exceptions during create, update and delete on the preflighted December copy. All three returned 500, omitted the marker from error logs and responses, closed their transactions and preserved finance and audit snapshots. Three tests / 61 assertions passed including validation, successful create audit and wrong-tenant update. PHP lint, guardrails and diff checks passed. No production logs checked. Next review other free-text producers separately.
+
 ### FIN-05 / SEC-02 · Finance CSV and external cash · December 18
 
 - From 7aa06455. Finance export uses CSRF POST, session replay scoped by actor, clinic, purpose and filters, and separate private paths. Document requests use include_all_events=0 with a date pair or all_history=1. Cash uses 1 and paired dates. Booked units accompany amounts. Unknown amount cells stay blank. No entity-zero retention change.

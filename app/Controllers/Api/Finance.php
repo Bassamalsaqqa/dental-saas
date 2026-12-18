@@ -183,7 +183,7 @@ class Finance extends ResourceController
             return $this->failValidationErrors([$key => $e->getMessage()]);
         } catch (\Throwable $e) {
             if ($ownedTransaction && (int) $db->transDepth > 0) { $db->transRollback(); }
-            log_message('error', 'API Finance creation failed: ' . $e->getMessage());
+            log_message('error', 'API_FINANCE_CREATE_FAILED');
             return $this->failServerError('Failed to create finance entry');
         }
     }
@@ -234,7 +234,7 @@ class Finance extends ResourceController
         } catch (\DomainException $e) {
             return $this->fail($e->getMessage(), 409);
         } catch (\Throwable $e) {
-            log_message('error', 'API Finance update error: ' . $e->getMessage());
+            log_message('error', 'API_FINANCE_UPDATE_FAILED');
             return $this->failServerError('Failed to update finance entry');
         }
     }
@@ -266,7 +266,7 @@ class Finance extends ResourceController
             }
             return $this->fail($message, 400);
         } catch (\Throwable $e) {
-            log_message('error', 'API Finance delete error: ' . $e->getMessage());
+            log_message('error', 'API_FINANCE_DELETE_FAILED');
             return $this->failServerError('Failed to delete finance entry');
         }
     }
