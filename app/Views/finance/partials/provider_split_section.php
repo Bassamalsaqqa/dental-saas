@@ -1,20 +1,20 @@
 <?php
 $providerRows = [];
-$oldTypes = old('provider_type');
+$oldTypes = old('provider_type', null, false);
 if (is_array($oldTypes)) {
-    foreach (array_values($oldTypes) as $index => $type) {
+    foreach ($oldTypes as $index => $type) {
         $providerRows[] = [
-            'id' => old('provider_payout_id')[$index] ?? '',
+            'id' => old('provider_payout_id', null, false)[$index] ?? '',
             'provider_type' => $type ?: 'user',
-            'provider_user_id' => old('provider_user_id')[$index] ?? '',
-            'provider_name_snapshot' => old('provider_name_snapshot')[$index] ?? '',
-            'split_mode' => old('provider_split_mode')[$index] ?? 'percent',
-            'split_value' => old('provider_split_value')[$index] ?? '',
-            'notes' => old('provider_split_notes')[$index] ?? '',
-            'mark_paid_now' => (old('provider_mark_paid_now')[$index] ?? '0') === '1',
-            'provider_paid_amount' => old('provider_paid_amount')[$index] ?? '',
-            'provider_paid_method' => old('provider_paid_method')[$index] ?? 'cash',
-            'provider_paid_date' => old('provider_paid_date')[$index] ?? date('Y-m-d'),
+            'provider_user_id' => old('provider_user_id', null, false)[$index] ?? '',
+            'provider_name_snapshot' => old('provider_name_snapshot', null, false)[$index] ?? '',
+            'split_mode' => old('provider_split_mode', null, false)[$index] ?? 'percent',
+            'split_value' => old('provider_split_value', null, false)[$index] ?? '',
+            'notes' => old('provider_split_notes', null, false)[$index] ?? '',
+            'mark_paid_now' => (old('provider_mark_paid_now', null, false)[$index] ?? '0') === '1',
+            'provider_paid_amount' => old('provider_paid_amount', null, false)[$index] ?? '',
+            'provider_paid_method' => old('provider_paid_method', null, false)[$index] ?? 'cash',
+            'provider_paid_date' => old('provider_paid_date', null, false)[$index] ?? date('Y-m-d'),
         ];
     }
 } elseif (!empty($provider_payouts)) {
