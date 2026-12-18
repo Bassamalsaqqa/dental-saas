@@ -17,6 +17,13 @@ function check(bool $ok, string $message): void
     $n++;
 }
 
+function setFixtureMtime(string $file, int $timestamp): void
+{
+    check(touch($file, $timestamp), 'Could not set fixture timestamp');
+    clearstatcache(true, $file);
+    check(filemtime($file) === $timestamp, 'Fixture timestamp differs from requested value');
+}
+
 function freshUrl(): string
 {
     $process = proc_open([PHP_BINARY, __FILE__, '--probe', FCPATH], [1 => ['pipe', 'w']], $pipes);
@@ -38,19 +45,19 @@ $link = $root . '/assets/link.css';
 $outside = $root . '-outside.css';
 try {
     file_put_contents($file, 'body{}');
-    touch($file, 1700000000);
+    setFixtureMtime($file, 1700000000);
     $first = freshUrl();
     check($first === 'assets/example.css?v=' . hash('sha256', 'body{}'), 'Exact content URL');
     check(asset_version('assets/example.css') === hash('sha256', 'body{}'), 'First request read');
     file_put_contents($file, 'html{}');
-    touch($file, 1700000000);
-    clearstatcache();
+    setFixtureMtime($file, 1700000000);
     check(asset_version('assets/example.css') === hash('sha256', 'body{}'), 'Request memoization');
     $changed = freshUrl();
     check($changed === 'assets/example.css?v=' . hash('sha256', 'html{}'), 'Same size and mtime replacement');
-    touch($file, 1700001000);
+    setFixtureMtime($file, 1700001000);
     check(freshUrl() === $changed, 'Timestamp-only change');
     file_put_contents($file, 'body{}');
+    setFixtureMtime($file, 1700000000);
     check(freshUrl() === $first, 'Rollback restores URL');
     check(asset_version('assets/absent.css') === 'missing', 'Missing asset');
     check(asset_version('assets') === 'missing', 'Directory rejected');
