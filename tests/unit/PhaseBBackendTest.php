@@ -9,9 +9,9 @@ use App\Services\AppointmentSchedulingService;
 use App\Services\ClinicSchedulingSettings;
 use App\Services\ProviderDirectoryService;
 use App\Services\TreatmentProcedureIntegrationService;
-use Tests\Support\PhaseBFixture;
+use Tests\Support\ScheduleImpactFixture;
 
-final class PhaseBBackendTest extends PhaseBFixture
+final class PhaseBBackendTest extends ScheduleImpactFixture
 {
     public function testDirectoryAutoEligibleDoctorsAndExcludesInactiveOrForeignRoles(): void
     {
@@ -22,8 +22,10 @@ final class PhaseBBackendTest extends PhaseBFixture
         $ids = array_column($providers, 'user_id');
         $this->assertSame(count($ids), count(array_unique($ids)));
 
-        // Deactivating user removes from bookable directory
+        // Login and clinical membership are independent.
         $this->db->table('users')->where('id', $this->providers[0])->update(['active' => 0]);
+        $this->assertNotNull($directory->findBookable($this->clinic, $this->providers[0]));
+        $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinic, 'user_id'=>$this->providers[0]])->update(['status'=>'inactive']);
         $this->assertNull($directory->findBookable($this->clinic, $this->providers[0]));
 
         // Foreign role clinic removes from bookable directory
@@ -151,6 +153,13 @@ final class PhaseBBackendTest extends PhaseBFixture
             'updated_at'     => $now,
         ]);
         $procedureId = (int) $this->db->insertID();
+
+        $past = $service->createForClinic($this->clinic, $this->payload([
+            'appointment_date'=>'2020-01-01', 'clinical_procedure_id'=>$procedureId,
+        ]), $this->actor);
+        $this->assertFalse($past['success']);
+        $this->assertSame('PROCEDURE_REQUIRES_UPCOMING', $past['code']);
+        $this->assertSame('accepted', $this->db->table('clinical_procedures')->where('id',$procedureId)->get()->getRow('status'));
 
         // Create appointment with procedure linkage
         $result = $service->createForClinic($this->clinic, $this->payload([

@@ -6,17 +6,17 @@ namespace Tests\Unit;
 use App\Libraries\ApiRuntimeContext;
 use App\Services\AppointmentSchedulingService;
 use App\Services\ProviderDirectoryService;
-use Tests\Support\PhaseBFixture;
+use Tests\Support\ScheduleImpactFixture;
 
 /** Independent behavioral regressions for update ownership and historical preservation. */
-final class PhaseBUpdatePreservationTest extends PhaseBFixture
+final class PhaseBUpdatePreservationTest extends ScheduleImpactFixture
 {
     public function testNotesOnlyFutureVisitPreservesInactiveDoctorIdentitySnapshotAndSlot(): void
     {
         $service=new AppointmentSchedulingService($this->db);
         $id=$this->create($service);
         $before=$this->row($id);
-        $this->db->table('users')->where('id',$this->providers[0])->update(['active'=>0]);
+        $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->providers[0]])->update(['status'=>'inactive']);
         $result=$service->updateForClinic($this->clinic,$id,['notes'=>'Administrative note after provider departure'],$this->actor);
         $this->assertTrue($result['success'],json_encode($result));
         $after=$this->row($id);
@@ -106,12 +106,24 @@ final class PhaseBUpdatePreservationTest extends PhaseBFixture
         $this->assertCount(4,array_unique(array_map('intval',array_column($listed,'user_id'))));
         $service=new AppointmentSchedulingService($this->db);
         $snapshots=[];
-        foreach($this->providers as $provider){
-            $id=$this->create($service,['provider_user_id'=>$provider]);
+        $rooms=[];
+        foreach($this->providers as $index=>$provider){
+            $name=$index===0 ? 'First' : 'Room '.$index;
+            $room=$this->room;
+            if($index!==0){
+                $this->db->table('clinic_rooms')->insert(['clinic_id'=>$this->clinic,'name'=>$name,'is_active'=>1]);
+                $room=(int)$this->db->insertID();
+            }
+            $rooms[]=$room;
+            $id=$this->create($service,['provider_user_id'=>$provider,'room_id'=>$room]);
             $row=$this->row($id);
             $this->assertSame($provider,(int)$row['provider_user_id']);
+            $this->assertSame($room,(int)$row['room_id']);
+            $this->assertSame($name,$row['room_name_snapshot']);
+            $this->assertSame('Duplicate Doctor',$row['chair_name']);
             $snapshots[]=$row['chair_name'];
         }
+        $this->assertCount(4,array_unique($rooms));
         $this->assertCount(1,array_unique($snapshots));
         $this->assertSame(4,$this->db->table('appointments')->where('clinic_id',$this->clinic)->countAllResults());
     }
@@ -121,17 +133,21 @@ final class PhaseBUpdatePreservationTest extends PhaseBFixture
         $service=new AppointmentSchedulingService($this->db);
         $id=$this->create($service);
         $before=$this->row($id);
-        // Simulate preexisting configuration drift; the public settings form itself refuses unsafe disabling.
+        // Historical settings must not change resource semantics.
         $this->setting('dynamic_doctor_scheduling_enabled',false);
         $note=$service->updateForClinic($this->clinic,$id,['notes'=>'Preserve provider while mode is off'],$this->actor);
         $this->assertTrue($note['success'],json_encode($note));
         $this->assertPreservedBooking($before,$this->row($id));
-        $before=$this->row($id);
-        foreach([['appointment_time'=>'11:00'],['provider_user_id'=>$this->providers[1]],['chair_name'=>'Legacy room']] as $change){
-            $result=$service->updateForClinic($this->clinic,$id,$change,$this->actor);
-            $this->assertFalse($result['success'],json_encode($change).' '.json_encode($result));
-            $this->assertSame($before,$this->row($id));
-        }
+        $move=$service->updateForClinic($this->clinic,$id,[
+            'appointment_time'=>'11:00','provider_user_id'=>$this->providers[1],'chair_name'=>'Legacy room',
+        ],$this->actor);
+        $this->assertTrue($move['success'],json_encode($move));
+        $after=$this->row($id);
+        $this->assertSame('11:00',substr($after['appointment_time'],0,5));
+        $this->assertSame($this->providers[1],(int)$after['provider_user_id']);
+        $this->assertSame('Duplicate Doctor',$after['chair_name']);
+        $this->assertSame($before['room_id'],$after['room_id']);
+        $this->assertSame($before['room_name_snapshot'],$after['room_name_snapshot']);
     }
 
     public function testFailedBeginAndCommitCannotClaimSuccessOrLeaveAppointmentAndAudit(): void
@@ -144,11 +160,36 @@ final class PhaseBUpdatePreservationTest extends PhaseBFixture
                 $alias=str_replace('Connection',$type,get_class($connection));
                 if(!class_exists($alias,false))class_alias($type==='Builder'?\CodeIgniter\Database\MySQLi\Builder::class:\CodeIgniter\Database\MySQLi\Result::class,$alias);
             }
-            $connection->method($method)->willReturn(false);
+            $snapshot=function($db): array {
+                return [
+                    $db->table('appointments')->where('clinic_id',$this->clinic)->get()->getResultArray(),
+                    $db->table('activity_logs')->where('clinic_id',$this->clinic)->get()->getResultArray(),
+                ];
+            };
+            $before=$snapshot($this->db);
+            $observed=null;
+            $connection->expects(self::once())->method($method)->willReturnCallback(
+                function() use ($connection,$snapshot,&$observed): bool {
+                    $observed=[$connection->transDepth,...$snapshot($connection)];
+                    return false;
+                }
+            );
             try{
                 $result=(new AppointmentSchedulingService($connection))->createForClinic($this->clinic,$this->payload(),$this->actor);
                 $this->assertFalse($result['success'],$method.' '.json_encode($result));
+                $this->assertSame('EXECUTION_ERROR',$result['code']);
                 $this->assertSame(0,$connection->transDepth,$method);
+                $this->assertSame($before,$snapshot($this->db));
+                if($method==='transCommit'){
+                    [$depth,$appointments,$logs]=$observed;
+                    $this->assertSame(1,$depth);
+                    $this->assertCount(1,$appointments);
+                    $this->assertCount(1,$logs);
+                    $this->assertSame('appointment',$logs[0]['entity_type']);
+                    $this->assertSame($appointments[0]['id'],$logs[0]['entity_id']);
+                } else {
+                    $this->assertSame([0,...$before],$observed);
+                }
                 $this->assertSame(0,$this->db->table('appointments')->where('clinic_id',$this->clinic)->countAllResults(),$method);
                 $this->assertSame(0,$this->db->table('activity_logs')->where('clinic_id',$this->clinic)->countAllResults(),$method);
             } finally {
@@ -167,7 +208,7 @@ final class PhaseBUpdatePreservationTest extends PhaseBFixture
     private function row(int $id):array {return $this->db->table('appointments')->where('id',$id)->get()->getRowArray();}
     private function assertPreservedBooking(array $before,array $after):void
     {
-        foreach(['id','clinic_id','patient_id','appointment_id','provider_user_id','chair_name','appointment_date','appointment_time',
+        foreach(['id','clinic_id','patient_id','appointment_id','provider_user_id','chair_name','room_id','room_name_snapshot','appointment_date','appointment_time',
             'duration','appointment_type','status','created_by','created_at'] as $field)$this->assertSame($before[$field],$after[$field],$field);
     }
     private function assertAudit(int $id,int $actor):void

@@ -2,7 +2,13 @@
 // Focused real-view rendering with synthetic values and framework helpers only; no database bootstrap.
 declare(strict_types=1);
 $root = dirname(__DIR__, 2);
+define('APPPATH', $root.'/app/');
 $locale = 'en';
+$canEdit = true;
+function helper(string $name): void {}
+function asset_version(string $path): string { return 'synthetic'; }
+function session(string $name) { return null; }
+function site_url(string $path): string { return base_url($path); }
 function lang(string $key, array $args = []): string {
     global $root, $locale; [$file,$item] = explode('.', $key, 2);
     static $catalog = [];
@@ -15,32 +21,58 @@ function esc($value, string $context = 'html'): string { return htmlspecialchars
 function old(string $key, $default = null) { return $default; }
 function base_url(string $path): string { return 'https://synthetic.invalid/'.$path; }
 function csrf_field(): string { return '<input type="hidden" name="csrf_test" value="synthetic">'; }
-function has_permission(...$args): bool { return true; }
+function has_permission(...$args): bool { return $GLOBALS['canEdit'] && $args === ['settings','edit']; }
 function view(string $file, array $data = []): string { return (new ScheduleUiRenderer())->render($file, $data); }
 final class ScheduleUiRenderer {
+    private array $data;
+    public function getData(): array { return $this->data; }
     public function extend(string $layout): string { return ''; }
     public function section(string $name): string { return ''; }
     public function endSection(): string { return ''; }
-    public function render(string $file, array $data): string { global $root; extract($data); ob_start(); include $root.'/app/Views/'.$file.'.php'; return ob_get_clean(); }
+    public function render(string $file, array $data): string { global $root; $this->data=$data; extract($data); ob_start(); include $root.'/app/Views/'.$file.'.php'; return ob_get_clean(); }
 }
 $checks = 0;
 function check(bool $condition, string $message): void { global $checks; if (!$condition) throw new RuntimeException($message); ++$checks; }
 function dom(string $html): DOMXPath { $doc = new DOMDocument(); @$doc->loadHTML('<?xml encoding="UTF-8">'.$html); return new DOMXPath($doc); }
-$en = require $root.'/app/Language/en/DoctorScheduleSettings.php';
-$ar = require $root.'/app/Language/ar/DoctorScheduleSettings.php';
-check(array_keys($en) === array_keys($ar), 'Scheduling translation key parity');
-foreach ($ar as $key=>$value) {
-    check(preg_match('//u',$value) === 1 && !preg_match('/\?{2,}|\x{FFFD}|[ØÙ]/u',$value), 'Valid Arabic: '.$key);
+function checkCatalog(array $en, array $ar, string $path): void {
+    ksort($en);
+    ksort($ar);
+    check(array_keys($en) === array_keys($ar), 'Translation key parity '.$path);
+    foreach ($en as $key=>$value) {
+        $label = $path.'.'.$key;
+        if (is_array($value)) {
+            check(is_array($ar[$key]), 'Expected nested translations '.$label);
+            checkCatalog($value, $ar[$key], $label);
+            continue;
+        }
+        foreach ([$value,$ar[$key]] as $text) {
+            check(is_string($text) && trim($text)!=='' && preg_match('//u',$text)===1
+                && !preg_match('/\?{2,}|\x{FFFD}|[ØÙ]/u',$text), 'Valid translation '.$label);
+        }
+    }
+}
+foreach (['DoctorScheduleSettings','ClinicRooms'] as $group) {
+    checkCatalog(require APPPATH.'Language/en/'.$group.'.php', require APPPATH.'Language/ar/'.$group.'.php', $group);
 }
 foreach (['en','ar'] as $locale) {
-    $context = ['settings'=>['working_hours_start'=>'09:00','working_hours_end'=>'17:00','working_days'=>['monday'],'booking_chair_count'=>1,'booking_chair_names'=>['<b>Doctor</b>'],'dynamic_doctor_scheduling_enabled'=>'0'], 'provider_settings'=>['schema_ready'=>false,'members'=>[]], 'is_rtl'=>$locale==='ar'];
+    $context = [
+        'settingsEdit'=>true, 'is_rtl'=>$locale==='ar', 'canViewDoctor'=>true,
+        'settings'=>['working_hours_start'=>'09:00','working_hours_end'=>'17:00','working_days'=>['monday']],
+        'provider_settings'=>['schema_ready'=>true,'has_bookable_doctors'=>true,'members'=>[['user_id'=>12,'name'=>'<b>Doctor</b>']]],
+        'room_settings'=>['ready'=>true,'rooms'=>[['id'=>4,'name'=>'<b>Room</b>','is_active'=>1]]],
+    ];
     $hours = view('settings/partials/hours',$context);
     $xp = dom($hours);
-    check($xp->query('//form[contains(@action,"preview-schedule-impact") and translate(@method,"POST","post")="post"]')->length === 1, 'Hours preview POST');
-    check($xp->query('//input[@name="dynamic_doctor_scheduling_enabled" and @type="checkbox" and @disabled]')->length === 1, 'Unavailable dynamic scheduling remains disabled');
-    check($xp->query('//input[@name="csrf_test"]')->length === 1, 'Hours CSRF retained');
-    check(!str_contains($hours,'<b>Doctor</b>'), 'Chair names escaped');
-    check(!preg_match('/\?{2,}/',$hours), 'Hours no broken translation');
+    check($xp->query('//form[contains(@action,"save-schedule") and @method="post"]//input[@name="target_type" and @value="clinic_hours"]')->length===1,'Hours save POST');
+    check($xp->query('//*[@name="scheduling_mode" or @name="dynamic_doctor_scheduling_enabled" or @name="provider_user_id"]')->length===0,'No retired controls');
+    check($xp->query('//form[not(.//input[@name="csrf_test" and @value="synthetic"])]')->length===0,'Hours and rooms CSRF');
+    check($xp->query('//form[contains(@action,"preview-schedule-impact") and .//input[@name="target_type" and @value="room_retirement"]]//input[@name="room_id" and @value="4"]')->length===1,'Room retirement preview');
+    check($xp->query('//a[contains(@href,"users/12")]')->length===1,'Stable doctor identity');
+    check(str_contains($hours,'&lt;b&gt;Doctor&lt;/b&gt;') && str_contains($hours,'&lt;b&gt;Room&lt;/b&gt;') && !$xp->query('//b')->length,'Resource names escaped');
+    check(str_contains($hours,esc(lang('DoctorScheduleSettings.saveHours'))) && !preg_match('/\?{2,}/',$hours),'Localized hours');
+    $readonly=dom(view('settings/partials/hours',['settingsEdit'=>false]+$context));
+    check($readonly->query('//form[contains(@action,"save-schedule")]//button[@disabled]')->length===1,'Read-only hours');
+    check($readonly->query('//button[not(@disabled)]|//input[@value="room_retirement"]')->length===0,'Read-only rooms');
     $outcome=['compliant'=>false,'code'=>'OUTSIDE_CLINIC_HOURS','reason'=>'<img src=x onerror=alert(1)>'];
     $item=['appointment_id'=>7,'appointment_date'=>'2030-01-07','appointment_time'=>'10:00','end_time'=>'10:30','duration'=>30,'status'=>'scheduled','provider_user_id'=>null,'chair_name'=>'<script>bad()</script>','before_outcome'=>$outcome,'after_outcome'=>$outcome,'edit_url'=>null];
     $dto=['working_hours_start'=>'11:00','working_hours_end'=>'17:00','working_days'=>['monday'],'appointment_duration'=>'45','dynamic_doctor_scheduling_enabled'=>'0','booking_chair_count'=>'1','booking_chair_names'=>['<b>Proposed</b>']];
@@ -53,28 +85,25 @@ foreach (['en','ar'] as $locale) {
     check($xp->query('//textarea[@name="dispositions[7][reason]" and @required and @minlength="3"]')->length===1,'One required retention reason');
     check($xp->query('//button[@name="refresh_preview" and @formnovalidate and contains(@formaction,"preview-schedule-impact")]')->length===1,'Safe refresh preserved');
     check($xp->query('//script[contains(.,"bad()")]|//img')->length===0,'Impact content escaped');
-    check(str_contains($preview,'11:00') && str_contains($preview,'45') && str_contains($preview,'&lt;b&gt;Proposed&lt;/b&gt;'),'Proposed schedule visible and escaped');
+    check($xp->evaluate('string(//input[@name="proposed_dto_json"]/@value)')===$data['proposed_dto_json'],'Exact escaped proposal round trip');
+    check(str_contains($xp->evaluate('string(//*[@data-proposed-settings])'),'11:00') && str_contains($xp->evaluate('string(//*[@data-proposed-settings])'),'45'),'Visible proposed hours and duration');
+    check($xp->query('//form[@id="schedule-impact-apply"]//input[@name="csrf_test"]')->length===1,'Apply CSRF');
     check(!str_contains($preview,'OUTSIDE_CLINIC_HOURS') && !preg_match('/\?{2,}/',$preview),'Readable localized preview');
     $recheck=view('settings/schedule_impact_report',$data); $xp=dom($recheck);
     check($xp->query('//form[contains(@action,"apply-schedule-impact")]')->length===0,'Current report never applies changes');
     check($xp->query('//form[contains(@action,"preview-schedule-impact")]')->length===1,'Current report can start explicit review');
     check(!str_contains($recheck,'OUTSIDE_CLINIC_HOURS') && !preg_match('/\?{2,}/',$recheck),'Readable current report');
-    $data['target_type']='provider_profile'; $data['target_id']=12;
-    $data['target_label']='<script>provider()</script> #12';
-    $data['proposed_dto_json']=json_encode(['is_bookable'=>true,'is_clinician'=>false,'weekly_hours'=>['monday'=>[['start'=>'09:15','end'=>'12:45']],'tuesday'=>[]],'exceptions'=>['2030-01-08'=>[], '2030-01-09'=>[['start'=>'10:00','end'=>'11:00']]]]);
-    $provider=view('settings/schedule_impact_preview',$data); $xp=dom($provider);
-    check(str_contains($provider,'09:15') && str_contains($provider,'12:45') && str_contains($provider,'2030-01-09'),'Provider proposed hours and exceptions visible');
-    check($xp->query('//input[@name="target_id" and @value="12"]')->length===1,'Provider identity retained');
-    check(!str_contains($provider,'<script>provider()') && str_contains($provider,'&lt;script&gt;provider()'),'Provider target escaped');
-    $data['proposed_dto_json']=json_encode(['is_bookable'=>true,'is_clinician'=>false,'weekly_hours'=>null,'exceptions'=>null]);
-    $provider=view('settings/schedule_impact_preview',$data);
-    check(str_contains($provider,esc(lang('DoctorScheduleSettings.clinicHoursApply'))),'Provider inherited hours explained');
-    $context['provider_settings']=['schema_ready'=>true,'members'=>[['user_id'=>12,'name'=>'<b>Same name</b>','role_slug'=>'doctor','profile'=>[]]]];
-    $providerForm=view('settings/partials/hours',$context); $xp=dom($providerForm);
-    check($xp->query('//form[contains(@action,"preview-schedule-impact")]')->length===2,'Clinic and doctor preview forms separate');
-    check($xp->query('//input[@name="provider_user_id" and @value="12"]')->length===1,'Stable doctor identity');
-    check(!str_contains($providerForm,'<b>Same name</b>'),'Doctor names escaped');
-    $data['target_type']='clinic_hours';$data['target_id']=null;
+    $canEdit=false;
+    check(dom(view('settings/schedule_impact_report',$data))->query('//form')->length===0,'Read-only recheck');
+    $canEdit=true;
+    $roomData=[
+        'target_type'=>'room_retirement','target_id'=>4,'target_label'=>'<script>Room</script>',
+        'proposed_dto_json'=>json_encode(['room_id'=>4]),
+    ]+$data;
+    $roomPreview=view('settings/schedule_impact_preview',$roomData);
+    $xp=dom($roomPreview);
+    check($xp->query('//input[@name="target_id" and @value="4"]')->length===1,'Retirement target retained');
+    check(str_contains($roomPreview,esc(lang('ClinicRooms.retire'))) && str_contains($roomPreview,'&lt;script&gt;Room&lt;/script&gt;') && !$xp->query('//script[not(@src)]')->length,'Retirement proposal escaped');
     $dto['working_days']=[];$data['proposed_dto_json']=json_encode($dto);
     $data['report']['items']=[];$data['report']['after_conflicts_count']=0;
     $empty=view('settings/schedule_impact_preview',$data);

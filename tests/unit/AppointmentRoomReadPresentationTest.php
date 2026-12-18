@@ -81,20 +81,25 @@ final class AppointmentRoomReadPresentationTest extends TestCase
         }
     }
 
-    public function testClinicOnlySettingsDiscloseIgnoredAdvancedControlsAndRetainProofPreview(): void
+    public function testHistoricalModesRenderTheSameLocalizedClinicHoursForm(): void
     {
         foreach (['en','ar'] as $locale) {
-            $legacy=$this->render($locale,'hours');
-            self::assertSame(0,$legacy->query('//form[contains(@action,"preview-schedule-impact")]//p[contains(@class,"settings-warning")]')->length);
-            $xp=$this->render($locale,'hours-clinic');
-            self::assertSame(1,$xp->query('//select[@name="scheduling_mode"]/option[@value="clinic_only"][@selected]')->length);
-            self::assertSame(1,$xp->query('//section[contains(@class,"provider-schedules") and not(ancestor::details)]')->length);
-            self::assertSame(1,$xp->query('//p[contains(@class,"settings-information")][following-sibling::section[contains(@class,"provider-schedules")]]')->length);
-            self::assertSame(1,$xp->query('//form[contains(@action,"preview-schedule-impact")]')->length);
-            self::assertSame(0,$xp->query('//input[@name="dynamic_doctor_scheduling_enabled"]')->length);
-            self::assertSame(1,$xp->query('//fieldset[@data-legacy-scheduling][@disabled][@hidden]')->length);
-            $advanced=$this->render($locale,'hours-advanced');
-            self::assertSame(0,$advanced->query('//details//section[contains(@class,"provider-schedules")]')->length);
+            $labels=require dirname(__DIR__,2).'/app/Language/'.$locale.'/DoctorScheduleSettings.php';
+            foreach (['hours','hours-clinic','hours-advanced'] as $scenario) {
+                $xp=$this->render($locale,$scenario);
+                $form='//form[contains(@action,"settings/save-schedule") and @method="post"]';
+                self::assertSame(1,$xp->query($form)->length);
+                foreach (['target_type'=>'clinic_hours','working_hours_start'=>'09:00','working_hours_end'=>'17:00','csrf_test'=>'synthetic'] as $name=>$value) {
+                    self::assertSame(1,$xp->query($form.'//input[@name="'.$name.'" and @value="'.$value.'"]')->length);
+                }
+                self::assertSame(5,$xp->query($form.'//input[@name="working_days[]" and @checked]')->length);
+                self::assertSame(1,$xp->query($form.'//select[@name="appointment_duration"]/option[@value="30" and @selected]')->length);
+                self::assertSame($labels['saveHours'],$xp->evaluate('string('.$form.'//button[@type="submit" and not(@disabled)])'));
+                self::assertSame(1,$xp->query('//a[contains(@href,"settings/schedule-impact-recheck")]')->length);
+                self::assertSame(0,$xp->query('//*[@name="scheduling_mode" or @name="dynamic_doctor_scheduling_enabled" or @name="provider_user_id" or @data-legacy-scheduling]')->length);
+                self::assertSame(1,$xp->query('//section[@id="clinic-doctors"]')->length);
+                self::assertSame(1,$xp->query('//section[@id="treatment-rooms"]')->length);
+            }
         }
     }
 }
