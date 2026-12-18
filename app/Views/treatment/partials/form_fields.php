@@ -69,6 +69,7 @@ $procedureIntent = (string) old('procedure_intent', 'planned');
     <?= view('treatment/partials/charge_line_fields', [
         'validation' => $validation,
         'clinic_providers' => $clinic_providers ?? [],
+        'charge_protected' => $charge_protected ?? false,
         'charge_line' => $charge_line ?? null,
         'id_prefix' => $id_prefix ?? 'treatment_quick_charge',
         'input_class' => $inputClass,

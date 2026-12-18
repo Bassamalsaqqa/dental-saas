@@ -188,6 +188,7 @@ return [
     'no_id' => 'بدون معرف',
     'no_cost' => 'بدون تكلفة',
     'em_dash' => '—',
+    'charge_history_locked' => 'لهذا العلاج سجل فواتير. راجع الرسوم من قسم المالية.',
     'invoiced_charge' => 'رسوم مُدرجة في فاتورة',
     'capture_patient_charge' => 'تسجيل مطالبة على المريض',
     'capture_patient_charge_hint' => 'اختياري: ربط هذا العلاج بمسار المال الخاص بالمريض.',

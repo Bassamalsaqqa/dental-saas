@@ -523,7 +523,7 @@ class Treatment extends BaseController
             'treatment' => $treatment,
             'usage_records' => $usageRecords,
             'usage_total_cost' => $totalUsageCost,
-            'charge_line' => ($canViewFinance || has_permission('finance', 'create')) ? $this->chargeLineService->getActiveForTreatment((int) $clinicId, (int) $id) : null,
+            ...(($canViewFinance || has_permission('finance', 'create')) ? $this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id) : []),
             'procedure_lifecycle' => $this->treatmentProcedureService->getForTreatment((int) $clinicId, (int) $id),
             'money_trail' => $canViewFinance ? (new MoneyTrailService())->forTreatment((int) $clinicId, (int) $id) : [],
             'clinic_providers' => $this->getClinicProviders((int) $clinicId),
@@ -618,7 +618,7 @@ class Treatment extends BaseController
             'loadSelect2' => true,
             'inventory_items' => $inventoryItems,
             'clinic_providers' => $this->getClinicProviders((int) $clinicId),
-            'charge_line' => $this->chargeLineService->getActiveForTreatment((int) $clinicId, (int) $id),
+            ...$this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id),
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'treatments')
                 ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments'])
         ];
@@ -669,7 +669,7 @@ class Treatment extends BaseController
                 'validation' => $this->validator,
                 'inventory_items' => $inventoryItems,
                 'clinic_providers' => $this->getClinicProviders((int) $clinicId),
-                'charge_line' => $this->chargeLineService->getActiveForTreatment((int) $clinicId, (int) $id),
+                ...$this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id),
                 'return_to' => $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments'])
             ];
             return $this->view('treatment/edit', $data);

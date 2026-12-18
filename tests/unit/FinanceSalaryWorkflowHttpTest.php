@@ -3139,7 +3139,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
 
     public static function billedStates(): iterable
     {
-        foreach ([['completed',true],['invoiced',true],['invoiced',false]] as [$status,$finance]) {
+        foreach ([['completed',true],['invoiced',true],['invoiced',false],['voided',true],['mixed',true]] as [$status,$finance]) {
             foreach ([false,true] as $linked) {
                 yield [$status,$finance,$linked];
             }
@@ -3181,10 +3181,17 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
         $probe = \Config\Database::connect('tests',false);
         [$invoice] = $this->siblingPayouts();
-        [$id,$line] = $this->chargeFixture($status,$finance ? (int) $invoice['id'] : null,$linked);
+        $mixed = $status === 'mixed';
+        $history = $mixed || $status === 'voided';
+        [$id,$line] = $this->chargeFixture($mixed ? 'accepted' : $status,$finance && !$mixed ? (int) $invoice['id'] : null,$linked);
+        if ($mixed) {
+            $this->db->table('clinical_charge_lines')->where(['treatment_id'=>$id,'status'=>'voided'])
+                ->update(['finance_id'=>$invoice['id']]);
+        }
         $service = new \App\Services\ClinicalChargeLineService();
-        self::assertNotContains($line,array_map('intval',array_column($service->getInvoiceableForPatient($this->clinic,$this->patient),'id')));
-        self::assertFalse($service->prepareInvoiceSelection($this->clinic,$this->patient,[$line])['success']);
+        self::assertSame($mixed,in_array($line,array_map('intval',array_column($service->getInvoiceableForPatient($this->clinic,$this->patient),'id')),true));
+        self::assertSame($status === 'voided' ? 0 : $line, (int) ($service->getActiveForTreatment($this->clinic,$id)['id'] ?? 0));
+        self::assertSame($mixed,$service->prepareInvoiceSelection($this->clinic,$this->patient,[$line])['success']);
         $before = $this->stockEvidence($probe);
         self::assertSame($linked ? $line : 0,(int) $before['clinical_procedures'][0]['clinical_charge_line_id']);
         self::assertNotEmpty($before['clinical_procedure_status_history']);
@@ -3193,17 +3200,17 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             service('language')->setLocale($locale);
             $show = $this->withSession(session()->get())->get("/treatment/$id");
             $show->assertOK();
-            self::assertStringContainsString(lang('Treatment.already_billed',[],$locale),html_entity_decode($show->getBody()));
+            self::assertStringContainsString(lang($history ? 'Treatment.charge_history_locked' : 'Treatment.already_billed',[],$locale),html_entity_decode($show->getBody()));
             self::assertStringNotContainsString(lang('Treatment.create_invoice_from_treatment',[],$locale),html_entity_decode($show->getBody()));
             $result = $this->withSession(session()->get())->get("/treatment/$id/edit");
             $result->assertOK();
             $html = $result->getBody();
-            self::assertStringContainsString(lang('Treatment.invoiced_charge',[],$locale),html_entity_decode($html));
-            self::assertStringContainsString('Synthetic charge',$html);
+            self::assertStringContainsString(lang($history ? 'Treatment.charge_history_locked' : 'Treatment.invoiced_charge',[],$locale),html_entity_decode($html));
+            if (!$history) self::assertStringContainsString('Synthetic charge',$html);
             self::assertStringNotContainsString('name="charge_', $html);
             $post = ['description'=>"Unrelated description $locale",'patient_id'=>$this->patient,
                 'treatment_type'=>'comprehensive_oral_evaluation','start_date'=>date('Y-m-d'),'estimated_duration'=>30];
-            $post = $this->serializedTreatment($html,$locale,'billed',$post);
+            $post = $this->serializedTreatment($html,$locale,$history ? 'history' : 'billed',$post);
             self::assertArrayNotHasKey('charge_enabled',$post);
             foreach ([$post,['charge_enabled'=>'0','description'=>"Disabled $locale"] + $post] as $fields) {
                 $this->postFinance("/treatment/$id/update",$fields)->assertRedirect();
@@ -3224,6 +3231,32 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->postFinance("/treatment/$id/update",$forged)->assertRedirect();
             self::assertStringContainsString('already invoiced',(string) session()->getFlashdata('error'));
             self::assertSame($saved,$this->stockEvidence($probe));
+        }
+        $probe->close();
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    public function testTreatmentChargeHistoryOrdinaryVoid(bool $linked): void
+    {
+        $this->grantClinicalEdit();
+        $probe = \Config\Database::connect('tests',false);
+        $this->login();
+        [$id] = $this->chargeFixture('voided',null,$linked);
+        $before = $this->stockEvidence($probe);
+        $post = ['description'=>'Recapture charge','patient_id'=>$this->patient,
+            'treatment_type'=>'comprehensive_oral_evaluation','start_date'=>date('Y-m-d'),'estimated_duration'=>30,
+            'charge_enabled'=>'1','charge_quantity'=>'1','charge_unit_price'=>'42','charge_currency'=>'ILS'];
+        $this->postFinance("/treatment/$id/update",$post)->assertRedirect();
+        $saved = $this->stockEvidence($probe);
+        if ($linked) {
+            self::assertStringContainsString('already linked',(string) session()->getFlashdata('error'));
+            self::assertSame($before,$saved);
+        } else {
+            $new = array_pop($saved['clinical_charge_lines']);
+            self::assertSame($before['clinical_charge_lines'],$saved['clinical_charge_lines']);
+            self::assertSame('42.00',$new['net_production_amount']);
+            self::assertSame($new['id'],$saved['clinical_procedures'][0]['clinical_charge_line_id']);
         }
         $probe->close();
     }
@@ -3339,7 +3372,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         // Pause the edit immediately after its charge lock, before the update.
         $blocked = null;
         $listener = static function ($query) use (&$blocked,$billing,$claim,$stale) {
-            if ($blocked !== null || !preg_match('/SELECT .* FROM .?clinical_charge_lines.? WHERE .*source_entity_type.*LIMIT 1 FOR UPDATE NOWAIT/is',(string) $query)) {
+            if ($blocked !== null || !preg_match('/SELECT .* FROM .?clinical_charge_lines.? WHERE .*source_entity_type.*ORDER BY id DESC FOR UPDATE NOWAIT/is',(string) $query)) {
                 return;
             }
             $blocked = false;

@@ -1,6 +1,9 @@
 <?php
 $validation = $validation ?? null;
 $chargeLine = $charge_line ?? null;
+if (!empty($charge_protected) && (!$chargeLine || \App\Models\ClinicalChargeLineModel::isOpen($chargeLine))): ?>
+    <p class="clinical-note-message"><?= esc(lang('Treatment.charge_history_locked')) ?></p>
+<?php return; endif;
 if ($chargeLine && !\App\Models\ClinicalChargeLineModel::isOpen($chargeLine)): ?>
     <header class="clinical-details-heading">
         <div>

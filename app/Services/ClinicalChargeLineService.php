@@ -15,13 +15,35 @@ class ClinicalChargeLineService
 
     public function getActiveForTreatment(int $clinicId, int $treatmentId): ?array
     {
-        return $this->chargeLineModel
+        return $this->treatmentChargeState($clinicId, $treatmentId)['charge_line'];
+    }
+
+    public function treatmentChargeState(int $clinicId, int $treatmentId): array
+    {
+        $rows = $this->chargeLineModel
             ->where('clinic_id', $clinicId)
             ->where('treatment_id', $treatmentId)
             ->where('source_entity_type', 'treatment')
-            ->where('status !=', 'voided')
             ->orderBy('id', 'DESC')
-            ->first();
+            ->findAll();
+
+        return self::historyState($rows);
+    }
+
+    // Newest first. A void can retire a display row without retiring its finance link.
+    private static function historyState(array $rows): array
+    {
+        $active = null;
+        $protected = false;
+        foreach ($rows as $row) {
+            if ($row['status'] !== 'voided') {
+                $active ??= $row;
+            }
+            if ($row['finance_id'] !== null || $row['status'] === 'invoiced') {
+                $protected = true;
+            }
+        }
+        return ['charge_line' => $active, 'charge_protected' => $protected];
     }
 
     public function getInvoiceableForPatient(int $clinicId, int $patientId): array
@@ -189,15 +211,16 @@ class ClinicalChargeLineService
         $db = $this->chargeLineModel->db;
         $table = $db->escapeIdentifiers($db->prefixTable('clinical_charge_lines'));
         $query = $db->query("SELECT * FROM $table WHERE clinic_id = ? AND treatment_id = ?
-            AND source_entity_type = 'treatment' AND status != 'voided' ORDER BY id DESC LIMIT 1 FOR UPDATE NOWAIT",
+            AND source_entity_type = 'treatment' ORDER BY id DESC FOR UPDATE NOWAIT",
             [$clinicId, $treatmentId]);
         if (!$query) {
             throw new \RuntimeException('Could not lock treatment charge.');
         }
-        $existing = $query->getRowArray();
+        $state = self::historyState($query->getResultArray());
+        $existing = $state['charge_line'];
         $enabled = $this->truthy($payload['charge_enabled'] ?? null);
 
-        if ($existing && !ClinicalChargeLineModel::isOpen($existing)) {
+        if ($state['charge_protected'] || ($existing && !ClinicalChargeLineModel::isOpen($existing))) {
             return $enabled
                 ? ['success' => false, 'message' => 'This treatment charge is already invoiced. Use the finance workflow for adjustments.']
                 : ['success' => true, 'line' => null];

@@ -4,9 +4,9 @@ const assert = require('node:assert/strict');
 module.exports = async function serializeTreatment(page, locale, mode = 'billed') {
     const form = page.locator('#treatment-form');
     assert.equal(await page.locator('html').getAttribute('dir'),locale==='ar'?'rtl':'ltr');
-    if (mode === 'billed') {
+    if (mode === 'billed' || mode === 'history') {
         assert.equal(await form.locator('[name^="charge_"]').count(),0);
-        await form.getByText('Synthetic charge',{exact:false}).waitFor();
+        if (mode === 'billed') await form.getByText('Synthetic charge',{exact:false}).waitFor();
     } else {
         const toggle = form.locator('[data-charge-toggle]');
         assert(await toggle.isChecked());
@@ -33,7 +33,7 @@ if (require.main === module) (async () => {
     const html = fs.readFileSync(0,'utf8');
     const browser = await require('playwright').chromium.launch({chromiumSandbox:true});
     try {
-        const page = await browser.newPage({viewport:{width:locale==='ar'?390:1366,height:900},serviceWorkers:'block'});
+        const page = await browser.newPage({viewport:{width:mode==='history'?820:locale==='ar'?390:1366,height:900},serviceWorkers:'block'});
         page.setDefaultTimeout(5000);
         await page.route('**/*', route => {
             const url = new URL(route.request().url());
