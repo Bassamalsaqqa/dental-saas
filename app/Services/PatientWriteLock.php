@@ -30,8 +30,10 @@ final class PatientWriteLock
             throw new DomainException(lang('DoctorScheduleSettings.clinicalFailure'));
         }
         $committing = false;
+        $writing = false;
         try {
             self::acquire($db, $clinic, $patient);
+            $writing = true;
             $result = $write();
             if (!$result || (int) $db->transDepth !== 1 || !$db->transStatus()) {
                 throw new DomainException(lang('DoctorScheduleSettings.clinicalFailure'));
@@ -47,10 +49,10 @@ final class PatientWriteLock
             } catch (\Throwable) {
                 $rolledBack = false;
             }
-            if ($committing || !$rolledBack) {
+            if ($committing || ($writing && !$rolledBack)) {
                 throw new PatientWriteUnconfirmed('Patient transaction outcome unknown.', 0, $e);
             }
-            if ($onRollback) {
+            if ($rolledBack && $onRollback) {
                 $onRollback();
             }
             throw $e;

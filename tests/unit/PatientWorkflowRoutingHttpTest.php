@@ -519,6 +519,38 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         }
     }
 
+    public function testWaitingChildRechecksPatientAfterDeletionCommits(): void
+    {
+        $clinic = $this->clinic;
+        $id = $this->patient;
+        $ready = tempnam(WRITEPATH, 'patient-wait');
+        $worker = null;
+        try {
+            (new \App\Services\FinancialParentDeletionGuard($this->db))->deletePatient($clinic, $id,
+                function () use ($clinic, $id, $ready, &$worker) {
+                    $worker = proc_open([PHP_BINARY, ROOTPATH.'tests/_support/patient_waiting_writer.php',
+                        (string) $clinic, (string) $id, $ready], [], $pipes, ROOTPATH);
+                    self::assertIsResource($worker);
+                    $expected = "SELECT id FROM clinics WHERE id = $clinic FOR UPDATE";
+                    $deadline = microtime(true) + 5;
+                    $matches = 0;
+                    do {
+                        usleep(20000);
+                        $live = array_column($this->db->query('SHOW FULL PROCESSLIST')->getResultArray(), 'Info', 'Id');
+                        $matches = ($live[(int) file_get_contents($ready)] ?? '') === $expected ? $matches + 1 : 0;
+                    } while ($matches < 2 && microtime(true) < $deadline);
+                    self::assertSame(2, $matches);
+                    return $this->db->table('patients')->where(['clinic_id'=>$clinic,'id'=>$id])->delete()
+                        && (new \App\Services\ActivityLogger())->logPatientActivity('delete', $id);
+                });
+            self::assertSame(0, proc_close($worker));
+            self::assertSame(0, $this->db->table('odontograms')->where(['clinic_id'=>$clinic,'patient_id'=>$id])->countAllResults());
+        } finally {
+            if (is_resource($worker)) proc_close($worker);
+            unlink($ready);
+        }
+    }
+
     public function testWriteAndDeletionSerializeInBothOrders(): void
     {
         $clinic = $this->clinic;
@@ -609,7 +641,7 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         $request->method('getPost')->willReturnCallback(fn($field) => $field === 'category' ? 'Consent or External Record' : '');
         $controller = new \App\Controllers\Patient();
         (new \ReflectionProperty($controller, 'request'))->setValue($controller, $request);
-        (new \ReflectionProperty($controller, 'response'))->setValue($controller, service('response'));
+        (new \ReflectionProperty($controller, 'response'))->setValue($controller, \Config\Services::response(null, false));
         $logger = new \ReflectionProperty($controller, 'activityLogger');
         $real = $logger->getValue($controller);
         $dir = WRITEPATH.'uploads/clinic_'.$this->clinic;
