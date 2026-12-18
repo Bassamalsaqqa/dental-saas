@@ -220,6 +220,7 @@ const clinicDateFormat = studio_patient_fieldsConfig.value0;
                 const dateInputs = form.querySelectorAll('input[data-clinic-date="1"]');
                 for (const input of dateInputs) {
                     input.setCustomValidity('');
+                    if (input.matches(':disabled')) continue;
                     const raw = (input.value || '').trim();
                     if (raw === '') {
                         continue;
