@@ -7,7 +7,7 @@ const configs = JSON.parse(execFileSync('php',[__dirname+'/recovery.php']));
 const scripts = ['studio-loading','studio-money'].map(name =>
     fs.readFileSync(__dirname+'/../../../public/assets/js/'+name+'.js','utf8'));
 const flush = () => new Promise(resolve=>setImmediate(resolve));
-const page = (name,count=50) => ({recordsFiltered:count,data:name?[{name,id:1,outstanding_label:0}]:[]});
+const page = (name,count=50) => ({recordsFiltered:count,data:name?[{name,id:1,type:'supplier',outstanding_label:'0.00'}]:[]});
 
 const totalsData=total_combined=>({total_combined,active_suppliers:0,total_providers:0,outstanding_label:'0.00'});
 function fixture(locale,mode='partners',role='both'){
@@ -40,8 +40,9 @@ function fixture(locale,mode='partners',role='both'){
                 else{n.parent=this;this.children.push(n);}
             }
         }
-        replaceChildren(...items){this.children=[];this.append(...items);}
-        remove(){if(this.parent)this.parent.children=this.parent.children.filter(n=>n!==this);}
+        get isConnected(){return this.parent?this.parent.isConnected:!!this.root;}
+        replaceChildren(...items){for(const child of this.children)child.parent=null;this.children=[];this.append(...items);}
+        remove(){if(this.parent)this.parent.children=this.parent.children.filter(n=>n!==this);this.parent=null;this.root=false;}
         cloneNode(){return new Element(this.tagName);}
         querySelector(k){return get(k);}
         closest(k){return get(k);}
@@ -49,8 +50,13 @@ function fixture(locale,mode='partners',role='both'){
         fire(k,event={}){for(const fn of this.events[k]||[])fn({currentTarget:this,preventDefault(){},...event});}
         focus(){if(!this.disabled&&!this.hidden)document.activeElement=this;}
         click(){if(!this.disabled)this.fire('click');}
-        showModal(){this.open=true;}
-        close(){this.open=false;}
+        showModal(){this.open=true;document.activeElement=this;}
+        close(){
+            if(!this.open)return;
+            this.open=false;
+            if(document.activeElement===this)document.activeElement=document.body;
+            setImmediate(()=>this.fire('close'));
+        }
         reset(){}
         reportValidity(){return true;}
     }
@@ -72,6 +78,7 @@ function fixture(locale,mode='partners',role='both'){
     function get(k){
         if(!allowed.has(k))return null;
         if(!nodes.has(k))nodes.set(k,new Element(k==='#money-rows'?'tbody':k.includes('retry')||k.includes('money-next')||k.includes('money-prev')?'button':'div'));
+        nodes.get(k).root=true;
         return nodes.get(k);
     }
     const stats=(ledger?['money_received_formatted','money_paid_formatted','recorded_funds_formatted',
@@ -96,7 +103,11 @@ function fixture(locale,mode='partners',role='both'){
     body.append(new Element('tr'));
     get('#money-length').value='10';
     if(ledger)get('#money-order').value='0:desc';
-    if(mode==='payables')config.localRows=[{id:1,total_formatted:0,balance_formatted:0}];
+    if(mode==='payables'){
+        config.localRows=Array.from({length:10},(_,i)=>({id:String(i+1),transaction_id:'Bill'+i,
+            total_formatted:0,balance_formatted:0}));
+        config.localRows.push({});
+    }
     get('#money-workspace-config').textContent=JSON.stringify(config);
     const document=Object.assign(new Element(),{
         getElementById:k=>get('#'+k),querySelector:get,
@@ -338,7 +349,13 @@ async function malformedLedger(locale){
     calls[1].send(Object.fromEntries(stats.map((node,i)=>[node.dataset.moneyStat,String(i)])));await flush();
     assert.deepEqual(stats.map(node=>node.textContent),['0','1','2','3','4']);
     const range=get('[data-money-range]').textContent;
-    next.click();calls[2].send({recordsFiltered:11,data:[{...saved,transaction_id:'discard'},null]});await flush();
+    for(const data of [[{...saved,transaction_id:'discard'},null],[{}],[{...saved,id:undefined}],
+        [{...saved,transaction_id:''}],[{...saved,amount:null}]]){
+        next.click();calls.at(-1).send({recordsFiltered:11,data});await flush();
+        assert.equal(feedback.textContent,L.failed+' '+L.retainedResults);
+        assert.equal(get('[data-money-range]').textContent,range);
+        assert.match(body.textContent,/saved/);
+    }
     assert.equal(feedback.textContent,L.failed+' '+L.retainedResults);
     assert.equal(get('[data-money-range]').textContent,range);
     assert.equal(get('[data-money-page]').textContent,'1');
@@ -360,41 +377,79 @@ async function malformedLedger(locale){
         request.send({recordsFiltered:1,data:[saved]});await flush();
     }
 }
-async function collateral(){
-    const ledger=fixture('en','ledger');
-    ledger.calls[0].send({recordsFiltered:30,data:[{id:1,transaction_id:'saved',amount:0}]});
+async function retainedDrawer(locale){
+    for(const moved of [false,true]){
+        const {calls,get,body,next,search,document,feedback,L}=fixture(locale);
+        const guest={id:0,type:'clinical_provider',name:'Guest',outstanding:null,outstanding_label:'—'};
+        calls[0].send({recordsFiltered:21,data:[guest]});await flush();
+        const drawer=get('#money-record-drawer'),row=body.children[0],trigger=row.children[0].children[0];
+        const open=()=>body.fire('click',{button:0,target:{closest:key=>key.startsWith('tr')?row:trigger}});
+        open();
+        drawer.close();await flush();
+        assert.equal(document.activeElement,trigger);
+        next.click();open();
+        calls.at(-1).send({recordsFiltered:21,data:[moved?{...guest,id:undefined}:{}]});await flush();
+        assert.equal(feedback.textContent,L.failed+' '+L.retainedResults);
+        assert.ok(drawer.open&&trigger.isConnected);
+        assert.equal(get('#money-record-title').textContent,'Guest');
+        get('.money-retry').click();
+        calls.at(-1).send(page('Fresh',21));await flush();
+        assert.match(body.textContent,/Fresh/);
+        assert.ok(drawer.open&&!trigger.isConnected);
+        drawer.close();
+        if(moved)next.focus();
+        await flush();
+        assert.equal(document.activeElement,moved?next:search);
+    }
+}
+async function collateral(locale){
+    const ledger=fixture(locale,'ledger');
+    ledger.calls[0].send({recordsFiltered:30,data:[{id:1,transaction_id:'saved',transaction_type:'expense',amount:0}]});
     ledger.calls[1].send({total_combined:0});await flush();
     assert.match(ledger.body.textContent,/saved.*0/);
     ledger.next.click();ledger.calls[2].send({error:true,data:[]});await flush();
     ledger.get('[data-money-export]').click();
     assert.match(await ledger.exports[0].text(),/saved/);
-    const bills=fixture('ar','payables');
+    const bills=fixture(locale,'payables');
     assert.equal(bills.calls.length,0);
     assert.match(bills.body.textContent,/00/);
-    const payouts=fixture('en','payouts');
+    const range=bills.get('[data-money-range]').textContent;
+    bills.next.click();await flush();
+    assert.equal(bills.feedback.textContent,bills.L.failed+' '+bills.L.retainedResults);
+    assert.equal(bills.get('[data-money-range]').textContent,range);
+    bills.get('[data-money-export]').click();
+    assert.match(await bills.exports[0].text(),/Bill9/);
+    const payouts=fixture(locale,'payouts');
     assert.equal(payouts.calls[0].body.get('scope'),'scope');
-    payouts.calls[0].send({recordsFiltered:1,data:[{id:1,currency:'USD',provider_balance_due:0}]});
+    const payout={id:1,finance_id:2,transaction_id:'TX',provider_name:'Doctor',currency:'USD',status:'paid',
+        gross_amount:10,provider_share_amount:5,clinic_share_amount:5,provider_paid_amount:5,provider_balance_due:0};
+    payouts.calls[0].send({recordsFiltered:21,data:[payout]});
     await flush();
     assert.match(payouts.body.textContent,/0\.00 USD/);
+    for(const bad of [{},{...payout,finance_id:undefined},{...payout,id:0},{...payout,provider_name:''}]){
+        payouts.next.click();payouts.calls.at(-1).send({recordsFiltered:21,data:[bad]});await flush();
+        assert.match(payouts.body.textContent,/Doctor/);
+        assert.equal(payouts.feedback.textContent,payouts.L.failed+' '+payouts.L.retainedResults);
+    }
     const workspace=payouts.get('.money-workspace');
     payouts.document.hidden=true;
     payouts.document.fire('visibilitychange');
     assert.equal(workspace.inert,true);
     payouts.document.hidden=false;
     payouts.document.fire('visibilitychange');
-    assert.equal(payouts.calls[1].url,'/finance/payouts/review-scope');
-    payouts.calls[1].send({success:true});await flush();
+    assert.equal(payouts.calls.at(-1).url,'/finance/payouts/review-scope');
+    payouts.calls.at(-1).send({success:true});await flush();
     assert.equal(workspace.inert,false);
     payouts.search.fire('input');await payouts.tick(300);
     payouts.get('#money-record-drawer').fire('finance:denied');
-    payouts.calls[2].send({...page('stale'),csrf_token:'stale'});await flush();
-    assert.match(payouts.get('.money-workspace').textContent,/Access is unavailable/);
+    payouts.calls.at(-1).send({...page('stale'),csrf_token:'stale'});await flush();
+    assert.equal(payouts.get('.money-workspace').textContent,payouts.L.denied);
     assert.equal(payouts.token.content,'initial');
 }
 (async()=>{
     for(const locale of ['en','ar']){
-        await recovery(locale);await pagination(locale);await scopes(locale);await staffLinks(locale);await malformedLedger(locale);
+        await recovery(locale);await pagination(locale);await scopes(locale);await staffLinks(locale);await malformedLedger(locale);await retainedDrawer(locale);await collateral(locale);
     }
-    await races();await changedQuery();await collateral();
+    await races();await changedQuery();
     console.log('Provider recovery and money workspace checks passed');
 })();

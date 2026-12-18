@@ -2,6 +2,12 @@
 
 ## Revision B · December 17
 
+### F17 · December 18 · Money row validation and drawer focus
+
+- Validate mode-specific identities and display fields before replacing the page, including local payables. Preserve guest ID zero, redacted contact and unavailable balances. On drawer close, restore a connected opener or search when focus has returned to the body. Leave moved focus alone.
+- EN/AR recovery.cjs passed with empty objects, missing identities, retained range, drawer, CSV, detached opener after successful retry, moved focus, ledger, partners, payables, payouts and review scope. Simulated DOM, close events and network only. No native browser, responsive RTL or assistive technology claim. Reviewed provider-live asset manifest absent.
+- Staff permission-count regression updated in f8d97f62 and passed (1 test / 4 assertions). Two parity controls, PHP and Node syntax, SaaS guardrails and diff checks passed. Ports 3307 and 57591 closed. No release or activation changes. PERF-01 remains open. Next establish an isolated authenticated F16 mixed history baseline with ordered timeline and scoped snapshot checks.
+
 ### F17 · December 18 · Staff profile authority
 
 - From 66ed292a. Match users:view and Users::show clinic membership in one page lookup when permitted. Preserve historical data, guest payouts and supplier statements. Updated forward operator expectations only. No measured fixture, grant or historical evidence changes.
