@@ -2072,12 +2072,36 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             return $rows;
         };
         $original = $snapshot();
+        session()->set(['global_mode' => false, 'active_clinic_id' => $clinic,
+            'is_impersonating' => true, 'impersonated_clinic_id' => $clinic + 1]);
+        $this->assertFalse($service->requestTenantPlan($plan, 'monthly', null)['success']);
+        session()->set(['impersonated_clinic_id' => $clinic, 'user_id' => $fixture['user_id']]);
+        $this->assertFalse($service->requestTenantPlan($plan, 'monthly', null)['success']);
+        session()->remove(['is_impersonating', 'impersonated_clinic_id']);
+        session()->set(['global_mode' => true, 'user_id' => $actor]);
         session()->set('active_clinic_id', $clinic);
         $this->assertFalse($service->createPlanRequest($clinic, $plan, 'monthly')['success']);
         session()->remove('active_clinic_id');
-        foreach (['tenant', 'create', 'reject', 'delete', 'start', 'approve', 'create', 'approve'] as $index => $operation) {
-            $competing = $index >= 6;
+        $grants = $reader->table('role_permissions rp')->select('rp.id')
+            ->join('permissions p', 'p.id = rp.permission_id')
+            ->where(['rp.role_id' => $fixture['role_id'], 'rp.granted' => 1, 'p.module' => 'settings'])
+            ->whereIn('p.action', ['edit', 'update'])->get()->getResultArray();
+        $this->assertNotEmpty($grants);
+        $cases = [
+            ['tenant', 'grants'], ['tenant', 'clinic'], ['tenant', 'account'],
+            ['create', 'account'], ['reject', 'account'], ['delete', 'account'],
+            ['start', 'account'], ['approve', 'account'], ['create', 'race'], ['approve', 'race'],
+        ];
+        foreach ($cases as [$operation, $case]) {
+            $competing = $case === 'race';
             $user = $operation === 'tenant' ? $fixture['user_id'] : $actor;
+            $setAuthority = function (bool $enabled) use ($case, $user, $clinic, $grants) {
+                return match ($case) {
+                    'grants' => $this->db->table('role_permissions')->whereIn('id', array_column($grants, 'id'))->update(['granted' => (int) $enabled]),
+                    'clinic' => $this->db->table('clinics')->where('id', $clinic)->update(['status' => $enabled ? 'active' : 'inactive']),
+                    'account' => $this->db->table('users')->where('id', $user)->update(['active' => (int) $enabled]),
+                };
+            };
             $process = proc_open([PHP_BINARY, ROOTPATH . 'tests/_support/subscription_worker.php'],
                 [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes, ROOTPATH);
             $this->assertIsResource($process);
@@ -2103,7 +2127,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
                     $this->db->transBegin();
                     $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinic]);
                     $barrier();
-                    $this->db->table('users')->where('id', $user)->update(['active' => 0]);
+                    $this->assertTrue($setAuthority(false));
                     $this->assertTrue($this->db->transCommit());
                 }
                 $result = stream_get_contents($pipes[1]);
@@ -2123,7 +2147,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
                 }
                 proc_close($process);
                 if (!$competing) {
-                    $this->db->table('users')->where('id', $user)->update(['active' => 1]);
+                    $this->assertTrue($setAuthority(true));
                 }
             }
         }
@@ -2248,5 +2272,32 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $this->db->table('plan_requests')->where('id', $latest)->update(['requested_plan_id' => $missing]);
         $this->withSession($session)->get('/settings?tab=subscription')->assertSee(lang('UI.settingsPlan', [], 'ar') . ' #' . $missing);
         $this->db->transRollback();
+    }
+
+    public function testLockedBoundaryRejectsReplacementWithIdenticalTokens(): void
+    {
+        $fixture = $this->createFixtureClinic();
+        $id = $fixture['subscription_id'];
+        $clinic = $fixture['clinic_id'];
+        $actor = (int) $this->operator['id'];
+        session()->set(['global_mode' => true, 'user_id' => $actor]);
+        $reader = Database::connect('tests', false);
+        $read = static fn () => $reader->table('clinic_subscriptions')->where('clinic_id', $clinic)->orderBy('id')->get()->getResultArray();
+        $copy = $read()[0];
+        unset($copy['id']);
+        $this->db->table('clinic_subscriptions')->insert($copy);
+        $before = $read();
+        $this->assertCount(2, $before);
+        $token = $copy['updated_at'] ?? '__NULL__';
+        $service = new ControlPlaneSubscriptionService();
+        foreach ([
+            $service->extendSubscription($clinic, 'monthly', $actor, '__NULL__', $token, expectedSubscriptionId: $id),
+            $service->updateSubscriptionDates($clinic, null, '2099-01-01 00:00:00', $actor, $copy['start_at'], '__NULL__', $token, expectedSubscriptionId: $id),
+            $service->cancelSubscription($clinic, $actor, 'manual', $token, expectedSubscriptionId: $id),
+        ] as $denied) {
+            $this->assertSame('stale_state', $denied['code']);
+        }
+        $this->assertSame($before, $read());
+        $reader->close();
     }
 }
