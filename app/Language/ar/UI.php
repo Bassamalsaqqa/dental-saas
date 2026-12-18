@@ -258,6 +258,7 @@ return [
     'settingsSaveChanges' => 'حفظ التغييرات',
     'settingsSubscriptionDesc' => 'مراجعة وترقية خطتك',
     'settingsCurrentPlan' => 'الخطة الحالية',
+    'settingsPlanRequestUncertain' => 'تعذّر تأكيد طلبك. قارن آخر طلب أدناه بالخطة والمدة ووقت الإرسال. قد يكون طلبًا آخر. إذا لم تكن متأكدًا، تواصل مع الدعم قبل إرسال طلب جديد.',
     'settingsLatestRequest' => 'آخر طلب',
     'settingsNoPlanRequestsYet' => 'لا توجد طلبات خطط بعد.',
     'settingsRequestNewPlan' => 'طلب خطة جديدة',

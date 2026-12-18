@@ -2189,4 +2189,64 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         }
         $reader->close();
     }
+
+    public function testTenantPlanRequestUncertainRecovery(): void
+    {
+        $fixture = $this->createFixtureClinic();
+        $other = $this->createFixtureClinic();
+        $clinic = $fixture['clinic_id'];
+        $plan = (int) $this->db->table('plans')->where('status', 'active')->get()->getRow()->id;
+        $session = ['user_id' => $fixture['user_id'], 'identity' => $fixture['email'], 'email' => $fixture['email'],
+            'last_check' => time(), 'logged_in' => true, 'global_mode' => false, 'active_clinic_id' => $clinic];
+        session()->set($session);
+        $connection = Database::connect('tests', false);
+        $service = new class($connection) extends ControlPlaneSubscriptionService {
+            protected function commitPlanRequest(): bool
+            {
+                parent::commitPlanRequest();
+                throw new \RuntimeException('Lost acknowledgement');
+            }
+        };
+        $controller = new \App\Controllers\Settings($service);
+        $request = service('request');
+        $request->setMethod('POST');
+        $request->setGlobal('post', ['plan_id' => $plan, 'duration' => 'monthly']);
+        $controller->initController($request, service('response'), service('logger'));
+        $response = $controller->requestPlan();
+        $this->assertStringEndsWith('/settings?tab=subscription', $response->getHeaderLine('Location'));
+        $this->assertSame(lang('UI.settingsPlanRequestUncertain'), session()->getFlashdata('error'));
+        $connection->close();
+        foreach (['plan_requests', 'plan_audits'] as $table) {
+            $this->assertSame(1, $this->db->table($table)->where('clinic_id', $clinic)->countAllResults());
+        }
+        $row = $this->db->table('plan_requests')->where('clinic_id', $clinic)->get()->getRowArray();
+        unset($row['id']);
+        $this->db->transBegin();
+        $this->db->table('plans')->insert(['name' => '<Archive & سجل>', 'status' => 'inactive', 'features_json' => '{}', 'limits_json' => '{}']);
+        $row['requested_plan_id'] = $this->db->insertID();
+        $row['requested_duration'] = 'yearly';
+        $this->db->table('plan_requests')->insert($row);
+        $latest = $this->db->insertID();
+        $row['clinic_id'] = $other['clinic_id'];
+        $this->db->table('plan_requests')->insert($row);
+        $foreign = $this->db->insertID();
+        foreach (['en', 'ar'] as $locale) {
+            $session['ui_locale'] = $locale;
+            $session['error'] = lang('UI.settingsPlanRequestUncertain', [], $locale);
+            $page = $this->withSession($session)->get('/settings?tab=subscription');
+            $page->assertStatus(200);
+            $body = $page->response()->getBody();
+            $this->assertStringContainsString("#$latest</bdi>", $body);
+            $this->assertStringNotContainsString("#$foreign</bdi>", $body);
+            $this->assertStringContainsString('&lt;Archive &amp; سجل&gt;', $body);
+            $this->assertSame(1, substr_count($body, '&lt;Archive'));
+            $this->assertStringContainsString($row['created_at'], $body);
+            $this->assertStringContainsString("· " . lang('UI.settingsDurationYearly', [], $locale), $body);
+            $this->assertStringContainsString($session['error'], $body);
+        }
+        $missing = (int) $row['requested_plan_id'] + 1;
+        $this->db->table('plan_requests')->where('id', $latest)->update(['requested_plan_id' => $missing]);
+        $this->withSession($session)->get('/settings?tab=subscription')->assertSee(lang('UI.settingsPlan', [], 'ar') . ' #' . $missing);
+        $this->db->transRollback();
+    }
 }

@@ -23,7 +23,7 @@ class Settings extends BaseController
     protected WhatsAppTriggerCatalog $whatsAppTriggerCatalog;
     protected WhatsAppTemplateRegistryService $whatsAppTemplateRegistry;
 
-    public function __construct()
+    public function __construct(private ?ControlPlaneSubscriptionService $subscriptionService = null)
     {
         $this->profileDb = db_connect();
         $this->settingsModel = new SettingsModel($this->profileDb);
@@ -109,12 +109,18 @@ class Settings extends BaseController
     private function subscriptionContext(int $clinicId): array
     {
         $plans = new PlanModel();
-        $subscription = (new ClinicSubscriptionModel())->where('clinic_id', $clinicId)->where('status', 'active')->first();
+        $subscription = (new ClinicSubscriptionModel())->getNormalizedSubscription($clinicId);
+        $latest = (new PlanRequestModel())->where('clinic_id', $clinicId)
+            ->orderBy('created_at', 'DESC')->orderBy('id', 'DESC')->first();
+        if ($latest) {
+            // Inactive plans remain part of the request record, outside the active picker.
+            $latest['target_name'] = $plans->find((int) $latest['requested_plan_id'])['name'] ?? null;
+        }
         return [
             'subscription' => $subscription,
             'subscription_plan' => $subscription ? $plans->find($subscription['plan_id']) : null,
             'plans' => $plans->where('status', 'active')->orderBy('name', 'ASC')->findAll(),
-            'latest_plan_request' => (new PlanRequestModel())->where('clinic_id', $clinicId)->orderBy('created_at', 'DESC')->first(),
+            'latest_plan_request' => $latest,
         ];
     }
 
@@ -173,15 +179,18 @@ class Settings extends BaseController
 
     public function requestPlan()
     {
-        $result = (new ControlPlaneSubscriptionService())->requestTenantPlan(
+        $result = ($this->subscriptionService ?? new ControlPlaneSubscriptionService())->requestTenantPlan(
             $this->request->getPost('plan_id'),
             $this->request->getPost('duration') ?? 'monthly',
             $this->request->getPost('reason')
         );
         if (!$result['success']) {
-            return redirect()->to('/settings')->with('error', lang('UI.subscriptionCode_' . $result['code']));
+            $message = $result['code'] === 'commit_uncertain'
+                ? lang('UI.settingsPlanRequestUncertain')
+                : lang('UI.subscriptionCode_' . $result['code']);
+            return redirect()->to('/settings?tab=subscription')->with('error', $message);
         }
-        return redirect()->to('/settings')->with('success', lang('Studio.noticePlanRequested'));
+        return redirect()->to('/settings?tab=subscription')->with('success', lang('Studio.noticePlanRequested'));
     }
 
     public function updateClinic()

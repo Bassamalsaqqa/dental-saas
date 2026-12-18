@@ -257,6 +257,7 @@ return [
     'settingsSaveChanges' => 'Save Changes',
     'settingsSubscriptionDesc' => 'Review and upgrade your plan',
     'settingsCurrentPlan' => 'Current Plan',
+    'settingsPlanRequestUncertain' => 'We could not confirm your request. Compare the latest request below with the plan, duration and time you submitted. It may be another request. If you are unsure, contact support before submitting again.',
     'settingsLatestRequest' => 'Latest Request',
     'settingsNoPlanRequestsYet' => 'No plan requests yet.',
     'settingsRequestNewPlan' => 'Request a new plan',
