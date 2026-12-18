@@ -1216,7 +1216,7 @@ return [
     'clinicAdminCode_admin_role_missing' => 'No clinic administrator role found in the system.',
     'clinicAdminCode_staff_role_missing' => 'No staff role found for demotion.',
     'clinicAdminCode_role_resolution_failed' => 'Failed to resolve required role definitions.',
-    'clinicAdminCode_commit_uncertain' => 'We could not confirm the restoration. Check the clinic administrator and audit history before trying again.',
+    'clinicAdminCode_commit_uncertain' => 'We could not confirm the administrator change. Check the clinic administrator and audit history before trying again.',
     'clinicAdminCode_system_error' => 'An unexpected error occurred while processing the clinic administrator request.',
     'subscriptionCode_plan_request_created' => 'Plan request created.',
     'subscriptionCode_plan_request_rejected' => 'Plan request rejected.',

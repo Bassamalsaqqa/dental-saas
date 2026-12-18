@@ -60,7 +60,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->plan = (int) $this->db->insertID();
         foreach ([$this->clinicA, $this->clinicB] as $clinic) {
             $this->db->table('clinic_subscriptions')->insert(['clinic_id' => $clinic, 'plan_id' => $this->plan,
-                'status' => 'active', 'start_at' => date('Y-m-d H:i:s', time() - 3600), 'end_at' => null]);
+                'status' => 'active', 'start_at' => gmdate('Y-m-d H:i:s', time() - 3600), 'end_at' => null]);
         }
         $this->login();
     }
@@ -303,19 +303,32 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         }
     }
 
-    public static function restoreFailures(): iterable
+    public static function administratorFailures(): iterable
     {
-        foreach (['begin', 'status', 'commit', 'lost', 'caller', 'foreign'] as $fault) {
-            yield $fault => [$fault];
+        foreach (['assign', 'replace', 'restore'] as $operation) {
+            foreach (['begin', 'status', 'commit', 'lost', 'caller', 'foreign', 'audit', 'depth',
+                'rollback_false', 'rollback_throw', 'denial_false', 'denial_throw', 'commit_throw'] as $fault) {
+                yield "$operation $fault" => [$operation, $fault];
+            }
         }
     }
 
-    #[DataProvider('restoreFailures')]
-    public function testRestoreTransactionBoundary(string $fault): void
+    #[DataProvider('administratorFailures')]
+    public function testAdministratorTransactionBoundary(string $operation, string $fault): void
     {
         $operator = $this->platformOperator();
-        $this->prepareRestoreMembership($this->target, 'inactive');
-        $this->designateMember($this->target);
+        $denied = str_starts_with($fault, 'denial_');
+        $candidate = $this->target;
+        if ($operation === 'restore') {
+            $this->prepareRestoreMembership($candidate, 'inactive');
+            $this->designateMember($candidate);
+        } elseif ($operation === 'replace') {
+            self::assertTrue((new ClinicAdminLifecycleService())->assignAdministrator($this->clinicA, $candidate, $operator)['success']);
+            $candidate = $this->user('replacement');
+            $this->member($this->clinicA, $candidate, $this->staffRole);
+        } elseif ($denied) {
+            $this->designateMember($candidate);
+        }
         $before = $this->adminSnapshot($this->db, $operator);
         $methods = ['transBegin', 'transCommit', 'transRollback'];
         $writer = $this->getMockBuilder(Connection::class)->setConstructorArgs([config('Database')->tests])
@@ -323,9 +336,15 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->aliasDriverTypes($writer);
         $calls = [];
         foreach ($methods as $method) {
-            $writer->method($method)->willReturnCallback(static function () use ($method, &$calls, $writer, $fault): bool {
+            $writer->method($method)->willReturnCallback(static function () use ($method, &$calls, $writer, &$fault): bool {
                 $calls[] = $method;
-                if (($method === 'transBegin' && $fault === 'begin') || ($method === 'transCommit' && $fault === 'commit')) {
+                if ($method === 'transRollback' && str_ends_with($fault, '_throw')) {
+                    throw new \RuntimeException('Rollback unavailable');
+                }
+                if ($method === 'transRollback' && str_ends_with($fault, '_false')) {
+                    return false;
+                }
+                if (($method === 'transBegin' && $fault === 'begin') || ($method === 'transCommit' && in_array($fault, ['commit', 'commit_throw'], true))) {
                     return false;
                 }
                 $result = (new \ReflectionMethod(Connection::class, $method))->invoke($writer);
@@ -341,17 +360,19 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             public function logEvent(string $eventType, array $context = [], bool $failClosed = false): bool
             {
                 $result = parent::logEvent($eventType, $context, $failClosed);
-                ($this->observe)($failClosed);
-                return $result;
+                return ($this->observe)($failClosed) && $result;
             }
         };
         $observations = [];
-        $audit->observe = function (bool $strict) use (&$observations, $operator, $writer, $fault): void {
+        $audit->observe = function (bool $strict) use (&$observations, $operator, $writer, $fault): bool {
             $observations[] = [$strict, $writer->transDepth, $this->adminSnapshot($writer, $operator),
                 $this->adminSnapshot($this->db, $operator)];
             if ($fault === 'status') {
                 $writer->handleTransStatus();
+            } elseif ($fault === 'depth') {
+                $writer->transBegin();
             }
+            return $fault !== 'audit' && !str_starts_with($fault, 'rollback_');
         };
         // Bind every real model created by the service to the instrumented driver for this call only.
         $pool = new \ReflectionProperty(Database::class, 'instances');
@@ -369,11 +390,18 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                     $this->auditService = $audit;
                 }
             };
-            $result = $service->restoreAdministrator($this->clinicA, $this->target, $operator,
-                expectedDesignatedAdminUserId: $this->target);
-            $uncertain = in_array($fault, ['commit', 'lost'], true);
+            $expectedId = $denied ? $operator : $this->target;
+            $result = match ($operation) {
+                'assign' => $service->assignAdministrator($this->clinicA, $candidate, $operator),
+                'replace' => $service->replaceAdministrator($this->clinicA, $candidate, $operator,
+                    'demote_to_staff', expectedCurrentAdminUserId: $expectedId),
+                'restore' => $service->restoreAdministrator($this->clinicA, $candidate, $operator,
+                    expectedDesignatedAdminUserId: $expectedId),
+            };
+            $uncertain = in_array($fault, ['commit', 'lost', 'commit_throw'], true);
             self::assertFalse($result['success']);
-            self::assertSame($uncertain ? 'commit_uncertain' : 'system_error', $result['code']);
+            $code = $denied ? ($operation === 'assign' ? 'already_assigned' : 'stale_state') : 'system_error';
+            self::assertSame($uncertain ? 'commit_uncertain' : $code, $result['code']);
             if ($uncertain) {
                 $language = service('language');
                 $originalLocale = $language->getLocale();
@@ -389,26 +417,40 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             self::assertSame(match ($fault) {
                 'caller', 'foreign' => [],
                 'begin' => ['transBegin'],
-                'status' => ['transBegin', 'transRollback'],
-                'commit' => ['transBegin', 'transCommit', 'transRollback'],
+                'depth' => ['transBegin', 'transBegin', 'transRollback'],
+                default => ['transBegin', 'transRollback'],
+                'commit', 'commit_throw' => ['transBegin', 'transCommit', 'transRollback'],
                 'lost' => ['transBegin', 'transCommit'],
             }, $calls);
             self::assertSame((int) ($fault === 'caller'), $writer->transDepth);
-            self::assertCount((int) ($uncertain || $fault === 'status'), $observations);
+            self::assertCount((int) (!$denied && !in_array($fault, ['caller', 'foreign', 'begin'], true)), $observations);
             if ($observations) {
                 [$strict, $depth, $pending, $visible] = $observations[0];
                 self::assertTrue($strict);
                 self::assertSame(1, $depth);
                 self::assertSame($before, $visible);
-                $event = $this->assertAdminEvent($before, $pending, $operator, 'clinic_admin_restored',
-                    "/controlplane/clinics/$this->clinicA/admin/restore", 'POST');
-                $this->assertAdminMetadata($event, $this->target, 'Restored by control-plane operator');
-                $this->assertAdministratorRows($before, $pending, $this->target,
-                    [$this->target => $this->systemRole('practice_manager')], 'inactive');
+                $verb = ['assign' => 'Assigned', 'replace' => 'Replaced', 'restore' => 'Restored'][$operation];
+                $event = $this->assertAdminEvent($before, $pending, $operator, 'clinic_admin_' . strtolower($verb),
+                    "/controlplane/clinics/$this->clinicA/admin/$operation", 'POST');
+                $this->assertAdminMetadata($event, $candidate, "$verb by control-plane operator");
+                $roles = [$candidate => $this->systemRole('practice_manager')];
+                if ($operation === 'replace') {
+                    $roles[$this->target] = (int) $service->resolveStaffRole()['id'];
+                }
+                $this->assertAdministratorRows($before, $pending, $candidate, $roles,
+                    $operation === 'restore' ? 'inactive' : 'active');
             }
             $expected = $fault === 'lost' ? $pending : $before;
             self::assertSame($expected, $this->adminSnapshot($this->db, $operator));
             self::assertSame($expected, $this->adminSnapshot($writer, $operator));
+            if ($denied || str_contains($fault, 'rollback') || in_array($fault, ['commit_throw', 'depth'], true)) {
+                self::assertFalse($writer->transStatus());
+                $fault = 'recovered';
+                $writer->resetTransStatus();
+                self::assertTrue($writer->transBegin());
+                self::assertTrue($writer->transCommit());
+                self::assertSame(0, $writer->transDepth);
+            }
         } finally {
             $pool->setValue(null, $original);
             if ($writer->transDepth > 0) {
@@ -971,6 +1013,29 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertSame([], $roles);
     }
 
+    public function testRestoreStandingLockErrorClassification(): void
+    {
+        foreach ([1020, 1205] as $code) {
+            $db = $this->createMock(Connection::class);
+            $db->expects(self::once())->method('error')->willReturn(['code' => $code]);
+            $failure = new \RuntimeException('Synthetic locking read failure');
+            $subscriptions = $this->createMock(\App\Models\ClinicSubscriptionModel::class);
+            $subscriptions->expects(self::once())->method('withoutTenantScope')->willReturnSelf();
+            $subscriptions->expects(self::once())->method('getCurrentSubscription')->with($this->clinicA)->willReturn(null);
+            $subscriptions->expects(self::once())->method('lockCurrentSubscription')->with($this->clinicA)->willThrowException($failure);
+            $guard = new \App\Services\PlanGuard($db);
+            (new \ReflectionProperty($guard, 'subscriptionModel'))->setValue($guard, $subscriptions);
+            try {
+                $result = $guard->administratorSeatDenial($this->clinicA);
+                self::assertSame(1020, $code);
+                self::assertSame('subscription_inactive', $result);
+            } catch (\RuntimeException $caught) {
+                self::assertSame(1205, $code);
+                self::assertSame($failure, $caught);
+            }
+        }
+    }
+
     public function testRestoreStandingAfterConcurrentSubscriptionChange(): void
     {
         $other = Database::connect('tests', false);
@@ -980,6 +1045,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$this->clinicA]);
             $row = $this->db->table('clinic_subscriptions')->where('clinic_id', $this->clinicA)->get()->getRowArray();
             self::assertSame('active', $row['status']);
+            self::assertTrue(\App\Models\ClinicSubscriptionModel::evaluateStanding($row)['is_valid']);
             self::assertTrue($other->table('clinic_subscriptions')->where('id', $row['id'])->update(['status' => 'paused']));
             self::assertSame('subscription_inactive', $guard->administratorSeatDenial($this->clinicA));
         } finally {

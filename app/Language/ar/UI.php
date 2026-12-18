@@ -1210,7 +1210,7 @@ return [
     'clinicAdminCode_admin_role_missing' => 'لم يتم العثور على دور مسؤول العيادة في النظام.',
     'clinicAdminCode_staff_role_missing' => 'لم يتم العثور على دور موظف لخفض الرتبة.',
     'clinicAdminCode_role_resolution_failed' => 'فشل في تحديد أدوار النظام المطلوبة.',
-    'clinicAdminCode_commit_uncertain' => 'تعذر تأكيد استعادة صلاحيات المسؤول. تحقق من مسؤول العيادة وسجل التدقيق قبل إعادة المحاولة.',
+    'clinicAdminCode_commit_uncertain' => 'تعذر تأكيد تغيير مسؤول العيادة. تحقق من مسؤول العيادة وسجل التدقيق قبل إعادة المحاولة.',
     'clinicAdminCode_system_error' => 'حدث خطأ غير متوقع أثناء معالجة طلب مسؤول العيادة.',
     'subscriptionCode_plan_request_created' => 'تم إنشاء طلب الخطة.',
     'subscriptionCode_plan_request_rejected' => 'تم رفض طلب الخطة.',

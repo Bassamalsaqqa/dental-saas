@@ -9,6 +9,7 @@ use App\Models\SettingsModel;
 use App\Models\UserModel;
 use App\Services\ControlPlaneAuditService;
 use App\Services\PermissionService;
+use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 
 class ClinicAdminLifecycleService
@@ -546,6 +547,56 @@ class ClinicAdminLifecycleService
         return null;
     }
 
+    private function beginMutation(BaseConnection $db, bool &$owned): void
+    {
+        foreach ([$this->clinicModel, $this->clinicUserModel, $this->settingsModel, $this->roleModel,
+            $this->userModel, $this->auditService->getAuditModel()] as $model) {
+            if ($model->db !== $db) {
+                throw new \RuntimeException('Administrator connection mismatch.');
+            }
+        }
+        if ($db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
+            throw new \RuntimeException('Administrator change requires its own transaction.');
+        }
+        $owned = true;
+        if ($db->transDepth !== 1) {
+            throw new \RuntimeException('Administrator transaction unavailable.');
+        }
+    }
+
+    private function commitMutation(BaseConnection $db, bool $audited, bool &$committing): void
+    {
+        if (!$audited || !$db->transStatus() || $db->transDepth !== 1) {
+            throw new \RuntimeException('Administrator transaction failed.');
+        }
+        // A lost acknowledgement may follow a durable commit. Never replay this write.
+        $committing = true;
+        if (!$db->transCommit() || $db->transDepth !== 0 || !$db->transStatus()) {
+            throw new \RuntimeException('Administrator commit unconfirmed.');
+        }
+    }
+
+    private function rollbackMutation(BaseConnection $db): void
+    {
+        try {
+            if ($db->transRollback() && $db->transDepth === 0) {
+                return;
+            }
+        } catch (\Throwable) {
+            // Retire the socket below without masking the original outcome.
+        }
+        log_message('error', 'CLINIC_ADMIN_ROLLBACK_FAILED');
+        try {
+            $db->close();
+            if ($db->transDepth > 0) {
+                // CI close retains depth. Reconnect abandons the lost transaction.
+                $db->reconnect();
+            }
+        } catch (\Throwable) {
+            log_message('error', 'CLINIC_ADMIN_CONNECTION_RETIREMENT_FAILED');
+        }
+    }
+
     /**
      * Assign a user as designated clinic administrator for an unassigned clinic.
      * Assign is for unassigned clinics ONLY; it must not double as replace (Finding 3).
@@ -579,9 +630,9 @@ class ClinicAdminLifecycleService
 
         $adminRole = $this->resolveAdminRole();
         $db = Database::connect();
-        $db->transBegin();
-
+        $owned = $committing = false;
         try {
+            $this->beginMutation($db, $owned);
             // Row-level lock on the clinic record to serialize administrative mutations (Finding 3)
             $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId]);
 
@@ -594,7 +645,6 @@ class ClinicAdminLifecycleService
             // Check if an explicit primary administrator is already assigned to this clinic
             $designatedAdminId = $this->getDesignatedAdminUserId($clinicId);
             if ($designatedAdminId > 0) {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'already_assigned',
@@ -609,7 +659,6 @@ class ClinicAdminLifecycleService
                 if ($userId !== $fallbackUserId) {
                     // A different user is being assigned while an unconfirmed legacy fallback exists.
                     // Must use Replace Administrator to specify previous manager handling.
-                    $db->transRollback();
                     return [
                         'success' => false,
                         'code' => 'fallback_conflict',
@@ -626,7 +675,6 @@ class ClinicAdminLifecycleService
             )->getRowArray();
 
             if (!$targetMembership) {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'cross_clinic_forbidden',
@@ -636,7 +684,6 @@ class ClinicAdminLifecycleService
 
             // Revalidate active status on locked row inside transaction (Fix 3)
             if (($targetMembership['status'] ?? '') !== 'active') {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'inactive_membership_forbidden',
@@ -657,7 +704,7 @@ class ClinicAdminLifecycleService
             $this->setDesignatedAdminUserId($clinicId, $userId);
 
             // Audit with explicit actor and transactional fail-closed enforcement (Finding 3)
-            $this->auditService->logEvent('clinic_admin_assigned', [
+            $audited = $this->auditService->logEvent('clinic_admin_assigned', [
                 'actor_user_id' => $actorUserId,
                 'route' => "/controlplane/clinics/{$clinicId}/admin/assign",
                 'method' => 'POST',
@@ -672,21 +719,20 @@ class ClinicAdminLifecycleService
                 ],
             ], failClosed: true);
 
-            $db->transCommit();
+            $this->commitMutation($db, $audited, $committing);
 
             return [
                 'success' => true,
                 'code' => 'admin_assigned',
                 'message' => "Administrator successfully assigned to {$clinic['name']}.",
             ];
-        } catch (\Throwable $e) {
-            $db->transRollback();
-            log_message('error', 'CLINIC_ADMIN_ASSIGN_FAILED');
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'message' => 'An unexpected error occurred while assigning the clinic administrator. Please try again.',
-            ];
+        } catch (\Throwable) {
+            log_message('error', $committing ? 'CLINIC_ADMIN_ASSIGN_COMMIT_UNCERTAIN' : 'CLINIC_ADMIN_ASSIGN_FAILED');
+            return ['success' => false, 'code' => $committing ? 'commit_uncertain' : 'system_error'];
+        } finally {
+            if ($owned && $db->transDepth > 0) {
+                $this->rollbackMutation($db);
+            }
         }
     }
 
@@ -747,9 +793,9 @@ class ClinicAdminLifecycleService
         $staffRole = $this->resolveStaffRole();
 
         $db = Database::connect();
-        $db->transBegin();
-
+        $owned = $committing = false;
         try {
+            $this->beginMutation($db, $owned);
             // Row-level lock on the clinic record to serialize administrative mutations (Finding 3 & 4)
             $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId]);
 
@@ -766,7 +812,6 @@ class ClinicAdminLifecycleService
             )->getRowArray();
 
             if (!$targetMembership) {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'cross_clinic_forbidden',
@@ -776,7 +821,6 @@ class ClinicAdminLifecycleService
 
             // Revalidate active status on locked row inside transaction (Fix 3)
             if (($targetMembership['status'] ?? '') !== 'active') {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'inactive_membership_forbidden',
@@ -792,7 +836,6 @@ class ClinicAdminLifecycleService
                 $expectedId = (int) $expectedCurrentAdminUserId;
                 $actualId = $previousUserId !== null ? (int) $previousUserId : 0;
                 if ($expectedId !== $actualId) {
-                    $db->transRollback();
                     return [
                         'success' => false,
                         'code' => 'stale_state',
@@ -802,7 +845,6 @@ class ClinicAdminLifecycleService
             }
 
             if ($previousUserId === $newUserId) {
-                $db->transRollback();
                 return ['success' => false, 'code' => 'already_admin', 'message' => 'The selected user is already the administrator of this clinic.'];
             }
 
@@ -850,7 +892,7 @@ class ClinicAdminLifecycleService
             $this->setDesignatedAdminUserId($clinicId, $newUserId);
 
             // Audit with explicit actor and transactional fail-closed enforcement (Finding 3)
-            $this->auditService->logEvent('clinic_admin_replaced', [
+            $audited = $this->auditService->logEvent('clinic_admin_replaced', [
                 'actor_user_id' => $actorUserId,
                 'route' => "/controlplane/clinics/{$clinicId}/admin/replace",
                 'method' => 'POST',
@@ -866,21 +908,20 @@ class ClinicAdminLifecycleService
                 ],
             ], failClosed: true);
 
-            $db->transCommit();
+            $this->commitMutation($db, $audited, $committing);
 
             return [
                 'success' => true,
                 'code' => 'admin_replaced',
                 'message' => "Administrator successfully replaced for {$clinic['name']}.",
             ];
-        } catch (\Throwable $e) {
-            $db->transRollback();
-            log_message('error', 'CLINIC_ADMIN_REPLACE_FAILED');
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'message' => 'An unexpected error occurred while replacing the clinic administrator. Please try again.',
-            ];
+        } catch (\Throwable) {
+            log_message('error', $committing ? 'CLINIC_ADMIN_REPLACE_COMMIT_UNCERTAIN' : 'CLINIC_ADMIN_REPLACE_FAILED');
+            return ['success' => false, 'code' => $committing ? 'commit_uncertain' : 'system_error'];
+        } finally {
+            if ($owned && $db->transDepth > 0) {
+                $this->rollbackMutation($db);
+            }
         }
     }
 
@@ -921,19 +962,7 @@ class ClinicAdminLifecycleService
         $db = Database::connect();
         $owned = $committing = false;
         try {
-            foreach ([$this->clinicModel, $this->clinicUserModel, $this->settingsModel, $this->roleModel,
-                $this->userModel, $this->auditService->getAuditModel()] as $model) {
-                if ($model->db !== $db) {
-                    throw new \RuntimeException('Restore connection mismatch.');
-                }
-            }
-            if ($db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
-                throw new \RuntimeException('Restore requires its own transaction.');
-            }
-            $owned = true;
-            if ($db->transDepth !== 1) {
-                throw new \RuntimeException('Restore transaction unavailable.');
-            }
+            $this->beginMutation($db, $owned);
             // Row-level lock on the clinic record to serialize administrative mutations (Finding 3 & 4)
             $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId]);
 
@@ -945,7 +974,6 @@ class ClinicAdminLifecycleService
 
             $designatedUserId = $settingRow ? (int) ($settingRow['setting_value'] ?? 0) : 0;
             if ($designatedUserId <= 0) {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'no_designated_admin',
@@ -955,7 +983,6 @@ class ClinicAdminLifecycleService
 
             // Restore must repair ONLY the designated administrator (Finding 4)
             if ($designatedUserId !== $userId) {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'target_mismatch',
@@ -965,7 +992,6 @@ class ClinicAdminLifecycleService
 
             // Concurrency / Stale Designated Admin Check (Finding 4)
             if ($expectedDesignatedAdminUserId !== null && (int) $expectedDesignatedAdminUserId !== $designatedUserId) {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'stale_state',
@@ -976,13 +1002,11 @@ class ClinicAdminLifecycleService
             // Lock and re-read user account status inside transaction (Fix 3)
             $userRow = $db->query('SELECT * FROM users WHERE id = ? FOR UPDATE', [$userId])->getRowArray();
             if (!$userRow) {
-                $db->transRollback();
                 return ['success' => false, 'code' => 'user_not_found', 'message' => 'User not found.'];
             }
 
             // Global Account Activation Decoupling (Finding 1)
             if ((int) ($userRow['active'] ?? 0) !== 1) {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'account_disabled',
@@ -991,7 +1015,6 @@ class ClinicAdminLifecycleService
             }
 
             if ($this->permissionService->isSuperAdmin($userId)) {
-                $db->transRollback();
                 return ['success' => false, 'code' => 'superadmin_forbidden', 'message' => 'Super Admin cannot be assigned as clinic administrator.'];
             }
 
@@ -1005,7 +1028,6 @@ class ClinicAdminLifecycleService
             if (($membership['status'] ?? null) !== 'active') {
                 $denial = (new PlanGuard($db))->administratorSeatDenial($clinicId);
                 if ($denial !== null) {
-                    $db->transRollback();
                     return ['success' => false, 'code' => $denial];
                 }
             }
@@ -1053,32 +1075,20 @@ class ClinicAdminLifecycleService
                 ],
             ], failClosed: true);
 
-            if (!$audited || !$db->transStatus() || $db->transDepth !== 1) {
-                throw new \RuntimeException('Restore transaction failed.');
-            }
-            // A lost acknowledgement may follow a durable commit. Never replay this write.
-            $committing = true;
-            if (!$db->transCommit() || $db->transDepth !== 0 || !$db->transStatus()) {
-                throw new \RuntimeException('Restore commit unconfirmed.');
-            }
+            $this->commitMutation($db, $audited, $committing);
 
             return [
                 'success' => true,
                 'code' => 'admin_restored',
                 'message' => "Administrator successfully restored for {$clinic['name']}.",
             ];
-        } catch (\Throwable $e) {
-            if ($owned && $db->transDepth > 0) {
-                try {
-                    if (!$db->transRollback() || $db->transDepth !== 0) {
-                        log_message('error', 'CLINIC_ADMIN_RESTORE_ROLLBACK_FAILED');
-                    }
-                } catch (\Throwable) {
-                    log_message('error', 'CLINIC_ADMIN_RESTORE_ROLLBACK_FAILED');
-                }
-            }
+        } catch (\Throwable) {
             log_message('error', $committing ? 'CLINIC_ADMIN_RESTORE_COMMIT_UNCERTAIN' : 'CLINIC_ADMIN_RESTORE_FAILED');
             return ['success' => false, 'code' => $committing ? 'commit_uncertain' : 'system_error'];
+        } finally {
+            if ($owned && $db->transDepth > 0) {
+                $this->rollbackMutation($db);
+            }
         }
     }
 
