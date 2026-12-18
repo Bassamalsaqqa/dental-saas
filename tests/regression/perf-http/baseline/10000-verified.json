@@ -1,0 +1,35 @@
+{
+  "hashes": {
+    "patients": [
+      "a90f5c58a8a4adf52d4954c73629e1cab6aa41ed47baea1a5d3813bd48e23f37",
+      "2ed40e29bc1cfddbea13cfc23e54edb11aa8848c27fa50b94ac1ad70f184360c"
+    ],
+    "suppliers": [
+      "8e37212d8ee6221d5f43d4c5fadf9af47502ce9221594e58446df95fe975fd58",
+      "923e26cd9ccbad090db2b4915b7eed0a9473153bf5fbf15a2b77ff87497b7873"
+    ],
+    "appointments": [
+      "56f3b3ebadbf5577b75708b81604b70d1fbbe923f1cd972c6335bdc4441474d9",
+      "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    ],
+    "finances": [
+      "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    ],
+    "provider_payouts": [
+      "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    ],
+    "finance_payments": [
+      "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    ],
+    "provider_payout_payments": [
+      "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    ]
+  },
+  "patients": 10000,
+  "suppliers": 10000,
+  "visits": 305
+}

@@ -2,6 +2,12 @@
 
 ## Revision B · December 17
 
+### PERF-01 F16/F17 · December 18 · First authenticated HTTP tranche
+
+- Measured unchanged 09f7476d. [Method and scope](../tests/regression/perf-http/README.md) and [numeric cells](../tests/regression/perf-http/baseline/summary.json) with adjacent raw samples and verified snapshot hashes. Two private stopped-donor copies, exact disposable preflight, real session login and randomized form CSRF. Four setup attempts stopped before sampling while diagnosing login. All 16 cells completed with 30 successes each, zero DBQuery errors. Scoped business snapshots unchanged, both services stopped and verified scratch retired. Four offline aggregation/shutdown tests, PHP lint, serial SaaS guardrails and diff checks passed.
+- F17 first priority by warm median wall time. At 100 vs 10,000 suppliers the first 100 rows took 31.6 vs 376.6 ms (p95 38.0 vs 866.4), 20 queries each, peak 4 vs 26 MiB. F16 default and timeline both issued 83 queries and returned about 269 vs 793 kB for 24 vs 305 visits. Large warm medians 89.5 and 101.6 ms. Ordered timeline cursor walk, directory first/last pages, zero balances and foreign sentinel checked.
+- Shared host with noisy tails, loopback only, appointment-only history, supplier-only directory because guest payouts would require finance writes. No browser, mobile, field, 2,000-patient or 20-task completion claim. PERF-01 remains open. Next bounded work is a separate review of provider-live process cleanup after host exhaustion, then broaden F17 coverage using an authorized existing mixed fixture before changing query behavior.
+
 ### Global role initialization · December 18 · Local verification
 
 - e97f045a from clean 48bc3a2f. The nullable clinic and slug index allows duplicate global slugs. Control Plane create and rename, sync and explicit edits by slug share a five-second MySQLi advisory lock on the writing connection before the transaction, including empty bootstrap. Locked reads reject ambiguous identities. Only the verified new role gets defaults. Existing omissions and denials survive metadata repair.
