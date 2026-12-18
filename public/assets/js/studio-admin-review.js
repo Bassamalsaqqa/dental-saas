@@ -46,7 +46,10 @@
         list.parentElement.scrollTop = 0;
     }
 
+    const ready = [];
     for (const form of document.querySelectorAll(selector)) {
+        const submit = form.querySelector('button[data-review-enable]');
+        if (!submit) continue;
         const source = form.closest('dialog');
         const action = form.action;
         const route = new URL(action).pathname.match(/\/(users|clinics)\/(\d+)\/admin\/(\w+)$/);
@@ -116,7 +119,14 @@
             const button = event.submitter;
             const ticket = approval;
             approval = null;
-            const current = snapshot(button);
+            // A failed snapshot must never fall through to native submission.
+            let current;
+            try {
+                current = snapshot(button);
+            } catch {
+                event.preventDefault();
+                return changed();
+            }
             if (ticket && ticket.form === form && ticket.button === button && current &&
                 ticket.key === current.key && ticket.option === current.option) return;
             event.preventDefault();
@@ -128,6 +138,7 @@
             pending = {...current, form, source, button, trigger: button || document.activeElement, snapshot, changed};
             show(title, current.rows);
         });
+        ready.push({form, submit});
     }
 
     // A close event is queued and can arrive after a synchronous reopen.
@@ -157,4 +168,11 @@
             approval = null;
         }
     });
+
+    // Only server-eligible forms become POST forms after both handlers are installed.
+    for (const {form, submit} of ready) {
+        form.querySelector('[data-review-unavailable]').hidden = true;
+        form.method = 'post';
+        submit.disabled = false;
+    }
 })();

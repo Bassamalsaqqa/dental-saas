@@ -4,10 +4,10 @@
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('node:child_process');
 const assert = require('node:assert/strict');
-const modes = ['assign', 'fallback', 'replace', 'other', 'restore'];
+const modes = ['assign', 'fallback', 'replace', 'other', 'restore', 'outside'];
 const choices = ['demote_to_staff', 'keep_role', 'deactivate_membership'];
 
-async function exercise(browser, locale, state, width) {
+async function exercise(browser, locale, state, width, missing = false) {
     const html = execFileSync('php', ['tests/regression/administrator/render.php', locale, state], {encoding:'utf8'});
     assert(!/Warning:|Fatal error:/.test(html));
     const page = await browser.newPage({viewport:{width, height:800}, serviceWorkers:'block', offline:true});
@@ -16,6 +16,7 @@ async function exercise(browser, locale, state, width) {
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => {
         const url = new URL(route.request().url());
+        if (missing && url.pathname.endsWith('/studio-admin-review.js')) return route.abort();
         if (url.origin === 'https://localhosttests' && /^\/assets\/(css|js)\/studio[-\w]*\.(css|js)$/.test(url.pathname)) {
             return route.fulfill({path:'public' + url.pathname});
         }
@@ -40,9 +41,11 @@ async function exercise(browser, locale, state, width) {
     const proceed = review.locator('[data-clinic-proceed],[data-account-proceed]');
     const enter = async locator => { await locator.focus(); await page.keyboard.press('Enter'); };
     const accepted = () => page.evaluate(() => events.filter(e => !e.blocked));
-    for (const mode of profile ? modes : [state]) {
+    for (const item of profile ? modes : [state]) {
+        const outside = item === 'outside';
+        const mode = outside ? 'restore' : item;
         const replacement = ['other','replace'].includes(mode);
-        const id = profile ? 'membership-' + (51 + modes.indexOf(mode))
+        const id = outside ? 'restore-clinic-76' : profile ? 'membership-' + (51 + modes.indexOf(item))
             : 'clinic-admin-' + (mode === 'fallback' ? 'assign' : mode);
         const launcher = page.locator('[data-dialog="' + id + '"]').first();
         await enter(launcher);
@@ -55,6 +58,23 @@ async function exercise(browser, locale, state, width) {
             s.dispatchEvent(new Event('change',{bubbles:true}));
         });
         assert(await source.evaluate(d => d.scrollWidth <= d.clientWidth + 1));
+        if (missing) {
+            assert.equal(await form.getAttribute('method'), 'dialog');
+            assert(await button.isDisabled());
+            const notice = form.locator('[role=status][data-review-unavailable]');
+            assert(await notice.isVisible());
+            assert.equal(/[\u0600-\u06ff]/.test(await notice.textContent()), locale === 'ar');
+            await button.evaluate(b => b.click());
+            if (profile) await form.locator('[name=reason]').press('Enter');
+            else if (mode !== 'restore') await form.locator('select').press('Enter');
+            assert.equal(await page.evaluate(() => events.length), 0);
+            assert(!(await review.isVisible()));
+            await source.evaluate(d => d.close());
+            await page.waitForFunction(id => document.activeElement.dataset.dialog === id, id);
+            continue;
+        }
+        assert.equal(await form.getAttribute('method'), 'post');
+        assert(!(await form.locator('[data-review-unavailable]').isVisible()));
         await button.evaluate(b => { b.name = 'intent'; b.value = 'reviewed'; });
         for (const choice of replacement ? choices : [null]) {
             if (choice) await form.locator('[value="' + choice + '"]').check();
@@ -78,7 +98,7 @@ async function exercise(browser, locale, state, width) {
                     check(values.includes(caption) && values.includes(ui[choice]) && !values.includes(choice), 'selected terms');
                 }
                 check(!dialog.querySelector('dd *') && dialog.scrollWidth <= dialog.clientWidth + 1, 'review fit and text');
-            }, {mode,choice,profile,clinic:profile ? 71 + modes.indexOf(mode) : 71,locale});
+            }, {mode,choice,profile,clinic:profile ? 71 + modes.indexOf(item) : 71,locale});
             await page.keyboard.press('Escape');
             await review.waitFor({state:'hidden'});
             assert(await button.evaluate(b => b === document.activeElement));
@@ -95,7 +115,7 @@ async function exercise(browser, locale, state, width) {
             assert.equal(fields.fixture_nonce,'refreshed');
             assert.equal(fields.intent,'reviewed');
             if (profile) {
-                assert.equal(fields.clinic_id, String(71 + modes.indexOf(mode)));
+                assert.equal(fields.clinic_id, String(71 + modes.indexOf(item)));
                 assert.equal(fields.reason, 'سبب <reason>');
                 assert(expected.action.endsWith('/users/41/admin/' + (mode === 'restore' ? 'restore' : 'designate')));
             } else {
@@ -116,7 +136,7 @@ async function exercise(browser, locale, state, width) {
             continue;
         }
         if (mode === 'replace') await staleChecks(form, review, profile);
-        if (profile && mode === 'restore') {
+        if (profile && mode === 'restore' && !outside) {
             const unrelated = source.locator('form[action$="/remove"]');
             await unrelated.locator('button').press('Enter');
             assert.equal(await review.locator('h2').textContent(), await unrelated.getAttribute('data-account-confirm'));
@@ -236,6 +256,10 @@ async function staleChecks(form, review, profile) {
         const session = await browser.newBrowserCDPSession();
         const {processInfo} = await session.send('SystemInfo.getProcessInfo');
         pid = processInfo.find(process => process.type === 'browser').id;
+        for (const locale of ['en','ar']) for (const state of ['profile','replace','assign','restore']) {
+            console.log(locale,'missing script',state);
+            await exercise(browser,locale,state,390,true);
+        }
         for (const locale of ['en','ar']) for (const width of [390,820,1366]) {
             for (const state of ['profile','replace','fallback','assign','restore']) {
                 console.log(locale,width,state);

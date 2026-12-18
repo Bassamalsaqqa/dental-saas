@@ -1813,7 +1813,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $before = $snapshot();
         $page = $this->administratorPage($session, 'restore');
         $form = "//dialog[@id='clinic-admin-restore']/form";
-        self::assertSame(1, $page->query("$form//button[@type='submit' and @disabled]")->length);
+        self::assertSame(1, $page->query("$form//button[@type='submit' and @disabled and not(@data-review-enable)]")->length);
         self::assertStringContainsString(lang('UI.clinicAdminAccountDeactivatedHelp', [], $locale), $page->evaluate("string($form)"));
         $baseline = $snapshot();
         $path = "/controlplane/clinics/$clinic";
@@ -2318,9 +2318,16 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $forms = $page->query($selector);
         self::assertSame(1, $forms->length);
         $form = $forms->item(0);
-        self::assertSame('post', strtolower($form->getAttribute('method')));
+        $admin = str_contains($path, '/admin/');
+        self::assertSame($admin ? 'dialog' : 'post', strtolower($form->getAttribute('method')));
         self::assertSame(base_url($path), $form->getAttribute('action'));
-        self::assertSame(1, $page->query('.//button[@type="submit" and not(@disabled or @name or ancestor::fieldset[@disabled])]', $form)->length);
+        if ($admin) {
+            self::assertSame(1, $page->query('.//button[@type="submit" and @disabled and @data-review-enable]', $form)->length);
+            self::assertSame(lang('UI.adminReviewUnavailable', [], $page->evaluate('string(/html/@lang)')),
+                trim($page->evaluate('string(.//*[@data-review-unavailable and @role="status"])', $form)));
+        } else {
+            self::assertSame(1, $page->query('.//button[@type="submit" and not(@disabled or @name or ancestor::fieldset[@disabled])]', $form)->length);
+        }
         $data = [];
         foreach ($page->query('.//*[@name]', $form) as $control) {
             $name = $control->getAttribute('name');

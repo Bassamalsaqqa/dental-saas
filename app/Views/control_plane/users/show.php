@@ -7,7 +7,7 @@
 <p>
 <?= esc(lang('UI.clinicAdminRestoreHelp')) ?>
 </p>
-<form class="studio-form" action="<?= base_url('controlplane/users/'.$accountId.'/admin/restore') ?>" method="post" data-account-confirm="<?= esc(lang('UI.clinicAdminConfirmRestore'),'attr') ?>">
+<form class="studio-form" action="<?= base_url('controlplane/users/'.$accountId.'/admin/restore') ?>" method="dialog" data-account-confirm="<?= esc(lang('UI.clinicAdminConfirmRestore'),'attr') ?>">
 <?= csrf_field() ?>
 <input type="hidden" name="clinic_id" value="<?= $clinicId ?>">
 <input type="hidden" name="expected_designated_admin_id" value="<?= $accountId ?>">
@@ -17,7 +17,8 @@
 </label>
 <input type="text" id="restore-reason-<?= $clinicId ?>" name="reason">
 </div>
-<button class="button primary" type="submit">
+<p class="form-notice" role="status" data-review-unavailable><?= esc(lang('UI.adminReviewUnavailable')) ?></p>
+<button class="button primary" type="submit" disabled data-review-enable>
 <?= esc(lang('UI.restoreAuthority')) ?>
 </button>
 </form>
@@ -248,7 +249,7 @@ $repair = $accountActive && !empty($membership['is_designated_admin']) && empty(
 <?php elseif($designated): ?>
 <?php $restoreForm($clinicId); ?>
 <?php else: ?>
-<form class="studio-form" action="<?= base_url('controlplane/users/'.$accountId.'/admin/designate') ?>" method="post" data-fallback="<?= (int)$fallback ?>" data-account-confirm="<?= esc(lang($fallback?'UI.confirmDesignation':($replacement?'UI.clinicAdminConfirmReplace':'UI.clinicAdminConfirmAssign')),'attr') ?>">
+<form class="studio-form" action="<?= base_url('controlplane/users/'.$accountId.'/admin/designate') ?>" method="dialog" data-fallback="<?= (int)$fallback ?>" data-account-confirm="<?= esc(lang($fallback?'UI.confirmDesignation':($replacement?'UI.clinicAdminConfirmReplace':'UI.clinicAdminConfirmAssign')),'attr') ?>">
 <?= csrf_field() ?>
 <input type="hidden" name="clinic_id" value="<?= $clinicId ?>">
 <input type="hidden" name="expected_admin_id" value="<?= $replacement?$currentAdmin:'' ?>">
@@ -286,7 +287,8 @@ foreach ($previousActions as $value=>$key): ?>
 </label>
 <input type="text" id="designate-reason-<?= $membershipId ?>" name="reason">
 </div>
-<button class="button primary" type="submit">
+<p class="form-notice" role="status" data-review-unavailable><?= esc(lang('UI.adminReviewUnavailable')) ?></p>
+<button class="button primary" type="submit" disabled data-review-enable>
 <?= esc(lang($fallback?'UI.confirmDesignation':'UI.makeAdministrator')) ?>
 </button>
 </form>

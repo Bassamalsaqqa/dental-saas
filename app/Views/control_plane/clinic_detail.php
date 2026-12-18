@@ -2,10 +2,14 @@
 $admin_info=$admin_info??[];$subscription=$subscription??null;$clinicRoute='controlplane/clinics/'.(int)$clinic['id'];$waPolicy=is_array($wa_policy??null)?$wa_policy:[];$waPolicyToggles=is_array($wa_policy_toggles??null)?$wa_policy_toggles:[];$waTriggerCatalog=is_array($wa_trigger_catalog??null)?$wa_trigger_catalog:[];$waGlobalTemplates=is_array($wa_global_templates??null)?$wa_global_templates:[];$waGlobalTriggerTemplates=is_array($waGlobalTemplates['trigger_templates']??null)?$waGlobalTemplates['trigger_templates']:[];$waGlobalTriggerToggles=is_array($waGlobalTemplates['trigger_toggles']??null)?$waGlobalTemplates['trigger_toggles']:[];$clinicSettingsSnapshot=is_array($clinic_settings_snapshot??null)?$clinic_settings_snapshot:[];
 $adminStateLabel=!empty($admin_info['is_fallback'])?lang('UI.legacyAdminCandidate'):lang('UI.'.(['healthy'=>'clinicAdminHealthy','disabled_user'=>'clinicAdminDisabledUser','inactive_membership'=>'clinicAdminInactiveMembership','missing_authority'=>'clinicAdminMissingAuthority'][$admin_info['status']??'']??'clinicAdminUnassigned'));
 $restoreLabel = esc(clinic_review_label((int) $clinic['id'], $clinic['name']));
-$clinicForm=static function($action,$title)use($cl){echo '<form class="studio-form clinic-operation-form" action="'.base_url($action).'" method="post" data-clinic-review>
+$clinicForm=static function($action,$title)use($cl){echo '<form class="studio-form clinic-operation-form" action="'.base_url($action).'" method="'.(str_contains($action, '/admin/') ? 'dialog' : 'post').'" data-clinic-review>
 <h3>'.$title.'</h3>'.csrf_field();};
-$clinicEnd=static function($label,$disabled=false){echo '<footer>
-<button class="button primary" type="submit" '.($disabled?'disabled':'').'>'.$label.'</button>
+$clinicEnd=static function($label,$disabled=false,$admin=false){
+if ($admin && !$disabled) {
+    echo '<p class="form-notice" role="status" data-review-unavailable>'.esc(lang('UI.adminReviewUnavailable')).'</p>';
+}
+echo '<footer>
+<button class="button primary" type="submit" '.($disabled?'disabled':($admin?'disabled data-review-enable':'')).'>'.$label.'</button>
 </footer>
 </form>';};
 ?>
@@ -490,7 +494,7 @@ if ($fallbackId) {
 <?= esc(lang('UI.clinicAdminNoEligibleUsers')) ?>
 </p>
 <?php endif; ?>
-<?php $clinicEnd(esc(lang('UI.'.(!empty($admin_info['is_fallback'])?'confirmDesignation':'clinicAdminConfirmAssign'))),empty($candidates)); ?>
+<?php $clinicEnd(esc(lang('UI.'.(!empty($admin_info['is_fallback'])?'confirmDesignation':'clinicAdminConfirmAssign'))),empty($candidates),true); ?>
 </dialog>
 <dialog id="clinic-admin-replace" class="clinic-dialog" aria-labelledby="clinic-admin-replace-title">
 <header>
@@ -543,7 +547,7 @@ foreach ($previousActions as $value=>$key): ?>
 </label>
 <?php endforeach; ?>
 </fieldset>
-<?php $clinicEnd(esc(lang('UI.clinicAdminConfirmReplace')),empty($candidates)); ?>
+<?php $clinicEnd(esc(lang('UI.clinicAdminConfirmReplace')),empty($candidates),true); ?>
 </dialog>
 <dialog id="clinic-admin-restore" class="clinic-dialog" aria-labelledby="clinic-admin-restore-title">
 <header>
@@ -571,7 +575,7 @@ foreach ($previousActions as $value=>$key): ?>
 <p data-review-admin="<?= esc(lang('UI.clinicAdminRestoreBtn'), 'attr') ?>">
 <?= esc(clinic_review_label((int) ($admin_info['admin_user']['id'] ?? 0), $admin_info['admin_name'] ?? $admin_info['admin_user']['email'] ?? '')) ?>
 </p>
-<?php $clinicEnd(esc(lang('UI.clinicAdminConfirmRestore')),!($admin_info['account_active']??true)); ?>
+<?php $clinicEnd(esc(lang('UI.clinicAdminConfirmRestore')),!($admin_info['account_active']??true),true); ?>
 </dialog>
 <dialog id="clinic-terminate" class="clinic-dialog" aria-labelledby="clinic-terminate-title">
 <header>

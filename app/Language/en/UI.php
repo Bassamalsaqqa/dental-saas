@@ -1155,6 +1155,7 @@ return [
     'adminReviewDemote' => 'If a membership exists, change its role to staff and keep its current status.',
     'clinicAdminKeepAbsent' => 'Leave unchanged. There is no clinic membership.',
     'clinicAdminCode_previous_membership_missing' => 'The previous administrator has no clinic membership. Refresh and review the available action.',
+    'adminReviewUnavailable' => 'Administrator review is unavailable. Reload the page to try again.',
     'adminReviewKeep' => 'No membership will be created or reactivated.',
     'adminReviewDeactivate' => 'If a membership exists, deactivate it in this clinic only and keep its role.',
     'adminReviewEffect' => 'Membership effect',

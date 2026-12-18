@@ -28,6 +28,7 @@ $info = static function ($state) use ($name) {
 };
 $data = compact('locale');
 if ($state === 'profile') {
+    $data['restoreClinics'] = [76 => ['name' => $clinicName, 'issue_codes' => ['clinicAdminIssueMembershipMissing']]];
     $data['userProfile'] = ['id' => 41, 'first_name' => $name, 'active' => 1];
     foreach (['assign', 'fallback', 'replace', 'other', 'restore'] as $i => $mode) {
         $data['memberships'][] = [
