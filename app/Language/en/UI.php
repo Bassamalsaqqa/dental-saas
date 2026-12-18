@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'patientLinkedRecords' => 'This patient has linked records and cannot be deleted.',
     'onboardingCreated' => 'Clinic created successfully (ID: {0}).',
     'onboardingInvalidPlan' => 'Select an active plan and try again.',
     'onboardingSuperadminForbidden' => 'Super Admin accounts cannot be clinic administrators.',

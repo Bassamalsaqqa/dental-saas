@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'patientLinkedRecords' => 'لا يمكن حذف هذا المريض لوجود سجلات مرتبطة به.',
     'onboardingCreated' => 'تم إنشاء العيادة بنجاح (المعرف: {0}).',
     'onboardingInvalidPlan' => 'اختر خطة نشطة وحاول مرة أخرى.',
     'onboardingSuperadminForbidden' => 'لا يمكن تعيين حساب مسؤول النظام كمسؤول عيادة.',

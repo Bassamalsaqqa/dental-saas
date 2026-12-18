@@ -1620,8 +1620,8 @@ class Patient extends BaseController
         $guard = new \App\Services\FinancialParentDeletionGuard($this->patientModel->db);
 
         try {
-            $guard->deletePatient((int) $clinicId, (int) $id, function () use ($id, $patient) {
-                $deleted = $this->patientModel->delete($id);
+            $guard->deletePatient((int) $clinicId, (int) $id, function () use ($clinicId, $id, $patient) {
+                $deleted = $this->patientModel->where('clinic_id', $clinicId)->delete($id);
                 if (!$deleted || $this->patientModel->db->affectedRows() !== 1) {
                     return false;
                 }
@@ -1645,9 +1645,9 @@ class Patient extends BaseController
             return redirect()->to('/patient')->with('success', lang('Studio.noticePatientDeleted'));
         } catch (\App\Services\FinancialParentDeletionException $e) {
             if ($this->request->isAJAX()) {
-                return $this->response->setStatusCode(409)->setJSON(['error' => 'Cannot delete patient with linked financial records']);
+                return $this->response->setStatusCode(409)->setJSON(['error' => lang('UI.patientLinkedRecords')]);
             }
-            return redirect()->back()->with('error', 'Cannot delete patient with linked financial records.');
+            return redirect()->back()->with('error', lang('UI.patientLinkedRecords'));
         } catch (\Throwable $e) {
             if ($this->request->isAJAX()) {
                 return $this->response->setStatusCode(500)->setJSON(['error' => 'Failed to delete patient']);

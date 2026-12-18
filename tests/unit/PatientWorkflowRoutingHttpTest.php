@@ -349,4 +349,84 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         self::assertSame(4, $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
             'entity_type'=>'patient','entity_id'=>$this->patient,'action'=>'update'])->countAllResults());
     }
+
+    public function testRemovalAliasesProtectRetainedHistory(): void
+    {
+        $delete = function ($path) {
+            $hash = service('security')->getHash();
+            return $this->withSession(session()->get())->withHeaders([
+                'X-Requested-With'=>'XMLHttpRequest', 'X-CSRF-TOKEN'=>$hash,
+                'Cookie'=>config('Security')->cookieName.'='.$hash,
+            ])->delete($path);
+        };
+        $delete('/patient/'.$this->patient)->assertStatus(403);
+        $this->grantPermission('patients', 'delete');
+        $this->login('ar');
+        $this->db->table('patients')->insert(['clinic_id'=>$this->otherClinic,'patient_id'=>$this->prefix.'b',
+            'first_name'=>'Synthetic','last_name'=>'Other','gender'=>'other','status'=>'active','created_by'=>$this->actor]);
+        $foreign = $this->db->insertID();
+        $key = ['clinic_id'=>$this->clinic,'patient_id'=>$this->patient];
+        $this->db->table('patient_whatsapp')->insert($key);
+        try {
+            foreach (['patient','patients'] as $alias) {
+                $delete("/$alias/$foreign")->assertStatus(404);
+                $delete("/$alias/0")->assertStatus(404);
+                $delete("/$alias/".$this->patient)->assertStatus(409);
+                self::assertSame(1, $this->db->table('patient_whatsapp')->where($key)->countAllResults());
+            }
+        } finally {
+            $this->db->table('patient_whatsapp')->where($key)->delete();
+        }
+        $log = new \App\Services\ActivityLogger();
+        self::assertNotFalse($log->logPatientActivity('create', $this->patient));
+        $delete('/patients/'.$this->patient)->assertStatus(200);
+        self::assertSame(0, $this->db->table('patients')->where('id',$this->patient)->countAllResults());
+        self::assertSame(1, $this->db->table('patients')->where('id',$foreign)->countAllResults());
+        self::assertSame(1, $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
+            'entity_type'=>'patient','entity_id'=>$this->patient,'action'=>'delete'])->countAllResults());
+    }
+
+    public function testBearerPatientAndExaminationMutationBoundaries(): void
+    {
+        foreach (['patients','examinations'] as $module) {
+            foreach (['create','edit','delete'] as $action) {
+                $this->grantPermission($module, $action);
+            }
+        }
+        $token = (new \App\Models\ApiTokenModel())->generateToken($this->actor, 'patient-boundary');
+        $check = function (string $verb, string $path, int $status) use ($token) {
+            $response = $this->withHeaders(['Authorization'=>'Bearer '.$token,
+                'X-Clinic-Id'=>(string)$this->clinic,'Content-Type'=>'application/json'])
+                ->withBody('{}')->call($verb, '/api/v1/'.$path);
+            $response->assertStatus($status);
+            $json = json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            self::assertSame($status, $json['status']);
+            self::assertNotEmpty($json['messages']);
+        };
+        $check('post', 'patients', 501);
+        $check('post', 'examinations', 501);
+        $ids = [];
+        foreach ([$this->clinic, $this->otherClinic] as $clinic) {
+            $this->db->table('examinations')->insert(['clinic_id'=>$clinic,'patient_id'=>$this->patient,
+                'examination_id'=>bin2hex(random_bytes(8)), 'examination_date'=>date('Y-m-d H:i:s'),
+                'examination_type'=>'routine','chief_complaint'=>'Synthetic','status'=>'completed']);
+            $ids[] = (int) $this->db->insertID();
+        }
+        foreach (['put','delete'] as $verb) {
+            $check($verb, 'patients/'.$this->patient, 501);
+            $check($verb, 'examinations/0', 404);
+            $check($verb, 'examinations/'.$ids[1], 404);
+            $check($verb, 'examinations/'.$ids[0], 501);
+        }
+        $key = ['clinic_id'=>$this->clinic,'examination_id'=>$ids[0],'patient_id'=>$this->patient];
+        $this->db->table('examination_note_signatures')->insert($key + ['signed_by_user_id'=>$this->actor,
+            'signed_by_name'=>'Synthetic','signed_at'=>date('Y-m-d H:i:s'),'snapshot_json'=>'{}','content_hash'=>hash('sha256','{}')]);
+        try {
+            foreach (['put','delete'] as $verb) {
+                $check($verb, 'examinations/'.$ids[0], 409);
+            }
+        } finally {
+            $this->db->table('examination_note_signatures')->where($key)->delete();
+        }
+    }
 }

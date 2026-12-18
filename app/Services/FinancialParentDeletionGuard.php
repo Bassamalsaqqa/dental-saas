@@ -144,15 +144,31 @@ class FinancialParentDeletionGuard
             throw new FinancialParentHasHistoryException("Cannot delete patient {$patientId} with linked financial records.");
         }
 
-        // 4. Linked clinical charge finance_id
-        if ($this->hasTable('clinical_charge_lines')) {
-            $linkedCharge = $this->db->query(
-                'SELECT id FROM ' . $this->table('clinical_charge_lines') . ' WHERE clinic_id = ? AND patient_id = ? AND finance_id IS NOT NULL ORDER BY id LIMIT 1',
+        // Probe retained rows regardless of status, billing or soft deletion.
+        // Exam/signature and contract roots also retain addenda and frozen consent.
+        foreach ([
+            'clinical_charge_lines', 'appointments', 'appointment_contact_notes',
+            'examinations', 'examination_note_signatures', 'prescriptions', 'treatments',
+            'clinical_procedures', 'odontograms', 'patient_odontogram_snapshots',
+            'treatment_contracts', 'patient_whatsapp', 'whatsapp_optouts',
+            'finance_checkout_requests', 'invoice_corrections', 'invoice_correction_approvals',
+            'invoice_credit_applications', 'invoice_replacement_links', 'provider_payouts',
+            'file_attachments', 'activity_logs',
+        ] as $table) {
+            $predicate = match ($table) {
+                'file_attachments' => "entity_id = ? AND entity_type = 'patient'",
+                'activity_logs' => "entity_id = ? AND entity_type = 'patient' AND action <> 'create'",
+                default => 'patient_id = ?',
+            };
+            $probe = $this->db->query(
+                'SELECT 1 FROM ' . $this->table($table) . " WHERE clinic_id = ? AND {$predicate} LIMIT 1",
                 [$clinicId, $patientId]
-            )->getRowArray();
-
-            if ($linkedCharge !== null) {
-                throw new FinancialParentHasHistoryException("Cannot delete patient {$patientId} with clinical charge lines linked to financial records.");
+            );
+            if (!$probe || !$this->db->transStatus()) {
+                throw new \RuntimeException('Unable to verify patient history.');
+            }
+            if ($probe->getRowArray() !== null) {
+                throw new FinancialParentHasHistoryException('Patient has linked records.');
             }
         }
     }

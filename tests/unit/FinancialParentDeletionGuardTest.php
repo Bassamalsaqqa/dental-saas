@@ -244,7 +244,7 @@ final class FinancialParentDeletionGuardTest extends CIUnitTestCase
         $guard = new FinancialParentDeletionGuard($mockDb);
 
         $this->expectException(FinancialParentHasHistoryException::class);
-        $this->expectExceptionMessage('Cannot delete patient 10 with clinical charge lines linked to financial records.');
+        $this->expectExceptionMessage('Patient has linked records.');
         $guard->deletePatient(2, 10, static fn () => true);
     }
 
