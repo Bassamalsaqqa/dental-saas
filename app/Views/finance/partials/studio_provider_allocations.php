@@ -12,6 +12,7 @@ if (is_array($oldTypes)) {
             'split_mode' => $draftValue('provider_split_mode')[$index] ?? 'percent',
             'split_value' => $draftValue('provider_split_value')[$index] ?? '',
             'notes' => $draftValue('provider_split_notes')[$index] ?? '',
+            'amountSubmitted' => isset($draftValue('provider_paid_amount')[$index]),
             'mark_paid_now' => ($draftValue('provider_mark_paid_now')[$index] ?? '0') === '1',
             'provider_paid_amount' => $draftValue('provider_paid_amount')[$index] ?? '',
             'provider_paid_method' => $draftValue('provider_paid_method')[$index] ?? 'cash',
@@ -78,12 +79,15 @@ foreach ($providerRows as $index => $candidate) {
 }
 ?>
 <?php $baseCurrency = $base_currency ?? settings()->get('currency', 'ILS'); ?>
+<?php if (isset($providerDraft['provider_context'])): ?>
+<p role="alert" tabindex="-1" hidden data-provider-cleared
+    data-recovery-patient="<?= esc($providerDraft['provider_context']['patient'], 'attr') ?>"
+    data-recovery-type="<?= esc($providerDraft['provider_context']['type'], 'attr') ?>"><?= esc(lang('Finance.providerCleared')) ?></p>
+<?php endif ?>
 <?php if (isset($providerDraft['provider_recovery'])): ?>
-<input type="hidden" name="provider_recovery_pending" value="<?= esc($providerDraft['provider_recovery']['token'], 'attr') ?>">
+<input type="hidden" name="provider_recovery_pending" value="<?= esc($providerDraft['provider_recovery'], 'attr') ?>">
 <p role="alert" data-provider-retry><?= esc(lang('Finance.providerRecovery')) ?></p>
-<p role="alert" tabindex="-1" hidden data-provider-cleared><?= esc(lang('Finance.providerCleared')) ?></p>
-<fieldset disabled data-recovery-patient="<?= esc($providerDraft['provider_recovery']['patient'], 'attr') ?>"
-    data-recovery-type="<?= esc($providerDraft['provider_recovery']['type'], 'attr') ?>" data-provider-recovery="<?= count($providerRows) ?>">
+<fieldset disabled data-provider-recovery="<?= count($providerRows) ?>">
 <?php endif ?>
 <section class="finance-provider-section" data-provider-split-section data-provider-rows="<?= esc(json_encode($providerRows,JSON_UNESCAPED_UNICODE|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT),'attr') ?>" data-provider-date="<?= esc(date('Y-m-d'),'attr') ?>" data-provider-currency="<?= esc($baseCurrency,'attr') ?>"><header><div><h2><?= esc(lang('Finance.providerSplit')) ?></h2><p class="form-help"><?= esc(lang('Finance.providerBasisHelp')) ?></p></div><label class="finance-inline-check"><input type="checkbox" id="<?= esc($fieldId('providerSplitEnabled')) ?>" name="provider_split_enabled" value="1" <?= $splitEnabled?'checked':'' ?>><span><?= esc(lang('Finance.addProviderShare')) ?></span></label></header><div id="<?= esc($fieldId('providerSplitFields')) ?>" class="<?= $splitEnabled?'':'hidden' ?>"><dl class="finance-provider-totals"><?php foreach(['splitGrossPreview'=>'transactionBasis','splitProviderPreview'=>'totalProviderCompensation','splitClinicPreview'=>'clinicNet'] as $id=>$label): ?><div><dt><?= esc(lang('Finance.'.$label)) ?></dt><dd id="<?= esc($fieldId($id)) ?>">0.00</dd></div><?php endforeach; ?></dl><button type="button" class="button secondary" id="<?= esc($fieldId('addProviderAllocationBtn')) ?>"><?= esc(lang('Finance.addProviderAllocation')) ?></button><div id="<?= esc($fieldId('providerAllocationsList')) ?>" class="finance-provider-list"></div>
 <template data-provider-allocation-template><section class="provider-allocation-row"><input type="hidden" name="provider_payout_id[]" value=""><input type="hidden" name="provider_mark_paid_now[]" class="provider-mark-paid-input" value="0"><header><p class="provider-row-share-label"><?= esc(lang('Finance.allocationShare')) ?>: <strong class="provider-row-share-value">0.00</strong></p><button type="button" class="provider-remove-row button destructive"><?= esc(lang('Finance.removeAllocation')) ?></button></header><div class="form-grid">

@@ -1,17 +1,21 @@
 /* Existing provider allocation presenter, with scoped idempotent mounting for native dialogs. Monetary previews are unchanged; the server remains authoritative. */
 (()=>{'use strict';
-window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[data-provider-rows]').forEach(section=>{
- const form=section.closest('form');if(!form||section.dataset.providerBound)return;section.dataset.providerBound='true';
+window.initStudioProviderAllocations = (root = document) => root.querySelectorAll('[data-provider-rows]').forEach(section => {
+    const form = section.closest('form');
+    if (!form || section.dataset.providerBound) return;
+    section.dataset.providerBound = 'true';
     const recovery = section.closest('[data-provider-recovery]');
     const pending = form.querySelector('[name="provider_recovery_pending"]');
     try {
-        initialize();
+        initialize(section, form, recovery, pending);
     } catch (error) {
         if (recovery) recovery.disabled = true;
         console.error('Provider initialization failed', error);
     }
 
-    function initialize() {
+});
+
+function initialize(section, form, recovery, pending) {
     const splitToggle = section.querySelector('[name="provider_split_enabled"]');
     const splitFields = section.querySelector('[id$="providerSplitFields"]');
     const splitTrack = section.querySelector('[id$="providerSplitTrack"]');
@@ -30,7 +34,7 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
             'notes', 'provider_paid_amount', 'provider_paid_method', 'provider_paid_date'];
         if (!pending || !recovery || !splitToggle?.checked || !splitFields || !addBtn || !allocationsList
             || !Array.isArray(initialRows) || !initialRows.length || initialRows.length !== Number(recovery.dataset.providerRecovery)
-            || !initialRows.every(row => row && typeof row.mark_paid_now === 'boolean'
+            || !initialRows.every(row => row && typeof row.mark_paid_now === 'boolean' && typeof row.amountSubmitted === 'boolean'
                 && keys.every(key => typeof row[key] === 'string')
                 && ['user', 'guest'].includes(row.provider_type) && ['percent', 'fixed'].includes(row.split_mode))) {
             throw new Error('Invalid provider recovery');
@@ -185,7 +189,7 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
         });
     };
 
-    const bindRow = (row) => {
+    const bindRow = (row, amountSubmitted) => {
         initRowSelects(row);
         const providerTypeSelect = row.querySelector('.provider-type-select');
         const syncProviderType = () => {
@@ -199,7 +203,7 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
         row.querySelector('.provider-split-value')?.addEventListener('input', updateSummary);
         const pay = row.querySelector('.provider-paid-toggle');
         const amount = row.querySelector('.provider-paid-amount');
-        let untouched = !pay.checked && !amount.value;
+        let untouched = !amountSubmitted && !pay.checked && !amount.value;
         amount.addEventListener('input', () => { untouched = false; });
         pay.addEventListener('change', () => {
             if (pay.checked && untouched && !amount.value) {
@@ -220,7 +224,8 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
 
     const addRow = (row = {}) => {
         const element = rowTemplate.content.firstElementChild.cloneNode(true);
-        if (recovery && (!element.matches('.provider-allocation-row') || [
+        if (recovery && (!element.matches('.provider-allocation-row')
+            || !element.querySelector('[name="provider_mark_paid_now[]"].provider-mark-paid-input') || [
             'provider-type-select', 'provider-user-select', 'provider-guest-input', 'provider-split-mode',
             'provider-split-value', 'provider-paid-toggle', 'provider-mark-paid-input', 'provider-remove-row',
             'provider-paid-amount', 'provider-paid-date', 'provider-paid-method',
@@ -256,7 +261,7 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
         });
         element.querySelector('.provider-paid-toggle').checked = !!row.mark_paid_now;
         allocationsList.appendChild(element);
-        bindRow(element);
+        bindRow(element, row.amountSubmitted);
         updateSummary();
     };
 
@@ -304,13 +309,15 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
     if (versionGroup && initialRows.length && allocationsList.children.length === initialRows.length) {
         versionGroup.disabled = false;
     }
-    if (recovery) {
-        if (allocationsList.children.length !== initialRows.length) throw new Error('Incomplete provider rows');
+    const notice = form.querySelector('[data-provider-cleared]');
+    if (recovery && (!notice || allocationsList.children.length !== initialRows.length)) {
+        throw new Error('Incomplete provider rows');
+    }
+    if (notice) {
         const patient = form.elements.namedItem('patient_id');
         const type = form.elements.namedItem('transaction_type');
-        const notice = form.querySelector('[data-provider-cleared]');
-        let expectedPatient = recovery.dataset.recoveryPatient;
-        let expectedType = recovery.dataset.recoveryType;
+        let expectedPatient = notice.dataset.recoveryPatient;
+        let expectedType = notice.dataset.recoveryType;
         const changed = () => patient.value !== expectedPatient || type.value !== expectedType;
         const resetContext = () => {
             if (!changed()) return;
@@ -335,11 +342,12 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
             notice.focus();
         }, true);
         resetContext();
+    }
+    if (recovery) {
         recovery.disabled = false;
         form.querySelector('[data-provider-retry]').hidden = true;
         pending.disabled = true;
     }
-    }
-});};
+}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>window.initStudioProviderAllocations());else window.initStudioProviderAllocations();
 })();

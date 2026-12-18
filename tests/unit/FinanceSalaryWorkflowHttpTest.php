@@ -2813,6 +2813,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $token = $xpath->evaluate('string(//input[@name="provider_recovery_pending" and not(ancestor::fieldset[@disabled])]/@value)');
         self::assertNotEmpty($token);
         self::assertCount(1, $xpath->query('//fieldset[@disabled and @data-provider-recovery="2"]'));
+        // Simulate expiry of the first redirect's flash keys before the next POST.
+        session()->remove(['_ci_old_input', 'finance_create_providers']);
         $state = $_SESSION;
         $partial = ['amount_original'=>'100', 'provider_recovery_pending'=>$token] +
             array_map(static fn ($value) => is_array($value) ? [$value[0]] : $value, $post);
@@ -2823,10 +2825,16 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->withSession($state)->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash])
                 ->post('/finance/store', $change + $partial + [config('Security')->tokenName=>$hash])->assertRedirect();
             self::assertSame($before, $snapshot());
-            if (!$change) {
-                self::assertSame(['First','Second'], session('_ci_old_input')['post']['provider_name_snapshot']);
-                self::assertSame(['4',''], session('finance_create_providers')['fields']['provider_paid_amount']);
+            if ($change) {
+                self::assertNull(session('finance_create_providers'));
+                self::assertNull(session('_ci_old_input'));
+                continue;
             }
+            self::assertSame(['First','Second'], session('_ci_old_input')['post']['provider_name_snapshot']);
+            self::assertSame(['4',''], session('finance_create_providers')['fields']['provider_paid_amount']);
+            $retry = $this->withSession($_SESSION)->get("/finance/create?patient_id=$this->patient");
+            $retry->assertOK();
+            self::assertStringContainsString('data-provider-recovery="2"', $retry->getBody());
         }
     }
 

@@ -12,13 +12,15 @@ function initContextSplit(section) {
     const recovery = section.closest('[data-provider-recovery]');
     const pending = form.querySelector('[name="provider_recovery_pending"]');
     try {
-        initialize();
+        initializeContextRows(section, form, recovery, pending);
     } catch (error) {
         if (recovery) recovery.disabled = true;
         console.error('Provider initialization failed', error);
     }
 
-    function initialize() {
+}
+
+function initializeContextRows(section, form, recovery, pending) {
     const splitToggle = section.querySelector('[name="provider_split_enabled"]');
     const splitFields = section.querySelector('[id$="providerSplitFields"]');
     const splitTrack = section.querySelector('[id$="providerSplitTrack"]');
@@ -37,7 +39,7 @@ function initContextSplit(section) {
             'notes', 'provider_paid_amount', 'provider_paid_method', 'provider_paid_date'];
         if (!pending || !recovery || !splitToggle?.checked || !splitFields || !addBtn || !allocationsList
             || !Array.isArray(initialRows) || !initialRows.length || initialRows.length !== Number(recovery.dataset.providerRecovery)
-            || !initialRows.every(row => row && typeof row.mark_paid_now === 'boolean'
+            || !initialRows.every(row => row && typeof row.mark_paid_now === 'boolean' && typeof row.amountSubmitted === 'boolean'
                 && keys.every(key => typeof row[key] === 'string')
                 && ['user', 'guest'].includes(row.provider_type) && ['percent', 'fixed'].includes(row.split_mode))) {
             throw new Error('Invalid provider recovery');
@@ -192,7 +194,7 @@ function initContextSplit(section) {
         });
     };
 
-    const bindRow = (row) => {
+    const bindRow = (row, amountSubmitted) => {
         initRowSelects(row);
         const providerTypeSelect = row.querySelector('.provider-type-select');
         const syncProviderType = () => {
@@ -206,7 +208,7 @@ function initContextSplit(section) {
         row.querySelector('.provider-split-value')?.addEventListener('input', updateSummary);
         const pay = row.querySelector('.provider-paid-toggle');
         const amount = row.querySelector('.provider-paid-amount');
-        let untouched = !pay.checked && !amount.value;
+        let untouched = !amountSubmitted && !pay.checked && !amount.value;
         amount.addEventListener('input', () => { untouched = false; });
         pay.addEventListener('change', () => {
             if (pay.checked && untouched && !amount.value) {
@@ -227,7 +229,8 @@ function initContextSplit(section) {
 
     const addRow = (row = {}) => {
         const element = rowTemplate.content.firstElementChild.cloneNode(true);
-        if (recovery && (!element.matches('.provider-allocation-row') || [
+        if (recovery && (!element.matches('.provider-allocation-row')
+            || !element.querySelector('[name="provider_mark_paid_now[]"].provider-mark-paid-input') || [
             'provider-type-select', 'provider-user-select', 'provider-guest-input', 'provider-split-mode',
             'provider-split-value', 'provider-paid-toggle', 'provider-mark-paid-input', 'provider-remove-row',
             'provider-paid-amount', 'provider-paid-date', 'provider-paid-method',
@@ -250,7 +253,7 @@ function initContextSplit(section) {
         });
         element.querySelector('.provider-paid-toggle').checked = !!row.mark_paid_now;
         allocationsList.appendChild(element);
-        bindRow(element);
+        bindRow(element, row.amountSubmitted);
         updateSummary();
     };
 
@@ -298,6 +301,4 @@ function initContextSplit(section) {
         form.querySelector('[data-provider-retry]').hidden = true;
         pending.disabled = true;
     }
-    }
-
 }

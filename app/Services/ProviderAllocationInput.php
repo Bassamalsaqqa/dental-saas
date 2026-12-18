@@ -37,12 +37,15 @@ final class ProviderAllocationInput
             return [];
         }
         $fields = $draft['fields'];
+        if (!empty($fields['provider_type'])) {
+            $fields['provider_context'] = ['patient' => $draft['scope'][2], 'type' => $draft['scope'][4]];
+        }
         if (!empty($fields['provider_split_enabled'])) {
             // Each rendered retry owns its own evidence, including across tabs.
             $token = bin2hex(random_bytes(24));
             $draft['scope'][3] = $picker['source'] ?? $draft['scope'][3];
             session()->setTempdata('finance_pending_' . $token, $draft, (int) config('Session')->expiration);
-            $fields['provider_recovery'] = ['token' => $token, 'patient' => $draft['scope'][2], 'type' => $draft['scope'][4]];
+            $fields['provider_recovery'] = $token;
         }
         return $fields;
     }

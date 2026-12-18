@@ -12,6 +12,7 @@ if (is_array($oldTypes)) {
             'split_mode' => $draftValue('provider_split_mode')[$index] ?? 'percent',
             'split_value' => $draftValue('provider_split_value')[$index] ?? '',
             'notes' => $draftValue('provider_split_notes')[$index] ?? '',
+            'amountSubmitted' => isset($draftValue('provider_paid_amount')[$index]),
             'mark_paid_now' => ($draftValue('provider_mark_paid_now')[$index] ?? '0') === '1',
             'provider_paid_amount' => $draftValue('provider_paid_amount')[$index] ?? '',
             'provider_paid_method' => $draftValue('provider_paid_method')[$index] ?? 'cash',
@@ -67,7 +68,7 @@ foreach (($clinic_providers ?? []) as $provider) {
 ?>
 
 <?php if (isset($providerDraft['provider_recovery'])): ?>
-<input type="hidden" name="provider_recovery_pending" value="<?= esc($providerDraft['provider_recovery']['token'], 'attr') ?>">
+<input type="hidden" name="provider_recovery_pending" value="<?= esc($providerDraft['provider_recovery'], 'attr') ?>">
 <p role="alert" data-provider-retry><?= esc(lang('Finance.providerRecovery')) ?></p>
 <fieldset disabled data-provider-recovery="<?= count($providerRows) ?>">
 <?php endif ?>
