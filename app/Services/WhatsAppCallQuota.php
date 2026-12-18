@@ -18,9 +18,32 @@ final class WhatsAppCallQuota
             return self::UNAVAILABLE;
         }
 
+        try {
+            $caller = db_connect();
+            if ($caller->transDepth !== 0 || !$caller->transStatus()) {
+                return self::UNAVAILABLE;
+            }
+
+            // Strict CI4 failures survive rollback. Never lend admission the batch connection.
+            $db = db_connect(null, false);
+            if ($db === $caller) {
+                return self::UNAVAILABLE;
+            }
+            try {
+                return $this->reserve($db, $clinicId, $patientId);
+            } finally {
+                $db->close();
+            }
+        } catch (Throwable) {
+            // Includes uncertain commit or cleanup. Never replay the admission here.
+            return self::UNAVAILABLE;
+        }
+    }
+
+    private function reserve(object $db, int $clinicId, ?int $patientId): ?string
+    {
         $owned = false;
         try {
-            $db = db_connect();
             if ($db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
                 return self::UNAVAILABLE;
             }
@@ -73,17 +96,9 @@ final class WhatsAppCallQuota
             }
             $owned = false;
             return $db->transDepth === 0 && $db->transStatus() ? null : self::UNAVAILABLE;
-        } catch (Throwable) {
-            return self::UNAVAILABLE;
         } finally {
-            if ($owned && $db->transDepth > 0) {
-                try {
-                    if (!$db->transRollback()) {
-                        $db->close();
-                    }
-                } catch (Throwable) {
-                    $db->close();
-                }
+            if ($owned && $db->transDepth > 0 && (!$db->transRollback() || $db->transDepth !== 0)) {
+                throw new \RuntimeException('WA_QUOTA_ROLLBACK_FAILED');
             }
         }
     }

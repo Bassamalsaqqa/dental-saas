@@ -47,6 +47,8 @@ namespace CodeIgniter\HTTP {
         public function request($verb, $url, $options): ResponseInterface
         {
             $db = db_connect();
+            $owned = end($GLOBALS['connections']);
+            check($owned && !$owned->transDepth && $owned->closes === 1, 'closed before transport');
             check($verb === 'POST' && str_starts_with($url, 'https://fixture.invalid/'), 'offline endpoint');
             check($db->transDepth === 0 && count($db->calls) === ++$this->posts, 'one committed row before each POST');
             check(!str_contains($options['body'], 'patient_id') && !$options['allow_redirects'], 'provider body');
@@ -78,7 +80,17 @@ namespace {
     require __DIR__ . '/../../app/Services/NotificationDrivers/WhatsAppDriver.php';
 
     function env($key) { return $key === 'wa.graph_base_url' ? 'https://fixture.invalid' : null; }
-    function db_connect(): Ledger { return $GLOBALS['ledger']; }
+    function db_connect($group = null, bool $shared = true): Ledger
+    {
+        global $ledger, $connections;
+        if ($shared || $ledger->failure === 'alias') {
+            return $ledger;
+        }
+        $owned = clone $ledger;
+        $owned->calls =& $ledger->calls;
+        $connections[] = $owned;
+        return $owned;
+    }
     function check(bool $ok, string $case): void
     {
         // Client catches transport exceptions. Keep assertions observable across that boundary.
@@ -91,6 +103,15 @@ namespace {
     final class Ledger
     {
         public int $transDepth = 0;
+        public bool $healthy = true;
+        public int $closes = 0;
+        public function close(): void
+        {
+            $this->closes++;
+            if ($this->failure === 'close') {
+                throw new RuntimeException('offline close failure');
+            }
+        }
         public array $calls = [];
         public ?array $policy = [
             'quota_history_verified_at'=>'2025-01-01 00:00:00.000000', 'suspended'=>0,
@@ -103,9 +124,12 @@ namespace {
         private ?array $row = null;
 
         public function transBegin(): bool { return ++$this->transDepth === 1; }
-        public function transStatus(): bool { return $this->failure !== 'status'; }
+        public function transStatus(): bool { return $this->healthy && $this->failure !== 'status'; }
         public function transRollback(): bool
         {
+            if ($this->failure === 'rollback') {
+                return false;
+            }
             $this->pending = $this->locked = null;
             $this->transDepth--;
             return true;
@@ -116,7 +140,11 @@ namespace {
                 return false;
             }
             $this->calls[] = $this->pending;
-            return $this->transRollback();
+            $this->transRollback();
+            if ($this->failure === 'uncertain') {
+                throw new RuntimeException('lost acknowledgement');
+            }
+            return true;
         }
         public function affectedRows(): int { return $this->failure === 'affected' ? 0 : 1; }
         public function getRowArray(): ?array { return $this->row; }
@@ -130,7 +158,8 @@ namespace {
                 check($this->locked !== null, 'clock after lock');
                 $this->row = ['admitted_at'=>$this->stamp];
             } elseif (str_contains($sql, 'FROM whatsapp_provider_calls WHERE clinic_id = ? AND admitted_at > ?')) {
-                if ($this->failure === 'storage') {
+                if (in_array($this->failure, ['storage', 'rollback'], true)) {
+                    $this->healthy = false;
                     throw new RuntimeException('offline storage unavailable');
                 }
                 [$hour, $day, $patientDay, $patient, $clinic, $month] = $args;
@@ -157,6 +186,7 @@ namespace {
     function resetFixture(): void
     {
         global $ledger, $http, $driver, $configured, $stop;
+        $GLOBALS['connections'] = [];
         $ledger = new Ledger();
         $http = new CURLRequest();
         $driver = new WhatsAppDriver(new WhatsAppClient($http));
@@ -249,5 +279,27 @@ namespace {
     $ledger->policy = null;
     check(denied(send(), WhatsAppCallQuota::UNAVAILABLE), 'missing policy');
     check(!$http->posts && !$ledger->calls, 'no local charges');
+    foreach (['storage', 'rollback', 'uncertain', 'close'] as $fault) {
+        resetFixture();
+        $ledger->failure = $fault;
+        $reserved = in_array($fault, ['uncertain', 'close'], true) ? 1 : 0;
+        check(denied(send(), WhatsAppCallQuota::UNAVAILABLE) && !$http->posts
+            && count($ledger->calls) === $reserved && count($connections) === 1
+            && $connections[0]->closes === 1 && !$ledger->closes && $ledger->healthy, $fault);
+        if ($fault === 'storage') {
+            check(!$connections[0]->transDepth && !$connections[0]->transStatus(), 'sticky rollback');
+            $ledger->failure = '';
+            check(send(10, 2)['notification_status'] === 'sent' && $http->posts === 1
+                && count($connections) === 2 && $connections[1]->closes === 1
+                && $ledger->calls[0][0] === 2 && !$connections[0]->transStatus(), 'independent next admission');
+        }
+    }
+    resetFixture();
+    $ledger->failure = 'alias';
+    check(denied(send(), WhatsAppCallQuota::UNAVAILABLE) && !$ledger->closes, 'caller never owned');
+    $ledger->failure = '';
+    $ledger->healthy = false;
+    check(denied(send(), WhatsAppCallQuota::UNAVAILABLE) && !$ledger->healthy
+        && !$ledger->closes && !$connections && !$http->posts, 'preserve caller failure');
     echo "Offline WhatsApp call quota passed\n";
 }
