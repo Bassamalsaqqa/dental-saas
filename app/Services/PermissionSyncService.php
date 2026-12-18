@@ -32,10 +32,11 @@ class PermissionSyncService
     /**
      * Sync roles from config to database
      */
-    public function syncRoles()
+    public function syncRoles(&$missingDefaults = null)
     {
         $configRoles = Permissions::getDefaultRoles();
         $syncedCount = 0;
+        $missingDefaults = 0;
         
         $medicalRoles = ['senior_doctor', 'doctor', 'dental_assistant'];
 
@@ -45,9 +46,9 @@ class PermissionSyncService
             
             $isMedical = in_array($slug, $medicalRoles) ? 1 : 0;
 
+            $ids = $this->defaultPermissionIds($roleData['permissions']);
             if (!$existingRole) {
-                // Create new role
-                $roleId = $this->roleModel->insert([
+                $this->roleModel->createWithDefaults([
                     'name' => $roleData['name'],
                     'slug' => $slug,
                     'description' => $roleData['description'],
@@ -56,34 +57,29 @@ class PermissionSyncService
                     'is_active' => 1,
                     'clinic_id' => null,
                     'created_by' => 1 // Super admin
-                ]);
-                
-                if (!$roleId) {
-                    throw new \RuntimeException("Could not create role {$slug}.");
-                }
+                ], $ids);
                 $syncedCount++;
             } else {
+                if ($existingRole['slug'] !== $slug) {
+                    throw new \RuntimeException("Role identifier mismatch for {$slug}.");
+                }
                 $roleId = $existingRole['id'];
+                $missingDefaults += count(array_diff($ids, $this->roleModel->assignedPermissionIds($roleId)));
                 $metadata = ['is_system' => 1, 'is_medical' => $isMedical];
                 $changes = array_diff_assoc($metadata, $existingRole);
                 if ($changes && !$this->roleModel->update($roleId, $changes)) {
                     throw new \RuntimeException("Could not update role {$slug}.");
                 }
             }
-
-            $this->assignPermissionsToRole($roleId, $roleData['permissions']);
         }
 
         return $syncedCount;
     }
 
-    protected function assignPermissionsToRole($roleId, $permissions)
+    private function defaultPermissionIds($permissions): array
     {
         if ($permissions === '*') {
-            foreach ($this->permissionModel->findAll() as $permission) {
-                $this->ensureDefault($roleId, $permission['id']);
-            }
-            return;
+            return array_column($this->permissionModel->findAll(), 'id');
         }
 
         $ids = [];
@@ -96,9 +92,7 @@ class PermissionSyncService
                 $ids[] = $permission['id'];
             }
         }
-        foreach ($ids as $id) {
-            $this->ensureDefault($roleId, $id);
-        }
+        return array_unique($ids);
     }
 
     // SQL collation can match a different identifier. Never use its ID for a named grant.
@@ -111,26 +105,20 @@ class PermissionSyncService
         return $row ?: null;
     }
 
-    private function ensureDefault(int $roleId, int $permissionId): void
-    {
-        if (!$this->roleModel->ensureDefaultPermission($roleId, $permissionId)) {
-            throw new \RuntimeException("Could not assign permission {$permissionId} to role {$roleId}.");
-        }
-    }
-
     /**
      * Run full sync (permissions + roles)
      */
     public function fullSync()
     {
         $permissionCount = $this->syncPermissions();
-        $roleCount = $this->syncRoles();
+        $roleCount = $this->syncRoles($missingDefaults);
         $adminAssigned = $this->assignAdminToSuperAdmin();
         
         return [
             'permissions_synced' => $permissionCount,
             'roles_synced' => $roleCount,
-            'admin_assigned' => $adminAssigned
+            'admin_assigned' => $adminAssigned,
+            'missing_defaults' => $missingDefaults
         ];
     }
 

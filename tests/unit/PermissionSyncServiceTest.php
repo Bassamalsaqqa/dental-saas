@@ -30,11 +30,6 @@ final class PermissionSyncServiceTest extends TestCase
         $this->links = new MemoryAssignments();
         $this->roles = new MemoryRoles($this->links);
         $this->service = new class($this->permissions, $this->roles) extends PermissionSyncService {
-            public function assignNamed(array $permissions): void
-            {
-                $this->assignPermissionsToRole(2, $permissions);
-            }
-
             public function __construct($permissions, $roles)
             {
                 $this->permissionModel = $permissions;
@@ -53,15 +48,18 @@ final class PermissionSyncServiceTest extends TestCase
         self::assertSame(0, $result['admin_assigned']);
         self::assertSame(0, $this->links->rows[1][$view]);
         self::assertSame('0', $this->links->rows[2][$view]);
-        self::assertSame(1, $this->links->rows[1][9999]);
+        self::assertSame([$view=>0], $this->links->rows[1]);
         self::assertArrayNotHasKey(9999, $this->links->rows[2]);
-        self::assertSame(1, $this->links->rows[2][$this->permissions->rows['patients.view']['id']]);
+        self::assertSame([$view=>'0'], $this->links->rows[2]);
+        $named = \App\Config\Permissions::getDefaultRoles()['practice_manager']['permissions'];
+        $expected = count($this->permissions->findAll()) + array_sum(array_map('count', $named)) - 2;
+        self::assertSame($expected, $result['missing_defaults']);
         self::assertSame(0, $this->roles->rows[2]['is_active']);
         self::assertSame($tenant, $this->roles->rows[3]);
         self::assertArrayNotHasKey(3, $this->links->rows);
         self::assertSame(0, $this->roles->updates);
         $writes = $this->links->writes;
-        self::assertSame(['permissions_synced'=>0, 'roles_synced'=>0, 'admin_assigned'=>0], $this->service->fullSync());
+        self::assertSame(['permissions_synced'=>0, 'roles_synced'=>0, 'admin_assigned'=>0, 'missing_defaults'=>$expected], $this->service->fullSync());
         self::assertSame($writes, $this->links->writes);
         self::assertSame(0, $this->roles->updates);
     }
@@ -79,7 +77,7 @@ final class PermissionSyncServiceTest extends TestCase
         foreach ([
             fn () => $this->service->syncModulePermissions('dashboard',['view'=>'View']),
             fn () => $this->service->syncPermissions(),
-            fn () => $this->service->assignNamed($named),
+            fn () => $this->service->syncRoles(),
             fn () => $this->service->updateRolePermissions('practice_manager',$named),
         ] as $attempt) {
             try {
@@ -103,7 +101,7 @@ final class PermissionSyncServiceTest extends TestCase
         $this->permissions->rows['dashboard.view'] = ['module'=>'dashboard','action'=>'view','id'=>12];
         $this->links->rows = [2=>[12=>0]];
         self::assertSame(0, $this->service->syncModulePermissions('dashboard',['view'=>'View']));
-        $this->service->assignNamed(['dashboard'=>['view']]);
+        $this->roles->ensureDefaultPermission(2, 12);
         self::assertSame([2=>[12=>0]], $this->links->rows);
         self::assertSame(0, $this->links->writes);
     }
@@ -184,6 +182,33 @@ final class PermissionSyncServiceTest extends TestCase
         self::assertSame(0, $this->roles->rows[2]['is_active']);
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith(['commit'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['wildcard'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['named'])]
+    public function testFailedCreationRollsBackAndRetryInitializesOnlyNewRoles(string $failure): void
+    {
+        $this->roles->rows = [];
+        $this->links->failure = $failure;
+        try {
+            $this->service->fullSync();
+            self::fail('Expected role initialization failure');
+        } catch (\RuntimeException $error) {
+            self::assertSame(0, $this->links->transDepth);
+            self::assertCount($failure === 'named' ? 1 : 0, $this->roles->rows);
+            self::assertCount(count($this->roles->rows), $this->links->rows);
+        }
+        $this->links->failure = '';
+        self::assertSame(0, $this->service->fullSync()['missing_defaults']);
+        self::assertSame(1, $this->links->rows[1][9999]);
+        $id = $this->permissions->rows['patients.view']['id'];
+        self::assertSame(1, $this->links->rows[2][$id]);
+        unset($this->links->rows[2][$id], $this->links->rows[1][9999]);
+        $before = $this->links->rows;
+        self::assertSame(0, $this->service->syncRoles($missing));
+        self::assertSame(2, $missing);
+        self::assertSame($before, $this->links->rows);
+    }
+
     public function testConcurrentDenialWins(): void
     {
         foreach (['duplicate', 'exception'] as $index => $mode) {
@@ -225,6 +250,7 @@ final class PermissionSyncServiceTest extends TestCase
         $this->permissions->fail = in_array($mode, ['permission', 'module'], true);
         $this->roles->failure = $this->links->failure = $mode;
         $this->roles->rows[2]['is_system'] = 0;
+        if (in_array($mode, ['named','wildcard'], true)) $this->roles->rows = [];
         $this->expectException(\RuntimeException::class);
         if ($mode === 'module') {
             $this->service->syncModulePermissions('example', ['view'=>'View']);
@@ -309,6 +335,7 @@ final class MemoryRoles extends RoleModel
     public function __construct(MemoryAssignments $links)
     {
         $this->db = $links;
+        $links->roles = $this;
         $base = ['is_system'=>'1', 'is_medical'=>'0', 'is_active'=>0, 'clinic_id'=>null];
         $this->rows = [
             1 => ['id'=>1, 'slug'=>'super_admin'] + $base,
@@ -359,6 +386,33 @@ final class MemoryAssignments
     public int $writes = 0;
     public string $failure = '';
     private array $key;
+    public MemoryRoles $roles;
+    public int $transDepth = 0;
+    private array $snapshot;
+
+    public function transBegin()
+    {
+        $this->snapshot = [$this->rows, $this->roles->rows];
+        $this->transDepth = 1;
+        return true;
+    }
+    public function transStatus() { return true; }
+    public function transCommit()
+    {
+        if ($this->failure === 'commit') return false;
+        $this->transDepth = 0;
+        return true;
+    }
+    public function transRollback()
+    {
+        [$this->rows, $this->roles->rows] = $this->snapshot;
+        $this->transDepth = 0;
+        return true;
+    }
+    public function getResultArray()
+    {
+        return array_map(fn ($id) => ['permission_id'=>$id], array_keys($this->rows[$this->key['role_id']] ?? []));
+    }
 
     public function table($table)
     {

@@ -256,7 +256,44 @@ class RoleModel extends Model
         return $builder->get()->getRowArray();
     }
 
-    /** Sync fills gaps only. Explicit role edits still use assignPermission(). */
+    /** A denial is an existing decision too. */
+    public function assignedPermissionIds(int $roleId): array
+    {
+        $result = $this->db->table('role_permissions')->where(['role_id' => $roleId])->get();
+        if (!$result) {
+            throw new \RuntimeException('Could not read role permissions.');
+        }
+        return array_column($result->getResultArray(), 'permission_id');
+    }
+
+    /** A later sync preserves omissions, so never publish a partially initialized role. */
+    public function createWithDefaults(array $role, array $ids): void
+    {
+        if ($this->db->transDepth !== 0 || !$this->db->transBegin()) {
+            throw new \RuntimeException('Could not start role initialization.');
+        }
+        try {
+            $roleId = $this->insert($role);
+            if (!$roleId) {
+                throw new \RuntimeException("Could not create role {$role['slug']}.");
+            }
+            foreach ($ids as $id) {
+                if (!$this->ensureDefaultPermission($roleId, $id)) {
+                    throw new \RuntimeException("Could not assign permission {$id} to role {$roleId}.");
+                }
+            }
+            if ($this->db->transDepth !== 1 || !$this->db->transStatus() || !$this->db->transCommit()) {
+                throw new \RuntimeException('Could not commit role initialization.');
+            }
+        } catch (\Throwable $error) {
+            if ($this->db->transDepth > 0 && !$this->db->transRollback()) {
+                throw new \RuntimeException('Could not roll back role initialization.', 0, $error);
+            }
+            throw $error;
+        }
+    }
+
+    /** Only used when initializing a new role. Explicit edits use assignPermission(). */
     public function ensureDefaultPermission(int $roleId, int $permissionId): bool
     {
         $key = ['role_id' => $roleId, 'permission_id' => $permissionId];

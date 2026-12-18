@@ -23,6 +23,7 @@ class SyncPermissions extends BaseCommand
             $result = $syncService->fullSync();
             CLI::write("New permissions: {$result['permissions_synced']}");
             CLI::write("New roles: {$result['roles_synced']}");
+            CLI::write("Missing defaults on existing roles left unassigned: {$result['missing_defaults']}");
             $this->showStatus('After sync', $syncService->getSyncStatus());
         } catch (\Exception $e) {
             CLI::write("❌ Error during synchronization: " . $e->getMessage(), 'red');
