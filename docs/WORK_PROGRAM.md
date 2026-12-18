@@ -1,6 +1,13 @@
 # Work program
 
 ## Revision B · December 17
+### Studio appearance preview and revision identity · December 18
+
+- Clean start 55b72391. 55d258c7 adds the EN/AR native secondary sample and binds both aliases inside the preview. 30fc5abc compares normalized themes after freshness, authorization and preset checks. Explicit overrides remain distinct from inheritance. Real revisions keep the original JSON.
+- Offline sandboxed Chromium rendered the tenant PHP view with synthetic helpers, shipped Studio styles, real editor JS and mocked catalog CSS responses. EN and AR RTL at 1366, 820 and 390 passed with customized sandstone and high-contrast fills. Checked computed rest, hover, press, keyboard focus and forced disabled states, sample fit, Enter and Space without submission, unchanged outer preview button, preset selection, role reset, cancel, mocked CSRF rotation and 422 recovery.
+- Standalone in-memory store tests passed for legacy and fallback palettes, key order, HEX case, equivalent revert, genuine edits, null transitions, invalid payloads, disabled presets, stale versions and revoked access. The baseline failed canonical retry. Catalog passed 614 checks. Five PHP lints, editor JS syntax, SaaS guardrails and diff checks passed. Scratch removed.
+- Feature remains disabled. No routed session, SQL, real publication, activation, asset rebuild or production changes. Next verify routed EN/AR preview recovery and unchanged revision counts on a separately authorized isolated synthetic database.
+
 ### Clinical / Finance · Appointment permissions and stale invoice recovery · December 18
 
 - Clean start 42caa5a6. 7ab45406 shares positive single-unit invoice quotes and preserves omitted locked pricing inputs. History of ILS 100 and −5 displayed 95 while both IDs quoted 100. 0b26f642 keeps the full review internal, gates financial presentation and conceals completion details without changing authorization or audit. 6068eb65 protects existing readonly amounts and details. 169867b8 scopes retry input, rejects partial recovery, adds native recovery links and checks isolated PHP template errors. 4092e2e2 moves six unchanged Finance query coordinates.
