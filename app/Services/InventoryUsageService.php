@@ -62,6 +62,7 @@ class InventoryUsageService
                     $patientName = trim(($patient['first_name']??'').' '.($patient['last_name']??''));
                 }
                 $rows = [];
+                $this->movementService->requireConnection($this->db);
                 $usageData = [];
                 $totalCost = 0.0;
                 foreach ($items as $id=>$quantity) {
@@ -83,7 +84,7 @@ class InventoryUsageService
                 }
                 $totalCost = round($totalCost,2);
                 $usage = ['clinic_id'=>$clinicId,'treatment_id'=>$treatmentId,'usage_date'=>$date,'items_used'=>json_encode($usageData,JSON_THROW_ON_ERROR),'total_cost'=>$totalCost,'notes'=>$notes!==''?$notes:null,'recorded_by'=>$actorUserId,'created_at'=>date('Y-m-d H:i:s')];
-                if (!$this->usageModel->insert($usage)) {
+                if ($this->usageModel->db !== $this->db || !$this->usageModel->insert($usage) || $this->db->affectedRows() !== 1) {
                     $rawErrors = $this->usageModel->errors();
                     $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
                     log_message('error', 'Inventory usage insert failed: event=INVENTORY_USAGE_INSERT_FAILED fields={fields}', [

@@ -285,11 +285,11 @@ class Inventory extends BaseController
         ];
 
         try {
-            $stock = new \App\Services\InventoryStockService();
+            $stock = new \App\Services\InventoryStockService($this->inventoryModel->db);
             $stock->transaction($clinicId,function () use ($clinicId,$inventoryData,$supplierId,$currentUserId) {
                 \App\Services\InventoryStockService::unitCost($inventoryData['unit_price']);
                 $initialQty = \App\Services\InventoryStockService::integer($inventoryData['quantity'],true);
-                if (!$this->inventoryModel->insert($inventoryData)) {
+                if (!$this->inventoryModel->insert($inventoryData) || $this->inventoryModel->db->affectedRows() !== 1) {
                     $rawErrors = $this->inventoryModel->errors();
                     $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
                     log_message('error', 'Inventory item insert failed: event=INVENTORY_INSERT_FAILED fields={fields}', [
@@ -300,7 +300,7 @@ class Inventory extends BaseController
                 $inventoryId = \App\Services\InventoryStockService::integer($this->inventoryModel->getInsertID());
                 $this->upsertSupplierLinkFromRequest($clinicId,$inventoryId,$supplierId,$currentUserId);
                 if ($initialQty > 0) {
-                    (new InventoryMovementService())->record($clinicId,$inventoryId,'initial_stock',$initialQty,0,$initialQty,(float)$inventoryData['unit_price'],'inventory_item',$inventoryId,'Initial quantity on item creation',$currentUserId);
+                    (new InventoryMovementService($this->inventoryModel->db))->record($clinicId,$inventoryId,'initial_stock',$initialQty,0,$initialQty,(float)$inventoryData['unit_price'],'inventory_item',$inventoryId,'Initial quantity on item creation',$currentUserId);
                 }
                 $this->activityLogger->logInventoryActivity('create',$inventoryId,"New inventory item '{$inventoryData['item_name']}' added - Category: {$inventoryData['category']}, Quantity: {$initialQty}, Price: ".settings()->getCurrencySymbol().number_format((float)$inventoryData['unit_price'],2));
             });
@@ -441,7 +441,7 @@ class Inventory extends BaseController
         ];
 
         try {
-            $stock = new \App\Services\InventoryStockService();
+            $stock = new \App\Services\InventoryStockService($this->inventoryModel->db);
             $stock->transaction((int)$clinicId,function () use ($stock,$clinicId,$id,$inventoryData,$supplierId) {
                 \App\Services\InventoryStockService::unitCost($inventoryData['unit_price']);
                 $itemId = \App\Services\InventoryStockService::integer($id);
@@ -455,14 +455,15 @@ class Inventory extends BaseController
                 } elseif ($quantity !== (int)$row['quantity']) {
                     throw new \DomainException(lang('Inventory.stockChangedRefresh'));
                 }
-                if (!$this->inventoryModel->where('clinic_id',(int)$clinicId)->update($itemId,$inventoryData)) {
+                if (!$this->inventoryModel->where('clinic_id',(int)$clinicId)->update($itemId,$inventoryData)
+                    || ($quantity !== (int) $row['quantity'] && $this->inventoryModel->db->affectedRows() !== 1)) {
                     throw new \RuntimeException('Failed to update inventory item.');
                 }
                 $actor = (int)(session()->get('user_id')??0);
                 $this->upsertSupplierLinkFromRequest((int)$clinicId,$itemId,$supplierId,$actor);
                 $delta = $quantity-(int)$row['quantity'];
                 if ($delta !== 0) {
-                    (new InventoryMovementService())->record((int)$clinicId,$itemId,$delta>0?'manual_adjust_in':'manual_adjust_out',$delta,(int)$row['quantity'],$quantity,(float)$inventoryData['unit_price'],'inventory_item',$itemId,'Quantity correction from item edit',$actor?:null);
+                    (new InventoryMovementService($this->inventoryModel->db))->record((int)$clinicId,$itemId,$delta>0?'manual_adjust_in':'manual_adjust_out',$delta,(int)$row['quantity'],$quantity,(float)$inventoryData['unit_price'],'inventory_item',$itemId,'Quantity correction from item edit',$actor?:null);
                 }
                 $this->activityLogger->logInventoryActivity('update',$itemId,"Inventory item '{$inventoryData['item_name']}' updated - Category: {$inventoryData['category']}, Quantity: {$quantity}, Status: {$inventoryData['status']}");
             });
@@ -1053,7 +1054,7 @@ class Inventory extends BaseController
             }
             $currency = $this->sanitizeSupplierLinkCurrency((string)($input['batch_currency']??'ILS'));
             $actor = (int)(session()->get('user_id')??0)?:null;
-            $stock = new \App\Services\InventoryStockService();
+            $stock = new \App\Services\InventoryStockService($this->inventoryModel->db);
             $result = $stock->transaction($clinicId,function () use ($stock,$clinicId,$id,$quantity,$reason,$lotNumber,$expiry,$currency,$actor,$input) {
                 $row = $stock->lockRow($clinicId,$id);
                 $cost = $input['unit_cost']??$row['unit_price'];
@@ -1066,10 +1067,11 @@ class Inventory extends BaseController
                 $after = $before+$quantity;
                 \App\Services\InventoryStockService::integer($after,true);
                 $stock->writeQuantity($clinicId,$row,$after,['unit_price'=>$cost]);
-                $movement = (new InventoryMovementService())->record($clinicId,$id,'receive_stock',$quantity,$before,$after,$cost,'inventory_receive',$id,$reason,$actor);
+                $movement = (new InventoryMovementService($this->inventoryModel->db))->record($clinicId,$id,'receive_stock',$quantity,$before,$after,$cost,'inventory_receive',$id,$reason,$actor);
                 $batchId = null;
                 if ($lotNumber !== '' || $expiry) {
-                    if (!$this->batchModel->insert(['clinic_id'=>$clinicId,'inventory_id'=>$id,'lot_number'=>$lotNumber!==''?$lotNumber:null,'expiry_date'=>$expiry?:null,'received_qty'=>$quantity,'remaining_qty'=>$quantity,'unit_cost'=>$cost,'currency'=>$currency,'source_movement_id'=>$movement,'notes'=>$reason!==''?$reason:null,'created_by'=>$actor])) {
+                    $db = $this->inventoryModel->db;
+                    if ($this->batchModel->db !== $db || !$this->batchModel->insert(['clinic_id'=>$clinicId,'inventory_id'=>$id,'lot_number'=>$lotNumber!==''?$lotNumber:null,'expiry_date'=>$expiry?:null,'received_qty'=>$quantity,'remaining_qty'=>$quantity,'unit_cost'=>$cost,'currency'=>$currency,'source_movement_id'=>$movement,'notes'=>$reason!==''?$reason:null,'created_by'=>$actor]) || $db->affectedRows() !== 1) {
                         $rawErrors = $this->batchModel->errors();
                         $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
                         log_message('error', 'Inventory batch insert failed: event=INVENTORY_BATCH_INSERT_FAILED fields={fields}', [
@@ -1078,7 +1080,9 @@ class Inventory extends BaseController
                         throw new \RuntimeException('Failed to record received batch.');
                     }
                     $batchId = \App\Services\InventoryStockService::integer($this->batchModel->getInsertID());
-                    if (!(new InventoryStockMovementModel())->where('clinic_id',$clinicId)->update($movement,['batch_id'=>$batchId])) {
+                    if (!(new InventoryStockMovementModel($db))->where(['clinic_id'=>$clinicId,'inventory_id'=>$id,
+                        'movement_type'=>'receive_stock','batch_id'=>null])->update($movement,['batch_id'=>$batchId])
+                        || $db->affectedRows() !== 1) {
                         throw new \RuntimeException('Failed to link receipt movement to batch.');
                     }
                 }

@@ -42,7 +42,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 if (is_file($path)) unlink($path);
             }
             foreach (['file_attachments','invoice_credit_application_reversals','invoice_credit_applications',
-                'invoice_replacement_links','invoice_correction_lines','finance_employee_payees','clinic_doctor_employees','clinic_employees','finance_settlement_requests','provider_payout_payments','provider_payouts','finance_liquidity_transfers','invoice_corrections','finance_payments','clinical_procedure_status_history','clinical_procedures','clinical_charge_lines','finances','inventory_stock_movements','inventory_usage','inventory','suppliers','plan_audits','plan_usage'] as $table) {
+                'invoice_replacement_links','invoice_correction_lines','finance_employee_payees','clinic_doctor_employees','clinic_employees','finance_settlement_requests','provider_payout_payments','provider_payouts','finance_liquidity_transfers','invoice_corrections','finance_payments','clinical_procedure_status_history','clinical_procedures','clinical_charge_lines','finances','inventory_batches','inventory_stock_movements','inventory_usage','inventory','suppliers','plan_audits','plan_usage'] as $table) {
                 if ($this->db->tableExists($table) && $this->db->fieldExists('clinic_id',$table)) $this->db->table($table)->whereIn('clinic_id',[$this->clinic,$this->otherClinic])->delete();
             }
         }
@@ -3274,6 +3274,147 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         return $evidence;
     }
 
+    public function testMovementContractsAndTransactionOwnership(): void
+    {
+        $db = $this->db;
+        $probe = \Config\Database::connect('tests', false);
+        foreach ([$this->otherClinic,$this->clinic] as $clinic) {
+            $db->table('inventory')->insert(['clinic_id'=>$clinic,'item_name'=>'Synthetic','category'=>'supplies',
+                'quantity'=>3,'unit'=>'pieces','min_quantity'=>1,'unit_price'=>0,'status'=>'active','created_by'=>$this->actor]);
+            $items[] = (int) $db->insertID();
+        }
+        [$foreign,$item] = $items;
+        foreach ([$this->otherClinic,$this->clinic] as $clinic) {
+            $db->table('inventory_usage')->insert(['clinic_id'=>$clinic,'usage_date'=>date('Y-m-d'),
+                'items_used'=>json_encode([['item_id'=>$item,'quantity_used'=>1]]),'total_cost'=>0,'recorded_by'=>$this->actor]);
+            $usages[] = (int) $db->insertID();
+        }
+        [$otherUsage,$usage] = $usages;
+        $service = new \App\Services\InventoryMovementService($db);
+        $record = fn($type,$delta,$ref,$id,$stock=null,$scope=null) => $service->record($scope??$this->clinic,
+            $stock??$item,$type,$delta,3-$delta,3,0,$ref,$id,null,$this->actor);
+        $before = $this->stockEvidence($probe);
+        $reject = function () use ($record,$item) {
+            try {
+                $record('initial_stock',3,'inventory_item',$item);
+                self::fail('Bad transaction accepted');
+            } catch (\RuntimeException $e) {
+                self::assertSame('Invalid inventory movement transaction.', $e->getMessage());
+            }
+        };
+        $reject();
+        self::assertTrue($db->transBegin());
+        try {
+            $db->transBegin();
+            $reject();
+            $db->transRollback();
+            $model = new \ReflectionProperty($service,'movementModel');
+            $original = $model->getValue($service);
+            $probe->transBegin();
+            $model->setValue($service,new \App\Models\InventoryStockMovementModel($probe));
+            $reject();
+            $probe->transRollback();
+            $model->setValue($service,$original);
+            $usageService = new \App\Services\InventoryUsageService($db);
+            (new \ReflectionProperty($usageService,'movementService'))->setValue($usageService,
+                new \App\Services\InventoryMovementService($probe));
+            $result = $usageService->record($this->clinic,['usage_date'=>date('Y-m-d'),
+                'items'=>[['item_id'=>$item,'quantity'=>1]]],$this->actor);
+            self::assertFalse($result['success']);
+            self::assertSame(1,$db->transDepth);
+            self::assertSame($before,$this->stockEvidence($db));
+            $invalid = [
+                ['unknown',1,'inventory_item',$item], ['initial_stock',1,'inventory_item',$item],
+                ['usage_consume',-1,'inventory_usage',$otherUsage], ['usage_consume',-2,'inventory_usage',$usage],
+                ['usage_consume',-1,'inventory_usage',2147483647],
+                ['initial_stock',3,'inventory_item',$foreign,$foreign],
+                ['initial_stock',3,'inventory_item',$foreign,$foreign,$this->otherClinic],
+            ];
+            foreach ([['initial_stock',3,'inventory_item'],['receive_stock',1,'inventory_receive'],
+                ['manual_adjust_in',1,'inventory_item'],['manual_adjust_out',-1,'inventory_item'],
+                ['manual_adjust_in',1,'inventory_adjustment'],['manual_adjust_out',-1,'inventory_adjustment'],
+                ['usage_consume',-1,'inventory_usage']] as [$type,$delta,$ref]) {
+                $id = $type==='usage_consume' ? $usage : $item;
+                $invalid[] = [$type,-$delta,$ref,$id];
+                $invalid[] = [$type,0,$ref,$id];
+                $invalid[] = [$type,$delta,null,$id];
+                $invalid[] = [$type,$delta,$ref==='inventory_receive'?'inventory_item':'inventory_receive',$id];
+                foreach ([null,0,-1,$type==='usage_consume'?$otherUsage:$foreign] as $bad) {
+                    $invalid[] = [$type,$delta,$ref,$bad];
+                }
+            }
+            foreach ($invalid as $args) {
+                try {
+                    $record(...$args);
+                    self::fail('Invalid movement accepted '.json_encode($args));
+                } catch (\DomainException) {
+                    self::assertSame(1,$db->transDepth);
+                }
+            }
+            self::assertSame(0,$db->table('inventory_stock_movements')->where('clinic_id',$this->clinic)->countAllResults());
+            self::assertGreaterThan(0,$record('initial_stock',3,'inventory_item',$item));
+            self::assertSame(1,$db->transDepth);
+        } finally {
+            if ($db->transDepth) $db->transRollback();
+            if ($probe->transDepth) $probe->transRollback();
+        }
+        self::assertSame($before,$this->stockEvidence($probe));
+    }
+
+    public function testRoutedStockMovementEvidence(): void
+    {
+        $permission = $this->db->table('permissions')->where(['module'=>'inventory','action'=>'create'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        $this->grantClinicalEdit();
+        $probe = \Config\Database::connect('tests',false);
+        $snapshot = fn() => $this->stockEvidence($probe);
+        $form = ['category'=>'supplies','min_quantity'=>'1','unit_price'=>'0.00','status'=>'active','unit'=>'pieces'];
+        self::assertSame([], $snapshot()['inventory_stock_movements']);
+        foreach ([0,5] as $qty) {
+            $this->postFinance('/inventory/store',['quantity'=>(string)$qty,'item_name'=>"Synthetic $qty"]+$form)->assertRedirect();
+            $saved = $snapshot();
+            self::assertCount($qty ? 1 : 0,$saved['inventory_stock_movements']);
+            self::assertSame($qty,(int)end($saved['inventory'])['quantity']);
+        }
+        [$first,$item] = array_map('intval',array_column($saved['inventory'],'id'));
+        foreach ([[5,5],[5,6],[6,4]] as [$old,$qty]) {
+            $this->postFinance("/inventory/$item/update",['expected_quantity'=>(string)$old,'quantity'=>(string)$qty,
+                'item_name'=>'Edited']+$form)->assertRedirect();
+            self::assertSame($qty,(int)$snapshot()['inventory'][1]['quantity']);
+        }
+        $json = function ($path,$data) {
+            try {
+                $response = $this->withBody(json_encode($data))->withSession(session()->get())
+                    ->withHeaders(['X-Requested-With'=>'XMLHttpRequest','X-CSRF-TOKEN'=>service('security')->getHash()])
+                    ->post($path);
+                $response->assertOK();
+                self::assertTrue(json_decode($response->getJSON(),true)['success']);
+            } finally {
+                $this->withBody('')->withHeaders([]);
+            }
+        };
+        $json("/inventory/$first/adjust",['type'=>'add','adjustment'=>4]);
+        $json("/inventory/$first/adjust",['type'=>'subtract','adjustment'=>1]);
+        $json("/inventory/$item/receive",['quantity'=>2,'lot_number'=>'Synthetic','unit_cost'=>0]);
+        $before = $snapshot();
+        $receipt = end($before['inventory_stock_movements']);
+        $batch = $probe->table('inventory_batches')->where(['clinic_id'=>$this->clinic,'id'=>$receipt['batch_id']])->get()->getRowArray();
+        self::assertSame($receipt['id'],$batch['source_movement_id']);
+        self::assertSame([3,6],array_map('intval',array_column($before['inventory'],'quantity')));
+        $this->postFinance('/inventory/record-usage',['usage_date'=>date('Y-m-d'),
+            'items'=>[['item_id'=>$item,'quantity'=>2],['item_id'=>$first,'quantity'=>1]]])->assertRedirect();
+        $after = $snapshot();
+        self::assertSame([2,4],array_map('intval',array_column($after['inventory'],'quantity')));
+        $moves = $after['inventory_stock_movements'];
+        self::assertSame(['initial_stock','manual_adjust_in','manual_adjust_out','manual_adjust_in','manual_adjust_out',
+            'receive_stock','usage_consume','usage_consume'],array_column($moves,'movement_type'));
+        self::assertSame([5,1,-2,4,-1,2,-1,-2],array_map('intval',array_column($moves,'quantity_change')));
+        self::assertSame($before['inventory_stock_movements'],array_slice($moves,0,6));
+        $usage = (int)$after['inventory_usage'][0]['id'];
+        self::assertSame([$item,$item,$item,$first,$first,$item,$usage,$usage],array_map('intval',array_column($moves,'reference_id')));
+        self::assertSame([], $after['finances']);
+    }
+
     public function testStockCostsAndUnconfirmedCommit(): void
     {
         $db = $this->db;
@@ -3293,6 +3434,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $before = $this->stockEvidence($probe);
         self::assertSame(['0.00','9.99'], array_column($before['inventory_usage'], 'total_cost'));
         self::assertSame([], $before['finances']);
+        $db->transBegin();
         foreach ([[1,0,1,null], [1,0,2,0], [-1,0,-1,1], [1,0,1,INF], [101,0,101,99999999.99]] as [$delta,$from,$to,$cost]) {
             try {
                 (new \App\Services\InventoryMovementService())->record($this->clinic, $item, 'manual_adjust_in',
@@ -3302,6 +3444,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 self::assertSame($before, $this->stockEvidence($probe));
             }
         }
+        $db->transRollback();
         $proxy = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
         $proxy->method('__get')->willReturnCallback(fn($key) => $db->$key);
         foreach (['transBegin','transStatus'] as $method) {

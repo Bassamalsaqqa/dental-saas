@@ -1188,8 +1188,17 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
     public function testInventoryServicesSanitizeExceptionAndModelErrorDiagnostics(): void
     {
         // 1. InventoryMovementService::record() strips Connection=>SQL message
-        $movementService = new InventoryMovementService();
+        $connection = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $connection->method('__get')->willReturn(1);
+        $connection->method('transStatus')->willReturn(true);
+        $connection->method('prefixTable')->willReturn('inventory');
+        $connection->method('escapeIdentifiers')->willReturn('inventory');
+        $connection->method('query')->willReturn(new class {
+            public function getRowArray(): array { return ['quantity'=>3]; }
+        });
+        $movementService = new InventoryMovementService($connection);
         $mockMovementModel = $this->createMock(InventoryStockMovementModel::class);
+        $mockMovementModel->method('__get')->willReturn($connection);
         $mockMovementModel->expects($this->once())->method('insert')->willReturn(false);
         $mockMovementModel->expects($this->once())->method('errors')->willReturn([
             \CodeIgniter\Database\MySQLi\Connection::class => 'SENTINEL_MOVEMENT_SQL_ERR',
@@ -1198,7 +1207,7 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
 
         $caughtMsg = '';
         try {
-            $movementService->record(7, 10, 'usage_consume', -2, 5, 3, 10.0, 'inventory_usage', 1, 'note', 42);
+            $movementService->record(7, 10, 'manual_adjust_out', -2, 5, 3, 10.0, 'inventory_item', 10, 'note', 42);
         } catch (\RuntimeException $e) {
             $caughtMsg = $e->getMessage();
         }
