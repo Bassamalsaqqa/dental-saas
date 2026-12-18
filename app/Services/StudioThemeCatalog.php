@@ -19,6 +19,8 @@ final class StudioThemeCatalog
         'on-frame-muted'=>'#c7d9cf',
         'action'=>'#23684e',
         'action-hover'=>'#24614c',
+        'action-secondary'=>'#aecdbb',
+        'action-secondary-hover'=>'#93b9a4',
         'focus'=>'#39794f',
         'selected'=>'#c4dc87',
         'selected-soft'=>'#d5e6ad',
@@ -122,7 +124,7 @@ final class StudioThemeCatalog
             'navigation'=>['frame','frame-deep','frame-raised','frame-hover','on-frame','on-frame-muted'],
             'surfaces'=>['canvas','outer','surface','surface-raised','surface-tonal','surface-heading','surface-strong','surface-hover','surface-active','control'],
             'text'=>['ink','ink-muted','link'],
-            'actions'=>['action','action-hover','on-action','selected','selected-soft','on-selected'],
+            'actions'=>['action','action-hover','action-secondary','action-secondary-hover','on-action','selected','selected-soft','on-selected'],
             'boundaries'=>['line','line-strong','focus','control-border'],
             'status'=>['success','success-soft','warning','warning-soft','danger','danger-soft','info','info-soft','on-info'],
             'identity'=>['avatar-olive','avatar-olive-ink','avatar-copper','avatar-copper-ink'],
@@ -172,6 +174,18 @@ final class StudioThemeCatalog
             throw new \DomainException('Unsupported theme layout option.');
         }
         $palette = array_replace(self::palette($preset), $colors);
+        // Complete saved palettes predate the two secondary roles. If the new
+        // defaults clash with their ink, reuse already validated surface pairs.
+        $secondary = ['action-secondary','action-secondary-hover'];
+        if (isset($input['schema']) && array_values(array_diff(self::roles(), array_keys($colors))) === $secondary) {
+            foreach ($secondary as $role) {
+                if (self::contrast($palette['ink'], $palette[$role]) < 4.5) {
+                    $palette['action-secondary'] = $palette['surface-strong'];
+                    $palette['action-secondary-hover'] = $palette['surface-active'];
+                    break;
+                }
+            }
+        }
         $failures = self::contrastFailures($palette);
         if ($failures) {
             throw new StudioThemeContrastException(array_intersect_key(self::contrastPairs(), $failures));
@@ -186,6 +200,9 @@ final class StudioThemeCatalog
         $surfaces = ['canvas','outer','surface','surface-raised','surface-tonal','surface-heading','surface-strong','surface-hover','surface-active','control','selected','selected-soft'];
         foreach (['ink','ink-muted','frame'] as $foreground) {
             foreach ($surfaces as $background) $pairs[$foreground.'/'.$background] = [$foreground,$background,4.5];
+        }
+        foreach (['action-secondary','action-secondary-hover'] as $background) {
+            $pairs['ink/'.$background] = ['ink',$background,4.5];
         }
         foreach (['on-frame','on-frame-muted'] as $foreground) {
             foreach (['frame','frame-deep','frame-raised','frame-hover'] as $background) $pairs[$foreground.'/'.$background] = [$foreground,$background,4.5];

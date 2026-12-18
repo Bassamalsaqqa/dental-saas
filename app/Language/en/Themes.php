@@ -56,6 +56,8 @@ return [
     'role_on-frame-muted'=>'Secondary navigation text',
     'role_action'=>'Primary action fill',
     'role_action-hover'=>'Primary action hover',
+    'role_action-secondary'=>'Secondary action fill',
+    'role_action-secondary-hover'=>'Secondary action hover',
     'role_focus'=>'Keyboard focus indicator',
     'role_selected'=>'Selected background',
     'role_selected-soft'=>'Soft selected background',

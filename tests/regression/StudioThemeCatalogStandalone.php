@@ -25,8 +25,33 @@ foreach (Catalog::presets() as $id => $_) {
     foreach (Catalog::contrastPairs() as $pair => [$fg,$bg,$minimum]) {
         check(Catalog::contrast($theme['colors'][$fg], $theme['colors'][$bg]) >= $minimum, 'Real pair '.$id.' '.$pair);
     }
+    $old = $theme;
+    unset($old['colors']['action-secondary'], $old['colors']['action-secondary-hover']);
+    check(Catalog::normalize($old) === $theme, 'Legacy preset inherits missing secondary colors '.$id);
     $css = Catalog::css($theme);
     check(!str_contains($css, '<') && !str_contains($css, 'url(') && substr_count($css, '{') === 1, 'Safe declaration map '.$id);
+}
+$legacy = Catalog::normalize(['density'=>'compact', 'scale'=>'comfortable']);
+unset($legacy['colors']['action-secondary'], $legacy['colors']['action-secondary-hover']);
+$legacy['colors']['ink'] = '#454545';
+$hoverConflict = Catalog::normalize($legacy);
+check($hoverConflict['colors']['action-secondary-hover'] === $legacy['colors']['surface-active']
+    && $hoverConflict['colors']['action-secondary'] === $legacy['colors']['surface-strong'], 'Compatible pair for hover-only conflict');
+$legacy['colors']['ink'] = '#555555';
+$restored = Catalog::normalize($legacy);
+check(array_diff_assoc($legacy['colors'], $restored['colors']) === [], 'Preserve all old custom colors');
+check($restored === Catalog::normalize($restored) && $restored['density'] === 'compact'
+    && $restored['scale'] === 'comfortable', 'Legacy layout and compatible fills roundtrip');
+$custom = Catalog::normalize(['colors'=>['action-secondary'=>'#eeeeee','action-secondary-hover'=>'#cccccc']]);
+check($custom === Catalog::normalize($custom), 'Custom secondary pair roundtrip');
+foreach (['action-secondary'=>'#eeeeee','action-secondary-hover'=>'#cccccc'] as $role => $color) {
+    check(Catalog::contrastPairs()['ink/'.$role] === ['ink',$role,4.5], 'Ink contrast minimum '.$role);
+    check(str_contains(Catalog::css($custom), '--color-'.$role.':'.$color), 'Emit custom '.$role);
+    rejects(['colors'=>[$role=>'#102e27']], 'Reject unreadable '.$role);
+    foreach (['en','ar'] as $locale) {
+        $labels = require dirname(__DIR__, 2).'/app/Language/'.$locale.'/Themes.php';
+        check(!empty($labels['role_'.$role]), 'Editor label '.$locale.' '.$role);
+    }
 }
 check(abs(Catalog::contrast('#000000','#ffffff')-21.0)<0.000001, 'Reference black-white ratio');
 check(Catalog::contrast('#445566','#445566') === 1.0, 'Identical color reference');

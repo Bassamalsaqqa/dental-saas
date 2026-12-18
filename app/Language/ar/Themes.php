@@ -56,6 +56,8 @@ return [
     'role_on-frame-muted'=>'النص الثانوي على الإطار',
     'role_action'=>'الإجراء الأساسي',
     'role_action-hover'=>'الإجراء عند المرور',
+    'role_action-secondary'=>'خلفية الإجراء الثانوي',
+    'role_action-secondary-hover'=>'خلفية الإجراء الثانوي عند المرور',
     'role_focus'=>'مؤشر التركيز',
     'role_selected'=>'التحديد',
     'role_selected-soft'=>'التحديد الخفيف',
