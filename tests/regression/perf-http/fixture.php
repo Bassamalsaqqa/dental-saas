@@ -8,8 +8,12 @@ function need($ok): void
     }
 }
 $n = (int)getenv('PERF_SIZE');
-need(in_array($n, [100,10000], true));
-$visits = $n === 100 ? 24 : 305;
+$f16 = getenv('PERF_WORKLOAD') === 'history-v1';
+need(in_array($n, $f16 ? [24,325] : [100,10000], true));
+$visits = $f16 ? $n : ($n === 100 ? 24 : 305);
+if ($f16) {
+    $n = 2000;
+}
 $tables = [
     'clinics'=>'name slug uuid status', 'plans'=>'name status limits_json features_json',
     'clinic_subscriptions'=>'clinic_id plan_id status start_at end_at',
@@ -22,6 +26,9 @@ $tables = [
     'suppliers'=>'clinic_id name is_active', 'finances'=>'clinic_id', 'provider_payouts'=>'clinic_id',
     'finance_payments'=>'clinic_id', 'provider_payout_payments'=>'clinic_id',
 ];
+if ($f16) {
+    require __DIR__.'/history.php';
+}
 $mixed = getenv('PERF_WORKLOAD') === 'mixed-v1';
 if ($mixed) {
     require __DIR__.'/mixed.php';
@@ -43,7 +50,7 @@ if ($path === '/fixture') {
         need($db->table($table)->insert($values));
         return (int)$db->insertID();
     };
-    if ($mixed) {
+    if ($mixed || $f16) {
         $doctor = (int)$db->table('roles')->where(['clinic_id'=>null,'slug'=>'doctor','is_active'=>1,'is_system'=>1])->get()->getRow('id');
         need($doctor > 0 && min($permissions) > 0 && count(array_unique($permissions)) === 4);
         need(!$db->table('users')->whereIn('email',['perf_staff@example.test','perf_operator@example.test'])->countAllResults());
@@ -82,13 +89,17 @@ if ($path === '/fixture') {
     }
     $focus = (int)$db->table('patients')->where(['clinic_id'=>$clinic,'patient_id'=>'PERFP0'])->get()->getRow('id');
     need($focus > 0);
-    $history = [];
-    for ($i=0; $i<$visits; $i++) {
-        $history[] = ['clinic_id'=>$clinic,'patient_id'=>$focus,'appointment_id'=>"PERFA$i",
-            'appointment_date'=>(new DateTimeImmutable('2026-01-01'))->modify("-$i days")->format('Y-m-d'),
-            'appointment_time'=>'09:00:00','duration'=>30,'appointment_type'=>'consultation','status'=>'completed','notes'=>"VisitPerf$i"];
+    if ($f16) {
+        seedHistory($db,$insert,$clinic,$foreign,$focus,$other,$actor,$distribution,$clinical,$dir);
+    } else {
+        $history = [];
+        for ($i=0; $i<$visits; $i++) {
+            $history[] = ['clinic_id'=>$clinic,'patient_id'=>$focus,'appointment_id'=>"PERFA$i",
+                'appointment_date'=>(new DateTimeImmutable('2026-01-01'))->modify("-$i days")->format('Y-m-d'),
+                'appointment_time'=>'09:00:00','duration'=>30,'appointment_type'=>'consultation','status'=>'completed','notes'=>"VisitPerf$i"];
+        }
+        need($db->table('appointments')->insertBatch($history) === $visits);
     }
-    need($db->table('appointments')->insertBatch($history) === $visits);
     if ($mixed) {
         seedMixed($db,$insert,$ids,$actor,$doctor,$n,$dir);
     }
@@ -105,10 +116,18 @@ if ($mixed) {
     $expected += ['settings'=>[1,1],'clinic_users'=>[2,0],'users'=>[1,0],'activity_logs'=>[0,0],
         'inventory'=>[0,0],'inventory_supplier_links'=>[0,0]];
 }
+if ($f16) {
+    foreach ($clinical as $rank=>$table) {
+        $expected[$table] = [$distribution[$rank]+1,1];
+    }
+    $expected += ['clinical_charge_lines'=>[0,0],'clinic_users'=>[1,0],'roles'=>[1,0],'role_permissions'=>[4,0]];
+}
 foreach ($expected as $table=>$pair) {
     foreach ($ids as $index=>$cid) {
         $query = $db->table($table);
-        if ($table === 'users') {
+        if ($table === 'role_permissions') {
+            $query->whereIn('role_id',$db->table('roles')->select('id')->where('clinic_id',$cid));
+        } elseif ($table === 'users') {
             $query->whereIn('id',$db->table('provider_payouts')->select('provider_user_id')->where('clinic_id',$cid));
         } else {
             $query->where('clinic_id',$cid);
@@ -116,7 +135,7 @@ foreach ($expected as $table=>$pair) {
         if ($table === 'activity_logs') {
             $query->where('entity_type','finance');
         }
-        $rows = $query->orderBy('id')->get()->getResultArray();
+        $rows = $query->orderBy($table === 'role_permissions' ? 'permission_id' : 'id')->get()->getResultArray();
         $counts[$table][] = count($rows);
         need(count($rows) === $pair[$index]);
         if ($table === 'settings') {

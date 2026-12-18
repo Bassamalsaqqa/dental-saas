@@ -19,6 +19,7 @@ import urllib.request
 
 import isolate as host
 import mixed
+import history
 
 origin = 'http://127.0.0.1:57591'
 fields = 'wall_ms ttfb_ms bytes app_ms guard_ms queries errors db_ms peak_bytes'.split()
@@ -45,6 +46,7 @@ class Client:
     def __init__(self, directory, env):
         self.jar = http.cookiejar.CookieJar()
         self.env = env
+        self.workload = env.get('PERF_WORKLOAD','legacy')
         self.sample = directory/'sample'
 
     def request(self, path, form=None):
@@ -91,7 +93,10 @@ class Client:
         stats, data = self.request('/fixture', {})
         assert stats['status'] == 200
         self.fixture = json.loads(data, object_pairs_hook=unique)
-        validate_snapshot(self.fixture, int(self.env["PERF_SIZE"]), self.env.get("PERF_WORKLOAD") == "mixed-v1", private=True)
+        validate_snapshot(self.fixture, int(self.env["PERF_SIZE"]), self.workload, private=True)
+        if self.workload == history.version:
+            keys = json.loads((self.sample.parent/'history').read_bytes(), object_pairs_hook=unique)
+            self.events = history.oracle(int(self.env['PERF_SIZE']),keys)
         self.patient = '/patient/'+str(self.fixture['focus'])
         stats, login = self.request("/auth/login")
         assert stats["status"] == 200
@@ -116,13 +121,17 @@ class Client:
     def probe(self, route, offset=0, cursor=''):
         if route == 'mixed-v1':
             return self.mixed()
+        if self.workload == history.version:
+            route = route.removeprefix(history.version+'-')
         path = dict(patient=self.patient, timeline=self.patient+'?tab=timeline'+cursor,
                     providers='/providers', data='/providers/data')[route]
         form = dict(draw=1, length=100, start=offset) if route == 'data' else None
         stats, body = self.request(path, form)
         assert stats['status'] == 200 and stats['queries'] > 0 and stats['errors'] == 0, (route, stats)
         assert 'ForeignSentinel' not in body
-        if route == 'data':
+        if self.workload == history.version:
+            history.verify(self,origin,body)
+        elif route == 'data':
             page = json.loads(body)
             assert page['draw'] == 1 and page['recordsTotal'] == page['recordsFiltered'] == self.n
             assert len(page['data']) == 100
@@ -162,6 +171,10 @@ class Client:
         assert stats['queries'] > 0 and stats['errors'] == 0
         assert session() == original
         self.probe('patient')
+        if self.workload == history.version:
+            assert session() == original
+            history.check(self, origin)
+            return
         assert session() == original
         if self.env.get('PERF_WORKLOAD') == 'mixed-v1':
             mixed.check(self, origin, unique)
@@ -183,7 +196,7 @@ def source():
 
     assert not git('status', '--porcelain', '--untracked-files=all', '--', 'app', 'public/assets', 'system', 'composer.lock',
                    'scripts', 'tests/regression/perf-http', 'tests/regression/provider-live/check.php')
-    inputs = [host.here/name for name in ('collect.py','isolate.py','router.php','fixture.php','mixed.py','mixed.php')]
+    inputs = [host.here/name for name in ('collect.py','isolate.py','router.php','fixture.php','mixed.py','mixed.php','history.py','history.php')]
     inputs.append(host.here.parent/'provider-live/check.php')
     return dict(commit=git('rev-parse', 'HEAD'), tree=git('rev-parse', 'HEAD^{tree}'),
                 harness=hashlib.sha256(b''.join(hashlib.sha256(p.read_bytes()).digest() for p in inputs)).hexdigest(),
@@ -224,17 +237,19 @@ def validate_row(row):
     assert row['ttfb_ms'] <= row['wall_ms']
 
 
-def validate_snapshot(snapshot, n, is_mixed=False, private=False):
-    ids = {'focus','other'} if private or not is_mixed else set()
+def validate_snapshot(snapshot, n, workload="legacy", private=False):
+    ids = {'focus','other'} if private or workload == "legacy" else set()
     assert snapshot.keys() == ids | {'visits','counts','hashes','identity'}
     for key in ids | {'visits'}:
         assert type(snapshot[key]) is int and snapshot[key] > 0
     if ids:
         assert snapshot['focus'] != snapshot['other']
-    assert snapshot['visits'] == sizes[n]
-    expected = dict(patients=[n,1], suppliers=[n,1], appointments=[sizes[n],0],
+    assert snapshot['visits'] == (n if workload == history.version else sizes[n])
+    expected = dict(patients=[n,1], suppliers=[n,1], appointments=[snapshot['visits'],0],
                     finances=[0,0], provider_payouts=[0,0], finance_payments=[0,0], provider_payout_payments=[0,0])
-    if is_mixed:
+    if workload == history.version:
+        expected = history.counts(n)
+    elif workload in (True,"mixed-v1"):
         expected.update(finances=[2*n,2], provider_payouts=[n,1], settings=[1,1], clinic_users=[2,0],
                         users=[1,0], activity_logs=[0,0], inventory=[0,0], inventory_supplier_links=[0,0])
     assert snapshot['counts'] == expected and snapshot['hashes'].keys() == expected.keys()
@@ -252,9 +267,19 @@ def validate_snapshot(snapshot, n, is_mixed=False, private=False):
         assert re.fullmatch(r'[0-9]+(?:\.[0-9]+)+[\w.+~-]*',identity[key])
 
 
-def accept(out, record, is_mixed=False):
-    cells = {f'{n}-{route}-{mode}.json' for n in sizes for route in (('mixed-v1',) if is_mixed else routes) for mode in modes}
-    files = cells | {f'{n}-verified.json' for n in sizes}
+def layout(workload):
+    if workload == history.version:
+        return history.profiles, history.routes
+    if workload == 'mixed-v1':
+        return sizes, ('mixed-v1',)
+    assert workload == 'legacy'
+    return sizes, routes
+
+
+def accept(out, record, workload="legacy"):
+    profiles, selected = layout(workload)
+    cells = {f'{n}-{route}-{mode}.json' for n in profiles for route in selected for mode in modes}
+    files = cells | {f'{n}-verified.json' for n in profiles}
     assert record.keys() == {'run','inventory'} and record['inventory'].keys() == files
     assert re.fullmatch('[0-9a-f]{32}',record['run'])
     assert all(p.is_file() and not p.is_symlink() for p in out.iterdir())
@@ -275,7 +300,7 @@ def accept(out, record, is_mixed=False):
         else:
             assert data.keys() == {'run','file','before','after','donor','source'}
             for phase in ('before','after'):
-                validate_snapshot(data[phase], int(name.split('-')[0]), is_mixed)
+                validate_snapshot(data[phase], int(name.split('-')[0]), workload)
             assert data['before'] == data['after']
             digest(data['donor'])
             src = data['source']
@@ -291,7 +316,7 @@ def accept(out, record, is_mixed=False):
     return summary
 
 
-def run(out, is_mixed=False):
+def run(out, workload="legacy"):
     run_id = secrets.token_hex(16)
     candidate = source()
     inventory = {}
@@ -300,12 +325,13 @@ def run(out, is_mixed=False):
         path = out/name
         inventory[name] = write(path, dict(run=run_id,file=name,**data))
 
-    for n in sizes:
-        with (host.profile(n,"mixed-v1") if is_mixed else host.profile(n)) as (directory, env, donor):
+    profiles, selected = layout(workload)
+    for n in profiles:
+        with (host.profile(n,workload) if workload != 'legacy' else host.profile(n)) as (directory, env, donor):
             client = Client(directory, env)
             client.setup()
             client.check()
-            for route in (('mixed-v1',) if is_mixed else routes):
+            for route in selected:
                 for mode in modes:
                     rows = []
                     name = f'{n}-{route}-{mode}.json'
@@ -330,37 +356,38 @@ def run(out, is_mixed=False):
             assert after == client.fixture
         host.checkpoint()
         assert source() == candidate
-        if is_mixed:
+        if workload != 'legacy':
             for key in ('focus','other'):
                 del client.fixture[key], after[key]
         save(f'{n}-verified.json',before=client.fixture,after=after,donor=donor,source=candidate)
     record = dict(run=run_id,inventory=inventory)
-    summary = accept(out,record,is_mixed)
+    summary = accept(out,record,workload)
     host.checkpoint()
     write(out/'summary.json',summary)
     host.checkpoint()
     write(out/'complete.json',record)
 
 
-def report(out, is_mixed=False):
+def report(out, workload="legacy"):
     record = json.loads((out/'complete.json').read_bytes(), object_pairs_hook=unique)
-    summary = accept(out,record,is_mixed)
+    summary = accept(out,record,workload)
     host.checkpoint()
     write(out/'summary.json',summary)
 
 
 def main(args):
-    is_mixed = args[:1] == ['--mixed-v1']
-    if is_mixed:
+    workload = 'legacy'
+    if args[:1] in (['--mixed-v1'],['--history-v1']):
+        workload = args[0][2:]
         args = args[1:]
     if len(args) not in (1,2) or not args[0] or args[0].startswith('-') or args[1:] not in ([],['--summary']):
-        raise SystemExit('usage: collect.py [--mixed-v1] NEW_DIRECTORY | EXISTING_DIRECTORY --summary')
+        raise SystemExit('usage: collect.py [--mixed-v1|--history-v1] NEW_DIRECTORY | EXISTING_DIRECTORY --summary')
     target = host.Path(args[0])
     if len(args) == 2:
-        report(target,is_mixed)
+        report(target,workload)
     else:
         target.mkdir()
-        run(target,is_mixed)
+        run(target,workload)
 
 
 if __name__ == '__main__':

@@ -34,3 +34,9 @@ Use `python3 -B collect.py --mixed-v1 NEW_DIRECTORY` then the same command with 
 This separate synthetic workload adds one pending ILS 100 expense per supplier and one pending ILS 100 patient invoice per clinical identity with an unpaid fixed 20 share and 80 clinic share. Each size has N suppliers alternating with one staff doctor and N−1 guest snapshots. The excluded clinic has a supplier and guest with equivalent documents. A single earlier ILS setting proves each clinic's booking unit. No payments. Private lookup keys stay in scratch.
 
 Only the first 100 rows of POST /providers/data are timed, using the cold and warm definitions above. Untimed checks include first and last pages, type scopes, search, limits and the current negative offset behavior (−1 returns the final row). Login, foreign patient denial, same-session recovery and the providers shell precede sampling. No restricted-role or browser coverage.
+
+## F16 history-v1
+
+Run the offline tests including test_history. Use the same supervisor and summary instructions with --history-v1. The size prefix is now the focus history length. Each clinic profile holds 2,000 local patients and suppliers, the same four grants, and one control record of each kind for both a local neighbor and a foreign patient. No financial documents. The focus has 6/8/6/4 or 101/103/101/20 examinations, appointments, treatments and prescriptions. Four per source per day backwards from 2026-01-01. The Python oracle sorts by descending day, ascending source rank and appointment seconds, then descending generated ID. Keys remain private.
+
+Time default and timeline GET separately. Check all four rendered sections on every measured response. Untimed walks follow actual older and latest URLs, including timeline search for the single match at one-based position 205 in the large profile, empty batches and invalid inputs. HTTP does not exercise JS activation. Same timing and teardown definitions as above.
