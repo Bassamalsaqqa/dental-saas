@@ -425,7 +425,7 @@ class WhatsAppWebhook extends BaseController
         }
 
         $identity = $this->extractIdentitySnapshot($event['payload']);
-        $this->upsertPatientIdentityFromWebhookPayload($clinicId, $identity);
+        $patientRow = $this->upsertPatientIdentityFromWebhookPayload($clinicId, $identity);
 
         if (!in_array($textBody, ['stop', 'unsubscribe'], true)) {
             return false;
@@ -437,13 +437,6 @@ class WhatsAppWebhook extends BaseController
             return false;
         }
 
-        $matches = $this->patientWhatsAppModel
-            ->withoutTenantScope()
-            ->where('clinic_id', $clinicId)
-            ->whereIn('wa_number', [$waNumber, '+' . $waNumber])
-            ->findAll(2);
-        // A shared number alone does not identify a patient.
-        $patientRow = count($matches) === 1 ? $matches[0] : null;
         $snapshot = [
             'clinic_id' => $clinicId,
             'patient_id' => $patientRow['patient_id'] ?? null,
@@ -489,48 +482,8 @@ class WhatsAppWebhook extends BaseController
             return false;
         }
 
-        $builder = $this->patientWhatsAppModel->withoutTenantScope()->where('clinic_id', $clinicId);
-        $builder->groupStart();
-        $hasLookup = false;
-
-        foreach ([$waNumber] as $number) {
-            if ($number !== '') {
-                $builder->where('wa_number', $number);
-                $hasLookup = true;
-                break;
-            }
-        }
-
-        foreach ([$previousBsuid, $currentBsuid] as $bsuid) {
-            if ($bsuid === '') {
-                continue;
-            }
-            if ($hasLookup) {
-                $builder->orWhere('bsuid', $bsuid);
-            } else {
-                $builder->where('bsuid', $bsuid);
-                $hasLookup = true;
-            }
-        }
-
-        foreach ([$previousParentBsuid, $currentParentBsuid] as $parentBsuid) {
-            if ($parentBsuid === '') {
-                continue;
-            }
-            if ($hasLookup) {
-                $builder->orWhere('parent_bsuid', $parentBsuid);
-            } else {
-                $builder->where('parent_bsuid', $parentBsuid);
-                $hasLookup = true;
-            }
-        }
-
-        $builder->groupEnd();
-        if (!$hasLookup) {
-            return false;
-        }
-
-        $row = $builder->first();
+        $row = $this->uniqueWebhookPatient($clinicId, $waNumber,
+            [$previousBsuid, $currentBsuid], [$previousParentBsuid, $currentParentBsuid]);
         if (!$row) {
             return false;
         }
@@ -595,54 +548,36 @@ class WhatsAppWebhook extends BaseController
         ];
     }
 
-    private function upsertPatientIdentityFromWebhookPayload(int $clinicId, array $identity): bool
+    // All supplied identifiers must resolve to at most one clinic row before any write.
+    private function uniqueWebhookPatient(int $clinicId, string $number, array $subjects, array $parents): ?array
     {
-        if ($clinicId <= 0) {
-            return false;
+        $keys = array_filter([
+            'wa_number' => $number === '' ? [] : [$number, '+' . $number],
+            'bsuid' => array_diff($subjects, ['']),
+            'parent_bsuid' => array_diff($parents, ['']),
+        ]);
+        if ($clinicId <= 0 || !$keys) {
+            return null;
         }
 
+        $builder = $this->patientWhatsAppModel->withoutTenantScope()->where('clinic_id', $clinicId)->groupStart();
+        foreach ($keys as $column => $values) {
+            $builder->orWhereIn($column, $values);
+        }
+        $matches = $builder->groupEnd()->findAll(2);
+        return count($matches) === 1 ? $matches[0] : null;
+    }
+
+    private function upsertPatientIdentityFromWebhookPayload(int $clinicId, array $identity): ?array
+    {
         $waNumber = trim((string) ($identity['wa_number'] ?? ''));
         $bsuid = trim((string) ($identity['bsuid'] ?? ''));
         $parentBsuid = trim((string) ($identity['parent_bsuid'] ?? ''));
         $username = trim((string) ($identity['username'] ?? ''));
 
-        if ($waNumber === '' && $bsuid === '' && $parentBsuid === '') {
-            return false;
-        }
-
-        $builder = $this->patientWhatsAppModel->withoutTenantScope()->where('clinic_id', $clinicId);
-        $builder->groupStart();
-        $hasLookup = false;
-
-        foreach ([$waNumber] as $number) {
-            if ($number !== '') {
-                $builder->where('wa_number', $number);
-                $hasLookup = true;
-                break;
-            }
-        }
-
-        foreach ([$bsuid, $parentBsuid] as $idValue) {
-            if ($idValue === '') {
-                continue;
-            }
-            $column = $idValue === $bsuid ? 'bsuid' : 'parent_bsuid';
-            if ($hasLookup) {
-                $builder->orWhere($column, $idValue);
-            } else {
-                $builder->where($column, $idValue);
-                $hasLookup = true;
-            }
-        }
-
-        $builder->groupEnd();
-        if (!$hasLookup) {
-            return false;
-        }
-
-        $row = $builder->first();
+        $row = $this->uniqueWebhookPatient($clinicId, $waNumber, [$bsuid], [$parentBsuid]);
         if (!$row) {
-            return false;
+            return null;
         }
 
         $update = [
@@ -663,7 +598,8 @@ class WhatsAppWebhook extends BaseController
             $update['username'] = $username;
         }
 
-        return (bool) $this->patientWhatsAppModel->withoutTenantScope()->update((int) $row['id'], $update);
+        $this->patientWhatsAppModel->withoutTenantScope()->update((int) $row['id'], $update);
+        return $row;
     }
 
     private function normalizeIdentifier(string $value): ?string

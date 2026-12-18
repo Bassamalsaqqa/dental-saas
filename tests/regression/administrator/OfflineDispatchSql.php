@@ -327,9 +327,9 @@ final class OfflineDispatchSql extends CIUnitTestCase
         self::assertTrue($status());
         $webhook = new App\Controllers\Webhooks\WhatsAppWebhook();
         $inbound = new ReflectionMethod($webhook, 'processInboundMessageEvent');
-        $message = static fn(string $from, string $text) => $inbound->invoke($webhook, ['payload' => [
+        $message = static fn(string $from, string $text, array $extra = []) => $inbound->invoke($webhook, ['payload' => [
             'metadata' => ['phone_number_id' => 'offline-channel'],
-            'message' => ['from' => $from, 'text' => ['body' => $text]],
+            'message' => ['from' => $from, 'text' => ['body' => $text]] + $extra,
         ]]);
         self::assertTrue($message($number, 'STOP'));
         self::assertFalse($message($number, 'STOP'));
@@ -388,13 +388,45 @@ final class OfflineDispatchSql extends CIUnitTestCase
         foreach ([$patient, $other] as $person) {
             self::assertTrue($identities->upsertForPatient(1, $person, ['wa_number' => $shared]));
         }
-        self::assertTrue($message($shared, 'STOP'));
-        self::assertFalse($message($shared, 'STOP'));
+        $snapshot = static fn() => $db->table('patient_whatsapp')->where('clinic_id', 1)
+            ->whereIn('patient_id', [$patient, $other])->orderBy('patient_id')->get()->getResultArray();
+        $beforeShared = $snapshot();
+        self::assertCount(2, $beforeShared);
+        $extra = ['user_id' => $address(20)['bsuid'], 'parent_user_id' => $address(20)['parent_bsuid']];
+        foreach (['Hello' => false, 'STOP' => true, 'unsubscribe' => false] as $text => $expected) {
+            self::assertSame($expected, $message($shared, $text, $extra));
+            self::assertSame($beforeShared, $snapshot());
+        }
+        $change = new ReflectionMethod($webhook, 'processIdentityUpdateEvent');
+        self::assertFalse($change->invoke($webhook, ['payload' => [
+            'metadata' => ['phone_number_id' => 'offline-channel'],
+            'user_id_update' => ['wa_id' => $shared, 'user_id' => ['current' => $extra['user_id']]],
+        ]]));
+        self::assertSame($beforeShared, $snapshot());
         $sharedStops = $db->table('whatsapp_optouts')->where('clinic_id', 1)->where('wa_number', $shared)->get()->getResultArray();
         self::assertCount(1, $sharedStops);
         self::assertNull($sharedStops[0]['patient_id']);
         self::assertTrue($stops->blocksRecipient(1, $other, ['wa_number' => '+' . $shared]));
         self::assertFalse($stops->blocksRecipient(1, $other, $address(18)));
+        foreach ($address(20) as $field => $value) {
+            self::assertSame($value, $sharedStops[0][$field]);
+            self::assertTrue($stops->blocksRecipient(1, $other, [$field => $value]));
+        }
+        self::assertTrue($identities->upsertForPatient(1, $other, ['wa_number' => '+' . $address(21)['wa_number']]));
+        $beforeConflict = $snapshot();
+        self::assertFalse($message($shared, 'Hello', ['user_id' => $address(18)['bsuid']]));
+        self::assertSame($beforeConflict, $snapshot());
+        $unique = ['user_id' => $address(21)['bsuid'], 'parent_user_id' => $address(21)['parent_bsuid']];
+        self::assertTrue($message($address(21)['wa_number'], 'STOP', $unique));
+        $verified = $identities->findByPatient(1, $other);
+        foreach ($address(21) as $field => $value) {
+            self::assertSame($value, $verified[$field]);
+        }
+        self::assertSame('verified', $verified['resolution_status']);
+        self::assertNotEmpty($verified['verified_at']);
+        self::assertTrue($stops->blocksRecipient(1, $other, $address(18)));
+        self::assertSame($sharedStops, $db->table('whatsapp_optouts')->where('clinic_id', 1)
+            ->where('wa_number', $shared)->get()->getResultArray());
         self::assertSame($calls, RecordingTransport::$calls);
     }
 }
