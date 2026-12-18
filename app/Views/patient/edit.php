@@ -14,9 +14,9 @@ if($validation instanceof \CodeIgniter\Validation\ValidationInterface)$studioFor
 <form action="<?= base_url('patient/'.(int)$patient['id'].'/update') ?>" method="POST" class="studio-form" data-patient-create-form data-unsaved-form>
 <?= csrf_field() ?>
 <input type="hidden" name="edit_alerts" value="1">
-<input type="hidden" name="alert_revision" value="<?= esc(old('alert_revision', $alert_revision ?? ''), 'attr') ?>">
+<input type="hidden" name="alert_revision" value="<?= esc(is_array($recovery ?? null) ? $alert_revision : old('alert_revision', $alert_revision ?? ''), 'attr') ?>">
 <?php if(!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>"><?php endif; ?>
-<?= view('patient/partials/studio_create_fields',['validation'=>$validation,'studioFormErrors'=>$studioFormErrors,'is_rtl'=>$is_rtl??false,'studioEditing'=>true,'studioPatient'=>$patient]) ?>
+<?= view('patient/partials/studio_create_fields',['validation'=>$validation,'studioFormErrors'=>$studioFormErrors,'is_rtl'=>$is_rtl??false,'studioEditing'=>true,'studioPatient'=>($recovery ?? []) + $patient,'recoveringEdit'=>is_array($recovery ?? null)]) ?>
 <footer class="form-actions"><a class="button secondary" href="<?= esc(workflow_cancel('patient/'.(int)$patient['id'],$return_to??('patient/'.(int)$patient['id']))) ?>" data-form-cancel><?= esc(lang('UI.cancel')) ?></a><button class="button primary" type="submit"><?= esc(lang('UI.patientUpdatePatient')) ?></button></footer>
 </form>
 <?php require APPPATH . 'Views/components/form_discard_dialog.php'; ?>

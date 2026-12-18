@@ -1481,8 +1481,13 @@ class Patient extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
         }
 
+        $recovery = session()->getFlashdata($this->editRecoveryKey((int) $clinicId, (int) $id));
+        if (is_array($recovery)) {
+            session()->remove($this->editRecoveryKey((int) $clinicId, (int) $id));
+        }
         $data = [
             'alert_revision' => $this->alertRevision($patient),
+            'recovery' => $recovery,
             'title' => 'Edit Patient - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'patient' => $patient,
             'validation' => \Config\Services::validation(),
@@ -1544,6 +1549,12 @@ class Patient extends BaseController
             'notes' => $this->request->getPost('notes')
         ];
 
+        $destination = $validationData['return_to'] ?? null;
+        $returnTo = $this->sanitizeInternalReturnTo(
+            is_string($destination) ? $destination : null,
+            ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations']
+        );
+        $edit = 'patient/' . (int) $id . '/edit' . ($returnTo ? '?return_to=' . rawurlencode($returnTo) : '');
         try {
             \App\Services\PatientWriteLock::run($this->patientModel->db, (int) $clinicId, (int) $id,
                 function () use ($clinicId, $id, $patientData, $validationData) {
@@ -1562,19 +1573,16 @@ class Patient extends BaseController
                 }
             );
 
-            $returnTo = $this->sanitizeInternalReturnTo(
-                $this->request->getPost('return_to'),
-                ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations']
-            );
-            if ($returnTo) {
-                return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations'])
-                    ->with('success', lang('Studio.noticePatientUpdated'));
-            }
-            
-            return $this->redirectAfterWorkflow('patient/' . $id, ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations'])
+            return $this->redirectAfterWorkflow($returnTo ?: 'patient/' . $id, [], null, false)
                 ->with('success', lang('Studio.noticePatientUpdated'));
         } catch (\App\Services\PatientAlertsChanged $e) {
-            return redirect()->to('patient/' . (int) $id . '/edit')->with('error', lang('UI.patientAlertsChanged'));
+            // Recover only the demographic fields for this actor and record. Reload every clinical field.
+            $fields = array_filter(array_intersect_key($validationData, $patientData), 'is_string');
+            return redirect()->to($edit)
+                ->with($this->editRecoveryKey((int) $clinicId, (int) $id), $fields)
+                ->with('error', lang('UI.patientAlertsChanged'));
+        } catch (\App\Services\PatientWriteUnconfirmed $e) {
+            return redirect()->to($edit)->with('error', lang('UI.patientWriteUnconfirmed'));
         } catch (\Throwable $e) {
             $rawErrors = $this->patientModel->errors();
             $errors = is_array($rawErrors) ? $rawErrors : [];
@@ -1584,6 +1592,11 @@ class Patient extends BaseController
             ]);
             return redirect()->back()->withInput()->with('error', lang('UI.patientSaveFailed'));
         }
+    }
+
+    private function editRecoveryKey(int $clinic, int $id): string
+    {
+        return 'patient_edit_' . $clinic . '_' . (int) session('user_id') . '_' . $id;
     }
 
     private function alertRevision(array $patient): string

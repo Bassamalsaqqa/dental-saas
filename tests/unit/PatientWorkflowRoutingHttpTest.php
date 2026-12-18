@@ -348,17 +348,32 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         self::assertSame($data['phone'], $row()['phone']);
         self::assertEquals($clinical, array_intersect_key($row(), $clinical));
         $before = $row();
-        $this->postWithCsrf('/patient/'.$this->patient.'/update', ['phone'=>'0592222222','edit_alerts'=>'1',
-            'alert_revision'=>$stale,'alert_diabetes'=>'0'] + $data)->assertRedirect();
+        $destination = 'appointment/create?patient_id='.$this->patient;
+        $conflict = $this->postWithCsrf('/patient/'.$this->patient.'/update', ['phone'=>'0592222222','edit_alerts'=>'1',
+            'return_to'=>$destination,'alert_revision'=>$stale,'alert_diabetes'=>'0','alert_diabetes_details'=>'obsolete'] + $data);
+        $url = '/patient/'.$this->patient.'/edit?return_to='.rawurlencode($destination);
+        $conflict->assertRedirectTo($url);
+        $recovered = $this->withSession()->get($url);
+        $recovered->assertOK();
+        self::assertStringContainsString(lang('UI.patientAlertsChanged'),html_entity_decode($recovered->getBody()));
+        self::assertStringContainsString('0592222222',$recovered->getBody());
+        self::assertStringContainsString($destination,html_entity_decode($recovered->getBody()));
+        self::assertStringContainsString("concurrent $locale",html_entity_decode($recovered->getBody()));
+        self::assertStringNotContainsString('obsolete',$recovered->getBody());
+        self::assertNotSame($stale,$revision($recovered));
         self::assertSame($before,$row());
         $load = fn() => $revision($this->withSession(session()->get())->get('/patient/'.$this->patient.'/edit'));
         $otherEditor = $load();
+        $data['phone'] = '0592222222';
         foreach (["concurrent $locale", 'changed', null] as $detail) {
-            $this->postWithCsrf('/patients/'.$this->patient.'/update', $data + ['edit_alerts'=>'1','alert_revision'=>$load(),
+            $result = $this->postWithCsrf('/patients/'.$this->patient.'/update', $data + ['edit_alerts'=>'1',
+                'return_to'=>$destination,'alert_revision'=>$detail === "concurrent $locale" ? $revision($recovered) : $load(),
                 'alert_taking_medications'=>'1', 'alert_medications_details'=>"  one\r\ntwo ",
                 'alert_high_blood_pressure'=>'1', 'alert_blood_pressure_details'=>'AB',
                 'alert_heart_condition'=>'0',
-                'alert_diabetes'=>$detail === null ? '0' : '1', 'alert_diabetes_details'=>$detail ?? 'ignored'])->assertRedirect();
+                'alert_diabetes'=>$detail === null ? '0' : '1', 'alert_diabetes_details'=>$detail ?? 'ignored']);
+            $result->assertRedirectTo('/'.$destination);
+            self::assertSame($data['phone'],$row()['phone']);
             if ($detail === 'changed' || $detail === null) {
                 $clinical['alert_diabetes_details'] = $detail;
                 $clinical['alert_diabetes'] = (int) ($detail !== null);
@@ -366,7 +381,8 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             self::assertEquals($clinical, array_intersect_key($row(), $clinical));
         }
         $this->postWithCsrf('/patient/'.$this->patient.'/update', $data + ['edit_alerts'=>'1',
-            'alert_revision'=>$otherEditor,'alert_diabetes'=>'1','alert_diabetes_details'=>'stale'])->assertRedirect();
+            'return_to'=>'https://example.invalid','alert_revision'=>$otherEditor,'alert_diabetes'=>'1',
+            'alert_diabetes_details'=>'stale'])->assertRedirectTo('/patient/'.$this->patient.'/edit');
         self::assertEquals($clinical, array_intersect_key($row(), $clinical));
         self::assertSame(5, $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
             'entity_type'=>'patient','entity_id'=>$this->patient,'action'=>'update'])->countAllResults());
@@ -615,6 +631,45 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         self::assertSame(0, $this->db->table('odontograms')->where($key)->countAllResults());
     }
 
+    private function losePatientCommitAcknowledgement($controller): array
+    {
+        $db = $this->db;
+        $proxy = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $proxy->method('__get')->willReturnCallback(fn($name) => $db->$name);
+        foreach (['transBegin','transStatus','query','table','affectedRows'] as $method) {
+            $proxy->method($method)->willReturnCallback(fn(...$args) => $db->$method(...$args));
+        }
+        $proxy->expects(self::once())->method('transCommit')->willReturnCallback(static function () use ($db) {
+            self::assertTrue($db->transCommit());
+            throw new \RuntimeException('Lost acknowledgement');
+        });
+        $model = (new \ReflectionProperty($controller,'patientModel'))->getValue($controller);
+        $connection = new \ReflectionProperty($model,'db');
+        $connection->setValue($model,$proxy);
+        return [$connection,$model,$db];
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['en'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['ar'])]
+    public function testUnconfirmedDemographicSaveRequiresVerification(string $locale): void
+    {
+        $this->login($locale);
+        service('language')->setLocale($locale);
+        $data = ['first_name'=>'Synthetic','last_name'=>'Patient','phone'=>'0598765432',
+            'gender'=>'male','date_of_birth'=>'1990-01-01'];
+        $request = $this->createMock(\CodeIgniter\HTTP\IncomingRequest::class);
+        $request->method('getPost')->willReturnCallback(fn($field=null) => $field === null ? $data : ($data[$field] ?? null));
+        $controller = new \App\Controllers\Patient();
+        (new \ReflectionProperty($controller, 'request'))->setValue($controller, $request);
+        $this->losePatientCommitAcknowledgement($controller);
+        $response = $controller->update($this->patient);
+        self::assertStringEndsWith('/patient/'.$this->patient.'/edit',$response->getHeaderLine('Location'));
+        self::assertSame(lang('UI.patientWriteUnconfirmed'),session('error'));
+        self::assertSame($data['phone'],$this->db->table('patients')->where('id',$this->patient)->get()->getRow('phone'));
+        self::assertSame(1,$this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
+            'entity_type'=>'patient','entity_id'=>$this->patient,'action'=>'update'])->countAllResults());
+    }
+
     public function testFailedActivityRollsBackProfileAndOnlyNewUploadBytes(): void
     {
         $this->db->table('plans')->where('id',$this->plan)->update([
@@ -688,19 +743,7 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
 
             // Real database commit followed by loss of acknowledgement at the transaction boundary.
             $logger->setValue($controller,$real);
-            $db = $this->db;
-            $proxy = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
-            $proxy->method('__get')->willReturnCallback(fn($name) => $db->$name);
-            foreach (['transBegin','transStatus','query'] as $method) {
-                $proxy->method($method)->willReturnCallback(fn(...$args) => $db->$method(...$args));
-            }
-            $proxy->expects(self::once())->method('transCommit')->willReturnCallback(static function () use ($db) {
-                self::assertTrue($db->transCommit());
-                throw new \RuntimeException('Lost acknowledgement');
-            });
-            $model = (new \ReflectionProperty($controller,'patientModel'))->getValue($controller);
-            $connection = new \ReflectionProperty($model,'db');
-            $connection->setValue($model,$proxy);
+            [$connection,$model,$db] = $this->losePatientCommitAcknowledgement($controller);
             try {
                 $response = $controller->uploadAttachment($this->patient);
                 self::assertSame(409,$response->getStatusCode());
