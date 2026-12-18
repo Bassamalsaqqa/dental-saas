@@ -562,7 +562,7 @@ class Finance extends BaseController
                 'payment_status' => 'paid',
                 'amount_paid' => round($totalAmount, 2),
                 'balance_due' => 0.0,
-                'due_date' => $oldPaid > 0 && $settled === null ? $dueDate : null,
+                'due_date' => $locked ? $dueDate : null,
                 'paid_date' => $paidDate,
             ];
         }

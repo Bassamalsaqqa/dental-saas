@@ -128,6 +128,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $row = $this->salary('Synthetic ' . $status, $status, $paid);
         self::assertSame($status, $row['payment_status']);
         self::assertSame($due, (float) $row['balance_due']);
+        if ($status === 'paid') {
+            self::assertNull($row['due_date']);
+        }
         $payments = $this->db->table('finance_payments')
             ->where(['clinic_id' => $this->clinic, 'finance_id' => $row['id']])->get()->getResultArray();
         self::assertCount($count, $payments);
@@ -2856,6 +2859,62 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame('18.86', $after['total_amount']);
         self::assertSame('1.71', $after['tax_amount']);
         self::assertSame('18.86', $after['amount_paid']);
+    }
+
+    public function testSettledExpenseRetainsDueDateThroughNotesAndReplay(): void
+    {
+        $bill = $this->salary('Retained due date', 'pending', '0.00');
+        $id = (int) $bill['id'];
+        $requests = new \App\Services\FinanceSettlementRequestService($this->db);
+        $wire = fn ($operation) => array_intersect_key($requests->issue($this->clinic, $this->actor, $operation, [$id]),
+            array_flip(['request_key','settlement_revision']));
+        $terms = ['amount'=>'1000.00', 'currency'=>'ILS', 'exchange_rate'=>'1', 'payment_method'=>'cash',
+            'liquidity_account'=>'safe_cash', 'payment_date'=>'2026-11-03'] + $wire('payment');
+        $payment = $this->postFinance('/finance/'.$id.'/payments', $terms);
+        self::assertTrue(json_decode($payment->getJSON(), true)['success'] ?? false);
+        $snapshot = function () use ($id) {
+            $scope = ['clinic_id'=>$this->clinic];
+            return [
+                $this->db->table('finances')->where($scope + ['id'=>$id])->get()->getRowArray(),
+                $this->db->table('finance_payments')->where($scope + ['finance_id'=>$id])->get()->getResultArray(),
+                $this->db->table('activity_logs')->where($scope + ['entity_type'=>'finance','entity_id'=>$id,'action'=>'update'])
+                    ->orderBy('id')->get()->getResultArray(),
+                $this->db->table('finance_settlement_requests')->where($scope)->orderBy('id')->get()->getResultArray(),
+            ];
+        };
+        $before = $snapshot();
+        self::assertSame('paid', $before[0]['payment_status']);
+        self::assertNotEmpty($bill['due_date']);
+        self::assertSame($bill['due_date'], $before[0]['due_date']);
+        self::assertCount(1, $before[1]);
+        $url = '/finance/'.$id.'/update';
+        $base = ['counterparty_name'=>$bill['counterparty_name'], 'expense_category'=>'salaries',
+            'amount_original'=>'1000.00', 'currency'=>'ILS', 'exchange_rate'=>'1', 'notes'=>'Reviewed receipt'];
+        $input = $base + $wire('update');
+        $this->postFinance($url, $input)->assertRedirect();
+        $saved = $snapshot();
+        self::assertSame('Reviewed receipt', $saved[0]['notes'], (string) session()->getFlashdata('error'));
+        foreach (['due_date','paid_date','payment_status','amount_paid','total_amount','balance_due'] as $key) {
+            self::assertSame($before[0][$key], $saved[0][$key]);
+        }
+        self::assertSame($before[1], $saved[1]);
+        self::assertCount(count($before[2])+1, $saved[2]);
+        self::assertCount(count($before[3])+1, $saved[3]);
+        $this->postFinance($url, $input)->assertRedirect();
+        self::assertSame(lang('Finance.settlementReplay'), session()->getFlashdata('success'));
+        self::assertSame($saved, $snapshot());
+        foreach (['', '2035-01-01'] as $date) {
+            $this->postFinance($url, ['due_date'=>$date] + $base + $wire('update'))->assertRedirect();
+            self::assertSame($saved, $snapshot());
+        }
+        $unauthorized = ['notes'=>'Unauthorized'] + $base + $wire('update');
+        foreach (['user_id'=>$this->providers[0], 'active_clinic_id'=>$this->otherClinic] as $key=>$value) {
+            session()->set($key, $value);
+            $denied = $this->postFinance($url, $unauthorized);
+            self::assertContains($denied->response()->getStatusCode(), [302, 303, 401, 403, 404, 409]);
+            $this->login();
+            self::assertSame($saved, $snapshot());
+        }
     }
 
     public function testExpenseEditPreservesBookingAndRequiresExplicitRepresentablePayments(): void
