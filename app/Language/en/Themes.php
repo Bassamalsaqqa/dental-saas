@@ -1,5 +1,7 @@
 <?php
 return [
+    'invalidOverride'=>'Unreadable clinic customization',
+    'invalidOverrideHelp'=>'The sample shows the platform default. To restore it for this clinic, an authorized editor can enter a reason and choose “Use platform default”. The previous settings stay in the history.',
     'title'=>'Appearance',
     'intro'=>'Choose a reading environment for your clinic. Clinical evidence and document colors stay unchanged.',
     'platformIntro'=>'Set the platform default. Clinics with their own published theme keep their choices.',

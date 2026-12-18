@@ -11,6 +11,8 @@ final class ThemeMemoryConnection
     public array $writes = [];
     public array $locks = [];
     public ?string $policy = null;
+    public string $platform = '{}';
+    public array $clinics = [];
     public ?string $revision = null;
 
     public function __construct(public ?string $saved) {}
@@ -25,6 +27,13 @@ final class ThemeMemoryConnection
 
     public function query(string $statement, array $args): object
     {
+        if (str_contains($statement, 'WHERE scope_key IN')) {
+            $this->snapshot = [
+                ['scope_key'=>'platform','version'=>7,'payload_json'=>$this->platform],
+                ['scope_key'=>'clinic:12','version'=>3,'payload_json'=>$this->saved],
+            ];
+            return $this;
+        }
         if (str_ends_with($statement, 'FOR UPDATE')) $this->locks[] = $args[0];
         $row = match ($args[0]) {
             'platform' => ['version'=>7, 'payload_json'=>json_encode(Catalog::normalize([]))],
@@ -38,7 +47,12 @@ final class ThemeMemoryConnection
         };
     }
 
-    public function table($name): self { return $this; }
+    private array $snapshot = [];
+    public function table($name): self { $this->snapshot = $this->clinics; return $this; }
+    public function join(...$args): self { return $this; }
+    public function orderBy(...$args): self { return $this; }
+    public function limit(...$args): self { return $this; }
+    public function getResultArray(): array { return $this->snapshot; }
     public function where(...$args): self { return $this; }
     public function select($fields): self { return $this; }
     public function get(): self { return $this; }
@@ -134,6 +148,42 @@ foreach ([
         throw new RuntimeException('Expected denial '.$error);
     } catch (DomainException|JsonException $e) {
         verify(str_contains($e->getMessage(), $error) && !$db->writes && !$db->transDepth, $error);
+    }
+}
+$platformTheme = Catalog::normalize(['preset'=>'slate-sage']);
+foreach (['{SENTINEL', 'null', '{"preset":"SENTINEL"}', null, json_encode($base)] as $raw) {
+    $db = new ThemeMemoryConnection($raw);
+    $db->platform = json_encode($platformTheme);
+    $store = new StudioThemeStore($db, true);
+    $state = $store->load(12);
+    $invalid = $raw !== null && $raw !== json_encode($base);
+    verify($state['version'] === 3 && $state['platform_version'] === 7
+        && $state['inherited'] === ($raw === null) && $state['invalid_override'] === $invalid
+        && $state['theme'] === ($invalid || $raw === null ? $platformTheme : $base)
+        && !isset($state['payload_json']) && !str_contains(json_encode($state), 'SENTINEL'), 'Clinic read isolation');
+    $db->clinics = [['payload_json'=>json_encode($base)], ['payload_json'=>$raw], ['payload_json'=>json_encode($platformTheme)]];
+    $rows = $store->clinicOverrides()['rows'];
+    verify($rows[0]['preset'] === $base['preset'] && $rows[2]['preset'] === 'slate-sage'
+        && $rows[1]['invalid_override'] === $invalid && $rows[1]['inherited'] === ($raw === null)
+        && $rows[1]['preset'] === ($invalid || $raw === null ? null : $base['preset'])
+        && !array_column($rows, 'payload_json') && !$db->writes, 'Clinic list isolation');
+    if ($invalid) {
+        attempt($db, null);
+        verify($db->writes[0]['before_json'] === $raw && $db->writes[0]['action'] === 'inherit'
+            && $db->writes[0]['reason'] === 'Synthetic test' && $db->writes[0]['actor_id'] === 4
+            && $db->writes[0]['version'] === 4 && $db->writes[1]['payload_json'] === null, 'Exact recovery evidence');
+    }
+}
+foreach (['{', 'null'] as $broken) {
+    foreach ([null, 12] as $clinic) {
+        $db = new ThemeMemoryConnection('{SENTINEL');
+        $db->platform = $broken;
+        try {
+            (new StudioThemeStore($db, true))->load($clinic);
+            throw new RuntimeException('Malformed platform accepted');
+        } catch (DomainException|JsonException $e) {
+            verify(!$db->writes, 'Broken platform stays read only');
+        }
     }
 }
 echo "Studio theme store standalone passed\n";

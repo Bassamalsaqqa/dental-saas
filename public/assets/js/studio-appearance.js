@@ -42,7 +42,7 @@
         form.querySelector(`[data-theme-hex="${role}"]`).value = value;
         form.querySelector(`[data-theme-color="${role}"]`).value = value;
     });
-    form.addEventListener('reset', event => {
+    if (preview) form.addEventListener('reset', event => {
         event.preventDefault();
         style.textContent = originalCss; status.textContent = config.labels.unchanged;
         contrastErrors.replaceChildren();contrastErrors.hidden=true;
@@ -54,7 +54,7 @@
         form.elements.namedItem('scale').value = config.initial.scale;
         const reason = form.elements.namedItem('reason'); if (reason) reason.value = '';
     });
-    preview.addEventListener('click', async () => {
+    preview?.addEventListener('click', async () => {
         if (busy) return;
         if (Array.from(form.querySelectorAll('[data-theme-hex]')).some(input => !input.reportValidity())) return;
         contrastErrors.replaceChildren(); contrastErrors.hidden = true;

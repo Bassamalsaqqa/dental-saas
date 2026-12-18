@@ -29,7 +29,7 @@ final class StudioThemeStore
     public function load(?int $clinicId): array
     {
         $scope = $this->scope($clinicId);
-        $fallback = ['theme'=>StudioThemeCatalog::normalize([]),'platform_version'=>0,'version'=>0,'inherited'=>$clinicId !== null];
+        $fallback = ['theme'=>StudioThemeCatalog::normalize([]),'platform_version'=>0,'version'=>0,'inherited'=>$clinicId !== null,'invalid_override'=>false];
         if (!$this->available()) return $fallback;
         $rows = $this->db->query('SELECT scope_key,version,payload_json FROM '.$this->table('studio_theme_current').' WHERE scope_key IN (?,?)', ['platform',$scope]);
         if ($rows === false) throw new \RuntimeException('Cannot read theme state.');
@@ -37,7 +37,23 @@ final class StudioThemeStore
         if (!isset($byScope['platform'])) throw new \RuntimeException('Theme platform anchor is missing.');
         $platform = $byScope['platform'];
         $current = $byScope[$scope] ?? ['version'=>0,'payload_json'=>null];
-        return $this->resolvedState($clinicId, $current, $platform);
+        // Decode the platform outside clinic recovery. A broken anchor must still fail.
+        $default = $platform['payload_json'] === null ? StudioThemeCatalog::normalize([]) : $this->decode($platform['payload_json']);
+        $override = $clinicId === null ? null : $this->clinicOverride($current['payload_json']);
+        $state = $this->resolvedState($clinicId, $current, $platform, $override ?? $default);
+        $state['invalid_override'] = $clinicId !== null && !$state['inherited'] && $override === null;
+        return $state;
+    }
+
+    /** Read projection only. Publication compares and audits the original stored bytes. */
+    private function clinicOverride(?string $payload): ?array
+    {
+        if ($payload === null) return null;
+        try {
+            return $this->decode($payload);
+        } catch (\JsonException|\DomainException) {
+            return null;
+        }
     }
 
     private function resolvedState(?int $clinicId, array $current, array $platform, ?array $normalized = null): array
@@ -83,7 +99,9 @@ final class StudioThemeStore
         $rows = array_slice($rows,0,50);
         foreach ($rows as &$row) {
             $row['inherited'] = $row['payload_json'] === null;
-            $row['preset'] = $row['inherited'] ? null : $this->decode($row['payload_json'])['preset'];
+            $override = $this->clinicOverride($row['payload_json']);
+            $row['invalid_override'] = !$row['inherited'] && $override === null;
+            $row['preset'] = $override['preset'] ?? null;
             unset($row['payload_json']);
         }
         unset($row);
