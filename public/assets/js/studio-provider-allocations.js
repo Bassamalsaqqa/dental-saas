@@ -155,7 +155,11 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
         if (clinicPreview) clinicPreview.textContent = clinicNet.toFixed(2);
 
         const rows = allocationsList.querySelectorAll('.provider-allocation-row');
-        rows.forEach((row) => {
+        rows.forEach((row, index) => {
+            // Disabled guest/staff controls leave holes in individual columns.
+            row.querySelectorAll('[name^="provider_"]').forEach(field => {
+                field.name = field.name.replace(/\[\d*\]$/, '[' + index + ']');
+            });
             const removeBtn = row.querySelector('.provider-remove-row');
             if (removeBtn) {
                 removeBtn.disabled = rows.length <= 1;

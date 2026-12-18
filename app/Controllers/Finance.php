@@ -684,7 +684,7 @@ class Finance extends BaseController
         $seenProviders = [];
         $totalProviderShare = 0.0;
 
-        foreach (array_values($types) as $index => $providerTypeRaw) {
+        foreach ($types as $index => $providerTypeRaw) {
             $providerType = strtolower(trim((string) $providerTypeRaw));
             if (!in_array($providerType, ['user', 'guest'], true)) {
                 throw new \RuntimeException('Please select a valid provider type.');
@@ -1516,6 +1516,9 @@ class Finance extends BaseController
             return $this->response->setStatusCode(403)->setBody(esc(lang('Finance.checkoutUnavailable')));
         }
 
+        if (!$checkoutRequested && !\App\Services\ProviderAllocationInput::validShape($this->request->getPost())) {
+            return redirect()->back()->with('error', lang('Finance.settlementConflictHelp'));
+        }
         $selectedChargeLineIds = $this->selectedClinicalChargeLineIds($this->request->getPost());
         if ($selectedChargeLineIds === null) {
             return $this->response->setStatusCode(422)->setBody(esc(lang('Finance.checkoutInvalid')));
@@ -1589,6 +1592,9 @@ class Finance extends BaseController
                         $patientId > 0 ? $patientId : null,
                         lang('Finance.checkoutAlreadyRecorded')
                     );
+                }
+                if (!\App\Services\ProviderAllocationInput::validShape($this->request->getPost())) {
+                    throw new \DomainException(lang('Finance.checkoutInvalid'));
                 }
                 $lockedOwnershipError = $this->validateOwnedFinanceReferences((int) $clinicId, $patientId ?: null, $examId ?: null);
                 if ($lockedOwnershipError !== null) { throw new \DomainException($lockedOwnershipError); }
@@ -2174,6 +2180,9 @@ class Finance extends BaseController
                 || $splitVersion !== FinanceMutationService::allocationVersion(
                     $this->providerPayoutModel->getRowsByFinanceId((int) $clinicId, (int) $id)
                 )))) {
+            return redirect()->back()->with('error', lang('Finance.settlementConflictHelp'));
+        }
+        if (!\App\Services\ProviderAllocationInput::validShape($post)) {
             return redirect()->back()->with('error', lang('Finance.settlementConflictHelp'));
         }
         $retry = fn () => redirect()->back()->with($this->directDraftKey((int) $clinicId, (int) $id), $post);

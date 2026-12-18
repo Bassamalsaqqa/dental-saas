@@ -5,7 +5,7 @@ $draftValue = !empty($versionedEdit)
     : static fn ($key, $default = null) => old($key, $default, false);
 $oldTypes = $draftValue('provider_type');
 if (is_array($oldTypes)) {
-    foreach (array_values($oldTypes) as $index => $type) {
+    foreach ($oldTypes as $index => $type) {
         $providerRows[] = [
             'id' => $draftValue('provider_payout_id')[$index] ?? '',
             'provider_type' => $type ?: 'user',
