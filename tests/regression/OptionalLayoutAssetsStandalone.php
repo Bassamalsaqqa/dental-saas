@@ -1,7 +1,19 @@
 <?php
 declare(strict_types=1);
 namespace CodeIgniter { class Controller {} }
+namespace Config {
+    final class Services {
+        public static function renderer(): object {
+            return new class {
+                private array $data = [];
+                public function getData(): array { return $this->data; }
+                public function setVar(string $key, mixed $value): void { $this->data[$key] = $value; }
+            };
+        }
+    }
+}
 namespace {
+require __DIR__.'/../../app/Libraries/ViewPermissionScope.php';
 function view($name,$data,$options){ return json_encode($data); }
 require __DIR__.'/../../app/Controllers/BaseController.php';
 class AssetController extends App\Controllers\BaseController {

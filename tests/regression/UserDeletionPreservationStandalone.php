@@ -36,6 +36,20 @@ foreach(['en','ar'] as $locale){
         foreach([1,5,999] as$id){$result=$controller->delete($id);ck($ajax ? $result->data['success']===false : isset($result['error']),'Primary-admin, self and missing account safeguards preserved');}
     }
 }
-foreach(['index','show']as$view){$source=file_get_contents(__DIR__.'/../../app/Views/control_plane/users/'.$view.'.php');ck(!str_contains($source,'/delete')&&!str_contains($source,'deleteModal')&&str_contains($source,'delete_disabled_label'),'Destructive UI removed, disabled action retained');ck(str_contains($source,'toggle-status')&&str_contains($source,'delete_history_protected'),'Explicit status controls and preservation explanation retained');}
+$root = dirname(__DIR__, 2);
+$index = file_get_contents($root.'/app/Views/control_plane/users/index.php');
+$detail = file_get_contents($root.'/app/Views/control_plane/users/show.php');
+$directory = file_get_contents($root.'/app/Views/components/studio_platform_directory.php');
+$script = file_get_contents($root.'/public/assets/js/studio-platform-directory.js');
+ck(str_contains($index, "view('components/studio_platform_directory'") && str_contains($index, "'directory_mode'=>'users'")
+    && str_contains($index, "base_url('assets/js/studio-platform-directory.js')"), 'Shared directory and handler connected');
+foreach ([$index, $detail, $directory, $script] as $source) {
+    ck(!str_contains($source, '/delete') && !str_contains($source, 'deleteModal'), 'No permanent deletion action');
+}
+ck(str_contains($directory, 'IonAuth.delete_disabled_label'), 'Directory explains deletion is unavailable');
+ck(str_contains($script, 'action(L.toggleUser') && str_contains($script, '/toggle-status')
+    && str_contains($directory, 'Studio.platformToggleUserHelp'), 'Directory account status and guidance');
+ck(str_contains($detail, '/toggle-status') && str_contains($detail, 'IonAuth.delete_disabled_label')
+    && str_contains($detail, 'IonAuth.delete_history_protected'), 'Account status and history guidance');
 echo json_encode(['status'=>'PASS','checks'=>$n,'scope'=>'Actual IonAuthModel and ControlPlane controller with database/hooks/group/audit/identity traps; EN/AR messages; no database writes'],JSON_PRETTY_PRINT),PHP_EOL;
 }

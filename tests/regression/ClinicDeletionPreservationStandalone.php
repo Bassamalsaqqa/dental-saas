@@ -18,6 +18,19 @@ $guard=new \App\Services\FinancialParentDeletionGuard(new DatabaseTrap());foreac
 try{$guard->deleteClinic(0,static fn()=>true);throw new \RuntimeException('Invalid clinic accepted');}catch(\App\Services\FinancialParentNotFoundException$e){ck(true,'Invalid ID preserved');}
 foreach(['en','ar']as$locale){$message=lang('IonAuth.clinic_delete_history_protected');ck(preg_match('//u',$message)===1&&!str_contains($message,'??')&&!str_contains($message,'<'),'Plain UTF-8 localized guidance');if($locale==='ar')ck(preg_match('/\p{Arabic}/u',$message)===1,'Actual Arabic');
 foreach([true,false]as$ajax){$controller=(new \ReflectionClass(\App\Controllers\ControlPlane\Clinics::class))->newInstanceWithoutConstructor();$response=new ResponseFixture();foreach(['request'=>new class($ajax){public function __construct(private bool$ajax){}public function isAJAX():bool{return$this->ajax;}},'response'=>$response,'auditService'=>new class{public function __call($name,$args){throw new \RuntimeException('Deletion audit must not run');}},'ionAuth'=>new class{public function __call($name,$args){throw new \RuntimeException('No implicit identity mutation');}}]as$name=>$value)(new \ReflectionProperty($controller,$name))->setValue($controller,$value);$result=$controller->delete(42);ck($ajax?($result===$response&&$response->status===409&&$response->data===['success'=>false,'message'=>$message]):$result===['error'=>$message],'Actual route denies without invoking destructive services');if($ajax)ck($controller->delete(999)->data===['success'=>false,'message'=>'Clinic not found.'],'Missing clinic behavior preserved');}}
-$source=file_get_contents(__DIR__.'/../../app/Views/control_plane/clinics.php');ck(!str_contains($source,'/delete')&&!str_contains($source,'deleteModal')&&str_contains($source,'delete_disabled_label'),'Destructive modal/handlers removed, disabled action visible');ck(str_contains($source,'toggleClinicStatus')&&str_contains($source,'clinic_delete_history_protected'),'Explicit clinic status controls and guidance retained');
+$root = dirname(__DIR__, 2);
+$index = file_get_contents($root.'/app/Views/control_plane/clinics.php');
+$detail = file_get_contents($root.'/app/Views/control_plane/clinic_detail.php');
+$directory = file_get_contents($root.'/app/Views/components/studio_platform_directory.php');
+$script = file_get_contents($root.'/public/assets/js/studio-platform-directory.js');
+ck(str_contains($index, "view('components/studio_platform_directory'") && str_contains($index, "'directory_mode'=>'clinics'")
+    && str_contains($index, "base_url('assets/js/studio-platform-directory.js')"), 'Shared directory and handler connected');
+foreach ([$index, $detail, $directory, $script] as $source) {
+    ck(!str_contains($source, '/delete') && !str_contains($source, 'deleteModal'), 'No permanent deletion action');
+}
+ck(str_contains($directory, 'IonAuth.delete_disabled_label'), 'Directory explains deletion is unavailable');
+ck(str_contains($script, "?'suspend':'reactivate'") && str_contains($directory, 'Studio.platformSuspendHelp')
+    && str_contains($directory, 'Studio.platformReactivateHelp'), 'Explicit clinic status controls and guidance');
+ck(str_contains($detail, 'IonAuth.clinic_delete_history_protected'), 'Clinic history guidance');
 echo json_encode(['status'=>'PASS','checks'=>$n,'scope'=>'Actual clinic model, service and controller with DB/callback/audit traps; no database or production writes'],JSON_PRETTY_PRINT),PHP_EOL;
 }

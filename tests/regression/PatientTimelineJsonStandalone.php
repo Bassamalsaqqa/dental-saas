@@ -2,7 +2,10 @@
 declare(strict_types=1);
 /** Actual timeline template, synthetic payload only; no application boot or database. */
 if (PHP_SAPI !== 'cli') { exit(2); }
-$source = file_get_contents(__DIR__ . '/../../app/Views/patient/show.php');
+$source = file_get_contents(__DIR__ . '/../../app/Views/patient/partials/history_runtime.php');
+if (!str_contains(file_get_contents(__DIR__.'/../../app/Views/patient/show.php'), "include APPPATH.'Views/patient/partials/history_runtime.php'")) {
+    throw new RuntimeException('Timeline runtime disconnected');
+}
 $start = strpos($source, '        allTimelineData = [');
 $end = strpos($source, '        filteredTimelineData = ', $start);
 $template = substr($source, $start, $end - $start);
