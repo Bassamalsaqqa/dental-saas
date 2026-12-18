@@ -593,11 +593,11 @@ $directory = new class extends \App\Controllers\Providers {
         };
         $this->providerPayoutModel = new class extends \App\Models\ProviderPayoutModel {
             public function __construct() {}
-            public function getDirectoryProvidersByClinic(int $clinicId, string $search = ''): array {
+            public function getDirectoryAllocationGroups(int $clinicId): array {
                 $GLOBALS['sources'][] = ['doctors', $clinicId];
-                return [['provider_user_id'=>2, 'provider_type'=>'user', 'provider_name_snapshot'=>'Doctor',
+                return ['user:2'=>[['provider_user_id'=>2, 'provider_type'=>'user', 'provider_name_snapshot'=>'Doctor',
                     'first_name'=>'Doctor', 'last_name'=>'', 'phone'=>'', 'email'=>'',
-                    'provider_balance_total'=>0, 'currency_buckets'=>[]]];
+                    'currency'=>'ILS', 'provider_balance_due'=>0, 'created_at'=>'2026-01-01']]];
             }
         };
         $this->request = service('request');

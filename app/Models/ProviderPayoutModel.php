@@ -464,8 +464,28 @@ class ProviderPayoutModel extends TenantAwareModel
 
     public function getDirectoryProvidersByClinic(int $clinicId, string $search = ''): array
     {
+        $result = [];
+        foreach ($this->getDirectoryAllocationGroups($clinicId) as $key => $allocations) {
+            if (self::matchesDirectorySearch($allocations[0], $search)) {
+                $result[] = self::summarizeDirectoryGroup($key, $allocations);
+            }
+        }
+        return $result;
+    }
+
+    public static function summarizeDirectoryGroup(string $key, array $allocations): array
+    {
+        return ProviderCurrencySummary::summarize($allocations) + [
+            'directory_key' => $key,
+            'latest_payout_date' => max(array_column($allocations, 'created_at')),
+        ] + $allocations[0];
+    }
+
+    /** Keep the first allocation as the identity for both search and display. */
+    public function getDirectoryAllocationGroups(int $clinicId): array
+    {
         $providerKey = "CASE WHEN pp.provider_type='user' AND pp.provider_user_id IS NOT NULL THEN CONCAT('user:', pp.provider_user_id) ELSE CONCAT('guest:', LOWER(TRIM(COALESCE(NULLIF(pp.provider_name_snapshot,''),'Guest Provider')))) END";
-        $rows = $this->db->table('provider_payouts pp')->select("pp.finance_id, pp.currency, pp.provider_type,
+        $query = $this->db->table('provider_payouts pp')->select("pp.finance_id, pp.currency, pp.provider_type,
             MAX(pp.provider_user_id) AS provider_user_id, MAX(pp.provider_name_snapshot) AS provider_name_snapshot,
             SUM(pp.gross_amount) AS gross_amount, SUM(pp.provider_share_amount) AS provider_share_amount,
             SUM(pp.provider_paid_amount) AS provider_paid_amount,
@@ -473,21 +493,15 @@ class ProviderPayoutModel extends TenantAwareModel
             COUNT(*) AS allocation_count, 'partial' AS status, MAX(pp.created_at) AS created_at,
             MAX(u.first_name) AS first_name, MAX(u.last_name) AS last_name, MAX(u.phone) AS phone, MAX(u.email) AS email", false)
             ->join('users u', 'u.id=pp.provider_user_id', 'left')->where('pp.clinic_id', $clinicId)
-            ->groupBy($providerKey, false)->groupBy('pp.provider_type, pp.finance_id, pp.currency')->get()->getResultArray();
+            ->groupBy($providerKey, false)->groupBy('pp.provider_type, pp.finance_id, pp.currency')->get();
         $groups = [];
-        foreach ($rows as $row) {
+        while ($row = $query->getUnbufferedRow('array')) {
             $key = $row['provider_type'] === 'user' && $row['provider_user_id']
                 ? 'user:' . $row['provider_user_id'] : 'guest:' . strtolower(trim($row['provider_name_snapshot'] ?: 'Guest Provider'));
             $groups[$key][] = $row;
         }
-        $result = [];
-        foreach ($groups as $key => $allocations) {
-            $identity = $allocations[0];
-            if (!self::matchesDirectorySearch($identity, $search)) { continue; }
-            $summary = ProviderCurrencySummary::summarize($allocations);
-            $result[] = $summary + ['directory_key' => $key, 'latest_payout_date' => max(array_column($allocations, 'created_at'))] + $identity;
-        }
-        return $result;
+        $query->freeResult();
+        return $groups;
     }
 
     public function getDirectoryProviderCount(int $clinicId): int
