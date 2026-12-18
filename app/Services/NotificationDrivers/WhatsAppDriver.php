@@ -58,7 +58,11 @@ class WhatsAppDriver
 
         $payload = json_decode((string) ($notification['payload_json'] ?? '{}'), true) ?? [];
         $payload = $this->preparePayload($payload, $channelConfig);
-        $transport = $this->sendPayload($clinicId, $channelConfig, $recipient, $payload);
+        $transport = $this->sendPayload($clinicId, $channelConfig, $recipient, $payload, $patientId);
+
+        if (isset($transport['local_refusal'])) {
+            return $this->blocked($transport['local_refusal'], $transport['error_message']);
+        }
 
         $attemptStatus = (string) ($transport['attempt_status'] ?? 'failed_permanent');
         $notificationStatus = !empty($transport['retryable']) ? 'failed' : ($attemptStatus === 'sent' ? 'sent' : 'failed');
@@ -159,13 +163,13 @@ class WhatsAppDriver
         return strtr($template, $replacePairs);
     }
 
-    private function sendPayload(int $clinicId, array $channelConfig, array $recipient, array $payload): array
+    private function sendPayload(int $clinicId, array $channelConfig, array $recipient, array $payload, ?int $patientId): array
     {
         $templateName = trim((string) ($payload['template_name'] ?? ''));
         if ($templateName !== '') {
             $languageCode = trim((string) ($payload['template_language'] ?? 'en_US'));
             $components = is_array($payload['template_components'] ?? null) ? $payload['template_components'] : [];
-            return $this->client->sendTemplate($clinicId, $channelConfig, $recipient, $templateName, $languageCode, $components);
+            return $this->client->sendTemplate($clinicId, $channelConfig, $recipient, $templateName, $languageCode, $components, $patientId);
         }
 
         $messageBody = trim((string) ($payload['message'] ?? $payload['body'] ?? ''));
@@ -173,7 +177,7 @@ class WhatsAppDriver
             return $this->failedPermanent('WA_MESSAGE_BODY_MISSING', 'WhatsApp payload requires message/body text or template_name.');
         }
 
-        return $this->client->sendText($clinicId, $channelConfig, $recipient, $messageBody);
+        return $this->client->sendText($clinicId, $channelConfig, $recipient, $messageBody, $patientId);
     }
 
     private function resolveRecipient(array $notification, int $clinicId): array

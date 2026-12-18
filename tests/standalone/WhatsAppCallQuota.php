@@ -1,0 +1,253 @@
+<?php
+
+declare(strict_types=1);
+
+// CLI only. Real driver, client and admission service, no bootstrap, SQL or network.
+namespace App\Models {
+    class PlatformSecretModel
+    {
+        public function getSecret($key) { return $GLOBALS['configured'] ? 'offline' : null; }
+    }
+    class WhatsAppTenantPolicyModel
+    {
+        public function where(...$args): static { return $this; }
+        public function first(): array { return ['suspended'=>0]; }
+    }
+    class PatientWhatsAppModel extends WhatsAppTenantPolicyModel
+    {
+        public function first(): array { return ['bsuid'=>'offline_subject']; }
+    }
+    class WhatsAppOptoutModel
+    {
+        public function blocksRecipient(...$args): bool { return $GLOBALS['stop']; }
+    }
+}
+
+namespace CodeIgniter\HTTP {
+    interface ResponseInterface {}
+    final class Reply implements ResponseInterface
+    {
+        public function __construct(private int $status) {}
+        public function getStatusCode(): int { return $this->status === 100 ? 400 : $this->status; }
+        public function getBody(): string
+        {
+            return match ($this->status) {
+                200 => '{"messages":[{"id":"offline"}]}',
+                100 => '{"error":{"code":100}}',
+                429 => '{"error":{"code":131056}}',
+                default => '{}',
+            };
+        }
+    }
+    final class CURLRequest
+    {
+        public array $responses = [];
+        public int $posts = 0;
+        public ?\Closure $duringPost = null;
+        public function request($verb, $url, $options): ResponseInterface
+        {
+            $db = db_connect();
+            check($verb === 'POST' && str_starts_with($url, 'https://fixture.invalid/'), 'offline endpoint');
+            check($db->transDepth === 0 && count($db->calls) === ++$this->posts, 'one committed row before each POST');
+            check(!str_contains($options['body'], 'patient_id') && !$options['allow_redirects'], 'provider body');
+            if ($this->duringPost) {
+                $callback = $this->duringPost;
+                $this->duringPost = null;
+                $callback();
+            }
+            $code = array_shift($this->responses) ?? 200;
+            if ($code === 0) {
+                throw new \RuntimeException('offline failure');
+            }
+            return new Reply($code);
+        }
+    }
+}
+
+namespace {
+    use App\Services\NotificationDrivers\WhatsAppDriver;
+    use App\Services\WhatsAppCallQuota;
+    use App\Services\WhatsAppClient;
+    use CodeIgniter\HTTP\CURLRequest;
+
+    if (PHP_SAPI !== 'cli') {
+        exit;
+    }
+    require __DIR__ . '/../../app/Services/WhatsAppCallQuota.php';
+    require __DIR__ . '/../../app/Services/WhatsAppClient.php';
+    require __DIR__ . '/../../app/Services/NotificationDrivers/WhatsAppDriver.php';
+
+    function env($key) { return $key === 'wa.graph_base_url' ? 'https://fixture.invalid' : null; }
+    function db_connect(): Ledger { return $GLOBALS['ledger']; }
+    function check(bool $ok, string $case): void
+    {
+        // Client catches transport exceptions. Keep assertions observable across that boundary.
+        if (!$ok) {
+            fwrite(STDERR, "Failed: $case\n");
+            exit(1);
+        }
+    }
+
+    final class Ledger
+    {
+        public int $transDepth = 0;
+        public array $calls = [];
+        public ?array $policy = [
+            'quota_history_verified_at'=>'2025-01-01 00:00:00.000000', 'suspended'=>0,
+            'per_hour_limit'=>20, 'daily_limit'=>50, 'monthly_limit'=>1000, 'per_patient_daily_limit'=>3,
+        ];
+        public string $stamp = '2026-01-01 12:00:00.000001';
+        public string $failure = '';
+        private ?int $locked = null;
+        private ?array $pending = null;
+        private ?array $row = null;
+
+        public function transBegin(): bool { return ++$this->transDepth === 1; }
+        public function transStatus(): bool { return $this->failure !== 'status'; }
+        public function transRollback(): bool
+        {
+            $this->pending = $this->locked = null;
+            $this->transDepth--;
+            return true;
+        }
+        public function transCommit(): bool
+        {
+            if ($this->failure === 'commit') {
+                return false;
+            }
+            $this->calls[] = $this->pending;
+            return $this->transRollback();
+        }
+        public function affectedRows(): int { return $this->failure === 'affected' ? 0 : 1; }
+        public function getRowArray(): ?array { return $this->row; }
+        public function query(string $sql, array $args = []): self
+        {
+            check($this->transDepth === 1, 'owned transaction');
+            if (str_contains($sql, 'whatsapp_tenant_policies WHERE clinic_id = ? FOR UPDATE')) {
+                $this->locked = $args[0];
+                $this->row = $this->policy;
+            } elseif (str_contains($sql, 'UTC_TIMESTAMP(6)')) {
+                check($this->locked !== null, 'clock after lock');
+                $this->row = ['admitted_at'=>$this->stamp];
+            } elseif (str_contains($sql, 'FROM whatsapp_provider_calls WHERE clinic_id = ? AND admitted_at > ?')) {
+                if ($this->failure === 'storage') {
+                    throw new RuntimeException('offline storage unavailable');
+                }
+                [$hour, $day, $patientDay, $patient, $clinic, $month] = $args;
+                check($clinic === $this->locked && $day === $patientDay, 'locked clinic and patient window');
+                $this->row = ['per_hour_limit'=>0, 'daily_limit'=>0, 'monthly_limit'=>0, 'per_patient_daily_limit'=>0];
+                foreach ($this->calls as [$owner, $id, $at]) {
+                    if ($owner !== $clinic || $at <= $month) {
+                        continue;
+                    }
+                    $this->row['monthly_limit']++;
+                    $this->row['daily_limit'] += $at > $day;
+                    $this->row['per_hour_limit'] += $at > $hour;
+                    $this->row['per_patient_daily_limit'] += $at > $day && $patient === $id;
+                }
+            } else {
+                check(str_starts_with($sql, 'INSERT INTO whatsapp_provider_calls') && $args[0] === $this->locked
+                    && $args[2] === $this->stamp, 'insert under lock');
+                $this->pending = $args;
+            }
+            return $this;
+        }
+    }
+
+    function resetFixture(): void
+    {
+        global $ledger, $http, $driver, $configured, $stop;
+        $ledger = new Ledger();
+        $http = new CURLRequest();
+        $driver = new WhatsAppDriver(new WhatsAppClient($http));
+        $configured = true;
+        $stop = false;
+    }
+    function send(?int $patient = 9, int $clinic = 1, string $payload = '{"message":"test"}'): array
+    {
+        global $driver;
+        return $driver->send([
+            'recipient_type'=>$patient === null ? 'external' : 'patient', 'recipient_id'=>$patient,
+            'recipient_address'=>'offline_external', 'payload_json'=>$payload,
+        ], $clinic, ['config'=>['phone_number_id'=>'local', 'patient_id'=>88]]);
+    }
+    function denied(array $result, string $reason = WhatsAppCallQuota::EXCEEDED): bool
+    {
+        return $result['notification_status'] === 'blocked' && $result['failure_reason'] === $reason
+            && !$result['retryable'];
+    }
+
+    resetFixture();
+    $http->responses = [200, 200, 429];
+    check(send()['notification_status'] === 'sent', 'first');
+    $ledger->stamp = '2026-01-01 12:01:00.000001';
+    check(send(9, 1, '{"template_name":"offline","patient_id":88}')['notification_status'] === 'sent', 'template');
+    check(send()['attempt_status'] === 'rate_limited', 'provider limit');
+    check(denied(send()) && count($ledger->calls) === 3 && $http->posts === 3, 'retry blocked');
+    check(send(10)['notification_status'] === 'sent' && send(9, 2)['notification_status'] === 'sent', 'isolation');
+    $ledger->stamp = '2026-01-02 12:00:00.000000';
+    check(denied(send()), 'one microsecond early');
+    $ledger->stamp = '2026-01-02 12:00:00.000001';
+    check(send()['notification_status'] === 'sent', 'oldest expired');
+
+    foreach (['per_hour_limit'=>'01 13', 'daily_limit'=>'02 12', 'monthly_limit'=>'31 12'] as $limit => $end) {
+        resetFixture();
+        $ledger->policy[$limit] = 1;
+        check(send(null)['notification_status'] === 'sent' && $ledger->calls[0][1] === null, 'external');
+        $ledger->stamp = "2026-01-$end:00:00.000000";
+        check(denied(send()) && $http->posts === 1, $limit);
+        $ledger->stamp = "2026-01-$end:00:00.000001";
+        check(send()['notification_status'] === 'sent', "$limit boundary");
+    }
+
+    resetFixture();
+    $http->responses = [100, 200, 100];
+    check(send()['notification_status'] === 'sent' && $http->posts === 2, 'fallback charged twice');
+    check(denied(send()) && $http->posts === 3 && count($ledger->calls) === 3, 'fallback denied after first charge');
+    resetFixture();
+    $http->responses = [500, 0, 200];
+    check(send()['retryable'] && send()['error_code'] === 'WA_NETWORK_EXCEPTION', 'failed calls');
+    check(send()['notification_status'] === 'sent' && denied(send()) && $http->posts === 3, 'retries charged');
+
+    resetFixture();
+    $ledger->policy['per_hour_limit'] = 1;
+    $http->duringPost = static function () { check(denied(send(10)), 'competing admission'); };
+    check(send()['notification_status'] === 'sent' && $http->posts === 1, 'unlocked transport');
+
+    resetFixture();
+    $client = new WhatsAppClient($http);
+    $recipient = ['bsuid'=>'offline_subject'];
+    check($client->sendText(1, [], $recipient, 'offline')['local_refusal'] === WhatsAppCallQuota::UNAVAILABLE, 'missing scope');
+    check($client->sendText(1, [], $recipient, "\xff", 9)['error_code'] === 'WA_INVALID_PAYLOAD', 'encoding');
+    check($client->sendTemplate(1, [], $recipient, '')['error_code'] === 'WA_TEMPLATE_NAME_MISSING', 'template name');
+    $stop = true;
+    check(denied(send(), 'WHATSAPP_RECIPIENT_OPTOUT'), 'STOP');
+    $stop = false;
+    check(send(9, 1, '{}')['error_code'] === 'WA_MESSAGE_BODY_MISSING', 'missing body');
+    check(send(0)['notification_status'] === 'blocked', 'missing patient');
+    $configured = false;
+    check(send()['error_code'] === 'WA_ACCESS_TOKEN_MISSING', 'configuration');
+    $configured = true;
+    foreach (['status', 'storage', 'affected', 'commit'] as $failure) {
+        $ledger->failure = $failure;
+        check(denied(send(), WhatsAppCallQuota::UNAVAILABLE) && !$ledger->transDepth, $failure);
+    }
+    $ledger->failure = '';
+    $ledger->transDepth = 1;
+    check(denied(send(), WhatsAppCallQuota::UNAVAILABLE) && $ledger->transDepth === 1, 'outer transaction');
+    $ledger->transDepth = 0;
+    $ledger->policy['suspended'] = 1;
+    check(denied(send(), 'WHATSAPP_TENANT_SUSPENDED'), 'late suspension');
+    $ledger->policy['suspended'] = 0;
+    $ledger->policy['daily_limit'] = 0;
+    check(denied(send(), WhatsAppCallQuota::UNAVAILABLE), 'invalid limit');
+    $ledger->policy['daily_limit'] = 50;
+    foreach ([null, '0000-00-00 00:00:00.000000', '2027-01-01 00:00:00.000000'] as $marker) {
+        $ledger->policy['quota_history_verified_at'] = $marker;
+        check(denied(send(), WhatsAppCallQuota::UNAVAILABLE), 'unverified history');
+    }
+    $ledger->policy = null;
+    check(denied(send(), WhatsAppCallQuota::UNAVAILABLE), 'missing policy');
+    check(!$http->posts && !$ledger->calls, 'no local charges');
+    echo "Offline WhatsApp call quota passed\n";
+}
