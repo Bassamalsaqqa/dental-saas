@@ -141,6 +141,9 @@ function initializeContextRows(section, form, recovery, pending) {
             markPaidInput.value = active ? '1' : '0';
         }
         row.querySelector('.provider-paid-method').required = active;
+        const paidDate = row.querySelector('.provider-paid-date');
+        paidDate.disabled = !active;
+        if (!active) paidDate.setCustomValidity('');
         setVisible(paidFields, active);
         syncToggleVisual(row);
         if (active) {
@@ -259,6 +262,7 @@ function initializeContextRows(section, form, recovery, pending) {
         });
         element.querySelector('.provider-paid-toggle').checked = !!row.mark_paid_now;
         allocationsList.appendChild(element);
+        window.initializeClinicDateInputs?.(element);
         bindRow(element, row.amountSubmitted);
         updateSummary();
     };
