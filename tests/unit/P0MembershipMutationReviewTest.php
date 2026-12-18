@@ -428,6 +428,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $waiter = (int) fgets($pipes[1]);
             self::assertGreaterThan(0, $waiter);
             self::assertNotContains($waiter, [$observer, $blocker]);
+            $traceStart = hrtime(true);
             $deadline = hrtime(true) + 5_000_000_000;
             do {
                 $sql = $reader->query('SELECT r.trx_query AS statement_text
@@ -465,7 +466,9 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 } while (!$expired && hrtime(true) < $deadline);
                 self::assertTrue((bool) $expired);
             }
+            $observed = hrtime(true);
             $first->resume($commit);
+            $released = hrtime(true);
             $success = $replace ? 'admin_replaced' : 'admin_assigned';
             if ($race === 'designation') {
                 $result = $first->getReturn();
@@ -481,7 +484,25 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             };
             $blocked = $commit && $denial !== null;
             $code = $blocked ? $denial : ($operation === 'restore' ? 'admin_restored' : $success);
-            self::assertSame([$waiter, 1, 0, true, !$blocked, $code], json_decode((string) fgets($pipes[1]), true));
+            $actual = json_decode((string) fgets($pipes[1]), true);
+            if (getenv('ADMIN_WAIT_TRACE') === '1') {
+                $post = $this->adminSnapshot($reader, $operator);
+                fwrite(STDERR, json_encode([
+                    'server' => $reader->query('SELECT VERSION() AS version')->getRow('version'),
+                    'wait' => $race, 'observed_ms' => ($observed - $traceStart) / 1e6,
+                    'released_ms' => ($released - $traceStart) / 1e6,
+                    'same_worker' => ($actual[0] ?? null) === $waiter,
+                    'worker' => is_array($actual) ? array_slice($actual, 1) : null,
+                    'expected_code' => $code, 'matches_committed_blocker' => $pending === $post,
+                    'members_unchanged' => $before['members'] === $post['members'],
+                    'settings_unchanged' => $before['settings'] === $post['settings'],
+                    'audit_unchanged' => $before['events'] === $post['events'] && $before['plan_events'] === $post['plan_events'],
+                    'grant_active' => $race === 'grant' ? (int) $reader->table('user_roles')
+                        ->where(['user_id' => $waiting, 'is_active' => 1])->countAllResults() === 1 : null,
+                    'role_disabled' => $roleId ? (int) $reader->table('roles')->where('id', $roleId)->get()->getRow('is_active') === 0 : null,
+                ]) . PHP_EOL);
+            }
+            self::assertSame([$waiter, 1, 0, true, !$blocked, $code], $actual);
             self::assertSame('', stream_get_contents($pipes[1]));
             self::assertSame(0, proc_close($worker));
             self::assertSame(0, $this->db->transDepth);

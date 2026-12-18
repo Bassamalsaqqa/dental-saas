@@ -11,8 +11,10 @@ here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent/'perf-http'))
 import isolate
 
-if sys.argv[1:] not in ([], ['--dispatch'], ['--clinical-files'], ['--clinical-browser']):
-    raise SystemExit('Usage: run.py [--dispatch|--clinical-files|--clinical-browser]')
+traces = {'--trace-role': 'assign admin role disabled', '--trace-grant': 'assign grant'}
+trace = traces.get(sys.argv[1]) if len(sys.argv) == 2 else None
+if not trace and sys.argv[1:] not in ([], ['--dispatch'], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--dispatch|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
@@ -23,6 +25,13 @@ isolate.capacity()
 isolate.donor(source)
 assert shutil.disk_usage(source.parent).free > sum(p.stat().st_size for p in source.rglob('*')) + 512*1024**2
 assert isolate.fingerprint(source/'data') == baseline['donor']
+# A passing SQL preflight cannot establish physical datadir compatibility.
+base = Path(os.environ['MARIADB_BASE']).resolve(strict=True)
+version = (source/'data/mariadb_upgrade_info').read_text().strip()
+binary = subprocess.check_output([base/'sbin/mariadbd', '--no-defaults', '--version'],
+    env={'LD_LIBRARY_PATH': str(base/'lib/x86_64-linux-gnu')}, text=True, timeout=5)
+if version != '11.8.6-MariaDB' or f' Ver {version}-' not in binary:
+    raise SystemExit('Administrator donor requires matching MariaDB 11.8.6 runtime')
 with isolate.profile(100, 'administrator', start_web=False) as (work, env, digest):
     assert digest == baseline['donor']
     isolate.identity(isolate.db_port)
@@ -32,7 +41,11 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                '--fail-on-skipped', '--no-coverage', '--no-logging', '--do-not-cache-result',
                '--filter', 'testProfileDesignation|testAdministrator(Contention|TransactionBoundary|AuditRollback)|testControlPlaneAdministrator(Handoff|Restore|DisabledRestore)',
                'tests/unit/P0MembershipMutationReviewTest.php']
-    if sys.argv[1:] == ['--dispatch']:
+    if trace:
+        env['ADMIN_WAIT_TRACE'] = '1'
+        command[command.index('--filter') + 1] = f'/::testAdministratorContention with data set "{trace}"$/'
+        command.insert(2, '--fail-on-empty-test-suite')
+    elif sys.argv[1:] == ['--dispatch']:
         env['OFFLINE_DISPATCH'] = '1'
         command = command[:command.index('--filter')] + [here/'OfflineDispatchSql.php']
     elif sys.argv[1:]:

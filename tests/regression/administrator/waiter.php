@@ -21,6 +21,27 @@ $locks = 0;
         $locks++;
     }
 });
+if (getenv('ADMIN_WAIT_TRACE') === '1') {
+    $started = hrtime(true);
+    \CodeIgniter\Events\Events::on('DBQuery', static function ($query) use ($db, $started): void {
+        static $reported = false;
+        if ($reported || $db->transStatus()) {
+            return;
+        }
+        $reported = true;
+        // Capture driver diagnostics before rollback or a follow-up statement can clear them.
+        $driver = $db->connID;
+        $category = match (true) {
+            str_starts_with($query->getQuery(), 'SELECT id, slug, is_active FROM roles') => 'role',
+            str_starts_with($query->getQuery(), 'SELECT ur.id FROM user_roles ur') => 'assignment',
+            default => 'other',
+        };
+        fwrite(STDERR, json_encode([
+            'first_false' => $category, 'errno' => $driver->errno, 'sqlstate' => $driver->sqlstate,
+            'depth' => $db->transDepth, 'worker_ms' => (hrtime(true) - $started) / 1e6,
+        ]) . PHP_EOL);
+    });
+}
 $service = new ClinicAdminLifecycleService();
 echo json_encode($id()), PHP_EOL;
 fflush(STDOUT);
