@@ -179,8 +179,11 @@ final class StudioThemeStore
                 $next = $old['payload_json'] === null ? null : $this->decode($old['payload_json']);
                 $action = 'revert';
             }
-            $saved = $current['payload_json'] === null ? null : $this->decode($current['payload_json']);
+            // Inheritance can clear an unreadable clinic override. Only SQL NULL already inherits.
+            $unchanged = $current['payload_json'] === null;
             if ($next !== null || $clinicId === null) {
+                $saved = $current['payload_json'] === null ? null : $this->decode($current['payload_json']);
+                $unchanged = $saved === $next;
                 $policyRow=$this->db->query('SELECT version,payload_json FROM '.$this->table('studio_theme_current').' WHERE scope_key=?',['catalog'])->getRowArray();
                 $enabled=$this->catalogState($policyRow ?: null)['policy']['enabled'];
                 $selected=$next['preset'] ?? StudioThemeCatalog::DEFAULT_PRESET;
@@ -188,7 +191,7 @@ final class StudioThemeStore
                 if (!in_array($selected,$enabled,true) && ($clinicId===null || $existing!==$selected)) throw new \DomainException('This preset is unavailable for new selection.');
             }
             // Inheritance remains distinct even when an explicit theme matches the platform.
-            if ($saved === $next) {
+            if ($unchanged) {
                 $result = $this->resolvedState($clinicId, $current, $platform, $next);
                 if (!$this->db->transStatus() || !$this->db->transCommit()) throw new \RuntimeException('Cannot commit unchanged theme check.');
                 return $result;

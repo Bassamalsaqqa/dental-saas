@@ -89,7 +89,7 @@ verify(attempt($db, null, revert: 1)['version'] === 3 && !$db->writes, 'Equivale
 
 $changed = $base;
 $changed['colors']['action-secondary'] = '#bbcdbb';
-foreach ([[json_encode($legacy), $changed], [null, $base], [json_encode($base), null], [null, null]] as [$raw, $input]) {
+foreach ([[json_encode($legacy), $changed], [null, $base], [json_encode($base), null], ['{', null], ['null', null], [null, null]] as [$raw, $input]) {
     $db = new ThemeMemoryConnection($raw);
     $result = attempt($db, $input);
     $noop = $raw === null && $input === null;
@@ -122,6 +122,9 @@ foreach ([
     [json_encode($legacy), [$disabled], 'unavailable'],
     ['null', [$base], 'Invalid stored theme'],
     ['{', [$base], 'Syntax error'],
+    ['{', [null, false], 'not authorized'],
+    ['{', [null, true, 2], 'Clinic theme changed'],
+    ['{', [null, true, 3, 6], 'Platform theme changed'],
     [json_encode($base), [['colors'=>['action-secondary'=>'#000000']]], 'contrast'],
 ] as [$raw, $args, $error]) {
     $db = new ThemeMemoryConnection($raw);
