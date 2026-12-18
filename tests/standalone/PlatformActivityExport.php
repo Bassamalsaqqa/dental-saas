@@ -30,6 +30,13 @@ namespace App\Controllers {
         public object $response;
     }
 }
+namespace App\Services {
+    class ClinicService {}
+    class ControlPlaneAuditService
+    {
+        public function logEvent($event, $data): void { session()->audit[] = $event; }
+    }
+}
 namespace App\Models {
     class UserModel
     {
@@ -114,6 +121,8 @@ namespace {
     }
     const APPPATH = __DIR__ . '/../../app/';
     const AGENT = "Synthetic, تجربة " . '\"note"' . "\nsecond line";
+    require APPPATH . 'Controllers/ControlPlane.php';
+    require APPPATH . 'Controllers/ControlPlane/Entry.php';
     require APPPATH . 'Filters/ControlPlaneFilter.php';
     require APPPATH . 'Controllers/ControlPlane/ActivityLog.php';
     $locale = ($argv[1] ?? '') === 'ar' ? 'ar' : 'en';
@@ -129,6 +138,13 @@ namespace {
         public array $headers = [];
         public string $body = '';
         public string $location = '';
+        public array $audit = [];
+        public bool $rotated = false;
+        public function regenerate(): void { $this->rotated = true; }
+        public function set($key, $value): void {
+            check($key === 'global_mode', 'mode key');
+            $this->mode = $value;
+        }
         public bool $destroyed = false;
         public array $tenant = ['active_clinic_id','active_clinic_role_id','active_clinic_membership_id',
             'impersonated_clinic_id','is_impersonating'];
@@ -164,10 +180,6 @@ namespace {
         } catch (PageNotFoundException) {
         }
     }
-    foreach ([null, false, 'false', 1] as $mode) {
-        check(gate(new Exchange($mode))?->location === '/controlplane', 'global mode required');
-    }
-
     function runExport(array $query): Exchange
     {
         $request = new Exchange(query:$query);
@@ -187,6 +199,45 @@ namespace {
     }
     function base_url($path = ''): string { return 'https://fixture.invalid/' . $path; }
     function esc($text): string { return htmlspecialchars($text); }
+    function session(): Exchange { return service('session'); }
+    function csrf_field(): string { return '<input type="hidden" name="fixture">'; }
+    function view($name, $data): string {
+        check($name === 'control_plane/entry', 'entry view');
+        return (new class {
+            public function extend($layout) {}
+            public function section($section) {}
+            public function endSection() {}
+            public function render(): string {
+                ob_start();
+                require APPPATH . 'Views/control_plane/entry.php';
+                return ob_get_clean();
+            }
+        })->render();
+    }
+    $entry = new App\Controllers\ControlPlane\Entry();
+    foreach ([null, false, 'false', 1] as $mode) {
+        $request = new Exchange($mode);
+        check(gate($request)?->location === '/controlplane', 'global mode required');
+        $page = $entry->index();
+        check(is_string($page) && str_contains($page, 'controlplane/enter" method="post"')
+            && str_contains($page, csrf_field()) && str_contains($page, lang('Studio.platformEnter')),
+            'usable entry without dashboard loop');
+        check($request->mode === $mode && !$request->rotated && $request->tenant, 'GET preserves context');
+        check((new App\Controllers\ControlPlane())->enter()->location === '/controlplane/dashboard'
+            && $request->mode === true && $request->rotated && !$request->tenant
+            && $request->audit === ['surface_get', 'global_enter'], 'explicit entry');
+        check(gate($request) === null && $entry->index()->location === '/controlplane/dashboard', 'valid global mode');
+    }
+    gate(new Exchange(loggedIn:false));
+    check($entry->index()->location === '/auth/login', 'anonymous entry');
+    $GLOBALS['exchange'] = new Exchange(admin:false);
+    foreach ([$entry->index(...), (new App\Controllers\ControlPlane())->enter(...)] as $action) {
+        try {
+            $action();
+            throw new RuntimeException('non-admin entry');
+        } catch (PageNotFoundException) {
+        }
+    }
     if (($argv[2] ?? '') === 'workspace') {
         $activity_plane = 'platform';
         $filters = ['event_types' => ['update']];
