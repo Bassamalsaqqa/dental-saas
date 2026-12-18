@@ -1776,6 +1776,8 @@ class Finance extends BaseController
                     $this->rollbackFinanceUpload($undoUpload ?? null);
                     $transactionStarted = false;
                 }
+                // Validation details can echo submitted values. Keep one fixed event
+                // for this rejection, including when the transaction type is invalid.
                 log_message('error', 'FINANCE_INSERT_FAILED');
                 return redirect()->back()->withInput()->with('error', 'Failed to create financial transaction. Please check your input and try again.');
             }
