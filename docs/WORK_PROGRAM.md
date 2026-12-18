@@ -2,6 +2,30 @@
 
 ## Revision B · December 17
 
+### PERF-01 F16 and F17 follow-up · December 18
+
+- 30d2e422 shares scoped clinical detail rows across four independently selected workspace pages, in batches of at most 100 per type. Reassembles each section by its own keys, skipping missing rows. No cross-request state. Preserves projections, finance gate, full summaries, original visits, effective scheduling, filters, no-JS sections and navigation. The script still reads allTimelineData for filtering and reset. Kept it and its JSON safety test intact.
+- Private temporary numeric diagnostics on three 325-record default GETs before editing found overlapping timeline hydration at 3.97–4.79 ms and about 87–88 kB incremental PHP memory. Timeline and appointment includes emitted 423533 and 377177 bytes, history runtime 97583. On the third request the appointment include took 9.01 ms and grew used memory by 385368 bytes. These measurements include buffering effects. No instrumentation in candidate.
+- [Candidate summary](../tests/regression/perf-http/history-v1-hydration/summary.json), raw rows, verified manifests and completion inventory alongside. One strict collection at 30d2e422, 240 authenticated 200s, 30 per cell, zero observed DB errors, no retries. Same harness, donor, runtime and schema identity as b2d14ad5 below. Baseline bytes untouched. Median / nearest-rank p95 ms, allocated peak MiB median and p95 coincide. Query counts and uncompressed bytes constant within cells.
+
+| History | GET | Worker | Wall | DB | Queries | MiB | Bytes |
+|---|---|---|---|---|---|---|---|
+|24|Default|Cold|248.77 / 310.62|31.26 / 34.99|84|6|268736|
+|24|Default|Warm|62.43 / 81.02|25.32 / 34.95|84|4|268736|
+|24|Timeline|Cold|250.63 / 341.17|30.43 / 34.55|84|6|268753|
+|24|Timeline|Warm|81.46 / 99.63|33.49 / 39.53|84|4|268753|
+|325|Default|Cold|317.75 / 379.41|37.04 / 49.83|84|10|1135084|
+|325|Default|Warm|125.40 / 153.30|32.01 / 44.31|84|12|1135084|
+|325|Timeline|Cold|314.61 / 382.99|36.65 / 46.29|84|10|1135101|
+|325|Timeline|Warm|127.74 / 195.02|33.29 / 45.18|84|12|1135101|
+
+- Three fewer queries throughout with unchanged bytes and median/p95 peak allocations. Large wall medians and tails lower. Small default cold median +0.89 ms and warm p95 +2.82 ms. Small timeline cold median/p95 +4.86/+51.85 ms and warm +16.86/+16.79 ms, warm DB median +6.90 ms. Shared host, separate runs and intervening commits limit attribution. No general latency claim.
+- Untimed 87021e84 shares the controller limit with selection, presentation and EN/AR navigation. history_edges.py passed actual rendered labels on four tabs with 100 visible timeline rows and zero sparse results. Separate same-day time and tied-ID cursor starts checked every remaining appointment in order through the last page. Measured oracle also covered sparse position 205, cursor walks, latest, invalid inputs, neighbor and foreign exclusions. No browser, mobile, responsive RTL, keyboard or JS verification.
+- Untimed f2ccadcc gates current payout names on matching clinic/user membership including inactive local staff. Finance detail retains model tenant enforcement and batches payment reads. Money trail and both reports use the same membership predicate. Two parity.py runs passed before and after payment batching, including unchanged pre-role snapshot, roles and permission checks, authenticated detail and patient trail for active/inactive local, foreign-only, unaffiliated, guest and null snapshot, 100 report rows and groups, dates, ordering and 1980 ILS / 20 USD native shares. No populated payout payment ordering or new void fixture coverage.
+- Separate attempts outside timing. A donor inspection stopped on transient procfs access before boot. A diagnostic copy using MariaDB 11.8.6 failed version validation after setup and was retired. Corrected diagnostics and all validated runs used 10.11.19. Guardrails initially flagged six shifted Finance line numbers, resolved by formatting the call without changing rules.
+- Checked capacity, stopped owned December donor, matching digest, private storage, serial loopback PIDs, exact tests datadir and democa_dental_saas_test on 127.0.0.1 port 3307, events off, check-only EXISTS and sole valid marker before DML. Independent stops and scratch retirement passed, ports 3307/57591 closed. Strict summary regeneration, independent metrics and privacy checks, 20 offline collector tests, 6 PHPUnit tests / 127 assertions, lint, guardrails and diff checks passed. No deployment or activation.
+- PERF-01 open. Next isolate appointment markup cost and small timeline variability with paired measurements before considering deferred sections. Separately verify multi-payment ordering on an authorized synthetic fixture.
+
 ### F17 · December 18 · Provider membership and money recovery
 
 - 75bc3431 scopes directory and payout list current identity joins by matching clinic and user with EXISTS. Active and inactive local staff retain current display. Other-clinic-only and unaffiliated staff retain historical snapshots without current contact or profile links. Preserved historical snapshot search, grouping, totals, native currencies, dates and permission gates.

@@ -1,0 +1,265 @@
+{
+  "run": "00b80eef36ce96e6bf4966c4f684e414",
+  "file": "24-verified.json",
+  "before": {
+    "hashes": {
+      "patients": [
+        "db39dc9231ffb003afc882bf69dc987b545d844c9bc74100935a3aea0192a12c",
+        "3a02e13aed5084eb081b9ccb09cb5770ce546ebdea98cfefa3ffbd7c45b64f23"
+      ],
+      "suppliers": [
+        "7a469e0753e7d75b9f306c920c2cb4a32e8ec8528a9db88267988df4c0a43b58",
+        "923e26cd9ccbad090db2b4915b7eed0a9473153bf5fbf15a2b77ff87497b7873"
+      ],
+      "appointments": [
+        "8ac2a70e1102fcee18bcf56e0cbf6f4f4a63740a3373b35be5423efcff8d83fd",
+        "df20bfece98648ad692714f16e10e865898a5224f219c710a047934c9aa23858"
+      ],
+      "finances": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "provider_payouts": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "finance_payments": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "provider_payout_payments": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "examinations": [
+        "f9abb7821aeca262bc42d6dbcc50e84bfba25cddd9263c2424b869d0f4e96bdb",
+        "4ddf39ed36aeb811fbc62541eff88661aaa80b515dc4ca17dc81c0abd3c5df3f"
+      ],
+      "treatments": [
+        "4591ab68cb4d7cd88e95a2fddcf6f010e3c8465a8d0f4c063083940013a12a2a",
+        "3d88376fa2a08a0d1e391986cce5d54b39266ec7f0fc1c5bfb6926815608df9a"
+      ],
+      "prescriptions": [
+        "764dda804a873468a4a2348059cb67d54790af1c129d41249f97417801dd1f16",
+        "7d916e3dcc476792ad8371a5ca3244578075535607ed12d00e46e18bef504dca"
+      ],
+      "clinical_charge_lines": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "clinic_users": [
+        "4d4e545c5b95fbf124e4f430b62e260cf84672e279d3b04b096bda4d4366b838",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "roles": [
+        "dfa093c1c6b617892f84ed410f8889c64ff2eae9db87b8b7f2641107cae39361",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "role_permissions": [
+        "e3ba312b16ba3c3865aca9fdc7a352587db8e8761f1428340c4e2928e8ce3188",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ]
+    },
+    "counts": {
+      "patients": [
+        2000,
+        1
+      ],
+      "suppliers": [
+        2000,
+        1
+      ],
+      "appointments": [
+        9,
+        1
+      ],
+      "finances": [
+        0,
+        0
+      ],
+      "provider_payouts": [
+        0,
+        0
+      ],
+      "finance_payments": [
+        0,
+        0
+      ],
+      "provider_payout_payments": [
+        0,
+        0
+      ],
+      "examinations": [
+        7,
+        1
+      ],
+      "treatments": [
+        7,
+        1
+      ],
+      "prescriptions": [
+        5,
+        1
+      ],
+      "clinical_charge_lines": [
+        0,
+        0
+      ],
+      "clinic_users": [
+        1,
+        0
+      ],
+      "roles": [
+        1,
+        0
+      ],
+      "role_permissions": [
+        4,
+        0
+      ]
+    },
+    "visits": 24,
+    "identity": {
+      "php": "8.4.29",
+      "database": "10.11.19-MariaDB-0+deb12u1",
+      "schema": "9a45a282bbb85ff81e61bd38a19158ac03eec87cc864e2c6a4bbb0d0dfa13fe7",
+      "indexes": "64c8e053e9bb06b39b6085af7ed627597074fa2e014a9aa6900f5e6300650776",
+      "migrations": "93376aa83d47c492b59da17039e45f4a20e859fdc24c30171c2cd2c49dd8ad03"
+    }
+  },
+  "after": {
+    "hashes": {
+      "patients": [
+        "db39dc9231ffb003afc882bf69dc987b545d844c9bc74100935a3aea0192a12c",
+        "3a02e13aed5084eb081b9ccb09cb5770ce546ebdea98cfefa3ffbd7c45b64f23"
+      ],
+      "suppliers": [
+        "7a469e0753e7d75b9f306c920c2cb4a32e8ec8528a9db88267988df4c0a43b58",
+        "923e26cd9ccbad090db2b4915b7eed0a9473153bf5fbf15a2b77ff87497b7873"
+      ],
+      "appointments": [
+        "8ac2a70e1102fcee18bcf56e0cbf6f4f4a63740a3373b35be5423efcff8d83fd",
+        "df20bfece98648ad692714f16e10e865898a5224f219c710a047934c9aa23858"
+      ],
+      "finances": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "provider_payouts": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "finance_payments": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "provider_payout_payments": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "examinations": [
+        "f9abb7821aeca262bc42d6dbcc50e84bfba25cddd9263c2424b869d0f4e96bdb",
+        "4ddf39ed36aeb811fbc62541eff88661aaa80b515dc4ca17dc81c0abd3c5df3f"
+      ],
+      "treatments": [
+        "4591ab68cb4d7cd88e95a2fddcf6f010e3c8465a8d0f4c063083940013a12a2a",
+        "3d88376fa2a08a0d1e391986cce5d54b39266ec7f0fc1c5bfb6926815608df9a"
+      ],
+      "prescriptions": [
+        "764dda804a873468a4a2348059cb67d54790af1c129d41249f97417801dd1f16",
+        "7d916e3dcc476792ad8371a5ca3244578075535607ed12d00e46e18bef504dca"
+      ],
+      "clinical_charge_lines": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "clinic_users": [
+        "4d4e545c5b95fbf124e4f430b62e260cf84672e279d3b04b096bda4d4366b838",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "roles": [
+        "dfa093c1c6b617892f84ed410f8889c64ff2eae9db87b8b7f2641107cae39361",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "role_permissions": [
+        "e3ba312b16ba3c3865aca9fdc7a352587db8e8761f1428340c4e2928e8ce3188",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ]
+    },
+    "counts": {
+      "patients": [
+        2000,
+        1
+      ],
+      "suppliers": [
+        2000,
+        1
+      ],
+      "appointments": [
+        9,
+        1
+      ],
+      "finances": [
+        0,
+        0
+      ],
+      "provider_payouts": [
+        0,
+        0
+      ],
+      "finance_payments": [
+        0,
+        0
+      ],
+      "provider_payout_payments": [
+        0,
+        0
+      ],
+      "examinations": [
+        7,
+        1
+      ],
+      "treatments": [
+        7,
+        1
+      ],
+      "prescriptions": [
+        5,
+        1
+      ],
+      "clinical_charge_lines": [
+        0,
+        0
+      ],
+      "clinic_users": [
+        1,
+        0
+      ],
+      "roles": [
+        1,
+        0
+      ],
+      "role_permissions": [
+        4,
+        0
+      ]
+    },
+    "visits": 24,
+    "identity": {
+      "php": "8.4.29",
+      "database": "10.11.19-MariaDB-0+deb12u1",
+      "schema": "9a45a282bbb85ff81e61bd38a19158ac03eec87cc864e2c6a4bbb0d0dfa13fe7",
+      "indexes": "64c8e053e9bb06b39b6085af7ed627597074fa2e014a9aa6900f5e6300650776",
+      "migrations": "93376aa83d47c492b59da17039e45f4a20e859fdc24c30171c2cd2c49dd8ad03"
+    }
+  },
+  "donor": "7608300f258a00acdd5a83ecf19111b58d2b0f8aa89b37d4a85022ebda218aff",
+  "source": {
+    "commit": "30d2e422e76c2ed695eb349c6b0c13980ef8c033",
+    "tree": "ecfed4f502fcc7bcb9b311c04b6803d76f7c2255",
+    "harness": "0405e41c162926bbeed392fdaa55680a12e4fa2183a8dca31e6d8401a63d1bd6",
+    "python": "3.13.5",
+    "system": "Linux",
+    "machine": "x86_64"
+  }
+}
