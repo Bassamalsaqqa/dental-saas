@@ -2,6 +2,11 @@
 
 ## Revision B · December 17
 
+### FIN / SEC-02 · Expense evidence and scan eligibility · December 18
+
+- Detail and print share the scoped receipt query. Expense print shows recorded paid and due, signed payments and reversals, missing legacy date and noncash inventory usage. Detail, transaction edit and print use the linked patient eligibility check for scans. FileController unchanged. Rebased six guardrail line numbers after exact source comparison.
+- Five tests / 755 assertions passed on the same isolated copy. EN/AR supplier 100 ILS, 40 paid, 60 due, dated receipt and refund, inventory usage, invoice corrections, active scan bytes via routed DownloadResponse, revoked finance permission, valid clinic switch, deleted patient, retired scans and appointment GET/POST/replay. PHP lint, guardrails and diff checks passed. No external browser or physical printer check. Next verify printed page breaks and keyboard navigation on the isolated UI.
+
 ### SEC-08 · Finance API exceptions · December 18
 
 - Replaced only the three unexpected failure log messages with fixed operation events. Injected synthetic exceptions during create, update and delete on the preflighted December copy. All three returned 500, omitted the marker from error logs and responses, closed their transactions and preserved finance and audit snapshots. Three tests / 61 assertions passed including validation, successful create audit and wrong-tenant update. PHP lint, guardrails and diff checks passed. No production logs checked. Next review other free-text producers separately.

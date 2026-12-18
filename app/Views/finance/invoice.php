@@ -16,6 +16,8 @@ $settlementRows = $finance['transaction_type'] === 'invoice'
 $creatorName = trim(($finance['creator_first_name'] ?? '') . ' ' . ($finance['creator_last_name'] ?? ''));
 $kind = $finance['transaction_type'];
 $isInvoice = $kind === 'invoice';
+$isExpense = $kind === 'expense';
+$noncash = $isExpense && ($finance['source_entity_type'] ?? '') === 'inventory_usage';
 $labelFor = static function (string $value, string $prefix = ''): string {
     $key = 'Finance.' . $prefix . $value;
     $label = lang($key);
@@ -36,6 +38,9 @@ $details += [
     'Finance.paymentMethodLabel' => $labelFor((string) $finance['payment_method']),
     'Finance.currency' => $baseCurrency,
 ];
+if ($noncash) {
+    $details['Finance.paymentMethodLabel'] = lang('Finance.inventoryNoncash');
+}
 if ($kind === 'expense' && !empty($finance['expense_category'])) {
     $details['Finance.expenseCategoryRequired'] = $labelFor($finance['expense_category'], 'expenseCategory.');
 }
@@ -96,16 +101,30 @@ $summary['Finance.totalAmountUpper'] = $documentMoney($totalAmount);
 foreach ($settlementRows as $label => $value) {
     $summary['Finance.' . $label] = $value;
 }
+if ($isExpense && !$noncash) {
+    $summary['Finance.paidToDate'] = isset($finance['amount_paid']) ? $documentMoney($finance['amount_paid']) : lang('Finance.unknown');
+    $summary['Finance.balanceDueLabel'] = isset($finance['balance_due']) ? $documentMoney($finance['balance_due']) : lang('Finance.unknown');
+    if (!$payments && ($finance['amount_paid'] ?? 0) > 0) {
+        $summary['Finance.paidDate'] = !empty($finance['paid_date']) ? formatDate($finance['paid_date']) : lang('Finance.unknown');
+    }
+}
 if ($settlementRows) {
     $summary['Finance.balanceDueLabel'] = $documentMoney($finance['correction_position']['remaining_base'] ?? $finance['balance_due'] ?? $totalAmount);
 }
 $sections[] = [lang($isInvoice ? 'Finance.paymentSummary' : 'Finance.transactionSummary'), $summary];
 foreach ($payments ?? [] as $payment) {
     $type = $payment['type'] ?? 'payment';
-    $sign = in_array($type, ['refund', 'void'], true) ? '-' : '+';
+    $reversal = in_array($type, ['refund', 'void'], true);
+    $sign = $type === 'adjustment' ? '' : ($reversal === $isExpense ? '+' : '-');
+    $typeLabel = match ($type) {
+        'adjustment' => 'noncashWriteOff',
+        'payment' => $isExpense ? 'expenseSettlement' : 'payment',
+        'refund' => $isExpense ? 'vendorRefund' : 'refund',
+        default => $type,
+    };
     $sections[] = [lang('Finance.paymentHistory'), [
-        'Finance.date' => formatDate($payment['payment_date']),
-        'Finance.type' => lang('Finance.' . ($type === 'adjustment' ? 'noncashWriteOff' : $type)),
+        'Finance.date' => !empty($payment['payment_date']) ? formatDate($payment['payment_date']) : lang('Finance.unknown'),
+        'Finance.type' => lang('Finance.' . $typeLabel),
         'Finance.method' => $type === 'adjustment' ? '—' : lang('Finance.' . $payment['payment_method']),
         'Finance.recordedBy' => trim(($payment['creator_first_name'] ?? '') . ' ' . ($payment['creator_last_name'] ?? '')) ?: lang('Finance.unknown'),
         'Finance.amount' => $sign . \App\Services\ProviderCurrencySummary::native($payment['amount'], $payment['booked_unit'] ?? null),

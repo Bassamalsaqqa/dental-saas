@@ -1813,6 +1813,31 @@ class Finance extends BaseController
         return array_values(array_unique(array_filter(array_map('intval', $ids), static fn (int $id): bool => $id > 0)));
     }
 
+    private function documentPayments(int $clinicId, int $id): array
+    {
+        return $this->financePaymentModel
+            ->select('finance_payments.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
+            ->select((new \App\Services\FinanceBookedCurrency($this->db))->receipt((int) $clinicId, 'finance_payments') . ' AS booked_unit', false)
+            ->join('users', 'users.id = finance_payments.created_by', 'left')
+            ->where('finance_payments.clinic_id', $clinicId)
+            ->where('finance_payments.finance_id', $id)
+            ->orderBy('payment_date', 'DESC')
+            ->orderBy('finance_payments.id', 'DESC')
+            ->findAll();
+    }
+
+    private function documentScan(int $clinicId, array $finance, ?array $patient): ?array
+    {
+        // FileController also requires a live patient in the active clinic for linked records.
+        if (!empty($finance['patient_id']) && (!$patient || (int) $patient['id'] !== (int) $finance['patient_id']
+            || (int) $patient['clinic_id'] !== $clinicId || $patient['deleted_at'] !== null)) {
+            return null;
+        }
+        return $this->attachmentModel->where('clinic_id', $clinicId)
+            ->where('entity_type', 'finance')->where('entity_id', $finance['id'])
+            ->where('purpose', 'check_scan')->orderBy('id', 'DESC')->first();
+    }
+
     public function show($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -1877,15 +1902,7 @@ class Finance extends BaseController
         unset($providerPayout);
 
         if (in_array(($finance['transaction_type'] ?? ''), ['invoice', 'expense'], true)) {
-            $payments = $this->financePaymentModel
-                ->select('finance_payments.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
-                ->select((new \App\Services\FinanceBookedCurrency($this->db))->receipt((int) $clinicId, 'finance_payments') . ' AS booked_unit', false)
-                ->join('users', 'users.id = finance_payments.created_by', 'left')
-                ->where('finance_payments.clinic_id', $clinicId)
-                ->where('finance_payments.finance_id', $finance['id'])
-                ->orderBy('payment_date', 'DESC')
-                ->orderBy('finance_payments.id', 'DESC')
-                ->findAll();
+            $payments = $this->documentPayments((int) $clinicId, (int) $finance['id']);
             $paidTotal = $this->financePaymentModel->getNetSettledAmount($clinicId, $finance['id']);
         }
 
@@ -1969,12 +1986,7 @@ class Finance extends BaseController
             'liquidity_account_options' => $this->getLiquidityAccountOptions(),
             'check_outgoing_liquidity_options' => $this->getCheckOutgoingLiquidityOptions(),
             'supports_payment_exchange_fields' => $this->supportsFinancePaymentExchangeFields(),
-            'check_attachment' => $this->attachmentModel
-                ->where('clinic_id', $clinicId)
-                ->where('entity_type', 'finance')
-                ->where('entity_id', $finance['id'])
-                ->where('purpose', 'check_scan')
-                ->first(),
+            'check_attachment' => $this->documentScan((int) $clinicId, $finance, $patient),
             'finance_attachment' => $this->attachmentModel
                 ->where('clinic_id', $clinicId)
                 ->where('entity_type', 'finance')
@@ -2051,7 +2063,7 @@ class Finance extends BaseController
             return $this->view('finance/expense_edit', $data);
         }
 
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id']);
+        $patient = !empty($finance['patient_id']) ? $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id']) : null;
         $examination = $finance['examination_id'] ? $this->examinationModel->where('clinic_id', $clinicId)->find($finance['examination_id']) : null;
 
         $data = [
@@ -2067,12 +2079,7 @@ class Finance extends BaseController
             'currency_options' => $this->getFinanceCurrencyOptions(),
             'liquidity_account_options' => $this->getLiquidityAccountOptions(),
             'check_outgoing_liquidity_options' => $this->getCheckOutgoingLiquidityOptions(),
-            'check_attachment' => $this->attachmentModel
-                ->where('clinic_id', $clinicId)
-                ->where('entity_type', 'finance')
-                ->where('entity_id', $finance['id'])
-                ->where('purpose', 'check_scan')
-                ->first(),
+            'check_attachment' => $this->documentScan((int) $clinicId, $finance, $patient),
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'finance'])
         ];
 
@@ -4259,16 +4266,11 @@ class Finance extends BaseController
         $examination = $finance['examination_id'] ? $this->examinationModel->where('clinic_id', $clinicId)->find($finance['examination_id']) : null;
         $payments = [];
         $paidTotal = 0;
+        if ($finance['transaction_type'] === 'invoice'
+            || ($finance['transaction_type'] === 'expense' && ($finance['source_entity_type'] ?? '') !== 'inventory_usage')) {
+            $payments = $this->documentPayments((int) $clinicId, (int) $finance['id']);
+        }
         if ($finance['transaction_type'] === 'invoice') {
-            $payments = $this->financePaymentModel
-                ->select('finance_payments.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
-                ->select((new \App\Services\FinanceBookedCurrency($this->db))->receipt((int) $clinicId, 'finance_payments') . ' AS booked_unit', false)
-                ->join('users', 'users.id = finance_payments.created_by', 'left')
-                ->where('finance_payments.clinic_id', $clinicId)
-                ->where('finance_payments.finance_id', $finance['id'])
-                ->orderBy('payment_date', 'DESC')
-                ->orderBy('finance_payments.id', 'DESC')
-                ->findAll();
             $paidTotal = $this->financePaymentModel->getPaidTotalByInvoice($clinicId, $finance['id']);
         }
 
@@ -4285,12 +4287,7 @@ class Finance extends BaseController
             'booked_unit' => $this->editBaseCurrency((int) $clinicId, $finance),
             'base_currency' => settings()->get('currency', 'ILS'),
         ];
-        $scan = $this->attachmentModel->select('id')
-            ->where('clinic_id', $clinicId)
-            ->where('entity_type', 'finance')
-            ->where('entity_id', $finance['id'])
-            ->where('purpose', 'check_scan')
-            ->orderBy('id', 'DESC')->first();
+        $scan = $this->documentScan((int) $clinicId, $finance, $patient);
         $data['scanId'] = (int) ($scan['id'] ?? 0);
         $action = $data['scanId'] > 0
             ? '<a class="print-download" href="' . esc(base_url('file/download/' . $data['scanId']), 'attr')

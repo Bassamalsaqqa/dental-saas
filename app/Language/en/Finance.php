@@ -124,6 +124,7 @@ return [
     'expenseDate' => 'Expense Date',
     'expenseDescriptionPlaceholder' => 'Expense Description Placeholder',
     'expenseTransaction' => 'Expense Transaction',
+    'inventoryNoncash' => 'Inventory usage (noncash)',
     'exportFailed' => 'Export failed. Reload the report and try again.',
     'exportCsv' => 'Export Csv',
     'failedToMarkPayoutPaid' => 'Failed To Mark Payout Paid',

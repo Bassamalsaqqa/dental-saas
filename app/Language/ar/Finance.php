@@ -124,6 +124,7 @@ return [
     'expenseDate' => 'تاريخ المصروف',
     'expenseDescriptionPlaceholder' => 'اكتب وصفاً واضحاً لهذا المصروف.',
     'expenseTransaction' => 'معاملة مصروف',
+    'inventoryNoncash' => 'استهلاك المخزون (غير نقدي)',
     'exportFailed' => 'تعذّر التصدير. أعد تحميل التقرير وحاول مرة أخرى.',
     'exportCsv' => 'تصدير CSV',
     'failedToMarkPayoutPaid' => 'تعذر تسجيل المستحق كمدفوع.',

@@ -468,6 +468,63 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringContainsString(",EUR,,5.00,,,UNKNOWN\n", $ledger);
     }
 
+    public function testSupplierExpensePrintAndSharedAppointmentArchive(): void
+    {
+        $this->db->table('plans')->where('id', $this->plan)->update([
+            'features_json'=>'{"exports":{"enabled":true}}','limits_json'=>'{"exports":5,"storage_gb":1}',
+        ]);
+        $this->db->table('finances')->insert([
+            'clinic_id'=>$this->clinic,'transaction_type'=>'expense','transaction_id'=>'EXP'.bin2hex(random_bytes(6)),
+            'counterparty_name'=>'Synthetic supplier','amount'=>100,'total_amount'=>100,'amount_paid'=>40,
+            'balance_due'=>60,'payment_status'=>'partial','transaction_date'=>'2026-11-01','payment_method'=>'cash',
+            'created_at'=>'2026-11-01 10:00:00','created_by'=>$this->actor,'currency'=>'ILS',
+        ]);
+        $bill = $this->db->insertID();
+        $url = "/finance/$bill/invoice";
+        $legacy = $this->get($url)->response()->getBody();
+        self::assertStringContainsString(lang('Finance.unknown'), $legacy);
+        self::assertStringNotContainsString(lang('Finance.paymentHistory'), $legacy);
+        $payment = ['clinic_id'=>$this->clinic,'finance_id'=>$bill,'payment_method'=>'cash','created_by'=>$this->actor,
+            'created_at'=>'2026-11-04 10:00:00'];
+        $this->db->table('finance_payments')->insert($payment+['amount'=>40,'type'=>'payment','payment_date'=>'2026-11-03']);
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            $html = $this->get($url)->response()->getBody();
+            foreach (['100.00 ILS','40.00 ILS','60.00 ILS','-40.00 ILS',formatDate('2026-11-03'),
+                lang('Finance.expenseSettlement'),lang('Finance.balanceDueLabel')] as $value) {
+                self::assertStringContainsString($value, $html);
+            }
+        }
+        $this->db->table('finance_payments')->insert($payment+['amount'=>5,'type'=>'refund','payment_date'=>'2026-11-04']);
+        $this->db->table('finances')->where('id',$bill)->update(['amount_paid'=>35,'balance_due'=>65]);
+        $this->login();
+        $html = $this->get($url)->response()->getBody();
+        self::assertStringContainsString('+5.00 ILS', $html);
+        self::assertStringContainsString(lang('Finance.vendorRefund'), $html);
+        self::assertStringContainsString('65.00 ILS', $html);
+        $this->db->table('appointments')->insert($this->payload()+[
+            'clinic_id'=>$this->clinic,'appointment_id'=>'APT'.bin2hex(random_bytes(5)),'created_by'=>$this->actor,
+        ]);
+        $appointment = $this->db->insertID();
+        $path = "/appointments/$appointment/print";
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            $before = $this->invoiceSnapshot();
+            $this->get($path)->assertStatus(200);
+            self::assertSame($before, $this->invoiceSnapshot());
+            $claim = ['print_request'=>bin2hex(random_bytes(16))];
+            $this->postFinance($path,$claim)->assertStatus(200);
+            $saved = $this->invoiceSnapshot();
+            self::assertCount(count($before['file_attachments'])+1, $saved['file_attachments']);
+            $file = end($saved['file_attachments']);
+            self::assertSame('appointment_print', $file['purpose']);
+            self::assertSame((int)$appointment, (int)$file['entity_id']);
+            self::assertStringNotContainsString('<script', file_get_contents(WRITEPATH.'uploads/'.$file['file_path']));
+            $this->postFinance($path,$claim)->assertStatus(200);
+            self::assertSame($saved, $this->invoiceSnapshot());
+        }
+    }
+
     public function testExpensePrintAndFinanceViewDenial(): void
     {
         $this->db->table('plans')->where('id', $this->plan)->update([
@@ -543,6 +600,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 }
                 if ($expense) {
                     self::assertStringContainsString(lang('Finance.expenseCategory.inventory_cogs'), $html);
+                    self::assertStringContainsString(lang('Finance.inventoryNoncash'), $html);
+                    self::assertStringNotContainsString(lang('Finance.balanceDueLabel'), $html);
                 }
                 self::assertSame($kind === 'invoice', str_contains($html, lang('Finance.billTo')));
                 foreach (['defaultDentalServiceDescription','invoicePaymentInstruction1','invoicePaymentInstruction2'] as $key) {
@@ -580,7 +639,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->withSession(session()->get())->call('HEAD', $url)->assertStatus(200);
         }
         self::assertSame($before, $this->invoiceSnapshot());
-        $this->withSession(session()->get())->get('/file/download/'.$active)->assertStatus(200);
+        $download = $this->withSession(session()->get())->get('/file/download/'.$active);
+        $download->assertStatus(200);
+        ob_start();
+        $download->response()->sendBody();
+        self::assertSame('SCAN-CONTENT', ob_get_clean());
         $before = $this->invoiceSnapshot();
         $key = ['print_request'=>bin2hex(random_bytes(16))];
         try {
@@ -611,6 +674,31 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 self::assertSame($saved, $after);
             }
         }
+        $this->db->table('patients')->where('id', $this->patient)->update(['deleted_at'=>'2026-11-20 12:00:00']);
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            self::assertStringNotContainsString('file/download', html_entity_decode($this->get($url)->response()->getBody()));
+        }
+        try {
+            $this->withSession(session()->get())->get('/file/download/'.$active)->assertStatus(404);
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            self::assertSame(404, $e->getCode());
+        }
+        $this->db->table('patients')->where('id', $this->patient)->update(['deleted_at'=>null]);
+        $doctor = $this->db->table('roles')->where('slug','doctor')->get()->getRow('id');
+        $this->membership($this->actor, $this->otherClinic, (int) $doctor);
+        session()->set('active_clinic_id', $this->otherClinic);
+        try {
+            $this->withSession(session()->get())->withHeaders(['Accept'=>'application/json'])->get('/file/download/'.$active)->assertStatus(404);
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            self::assertSame(404, $e->getCode());
+        }
+        $this->login();
+        $view = $this->db->table('permissions')->where(['module'=>'finance','action'=>'view'])->get()->getRow('id');
+        $grant = ['role_id'=>$this->role,'permission_id'=>$view];
+        $this->db->table('role_permissions')->where($grant)->delete();
+        $this->withSession(session()->get())->withHeaders(['Accept'=>'application/json'])->get('/file/download/'.$active)->assertStatus(403);
+        $this->db->table('role_permissions')->insert($grant+['granted'=>1]);
         $model->delete($active);
         $this->login();
         self::assertStringNotContainsString('file/download', html_entity_decode($this->get($url)->response()->getBody()));
