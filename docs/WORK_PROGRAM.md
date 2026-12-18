@@ -20,7 +20,7 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 
 |Area|E|S|I|H / G|Evidence or outstanding scope|
 |---|---|---|---|---|---|
-|Baseline| |BASE-01 BASE-02 BASE-03 BASE-04|BASE-05 BASE-06 BASE-07| |Census above, dictionary and customer evidence open|
+|Baseline|BASE-03|BASE-01 BASE-02 BASE-04|BASE-05 BASE-06 BASE-07| |Census above, dictionary and customer evidence open|
 |Boundaries|SEC-01 SEC-02 SEC-03 SEC-04 SEC-08 SEC-09| |SEC-05 SEC-06 SEC-07 SEC-10| |Framework, confirmations, subscription, diagnostics and limited kiosk abuse controls|
 |Experience|UX-02 UX-04 UX-05 UX-07 UX-08 UX-09| |UX-03 UX-06 UX-10|H UX-01|Session picker, report paging, movement ledger, drawer recovery and print|
 |Clinic|OPS-02 OPS-04 OPS-06 OPS-07| |OPS-01 OPS-03 OPS-05 OPS-08 OPS-09 OPS-10| |Scheduling replay, DoctorIdentityWorkflow and doctor workspace|
@@ -28,7 +28,7 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |Clinical|CLN-01 CLN-03 CLN-04 CLN-07 CLN-09| |CLN-02 CLN-05 CLN-06 CLN-08 CLN-10 CLN-11| |Handoff, addenda, chart print, expiry, signed consent|
 |Money|FIN-01 FIN-02 FIN-03 FIN-04 FIN-05 FIN-06 FIN-07 FIN-08| |FIN-09 FIN-10 FIN-11 FIN-12 FIN-14|G FIN-13|FX, charge edits, voids, dated statements, expenses and payout parity|
 |Stock|INV-02 INV-03| |INV-01 INV-04 INV-05 INV-06| |Movement provenance and clinical usage writes|
-|Administration|ADM-02 ADM-03 ADM-04 ADM-05 ADM-07| |ADM-01 ADM-06 ADM-08 ADM-09 ADM-10| |Named permissions, settings help, switching, global role and subscription checks|
+|Administration|ADM-01 ADM-02 ADM-03 ADM-04 ADM-05 ADM-07| |ADM-06 ADM-08 ADM-09 ADM-10| |Named permissions, settings help, switching, global role and subscription checks|
 |Interfaces|API-01 API-02| |API-03 API-04 API-05| |Bearer and session subscription tests, AppApiPatients|
 |Mobile| | |MOB-02 MOB-03|H MOB-01|Real network interruption and client strategy open|
 |Engagement|ENG-04| |ENG-01 ENG-02 ENG-05 ENG-06|G ENG-03|Supervised kiosk, no portal or AI commitment|
@@ -38,9 +38,9 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |Market| | |COM-01 COM-02 COM-03 COM-04 COM-05 COM-06| |Scope decisions in §12.2, no market validation|
 |Quality|QA-01 QA-02 QA-03 QA-05| |QA-06|H QA-04|Selected replay and independent review only, final preservation open|
 
-**Offline reconciliation** · 51 E, four S, 74 I, three H and four G. Compare the ID multisets from the brief’s bold checkbox headings and first-column finding rows with the two index tables alone, excluding cross-references. All 136 tasks and 27 findings occur once in their respective indexes. Local file links, SaaS guardrails and whitespace checks passed.
+**Offline reconciliation** · 53 E, three S, 73 I, three H and four G. Compare the ID multisets from the brief’s bold checkbox headings and first-column finding rows with the two index tables alone, excluding cross-references. All 136 tasks and 27 findings occur once in their respective indexes. Local file links, SaaS guardrails and whitespace checks passed.
 
-**P0 inventory boundaries.** The nine previously inventory-only items remain without dedicated acceptance. G records inventory plus a gate.
+**P0 inventory boundaries.** Eight of the nine previously inventory-only items remain here. ADM-01 moved to bounded checks below. G records inventory plus a gate.
 
 |Task|Starting evidence and missing proof|
 |---|---|
@@ -48,7 +48,6 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |SEC-06|main_auth and Filters require dependency, browser policy and edge reconciliation. Local asset hashes cover versioning only.|
 |SEC-07|FileController and ClinicalFileAuthorizationTest are leads. Expense scan and consent checks leave upload, derivative and historical retention coverage open.|
 |FIN-13|FinanceCheckout and InvoiceCorrections default false. [Correction policy](M2C_INVOICE_CORRECTION_POLICY.md) applies. Effective deployment flags unverified, no activation.|
-|ADM-01|Users edit/update, studio_form and ClinicMembershipService separate clinic role from personal identity. Three focused membership cases at 6fa30273 leave the reported edit journey unresolved.|
 |ADM-06|ClinicAdminLifecycleComprehensiveTest contains designation and replacement cases. Complete onboarding through suspension, recovery and termination remains unexercised here.|
 |ENG-03|DispatchServiceTest and WhatsAppTriggerCatalogTest are leads. [Messaging record](WHATSAPP_CURRENT_STATE.md) cannot establish current delivery, consent or pilot readiness. No dispatch.|
 |REL-02|December 13 restore in PROJECT_STATE covers the installed checkpoint only. A fresh compatible backup and independent restore need authorization.|
@@ -90,7 +89,18 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 
 - Independent review at 2bbe3b57 confirmed 240 matched warm observations and 87 → 84 queries. F16 latency remains inconclusive, including higher small p95s. Repeat counterbalanced sessions before attributing tails. F17 billed-line and cash read review passed within the stated membership and historical fallback cases. The later multi-payment check supersedes the earlier empty-payment gap only for that fixture. No posting or void certification. Earlier provider-live checks do not cover changed directory assets. Exercise history tabs, keyboard paging, drawer return focus, retry and responsive EN/AR RTL in an isolated browser.
 - **QA-05 finance** · Preserve dated aging uncertainty for an unexplained receipt-free paid/0/0 cache even with 40 applied and returned. [Allocation](../app/Services/InvoiceCorrectionService.php#L362-L392) persists movement without historical target gross or before/after positions. [Lifecycle lines 25–31](../tests/regression/M2CReportLifecycleSql.php#L25-L31) exercise a separate, more permissive correction reader and cannot certify aging. Lines 12–15 may issue DDL. Source inspection only. Keep documented pending-cache movement distinct. No new financial rule.
-- **Next bounded P0 implementation — ADM-01.** Extend [membership regression coverage](../tests/unit/P0MembershipMutationReviewTest.php) around the permitted manager’s GET edit → POST role update → reopen cycle, including invalid selection recovery and unchanged identity. Compare [Users](../app/Controllers/Users.php#L381-L472) with the [shared form](../app/Views/users/partials/studio_form.php) in both languages. Reproduce the complaint before changing behavior. Preserve separate profile, password and privileged-account authority. Execution requires an isolated preflighted fixture.
+### ADM-01 · December 18 · Clinic role editing · IN_PROGRESS
+
+- At cf91d455 the [membership tests](../tests/unit/P0MembershipMutationReviewTest.php) exercised registered GET users/{id}/edit and POST users/{id}/update with users:edit, a shared target and an active clinic membership. The reported save failure did not reproduce in English or Arabic. [Users](../app/Controllers/Users.php#L381-L472) and the [form](../app/Views/users/partials/studio_form.php) agree on clinic role assignment. Profile and password authority remain separate. Updated stale test expectations for the read-only explanation and the target’s inactive badge. No application change.
+- A mixed identity and role submission left both intact. Blank, foreign, inactive and super_admin selections failed without a role write or audit. Correcting the form saved and reopened the selected role with one actor, target, clinic and before/after audit. Identity, global assignments, another clinic, peer and manager memberships and role permission rows stayed unchanged. Effective users edit/update passed only in scope. Explicit delete denial and omitted create remained denied.
+- 13 focused tests / 409 assertions including self, platform, last-manager, quota and removal cases. Sandboxed offline Chromium used captured route HTML and local assets at 390, 820 and 1366 in EN and AR RTL. Initial selection, invalid state, focus, corrected FormData, reopened selection and horizontal fit passed. PHPUnit dispatched submissions separately. No continuous browser session, live fonts, production or release inference.
+- Serial private copies of the stopped December donor passed ownership, capacity and digest checks. Private writable and storage, loopback PID, exact datadir, events off, tests group at 127.0.0.1 port 3307 democa_dental_saas_test, safe runner check-only EXISTS and sole valid disposable marker verified before DML. One procfs inspection stopped before startup and passed on fresh inspection. Independently checked retired copies, PIDs and closed ports. Lint, guardrails and diff checks passed. No sync, defaults, DDL or activation.
+- **Next bounded P0 implementation · ADM-01.** Exercise permitted suspension, resume and departure through registered controls with quota and history checks. Distinguish clinic access from doctor login and roster eligibility, including no-login clinicians. Use a freshly preflighted synthetic copy.
+
+### BASE-03 · December 18 · Independent offline listing · IN_PROGRESS
+
+- Independent result at 32444e55, tree 6302ff6b. Private archive without network or database, production-mode `php -n spark routes`, CI4 4.7.7 on PHP 8.4.29, all 71 Composer packages matched locked metadata. Static and runtime listings agreed on 591 registrations resolving to 590 distinct pairs on 488 patterns, 281 GET, 15 HEAD, 269 POST, four PUT, one PATCH and 20 DELETE. Duplicate GET profile at [Routes.php lines 659 and 661](../app/Config/Routes.php#L659-L661) resolved once to Profile::index.
+- Zero missing or extra pairs. Both sorted unique METHOD route lists with LF, expanded placeholders and preserved embedded regex pipes hashed to SHA256 `53613f5a0eba40b452bef05dd2862a807904f1b1cad6ff3b29376a383b5f9f40`. Owned scratch retired. No route edits. Actual dispatch, implicit HEAD, filters, aliases, shadowing, effects and deployed PHP 8.3 remain open.
 
 ### PERF-01 F16 · December 18 · Matched warm hydration
 
