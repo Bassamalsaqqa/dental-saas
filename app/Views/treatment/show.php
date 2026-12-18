@@ -17,7 +17,7 @@ $chargeLineAmount = (float) ($chargeLine['net_production_amount'] ?? 0);
 $chargeLineCurrency = (string) ($chargeLine['currency'] ?? '');
 $chargeLineIsOpen = empty($charge_protected) && $chargeLineId > 0 && \App\Models\ClinicalChargeLineModel::isOpen($chargeLine);
 $treatmentReturnTarget = 'treatment/' . (int) ($treatment['id'] ?? 0);
-$billThisTreatmentUrl = $chargeLineIsOpen && in_array($chargeLineCurrency, \App\Services\ClinicalChargeLineService::CURRENCIES, true) && !empty($treatment['patient_id'])
+$billThisTreatmentUrl = $chargeLineIsOpen && \App\Services\ClinicalChargeLineService::invoiceQuote([$chargeLine]) && !empty($treatment['patient_id'])
     ? workflow_context_url('finance/create?patient_id=' . (int) $treatment['patient_id'] . '&transaction_type=invoice&clinical_charge_line_ids[]=' . $chargeLineId, $treatmentReturnTarget)
     : '';
 $linkedInvoiceUrl = !empty($chargeLine['finance_id'])

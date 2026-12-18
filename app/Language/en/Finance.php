@@ -2,6 +2,7 @@
 
 return [
     'reconcileExpense' => 'This expense has a payment history without matching receipts. Reconcile it before recording another payment.',
+    'chargeSelectionUnavailable' => 'The selected work cannot be invoiced together. Select available work again or start a new manual invoice.',
     'chargeCurrencyMismatch' => 'The currency must match the selected charges. Review the charges and exchange rate.',
     'allHistory' => 'All dates',
     'balanceAsOf' => 'As of {date}',

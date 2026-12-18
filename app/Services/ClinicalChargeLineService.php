@@ -104,6 +104,21 @@ class ClinicalChargeLineService
         return $currency;
     }
 
+    /** Invoice amounts exclude negative contributions. History retains signed values. */
+    public static function invoiceQuote(array $rows): ?array
+    {
+        $currency = self::invoiceCurrency($rows);
+        if ($currency === null) {
+            return null;
+        }
+        $total = 0.0;
+        foreach ($rows as $row) {
+            $total += max(0, (float) ($row['net_production_amount'] ?? 0));
+        }
+        $total = round($total, 2);
+        return $total > 0 ? compact('currency', 'total') : null;
+    }
+
     public function prepareInvoiceSelection(int $clinicId, int $patientId, array $ids): array
     {
         $ids = self::selectionIds($ids);
@@ -123,20 +138,19 @@ class ClinicalChargeLineService
             ->findAll();
 
         if (count($rows) !== count($ids)) {
-            return ['success' => false, 'message' => 'One or more selected clinical charge lines are no longer available.'];
+            return ['success' => false, 'message' => lang('Finance.chargeSelectionUnavailable')];
         }
 
-        $currency = self::invoiceCurrency($rows);
-        if ($currency === null) {
-            return ['success' => false, 'message' => lang('Finance.chargeCurrencyMismatch')];
+        $quote = self::invoiceQuote($rows);
+        if (!$quote) {
+            return ['success' => false, 'message' => lang('Finance.chargeSelectionUnavailable')];
         }
-
-        $total = 0.0;
+        $currency = $quote['currency'];
         $details = [];
         $examinationIds = [];
         foreach ($rows as $row) {
             $amount = max(0, (float) ($row['net_production_amount'] ?? 0));
-            $total += $amount;
+
             $label = (string) ($row['procedure_name'] ?? 'Clinical charge');
             $details[] = $label . ' - ' . number_format($amount, 2) . ' ' . $currency;
             if (!empty($row['examination_id'])) {
@@ -144,16 +158,12 @@ class ClinicalChargeLineService
             }
         }
 
-        if ($total <= 0) {
-            return ['success' => false, 'message' => 'Selected clinical charge lines must have a billable amount.'];
-        }
-
         $examinationIds = array_values(array_unique($examinationIds));
 
         return [
             'success' => true,
             'rows' => $rows,
-            'total' => round($total, 2),
+            'total' => $quote['total'],
             'currency' => $currency,
             'service_details' => implode("\n", $details),
             'examination_id' => count($examinationIds) === 1 ? $examinationIds[0] : null,
@@ -361,10 +371,10 @@ class ClinicalChargeLineService
             'provider_name_snapshot' => $providerSnapshot,
             'procedure_name' => trim((string) ($payload['charge_procedure_name'] ?? '')) ?: (string) ($treatment['treatment_name'] ?? 'Treatment charge'),
             'tooth_numbers' => !empty($treatment['tooth_number']) ? (string) $treatment['tooth_number'] : null,
-            'quantity' => $this->decimal($payload['charge_quantity'] ?? 1, 1),
-            'unit_price' => $this->decimal($payload['charge_unit_price'] ?? 0, 0),
-            'discount_amount' => $this->decimal($payload['charge_discount_amount'] ?? 0, 0),
-            'tax_amount' => $this->decimal($payload['charge_tax_amount'] ?? 0, 0),
+            'quantity' => $this->decimal($payload['charge_quantity'] ?? $existing['quantity'] ?? 1, 1),
+            'unit_price' => $this->decimal($payload['charge_unit_price'] ?? $existing['unit_price'] ?? 0, 0),
+            'discount_amount' => $this->decimal($payload['charge_discount_amount'] ?? $existing['discount_amount'] ?? 0, 0),
+            'tax_amount' => $this->decimal($payload['charge_tax_amount'] ?? $existing['tax_amount'] ?? 0, 0),
             'currency' => $payload['charge_currency'],
             'service_date' => !empty($treatment['start_date']) ? (string) $treatment['start_date'] : null,
             'charge_date' => $existing ? $existing['charge_date'] : date('Y-m-d'),
