@@ -457,7 +457,8 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             $response->assertStatus($status);
             $json = json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
             self::assertSame($status, $json['status']);
-            self::assertNotEmpty($json['messages']);
+            self::assertSame($status, $json['error']);
+            self::assertNotEmpty($json['messages']['error']);
         };
         $check('post', 'patients', 501);
         $check('post', 'examinations', 501);
