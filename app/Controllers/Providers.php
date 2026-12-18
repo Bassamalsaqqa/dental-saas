@@ -96,11 +96,9 @@ class Providers extends BaseController
         } catch (\Throwable $e) {
             log_message('error', 'PROVIDER_LIST_FAILED');
 
-            return $this->response->setJSON([
-                'draw' => (int) $this->request->getPost('draw'),
-                'recordsTotal' => 0,
-                'recordsFiltered' => 0,
-                'data' => [],
+            return $this->response->setStatusCode(500)->setJSON([
+                'success' => false,
+                'error' => lang('Studio.listFailed'),
             ]);
         }
     }
@@ -218,12 +216,9 @@ class Providers extends BaseController
         } catch (\Throwable $e) {
             log_message('error', 'PROVIDER_STATS_FAILED');
 
-            return $this->response->setJSON([
-                'total_suppliers' => 0,
-                'active_suppliers' => 0,
-                'total_providers' => 0,
-                'outstanding_balance' => 0,
-                'total_combined' => 0,
+            return $this->response->setStatusCode(500)->setJSON([
+                'success' => false,
+                'error' => lang('Studio.partnerStatsFailed'),
             ]);
         }
     }
