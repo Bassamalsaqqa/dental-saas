@@ -1,5 +1,15 @@
 ﻿/* Settings presentation: native navigation/forms, no automatic channel tests or configuration writes. */
 (()=>{'use strict';const node=document.getElementById('settings-ui-config');if(!node)return;const c=JSON.parse(node.textContent),L=c.labels,dialog=document.getElementById('settings-confirm'),proceed=document.getElementById('settings-confirm-proceed');let trigger=null,confirmed=null;
+const logo = document.querySelector('[data-current-logo]');
+if (logo) {
+    const showLogo = () => {
+        if (!logo.naturalWidth) return;
+        logo.hidden = false;
+        document.querySelector('[data-logo-state]').textContent = logo.alt;
+    };
+    logo.addEventListener('load', showLogo);
+    if (logo.complete) showLogo();
+}
 const current = document.querySelector('.settings-navigation [aria-current="page"]');
 current?.addEventListener('click', event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;

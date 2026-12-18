@@ -6,6 +6,11 @@ use CodeIgniter\Model;
 
 class SettingsModel extends TenantAwareModel
 {
+    final public function usesConnection(\CodeIgniter\Database\BaseConnection $owner): bool
+    {
+        return $this->db === $owner || ($owner->connID && $this->db->connID === $owner->connID);
+    }
+
     protected $table = 'settings';
     protected $primaryKey = 'id';
     protected $useAutoIncrement = true;

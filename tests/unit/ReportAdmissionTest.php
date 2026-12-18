@@ -264,6 +264,22 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testProfileRejectsIndependentSettingsConnection(): void
+    {
+        $probe = \Config\Database::connect('tests', false);
+        try {
+            $settings = new \App\Models\SettingsModel($probe);
+            $before = $settings->getAllSettings();
+            self::assertNotSame($this->db->connID, $probe->connID);
+            $profile = new \App\Services\ClinicProfileSave($this->db, $settings, new \App\Services\StorageService($this->db));
+            self::assertFalse($profile->save($this->clinic, ['clinic_name' => 'Outside transaction'], null, false));
+            self::assertSame($before, $settings->getAllSettings());
+            self::assertSame(0, $this->db->transDepth);
+        } finally {
+            $probe->close();
+        }
+    }
+
     public function testProfilePublicationAndLateFailure(): void
     {
         $db = $this->db;

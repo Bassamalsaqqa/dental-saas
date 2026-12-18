@@ -69,6 +69,7 @@ class Settings extends BaseController
         );
         $settings = $this->getSettings();
         $data = match ($tab) {
+            'clinic' => ['currentLogo' => $this->currentLogo((int) $clinicId, $settings['clinic_logo_path'] ?? '')],
             'hours' => [
                 'provider_settings' => $this->providerSettingsContext((int) $clinicId),
                 'room_settings' => (new \App\Services\ClinicRoomLifecycleService())->context((int) $clinicId),
@@ -1009,5 +1010,14 @@ class Settings extends BaseController
         return true;
     }
 
-}
 
+    private function currentLogo(int $clinic, mixed $path): ?string
+    {
+        if (!is_string($path) || !preg_match('~^(?:file/(?:download|inline)/)?([1-9][0-9]*)$~D', $path, $match)
+            || (string) (int) $match[1] !== $match[1]) {
+            return null;
+        }
+        $attachment = (new \App\Models\FileAttachmentModel($this->profileDb))->findByClinic($clinic, (int) $match[1]);
+        return ($attachment['entity_type'] ?? '') === 'logo' ? site_url('file/inline/' . $match[1]) : null;
+    }
+}

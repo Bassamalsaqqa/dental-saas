@@ -19,7 +19,7 @@ final class ClinicProfileSave
     {
         $db = $this->db;
         unset($fields['clinic_logo_path']);
-        if ($clinic <= 0 || $db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
+        if (!$this->settings->usesConnection($db) || $clinic <= 0 || $db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
             return false;
         }
 
