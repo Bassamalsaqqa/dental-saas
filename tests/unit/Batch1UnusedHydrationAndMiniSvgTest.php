@@ -587,7 +587,8 @@ $directory = new class extends \App\Controllers\Providers {
             public function __construct() {}
             public function getDirectoryDataByClinic(int $clinicId, string $search = '', bool $includeFinance = false): array {
                 $GLOBALS['sources'][] = ['suppliers', $clinicId, $includeFinance];
-                return array_fill(0, 100, ['id'=>1, 'name'=>'Supply', 'last_activity'=>null]);
+                $money = $includeFinance ? ['bill_count'=>1, 'open_balance'=>10] : [];
+                return array_map(static fn($id) => ['id'=>$id, 'name'=>'doctor', 'last_activity'=>null] + $money, range(1, 100));
             }
         };
         $this->providerPayoutModel = new class extends \App\Models\ProviderPayoutModel {
@@ -601,20 +602,32 @@ $directory = new class extends \App\Controllers\Providers {
         };
         $this->request = service('request');
     }
-    public function page($type, $search) {
-        $this->request->setGlobal('post', ['type'=>$type, 'length'=>5, 'search'=>['value'=>$search]]);
+    public function page($type, $search, $start = 0) {
+        $this->request->setGlobal('post', ['type'=>$type, 'length'=>5, 'start'=>$start, 'search'=>['value'=>$search]]);
         $this->response = new \CodeIgniter\HTTP\Response(config('App'));
         $response = $this->getData();
         $json = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        foreach ($json['data'] as $row) {
+            if ($row['type'] === 'supplier' && !in_array('finance', $GLOBALS['allowed'], true)) {
+                if ($row['outstanding'] !== null || $row['outstanding_label'] !== '—' || $row['activity_count'] !== 0) {
+                    throw new RuntimeException('Inventory-only balance disclosure');
+                }
+            }
+        }
+        if ($start) {
+            return array_map(static fn($row) => [$row['type'], $row['id'], $row['outstanding']], $json['data']);
+        }
         return [$response->getStatusCode(), $json['recordsTotal'], $json['recordsFiltered'], count($json['data'])];
     }
 };
 $out = [];
-foreach ([[[], '', ''], [['inventory'], '', ''], [['finance'], '', 'none'],
+foreach ([[[], '', ''], [['inventory'], '', ''], [['finance'], '', 'none'], [['finance'], 'supplier', ''], [['inventory'], 'clinical_provider', ''],
           [['finance','inventory'], 'clinical_provider', 'Doc'], [['finance','inventory'], '', '']] as [$allowed, $type, $search]) {
     $checks = $sources = [];
     $out[] = [$directory->page($type, $search), $checks, $sources];
 }
+$out[] = $directory->page('', '', 99);
+$out[] = $directory->page('', '', -1);
 echo json_encode($out);
 PHP);
         $permissions = [['inventory', 'view'], ['finance', 'view']];
@@ -622,8 +635,12 @@ PHP);
             [[403, 0, 0, 0], $permissions, []],
             [[200, 100, 100, 5], $permissions, [['suppliers', 7, false]]],
             [[200, 1, 0, 0], $permissions, [['doctors', 7]]],
+            [[200, 0, 0, 0], $permissions, []],
+            [[200, 0, 0, 0], $permissions, []],
             [[200, 1, 1, 1], $permissions, [['doctors', 7]]],
             [[200, 101, 101, 5], $permissions, [['suppliers', 7, true], ['doctors', 7]]],
+            [['supplier', 100, 10], ['clinical_provider', 2, 0]],
+            [['clinical_provider', 2, 0]],
         ], $actual);
     }
 
