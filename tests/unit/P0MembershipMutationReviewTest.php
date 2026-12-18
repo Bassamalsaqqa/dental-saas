@@ -307,8 +307,13 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     {
         foreach (['assign', 'replace', 'restore'] as $operation) {
             foreach (['begin', 'status', 'commit', 'lost', 'caller', 'foreign', 'audit', 'depth',
-                'rollback_false', 'rollback_throw', 'denial_false', 'denial_throw', 'commit_throw'] as $fault) {
+                'rollback_false', 'rollback_throw', 'denial_false', 'denial_throw', 'commit_rollback_throw', 'commit_throw', 'unhealthy', 'clinic_missing'] as $fault) {
                 yield "$operation $fault" => [$operation, $fault];
+            }
+            for ($lock = 1; $lock <= ($operation === 'assign' ? 3 : 4); $lock++) {
+                foreach (['false', 'throw'] as $failure) {
+                    yield "$operation lock $lock $failure" => [$operation, "lock-$lock-$failure"];
+                }
             }
         }
     }
@@ -332,19 +337,45 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $before = $this->adminSnapshot($this->db, $operator);
         $methods = ['transBegin', 'transCommit', 'transRollback'];
         $writer = $this->getMockBuilder(Connection::class)->setConstructorArgs([config('Database')->tests])
-            ->onlyMethods($methods)->getMock();
+            ->onlyMethods([...$methods, 'query'])->getMock();
+        $queries = $locks = [];
+        $failedAt = null;
+        $writer->method('query')->willReturnCallback(static function (...$args) use (
+            &$queries, &$locks, &$failedAt, $writer, $fault
+        ) {
+            $queries[] = $args[0];
+            if (preg_match('/FROM (\w+) WHERE .* FOR UPDATE$/i', $args[0], $match)) {
+                $locks[] = $match[1];
+                $index = count($locks);
+                if ($fault === "lock-$index-false" || $fault === "lock-$index-throw") {
+                    $failedAt = count($queries);
+                    if (str_ends_with($fault, '-throw')) {
+                        throw new \RuntimeException('Lock unavailable');
+                    }
+                    return false;
+                }
+                if ($fault === 'clinic_missing' && $index === 1) {
+                    $failedAt = count($queries);
+                    $args[1] = [-1];
+                }
+            }
+            return (new \ReflectionMethod(Connection::class, 'query'))->invokeArgs($writer, $args);
+        });
         $this->aliasDriverTypes($writer);
         $calls = [];
         foreach ($methods as $method) {
             $writer->method($method)->willReturnCallback(static function () use ($method, &$calls, $writer, &$fault): bool {
                 $calls[] = $method;
-                if ($method === 'transRollback' && str_ends_with($fault, '_throw')) {
+                if ($method === 'transCommit' && $fault === 'commit_throw') {
+                    throw new \RuntimeException('Commit unavailable');
+                }
+                if ($method === 'transRollback' && in_array($fault, ['rollback_throw', 'denial_throw', 'commit_rollback_throw'], true)) {
                     throw new \RuntimeException('Rollback unavailable');
                 }
                 if ($method === 'transRollback' && str_ends_with($fault, '_false')) {
                     return false;
                 }
-                if (($method === 'transBegin' && $fault === 'begin') || ($method === 'transCommit' && in_array($fault, ['commit', 'commit_throw'], true))) {
+                if (($method === 'transBegin' && $fault === 'begin') || ($method === 'transCommit' && in_array($fault, ['commit', 'commit_rollback_throw'], true))) {
                     return false;
                 }
                 $result = (new \ReflectionMethod(Connection::class, $method))->invoke($writer);
@@ -379,8 +410,17 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $original = Database::getConnections();
         try {
             $pool->setValue(null, ['tests' => $writer] + $original);
-            if ($fault === 'caller') {
+            if (in_array($fault, ['caller', 'unhealthy'], true)) {
                 self::assertTrue($writer->transBegin());
+                if ($fault === 'unhealthy') {
+                    $writer->handleTransStatus();
+                    self::assertTrue($writer->transRollback());
+                    self::assertFalse($writer->transStatus());
+                } else {
+                    $this->assertTrue($writer->table('clinic_users')->where('clinic_id', $this->clinicB)->update(['status' => 'inactive']));
+                    $callerPending = $this->adminSnapshot($writer, $operator);
+                    self::assertNotSame($before, $callerPending);
+                }
                 $calls = [];
             }
             $service = new class($audit) extends ClinicAdminLifecycleService {
@@ -390,6 +430,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                     $this->auditService = $audit;
                 }
             };
+            $queries = [];
             $expectedId = $denied ? $operator : $this->target;
             $result = match ($operation) {
                 'assign' => $service->assignAdministrator($this->clinicA, $candidate, $operator),
@@ -398,7 +439,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 'restore' => $service->restoreAdministrator($this->clinicA, $candidate, $operator,
                     expectedDesignatedAdminUserId: $expectedId),
             };
-            $uncertain = in_array($fault, ['commit', 'lost', 'commit_throw'], true);
+            $uncertain = in_array($fault, ['commit', 'lost', 'commit_throw', 'commit_rollback_throw'], true);
             self::assertFalse($result['success']);
             $code = $denied ? ($operation === 'assign' ? 'already_assigned' : 'stale_state') : 'system_error';
             self::assertSame($uncertain ? 'commit_uncertain' : $code, $result['code']);
@@ -417,15 +458,26 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 }
             }
             self::assertSame(match ($fault) {
-                'caller', 'foreign' => [],
+                'caller', 'foreign', 'unhealthy' => [],
                 'begin' => ['transBegin'],
                 'depth' => ['transBegin', 'transBegin', 'transRollback'],
                 default => ['transBegin', 'transRollback'],
-                'commit', 'commit_throw' => ['transBegin', 'transCommit', 'transRollback'],
+                'commit', 'commit_throw', 'commit_rollback_throw' => ['transBegin', 'transCommit', 'transRollback'],
                 'lost' => ['transBegin', 'transCommit'],
             }, $calls);
             self::assertSame((int) ($fault === 'caller'), $writer->transDepth);
-            self::assertCount((int) (!$denied && !in_array($fault, ['caller', 'foreign', 'begin'], true)), $observations);
+            $refused = in_array($fault, ['caller', 'foreign', 'unhealthy'], true);
+            if ($refused) {
+                self::assertSame([], $queries);
+                self::assertSame($fault !== 'unhealthy', $writer->transStatus());
+            }
+            $lockFailure = str_starts_with($fault, 'lock-') || $fault === 'clinic_missing';
+            if ($lockFailure) {
+                $sequence = ['clinics', 'settings', $operation === 'restore' ? 'users' : 'clinic_users', 'clinic_users'];
+                self::assertSame(array_slice($sequence, 0, $fault === 'clinic_missing' ? 1 : (int) $fault[5]), $locks);
+                self::assertSame($failedAt, count($queries));
+            }
+            self::assertCount((int) (!$denied && !$lockFailure && !$refused && $fault !== 'begin'), $observations);
             if ($observations) {
                 [$strict, $depth, $pending, $visible] = $observations[0];
                 self::assertTrue($strict);
@@ -444,8 +496,8 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             }
             $expected = $fault === 'lost' ? $pending : $before;
             self::assertSame($expected, $this->adminSnapshot($this->db, $operator));
-            self::assertSame($expected, $this->adminSnapshot($writer, $operator));
-            if ($denied || str_contains($fault, 'rollback') || in_array($fault, ['commit_throw', 'depth'], true)) {
+            self::assertSame($callerPending ?? $expected, $this->adminSnapshot($writer, $operator));
+            if ($denied || str_contains($fault, 'rollback') || in_array($fault, ['commit_rollback_throw', 'depth'], true)) {
                 self::assertFalse($writer->transStatus());
                 $fault = 'recovered';
                 $writer->resetTransStatus();

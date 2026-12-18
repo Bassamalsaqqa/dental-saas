@@ -551,15 +551,36 @@ class ClinicAdminLifecycleService
         return null;
     }
 
-    private function beginMutation(BaseConnection $db, bool &$owned): void
+    private function canStartMutation(BaseConnection $db): bool
     {
         foreach ([$this->clinicModel, $this->clinicUserModel, $this->settingsModel, $this->roleModel,
             $this->userModel, $this->auditService->getAuditModel()] as $model) {
             if ($model->db !== $db) {
-                throw new \RuntimeException('Administrator connection mismatch.');
+                return false;
             }
         }
-        if ($db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
+        return $db->transDepth === 0 && $db->transStatus();
+    }
+
+    private function lockDesignation(BaseConnection $db, int $clinicId): ?array
+    {
+        $clinic = $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId]);
+        if (!$clinic || !$clinic->getRowArray()) {
+            throw new \RuntimeException('Clinic lock unavailable.');
+        }
+        $settings = $db->query(
+            'SELECT * FROM settings WHERE clinic_id = ? AND setting_key = ? FOR UPDATE',
+            [$clinicId, self::SETTING_KEY_DESIGNATED_ADMIN]
+        );
+        if (!$settings) {
+            throw new \RuntimeException('Designation lock unavailable.');
+        }
+        return $settings->getRowArray();
+    }
+
+    private function beginMutation(BaseConnection $db, bool &$owned): void
+    {
+        if (!$this->canStartMutation($db) || !$db->transBegin()) {
             throw new \RuntimeException('Administrator change requires its own transaction.');
         }
         $owned = true;
@@ -613,6 +634,10 @@ class ClinicAdminLifecycleService
             throw new \InvalidArgumentException('A valid authenticated actor user ID is required.');
         }
 
+        $db = Database::connect();
+        if (!$this->canStartMutation($db)) {
+            return ['success' => false, 'code' => 'system_error'];
+        }
         $clinic = $this->clinicModel->find($clinicId);
         if (!$clinic) {
             return ['success' => false, 'code' => 'clinic_not_found', 'message' => 'Clinic not found.'];
@@ -633,18 +658,10 @@ class ClinicAdminLifecycleService
         }
 
         $adminRole = $this->resolveAdminRole();
-        $db = Database::connect();
         $owned = $committing = false;
         try {
             $this->beginMutation($db, $owned);
-            // Row-level lock on the clinic record to serialize administrative mutations (Finding 3)
-            $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId]);
-
-            // Lock and re-read settings row (Fix 3)
-            $db->query('SELECT id FROM settings WHERE clinic_id = ? AND setting_key = ? FOR UPDATE', [
-                $clinicId,
-                self::SETTING_KEY_DESIGNATED_ADMIN,
-            ]);
+            $this->lockDesignation($db, $clinicId);
 
             // Check if an explicit primary administrator is already assigned to this clinic
             $designatedAdminId = $this->getDesignatedAdminUserId($clinicId);
@@ -759,6 +776,10 @@ class ClinicAdminLifecycleService
             throw new \InvalidArgumentException('A valid authenticated actor user ID is required.');
         }
 
+        $db = Database::connect();
+        if (!$this->canStartMutation($db)) {
+            return ['success' => false, 'code' => 'system_error'];
+        }
         $clinic = $this->clinicModel->find($clinicId);
         if (!$clinic) {
             return ['success' => false, 'code' => 'clinic_not_found', 'message' => 'Clinic not found.'];
@@ -798,18 +819,10 @@ class ClinicAdminLifecycleService
         $adminRole = $this->resolveAdminRole();
         $staffRole = $this->resolveStaffRole();
 
-        $db = Database::connect();
         $owned = $committing = false;
         try {
             $this->beginMutation($db, $owned);
-            // Row-level lock on the clinic record to serialize administrative mutations (Finding 3 & 4)
-            $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId]);
-
-            // Lock and re-read settings row (Fix 3)
-            $db->query('SELECT id FROM settings WHERE clinic_id = ? AND setting_key = ? FOR UPDATE', [
-                $clinicId,
-                self::SETTING_KEY_DESIGNATED_ADMIN,
-            ]);
+            $this->lockDesignation($db, $clinicId);
 
             // Lock and re-read replacement user membership row inside transaction (Fix 3)
             $targetMembership = $db->query(
@@ -952,6 +965,10 @@ class ClinicAdminLifecycleService
             throw new \InvalidArgumentException('A valid authenticated actor user ID is required.');
         }
 
+        $db = Database::connect();
+        if (!$this->canStartMutation($db)) {
+            return ['success' => false, 'code' => 'system_error'];
+        }
         $clinic = $this->clinicModel->find($clinicId);
         if (!$clinic) {
             return ['success' => false, 'code' => 'clinic_not_found', 'message' => 'Clinic not found.'];
@@ -967,18 +984,10 @@ class ClinicAdminLifecycleService
         }
 
         $adminRole = $this->resolveAdminRole();
-        $db = Database::connect();
         $owned = $committing = false;
         try {
             $this->beginMutation($db, $owned);
-            // Row-level lock on the clinic record to serialize administrative mutations (Finding 3 & 4)
-            $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId]);
-
-            // Lock and re-read settings row (Fix 3)
-            $settingRow = $db->query(
-                'SELECT * FROM settings WHERE clinic_id = ? AND setting_key = ? FOR UPDATE',
-                [$clinicId, self::SETTING_KEY_DESIGNATED_ADMIN]
-            )->getRowArray();
+            $settingRow = $this->lockDesignation($db, $clinicId);
 
             $designatedUserId = $settingRow ? (int) ($settingRow['setting_value'] ?? 0) : 0;
             if ($designatedUserId <= 0) {
