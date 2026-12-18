@@ -49,8 +49,15 @@
     $expenseCategoryLabel = $expenseCategoryMap[$expenseCategoryKey][service('request')->getLocale()] ?? ucfirst(str_replace('_', ' ', $expenseCategoryKey));
     $paidSoFar = floatval($finance['amount_paid'] ?? 0);
     $balanceDue = floatval($finance['correction_position']['remaining_base'] ?? $finance['balance_due'] ?? max(0, $totalAmount - $paidSoFar));
-    $showSettlementSummary = $isInvoice || $isExpense;
-    $showFinanceForms = $v4Can('finance', 'edit') && ($isInvoice || $isExpense);
+    $expense = $isExpense ? \App\Services\FinanceDocumentSummary::expense($finance, $payments ?? [], $totalAmount, $documentUnit) : [];
+    $expenseRows = $expense['rows'] ?? [];
+    if ($isExpense) {
+        $paidSoFar = $expense['paid'] ?? null;
+        $balanceDue = $expense['due'] ?? null;
+    }
+    $showSettlementSummary = $isInvoice || $expenseRows;
+    $dueText = $isExpense ? ($expenseRows['balanceDueLabel'] ?? lang('Finance.inventoryNoncash')) : number_format($balanceDue, 2) . ' ' . $documentUnit;
+    $showFinanceForms = $v4Can('finance', 'edit') && $showSettlementSummary && $balanceDue !== null;
     $showProviderPayoutForms = $v4Can('finance', 'edit') && !empty($provider_payouts);
     $billedClinicalChargeLines = $billed_clinical_charge_lines ?? [];
     $billedInventoryUsageRows = $billed_inventory_usage_rows ?? [];
@@ -251,7 +258,7 @@
 <?php if (!empty($settlementNotice)): ?>
 <section class="fr-panel" role="status" tabindex="-1"<?= $reviewPayments ? '' : ' autofocus' ?>>
     <strong><?= esc(lang('Finance.' . $settlementNotice['key'])) ?></strong>
-    <?= esc(lang('Finance.balanceDue')) ?> <bdi dir="ltr"><?= number_format($balanceDue, 2) ?> <?= esc($documentUnit) ?></bdi>
+    <?= esc(lang('Finance.balanceDue')) ?> <bdi dir="ltr"><?= esc($dueText) ?></bdi>
     <?php $receipt = (int) $settlementNotice['receipt']; ?>
     <a class="button secondary" href="<?= $receipt ? '#receipt-'.$receipt : '#payment-history' ?>">
         <?= esc(lang('Studio.financeCheckHistory')) ?> <?php if ($receipt): ?><bdi dir="ltr">#<?= $receipt ?></bdi><?php endif ?>
@@ -685,16 +692,22 @@
                     </div>
                 </div>
                 <?php endif; ?>
-</div><aside class="fr-side"><section id="finance-settlement" class="fr-panel fr-settlement" tabindex="-1"><h2><?= esc($settlementCardTitle) ?></h2><dl class="fr-position"><div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></dd></div>
+</div><aside class="fr-side"><section id="finance-settlement" class="fr-panel fr-settlement" tabindex="-1"><h2><?= esc($isExpense && !$expenseRows ? lang('Finance.inventoryNoncash') : $settlementCardTitle) ?></h2><dl class="fr-position"><div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></dd></div>
 <?php if ($isInvoice): ?>
     <?php foreach ($settlementRows as $label => $value): ?>
         <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi dir="ltr"><?= esc($value) ?></bdi></dd></div>
     <?php endforeach ?>
+    <div><dt><?= esc(lang('Finance.balanceDue')) ?></dt><dd dir="ltr"><?= esc($dueText) ?></dd></div>
+<?php elseif ($isExpense): ?>
+    <?php foreach ($expenseRows as $label => $value): ?>
+        <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd dir="ltr"><?= esc($value) ?></dd></div>
+    <?php endforeach ?>
 <?php else: ?>
     <div><dt><?= esc(lang('Finance.paidToDate')) ?></dt><dd dir="ltr"><?= number_format($paidSoFar,2) ?> <?= esc($documentUnit) ?></dd></div>
+    <div><dt><?= esc(lang('Finance.balanceDue')) ?></dt><dd dir="ltr"><?= esc($dueText) ?></dd></div>
 <?php endif ?>
-<div><dt><?= esc(lang('Finance.balanceDue')) ?></dt><dd dir="ltr"><?= number_format($balanceDue,2) ?> <?= esc($documentUnit) ?></dd></div></dl><div class="fr-actions fr-actions--stack">
-<?php if($showFinanceForms && $showSettlementSummary && ($finance['payment_status'] ?? '') !== 'cancelled' && floatval($finance['balance_due']??0)>0): ?><button type="button" id="record-payment" class="button primary" data-finance-open="paymentModal"><?= esc($ui['recordPayment']) ?></button><?php endif; ?>
+</dl><div class="fr-actions fr-actions--stack">
+<?php if($showFinanceForms && $showSettlementSummary && ($finance['payment_status'] ?? '') !== 'cancelled' && $balanceDue > 0): ?><button type="button" id="record-payment" class="button primary" data-finance-open="paymentModal"><?= esc($ui['recordPayment']) ?></button><?php endif; ?>
 <?php if($showFinanceForms && $isInvoice && ($refundable_cash ?? 0) > 0): ?><button type="button" class="button secondary" data-finance-open="refundModal"><?= esc($ui['recordRefund']) ?></button><?php endif; ?>
 <a class="button secondary" href="<?= workflow_context_url('finance/'.$finance['id'].'/edit',$return_to??null) ?>"><?= esc($ui['edit']) ?></a>
 <?php if($isInvoice && config('InvoiceCorrections')->enabled===true): ?><a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id'].'/corrections'),'attr') ?>"><?= esc(lang('InvoiceCorrections.title')) ?></a><?php endif; ?>
@@ -805,7 +818,7 @@
                         </a>
                     </div>
                     <?php endif; ?>
-</aside></div>        <?php if ($isInvoice || $isExpense): ?>
+</aside></div>        <?php if ($showSettlementSummary): ?>
         <div class="fr-panel">
             <div class="fr-panel-heading">
                 <div >
@@ -892,32 +905,16 @@
                             <?php foreach ($payments as $payment): ?>
                             <?php
                                 $type = $payment['type'] ?? 'payment';
-                                $typeClass = 'bg-emerald-100 text-emerald-700';
-                                $amountClass = 'text-emerald-700';
-                                $prefix = '+';
-
-                                if ($type === 'refund') {
-                                    $typeClass = 'bg-rose-100 text-rose-700';
-                                    $amountClass = 'text-rose-700';
-                                    $prefix = '-';
-                                } elseif ($type === 'void') {
-                                    $typeClass = 'bg-slate-100 text-slate-500 line-through';
-                                    $amountClass = 'text-slate-400 line-through';
-                                    $prefix = '-';
-                                } elseif ($type === 'adjustment') {
-                                    $typeClass = 'bg-amber-100 text-amber-700';
-                                    $amountClass = 'text-amber-700';
-                                    $prefix = '+';
-                                }
+                                [$prefix, $typeLabel] = \App\Services\FinanceDocumentSummary::receipt($type, $isExpense);
                             ?>
                             <tr id="receipt-<?= (int) $payment['id'] ?>" tabindex="-1">
                                 <td >
-                                    <bdi><?= esc(formatDate($payment['payment_date'])) ?></bdi>
+                                    <bdi><?= esc(!empty($payment['payment_date']) ? formatDate($payment['payment_date']) : lang('Finance.unknown')) ?></bdi>
                                     <bdi dir="ltr">#<?= (int) $payment['id'] ?></bdi>
                                 </td>
                                 <td >
                                     <span >
-                                        <?= esc(lang('Finance.' . ($type === 'adjustment' ? 'noncashWriteOff' : $type))) ?>
+                                        <?= esc(lang('Finance.' . $typeLabel)) ?>
                                     </span>
                                 </td>
                                 <td >

@@ -555,6 +555,74 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testExpenseEvidenceOnDetailAndPrint(): void
+    {
+        $this->db->table('finances')->insert([
+            'clinic_id'=>$this->clinic, 'transaction_id'=>'EXP'.bin2hex(random_bytes(6)), 'transaction_type'=>'expense',
+            'amount'=>100,'total_amount'=>100,'payment_status'=>'pending','currency'=>'ILS','exchange_rate'=>1,
+            'payment_method'=>'cash','transaction_date'=>'2026-11-01','created_at'=>'2026-11-01 10:00:00','created_by'=>$this->actor,
+        ]);
+        $id = $this->db->insertID();
+        $verify = function (array $expected, array $absent = []) use ($id): void {
+            $before = $this->invoiceSnapshot();
+            foreach (['en','ar'] as $locale) {
+                $this->login($locale);
+                foreach (["/finance/$id", "/finance/$id/invoice"] as $url) {
+                    $result = $this->withSession(session()->get())->get($url);
+                    $result->assertOK();
+                    $html = $result->response()->getBody();
+                    foreach ($expected as $text) {
+                        self::assertStringContainsString(str_starts_with($text, 'Finance.') ? lang($text) : $text, $html, $url);
+                    }
+                    foreach ($absent as $text) {
+                        self::assertStringNotContainsString($text, $html);
+                    }
+                }
+            }
+            self::assertSame($before, $this->invoiceSnapshot());
+        };
+        foreach (['pending','overdue','paid','partial'] as $status) {
+            $this->db->table('finances')->where('id',$id)->update(['payment_status'=>$status,'amount_paid'=>0,'balance_due'=>0]);
+            if (in_array($status, ['pending','overdue'], true)) {
+                $verify(['>0.00 ILS<','>100.00 ILS<']);
+            } else {
+                $verify(['Finance.unknown'], ['>0.00 ILS<']);
+            }
+        }
+        $this->db->table('finances')->where('id',$id)->update(['amount_paid'=>40,'balance_due'=>60]);
+        $verify(['40.00 ILS','60.00 ILS','Finance.unknown']);
+        foreach (['payment'=>40,'refund'=>5] as $type=>$amount) {
+            $this->db->table('finance_payments')->insert(['clinic_id'=>$this->clinic,'finance_id'=>$id,
+                'amount'=>$amount,'type'=>$type,'payment_method'=>'cash','payment_date'=>'2026-11-02',
+                'created_at'=>'2026-11-02 09:00:00','created_by'=>$this->actor]);
+            if ($type === 'refund') {
+                $verify(['-40.00 ILS','+5.00 ILS','Finance.vendorRefund','35.00 ILS','65.00 ILS'], ['60.00 ILS']);
+            }
+        }
+        // The disposable profile predates the adjustment enum. Render without changing its schema.
+        $finance = $this->db->table('finances')->where('id',$id)->get()->getRowArray();
+        $payments = $this->db->table('finance_payments')->where('finance_id',$id)->get()->getResultArray();
+        $payments[] = ['id'=>999,'type'=>'adjustment','amount'=>10,'payment_date'=>null,'notes'=>''];
+        foreach ($payments as &$entry) $entry['booked_unit'] = 'ILS';
+        unset($entry);
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            foreach (['show','invoice'] as $view) {
+                $this->resetRenderer();
+                $html = view('finance/'.$view, compact('finance','payments') + [
+                    'clinic'=>settings()->getClinicInfo(),'patient'=>null,'examination'=>null,'supplier'=>null,
+                    'booked_unit'=>'ILS','base_currency'=>'USD',
+                ]);
+                foreach (['45.00 ILS','55.00 ILS',lang('Finance.noncashWriteOff')] as $value) {
+                    self::assertStringContainsString($value, $html);
+                }
+                self::assertStringNotContainsString('+10.00 ILS', $html);
+            }
+        }
+        $this->db->table('finances')->where('id',$id)->update(['source_entity_type'=>'inventory_usage']);
+        $verify(['Finance.inventoryNoncash'], ['35.00 ILS','65.00 ILS','id="record-payment"','id="payment-history"']);
+    }
+
     public function testExpensePrintAndFinanceViewDenial(): void
     {
         $this->db->table('plans')->where('id', $this->plan)->update([
@@ -728,6 +796,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $grant = ['role_id'=>$this->role,'permission_id'=>$view];
         $this->db->table('role_permissions')->where($grant)->delete();
         $this->withSession(session()->get())->withHeaders(['Accept'=>'application/json'])->get('/file/download/'.$active)->assertStatus(403);
+        $name = $this->db->table('file_attachments')->where('id',$active)->get()->getRow('original_name');
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            $edit = $this->get("/finance/$id/edit");
+            $edit->assertOK();
+            $html = html_entity_decode($edit->response()->getBody());
+            self::assertStringNotContainsString("/file/download/$active", $html);
+            self::assertStringNotContainsString($name, $html);
+        }
         $this->db->table('role_permissions')->insert($grant+['granted'=>1]);
         $model->delete($active);
         $this->login();

@@ -102,10 +102,8 @@ foreach ($settlementRows as $label => $value) {
     $summary['Finance.' . $label] = $value;
 }
 if ($isExpense && !$noncash) {
-    $summary['Finance.paidToDate'] = isset($finance['amount_paid']) ? $documentMoney($finance['amount_paid']) : lang('Finance.unknown');
-    $summary['Finance.balanceDueLabel'] = isset($finance['balance_due']) ? $documentMoney($finance['balance_due']) : lang('Finance.unknown');
-    if (!$payments && ($finance['amount_paid'] ?? 0) > 0) {
-        $summary['Finance.paidDate'] = !empty($finance['paid_date']) ? formatDate($finance['paid_date']) : lang('Finance.unknown');
+    foreach (\App\Services\FinanceDocumentSummary::expense($finance, $payments ?? [], $totalAmount, $baseCurrency)['rows'] as $label => $value) {
+        $summary['Finance.' . $label] = $value;
     }
 }
 if ($settlementRows) {
@@ -114,14 +112,7 @@ if ($settlementRows) {
 $sections[] = [lang($isInvoice ? 'Finance.paymentSummary' : 'Finance.transactionSummary'), $summary];
 foreach ($payments ?? [] as $payment) {
     $type = $payment['type'] ?? 'payment';
-    $reversal = in_array($type, ['refund', 'void'], true);
-    $sign = $type === 'adjustment' ? '' : ($reversal === $isExpense ? '+' : '-');
-    $typeLabel = match ($type) {
-        'adjustment' => 'noncashWriteOff',
-        'payment' => $isExpense ? 'expenseSettlement' : 'payment',
-        'refund' => $isExpense ? 'vendorRefund' : 'refund',
-        default => $type,
-    };
+    [$sign, $typeLabel] = \App\Services\FinanceDocumentSummary::receipt($type, $isExpense);
     $sections[] = [lang('Finance.paymentHistory'), [
         'Finance.date' => !empty($payment['payment_date']) ? formatDate($payment['payment_date']) : lang('Finance.unknown'),
         'Finance.type' => lang('Finance.' . $typeLabel),

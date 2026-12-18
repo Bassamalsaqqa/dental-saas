@@ -26,6 +26,59 @@ final class FinanceDocumentSummary
         return $rows ? implode(' · ', array_merge($parts, $unknown)) : '—';
     }
 
+    public static function receipt(string $type, bool $expense): array
+    {
+        return match ($type) {
+            'adjustment' => ['', 'noncashWriteOff'],
+            'payment' => $expense ? ['-', 'expenseSettlement'] : ['+', 'payment'],
+            'refund' => $expense ? ['+', 'vendorRefund'] : ['-', 'refund'],
+            'void' => [$expense ? '+' : '-', 'void'],
+            default => ['', 'unknown'],
+        };
+    }
+
+    /** Settlement is distinct from dated cash. Never repair the source document here. */
+    public static function expense(array $row, array $payments, float $total, string $unit): array
+    {
+        if (($row['source_entity_type'] ?? '') === 'inventory_usage') {
+            return [];
+        }
+        $gross = (int) round($total * 100);
+        $unknown = ['paid'=>null, 'due'=>null, 'rows'=>['paidToDate'=>lang('Finance.unknown'), 'balanceDueLabel'=>lang('Finance.unknown')]];
+        $paid = 0;
+        foreach ($payments as $payment) {
+            $direction = match ($payment['type'] ?? '') {
+                'payment', 'adjustment' => 1,
+                'refund', 'void' => -1,
+                default => 0,
+            };
+            if (!$direction || !is_numeric($payment['amount'] ?? null) || $payment['amount'] < 0
+                || ($payment['booked_unit'] ?? null) !== $unit || ProviderCurrencySummary::currency($unit) === 'UNKNOWN') {
+                return $unknown;
+            }
+            $paid += $direction * (int) round($payment['amount'] * 100);
+        }
+        if (!$payments) {
+            $paid = (int) round(($row['amount_paid'] ?? 0) * 100);
+            $due = (int) round(($row['balance_due'] ?? 0) * 100);
+            $unpaid = in_array($row['payment_status'] ?? '', ['pending', 'overdue'], true);
+            if (($gross > 0 && !$paid && !$unpaid) || ($paid + $due !== $gross && !(!$paid && !$due && $unpaid))) {
+                return $unknown;
+            }
+        }
+        if ($paid < 0 || $paid > $gross) {
+            return $unknown;
+        }
+        $rows = [
+            'paidToDate'=>ProviderCurrencySummary::native($paid / 100, $unit),
+            'balanceDueLabel'=>ProviderCurrencySummary::native(($gross - $paid) / 100, $unit),
+        ];
+        if (!$payments && $paid > 0) {
+            $rows['paidDate'] = !empty($row['paid_date']) ? formatDate($row['paid_date']) : lang('Finance.unknown');
+        }
+        return ['paid'=>$paid / 100, 'due'=>($gross - $paid) / 100, 'rows'=>$rows];
+    }
+
     public static function settlement(array $finance, array $payments, ?float $cash, ?float $settled, string $unit): array
     {
         $recorded = (float) ($finance['amount_paid'] ?? 0);

@@ -629,7 +629,7 @@ class Finance extends BaseController
             'employee_request_key' => $employees?->writable() ? bin2hex(random_bytes(16)) : '',
             'supplier_directory' => $clinicId > 0 ? $this->supplierModel->getActiveOptionsByClinic($clinicId) : [],
             'selected_supplier_id' => (int) ($this->request->getGet('supplier_id') ?? $this->request->getPost('supplier_id') ?? ($finance['supplier_id'] ?? 0)),
-            'expense_attachment' => ($clinicId > 0 && !empty($finance['id']))
+            'expense_attachment' => ($clinicId > 0 && !empty($finance['id']) && $this->hasActorPermission('finance', 'view'))
                 ? $this->attachmentModel
                     ->where('clinic_id', $clinicId)
                     ->where('entity_type', 'finance')
@@ -1828,6 +1828,9 @@ class Finance extends BaseController
 
     private function documentScan(int $clinicId, array $finance, ?array $patient): ?array
     {
+        if (!$this->hasActorPermission('finance', 'view')) {
+            return null;
+        }
         // FileController also requires a live patient in the active clinic for linked records.
         if (!empty($finance['patient_id']) && (!$patient || (int) $patient['id'] !== (int) $finance['patient_id']
             || (int) $patient['clinic_id'] !== $clinicId || $patient['deleted_at'] !== null)) {
