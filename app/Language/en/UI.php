@@ -2,6 +2,8 @@
 
 return [
     'patientUploadUnconfirmed' => 'Upload status unknown. Check the existing patient files before uploading again. If unsure, contact support with reference {0}.',
+    'patientUploadSucceeded' => 'Attachment uploaded successfully.',
+    'patientUploadsSucceeded' => '{0} attachments uploaded successfully.',
     'patientUploadFailed' => 'The upload failed. Please try again.',
     'patientWriteUnconfirmed' => 'We could not confirm the save. Check the current patient record before making any further changes.',
     'patientAlertsChanged' => 'The clinical alerts changed while you were editing. Nothing was saved. Check your patient details and review the latest alerts before saving.',

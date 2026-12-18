@@ -258,6 +258,9 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
                 foreach ([390, 768, 1280] as $width) {
                     $modes["$locale-$width"] = [$locale, $width];
                     $modes["mixed-$locale-$width"] = [$locale, $width, true];
+                    foreach ([0, 1] as $spare) {
+                        $modes["quota-$locale-$width-$spare"] = [$locale, $width, true, $spare];
+                    }
                 }
             }
         }
@@ -265,7 +268,7 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('uploadModes')]
-    public function testMultipartUploadCommitRecovery(?string $locale, ?int $width, bool $mixed = false): void
+    public function testMultipartUploadCommitRecovery(?string $locale, ?int $width, bool $mixed = false, ?int $spare = null): void
     {
         if (!function_exists('verifyProviderCopy') || getenv('CLINICAL_HTTP') !== '1') {
             self::markTestSkipped('Requires administrator/run.py --clinical-files');
@@ -294,6 +297,17 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
         }
         $expected = [$png, ...$batches['lost']];
         $limit = strlen(implode('', $expected));
+        if ($spare !== null) {
+            $remaining = $limit - strlen($png);
+            $over = [$batches['lost'][0], $committed . "\n"];
+            foreach ($over as $bytes) {
+                self::assertLessThanOrEqual($remaining, strlen($bytes));
+            }
+            self::assertSame($remaining + 1, strlen(implode('', $over)));
+            $retry = [$over[0], $spare ? $unconfirmed : $committed];
+            $batches = ['deny' => $over, 'retry' => $retry];
+            $expected = [$png, ...$retry];
+        }
         $this->db->table('plans')->insert([
             'name' => 'Multipart ' . bin2hex(random_bytes(4)), 'status' => 'active',
             'features_json' => '{"attachments":{"enabled":true}}',
@@ -355,6 +369,10 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
         self::assertFalse(json_decode($failure, true)['success']);
         self::assertSame($before, scandir($dir));
         self::assertSame($mixed ? '2' : '1', file_get_contents(WRITEPATH . 'precommit'));
+        $quotaAudits = fn() => $this->db->table('plan_audits')->where([
+            'clinic_id' => $clinic, 'reason_code' => 'PLAN_QUOTA_EXCEEDED',
+        ])->orderBy('id')->get()->getResultArray();
+        self::assertSame([], $quotaAudits());
         $orphans = [];
         foreach ($batches as $fault => $batch) {
             self::assertSame([$prior], $rows());
@@ -382,6 +400,33 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
                 fclose($pipes[1]);
                 self::assertSame(0, proc_close($process));
                 $response = json_decode($output, true, 512, JSON_THROW_ON_ERROR);
+            }
+            if ($fault === 'deny') {
+                self::assertSame($ids, file(WRITEPATH . 'upload-ids', FILE_IGNORE_NEW_LINES));
+                self::assertSame($before, scandir($dir));
+                self::assertSame($png, file_get_contents("$dir/{$prior['file_name']}"));
+                self::assertSame($png, $request('/file/download/' . $prior['id'], 200));
+                $denials = $quotaAudits();
+                self::assertCount(1, $denials);
+                self::assertSame('quota_check', $denials[0]['action_key']);
+                self::assertSame($user['id'], (int) $denials[0]['actor_user_id']);
+                $meta = json_decode($denials[0]['meta_json'], true, 512, JSON_THROW_ON_ERROR);
+                self::assertSame('patient', $meta['entity_type']);
+                self::assertSame($patient, (int) $meta['entity_id']);
+                self::assertSame('storage_gb', $meta['metric']);
+                self::assertSame($limit, (int) ($meta['limit_gb'] * 1073741824));
+                continue;
+            }
+            if ($fault === 'retry') {
+                self::assertSame($denials, $quotaAudits());
+                self::assertSame(lang('UI.patientUploadsSucceeded', [count($batch)], $locale), $response['message']);
+                self::assertEqualsCanonicalizing(array_map('intval', array_column($rows(), 'id')), $response['downloads']);
+                self::assertSame([...$ids, ...array_map('strval', array_column(array_slice($rows(), 1), 'id'))],
+                    file(WRITEPATH . 'upload-ids', FILE_IGNORE_NEW_LINES));
+                $after = scandir($dir);
+                self::assertEqualsCanonicalizing(array_column($rows(), 'file_name'), array_diff($after, ['.', '..']));
+                $before = $after;
+                continue;
             }
             self::assertSame(1, preg_match_all('/\b[a-f0-9]{24}\b/', $response['message'], $references));
             $reference = $references[0][0];
@@ -414,16 +459,15 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
             }
             $before = $after;
         }
+        self::assertSame($limit - ($spare ?? 0), $storage->getTotalSizeByClinic($clinic));
         $upload($png, 404);
-        self::assertSame(1, $this->db->table('plan_audits')->where([
-            'clinic_id' => $clinic, 'reason_code' => 'PLAN_QUOTA_EXCEEDED',
-        ])->countAllResults());
+        self::assertCount($spare === null ? 1 : 2, $quotaAudits());
         self::assertSame($before, scandir($dir));
         foreach ($orphans as $name => $bytes) {
             self::assertSame($bytes, file_get_contents("$dir/$name"));
         }
         self::assertSame(array_map($description, $rows()), array_column($audit(), 'description'));
-        self::assertSame($limit, $storage->getTotalSizeByClinic($clinic));
+        self::assertSame($limit - ($spare ?? 0), $storage->getTotalSizeByClinic($clinic));
         self::assertCount(count($expected), $rows());
         self::assertSame($prior, $rows()[0]);
         foreach ($rows() as $index => $row) {

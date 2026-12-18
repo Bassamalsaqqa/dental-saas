@@ -1278,7 +1278,7 @@ class Patient extends BaseController
                     }
                 }
             );
-            $message = $count === 1 ? 'Attachment uploaded successfully.' : "{$count} attachments uploaded successfully.";
+            $message = $count === 1 ? lang('UI.patientUploadSucceeded') : lang('UI.patientUploadsSucceeded', [$count]);
 
             return $this->handleAttachmentSuccess($message);
         } catch (\App\Services\PatientWriteUnconfirmed $e) {

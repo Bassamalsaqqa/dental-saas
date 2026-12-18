@@ -55,12 +55,19 @@ const origin = 'http://127.0.0.1:57591';
             page.waitForResponse(r => r.request().method() === 'POST'),
             page.waitForNavigation(), page.keyboard.press('Enter')
         ]);
+        if (fault === 'deny') {
+            assert.equal(response.status(), 404);
+            assert.equal(landing.status(), 404);
+            assert.deepEqual(attempts, [upload]);
+            process.stdout.write('{}');
+            return;
+        }
         assert.equal(response.status(), 303);
         assert.equal(landing.status(), 200);
         assert.equal(landing.url(), document.url());
         assert.equal(page.url(), document.url() + '&tab=attachments');
         await panel.waitFor();
-        const alert = panel.locator('div').filter({ hasText: /\b[a-f0-9]{24}\b/ }).first();
+        const alert = fault === 'retry' ? panel.locator(':scope > div').first() : panel.locator('div').filter({ hasText: /\b[a-f0-9]{24}\b/ }).first();
         const message = (await alert.innerText()).trim();
         assert(await alert.isVisible());
         assert(await alert.evaluate(el => {
@@ -70,10 +77,10 @@ const origin = 'http://127.0.0.1:57591';
         const downloads = panel.locator('a[href*="/file/download/"]');
         const links = await downloads.evaluateAll(nodes => nodes.map(a => a.pathname));
         assert(links.includes('/file/download/' + prior));
-        assert.equal(links.length, fault === 'lost' ? 1 + files.length : 1);
+        assert.equal(links.length, ['lost', 'retry'].includes(fault) ? 1 + files.length : 1);
         assert.equal((await page.reload()).status(), 200);
         await panel.waitFor();
-        assert.equal(await alert.count(), 0);
+        assert.equal(await panel.getByText(message, { exact: true }).count(), 0);
         assert.deepEqual(await downloads.evaluateAll(nodes => nodes.map(a => a.pathname)), links);
         assert.deepEqual(attempts, [upload]);
         process.stdout.write(JSON.stringify({ message, downloads: links.map(link => Number(link.split('/').pop())) }));
