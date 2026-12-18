@@ -2908,7 +2908,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertArrayNotHasKey('historicalLabel', $rows[0]);
         self::assertSame(lang('Finance.previousProvider', [$staff], $locale), $rows[1]['historicalLabel']);
         self::assertSame(0, $xpath->query("//template//select[@name='provider_user_id[]']/option[@value='$staff']")->length);
-        self::assertSame(1, $xpath->query("//input[@name='provider_split_version' and @disabled]")->length);
+        self::assertSame(1, $xpath->query("//fieldset[@disabled and @data-provider-version]/input[@name='provider_split_version']")->length);
         self::assertSame($initial, $snapshot());
         $this->postFinance($url, ['notes'=>'Parent only'] + $edit)->assertRedirect();
         $after = $snapshot();

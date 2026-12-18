@@ -273,9 +273,9 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
     form.addEventListener('finance:totalsUpdated', updateSummary);
     syncSplitToggleState();
     // A version without enabled rows means intentional removal. Only arm it after hydration.
-    const version = section.querySelector('[name="provider_split_version"]');
-    if (version && initialRows.length && allocationsList.children.length === initialRows.length) {
-        version.disabled = false;
+    const versionGroup = section.querySelector('[data-provider-version]');
+    if (versionGroup && initialRows.length && allocationsList.children.length === initialRows.length) {
+        versionGroup.disabled = false;
     }
 });};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>window.initStudioProviderAllocations());else window.initStudioProviderAllocations();
