@@ -637,6 +637,7 @@ class Inventory extends BaseController
         $transactionCount = count($expenses);
         $lastPaymentDate = null;
         $paymentRows = $this->db->table('finance_payments fp')
+            ->select('COUNT(*) OVER () AS payment_count', false)
             ->select((new \App\Services\FinanceBookedCurrency($this->db))->receipt((int) $clinicId, 'fp') . ' AS booked_currency', false)
             ->select("
                 fp.id,
@@ -657,12 +658,14 @@ class Inventory extends BaseController
             ->where('fp.type', 'payment')
             ->orderBy('fp.payment_date', 'DESC')
             ->orderBy('fp.id', 'DESC')
+            ->limit(5)
             ->get()
             ->getResultArray();
 
         $unknownTotals = false;
         $unknownBalance = false;
-        $actions = (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, array_column($expenses, 'id'));
+        $candidates = array_filter($expenses, static fn(array $bill) => !$bill['unavailable'] && $bill['open_balance'] > 0);
+        $actions = (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, array_column($candidates, 'id'));
         foreach ($expenses as &$expense) {
             $expense['can_record_payment'] = !$expense['unavailable'] && $expense['open_balance'] > 0 && !empty($actions[$expense['id']]);
             $lastPaymentDate = max($lastPaymentDate, $expense['last_activity']);
@@ -689,7 +692,7 @@ class Inventory extends BaseController
                 'open_payables' => $unknownBalance ? null : round($openPayables, 2),
                 'transaction_count' => $transactionCount,
                 'last_payment_date' => $lastPaymentDate,
-                'payment_count' => count($paymentRows),
+                'payment_count' => (int) ($paymentRows[0]['payment_count'] ?? 0),
             ],
             'payment_rows' => $paymentRows,
             'currency_symbol' => settings()->getCurrencySymbol(),

@@ -24,14 +24,17 @@ final class FinanceObligationReadService
         return $this->db->escapeIdentifiers($this->db->prefixTable($name));
     }
 
-    private function payableProjection(int $clinic, string $date, bool $current = false): string
+    private function payableProjection(int $clinic, string $date, bool $current = false, array $ids = []): string
     {
         $finances = $this->table('finances');
         $payments = $this->table('finance_payments');
         $audit = $this->table('activity_logs');
+        $keys = implode(',', array_map('intval', $ids));
+        $paymentFilter = $ids ? " AND finance_id IN ({$keys})" : '';
         if ($current) {
+            $documentFilter = $ids ? " AND d.id IN ({$keys})" : '';
             $datedTerms = "SELECT d.*, 0 audit_unknown FROM {$finances} d
-                WHERE d.clinic_id={$clinic} AND d.transaction_type='expense'";
+                WHERE d.clinic_id={$clinic} AND d.transaction_type='expense'{$documentFilter}";
         } else {
             $known = FinanceHistoryAudit::hasSnapshot('a', 'before');
             $fields = ['supplier_id', 'counterparty_name', 'expense_category', 'due_date', 'transaction_date',
@@ -86,7 +89,7 @@ final class FinanceObligationReadService
                             ELSE 0 END) settled,
                         SUM(payment_date IS NULL OR (payment_date <= {$date} AND
                             (amount IS NULL OR amount < 0 OR type IS NULL OR type NOT IN ('payment','adjustment','refund','void')))) invalid
-                    FROM {$payments} WHERE clinic_id={$clinic} GROUP BY finance_id
+                    FROM {$payments} WHERE clinic_id={$clinic}{$paymentFilter} GROUP BY finance_id
                 ) p ON p.finance_id=f.id
                 WHERE COALESCE(f.transaction_date, DATE(f.created_at)) <= {$date}
                     AND COALESCE(f.source_entity_type, '') <> 'inventory_usage'";
@@ -143,11 +146,10 @@ final class FinanceObligationReadService
         if (!$ids) {
             return $actions;
         }
-        $positions = $this->payableProjection($clinic, "'9999-12-31'", true);
         foreach (array_chunk($ids, 500) as $batch) {
-            $keys = implode(',', array_map('intval', $batch));
+            $positions = $this->payableProjection($clinic, "'9999-12-31'", true, $batch);
             $rows = $this->db->query("SELECT id, created_at, payment_status, amount_paid, receipt_count, invalid, remaining
-                FROM ({$positions}) bills WHERE id IN ({$keys})")->getResultArray();
+                FROM ({$positions}) bills")->getResultArray();
             $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions(
                 $clinic, $rows, (string) settings()->get('currency', 'ILS')
             );
