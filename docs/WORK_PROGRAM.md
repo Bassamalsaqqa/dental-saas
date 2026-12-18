@@ -21,7 +21,7 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |Area|E|S|I|H / G|Evidence or outstanding scope|
 |---|---|---|---|---|---|
 |Baseline|BASE-03|BASE-01 BASE-02 BASE-04|BASE-05 BASE-06 BASE-07| |Census above, dictionary and customer evidence open|
-|Boundaries|SEC-01 SEC-02 SEC-03 SEC-04 SEC-08 SEC-09| |SEC-05 SEC-06 SEC-07 SEC-10| |Framework, confirmations, subscription, diagnostics and limited kiosk abuse controls|
+|Boundaries|SEC-01 SEC-02 SEC-03 SEC-04 SEC-05 SEC-08 SEC-09| |SEC-06 SEC-07 SEC-10| |Framework, confirmations, subscription, diagnostics and limited kiosk abuse controls|
 |Experience|UX-02 UX-04 UX-05 UX-07 UX-08 UX-09| |UX-03 UX-06 UX-10|H UX-01|Session picker, report paging, movement ledger, drawer recovery and print|
 |Clinic|OPS-02 OPS-04 OPS-06 OPS-07| |OPS-01 OPS-03 OPS-05 OPS-08 OPS-09 OPS-10| |Scheduling replay, DoctorIdentityWorkflow and doctor workspace|
 |Patients|PAT-03 PAT-04| |PAT-01 PAT-02 PAT-05 PAT-06 PAT-07| |History oracle and deletion locks at c78a03f5|
@@ -38,13 +38,12 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |Market| | |COM-01 COM-02 COM-03 COM-04 COM-05 COM-06| |Scope decisions in §12.2, no market validation|
 |Quality|QA-01 QA-02 QA-03 QA-05| |QA-06|H QA-04|Selected replay and independent review only, final preservation open|
 
-**Offline reconciliation** · 53 E, three S, 73 I, three H and four G. Compare the ID multisets from the brief’s bold checkbox headings and first-column finding rows with the two index tables alone, excluding cross-references. All 136 tasks and 27 findings occur once in their respective indexes. Local file links, SaaS guardrails and whitespace checks passed.
+**Offline reconciliation** · 54 E, three S, 72 I, three H and four G. Compare the ID multisets from the brief’s bold checkbox headings and first-column finding rows with the two index tables alone, excluding cross-references. All 136 tasks and 27 findings occur once in their respective indexes. Local file links, SaaS guardrails and whitespace checks passed.
 
-**P0 inventory boundaries.** Eight of the nine previously inventory-only items remain here. ADM-01 moved to bounded checks below. G records inventory plus a gate.
+**P0 inventory boundaries.** Seven of the nine previously inventory-only items remain here. ADM-01 and SEC-05 moved to bounded checks below. G records inventory plus a gate.
 
 |Task|Starting evidence and missing proof|
 |---|---|
-|SEC-05|Auth and session switch/logout checks at 3a5602cb leave reset, suspension and revocation lifecycle open.|
 |SEC-06|main_auth and Filters require dependency, browser policy and edge reconciliation. Local asset hashes cover versioning only.|
 |SEC-07|FileController and ClinicalFileAuthorizationTest are leads. Expense scan and consent checks leave upload, derivative and historical retention coverage open.|
 |FIN-13|FinanceCheckout and InvoiceCorrections default false. [Correction policy](M2C_INVOICE_CORRECTION_POLICY.md) applies. Effective deployment flags unverified, no activation.|
@@ -99,7 +98,15 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 - The [route regressions](../tests/unit/P0MembershipMutationReviewTest.php) inspect initial and recovery controls, exact names including rendered CSRF, enabled select, option and submitter. Invalid values are deliberate substitutions. The detail dialog posts role_id to inline-update-role, then a fresh read confirms the reversal and effective access loss. The test harness drops expired flash on the next submission to avoid carrying invalid input across successive requests.
 - EN and AR doctor-only creation without login consumed the last seat. Grant, disable and resume used the same profile and membership. Login suspension revoked effective tenant role while preserving booking eligibility. Repeated login transitions failed unchanged. Clinic suspension removed eligibility, full quota denied reactivation, freeing a seat allowed it and DELETE ended selection again. Verified preserved identity, group, foreign membership and access, completed appointment and clinical procedure provider snapshot. Checked status and login audits, injected audit failure rollback, last manager and designated administrator protections. No additional application defect reproduced.
 - 18 focused tests / 1,438 assertions, PHP lint, SaaS guardrails and whitespace checks passed. Serial owned stopped December donor copies matched baseline digest. Checked capacity, private writable/uploads, owned loopback PID, tests group at 127.0.0.1 port 3307 democa_dental_saas_test, exact datadir, events off, safe runner check-only EXISTS and sole disposable marker before DML. Verified PID exit, closed ports and scratch retirement. CI4 feature dispatch and rendered DOM only for this follow-up. No browser, live HTTP, session revocation or release claim.
-- **Next bounded P0 · ADM-01 / SEC-05.** Verify existing session access after local login suspension and clinic departure on a freshly preflighted synthetic copy. Check unaffected foreign access and authorized recovery separately.
+
+### ADM-01 / SEC-05 · December 18 · Signed-in access and staff controls · IN_PROGRESS
+
+- At 78db7946 the [membership fixture](../tests/unit/P0MembershipMutationReviewTest.php) reused synthetic CI4 session values including the prior membership and role IDs. Patient directory, first-party patient detail and session search allowed access before the change. Role removal of view permission redirected web to home and returned 403 forbidden on both JSON routes. Restoration allowed access again. Departure redirected to clinic selection and returned 403 tenant_context_forbidden. The same member retained access in the second clinic with its membership unchanged. A session alone received 401 on public v1 patients.
+- Local doctor login suspension redirected to sign-in and returned 401 unauthenticated while the doctor remained bookable. A separate authorized actor retained access. After authorized resume a fresh synthetic sign-in context passed. Patient rows stayed unchanged across requests. No authorization change was needed. An initial two-clinic fixture exceeded the patient identifier width and now uses short unique IDs. Repeating the HTML patient detail in one process redeclared getFDINumber. Used the directory for web and retained record detail on App API. The HTML detail limitation remains open.
+- At 695b9bc2 [edit](../app/Views/users/edit.php) distinguishes a doctor without credentials from a disabled login. EN/AR departure, quota refusal and rejoining before any login grant preserved identity, groups and appointment/procedure history. Disabled login reactivation remained blocked. With no history, edit-only Back and Cancel use the accessible personal profile. [Inline role success](../app/Controllers/Users.php) now uses the service translation and Studio status after reload. Both failed audit callbacks ran. The inert fixture expiry changed inside disable and rolled back with the account and audit.
+- 16 focused tests / 1,561 assertions passed, plus PHP lint, guardrails and diff checks. Serial private copies of the stopped December donor matched the repository digest. Checked ownership, capacity, private writable/uploads, loopback PID, tests group at 127.0.0.1 port 3307 democa_dental_saas_test, exact datadir, events off, check-only EXISTS and sole disposable marker before DML. Independently verified PID exit, closed ports and scratch retirement. In-process requests and rendered DOM only. Browser interaction, responsive RTL, assistive announcements, live sessions, credentials, reset, rotation and Bearer revocation remain unverified. No DDL, activation or release.
+- **Next bounded P0 · ADM-06.** On another preflighted synthetic copy, verify existing administrator designation, authorized replacement and unrelated member preservation against the clinic lifecycle service. Exclude provisioning, reset, termination and deletion.
+
 
 ### BASE-03 · December 18 · Independent offline listing · IN_PROGRESS
 
