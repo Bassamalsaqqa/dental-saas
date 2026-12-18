@@ -222,3 +222,20 @@ Append-only. Do not edit previous entries.
 - **Decision:** Adopt incremental workflow and documentation simplification (deferring full application rewrite); record installed production SHA `1b17d06587a07a473f714e296af27f977134208d` (tree `257f1661717e898a430c5bec0d7128af1568ead1`) with root `.htaccess` overlay distinctly from repository HEAD `da31f1cf` on `release/production-20261017` (audit baseline 2026-11-13). Retain operative rules in `docs/M2C_INVOICE_CORRECTION_POLICY.md` and `docs/M2C_RELEASE_PROCEDURE.md`.
 - **Rationale:** Documentation had accumulated redundant historical receipts across multiple checkpoints that obscured current operational boundaries. Environment verification confirmed an audit baseline (2026-11-13) clean ~76 MB checkout on Linux without `vendor/` or `node_modules/` at repository HEAD `da31f1cf`. Canonical release facts belong in `docs/PROJECT_STATE.md`. Retain operational evidence and note unresolved dev-tool `minimatch` advisory (Dependabot #33); port 3307 prior recovery datadir is protected and requires independent proof of synthetic isolation on this machine before database execution.
 - **Impact:** Core documentation (`docs/WORK_PROGRAM.md`, `docs/PROJECT_STATE.md`, `docs/DEVELOPER_ONBOARDING.md`, `DEPLOYMENT_GUIDE.md`) is streamlined and cross-referenced. Historical batch details are compressed to Git history pointers (`83295f93`, `9d967df2`, `78b444e4`, `da31f1cf`). Current Owner explicitly authorizes eventual commit/push/deploy, with execution gated by reviewed candidate commits and runbook preflight gates.
+
+## 2026-12-18 — WhatsApp clinic call limits
+
+The Owner resolved ENG-03 clinic quota accounting. Apply the existing clinic policy values over rolling windows. Count calls strictly newer than each cutoff. A call at the cutoff has aged out.
+
+|Policy field|Scope|Window|
+|---|---|---|
+|per_hour_limit|Clinic|1 hour|
+|daily_limit|Clinic|24 hours|
+|monthly_limit|Clinic|30 days|
+|per_patient_daily_limit|Clinic and patient|24 hours|
+
+Each outbound provider POST counts once, including failed calls, rate limits, retries and a second call using the fallback sender. External test calls use the clinic limits only. Local refusals use no capacity. At a patient cap of three, two accepted calls and one rate-limited call block a retry until the oldest expires, subject to the other limits. Monthly plan accounting remains separate. Preserve all existing entitlement, STOP, recipient and financial checks.
+
+Implementation prerequisite for [admission](../app/Services/WhatsAppCallQuota.php) is separately authorized, durable call storage with verified history. Existing notification attempts can represent zero, one or two calls. They cannot establish historical usage. The proposed nullable policy timestamp records verification of complete clinic history across the rolling windows. No automatic backfill, certification or activation is authorized. The timestamp is outside editable policy fields. Keep it unset until independent evidence establishes coverage, including any pre-cutover activity.
+
+Admission serializes on the clinic policy and commits immediately before transport. A crash or indeterminate commit near that boundary may consume capacity without proof of a POST. An admission proves neither delivery nor a billable plan event. Preserve uncertain evidence for reconciliation.
