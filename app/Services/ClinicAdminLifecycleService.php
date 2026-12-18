@@ -919,9 +919,21 @@ class ClinicAdminLifecycleService
 
         $adminRole = $this->resolveAdminRole();
         $db = Database::connect();
-        $db->transBegin();
-
+        $owned = $committing = false;
         try {
+            foreach ([$this->clinicModel, $this->clinicUserModel, $this->settingsModel, $this->roleModel,
+                $this->userModel, $this->auditService->getAuditModel()] as $model) {
+                if ($model->db !== $db) {
+                    throw new \RuntimeException('Restore connection mismatch.');
+                }
+            }
+            if ($db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
+                throw new \RuntimeException('Restore requires its own transaction.');
+            }
+            $owned = true;
+            if ($db->transDepth !== 1) {
+                throw new \RuntimeException('Restore transaction unavailable.');
+            }
             // Row-level lock on the clinic record to serialize administrative mutations (Finding 3 & 4)
             $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId]);
 
@@ -1025,7 +1037,7 @@ class ClinicAdminLifecycleService
             $this->setDesignatedAdminUserId($clinicId, $userId);
 
             // Audit with explicit actor and transactional fail-closed enforcement (Finding 3)
-            $this->auditService->logEvent('clinic_admin_restored', [
+            $audited = $this->auditService->logEvent('clinic_admin_restored', [
                 'actor_user_id' => $actorUserId,
                 'route' => $fromUserProfile
                     ? "/controlplane/users/{$userId}/admin/restore"
@@ -1041,7 +1053,14 @@ class ClinicAdminLifecycleService
                 ],
             ], failClosed: true);
 
-            $db->transCommit();
+            if (!$audited || !$db->transStatus() || $db->transDepth !== 1) {
+                throw new \RuntimeException('Restore transaction failed.');
+            }
+            // A lost acknowledgement may follow a durable commit. Never replay this write.
+            $committing = true;
+            if (!$db->transCommit() || $db->transDepth !== 0 || !$db->transStatus()) {
+                throw new \RuntimeException('Restore commit unconfirmed.');
+            }
 
             return [
                 'success' => true,
@@ -1049,13 +1068,17 @@ class ClinicAdminLifecycleService
                 'message' => "Administrator successfully restored for {$clinic['name']}.",
             ];
         } catch (\Throwable $e) {
-            $db->transRollback();
-            log_message('error', 'CLINIC_ADMIN_RESTORE_FAILED');
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'message' => 'An unexpected error occurred while restoring the clinic administrator. Please try again.',
-            ];
+            if ($owned && $db->transDepth > 0) {
+                try {
+                    if (!$db->transRollback() || $db->transDepth !== 0) {
+                        log_message('error', 'CLINIC_ADMIN_RESTORE_ROLLBACK_FAILED');
+                    }
+                } catch (\Throwable) {
+                    log_message('error', 'CLINIC_ADMIN_RESTORE_ROLLBACK_FAILED');
+                }
+            }
+            log_message('error', $committing ? 'CLINIC_ADMIN_RESTORE_COMMIT_UNCERTAIN' : 'CLINIC_ADMIN_RESTORE_FAILED');
+            return ['success' => false, 'code' => $committing ? 'commit_uncertain' : 'system_error'];
         }
     }
 

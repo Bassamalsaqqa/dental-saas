@@ -269,15 +269,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     public function testTransactionFailuresNeverClaimSuccessOrLeavePartialIdentity(string $method, bool $throws, string $code): void
     {
         $connection = $this->getMockBuilder(Connection::class)->setConstructorArgs([config('Database')->tests])->onlyMethods([$method])->getMock();
-        // CI4.6 resolves its builder/result from the concrete connection class name.
-        // Keep real driver behavior for this partial mock; only the transaction result is injected.
-        foreach (['Builder', 'Result'] as $driverType) {
-            $alias = str_replace('Connection', $driverType, get_class($connection));
-            if (!class_exists($alias, false)) {
-                $driverClass = $driverType === 'Builder' ? \CodeIgniter\Database\MySQLi\Builder::class : \CodeIgniter\Database\MySQLi\Result::class;
-                class_alias($driverClass, $alias);
-            }
-        }
+        $this->aliasDriverTypes($connection);
         if ($throws) {
             $connection->method($method)->willThrowException(new \RuntimeException('Synthetic begin failure.'));
         } else {
@@ -295,6 +287,122 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 $connection->transRollback();
             }
             $connection->close();
+        }
+    }
+
+    private function aliasDriverTypes(Connection $connection): void
+    {
+        // CI4.6 resolves its builder/result from the concrete connection class name.
+        // Keep real driver behavior for this partial mock; only the transaction result is injected.
+        foreach (['Builder', 'Result'] as $driverType) {
+            $alias = str_replace('Connection', $driverType, get_class($connection));
+            if (!class_exists($alias, false)) {
+                $driverClass = $driverType === 'Builder' ? \CodeIgniter\Database\MySQLi\Builder::class : \CodeIgniter\Database\MySQLi\Result::class;
+                class_alias($driverClass, $alias);
+            }
+        }
+    }
+
+    public static function restoreFailures(): iterable
+    {
+        foreach (['begin', 'status', 'commit', 'lost', 'caller', 'foreign'] as $fault) {
+            yield $fault => [$fault];
+        }
+    }
+
+    #[DataProvider('restoreFailures')]
+    public function testRestoreTransactionBoundary(string $fault): void
+    {
+        $operator = $this->platformOperator();
+        $this->prepareRestoreMembership($this->target, 'inactive');
+        $this->designateMember($this->target);
+        $before = $this->adminSnapshot($this->db, $operator);
+        $methods = ['transBegin', 'transCommit', 'transRollback'];
+        $writer = $this->getMockBuilder(Connection::class)->setConstructorArgs([config('Database')->tests])
+            ->onlyMethods($methods)->getMock();
+        $this->aliasDriverTypes($writer);
+        $calls = [];
+        foreach ($methods as $method) {
+            $writer->method($method)->willReturnCallback(static function () use ($method, &$calls, $writer, $fault): bool {
+                $calls[] = $method;
+                if (($method === 'transBegin' && $fault === 'begin') || ($method === 'transCommit' && $fault === 'commit')) {
+                    return false;
+                }
+                $result = (new \ReflectionMethod(Connection::class, $method))->invoke($writer);
+                if ($method === 'transCommit' && $fault === 'lost' && $result) {
+                    throw new \RuntimeException('Lost commit acknowledgement');
+                }
+                return $result;
+            });
+        }
+        $audit = new class(new ControlPlaneAuditModel($fault === 'foreign' ? $this->db : $writer)) extends ControlPlaneAuditService {
+            public \Closure $observe;
+
+            public function logEvent(string $eventType, array $context = [], bool $failClosed = false): bool
+            {
+                $result = parent::logEvent($eventType, $context, $failClosed);
+                ($this->observe)($failClosed);
+                return $result;
+            }
+        };
+        $observations = [];
+        $audit->observe = function (bool $strict) use (&$observations, $operator, $writer, $fault): void {
+            $observations[] = [$strict, $writer->transDepth, $this->adminSnapshot($writer, $operator),
+                $this->adminSnapshot($this->db, $operator)];
+            if ($fault === 'status') {
+                $writer->handleTransStatus();
+            }
+        };
+        // Bind every real model created by the service to the instrumented driver for this call only.
+        $pool = new \ReflectionProperty(Database::class, 'instances');
+        $original = Database::getConnections();
+        try {
+            $pool->setValue(null, ['tests' => $writer] + $original);
+            if ($fault === 'caller') {
+                self::assertTrue($writer->transBegin());
+                $calls = [];
+            }
+            $service = new class($audit) extends ClinicAdminLifecycleService {
+                public function __construct(ControlPlaneAuditService $audit)
+                {
+                    parent::__construct();
+                    $this->auditService = $audit;
+                }
+            };
+            $result = $service->restoreAdministrator($this->clinicA, $this->target, $operator,
+                expectedDesignatedAdminUserId: $this->target);
+            $uncertain = in_array($fault, ['commit', 'lost'], true);
+            self::assertFalse($result['success']);
+            self::assertSame($uncertain ? 'commit_uncertain' : 'system_error', $result['code']);
+            self::assertSame(match ($fault) {
+                'caller', 'foreign' => [],
+                'begin' => ['transBegin'],
+                'status' => ['transBegin', 'transRollback'],
+                'commit' => ['transBegin', 'transCommit', 'transRollback'],
+                'lost' => ['transBegin', 'transCommit'],
+            }, $calls);
+            self::assertSame((int) ($fault === 'caller'), $writer->transDepth);
+            self::assertCount((int) ($uncertain || $fault === 'status'), $observations);
+            if ($observations) {
+                [$strict, $depth, $pending, $visible] = $observations[0];
+                self::assertTrue($strict);
+                self::assertSame(1, $depth);
+                self::assertSame($before, $visible);
+                $event = $this->assertAdminEvent($before, $pending, $operator, 'clinic_admin_restored',
+                    "/controlplane/clinics/$this->clinicA/admin/restore", 'POST');
+                $this->assertAdminMetadata($event, $this->target, 'Restored by control-plane operator');
+                $this->assertAdministratorRows($before, $pending, $this->target,
+                    [$this->target => $this->systemRole('practice_manager')], 'inactive');
+            }
+            $expected = $fault === 'lost' ? $pending : $before;
+            self::assertSame($expected, $this->adminSnapshot($this->db, $operator));
+            self::assertSame($expected, $this->adminSnapshot($writer, $operator));
+        } finally {
+            $pool->setValue(null, $original);
+            if ($writer->transDepth > 0) {
+                $writer->transRollback();
+            }
+            $writer->close();
         }
     }
 
