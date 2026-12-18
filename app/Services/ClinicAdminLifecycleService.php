@@ -64,15 +64,40 @@ class ClinicAdminLifecycleService
         return (string) ($result['message'] ?? '');
     }
 
+    private const ADMIN_SLUGS = ['practice_manager', 'clinic_admin'];
+    private const STAFF_SLUGS = ['read_only', 'receptionist'];
+
+    // Use the same preference as the read-only resolvers. A disabled primary
+    // must not silently change the selected role to a different fallback.
+    private function lockRole(BaseConnection $db, array $slugs): array
+    {
+        $rows = $db->query('SELECT id, slug, is_active FROM roles
+            WHERE clinic_id IS NULL AND slug IN (?, ?) ORDER BY id FOR UPDATE', $slugs);
+        if (!$rows) {
+            throw new \RuntimeException('Role lock failed');
+        }
+        $roles = $rows->getResultArray();
+        foreach ($slugs as $slug) {
+            $matches = array_values(array_filter($roles, static fn(array $role) => $role['slug'] === $slug));
+            if ($matches) {
+                if (count($matches) !== 1 || (int) $matches[0]['is_active'] !== 1) {
+                    throw new \RuntimeException('Selected role unavailable');
+                }
+                return $matches[0];
+            }
+        }
+        throw new \RuntimeException('Required role missing');
+    }
+
     /**
      * Resolve the primary admin role strictly by slug (prefer practice_manager, fallback clinic_admin).
      * Fails closed if absent without using magic numeric IDs.
      */
     public function resolveAdminRole(): array
     {
-        $role = $this->roleModel->getBySlug('practice_manager');
+        $role = $this->roleModel->getBySlug(self::ADMIN_SLUGS[0]);
         if (!$role) {
-            $role = $this->roleModel->getBySlug('clinic_admin');
+            $role = $this->roleModel->getBySlug(self::ADMIN_SLUGS[1]);
         }
         if (!$role) {
             throw new \RuntimeException('No clinic administrator role found in the system.');
@@ -113,9 +138,9 @@ class ClinicAdminLifecycleService
      */
     public function resolveStaffRole(): array
     {
-        $role = $this->roleModel->getBySlug('read_only');
+        $role = $this->roleModel->getBySlug(self::STAFF_SLUGS[0]);
         if (!$role) {
-            $role = $this->roleModel->getBySlug('receptionist');
+            $role = $this->roleModel->getBySlug(self::STAFF_SLUGS[1]);
         }
         if (!$role) {
             throw new \RuntimeException('No staff role found for demotion.');
@@ -681,7 +706,6 @@ class ClinicAdminLifecycleService
             return ['success' => false, 'code' => 'clinic_not_found', 'message' => 'Clinic not found.'];
         }
 
-        $adminRole = $this->resolveAdminRole();
         $owned = $committing = false;
         try {
             $this->beginMutation($db, $owned);
@@ -745,6 +769,7 @@ class ClinicAdminLifecycleService
                 ];
             }
 
+            $adminRole = $this->lockRole($db, self::ADMIN_SLUGS);
             if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $userId)) {
                 return $denial;
             }
@@ -843,7 +868,6 @@ class ClinicAdminLifecycleService
             ];
         }
 
-        $adminRole = $this->resolveAdminRole();
 
         $owned = $committing = false;
         try {
@@ -909,6 +933,10 @@ class ClinicAdminLifecycleService
                 [$clinicId, $previousUserId]
             )->getRowArray();
 
+            $adminRole = $this->lockRole($db, self::ADMIN_SLUGS);
+            if ($prevMembership && $previousAdminAction === 'demote_to_staff') {
+                $staffRole = $this->lockRole($db, self::STAFF_SLUGS);
+            }
             if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $newUserId)) {
                 return $denial;
             }
@@ -927,7 +955,6 @@ class ClinicAdminLifecycleService
                     $outcome = 'deactivated';
                 }
             } elseif ($previousAdminAction === 'demote_to_staff') {
-                $staffRole = $this->resolveStaffRole();
                 if ((int) $prevMembership['role_id'] === (int) $staffRole['id']) {
                     $outcome = 'already_staff';
                 } else {
@@ -1026,7 +1053,6 @@ class ClinicAdminLifecycleService
             ];
         }
 
-        $adminRole = $this->resolveAdminRole();
         $owned = $committing = false;
         try {
             $this->beginMutation($db, $owned);
@@ -1089,6 +1115,7 @@ class ClinicAdminLifecycleService
                 }
             }
 
+            $adminRole = $this->lockRole($db, self::ADMIN_SLUGS);
             if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $userId)) {
                 return $denial;
             }
