@@ -382,6 +382,8 @@ final class AppApiPatientsTest extends CIUnitTestCase
             ->withLoggedInSession($user, ['active_clinic_id' => $clinic])
             ->patchWithCsrf('/app-api/v1/patients/' . $patientId, [
                 'first_name' => 'After',
+                'medical_history' => 'App history',
+                'allergies' => 'App allergy',
                 'city' => 'Hebron',
                 'clinic_id' => $otherClinic,
                 'patient_id' => 'CLIENT-SHOULD-NOT-WIN',
@@ -400,6 +402,8 @@ final class AppApiPatientsTest extends CIUnitTestCase
         $this->assertSame($code, $row['patient_id']);
         $this->assertSame(321, (int) $row['created_by']);
         $this->assertSame('After', $row['first_name']);
+        $this->assertSame('App history', $row['medical_history']);
+        $this->assertSame('App allergy', $row['allergies']);
     }
 
     public function testPatientPatchCrossTenantReturns404(): void

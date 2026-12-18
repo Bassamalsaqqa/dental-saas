@@ -330,7 +330,12 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         $edit = $this->withSession(session()->get())->get('/patient/'.$this->patient.'/edit');
         $edit->assertOK();
         self::assertStringContainsString('name="edit_alerts"', $edit->getBody());
+        $this->postWithCsrf('/patient/'.$this->patient.'/update', $data)->assertRedirect();
+        self::assertSame($legacy, array_intersect_key($row(), $legacy));
         $clinical = $legacy + ['alert_pregnant'=>1, 'alert_pregnancy_details'=>'retain',
+            'alert_taking_medications'=>1, 'alert_medications_details'=>"  one\ntwo ",
+            'alert_high_blood_pressure'=>1, 'alert_blood_pressure_details'=>"A\r\nB",
+            'alert_heart_condition'=>0, 'alert_heart_condition_details'=>'inactive evidence',
             'alert_diabetes'=>1, 'alert_diabetes_details'=>"  concurrent $locale "];
         $this->db->table('patients')->where('id', $this->patient)->update($clinical);
         $data['phone'] = $locale === 'en' ? '0591234567' : '0591234568';
@@ -339,6 +344,9 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         self::assertEquals($clinical, array_intersect_key($row(), $clinical));
         foreach (["concurrent $locale", 'changed', null] as $detail) {
             $this->postWithCsrf('/patients/'.$this->patient.'/update', $data + ['edit_alerts'=>'1',
+                'alert_taking_medications'=>'1', 'alert_medications_details'=>"  one\r\ntwo ",
+                'alert_high_blood_pressure'=>'1', 'alert_blood_pressure_details'=>'AB',
+                'alert_heart_condition'=>'0',
                 'alert_diabetes'=>$detail === null ? '0' : '1', 'alert_diabetes_details'=>$detail ?? 'ignored'])->assertRedirect();
             if ($detail === 'changed' || $detail === null) {
                 $clinical['alert_diabetes_details'] = $detail;
@@ -346,7 +354,7 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             }
             self::assertEquals($clinical, array_intersect_key($row(), $clinical));
         }
-        self::assertSame(4, $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
+        self::assertSame(5, $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
             'entity_type'=>'patient','entity_id'=>$this->patient,'action'=>'update'])->countAllResults());
     }
 
@@ -377,6 +385,15 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         } finally {
             $this->db->table('patient_whatsapp')->where($key)->delete();
         }
+        $this->db->table('appointments')->insert($this->payload(['status'=>'cancelled']) + [
+            'clinic_id'=>$this->clinic, 'appointment_id'=>$this->prefix, 'created_by'=>$this->actor,
+        ]);
+        $visit = $this->db->insertID();
+        $read = fn() => $this->db->table('appointments')->where('id',$visit)->get()->getRowArray();
+        $before = $read();
+        $delete('/patient/'.$this->patient)->assertStatus(409);
+        self::assertSame($before, $read());
+        $this->db->table('appointments')->where(['clinic_id'=>$this->clinic,'id'=>$visit])->delete();
         $log = new \App\Services\ActivityLogger();
         self::assertNotFalse($log->logPatientActivity('create', $this->patient));
         $delete('/patients/'.$this->patient)->assertStatus(200);
@@ -427,6 +444,224 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             }
         } finally {
             $this->db->table('examination_note_signatures')->where($key)->delete();
+        }
+    }
+
+    public function testContractDraftAndBaselineFailureAreAtomic(): void
+    {
+        $this->grantPermission('patients','edit');
+        $this->login();
+        $this->db->table('plans')->where('id',$this->plan)->update(['features_json'=>'{"contracts":{"enabled":true}}']);
+        $tables = ['treatment_contract_items','treatment_contract_odontogram_snapshots',
+            'treatment_contracts','patient_odontogram_snapshots','odontograms'];
+        $counts = function () use ($tables) {
+            return array_map(fn($table) => $this->db->table($table)->where('clinic_id',$this->clinic)->countAllResults(), $tables);
+        };
+        $save = fn() => $this->postWithCsrf('/contracts/create/'.$this->patient, [
+            'items'=>[['description'=>'Synthetic','qty'=>1,'price'=>5]],'odontogram_json'=>'[]',
+        ])->assertRedirect();
+        try {
+            $save();
+            self::assertSame([1,1,1,0,0], $counts());
+            $chart = new \App\Models\OdontogramModel();
+            self::assertNotFalse($chart->updateToothCondition($this->patient, 1,
+                ['condition_type'=>'healthy','created_by'=>$this->actor]));
+            $save();
+            self::assertSame([2,2,2,1,1], $counts());
+            $this->db->table('odontograms')->where('clinic_id',$this->clinic)->update(['tooth_number'=>33]);
+            $save();
+            self::assertSame([2,2,2,1,1], $counts());
+            self::assertSame(2, $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
+                'action'=>'contract_create'])->countAllResults());
+        } finally {
+            foreach ($tables as $table) {
+                $this->db->table($table)->where('clinic_id',$this->clinic)->delete();
+            }
+        }
+    }
+
+    public function testWriteAndDeletionSerializeInBothOrders(): void
+    {
+        $clinic = $this->clinic;
+        $id = $this->patient;
+        $guard = new \App\Services\FinancialParentDeletionGuard($this->db);
+        // Hold the winner inside its transaction. A second independent connection
+        // must encounter lock timeout, then revalidate on a fresh attempt.
+        $blocked = function (bool $writerFirst) use ($clinic, $id) {
+            $other = \Config\Database::connect('tests', false);
+            $other->query('SET SESSION innodb_lock_wait_timeout = 0');
+            $other->transException(true);
+
+            try {
+                $unexpected = static fn() => self::fail('Contender reached write callback');
+                if ($writerFirst) {
+                    (new \App\Services\FinancialParentDeletionGuard($other))->deletePatient($clinic, $id, $unexpected);
+                } else {
+                    \App\Services\PatientWriteLock::run($other, $clinic, $id, $unexpected);
+                }
+                self::fail('Contender did not wait for lock');
+            } catch (\Throwable $e) {
+                self::assertStringContainsString("Lock wait timeout", $e->getMessage());
+                self::assertSame(0, $other->transDepth);
+            } finally {
+                $other->close();
+            }
+        };
+        $key = ['clinic_id'=>$clinic,'patient_id'=>$id];
+        try {
+            \App\Services\PatientWriteLock::run($this->db, $clinic, $id, function () use ($blocked, $key) {
+                $blocked(true);
+                return $this->db->table('odontograms')->insert($key + [
+                    'tooth_number'=>1, 'tooth_position'=>'upper_right', 'condition_type'=>'healthy',
+                ]);
+            });
+            try {
+                $guard->deletePatient($clinic, $id, fn() => self::fail('Delete callback reached'));
+                self::fail('Expected conflict');
+            } catch (\App\Services\FinancialParentHasHistoryException $e) {
+                self::assertSame(1, $this->db->table('odontograms')->where($key)->countAllResults());
+            }
+        } finally {
+            $this->db->table('odontograms')->where($key)->delete();
+        }
+        try {
+            $guard->deletePatient($clinic, $id, function () use ($clinic, $id) {
+                $this->db->table('patients')->where(['clinic_id'=>$clinic,'id'=>$id])->delete();
+                return false;
+            });
+            self::fail('Deletion without audit committed');
+        } catch (\RuntimeException $e) {
+            self::assertSame(1, $this->db->table('patients')->where('id',$id)->countAllResults());
+        }
+        $guard->deletePatient($clinic, $id, function () use ($blocked, $clinic, $id) {
+            $blocked(false);
+            return $this->db->table('patients')->where(['clinic_id'=>$clinic,'id'=>$id])->delete()
+                && (new \App\Services\ActivityLogger())->logPatientActivity('delete', $id);
+        });
+        self::assertFalse((new \App\Models\OdontogramModel())->updateToothCondition($id, 1,
+            ['condition_type'=>'healthy','created_by'=>$this->actor]));
+        self::assertSame(0, $this->db->table('odontograms')->where($key)->countAllResults());
+    }
+
+    public function testFailedActivityRollsBackProfileAndOnlyNewUploadBytes(): void
+    {
+        $this->db->table('plans')->where('id',$this->plan)->update([
+            'features_json'=>'{"attachments":{"enabled":true}}','limits_json'=>'{"storage_gb":1}',
+        ]);
+        $file = new class {
+            public string $name;
+            public int $moves = 0;
+            public function isValid() { return true; }
+            public function getExtension() { return 'pdf'; }
+            public function getMimeType() { return 'application/pdf'; }
+            public function getSize() { return 4; }
+            public function getRandomName() { return bin2hex(random_bytes(12)).'.pdf'; }
+            public function getName() { return $this->name; }
+            public function move($dir, $name) {
+                $this->moves++;
+                $this->name = $name;
+                return file_put_contents($dir.'/'.$name, '%PDF') === 4;
+            }
+        };
+        $request = $this->createMock(\CodeIgniter\HTTP\IncomingRequest::class);
+        $request->method('getFileMultiple')->willReturn([$file]);
+        $request->method('isAJAX')->willReturn(true);
+        $request->method('getPost')->willReturnCallback(fn($field) => $field === 'category' ? 'Consent or External Record' : '');
+        $controller = new \App\Controllers\Patient();
+        (new \ReflectionProperty($controller, 'request'))->setValue($controller, $request);
+        (new \ReflectionProperty($controller, 'response'))->setValue($controller, service('response'));
+        $logger = new \ReflectionProperty($controller, 'activityLogger');
+        $real = $logger->getValue($controller);
+        $dir = WRITEPATH.'uploads/clinic_'.$this->clinic;
+        $rows = fn() => $this->db->table('file_attachments')->where('clinic_id',$this->clinic);
+        try {
+            self::assertSame(200, $controller->uploadAttachment($this->patient)->getStatusCode());
+            self::assertSame(1, $file->moves);
+            $prior = $dir.'/'.$file->name;
+            self::assertSame('Consent or External Record', $rows()->get()->getRow('category'));
+            $failure = $this->createMock(\App\Services\ActivityLogger::class);
+            $failure->expects(self::once())->method('logPatientActivity')->willReturn(false);
+            $logger->setValue($controller, $failure);
+            self::assertSame(400, $controller->uploadAttachment($this->patient)->getStatusCode());
+            self::assertSame(2, $file->moves);
+            self::assertFileDoesNotExist($dir.'/'.$file->name);
+            self::assertSame('%PDF', file_get_contents($prior));
+            self::assertSame(1, $rows()->countAllResults());
+            self::assertSame(1, $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
+                'action'=>'attachment_upload'])->countAllResults());
+        } finally {
+            $logger->setValue($controller, $real);
+            foreach ($rows()->get()->getResultArray() as $row) {
+                if (preg_match('/^[0-9a-f]{24}\.pdf$/D', $row['file_name'])) {
+                    @unlink($dir.'/'.$row['file_name']);
+                }
+            }
+            $rows()->delete();
+        }
+        $read = fn() => $this->db->table('patients')->where('id',$this->patient)->get()->getRowArray();
+        $before = $read();
+        try {
+            \App\Services\PatientWriteLock::run($this->db, $this->clinic, $this->patient, function () {
+                $this->db->table('patients')->where('id',$this->patient)->update(['phone'=>'0591234567']);
+                return false;
+            });
+            self::fail('Failed write committed');
+        } catch (\DomainException $e) {
+            self::assertSame($before, $read());
+        }
+    }
+
+    public function testUnlinkedExaminationRequiresPatientAndAudit(): void
+    {
+        $this->grantPermission('examinations','create');
+        $this->login();
+        $data = ['patient_id'=>(string)$this->patient,'examination_date'=>'2026-12-01',
+            'examination_type'=>'initial','chief_complaint'=>'Synthetic examination','treating_user_id'=>(string)$this->providers[0]];
+        $this->postWithCsrf('/examination/store', $data)->assertRedirect();
+        $rows = fn() => $this->db->table('examinations')->where('clinic_id', $this->clinic)->get()->getResultArray();
+        $before = $rows();
+        self::assertCount(1, $before);
+        self::assertSame(1, $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
+            'entity_type'=>'examination','entity_id'=>$before[0]['id'],'action'=>'create'])->countAllResults());
+        $context = new \App\Services\ClinicalAppointmentContextService($this->db);
+        self::assertFalse($context->insert(new \App\Models\ExaminationModel(), $this->clinic,
+            $data + ['created_by'=>$this->actor,'status'=>'pending'], null, $data, null, static fn() => false));
+        self::assertSame($before, $rows());
+    }
+
+    public function testPrescriptionReassignmentChecksBothPatientsAndAudit(): void
+    {
+        $ids = [];
+        foreach ([$this->clinic, $this->otherClinic] as $clinic) {
+            $this->db->table('patients')->insert(['clinic_id'=>$clinic,'patient_id'=>bin2hex(random_bytes(6)),
+                'first_name'=>'Synthetic','last_name'=>'Other','gender'=>'other','status'=>'active','created_by'=>$this->actor]);
+            $ids[] = (int)$this->db->insertID();
+        }
+        $model = new \App\Models\PrescriptionModel($this->db);
+        $service = new \App\Services\ClinicalAppointmentContextService($this->db);
+        try {
+            $id = $service->insert($model, $this->clinic, [
+                'patient_id'=>$this->patient, 'created_by'=>$this->actor, 'prescribed_date'=>date('Y-m-d'),
+                'expiry_date'=>date('Y-m-d', strtotime('+7 days')),
+                'medication_name'=>'Synthetic', 'dosage'=>'Test', 'frequency'=>'Test', 'duration'=>'Test',
+                'instructions'=>'Synthetic instructions', 'status'=>'active',
+            ], null, ['treating_user_id'=>$this->providers[0]]);
+            self::assertGreaterThan(0, $id, json_encode($model->errors()));
+            $owner = fn() => (int)$this->db->table('prescriptions')->where('id',$id)->get()->getRow('patient_id');
+            foreach ([$ids[1], $ids[0]] as $patient) {
+                try {
+                    $model->updateForPatient($this->clinic, $id, ['patient_id'=>$patient], [],
+                        fn() => $patient === $ids[1] ? self::fail('Foreign patient reached audit') : false);
+                    self::fail('Unexpected reassignment');
+                } catch (\DomainException $e) {
+                    self::assertSame($this->patient, $owner());
+                }
+            }
+            self::assertTrue($model->updateForPatient($this->clinic, $id, ['patient_id'=>$ids[0]], [],
+                fn($id) => (new \App\Services\ActivityLogger())->logPrescriptionActivity('update', $id)));
+            self::assertSame($ids[0], $owner());
+        } finally {
+            $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->delete();
         }
     }
 }

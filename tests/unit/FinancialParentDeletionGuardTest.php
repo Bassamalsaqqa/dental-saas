@@ -377,4 +377,37 @@ final class FinancialParentDeletionGuardTest extends CIUnitTestCase
         $this->assertTrue($executed);
         $this->assertTrue($result);
     }
+
+    public static function retainedLinks(): iterable
+    {
+        foreach (['appointments','appointment_contact_notes','clinical_charge_lines','clinical_procedures',
+            'examinations','examination_note_signatures','treatments','prescriptions','odontograms',
+            'patient_odontogram_snapshots','treatment_contracts','file_attachments','patient_whatsapp',
+            'whatsapp_optouts','activity_logs','finance_checkout_requests','invoice_corrections',
+            'invoice_correction_approvals','invoice_credit_applications','invoice_replacement_links',
+            'provider_payouts'] as $table) {
+            yield $table => [$table, false];
+        }
+        yield 'failed probe' => ['file_attachments', true];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('retainedLinks')]
+    public function testRetainedHistoryStopsBeforeCallback(string $table, bool $failure): void
+    {
+        $db = $this->createMockDb();
+        $db->method('query')->willReturnCallback(function ($sql, $binds) use ($table, $failure) {
+            if (str_contains($sql, '`clinics`')) return $this->createResultMock(['id'=>2]);
+            if (str_contains($sql, '`patients`')) return $this->createResultMock(['id'=>10,'clinic_id'=>2]);
+            self::assertSame([2,10], $binds);
+            if (!str_contains($sql, "`{$table}`")) return $this->createResultMock(null);
+            self::assertStringNotContainsString('deleted_at', $sql);
+            self::assertStringNotContainsString('finance_id', $sql);
+            self::assertStringNotContainsString('status', $sql);
+            return $failure ? false : $this->createResultMock(['id'=>42]);
+        });
+        $db->expects(self::once())->method('transRollback');
+        $db->expects(self::never())->method('transCommit');
+        $this->expectException($failure ? \RuntimeException::class : FinancialParentHasHistoryException::class);
+        (new FinancialParentDeletionGuard($db))->deletePatient(2, 10, static fn() => self::fail('Deletion reached'));
+    }
 }
