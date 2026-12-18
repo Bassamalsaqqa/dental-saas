@@ -40,13 +40,13 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 
 **Offline reconciliation** · 56 E, three S, 70 I, three H and four G. Compare the ID multisets from the brief’s bold checkbox headings and first-column finding rows with the two index tables alone, excluding cross-references. All 136 tasks and 27 findings occur once in their respective indexes. Local file links, SaaS guardrails and whitespace checks passed.
 
-**P0 inventory boundaries.** Five of the nine previously inventory-only items remain here. ADM-01, ADM-06, SEC-05 and SEC-07 moved to bounded checks below. G records inventory plus a gate.
+**P0 inventory boundaries.** Four of the nine previously inventory-only items still lack bounded checks. ADM-01, ADM-06, SEC-05, SEC-07 and ENG-03 have dated evidence below. ENG-03 retains its activation gate.
 
 |Task|Starting evidence and missing proof|
 |---|---|
 |SEC-06|main_auth and Filters require dependency, browser policy and edge reconciliation. Local asset hashes cover versioning only.|
 |FIN-13|FinanceCheckout and InvoiceCorrections default false. [Correction policy](M2C_INVOICE_CORRECTION_POLICY.md) applies. Effective deployment flags unverified, no activation.|
-|ENG-03|DispatchServiceTest and WhatsAppTriggerCatalogTest are leads. [Messaging record](WHATSAPP_CURRENT_STATE.md) cannot establish current delivery, consent or pilot readiness. No dispatch.|
+|ENG-03|Offline confirmation dispatch checked below. The [messaging record](WHATSAPP_CURRENT_STATE.md) cannot establish current delivery, consent or pilot readiness.|
 |REL-02|December 13 restore in PROJECT_STATE covers the installed checkpoint only. A fresh compatible backup and independent restore need authorization.|
 |REL-03|[Runbook](OPERATIONS_RUNBOOK.md) requires candidate-specific preservation, assets, migration disposition, maintenance and rollback proof before any authorized release.|
 
@@ -68,7 +68,7 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |F12|I · API-03 [session contract](APP_API_CONTRACT.md) and compiled client need supported-consumer evidence. No Android assumption.|
 |F13|E · QA-01/02 scoped manifests above, no full-suite inference.|
 |F14|H · UX-01 consented Arabic-first and low-confidence operators, physical touch and assistive technology outstanding.|
-|F15|G · ENG-03 transport status and monitored pilot pending.|
+|F15|G · ENG-03 synthetic confirmation checks below. Live transport status and monitored pilot pending.|
 |F16|E · PAT-03 matched history and limits below.|
 |F17|E · PERF-05 mixed directory and read parity below.|
 |F18|E · ENG-04 exact phone, shared selection and consent at c979b3ac, large-registry cost open.|
@@ -1074,3 +1074,11 @@ Follow [isolated setup](DEVELOPER_ONBOARDING.md#4-test-tiers--execution-rules) a
 - 46 tests / 2,165 assertions passed with derivatives off. Verified stopped synthetic donor ownership, capacity and digest, private writable copy, loopback PIDs, check-only EXISTS, tests database, datadir, events off and sole disposable marker. Owned services stopped, ports closed and scratch retired. PHP and Node syntax, Python parsing, SaaS guardrails, added-line privacy, whitespace and 136 task / 27 finding reconciliation passed.
 - Synthetic fractional GB plan fixture for byte precision. No plan editor, concurrent admission, same-tab Back navigation, enabled derivatives, Windows or production verification. Browser success checks covered mixed batches. Broader SEC-07 scope remains open.
 - **Next bounded P0 · ENG-03.** Trace current appointment revision and consent checks from the notification queue to dispatch. Reconcile existing fake transport tests for stale appointments and opted-out recipients, including attempt and audit effects. Keep delivery and activation gated. No outbound calls.
+
+### ENG-03 / F15 · December 18 · Offline appointment confirmations · GATED
+
+- 73447275 and 26aa432b add [dedicated SQL coverage](../tests/regression/administrator/OfflineDispatchSql.php) via [run.py](../tests/regression/administrator/run.py) `--dispatch`. Existing DispatchServiceTest exercises email and M1ClinicWorkflowSql stops at claim. The dedicated process verifies replacement of WhatsAppClient before service construction and records template calls. Plan, quota, channel readiness and template registry are doubles. No application change or outbound connection.
+- WhatsAppWorkflowService queued through NotificationService. A duration-only amendment preserved date and time. ClinicWorkflowClaimService rejected the original key with WORKFLOW_STALE_OR_INVALID, one skipped claim, zero attempts and zero calls. Revision 1 produced one matching template call, one sent attempt and the fake message ID. After revision 2 queued, a same-clinic BSUID opt-out produced WHATSAPP_RECIPIENT_OPTOUT, one blocked notification and one failed_permanent attempt without provider ID, retry time or additional call.
+- All three preserved payload and initiator, cleared locks and retained null job audit links. Repeat scans processed zero with identical notification and attempt rows. Activity, job audit and delivery event counts stayed unchanged. No separate audit event demonstrated. Claim locks end before transport. No post-claim race, affirmative consent, live policy, webhook, email, worker or pilot proof.
+- 1 test / 101 assertions passed on the verified synthetic donor copy after repository check-only EXISTS, disposable marker, tests identity, datadir, loopback PID, private writable storage and events-off checks. Owned database stopped, ports closed and scratch retired. PHP lint, Python parsing, guardrails, added-line privacy, whitespace and 136 task / 27 finding reconciliation passed.
+- **Next bounded P0 · ENG-03.** Reconcile patient-linked opt-outs with the driver's current number, BSUID and parent BSUID matching after an identity change. Check same-clinic and foreign-clinic controls through the offline runner. Establish the governing consent rule before changing matching semantics. Keep delivery and activation gated.
