@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Controllers\ControlPlane\Clinics;
+use App\Libraries\ApiRuntimeContext;
 use App\Models\ClinicModel;
 use App\Models\ClinicSubscriptionModel;
 use App\Models\ClinicUserModel;
@@ -1831,5 +1832,39 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $this->assertSame('canceled', $subModel->find($fixture['subscription_id'])['status']);
         $this->assertSame($baselineAuditCount + 1, $this->db->table('control_plane_audits')->where('event_type', 'plan_request_approve')->countAllResults());
     }
-}
 
+    public function testElapsedReadsCannotOverwriteRenewalOrCancellation(): void
+    {
+        $other = Database::connect('tests', false);
+        $service = new ControlPlaneSubscriptionService($other);
+        $model = (new ClinicSubscriptionModel())->withoutTenantScope();
+        foreach (['extend', 'cancel'] as $action) {
+            $fixture = $this->createFixtureClinic('active', gmdate('Y-m-d H:i:s', time() - 3600), gmdate('Y-m-d H:i:s', time() - 30));
+            $clinic = $fixture['clinic_id'];
+            $snapshot = $model->getCurrentSubscription($clinic);
+            session()->set('active_clinic_id', $clinic);
+            for ($i = 0; $i < 2; ++$i) {
+                $this->assertSame('expired', $model->getNormalizedSubscription($clinic)['status']);
+                $this->assertSame(403, (new \App\Filters\AppApiSubscription())->before(service('request'))->getStatusCode());
+            }
+            ApiRuntimeContext::setUserId($fixture['user_id']);
+            ApiRuntimeContext::setClinicId($clinic);
+            try {
+                $this->assertSame('subscription_inactive', (new PlanGuard())->assertSubscriptionActive($clinic)['code']);
+            } finally {
+                ApiRuntimeContext::clear();
+            }
+            $this->assertSame($snapshot, $model->getCurrentSubscription($clinic));
+            $actor = (int) $this->operator['id'];
+            $result = $action === 'extend'
+                ? $service->extendSubscription($clinic, 'monthly', $actor, $snapshot['end_at'], $snapshot['updated_at'])
+                : $service->cancelSubscription($clinic, $actor, 'manual_cancel', $snapshot['updated_at']);
+            $this->assertTrue($result['success']);
+            $committed = $model->getCurrentSubscription($clinic);
+            $this->assertSame('expired', $model->markExpiredIfNeeded($snapshot)['status']);
+            $this->assertSame($committed, $model->getCurrentSubscription($clinic));
+            $this->assertSame($action === 'extend', ClinicSubscriptionModel::evaluateStanding($committed)['is_valid']);
+        }
+        $other->close();
+    }
+}

@@ -220,7 +220,7 @@ class ClinicSubscriptionModel extends TenantAwareModel
     }
 
     /**
-     * Mark a subscription as expired if its end_at has passed.
+     * Project elapsed active periods for display and standing. Never persist a read snapshot.
      */
     public function markExpiredIfNeeded(array $subscription): array
     {
@@ -238,9 +238,6 @@ class ClinicSubscriptionModel extends TenantAwareModel
 
         $endTs = self::parseUtcTimestamp($subscription['end_at']);
         if ($endTs !== false && $endTs !== null && $endTs <= time()) {
-            $this->update($subscription['id'], [
-                'status' => 'expired',
-            ]);
             $subscription['status'] = 'expired';
         }
 

@@ -62,6 +62,7 @@ All parsing, evaluation, date resolution, and display formatting of subscription
 - Evaluates `end_at`:
   - Malformed date -> `['is_valid' => false, 'reason' => 'MALFORMED_END_AT']`.
   - Expired period (`end_at <= now`) -> `['is_valid' => false, 'reason' => 'EXPIRED']`.
+    Expiry on read is a projection only. An elapsed stored active row denies access but keeps its status and updated_at. Lifecycle writes still use their locked stored-state predicates. A stored expired row remains distinct from an elapsed active row, regardless of prior reads.
   - Future end or null (lifetime) -> valid.
 - Returns `['is_valid' => true, 'reason' => 'ACTIVE']` only when all checks pass.
 
