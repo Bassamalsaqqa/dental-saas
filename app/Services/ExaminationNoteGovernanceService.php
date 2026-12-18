@@ -50,7 +50,9 @@ class ExaminationNoteGovernanceService
         $id = (int) $exam['id'];
         $scope = ['clinic_id' => $clinic, 'examination_id' => $id];
         $signature = $this->db->table('examination_note_signatures')->where($scope)->get()->getRowArray();
-        $entries = $this->db->table('examination_note_addenda')->where($scope)
+        // A moved final correction cannot be detected from the remaining hash chain alone.
+        $entries = $this->db->table('examination_note_addenda')->where('clinic_id', $clinic)
+            ->groupStart()->where('examination_id', $id)->orWhere('signature_id', $signature['id'] ?? null)->groupEnd()
             ->orderBy('created_at')->orderBy('id')->get()->getResultArray();
         if (!$signature && !$entries) {
             return [$exam, null, []];
@@ -91,7 +93,7 @@ class ExaminationNoteGovernanceService
             }
         }
         foreach ($entries as $entry) {
-            if ($entry['created_at'] < $signature['signed_at'] || (int) $entry['signature_id'] !== (int) $signature['id']
+            if ((int) $entry['examination_id'] !== $id || $entry['created_at'] < $signature['signed_at'] || (int) $entry['signature_id'] !== (int) $signature['id']
                 || !hash_equals($hash, $entry['previous_hash'])) {
                 throw $invalid;
             }
@@ -277,6 +279,12 @@ class ExaminationNoteGovernanceService
                  ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE',
                 [$clinicId, $examinationId, $signature['id']]
             )->getRowArray();
+            $exam = $this->db->table('examinations')->select('id, patient_id')
+                ->where(['clinic_id' => $clinicId, 'id' => $examinationId])->get()->getRowArray();
+            if (!$exam) {
+                throw new DomainException('Missing examination.');
+            }
+            $this->printableNote($clinicId, $exam);
             $previousHash = (string) ($tip ?? $signature)['content_hash'];
             $createdAt = $this->appendTimestamp();
             if ($createdAt < $signature['signed_at'] || ($tip && $createdAt < $tip['created_at'])) {

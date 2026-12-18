@@ -38,14 +38,16 @@ foreach (['clinical_findings','diagnosis','prognosis','recommendations','examina
 $sections[] = [$tr('clinical_findings'), $findings];
 if ($signature) {
     $sections[] = [$tr('clinical_note_governance'), [
-        'Examination.signed_by' => $signature['signed_by_name'],
+        'Examination.digest_actor' => '#' . $signature['signed_by_user_id'],
+        'Examination.signed_name' => $signature['signed_by_name'],
         'Examination.signed_at' => $signature['signed_at'],
         'Examination.digest' => $signature['content_hash'],
     ]];
 }
 foreach ($entries as $entry) {
     $sections[] = [$tr('note_addenda'), [
-        'Examination.added_by' => $entry['added_by_name'],
+        'Examination.digest_actor' => '#' . $entry['added_by_user_id'],
+        'Examination.added_name' => $entry['added_by_name'],
         'Examination.created' => $entry['created_at'],
         'Examination.addendum_reason' => $entry['reason'],
         'Examination.addendum_text' => $entry['body'],

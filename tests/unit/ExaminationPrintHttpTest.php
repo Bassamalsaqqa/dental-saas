@@ -66,6 +66,35 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
             ->post("/$alias/$this->id/print", ['print_request'=>$key,$config->tokenName=>$hash]);
     }
 
+    public function testMovedFinalCorrectionAndUnsignedNames(): void
+    {
+        $service = new \App\Services\ExaminationNoteGovernanceService($this->db);
+        $service->sign($this->clinic,$this->id,$this->actor,'Signer');
+        $service->addAddendum($this->clinic,$this->id,$this->providers[1],'Reviewer','Correction','Private correction');
+        $scope = ['clinic_id'=>$this->clinic,'examination_id'=>$this->id];
+        $this->db->table('examination_note_signatures')->where($scope)->update(['signed_by_name'=>'Edited signer']);
+        $this->db->table('examination_note_addenda')->where($scope)->update(['added_by_name'=>'Edited author']);
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            $body = $this->submit(bin2hex(random_bytes(16)))->response()->getBody();
+            foreach (['Edited signer','Edited author','#'.$this->actor,'#'.$this->providers[1],
+                lang('Examination.signed_name'),lang('Examination.added_name')] as $text) {
+                self::assertStringContainsString($text,$body);
+            }
+        }
+        $this->db->table('examinations')->insert(['clinic_id'=>$this->clinic,'patient_id'=>$this->patient,
+            'examination_id'=>$this->prefix.'B','examination_date'=>'2026-01-02','examination_type'=>'initial']);
+        $other = $this->db->insertID();
+        $this->db->table('examination_note_addenda')->where($scope)->update(['examination_id'=>$other]);
+        $before = $this->files();
+        $failure = $this->submit(bin2hex(random_bytes(16)));
+        $failure->assertStatus(409);
+        self::assertStringNotContainsString('Private correction',$failure->response()->getBody());
+        self::assertSame($before,$this->files());
+        $this->expectExceptionMessage('Inconsistent examination evidence');
+        $service->addAddendum($this->clinic,$this->id,$this->actor,'Signer','Review','New correction');
+    }
+
     public function testSignedArchiveAndReplay(): void
     {
         $service = new \App\Services\ExaminationNoteGovernanceService($this->db);

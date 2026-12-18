@@ -114,18 +114,21 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
             self::assertStringContainsString('precedes', $error->getMessage());
         }
         self::assertSame($initial, $service->state($clinic, $id));
-        $service->time = $initial['signature']['signed_at'];
+        $service->time = '2099-01-01 00:00:00';
         $first = $service->addAddendum($clinic, $id, 902, 'First', 'Review', 'First body');
         $rows = $service->addAddendum($clinic, $id, 903, 'Second', 'Review', 'Second body')['addenda'];
         self::assertSame($first['addenda'][0], $rows[0]);
         self::assertSame([$service->time, $service->time], array_column($rows, 'created_at'));
         self::assertGreaterThan((int) $rows[0]['id'], (int) $rows[1]['id']);
         self::assertSame($rows[0]['content_hash'], $rows[1]['previous_hash']);
+        $service->time = $initial['signature']['signed_at'];
+        $this->expectExceptionMessage('precedes');
+        $service->addAddendum($clinic, $id, 904, 'Third', 'Review', 'Out of order');
     }
 
     public static function appendCases(): array
     {
-        return [[false, false], [true, false], [true, true]];
+        return [[false, false], [false, true], [true, false], [true, true]];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('appendCases')]

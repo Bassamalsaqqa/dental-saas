@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'digest_actor' => 'User ID covered by the digest',
+    'signed_name' => 'Recorded signer name (outside the digest)',
+    'added_name' => 'Recorded author name (outside the digest)',
     'print_confirm' => 'Save a copy in the clinic archive and open the print dialog.',
     'print_unavailable' => 'The archived report could not be verified. Check the record before requesting another print.',
     'supplementary' => 'Supplementary information outside the clinical note',
