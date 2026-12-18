@@ -59,6 +59,49 @@ final class PermissionSyncServiceTest extends TestCase
         self::assertSame(0, $this->roles->updates);
     }
 
+    public function testConcurrentPermissionIsExistingOnlyOnExactReread(): void
+    {
+        foreach (['existing','duplicate'] as $mode) {
+            $this->permissions->race = $mode;
+            self::assertSame(0,$this->service->syncModulePermissions($mode,['view'=>'View']));
+            self::assertSame('view',$this->permissions->rows[$mode.'.view']['action']);
+        }
+        $this->permissions->race = '';
+        self::assertSame(1,$this->service->syncModulePermissions('new',['view'=>'View']));
+    }
+
+    public function testDifferentIdentifierCannotConfirmConcurrentCreation(): void
+    {
+        $this->permissions->race = 'mismatch';
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Could not create permission example.view.');
+        $this->service->syncModulePermissions('example',['view'=>'View']);
+    }
+
+    public function testUnrelatedFailureIsNotHiddenByConcurrentCreation(): void
+    {
+        $this->permissions->race = 'timeout';
+        $this->expectException(DatabaseException::class);
+        $this->expectExceptionCode(1205);
+        $this->service->syncModulePermissions('example',['view'=>'View']);
+    }
+
+    public function testTenantSlugCollisionStopsInitializationWithoutChangingTenant(): void
+    {
+        $this->roles->rows[3]['slug'] = 'doctor';
+        $tenant = $this->roles->rows[3];
+        $this->links->rows[3] = [12=>0];
+        try {
+            $this->service->fullSync();
+            self::fail('Expected global slug conflict');
+        } catch (\RuntimeException $e) {
+            self::assertSame('Could not create role doctor.', $e->getMessage());
+        }
+        self::assertSame($tenant,$this->roles->rows[3]);
+        self::assertSame([12=>0],$this->links->rows[3]);
+        self::assertNull($this->roles->getBySlug('doctor',null));
+    }
+
     public function testChangedMetadataIsRepairedOnlyOnce(): void
     {
         $this->roles->rows[2]['is_medical'] = '1';
@@ -123,6 +166,7 @@ final class MemoryPermissions
 {
     public array $rows = [];
     public bool $fail = false;
+    public string $race = '';
 
     public function exists($module, $action) { return isset($this->rows["$module.$action"]); }
     public function getByModuleAction($module, $action) { return $this->rows["$module.$action"] ?? null; }
@@ -136,7 +180,15 @@ final class MemoryPermissions
         }
         $id = count($this->rows) + 1;
         $this->rows["$module.$action"] = compact('module', 'action', 'id');
-        return $id;
+        if ($this->race === 'mismatch') {
+            $this->rows["$module.$action"]['action'] = strtoupper($action);
+        }
+        return match ($this->race) {
+            'existing', 'mismatch' => false,
+            'duplicate' => throw new DatabaseException('Duplicate',1062),
+            'timeout' => throw new DatabaseException('Timeout',1205),
+            default => $id,
+        };
     }
 }
 
@@ -153,7 +205,7 @@ final class MemoryRoles extends RoleModel
         $this->rows = [
             1 => ['id'=>1, 'slug'=>'super_admin'] + $base,
             2 => ['id'=>2, 'slug'=>'practice_manager'] + $base,
-            3 => ['id'=>3, 'slug'=>'doctor', 'clinic_id'=>42] + $base,
+            3 => ['id'=>3, 'slug'=>'tenant_doctor', 'clinic_id'=>42] + $base,
         ];
     }
 
@@ -174,7 +226,7 @@ final class MemoryRoles extends RoleModel
 
     public function insert($row = null, bool $returnID = true)
     {
-        if ($this->failure === 'insert') {
+        if ($this->failure === 'insert' || in_array($row['slug'],array_column($this->rows,'slug'),true)) {
             return false;
         }
         $id = count($this->rows) + 1;

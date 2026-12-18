@@ -144,10 +144,22 @@ class PermissionSyncService
             if ($this->permissionModel->exists($module, $action)) {
                 continue;
             }
-            if (!$this->permissionModel->createIfNotExists($module, $action, $name, $name, $module, $system)) {
+            try {
+                if ($this->permissionModel->createIfNotExists($module, $action, $name, $name, $module, $system)) {
+                    $count++;
+                    continue;
+                }
+            } catch (\CodeIgniter\Database\Exceptions\DatabaseException $e) {
+                if ($e->getCode() !== 1062) {
+                    throw $e;
+                }
+            }
+
+            // Another writer may have won between the initial check and the model's check or insert.
+            $row = $this->permissionModel->getByModuleAction($module, $action);
+            if (($row['module'] ?? null) !== $module || ($row['action'] ?? null) !== $action) {
                 throw new \RuntimeException("Could not create permission {$module}.{$action}.");
             }
-            $count++;
         }
         return $count;
     }
