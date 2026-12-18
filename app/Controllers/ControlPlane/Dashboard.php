@@ -79,7 +79,7 @@ class Dashboard extends BaseController
                 ->where('start_at IS NULL', null, false)
                 ->orWhere('start_at <=', $now)
             ->groupEnd()
-            ->where('end_at >=', $now)
+            ->where('end_at >', $now)
             ->where('end_at <=', $thirtyDaysThreshold)
             ->countAllResults();
 

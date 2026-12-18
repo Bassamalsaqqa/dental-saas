@@ -96,7 +96,7 @@ class ControlPlaneSubscriptionService
                 $canceled = $this->subscriptionModel->update($currentSub['id'], [
                     'status' => 'canceled',
                     'canceled_at' => $startAt,
-                    'end_at' => $startAt,
+                    'end_at' => self::cancellationEnd($currentSub['end_at'], $startAt),
                     'canceled_reason' => 'superseded_by_new_subscription',
                 ]);
                 if ($canceled === false) {
@@ -143,8 +143,12 @@ class ControlPlaneSubscriptionService
         int $actorUserId,
         ?string $expectedEndAt = null,
         ?string $expectedUpdatedAt = null,
-        ?string $route = '/controlplane/clinics/subscription/extend'
+        ?string $route = '/controlplane/clinics/subscription/extend',
+        int $expectedSubscriptionId = 0
     ): array {
+        if ($expectedSubscriptionId <= 0) {
+            return ['success' => false, 'code' => 'missing_concurrency_token'];
+        }
         if (!in_array($duration, ['monthly', 'yearly'], true)) {
             return ['success' => false, 'code' => 'invalid_duration'];
         }
@@ -192,7 +196,8 @@ class ControlPlaneSubscriptionService
             if (!self::matchesNullableToken($lockedSub['end_at'] ?? null, $expectedEndAt)) {
                 throw new \RuntimeException('STALE_STATE: Subscription end date has changed.');
             }
-            if (!self::matchesNullableToken($lockedSub['updated_at'] ?? null, $expectedUpdatedAt)) {
+            if ((int) $lockedSub['id'] !== $expectedSubscriptionId
+                || !self::matchesNullableToken($lockedSub['updated_at'] ?? null, $expectedUpdatedAt)) {
                 throw new \RuntimeException('STALE_STATE: Subscription was updated concurrently.');
             }
 
@@ -258,37 +263,19 @@ class ControlPlaneSubscriptionService
         int $actorUserId,
         ?string $reason = 'manual_cancel',
         ?string $expectedUpdatedAt = null,
-        ?string $route = '/controlplane/clinics/subscription/cancel'
+        ?string $route = '/controlplane/clinics/subscription/cancel',
+        int $expectedSubscriptionId = 0
     ): array {
+        if ($expectedSubscriptionId <= 0) {
+            return ['success' => false, 'code' => 'missing_concurrency_token'];
+        }
         // Mandatory concurrency token
         if ($expectedUpdatedAt === null || trim($expectedUpdatedAt) === '') {
             return ['success' => false, 'code' => 'missing_concurrency_token'];
         }
 
-        if ($this->db->transDepth !== 0) {
-            log_message('error', 'cancelSubscription rejected: caller has active transaction.');
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'error' => 'TRANSACTION_FAILED: Subscription workflow requires an independent transaction.',
-            ];
-        }
-
-        if (!$this->db->transBegin()) {
-            log_message('error', 'cancelSubscription failed: could not begin transaction.');
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'error' => 'TRANSACTION_FAILED: Could not begin transaction.',
-            ];
-        }
-
-        try {
-            $clinicRow = $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
-            if (!$clinicRow) {
-                throw new \RuntimeException('CLINIC_NOT_FOUND: Clinic not found.');
-            }
-
+        return $this->requestTransaction($actorUserId, true, function () use ($actorUserId, $clinicId, $expectedUpdatedAt, $expectedSubscriptionId, $reason, $route) {
+            $this->lockClinic($clinicId);
             $lockedSub = $this->db->query(
                 "SELECT id, clinic_id, status, start_at, end_at, updated_at FROM clinic_subscriptions WHERE clinic_id = ? AND status IN ('active', 'paused') ORDER BY id DESC LIMIT 1 FOR UPDATE",
                 [$clinicId]
@@ -298,15 +285,17 @@ class ControlPlaneSubscriptionService
                 throw new \RuntimeException('NO_CANCELLABLE_SUBSCRIPTION: No active or paused subscription to cancel.');
             }
 
-            if (!self::matchesNullableToken($lockedSub['updated_at'] ?? null, $expectedUpdatedAt)) {
+            if ((int) $lockedSub['id'] !== $expectedSubscriptionId
+                || !self::matchesNullableToken($lockedSub['updated_at'] ?? null, $expectedUpdatedAt)) {
                 throw new \RuntimeException('STALE_STATE: Subscription was updated concurrently.');
             }
 
+            $this->authorizeLocked($clinicId, $actorUserId, true);
             $now = ClinicSubscriptionModel::nowUtc();
             $updated = $this->subscriptionModel->update($lockedSub['id'], [
                 'status' => 'canceled',
                 'canceled_at' => $now,
-                'end_at' => $now,
+                'end_at' => self::cancellationEnd($lockedSub['end_at'], $now),
                 'canceled_reason' => $reason ?? 'manual_cancel',
             ]);
             if ($updated === false) {
@@ -326,29 +315,57 @@ class ControlPlaneSubscriptionService
                 throw new \RuntimeException('AUDIT_LOG_FAILED: Failed to record cancel audit.');
             }
 
-            if ($this->beforeCommitHook !== null) {
-                ($this->beforeCommitHook)($this->db);
-            }
+            return ['success' => true, 'code' => 'canceled'];
+        });
+    }
 
-            if ($this->db->transStatus() === false || !$this->db->transCommit()) {
-                throw new \RuntimeException('TRANSACTION_FAILED: Database commit failed.');
+    public function terminateClinic(int $clinic, int $actor): array
+    {
+        return $this->requestTransaction($actor, true, function () use ($clinic, $actor) {
+            $this->lockClinic($clinic);
+            $this->lockSubscriptionHistory($clinic);
+            $this->authorizeLocked($clinic, $actor, true);
+            // Retain termination's current-row and projected status eligibility.
+            $current = $this->subscriptionModel->getNormalizedSubscription($clinic);
+            if ($current && in_array($current['status'], ['active', 'paused'], true)) {
+                $now = ClinicSubscriptionModel::nowUtc();
+                if (!$this->subscriptionModel->update($current['id'], [
+                    'status' => 'canceled',
+                    'canceled_at' => $now,
+                    'end_at' => self::cancellationEnd($current['end_at'], $now),
+                    'canceled_reason' => 'clinic_terminated',
+                ]) || $this->db->affectedRows() !== 1) {
+                    throw new \RuntimeException('SUBSCRIPTION_UPDATE_FAILED');
+                }
             }
+            if (!$this->clinicModel->update($clinic, ['status' => 'inactive'])
+                || !$this->auditService->logEvent('clinic_terminate', [
+                    'actor_user_id' => $actor,
+                    'route' => '/controlplane/clinics/' . $clinic . '/terminate',
+                    'method' => 'POST',
+                    'metadata' => ['clinic_id' => $clinic, 'reason' => 'clinic_terminated'],
+                ], true)) {
+                throw new \RuntimeException('CLINIC_TERMINATION_FAILED');
+            }
+            return ['success' => true, 'code' => 'terminated'];
+        });
+    }
 
-            return [
-                'success' => true,
-                'code' => 'canceled',
-            ];
-        } catch (\Throwable $e) {
-            if ($this->db->transDepth > 0) {
-                $this->db->transRollback();
-            }
-            log_message('error', 'CONTROL_PLANE_SUBSCRIPTION_CANCEL_FAILED');
-            return [
-                'success' => false,
-                'code' => $this->resolveErrorCode($e),
-                'error' => $e->getMessage(),
-            ];
+    private function lockSubscriptionHistory(int $clinic): void
+    {
+        $this->db->query('SELECT id, end_at FROM clinic_subscriptions WHERE clinic_id = ? ORDER BY id FOR UPDATE', [$clinic])->getResultArray();
+    }
+
+    private static function cancellationEnd(?string $end, string $event): string
+    {
+        if ($end === null) {
+            return $event;
         }
+        $timestamp = ClinicSubscriptionModel::parseUtcTimestamp($end);
+        if (!is_int($timestamp) || gmdate('Y-m-d H:i:s', $timestamp) !== $end) {
+            throw new \RuntimeException('INVALID_DATES');
+        }
+        return min($end, $event);
     }
 
     /**
@@ -362,8 +379,12 @@ class ControlPlaneSubscriptionService
         ?string $expectedStartAt = null,
         ?string $expectedEndAt = null,
         ?string $expectedUpdatedAt = null,
-        ?string $route = '/controlplane/clinics/subscription/update-dates'
+        ?string $route = '/controlplane/clinics/subscription/update-dates',
+        int $expectedSubscriptionId = 0
     ): array {
+        if ($expectedSubscriptionId <= 0) {
+            return ['success' => false, 'code' => 'missing_concurrency_token'];
+        }
         // Mandatory concurrency tokens
         if (
             $expectedStartAt === null || trim($expectedStartAt) === ''
@@ -426,7 +447,8 @@ class ControlPlaneSubscriptionService
             if (!self::matchesNullableToken($lockedSub['end_at'] ?? null, $expectedEndAt)) {
                 throw new \RuntimeException('STALE_STATE: Subscription end date has changed.');
             }
-            if (!self::matchesNullableToken($lockedSub['updated_at'] ?? null, $expectedUpdatedAt)) {
+            if ((int) $lockedSub['id'] !== $expectedSubscriptionId
+                || !self::matchesNullableToken($lockedSub['updated_at'] ?? null, $expectedUpdatedAt)) {
                 throw new \RuntimeException('STALE_STATE: Subscription was updated concurrently.');
             }
 
@@ -525,7 +547,7 @@ class ControlPlaneSubscriptionService
                 $canceled = $this->subscriptionModel->update($currentSub['id'], [
                     'status' => 'canceled',
                     'canceled_at' => $startAt,
-                    'end_at' => $startAt,
+                    'end_at' => self::cancellationEnd($currentSub['end_at'], $startAt),
                     'canceled_reason' => 'plan_change',
                 ]);
                 if (!$canceled || $this->db->affectedRows() !== 1) {
@@ -596,7 +618,7 @@ class ControlPlaneSubscriptionService
         $actor = self::positiveId(session()->get('user_id'));
         return $this->requestTransaction($actor, $global, function () use ($global, $clinic, $plan, $duration, $reason, $actor) {
             $this->lockRequestTarget($plan, $clinic, $duration);
-            $this->db->query('SELECT id FROM clinic_subscriptions WHERE clinic_id = ? ORDER BY id FOR UPDATE', [$clinic])->getResultArray();
+            $this->lockSubscriptionHistory($clinic);
             $this->authorizeLocked($clinic, $actor, $global);
             $subscriptions = $global ? $this->subscriptionModel : new ClinicSubscriptionModel($this->db);
             $current = $subscriptions->getCurrentSubscription($clinic);

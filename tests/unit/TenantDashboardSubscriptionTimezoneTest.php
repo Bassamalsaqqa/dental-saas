@@ -384,6 +384,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         // POST invalid duration to extend route
         $extendUrl = '/controlplane/clinics/' . $fixture['clinic_id'] . '/subscription/extend';
         $res = $this->postWithCsrf($extendUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'duration' => 'invalid_duration',
         ], $operatorSession);
         $res->assertStatus(302);
@@ -1025,7 +1026,8 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'monthly',
             $actorId,
             $freshSub2['end_at'],
-            $freshSub2['updated_at'] ?? '__NULL__'
+            $freshSub2['updated_at'] ?? '__NULL__',
+            expectedSubscriptionId: $fixture['subscription_id']
         );
         $this->assertFalse($resExtend['success']);
         $this->assertSame('system_error', $resExtend['code']);
@@ -1041,7 +1043,8 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             $fixture['clinic_id'],
             $actorId,
             'manual_cancel',
-            $freshSub3['updated_at'] ?? '__NULL__'
+            $freshSub3['updated_at'] ?? '__NULL__',
+            expectedSubscriptionId: $fixture['subscription_id']
         );
         $this->assertFalse($resCancel['success']);
         $this->assertSame('system_error', $resCancel['code']);
@@ -1061,7 +1064,8 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             $actorId,
             $freshSub4['start_at'],
             $freshSub4['end_at'],
-            $freshSub4['updated_at'] ?? '__NULL__'
+            $freshSub4['updated_at'] ?? '__NULL__',
+            expectedSubscriptionId: $fixture['subscription_id']
         );
         $this->assertFalse($resDates['success']);
         $this->assertSame('system_error', $resDates['code']);
@@ -1126,6 +1130,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // Part A: Stale expected_end_at mismatch rejects with stale_state and zero mutation
         $resMismatchedEnd = $this->postWithCsrf($extendUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'duration' => 'monthly',
             'expected_end_at' => '2025-01-01 00:00:00', // stale
             'expected_updated_at' => $validUpdatedAt,
@@ -1139,6 +1144,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // Stale expected_updated_at mismatch rejects with stale_state
         $resMismatchedUpdate = $this->postWithCsrf($extendUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'duration' => 'monthly',
             'expected_end_at' => $validEndAt,
             'expected_updated_at' => '2020-01-01 00:00:00', // stale
@@ -1156,6 +1162,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // Operator extends subscription with matching expected_end_at (or fresh submit)
         $resValid = $this->postWithCsrf($extendUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'duration' => 'monthly',
             'expected_end_at' => '2026-11-15 10:00:00',
             'expected_updated_at' => $refreshedSub['updated_at'] ?? '__NULL__',
@@ -1196,6 +1203,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 1. Stale expected_updated_at
         $res1 = $this->postWithCsrf($updateDatesUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'start_at' => '2026-09-01 00:00:00',
             'end_at' => '2026-12-01 00:00:00',
             'expected_start_at' => $validStartAt,
@@ -1208,6 +1216,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 2. Stale expected_start_at
         $res2 = $this->postWithCsrf($updateDatesUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'start_at' => '2026-09-01 00:00:00',
             'end_at' => '2026-12-01 00:00:00',
             'expected_start_at' => '2025-01-01 00:00:00',
@@ -1220,6 +1229,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 3. Stale expected_end_at
         $res3 = $this->postWithCsrf($updateDatesUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'start_at' => '2026-09-01 00:00:00',
             'end_at' => '2026-12-01 00:00:00',
             'expected_start_at' => $validStartAt,
@@ -1518,6 +1528,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 1. Omitted expected_end_at
         $res1 = $this->postWithCsrf($extendUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'duration' => 'monthly',
             'expected_updated_at' => $sub['updated_at'] ?? '__NULL__',
         ], $operatorSession);
@@ -1526,6 +1537,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 2. Omitted expected_updated_at
         $res2 = $this->postWithCsrf($extendUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'duration' => 'monthly',
             'expected_end_at' => $sub['end_at'],
         ], $operatorSession);
@@ -1534,6 +1546,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 3. Empty string tokens
         $res3 = $this->postWithCsrf($extendUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'duration' => 'monthly',
             'expected_end_at' => '',
             'expected_updated_at' => '',
@@ -1554,6 +1567,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // Missing expected_end_at fails with missing_concurrency_token
         $resLtMissing = $this->postWithCsrf($lifetimeExtendUrl, [
+            'expected_subscription_id' => $lifetimeFixture['subscription_id'],
             'duration' => 'monthly',
             'expected_updated_at' => $lifetimeSub['updated_at'] ?? '__NULL__',
         ], $operatorSession);
@@ -1562,6 +1576,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // Explicit __NULL__ token matches null end_at in DB
         $resLtExplicit = $this->postWithCsrf($lifetimeExtendUrl, [
+            'expected_subscription_id' => $lifetimeFixture['subscription_id'],
             'duration' => 'monthly',
             'expected_end_at' => '__NULL__',
             'expected_updated_at' => $lifetimeSub['updated_at'] ?? '__NULL__',
@@ -1573,6 +1588,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // Explicit __NULL__ on a non-null end_at subscription fails with stale_state
         $resStaleNull = $this->postWithCsrf($extendUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'duration' => 'monthly',
             'expected_end_at' => '__NULL__',
             'expected_updated_at' => $sub['updated_at'] ?? '__NULL__',
@@ -1582,6 +1598,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 5. Valid fresh tokens succeed
         $resValid = $this->postWithCsrf($extendUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'duration' => 'monthly',
             'expected_end_at' => $sub['end_at'],
             'expected_updated_at' => $sub['updated_at'] ?? '__NULL__',
@@ -1618,6 +1635,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 1. Omitted expected_updated_at fails with missing_concurrency_token
         $resOmitted = $this->postWithCsrf($cancelUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'canceled_reason' => 'test_cancel',
         ], $operatorSession);
         $resOmitted->assertStatus(302);
@@ -1625,6 +1643,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 2. Empty string expected_updated_at fails
         $resEmpty = $this->postWithCsrf($cancelUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'expected_updated_at' => '',
         ], $operatorSession);
         $resEmpty->assertStatus(302);
@@ -1638,6 +1657,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 3. Stale expected_updated_at fails with stale_state
         $resStale = $this->postWithCsrf($cancelUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'expected_updated_at' => '1999-01-01 00:00:00',
         ], $operatorSession);
         $resStale->assertStatus(302);
@@ -1645,6 +1665,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 4. Valid fresh expected_updated_at succeeds
         $resValid = $this->postWithCsrf($cancelUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'expected_updated_at' => $sub['updated_at'] ?? '__NULL__',
             'canceled_reason' => 'test_cancel_success',
         ], $operatorSession);
@@ -1682,6 +1703,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 1. Omitted expected_start_at
         $res1 = $this->postWithCsrf($updateDatesUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'start_at' => '2026-09-01 00:00:00',
             'end_at' => '2026-12-01 00:00:00',
             'expected_end_at' => $sub['end_at'],
@@ -1692,6 +1714,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 2. Omitted expected_end_at
         $res2 = $this->postWithCsrf($updateDatesUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'start_at' => '2026-09-01 00:00:00',
             'end_at' => '2026-12-01 00:00:00',
             'expected_start_at' => $sub['start_at'],
@@ -1702,6 +1725,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 3. Omitted expected_updated_at
         $res3 = $this->postWithCsrf($updateDatesUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'start_at' => '2026-09-01 00:00:00',
             'end_at' => '2026-12-01 00:00:00',
             'expected_start_at' => $sub['start_at'],
@@ -1722,6 +1746,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $ltUpdateDatesUrl = '/controlplane/clinics/' . $lifetimeFixture['clinic_id'] . '/subscription/update-dates';
 
         $resLt = $this->postWithCsrf($ltUpdateDatesUrl, [
+            'expected_subscription_id' => $lifetimeFixture['subscription_id'],
             'start_at' => '2026-09-01T00:00:00Z',
             'end_at' => '2026-12-01T00:00:00Z',
             'expected_start_at' => $ltSub['start_at'],
@@ -1733,6 +1758,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 5. Valid fresh tokens succeed on standard subscription
         $resValid = $this->postWithCsrf($updateDatesUrl, [
+            'expected_subscription_id' => $fixture['subscription_id'],
             'start_at' => '2026-09-01T00:00:00Z',
             'end_at' => '2026-12-01T00:00:00Z',
             'expected_start_at' => $sub['start_at'],
@@ -1860,9 +1886,11 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             }
             $this->assertSame($snapshot, $model->getCurrentSubscription($clinic));
             $actor = (int) $this->operator['id'];
+            session()->remove('active_clinic_id');
+            session()->set(['global_mode' => true, 'user_id' => $actor]);
             $result = $action === 'extend'
-                ? $service->extendSubscription($clinic, 'monthly', $actor, $snapshot['end_at'], $snapshot['updated_at'])
-                : $service->cancelSubscription($clinic, $actor, 'manual_cancel', $snapshot['updated_at']);
+                ? $service->extendSubscription($clinic, 'monthly', $actor, $snapshot['end_at'], $snapshot['updated_at'], expectedSubscriptionId: $fixture['subscription_id'])
+                : $service->cancelSubscription($clinic, $actor, 'manual_cancel', $snapshot['updated_at'], expectedSubscriptionId: $fixture['subscription_id']);
             $this->assertTrue($result['success']);
             $committed = $model->getCurrentSubscription($clinic);
             $this->assertSame('expired', $model->markExpiredIfNeeded($snapshot)['status']);
@@ -2096,6 +2124,66 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
                 proc_close($process);
                 if (!$competing) {
                     $this->db->table('users')->where('id', $user)->update(['active' => 1]);
+                }
+            }
+        }
+        $reader->close();
+    }
+
+    public function testLockedBoundaryHistoryAndIdentity(): void
+    {
+        $reader = Database::connect('tests', false);
+        $service = new ControlPlaneSubscriptionService();
+        $actor = (int) $this->operator['id'];
+        session()->set(['global_mode' => true, 'user_id' => $actor]);
+        $plan = (int) $reader->table('plans')->where('status', 'active')->get()->getRow()->id;
+        $cap = new \ReflectionMethod($service, 'cancellationEnd');
+        $now = ClinicSubscriptionModel::nowUtc();
+        $this->assertSame($now, $cap->invoke(null, $now, $now));
+        foreach (['', '0000-00-00 00:00:00', '2026-02-30 00:00:00'] as $bad) {
+            try {
+                $cap->invoke(null, $bad, $now);
+                $this->fail('Invalid end accepted');
+            } catch (\RuntimeException $e) {
+                $this->assertSame('INVALID_DATES', $e->getMessage());
+            }
+        }
+        foreach (['UTC', 'Asia/Jerusalem'] as $zone) {
+            date_default_timezone_set($zone);
+            foreach (['start', 'approve', 'cancel', 'terminate'] as $action) {
+                $fixture = $this->createFixtureClinic();
+                $clinic = $fixture['clinic_id'];
+                $id = $fixture['subscription_id'];
+                foreach (['2001-01-01 00:00:00', null, '2099-01-01 00:00:00'] as $end) {
+                    $this->db->table('clinic_subscriptions')->where('id', $id)->update([
+                        'status' => $end === null ? 'active' : 'paused', 'start_at' => '2000-01-01 00:00:00',
+                        'end_at' => $end, 'canceled_at' => null, 'canceled_reason' => null,
+                    ]);
+                    $read = static fn () => $reader->table("clinic_subscriptions")->where("id", $id)->get()->getRowArray();
+                    $before = $read();
+                    $token = $before['updated_at'] ?? '__NULL__';
+                    $this->assertSame('stale_state', $service->cancelSubscription($clinic, $actor, 'wrong', $token,
+                        expectedSubscriptionId: $id + 1)['code']);
+                    $this->assertSame($before, $read());
+                    $from = ClinicSubscriptionModel::nowUtc();
+                    $result = match ($action) {
+                        'start' => $service->startSubscription($clinic, $plan, 'monthly', $actor),
+                        'approve' => $service->approvePlanRequest($service->createPlanRequest($clinic, $plan, 'monthly')['request_id'], $actor, $plan, 'monthly'),
+                        'cancel' => $service->cancelSubscription($clinic, $actor, 'manual', $token, expectedSubscriptionId: $id),
+                        'terminate' => $service->terminateClinic($clinic, $actor),
+                    };
+                    $this->assertTrue($result['success'], $action);
+                    $after = $read();
+                    $this->assertSame('canceled', $after['status']);
+                    $this->assertSame($before['start_at'], $after['start_at']);
+                    $this->assertGreaterThanOrEqual($from, $after['canceled_at']);
+                    $this->assertLessThanOrEqual(ClinicSubscriptionModel::nowUtc(), $after['canceled_at']);
+                    $this->assertSame(min($end ?? $after['canceled_at'], $after['canceled_at']), $after['end_at']);
+                    $this->assertSame(match ($action) {
+                        'start' => 'superseded_by_new_subscription', 'approve' => 'plan_change',
+                        'cancel' => 'manual', 'terminate' => 'clinic_terminated',
+                    }, $after['canceled_reason']);
+                    $id = $result['subscription_id'] ?? $id;
                 }
             }
         }

@@ -209,6 +209,7 @@ $clinicEnd=static function($label,$disabled=false){echo '<footer>
 </div>
 <?php $clinicEnd($cl('ChangePlan')); ?>
 <?php $clinicForm($clinicRoute.'/subscription/extend',$cl('Extend')); ?>
+<input type="hidden" name="expected_subscription_id" value="<?= (int) ($subscription['id'] ?? 0) ?>">
 <input type="hidden" name="expected_end_at" value="<?= ($subscription&&$subscription['end_at']!==null)?esc($subscription['end_at']):'__NULL__' ?>">
 <input type="hidden" name="expected_updated_at" value="<?= ($subscription&&$subscription['updated_at']!==null)?esc($subscription['updated_at']):'__NULL__' ?>">
 <div class="form-field">
@@ -230,7 +231,9 @@ $clinicEnd=static function($label,$disabled=false){echo '<footer>
 <h3 class="section-heading">
 <?= $cl('AdvancedSubscription') ?>
 </h3>
-<?php $clinicForm($clinicRoute.'/subscription/update-dates',$cl('ChangeDates'));foreach(['start_at','end_at','updated_at'] as $field): ?>
+<?php $clinicForm($clinicRoute.'/subscription/update-dates',$cl('ChangeDates')); ?>
+<input type="hidden" name="expected_subscription_id" value="<?= (int) ($subscription['id'] ?? 0) ?>">
+<?php foreach(['start_at','end_at','updated_at'] as $field): ?>
 <input type="hidden" name="expected_<?= $field ?>" value="<?= ($subscription&&$subscription[$field]!==null)?esc($subscription[$field]):'__NULL__' ?>">
 <?php endforeach; ?>
 <div class="clinic-field-pair">
@@ -245,6 +248,7 @@ $clinicEnd=static function($label,$disabled=false){echo '<footer>
 </div>
 <?php $clinicEnd($cl('ChangeDates')); ?>
 <?php $clinicForm($clinicRoute.'/subscription/cancel',$cl('CancelSubscription')); ?>
+<input type="hidden" name="expected_subscription_id" value="<?= (int) ($subscription['id'] ?? 0) ?>">
 <input type="hidden" name="expected_updated_at" value="<?= ($subscription&&$subscription['updated_at']!==null)?esc($subscription['updated_at']):'__NULL__' ?>">
 <input type="hidden" name="canceled_reason" value="manual_cancel">
 <?php $clinicEnd($cl('CancelSubscription')); ?>

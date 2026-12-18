@@ -431,7 +431,8 @@ class Clinics extends BaseController
             $actorUserId,
             $expectedEndAt !== null ? (string) $expectedEndAt : null,
             $expectedUpdatedAt !== null ? (string) $expectedUpdatedAt : null,
-            '/controlplane/clinics/' . $id . '/subscription/extend'
+            '/controlplane/clinics/' . $id . '/subscription/extend',
+            ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
         );
 
         if (!$result['success']) {
@@ -455,7 +456,8 @@ class Clinics extends BaseController
             $actorUserId,
             (string) $reason,
             $expectedUpdatedAt !== null ? (string) $expectedUpdatedAt : null,
-            '/controlplane/clinics/' . $id . '/subscription/cancel'
+            '/controlplane/clinics/' . $id . '/subscription/cancel',
+            ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
         );
 
         if (!$result['success']) {
@@ -495,7 +497,8 @@ class Clinics extends BaseController
             $expectedStartAt !== null ? (string) $expectedStartAt : null,
             $expectedEndAt !== null ? (string) $expectedEndAt : null,
             $expectedUpdatedAt !== null ? (string) $expectedUpdatedAt : null,
-            '/controlplane/clinics/' . $id . '/subscription/update-dates'
+            '/controlplane/clinics/' . $id . '/subscription/update-dates',
+            ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
         );
 
         if (!$result['success']) {
@@ -527,25 +530,14 @@ class Clinics extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found');
         }
 
-        $subscriptionModel = (new ClinicSubscriptionModel())->withoutTenantScope();
-        $subscription = $subscriptionModel->getNormalizedSubscription($id);
-        if ($subscription && in_array(($subscription['status'] ?? ''), ['active', 'paused'], true)) {
-            $now = date('Y-m-d H:i:s');
-            $subscriptionModel->update($subscription['id'], [
-                'status' => 'canceled',
-                'canceled_at' => $now,
-                'end_at' => $now,
-                'canceled_reason' => 'clinic_terminated',
-            ]);
+        $result = $this->subscriptionService->terminateClinic($id, (int) session()->get('user_id'));
+        if (!$result['success']) {
+            $message = $this->formatLocalizedMessage($result['code'], 'Clinic termination could not be confirmed.');
+            if ($this->request->isAJAX()) {
+                return $this->response->setJSON(['success' => false, 'message' => $message]);
+            }
+            return redirect()->back()->with('error', $message);
         }
-
-        $clinicModel->update($id, ['status' => 'inactive']);
-
-        $this->auditService->logEvent('clinic_terminate', [
-            'route' => '/controlplane/clinics/' . $id . '/terminate',
-            'method' => 'POST',
-            'metadata' => ['clinic_id' => $id, 'reason' => 'clinic_terminated'],
-        ]);
 
         if ($this->request->isAJAX()) {
             return $this->response->setJSON(['success' => true, 'message' => 'Clinic terminated successfully.']);
