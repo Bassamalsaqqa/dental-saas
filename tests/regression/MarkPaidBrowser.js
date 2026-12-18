@@ -15,6 +15,14 @@
         request_key:'key-' + id, settlement_revision:'revision-' + id,
     });
     const posts = [];
+    let sequence = 0;
+    const transport = payment => async (url, options) => {
+        const match = url.match(/payouts\/(\d+)\/(prepare|verify|reviewed)$/);
+        if (!match) return payment(url, options);
+        const payout = Number(match[1]);
+        const attempt = match[2] === 'prepare' ? String(++sequence).padStart(32, '0') : options.body.get('attempt');
+        return Response.json({success:true, attempt, payout, finance:payout});
+    };
     const original = window.fetch;
     const forUrl = window.StudioSettlement.forUrl;
     const button = () => drawer.querySelector('.money-record-actions button');
@@ -33,17 +41,19 @@
         window.StudioSettlement.forUrl = async url => context(url.includes('/1/') ? 1 : 2);
         for (const success of [true,false]) {
             const pending = [];
-            window.fetch = (url,options) => new Promise(resolve => {
+            window.fetch = transport((url,options) => new Promise(resolve => {
                 check(options.method === 'POST' && url.endsWith('/' + (pending.length + 1) + '/mark-paid'),
                     'Unexpected submission or retry');
                 pending.push(result => resolve(Response.json(result)));
-            });
+            }));
             await openConfirmation(0);
             go.click();
+            await tick();
             confirm.close();
             await tick();
             await openConfirmation(1);
             go.click();
+            await tick();
             check(pending.length === 2 && go.disabled, 'Beta is not pending');
             if (!success) {
                 pending[1]({success:false,message:'Beta failure'});
@@ -66,7 +76,7 @@
             if (url.endsWith('/1/mark-paid')) return new Promise(resolve => { release = resolve; });
             return context(url.includes('/1/') ? 1 : 2);
         };
-        window.fetch = async (url, options) => {
+        window.fetch = transport(async (url, options) => {
             posts.push(new URL(url, location.href).pathname);
             check(posts.length === 1 && posts[0] === '/finance/payouts/2/mark-paid'
                 && options.method === 'POST' && options.body.get('request_key') === 'key-2'
@@ -74,7 +84,7 @@
                 && options.body.get('payment_method') === 'cash', 'Unexpected payment');
             sessionStorage.setItem('markPaidProbe', JSON.stringify({locale:document.documentElement.lang, posts}));
             return Response.json({success:true});
-        };
+        });
         rows[0].click();
         await tick();
         button().click();
@@ -91,6 +101,7 @@
         await tick();
         check(confirm.open && !drawer.open && confirm.textContent.includes('TEST-2'), 'Beta confirmation missing');
         confirm.querySelector('[data-money-confirm-go]').click();
+        for (let n = 0; !posts.length && n < 10; n++) await tick();
         check(posts.length === 1 && sessionStorage.getItem('markPaidProbe'), 'Missing Beta submission');
         return 'Beta only';
     } finally {

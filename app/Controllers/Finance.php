@@ -3246,9 +3246,13 @@ class Finance extends BaseController
             return redirect()->to('/clinic/select');
         }
 
+        $this->response->setHeader('Cache-Control', 'private, no-store');
+        $scope = $this->payoutReviewScope();
         $payoutStats = $this->providerPayoutModel->getStatsByClinic((int) $clinicId);
         $data = [
             'title' => 'Provider Payouts',
+            'reviewScope' => $scope,
+            'outstandingReviews' => $this->payoutReviews($scope),
             'stats' => $payoutStats,
             'can_access_finance_reports' => $this->canAccessFinanceReports((int) $clinicId),
             'currency_symbol' => settings()->getCurrencySymbol(),
@@ -3412,6 +3416,16 @@ class Finance extends BaseController
 
             if (!is_scalar($id) || !preg_match('/^[1-9][0-9]*$/D', (string) $id)) {
                 return $this->response->setJSON(['success' => false, 'message' => 'Provider payout not found.', 'csrf_token' => csrf_hash()]);
+            }
+
+            // Existing settlement clients retain their original contract.
+            $attempt = $this->request->getPost('attempt');
+            if ($attempt !== null) {
+                $scope = $this->payoutReviewScope();
+                $entry = is_string($attempt) ? (session('payout_reviews')[$attempt] ?? null) : null;
+                if (!$scope || !$entry || $entry['scope'] !== $scope || $entry['record'] !== $this->payoutReviewRecord((int) $id)) {
+                    return $this->response->setStatusCode(404)->setJSON(['success' => false]);
+                }
             }
 
             $method = (string) ($this->request->getPost('payment_method') ?? 'cash');
@@ -5106,5 +5120,75 @@ class Finance extends BaseController
         }
 
         return null;
+    }
+
+    private function payoutReviewScope(): ?string
+    {
+        $actor = $this->resolveActorUserId();
+        $clinic = (int) session('active_clinic_id');
+        $impersonating = session('is_impersonating') === true;
+        $target = (int) session('impersonated_clinic_id');
+        if (!$actor || !$clinic || session('global_mode') === true || $target !== ($impersonating ? $clinic : 0)
+            || !$this->hasActorPermission('finance', 'edit') || !$this->hasActorPermission('finance', 'view')) {
+            return null;
+        }
+        $membership = (int) session('active_clinic_membership_id');
+        if (!$impersonating) {
+            $current = $this->clinicUserModel->findActiveMembershipByClinicAndUser($clinic, $actor);
+            if (!$membership || $membership !== (int) ($current['id'] ?? 0)) {
+                return null;
+            }
+        }
+        // Opaque page binding prevents an old tab preparing under a different session.
+        $seed = session('payout_review_seed') ?? bin2hex(random_bytes(32));
+        session()->set('payout_review_seed', $seed);
+        return hash_hmac('sha256', implode('/', [$actor, $clinic, $membership, $target]), $seed);
+    }
+
+    private function payoutReviewRecord(int $id): ?array
+    {
+        $clinic = (int) session('active_clinic_id');
+        $row = $this->providerPayoutModel->findByClinic($clinic, $id);
+        $finance = $row ? $this->financeModel->findByClinic($clinic, $row['finance_id']) : null;
+        return $finance ? ['payout' => (int) $row['id'], 'finance' => (int) $finance['id']] : null;
+    }
+
+    private function payoutReviews(?string $scope): array
+    {
+        $reviews = [];
+        foreach (session('payout_reviews') ?? [] as $attempt => $entry) {
+            if ($scope && $entry['scope'] === $scope && $this->payoutReviewRecord($entry['record']['payout']) === $entry['record']) {
+                $reviews[] = ['attempt' => $attempt] + $entry['record'];
+            }
+        }
+        return $reviews;
+    }
+
+    public function payoutReview($id, string $action)
+    {
+        $this->response->setHeader('Cache-Control', 'private, no-store');
+        $scope = $this->payoutReviewScope();
+        $entries = session('payout_reviews') ?? [];
+        $attempt = $this->request->getPost('attempt');
+        $record = $scope && (string) (int) $id === $id && (int) $id > 0 ? $this->payoutReviewRecord((int) $id) : null;
+        if (!$record || $scope !== $this->request->getPost('scope')) {
+            return $this->response->setStatusCode(404)->setJSON(['success' => false]);
+        }
+        $entry = compact('scope', 'record');
+        if ($action === 'prepare') {
+            // Never evict an unresolved attempt to admit a new one.
+            if (count($entries) >= 64) {
+                return $this->response->setStatusCode(409)->setJSON(['success' => false]);
+            }
+            $attempt = bin2hex(random_bytes(16));
+            $entries[$attempt] = $entry;
+            session()->set('payout_reviews', $entries);
+        } elseif (!is_string($attempt) || ($entries[$attempt] ?? null) !== $entry) {
+            return $this->response->setStatusCode(404)->setJSON(['success' => false]);
+        } elseif ($action === 'reviewed') {
+            unset($entries[$attempt]);
+            session()->set('payout_reviews', $entries);
+        }
+        return $this->response->setJSON(['success' => true, 'attempt' => $attempt, 'csrf_token' => csrf_hash()] + $record);
     }
 }
