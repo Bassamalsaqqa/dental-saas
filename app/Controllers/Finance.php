@@ -4455,7 +4455,7 @@ class Finance extends BaseController
                     'amount_original_currency' => $originalCurrency,
                     'amount_original_formatted' => $hasOriginalCurrencyDelta ? number_format($amountOriginal, 2) . ' ' . $originalCurrency : null,
                     'exchange_rate' => $exchangeRate,
-                    'rate_display' => $exchangeRate > 0 ? FinanceWebMoney::rate($exchangeRate) : null,
+                    'rate_display' => FinanceWebMoney::historicalRate($exchangeRate),
                     'has_original_currency_delta' => $hasOriginalCurrencyDelta,
                     'can_record_payment' => $type === 'expense' ? ($actions[$finance['id']] ?? false)
                         : ($type === 'invoice' && ($finance['balance_due'] ?? 0) > 0 && !in_array($finance['payment_status'], ['cancelled','void'], true)),

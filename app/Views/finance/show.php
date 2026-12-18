@@ -331,7 +331,7 @@
                                         <span ><?= lang('Finance.original') ?></span>
                                         <span dir="ltr">
                                             <?= number_format($amountOriginal, 2) ?> <?= esc($originalCurrency) ?>
-                                            @ <?= $exchangeRate === null ? esc(lang('Finance.unknown')) : esc(\App\Services\FinanceWebMoney::rate($exchangeRate)) ?>
+                                            @ <?= esc(\App\Services\FinanceWebMoney::historicalRate($exchangeRate)) ?>
                                         </span>
                                     </div>
                                     <?php endif; ?>

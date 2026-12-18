@@ -38,6 +38,11 @@ final class FinanceWebMoney
         return $display === '0.00' && (float) $value > 0 ? lang('Finance.rateBelowCent') : $display;
     }
 
+    public static function historicalRate(mixed $value): string
+    {
+        return is_numeric($value) && (float) $value > 0 ? self::rate($value) : lang('Finance.unknown');
+    }
+
     public static function precise(mixed $value): bool
     {
         return is_numeric($value) && (float) $value !== round((float) $value, 2);

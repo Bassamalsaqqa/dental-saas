@@ -879,6 +879,27 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testHistoricalRateDisplay(): void
+    {
+        $this->postFinance('/finance/expenses/store', [
+            'counterparty_name'=>'Synthetic converted bill','expense_category'=>'salaries',
+            'amount_original'=>'30.00','currency'=>'USD','exchange_rate'=>'4','transaction_date'=>'2026-11-01',
+        ])->assertRedirect();
+        $id = $this->db->table('finances')->where('clinic_id',$this->clinic)->get()->getRow('id');
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            foreach ([null, 0, -1, '4.123456', '0.000001'] as $rate) {
+                $this->db->table('finances')->where('id',$id)->update(['exchange_rate'=>$rate]);
+                $row = json_decode($this->get('/finance/getFinancesData')->getJSON(),true,512,JSON_THROW_ON_ERROR)['data'][0];
+                $expected = $rate > 1 ? '4.12' : lang($rate > 0 ? 'Finance.rateBelowCent' : 'Finance.unknown');
+                self::assertSame($expected, $row['rate_display']);
+                self::assertStringContainsString('@ '.$expected, html_entity_decode($this->get('/finance/'.$id)->getBody()));
+                self::assertSame($rate === null ? null : number_format((float) $rate,6,'.',''),
+                    $this->db->table('finances')->where('id',$id)->get()->getRow('exchange_rate'));
+            }
+        }
+    }
+
     public function testPaymentActionsRequireCurrentCompatibleBooking(): void
     {
         $this->postFinance('/finance/expenses/store', [
