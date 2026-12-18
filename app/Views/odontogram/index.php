@@ -1,83 +1,7 @@
 <?php helper('asset'); ?>
 <?= $this->extend('layouts/studio') ?>
 <?php
-// Function to convert Universal numbering to FDI numbering
-function getFDINumber($universalNumber) {
-    $fdiMap = [
-        // Upper Right (1-8) -> FDI 11-18
-        1 => '11', 2 => '12', 3 => '13', 4 => '14', 5 => '15', 6 => '16', 7 => '17', 8 => '18',
-        // Upper Left (9-16) -> FDI 21-28
-        9 => '21', 10 => '22', 11 => '23', 12 => '24', 13 => '25', 14 => '26', 15 => '27', 16 => '28',
-        // Lower Left (17-24) -> FDI 31-38
-        17 => '31', 18 => '32', 19 => '33', 20 => '34', 21 => '35', 22 => '36', 23 => '37', 24 => '38',
-        // Lower Right (25-32) -> FDI 41-48
-        25 => '41', 26 => '42', 27 => '43', 28 => '44', 29 => '45', 30 => '46', 31 => '47', 32 => '48'
-    ];
-
-    return $fdiMap[$universalNumber] ?? $universalNumber;
-}
-
-// Function to get condition styling classes
-function getConditionClass($condition) {
-    switch($condition) {
-        case 'healthy':
-            return 'bg-green-100 text-green-800';
-        case 'cavity':
-            return 'bg-yellow-100 text-yellow-800';
-        case 'filling':
-            return 'bg-blue-100 text-blue-800';
-        case 'crown':
-            return 'bg-purple-100 text-purple-800';
-        case 'root_canal':
-            return 'bg-pink-100 text-pink-800';
-        case 'extracted':
-            return 'bg-red-100 text-red-800';
-        case 'implant':
-            return 'bg-indigo-100 text-indigo-800';
-        case 'bridge':
-            return 'bg-teal-100 text-teal-800';
-        case 'partial_denture':
-            return 'bg-orange-100 text-orange-800';
-        case 'full_denture':
-            return 'bg-amber-100 text-amber-800';
-        case 'other':
-            return 'bg-gray-100 text-gray-800';
-        default:
-            return 'bg-green-100 text-green-800';
-    }
-}
-
-// Function to get status styling classes
-function getStatusClass($status) {
-    switch($status) {
-        case 'pending':
-            return 'bg-yellow-100 text-yellow-800';
-        case 'in_progress':
-            return 'bg-orange-100 text-orange-800';
-        case 'completed':
-            return 'bg-green-100 text-green-800';
-        case 'needs_attention':
-            return 'bg-red-100 text-red-800';
-        default:
-            return 'bg-green-100 text-green-800';
-    }
-}
-
-// Function to get status display text
-function getStatusText($status) {
-    switch($status) {
-        case "pending":
-            return "Pending";
-        case "in_progress":
-            return "In Progress";
-        case "completed":
-            return "Completed";
-        case "needs_attention":
-            return "Needs Attention";
-        default:
-            return "Completed";
-    }
-}
+use App\Services\ChartEvidence;
 ?>
 
 <?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-chart.css') ?>?v=<?= esc(asset_version('assets/css/studio-chart.css')) ?>"><?php // Original native SVG/outline styles remain unchanged. ?><style>
@@ -154,6 +78,8 @@ function getStatusText($status) {
 </style><?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <?php
+$chartQuery = $examination_id ? '?examination_id=' . (int) $examination_id : '';
+$chartDataUrl = base_url('odontogram/' . (int) $patient['id'] . '/data' . $chartQuery);
 $isExaminationChart = !empty($examination_id);
 $chartTitle = $isExaminationChart ? lang('Examination.visit_chart') : lang('Examination.patient_chart');
 $chartHelp = $isExaminationChart ? lang('Examination.visit_chart_help') : lang('Examination.patient_chart_help');
@@ -175,19 +101,21 @@ $contractCreateUrl = $isExaminationChart
 ?>
 <div class="chart-workspace">
 <header class="chart-heading"><div><h1><?= esc($chartTitle) ?></h1><p><?= esc($chartHelp) ?> <?php if($isExaminationChart): ?><bdi><?= esc($examination['examination_id']??('EX-'.$examination_id)) ?></bdi><?php endif; ?></p></div><a class="button secondary" href="<?= esc(workflow_back('patient/'.$patient['id'],$return_to??null),'attr') ?>"><?= esc(lang('Studio.back')) ?></a></header>
-<section class="chart-context"><div><span><?= esc(lang('UI.currentPatient')) ?></span><strong><?= esc(trim($patient['first_name'].' '.$patient['last_name'])) ?></strong><bdi><?= esc($patient['patient_id']) ?></bdi></div><nav aria-label="<?= esc(lang('Studio.chartActions'),'attr') ?>"><?php if(has_permission('treatments','create')): ?><a class="button secondary" href="<?= esc($treatmentCreateUrl,'attr') ?>"><?= esc(lang('Examination.add_treatment')) ?></a><?php endif; ?><?php if(has_permission('patients','edit')): ?><a class="button secondary" href="<?= esc($contractCreateUrl,'attr') ?>"><?= esc(lang('Examination.create_treatment_plan')) ?></a><?php endif; ?><button class="button secondary" type="button" onclick="printOdontogram()"><?= esc(lang('Studio.printPage')) ?></button></nav></section>
-<div class="chart-layout"><section class="chart-canvas-panel"><header><div><h2><?= esc(lang('Studio.chartInteractive')) ?></h2><p><?= esc(lang('Studio.chartInstruction')) ?></p></div><div class="chart-toolbar"><button type="button" id="legendToggleBtn"><span id="legendToggleIcon" hidden></span><span id="legendToggleText"><?= esc(lang('Studio.chartShowLegend')) ?></span></button><button type="button" id="batchModeToggleBtn" onclick="toggleBatchMode()"><span id="batchModeToggleText"><?= esc(lang('Studio.chartBatchSelect')) ?></span></button></div></header>
+<section class="chart-context"><div><span><?= esc(lang('UI.currentPatient')) ?></span><strong><?= esc(trim($patient['first_name'].' '.$patient['last_name'])) ?></strong><bdi><?= esc($patient['patient_id']) ?></bdi></div><nav aria-label="<?= esc(lang('Studio.chartActions'),'attr') ?>"><?php if(has_permission('treatments','create')): ?><a class="button secondary" href="<?= esc($treatmentCreateUrl,'attr') ?>"><?= esc(lang('Examination.add_treatment')) ?></a><?php endif; ?><?php if(has_permission('patients','edit')): ?><a class="button secondary" href="<?= esc($contractCreateUrl,'attr') ?>"><?= esc(lang('Examination.create_treatment_plan')) ?></a><?php endif; ?><?= view('odontogram/action', ['action' => 'print', 'patient' => $patient, 'examination_id' => $examination_id]) ?></nav></section>
+<p><?= esc(lang('Studio.chartCurrent')) ?></p>
+<div class="chart-layout"><section class="chart-canvas-panel"><header><div><h2><?= esc(lang('Studio.chartInteractive')) ?></h2><p><?= esc(lang('Studio.chartInstruction')) ?></p></div><div class="chart-toolbar"><button type="button" id="legendToggleBtn" aria-controls="legendContent" aria-expanded="false"><span id="legendToggleIcon" hidden></span><span id="legendToggleText"><?= esc(lang('Studio.chartShowLegend')) ?></span></button><button type="button" id="batchModeToggleBtn" onclick="toggleBatchMode()"><span id="batchModeToggleText"><?= esc(lang('Studio.chartBatchSelect')) ?></span></button></div></header>
 <div id="batchTopControls" class="hidden chart-batch-tools"><span id="batchTopCount">0 <?= esc(lang('Studio.chartSelected')) ?></span><button type="button" id="batchApplyBtn" onclick="openBatchModal()" disabled><?= esc(lang('Studio.chartApply')) ?></button><button type="button" id="batchClearBtn" onclick="clearBatchSelection()"><?= esc(lang('Studio.stockClearSearch')) ?></button><button type="button" id="batchExitBtn" onclick="toggleBatchMode(false)"><?= esc(lang('Studio.chartExitBatch')) ?></button></div>
 <div id="legendContent" class="hidden chart-legend"><?php foreach(['healthy','cavity','filling','crown','root_canal','extracted','implant','bridge','partial_denture','full_denture','other'] as $condition): ?><div><span class="chart-condition-swatch chart-swatch-<?= esc($condition,'attr') ?>" aria-hidden="true"></span><span><?= esc(lang('UI.patientCondition'.str_replace(' ','',ucwords(str_replace('_',' ',$condition))))) ?></span></div><?php endforeach; ?></div>
-<div class="chart-svg-scroll" role="region" tabindex="0" aria-label="<?= esc(lang('Studio.chartInteractive'),'attr') ?>"><div id="odontogramSvgWrapper">                            <?php
-                            $svgPath = APPPATH . 'Views/odontogram/odontogram.svg';
-                            $odontogramSvg = '';
-                            if (is_file($svgPath)) {
-                                $odontogramSvg = preg_replace('/<\?xml.*?\?>/i', '', file_get_contents($svgPath), 1);
-                            }
-                            ?>
-                            <?= $odontogramSvg ?></div></div>
-</section><aside class="chart-summary"><section><h2><?= esc(lang('Studio.chartRecordedState')) ?></h2><dl><?php foreach(['totalConditions'=>['total_teeth','chartRecordedEntries'],'healthyCount'=>['healthy_teeth','chartHealthy'],'cavitiesCount'=>['cavities','chartCavities'],'fillingsCount'=>['fillings','chartFillings'],'crownsCount'=>['crowns','chartCrowns'],'extractedCount'=>['extracted','chartExtracted'],'needsTreatmentCount'=>['needs_attention','chartNeedsAttention']] as $id=>[$key,$label]): ?><div><dt><?= esc(lang('Studio.'.$label)) ?></dt><dd id="<?= $id ?>"><?= $id==='totalConditions'?count($odontogram):esc($stats[$key]??0) ?></dd></div><?php endforeach; ?></dl></section><section><h2><?= esc(lang('Studio.chartRecordActions')) ?></h2><div class="chart-record-actions"><button type="button" onclick="exportData()"><?= esc(lang('Studio.chartExport')) ?></button><section><h3 class="section-heading"><?= esc(lang('Studio.chartBulkActions')) ?></h3><p id="chart-bulk-unavailable"><?= esc(lang('Studio.chartBulkUnavailable')) ?></p><button type="button" disabled aria-describedby="chart-bulk-unavailable"><?= esc(lang('Studio.chartResetAll')) ?></button><button type="button" disabled aria-describedby="chart-bulk-unavailable"><?= esc(lang('Studio.chartMarkHealthy')) ?></button></section></div></section></aside></div>
+<div class="chart-svg-scroll" role="region" tabindex="0" aria-label="<?= esc(lang('Studio.chartInteractive'),'attr') ?>"><div id="odontogramSvgWrapper" dir="ltr">
+<?php $nativeSvg = ChartEvidence::template(); ?>
+<?php if ($nativeSvg): ?><?= $nativeSvg ?><?php else: ?>
+<p><?= esc(lang('UI.patientNoOdontogramPreview')) ?></p>
+<?php for ($n = 1; $n <= 32; ++$n): ?>
+<button type="button" onclick="openToothModal(<?= $n ?>)"><?= $n ?> (FDI <?= ChartEvidence::secondary($n) ?>)</button>
+<?php endfor; endif ?>
+</div></div>
+</section><aside class="chart-summary"><section><h2><?= esc(lang('Studio.chartRecordedState')) ?></h2><dl><?php foreach(['totalConditions'=>['total_conditions','chartRecordedEntries'],'healthyCount'=>['healthy_count','chartHealthy'],'cavitiesCount'=>['cavities','chartCavities'],'fillingsCount'=>['fillings','chartFillings'],'crownsCount'=>['crowns','chartCrowns'],'extractedCount'=>['extracted','chartExtracted'],'needsTreatmentCount'=>['needs_attention','chartNeedsAttention']] as $id=>[$key,$label]): ?><div><dt><?= esc(lang('Studio.'.$label)) ?></dt><dd id="<?= $id ?>"><?= $id==='totalConditions'?count($odontogram):esc($stats[$key]??0) ?></dd></div><?php endforeach; ?></dl></section><section><h2><?= esc(lang('Studio.chartRecordActions')) ?></h2><div class="chart-record-actions"><button type="button" onclick="exportData(this)"><?= esc(lang('Studio.chartExport')) ?> (JSON)</button>
+<a class="button secondary" href="<?= esc(base_url('odontogram/' . (int) $patient['id'] . '/export' . $chartQuery), 'attr') ?>"><?= esc(lang('Studio.chartArchiveHtml')) ?></a><section><h3 class="section-heading"><?= esc(lang('Studio.chartBulkActions')) ?></h3><p id="chart-bulk-unavailable"><?= esc(lang('Studio.chartBulkUnavailable')) ?></p><button type="button" disabled aria-describedby="chart-bulk-unavailable"><?= esc(lang('Studio.chartResetAll')) ?></button><button type="button" disabled aria-describedby="chart-bulk-unavailable"><?= esc(lang('Studio.chartMarkHealthy')) ?></button></section></div></section></aside></div>
 <section class="chart-condition-records"><header><h2><?= esc(lang('Studio.chartConditionRecords')) ?></h2><p><?= esc(lang('Studio.chartRecordedConditionsHelp')) ?></p></header><div class="chart-table-scroll" role="region" tabindex="0" aria-label="<?= esc(lang('Studio.chartConditionRecords'),'attr') ?>">                    <table class="studio-grid chart-condition-table" data-grid-widths="7,7,14,13,20,17,12,10">
                         <thead>
                             <tr >
@@ -203,80 +131,26 @@ $contractCreateUrl = $isExaminationChart
                         </thead>
                         <tbody id="teethTableBody">
                             <?php
-                            $teethWithConditions = [];
-                            for ($i = 1; $i <= 32; $i++) {
-                                $toothData = null;
-                                foreach ($odontogram as $tooth) {
-                                    if ($tooth['tooth_number'] == $i) {
-                                        $toothData = $tooth;
-                                        break;
-                                    }
-                                }
-
-                                $condition = $toothData ? $toothData['condition_type'] : 'healthy';
-
-                                // Only include teeth with conditions other than healthy
-                                if ($condition !== 'healthy') {
-                                    $teethWithConditions[] = [
-                                        'tooth_number' => $i,
-                                        'tooth_data' => $toothData,
-                                        'condition' => $condition
-                                    ];
-                                }
-                            }
-
-                            if (empty($teethWithConditions)): ?>
-                                <tr>
-                                    <td colspan="8" >
-                                        <div >
-
-                                            <div ><?= esc(lang('Studio.chartNoRecordedConditions')) ?></div>
-                                            <div ><?= esc(lang('Studio.chartNoConditionsHelp')) ?></div>
-                                        </div>
-                                    </td>
-                                </tr>
+                            if (!$odontogram): ?>
+                                <tr><td colspan="8"><?= esc(lang('Studio.chartNoRecordedConditions')) ?></td></tr>
                             <?php else: ?>
-                                <?php foreach ($teethWithConditions as $toothInfo):
-                                    $i = $toothInfo['tooth_number'];
-                                    $toothData = $toothInfo['tooth_data'];
-                                    $condition = $toothInfo['condition'];
-
-                                    // Determine tooth position
-                                    $position = '';
-                                    if ($i >= 1 && $i <= 8) {
-                                        $position = 'Upper Right';
-                                    } elseif ($i >= 9 && $i <= 16) {
-                                        $position = 'Upper Left';
-                                    } elseif ($i >= 17 && $i <= 24) {
-                                        $position = 'Lower Left';
-                                    } elseif ($i >= 25 && $i <= 32) {
-                                        $position = 'Lower Right';
-                                    }
-
-                                    $description = $toothData ? $toothData['condition_description'] : '';
-                                    $treatment = $toothData ? $toothData['treatment_notes'] : '';
-                                    $status = $toothData ? $toothData['treatment_status'] : 'completed';
+                                <?php foreach ($odontogram as $toothData):
+                                    $i = (int) $toothData['tooth_number'];
+                                    $position = ['UpperRight','UpperLeft','LowerLeft','LowerRight'][intdiv($i - 1, 8)];
+                                    $condition = $toothData['condition_type'];
                                 ?>
                                 <tr  data-tooth="<?= $i ?>">
-                                    <td ><?= $i ?></td>
-                                    <td ><?= getFDINumber($i) ?></td>
+                                    <td><?= $i ?><?php if ($isExaminationChart): ?><br><?= esc(lang($toothData['inherited_from_baseline'] ? 'Examination.patient_chart' : 'Examination.visit_chart')) ?><?php endif ?></td>
+                                    <td ><?= ChartEvidence::secondary($i) ?></td>
                                     <td ><?= esc(lang('Studio.chartPosition'.str_replace(' ','',$position))) ?></td>
                                     <td >
                                         <span >
                                             <?= esc(lang('UI.patientCondition'.str_replace(' ','',ucwords(str_replace('_',' ',$condition))))) ?>
                                         </span>
                                     </td>
-                                    <td  title="<?= htmlspecialchars($description) ?>">
-                                        <?= $description ? htmlspecialchars($description) : '-' ?>
-                                    </td>
-                                    <td  title="<?= htmlspecialchars($treatment) ?>">
-                                        <?= $treatment ? htmlspecialchars($treatment) : '-' ?>
-                                    </td>
-                                    <td >
-                                        <span >
-                                            <?= getStatusText($status) ?>
-                                        </span>
-                                    </td>
+                                    <td style="white-space:pre-wrap" dir="auto"><?= esc($toothData['condition_description'] ?? '') ?></td>
+                                    <td style="white-space:pre-wrap" dir="auto"><?= esc($toothData['treatment_notes'] ?? '') ?></td>
+                                    <td><span><?= esc(ChartEvidence::attention($toothData['treatment_status'])) ?></span></td>
                                     <td >
                                         <button onclick="openToothModal(<?= $i ?>)" >
                                             <?= esc(lang('Studio.editRecord')) ?>
@@ -317,6 +191,7 @@ $contractCreateUrl = $isExaminationChart
                     <div>
                         <label for="treatment_status" ><?= esc(lang('Examination.tooth_attention_status')) ?></label>
                         <select id="treatment_status" name="treatment_status" >
+                            <option value=""><?= esc(lang('Studio.chartUnknown')) ?></option>
                             <option value="pending"><?= esc(lang('Studio.chartPending')) ?></option>
                             <option value="in_progress"><?= esc(lang('Studio.chartInProgress')) ?></option>
                             <option value="completed"><?= esc(lang('Studio.chartCompleted')) ?></option>
@@ -368,6 +243,7 @@ $contractCreateUrl = $isExaminationChart
                     <div>
                         <label for="batch_treatment_status" ><?= esc(lang('Studio.chartTreatmentStatus')) ?></label>
                         <select id="batch_treatment_status" name="treatment_status" >
+                            <option value=""><?= esc(lang('Studio.chartUnknown')) ?></option>
                             <option value="pending"><?= esc(lang('Studio.chartPending')) ?></option>
                             <option value="in_progress"><?= esc(lang('Studio.chartInProgress')) ?></option>
                             <option value="completed"><?= esc(lang('Studio.chartCompleted')) ?></option>
@@ -394,21 +270,11 @@ $contractCreateUrl = $isExaminationChart
 <script>
 const patientId = <?= $patient['id'] ?>;
 const examinationId = <?= isset($examination_id) && $examination_id ? (int)$examination_id : 'null' ?>;
-const odontogramData = <?= json_encode($odontogram) ?>;
-const conditionTypes = <?= json_encode($condition_types) ?>;
+const odontogramData = <?= json_encode($odontogram, JSON_HEX_TAG) ?>;
+const conditionTypes = <?= json_encode($condition_types, JSON_HEX_TAG) ?>;
 const svgNS = 'http://www.w3.org/2000/svg';
-const conditionColors = {
-    cavity: '#fbbf24',
-    filling: '#3b82f6',
-    crown: '#a855f7',
-    root_canal: '#ec4899',
-    extracted: '#ef4444',
-    implant: '#6366f1',
-    bridge: '#0ea5e9',
-    partial_denture: '#f97316',
-    full_denture: '#f59e0b',
-    other: '#6b7280'
-};
+const conditionColors = <?= json_encode(ChartEvidence::COLORS) ?>;
+const nativeShapes = <?= json_encode(ChartEvidence::SHAPES) ?>;
 
 const toothGroups = new Map();
 const toothOverlays = new Map();
@@ -577,7 +443,7 @@ function showTooltip(event, toothNumber) {
     }
 
     const condition = getConditionForTooth(toothNumber);
-    const conditionLabel = conditionTypes?.[condition] || 'Healthy';
+    const conditionLabel = conditionTypes?.[condition] || <?= json_encode(lang('Studio.chartUnknown'), JSON_HEX_TAG) ?>;
     tooltipEl.textContent = `Tooth ${toothNumber} (FDI ${getFdiNumber(toothNumber)}) - ${conditionLabel}`;
     tooltipEl.style.left = `${event.clientX + 12}px`;
     tooltipEl.style.top = `${event.clientY + 12}px`;
@@ -615,81 +481,15 @@ function parseToothNumber(element) {
     return null;
 }
 
-function getLargestShape(group) {
-    const shapes = Array.from(group.querySelectorAll('path, polygon, rect, circle, ellipse'))
-        .filter(el =>
-            !el.classList.contains('tooth-hit') &&
-            !el.classList.contains('tooth-overlay') &&
-            !el.classList.contains('tooth-outline')
-        );
-
-    const getOpacity = (el) => {
-        const attr = el.getAttribute('opacity');
-        if (attr !== null && attr !== '') {
-            const value = Number(attr);
-            return Number.isFinite(value) ? value : 1;
-        }
-        const styleValue = el.style && el.style.opacity ? Number(el.style.opacity) : NaN;
-        return Number.isFinite(styleValue) ? styleValue : 1;
-    };
-
-    const inMultiplyGroup = (el) => {
-        let node = el;
-        while (node && node !== group) {
-            if (node.getAttribute && (node.getAttribute('mix-blend-mode') || '').toLowerCase() === 'multiply') {
-                return true;
-            }
-            node = node.parentNode;
-        }
-        return false;
-    };
-
-    const isVisibleFill = (el) => {
-        const fill = (el.getAttribute('fill') || '').trim().toLowerCase();
-        if (!fill || fill === 'none' || fill === 'transparent') {
-            return false;
-        }
-        return true;
-    };
-
-    const filled = shapes.filter(isVisibleFill);
-    const candidates = filled.length ? filled : shapes;
-    let best = null;
-    let bestScore = -1;
-
-    candidates.forEach(shape => {
-        let bbox;
-        try {
-            bbox = shape.getBBox();
-        } catch (e) {
-            return;
-        }
-        const area = bbox.width * bbox.height;
-        if (!area || area <= 0) {
-            return;
-        }
-
-        const opacity = Math.max(0, Math.min(1, getOpacity(shape)));
-        const multiplyPenalty = inMultiplyGroup(shape) ? 0.15 : 1;
-        const score = area * (0.25 + 0.75 * opacity) * multiplyPenalty;
-
-        if (score > bestScore) {
-            bestScore = score;
-            best = shape;
-        }
-    });
-
-    return best;
-}
-
 function ensureToothControls(group, toothNumber) {
     group.querySelectorAll('.tooth-overlay, .tooth-outline, .tooth-hit').forEach(el => el.remove());
     let overlay = null;
     let outline = null;
     let hit = null;
-    const base = getLargestShape(group);
+    const shapes = group.querySelectorAll('path, polygon, rect, circle, ellipse');
+    const base = shapes[nativeShapes[(toothNumber - 1) % 8]];
     if (base) {
-        group.querySelectorAll('path, polygon, rect, circle, ellipse').forEach(shape => {
+        shapes.forEach(shape => {
             if (!shape.classList.contains('tooth-hit') && !shape.classList.contains('tooth-overlay') && !shape.classList.contains('tooth-outline')) {
                 shape.style.pointerEvents = 'none';
             }
@@ -893,7 +693,7 @@ function initializeOdontogram() {
 
 function getConditionForTooth(toothNumber) {
     const record = odontogramData.find(t => parseInt(t.tooth_number, 10) === parseInt(toothNumber, 10));
-    return record ? record.condition_type : 'healthy';
+    return record ? record.condition_type : null;
 }
 
 function applyToothVisual(toothNumber) {
@@ -903,6 +703,9 @@ function applyToothVisual(toothNumber) {
     }
 
     const condition = getConditionForTooth(toothNumber);
+    const label = conditionTypes[condition] || <?= json_encode(lang('Studio.chartUnknown'), JSON_HEX_TAG) ?>;
+    toothHits.get(Number(toothNumber))?.setAttribute('aria-label',
+        <?= json_encode(lang('Studio.chartTooth'), JSON_HEX_TAG) ?> + ' ' + toothNumber + ' (FDI ' + getFdiNumber(toothNumber) + ') · ' + label);
     if (!condition || condition === 'healthy') {
         overlay.setAttribute('opacity', '0');
         overlay.setAttribute('fill', 'transparent');
@@ -924,7 +727,7 @@ function updateStats() {
     const stats = {
         total_conditions: odontogramData.length,
         healthy_count: odontogramData.filter(t => t.condition_type === 'healthy').length,
-        needs_treatment_count: odontogramData.filter(t => ['cavity', 'extracted'].includes(t.condition_type)).length,
+        needs_attention: odontogramData.filter(t => t.treatment_status === 'needs_attention').length,
         cavities: odontogramData.filter(t => t.condition_type === 'cavity').length,
         fillings: odontogramData.filter(t => t.condition_type === 'filling').length,
         crowns: odontogramData.filter(t => t.condition_type === 'crown').length,
@@ -938,7 +741,7 @@ function updateStats() {
     if (healthyEl) healthyEl.textContent = stats.healthy_count;
 
     const needsTreatmentEl = document.getElementById('needsTreatmentCount');
-    if (needsTreatmentEl) needsTreatmentEl.textContent = stats.needs_treatment_count;
+    if (needsTreatmentEl) needsTreatmentEl.textContent = stats.needs_attention;
 
     const cavitiesEl = document.getElementById('cavitiesCount');
     if (cavitiesEl) cavitiesEl.textContent = stats.cavities;
@@ -1012,14 +815,15 @@ function openToothModal(toothNumber) {
     const existingTooth = odontogramData.find(t => parseInt(t.tooth_number, 10) === parseInt(toothNumber, 10));
 
     if (existingTooth) {
-        conditionTypeEl.value = existingTooth.condition_type || 'healthy';
+        conditionTypeEl.value = existingTooth.condition_type;
         descriptionEl.value = existingTooth.condition_description || '';
         notesEl.value = existingTooth.treatment_notes || '';
-        statusEl.value = existingTooth.treatment_status || 'pending';
+        statusEl.value = existingTooth.treatment_status || '';
     } else {
-        document.getElementById('toothForm').reset();
-        conditionTypeEl.value = 'healthy';
-        statusEl.value = 'pending';
+        descriptionEl.value = '';
+        notesEl.value = '';
+        conditionTypeEl.value = '';
+        statusEl.value = '';
     }
 
     modal.classList.remove('hidden');
@@ -1089,23 +893,65 @@ function closeBatchModal() {
     }, 250);
 }
 
-function upsertToothData(toothNumber, values) {
-    const tooth = parseInt(toothNumber, 10);
-    const existingIndex = odontogramData.findIndex(t => parseInt(t.tooth_number, 10) === tooth);
-    const updated = {
-        tooth_number: tooth,
-        condition_type: values.condition_type,
-        condition_description: values.condition_description || '',
-        treatment_notes: values.treatment_notes || '',
-        treatment_status: values.treatment_status || 'pending',
-        treatment_date: new Date().toISOString().split('T')[0],
-        created_by: <?= (int) ($user->id ?? 0) ?>,
-        examination_id: examinationId || null
-    };
-    if (existingIndex !== -1) {
-        odontogramData[existingIndex] = updated;
-    } else {
-        odontogramData.push(updated);
+async function fetchChart() {
+    const response = await fetch(<?= json_encode($chartDataUrl, JSON_HEX_TAG) ?>, {cache:'no-store'});
+    if (!response.ok) throw new Error(<?= json_encode(lang('Studio.chartOutputError'), JSON_HEX_TAG) ?>);
+    const {clinic_id, patient, examination_id, scope, odontogram, stats} = await response.json();
+    if (patient?.id !== patientId || examination_id !== examinationId || !Array.isArray(odontogram)) {
+        throw new Error(<?= json_encode(lang('Studio.chartOutputError'), JSON_HEX_TAG) ?>);
+    }
+    return {clinic_id, patient, examination_id, scope, odontogram, stats};
+}
+
+async function exportData(button) {
+    button.disabled = true;
+    try {
+        const data = await fetchChart();
+        const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = 'odontogram_' + patientId + (examinationId ? '_visit_' + examinationId : '') + '.json';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    } catch (error) {
+        showNotification(error.message, 'error');
+    } finally {
+        button.disabled = false;
+    }
+}
+
+async function refreshChart() {
+    const data = await fetchChart();
+    odontogramData.splice(0, odontogramData.length, ...data.odontogram);
+    initializeOdontogram();
+    const body = document.getElementById('teethTableBody');
+    body.replaceChildren();
+    const positions = <?= json_encode(array_map(fn($p) => lang('Studio.chartPosition'.$p), ['UpperRight','UpperLeft','LowerLeft','LowerRight']), JSON_HEX_TAG) ?>;
+    if (!odontogramData.length) {
+        const cell = body.insertRow().insertCell();
+        cell.colSpan = 8;
+        cell.textContent = <?= json_encode(lang('Studio.chartNoRecordedConditions'), JSON_HEX_TAG) ?>;
+    }
+    for (const row of odontogramData) {
+        const key = Number(row.tooth_number);
+        const tr = body.insertRow();
+        tr.dataset.tooth = key;
+        const source = !examinationId ? '' : row.inherited_from_baseline
+            ? <?= json_encode(lang('Examination.patient_chart'), JSON_HEX_TAG) ?> : <?= json_encode(lang('Examination.visit_chart'), JSON_HEX_TAG) ?>;
+        const status = Array.from(document.getElementById('treatment_status').options)
+            .find(option => option.value && option.value === row.treatment_status)?.textContent || '—';
+        for (const value of [key + ' ' + source, getFdiNumber(key), positions[Math.floor((key-1)/8)],
+            conditionTypes[row.condition_type], row.condition_description, row.treatment_notes, status]) {
+            const cell = tr.insertCell();
+            cell.dir = 'auto';
+            cell.style.whiteSpace = 'pre-wrap';
+            cell.textContent = value ?? '';
+        }
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = <?= json_encode(lang('Studio.editRecord'), JSON_HEX_TAG) ?>;
+        button.addEventListener('click', () => openToothModal(key));
+        tr.insertCell().appendChild(button);
     }
 }
 
@@ -1118,7 +964,7 @@ async function submitToothUpdate(toothNumber, values) {
     payload.set('condition_type', values.condition_type);
     payload.set('condition_description', values.condition_description || '');
     payload.set('treatment_notes', values.treatment_notes || '');
-    payload.set('treatment_status', values.treatment_status || 'pending');
+    payload.set('treatment_status', values.treatment_status || '');
 
     const response = await fetch('<?= base_url('odontogram/update-tooth') ?>', {
         method: 'POST',
@@ -1218,31 +1064,13 @@ function attachFormHandler() {
                 }
                 return response.json();
             })
-            .then(data => {
+            .then(async data => {
                 if (data.csrf_token) {
                     window.refreshCsrfToken(data.csrf_token);
                 }
 
                 if (data.success) {
-                    const condition = formData.get('condition_type');
-                    const existingIndex = odontogramData.findIndex(t => parseInt(t.tooth_number, 10) === toothNumber);
-                    const updatedToothData = {
-                        tooth_number: toothNumber,
-                        condition_type: condition,
-                        condition_description: formData.get('condition_description'),
-                        treatment_notes: formData.get('treatment_notes'),
-                        treatment_status: formData.get('treatment_status'),
-                        treatment_date: new Date().toISOString().split('T')[0],
-                        created_by: <?= (int) ($user->id ?? 0) ?>,
-                        examination_id: examinationId || null
-                    };
-
-                    if (existingIndex !== -1) {
-                        odontogramData[existingIndex] = updatedToothData;
-                    } else {
-                        odontogramData.push(updatedToothData);
-                    }
-
+                    await refreshChart();
                     if (toothElement) {
                         toothElement.classList.remove('updating');
                         toothElement.classList.add('success');
@@ -1284,6 +1112,7 @@ function attachFormHandler() {
         }
         const willShow = legendContent.classList.contains('hidden');
         legendContent.classList.toggle('hidden', !willShow);
+        legendToggleBtn.setAttribute('aria-expanded', String(willShow));
         if (legendToggleIcon) {
             legendToggleIcon.classList.toggle('fa-chevron-down', !willShow);
             legendToggleIcon.classList.toggle('fa-chevron-up', willShow);
@@ -1334,15 +1163,13 @@ function attachBatchHandler() {
         for (const toothNumber of selectedTeeth) {
             try {
                 await submitToothUpdate(toothNumber, values);
-                upsertToothData(toothNumber, values);
-                applyToothVisual(toothNumber);
                 successCount++;
             } catch (error) {
                 failedTeeth.push(toothNumber);
             }
         }
 
-        updateStats();
+        await refreshChart().catch(error => showNotification(error.message, 'error'));
         clearBatchSelection();
         closeBatchModal();
 
@@ -1365,28 +1192,22 @@ async function batchResetSelected() {
         return;
     }
 
-    const resetValues = {
-        condition_type: 'healthy',
-        condition_description: '',
-        treatment_notes: '',
-        treatment_status: 'completed'
-    };
-
     let successCount = 0;
     const failedTeeth = [];
 
     for (const toothNumber of selectedTeeth) {
         try {
-            await submitToothUpdate(toothNumber, resetValues);
-            upsertToothData(toothNumber, resetValues);
-            applyToothVisual(toothNumber);
+            const payload = new FormData(document.getElementById('toothForm'));
+            payload.set('tooth_number', String(toothNumber));
+            const result = await fetch('<?= base_url('odontogram/reset-tooth') ?>', {method: 'POST', body: payload});
+            if (!result.ok || !(await result.json()).success) throw new Error();
             successCount++;
         } catch (error) {
             failedTeeth.push(toothNumber);
         }
     }
 
-    updateStats();
+    await refreshChart().catch(error => showNotification(error.message, 'error'));
     clearBatchSelection();
     closeBatchModal();
 
@@ -1428,7 +1249,7 @@ function resetTooth() {
             }
             return response.json();
         })
-        .then(data => {
+        .then(async data => {
             if (data.csrf_token) {
                 window.refreshCsrfToken(data.csrf_token);
             }
@@ -1442,23 +1263,7 @@ function resetTooth() {
                     }, 600);
                 }
 
-                const existingIndex = odontogramData.findIndex(t => parseInt(t.tooth_number, 10) === parseInt(toothNumber, 10));
-                const healthyEntry = {
-                    tooth_number: toothNumber,
-                    condition_type: 'healthy',
-                    condition_description: '',
-                    treatment_notes: '',
-                    treatment_status: 'completed'
-                };
-
-                if (existingIndex !== -1) {
-                    odontogramData[existingIndex] = healthyEntry;
-                } else {
-                    odontogramData.push(healthyEntry);
-                }
-
-                applyToothVisual(toothNumber);
-                updateStats();
+                await refreshChart();
                 showNotification('Tooth condition removed successfully!', 'success');
                 closeToothModal();
             } else {
@@ -1538,29 +1343,6 @@ function markAllHealthy() {
     }
 }
 
-function printOdontogram() {
-    window.open('<?= base_url('odontogram/' . $patient['id'] . '/print') ?>', '_blank');
-}
-
-function exportData() {
-    const data = {
-        patient: {
-            id: patientId,
-            name: '<?= $patient['first_name'] . ' ' . $patient['last_name'] ?>',
-            patient_id: '<?= $patient['patient_id'] ?>'
-        },
-        odontogram: odontogramData,
-        stats: <?= json_encode($stats) ?>
-    };
-
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `odontogram_${patientId}_${new Date().toISOString().split('T')[0]}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-}
 </script>
 <?php $chartConditionLabels=[];foreach(array_keys($condition_types) as $key){$chartConditionLabels[$key]=lang('UI.patientCondition'.str_replace(' ','',ucwords(str_replace('_',' ',$key))));} ?>
 <script type="application/json" id="chart-condition-labels"><?= json_encode($chartConditionLabels,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?></script>

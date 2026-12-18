@@ -630,12 +630,12 @@ PHP);
     public function testChartSummaryCountsTheDisplayedTeethWithoutAnotherQuery(): void
     {
         $model = (new \ReflectionClass(\App\Models\OdontogramModel::class))->newInstanceWithoutConstructor();
-        self::assertSame(32, $model->buildStatsFromRows([])['healthy_count']);
+        self::assertSame(0, $model->buildStatsFromRows([])['healthy_count']);
         $types = ['healthy', 'cavity', 'extracted', 'crown', 'bridge', 'filling', 'implant', 'root_canal', 'cavity'];
         $rows = array_map(static fn(string $type) => ['condition_type' => $type], $types);
         self::assertSame([
-            'total_conditions' => 9, 'total_teeth' => 32, 'healthy_count' => 24,
-            'treated_count' => 4, 'needs_treatment_count' => 3, 'cavities' => 2,
+            'total_conditions' => 9, 'total_teeth' => 32, 'healthy_count' => 1,
+            'unrecorded_count' => 23, 'needs_attention' => 0, 'cavities' => 2,
             'fillings' => 1, 'crowns' => 1, 'extracted' => 1, 'root_canals' => 1,
         ], $model->buildStatsFromRows($rows));
     }

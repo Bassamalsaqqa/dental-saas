@@ -168,21 +168,23 @@ class Patient extends BaseController
         $rows = $limit !== null ? $query->findAll($limit) : $query->findAll();
 
         foreach ($rows as &$row) {
-            $snapshotData = json_decode((string) ($row['snapshot_json'] ?? ''), true);
+            $snapshotData = \App\Services\ChartEvidence::history((string) ($row['snapshot_json'] ?? ''));
+            $row['chart_invalid'] = $snapshotData === null;
             $affectedCount = 0;
             $affectedRows = [];
 
             if (is_array($snapshotData)) {
                 foreach ($snapshotData as $toothState) {
-                    if (($toothState['condition_type'] ?? 'healthy') === 'healthy') {
+                    if ($toothState['condition_type'] === 'healthy') {
                         continue;
                     }
 
                     $affectedCount++;
                     $affectedRows[] = [
                         'tooth_number' => (int) ($toothState['tooth_number'] ?? 0),
-                        'condition_type' => (string) ($toothState['condition_type'] ?? 'healthy'),
+                        'condition_type' => $toothState['condition_type'],
                         'condition_description' => (string) ($toothState['condition_description'] ?? ''),
+                        'treatment_notes' => $toothState['treatment_notes'] ?? '',
                         'treatment_status' => (string) ($toothState['treatment_status'] ?? ''),
                     ];
                 }
@@ -976,6 +978,10 @@ class Patient extends BaseController
         );
 
         $odontogram = $this->odontogramModel->getOdontogramByPatient($id);
+        $chartInvalid = !\App\Services\ChartEvidence::valid($odontogram);
+        if ($chartInvalid) {
+            $odontogram = [];
+        }
         $data = [
             'title' => 'Patient Details - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'clinic_today' => $clinicToday,
@@ -989,6 +995,7 @@ class Patient extends BaseController
             'ledger_sort' => $ledgerSort >= 0 && $ledgerSort <= 6 ? $ledgerSort : 0,
             'ledger_dir' => $ledgerDirection,
             'money_trail' => $moneyTrail,
+            'chart_invalid' => $chartInvalid,
             'odontogram' => $odontogram,
             'odontogram_stats' => $this->odontogramModel->buildStatsFromRows($odontogram),
             'treatments' => $treatments,
@@ -1102,12 +1109,9 @@ class Patient extends BaseController
             $selectedSnapshot = $snapshots[0];
         }
 
-        $odontogram = $this->odontogramModel->getOdontogramByPatient($id);
         $data = [
             'title' => 'Odontogram Versions - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'patient' => $patient,
-            'odontogram' => $odontogram,
-            'odontogram_stats' => $this->odontogramModel->buildStatsFromRows($odontogram),
             'odontogram_snapshots' => $snapshots,
             'selected_snapshot' => $selectedSnapshot,
             'return_to' => $this->sanitizeInternalReturnTo(

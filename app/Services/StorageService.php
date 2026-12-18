@@ -86,7 +86,7 @@ class StorageService
     }
 
     /**
-     * Store an export artifact (content-based) in a tenant-isolated directory
+     * Resolve the clinic directory beneath the trusted upload root for export and replay.
      */
     public function exportDirectory(int $clinicId, bool $create = false): string
     {

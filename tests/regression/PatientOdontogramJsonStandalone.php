@@ -2,7 +2,8 @@
 declare(strict_types=1);
 /** Owner-authorized serialization boundary only. No chart code, assets, DB or snapshots mutate. */
 if (PHP_SAPI !== 'cli') { exit(2); }
-$source = file_get_contents(__DIR__ . '/../../app/Views/patient/show.php');
+$partials = __DIR__ . '/../../app/Views/patient/partials/';
+$source = file_get_contents($partials . 'history_runtime.php') . file_get_contents($partials . 'clinical_presentation_runtime.php');
 $payload = '</script><img src=x onerror="window.chartInjected=1"><script>window.chartInjected=2</script>';
 $odontogram = [['tooth_number'=>12,'condition_type'=>$payload,'condition_description'=>$payload,'treatment_notes'=>$payload,'treatment_status'=>$payload,'treatment_date'=>$payload]];
 $a = strpos($source, '    const patientMiniOdontogramData ='); $z = strpos($source, ';', $a);

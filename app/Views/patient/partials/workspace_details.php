@@ -28,14 +28,14 @@
                                                     <?php else: ?>
                                                         <div class="patient-preview-empty">
 
-                                                            <p><?= esc(lang('UI.patientNoOdontogramPreview')) ?></p>
+                                                            <p><?= esc(lang(!empty($chart_invalid) ? 'Studio.chartConflict' : 'UI.patientNoOdontogramPreview')) ?></p>
                                                         </div>
                                                     <?php endif; ?>
                                                 </div>
-                                                <div class="patient-preview-metrics">
+                                                <div class="patient-preview-metrics" <?= !empty($chart_invalid) ? 'hidden' : '' ?>>
                                                     <span class="patient-preview-metric"><strong><?= (int) ($odontogram_stats['healthy_count'] ?? 0) ?></strong> <?= esc(lang('UI.patientHealthy')) ?></span>
-                                                    <span class="patient-preview-metric"><strong><?= (int) ($odontogram_stats['treated_count'] ?? 0) ?></strong> <?= esc(lang('UI.patientTreated')) ?></span>
-                                                    <span class="patient-preview-metric"><strong><?= (int) ($odontogram_stats['needs_treatment_count'] ?? 0) ?></strong> <?= esc(lang('UI.patientNeedsTreatment')) ?></span>
+                                                    <span class="patient-preview-metric"><strong><?= (int) ($odontogram_stats['total_conditions'] ?? 0) ?></strong> <?= esc(lang('Studio.chartRecordedEntries')) ?></span>
+                                                    <span class="patient-preview-metric"><strong><?= (int) ($odontogram_stats['needs_attention'] ?? 0) ?></strong> <?= esc(lang('Studio.chartNeedsAttention')) ?></span>
                                                 </div>
                                             </article>
                                             <article class="patient-preview-card">

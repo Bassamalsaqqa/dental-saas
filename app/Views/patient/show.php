@@ -21,17 +21,6 @@ function getFDINumber($universalNumber) {
     return $fdiMap[$universalNumber] ?? $universalNumber;
 }
 
-function loadInlinePatientMiniOdontogramSvg(): string
-{
-    $svgPath = APPPATH . 'Views/odontogram/odontogram.svg';
-    if (!is_file($svgPath)) {
-        return '';
-    }
-
-    $svgContent = preg_replace('/<\?xml.*?\?>/i', '', (string) file_get_contents($svgPath), 1);
-    return $svgContent === '' ? '' : $svgContent;
-}
-
 $isRtl = !empty($is_rtl);
 $workspaceSummary = $workspace_history['summary'];
 $historyCounts = $workspaceSummary['counts'] ?? [];
@@ -742,7 +731,7 @@ $patientChartFacts = [
     ],
 ];
 
-$miniOdontogramInlineSvg = !empty($odontogram) ? loadInlinePatientMiniOdontogramSvg() : '';
+$miniOdontogramInlineSvg = !empty($odontogram) ? \App\Services\ChartEvidence::template() : '';
 $latestSnapshot = !empty($odontogram_snapshots) ? $odontogram_snapshots[0] : null;
 $snapshotSourceLabelMap = [
     'examination' => lang('UI.patientSnapshotSourceExamination'),
@@ -1164,6 +1153,7 @@ if (isset($workspace_history)) {
                                     <!-- Modal Body -->
                                     <div >
                                         <form id="toothForm" onsubmit="updateTooth(event)">
+                                            <?= csrf_field() ?>
                                             <input type="hidden" id="toothNumber" name="tooth_number">
                                             <input type="hidden" name="patient_id" value="<?= $patient['id'] ?>">
 
@@ -1171,7 +1161,8 @@ if (isset($workspace_history)) {
                                                 <!-- Condition Type -->
                                                 <div>
                                                     <label for="condition_type" ><?= esc(lang('UI.patientConditionType')) ?></label>
-                                                    <select id="condition_type" name="condition_type" >
+                                                    <select id="condition_type" name="condition_type" required>
+                                                        <option value=""><?= esc(lang('Studio.chartSelectCondition')) ?></option>
                                                         <option value="healthy"><?= esc(lang('UI.patientConditionHealthy')) ?></option>
                                                         <option value="cavity"><?= esc(lang('UI.patientConditionCavity')) ?></option>
                                                         <option value="filling"><?= esc(lang('UI.patientConditionFilling')) ?></option>
@@ -1201,7 +1192,8 @@ if (isset($workspace_history)) {
                                                 <!-- Treatment Status -->
                                                 <div>
                                                     <label for="treatment_status" ><?= esc(lang('UI.patientTreatmentStatus')) ?></label>
-                                                    <select id="treatment_status" name="treatment_status" >
+                                                    <select id="treatment_status" name="treatment_status">
+                                                        <option value=""><?= esc(lang('Studio.chartUnknown')) ?></option>
                                                         <option value="pending"><?= esc(lang('UI.patientTreatmentStatusPending')) ?></option>
                                                         <option value="in_progress"><?= esc(lang('UI.patientTreatmentStatusInProgress')) ?></option>
                                                         <option value="completed"><?= esc(lang('UI.patientTreatmentStatusCompleted')) ?></option>
@@ -1213,7 +1205,7 @@ if (isset($workspace_history)) {
                                             <!-- Modal Footer -->
                                             <div >
                                                 <button type="button" onclick="resetTooth()" >
-                                                    <?= esc(lang('UI.patientResetToHealthy')) ?>
+                                                    <?= esc(lang('Studio.chartRemoveStatus')) ?>
                                                 </button>
                                                 <div >
                                                     <button type="button" onclick="closeToothModal()" >

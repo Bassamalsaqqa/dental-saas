@@ -21,140 +21,21 @@
             return;
         }
 
-        const conditionColors = {
-            cavity: '#fbbf24',
-            filling: '#3b82f6',
-            crown: '#a855f7',
-            root_canal: '#ec4899',
-            extracted: '#ef4444',
-            implant: '#6366f1',
-            bridge: '#0ea5e9',
-            partial_denture: '#f97316',
-            full_denture: '#f59e0b',
-            other: '#6b7280'
-        };
-
-        const parseToothNumber = (element) => {
-            const rawId = element?.id || '';
-            const match = rawId.match(/tooth-(\d+)/);
-            return match ? parseInt(match[1], 10) : null;
-        };
-
-        const getLargestShape = (group) => {
-            const shapes = Array.from(group.querySelectorAll('path, polygon, rect, circle, ellipse'))
-                .filter(el =>
-                    !el.classList.contains('tooth-hit') &&
-                    !el.classList.contains('tooth-overlay') &&
-                    !el.classList.contains('tooth-outline')
-                );
-
-            const getOpacity = (el) => {
-                const attr = el.getAttribute('opacity');
-                if (attr !== null && attr !== '') {
-                    const value = Number(attr);
-                    return Number.isFinite(value) ? value : 1;
-                }
-                const styleValue = el.style && el.style.opacity ? Number(el.style.opacity) : NaN;
-                return Number.isFinite(styleValue) ? styleValue : 1;
-            };
-
-            const inMultiplyGroup = (el) => {
-                let node = el;
-                while (node && node !== group) {
-                    if (node.getAttribute && (node.getAttribute('mix-blend-mode') || '').toLowerCase() === 'multiply') {
-                        return true;
-                    }
-                    node = node.parentNode;
-                }
-                return false;
-            };
-
-            const isVisibleFill = (el) => {
-                const fill = (el.getAttribute('fill') || '').trim().toLowerCase();
-                if (!fill || fill === 'none' || fill === 'transparent') {
-                    return false;
-                }
-                return true;
-            };
-
-            const filled = shapes.filter(isVisibleFill);
-            const candidates = filled.length ? filled : shapes;
-            let best = null;
-            let bestScore = -1;
-
-            candidates.forEach(shape => {
-                let bbox;
-                try {
-                    bbox = shape.getBBox();
-                } catch (e) {
-                    return;
-                }
-                const area = bbox.width * bbox.height;
-                if (!area || area <= 0) {
-                    return;
-                }
-
-                const opacity = Math.max(0, Math.min(1, getOpacity(shape)));
-                const multiplyPenalty = inMultiplyGroup(shape) ? 0.15 : 1;
-                const score = area * (0.25 + 0.75 * opacity) * multiplyPenalty;
-
-                if (score > bestScore) {
-                    bestScore = score;
-                    best = shape;
-                }
-            });
-
-            return best;
-        };
-
-        const ensurePreviewOverlay = (group) => {
-            group.querySelectorAll('.tooth-overlay, .tooth-outline, .tooth-hit').forEach(el => el.remove());
-            const base = getLargestShape(group);
-            if (!base) {
-                return null;
-            }
-
+        const conditionColors = <?= json_encode(\App\Services\ChartEvidence::COLORS) ?>;
+        const nativeShapes = <?= json_encode(\App\Services\ChartEvidence::SHAPES) ?>;
+        for (const row of patientMiniOdontogramData) {
+            if (row.condition_type === 'healthy') continue;
+            const key = Number(row.tooth_number);
+            const group = svg.querySelector('#tooth-' + key);
+            const base = group?.querySelectorAll('path, polygon, rect, circle, ellipse')[nativeShapes[(key - 1) % 8]];
+            if (!base) continue;
             const overlay = base.cloneNode(true);
             overlay.removeAttribute('id');
             overlay.setAttribute('class', 'tooth-overlay');
-            overlay.setAttribute('fill', 'transparent');
-            overlay.setAttribute('opacity', '0');
-            overlay.style.pointerEvents = 'none';
-            group.appendChild(overlay);
-            return overlay;
-        };
-
-        const overlays = new Map();
-        Array.from(svg.querySelectorAll('[id^="tooth-"]'))
-            .filter(element => (element.tagName || '').toLowerCase().endsWith('g'))
-            .forEach(group => {
-                const toothNumber = parseToothNumber(group);
-                if (!toothNumber) {
-                    return;
-                }
-                const overlay = ensurePreviewOverlay(group);
-                if (overlay) {
-                    overlays.set(toothNumber, overlay);
-                }
-            });
-
-        patientMiniOdontogramData.forEach(record => {
-            const toothNumber = parseInt(record.tooth_number, 10);
-            const overlay = overlays.get(toothNumber);
-            if (!overlay) {
-                return;
-            }
-
-            const condition = record.condition_type || 'healthy';
-            if (!condition || condition === 'healthy') {
-                overlay.setAttribute('fill', 'transparent');
-                overlay.setAttribute('opacity', '0');
-                return;
-            }
-
-            overlay.setAttribute('fill', conditionColors[condition] || '#6b7280');
+            overlay.setAttribute('fill', conditionColors[row.condition_type]);
             overlay.setAttribute('opacity', '0.28');
-        });
+            group.appendChild(overlay);
+        }
     }
 
     // Global variables for filtering

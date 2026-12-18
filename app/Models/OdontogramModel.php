@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use CodeIgniter\Model;
+use App\Services\ChartEvidence;
 
 class OdontogramModel extends TenantAwareModel
 {
@@ -38,7 +38,7 @@ class OdontogramModel extends TenantAwareModel
         'tooth_number' => 'required|integer|greater_than[0]|less_than[33]',
         'tooth_position' => 'required|in_list[upper_right,upper_left,lower_left,lower_right]',
         'condition_type' => 'required|in_list[healthy,cavity,filling,crown,root_canal,extracted,implant,bridge,partial_denture,full_denture,other]',
-        'treatment_status' => 'required|in_list[pending,in_progress,completed,needs_attention]'
+        'treatment_status' => 'permit_empty|in_list[pending,in_progress,completed,needs_attention]'
     ];
 
     protected $validationMessages = [
@@ -97,7 +97,11 @@ class OdontogramModel extends TenantAwareModel
     {
         $effective = [];
 
-        foreach ($this->getOdontogramByPatient($patientId) as $row) {
+        $baseline = $this->getOdontogramByPatient($patientId);
+        if (!ChartEvidence::valid($baseline)) {
+            throw new \DomainException('Invalid chart baseline.');
+        }
+        foreach ($baseline as $row) {
             $row['inherited_from_baseline'] = true;
             $effective[(int) $row['tooth_number']] = $row;
         }
@@ -107,6 +111,9 @@ class OdontogramModel extends TenantAwareModel
             ->where('EXISTS (SELECT 1 FROM examinations e WHERE e.id = odontograms.examination_id
                 AND e.clinic_id = odontograms.clinic_id AND e.patient_id = odontograms.patient_id)', null, false)
             ->getOdontogramByExamination($examinationId);
+        if (!ChartEvidence::valid($visit)) {
+            throw new \DomainException('Invalid visit chart.');
+        }
         foreach ($visit as $row) {
             $row['inherited_from_baseline'] = false;
             $effective[(int) $row['tooth_number']] = $row;
@@ -119,18 +126,8 @@ class OdontogramModel extends TenantAwareModel
 
     public function getEffectiveToothCondition(int $patientId, int $toothNumber, int $examinationId): ?array
     {
-        $condition = $this->getToothCondition($patientId, $toothNumber, $examinationId);
-        if ($condition) {
-            $condition['inherited_from_baseline'] = false;
-            return $condition;
-        }
-
-        $condition = $this->getToothCondition($patientId, $toothNumber);
-        if ($condition) {
-            $condition['inherited_from_baseline'] = true;
-        }
-
-        return $condition;
+        $rows = $this->getEffectiveOdontogramForExamination($patientId, $examinationId);
+        return array_column($rows, null, 'tooth_number')[$toothNumber] ?? null;
     }
 
     public function updateToothCondition($patientId, $toothNumber, $conditionData)
@@ -143,7 +140,11 @@ class OdontogramModel extends TenantAwareModel
         } else {
             $query->where('examination_id', null);
         }
-        $existing = $query->first();
+        $matches = $query->findAll(2);
+        if (count($matches) > 1) {
+            return false;
+        }
+        $existing = $matches[0] ?? null;
 
         // Map the incoming data to match database fields
         $mappedData = [
@@ -151,12 +152,12 @@ class OdontogramModel extends TenantAwareModel
             'examination_id' => $conditionData['examination_id'] ?? null,
             'tooth_number' => $toothNumber,
             'tooth_position' => $this->getToothPosition($toothNumber),
-            'condition_type' => $conditionData['condition_type'] ?? 'healthy',
+            'condition_type' => $conditionData['condition_type'] ?? null,
             'condition_description' => $conditionData['condition_description'] ?? null,
             'treatment_notes' => $conditionData['treatment_notes'] ?? null,
-            'treatment_date' => $conditionData['treatment_date'] ?? date('Y-m-d'),
-            'treatment_status' => $conditionData['treatment_status'] ?? 'completed',
-            'created_by' => $conditionData['created_by'] ?? 1
+            'treatment_date' => $conditionData['treatment_date'] ?? $existing['treatment_date'] ?? null,
+            'treatment_status' => array_key_exists('treatment_status', $conditionData) ? $conditionData['treatment_status'] : ($existing['treatment_status'] ?? null),
+            'created_by' => $existing ? $existing['created_by'] : ($conditionData['created_by'] ?? null)
         ];
 
         if ($existing) {
@@ -182,7 +183,7 @@ class OdontogramModel extends TenantAwareModel
     {
         $rows = !empty($examinationId)
             ? $this->getEffectiveOdontogramForExamination((int) $patientId, (int) $examinationId)
-            : $this->select('condition_type')->where('patient_id', $patientId)->where('examination_id', null)->findAll();
+            : $this->select('condition_type, treatment_status')->where('patient_id', $patientId)->where('examination_id', null)->findAll();
 
         return $this->buildStatsFromRows($rows);
     }
@@ -190,17 +191,17 @@ class OdontogramModel extends TenantAwareModel
     public function buildStatsFromRows(array $rows): array
     {
         $counts = array_count_values(array_map(
-            static fn(array $row): string => (string) ($row['condition_type'] ?? 'healthy'),
+            static fn(array $row): string => (string) ($row['condition_type'] ?? ''),
             $rows
         ));
-        $problematic = count($rows) - ($counts['healthy'] ?? 0);
+        $attention = array_count_values(array_filter(array_column($rows, 'treatment_status')));
 
         return [
             'total_conditions' => count($rows),
             'total_teeth' => 32,
-            'healthy_count' => max(0, 32 - $problematic),
-            'treated_count' => array_sum(array_intersect_key($counts, array_flip(['filling', 'crown', 'bridge', 'implant']))),
-            'needs_treatment_count' => array_sum(array_intersect_key($counts, array_flip(['cavity', 'extracted']))),
+            'healthy_count' => $counts['healthy'] ?? 0,
+            'unrecorded_count' => 32 - count($rows),
+            'needs_attention' => $attention['needs_attention'] ?? 0,
             'cavities' => (int) ($counts['cavity'] ?? 0),
             'fillings' => (int) ($counts['filling'] ?? 0),
             'crowns' => (int) ($counts['crown'] ?? 0),

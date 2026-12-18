@@ -29,6 +29,9 @@ class OdontogramSnapshotService
             ->where('clinic_id', $clinicId)
             ->getOdontogramByPatient($patientId);
 
+        if (!ChartEvidence::valid($rows)) {
+            throw new \DomainException('Invalid chart baseline.');
+        }
         $normalizedRows = [];
         foreach ($rows as $row) {
             if (!isset($row['tooth_number'])) {
@@ -38,7 +41,7 @@ class OdontogramSnapshotService
             $normalizedRows[] = [
                 'tooth_number' => (int) $row['tooth_number'],
                 'tooth_position' => $row['tooth_position'] ?? null,
-                'condition_type' => $row['condition_type'] ?? 'healthy',
+                'condition_type' => $row['condition_type'],
                 'condition_description' => $row['condition_description'] ?? '',
                 'treatment_notes' => $row['treatment_notes'] ?? '',
                 'treatment_date' => $row['treatment_date'] ?? null,

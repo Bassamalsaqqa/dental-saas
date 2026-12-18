@@ -59,15 +59,15 @@
         const existingTooth = odontogramData.find(t => parseInt(t.tooth_number) === parseInt(toothNumber));
         
         if (existingTooth) {
-            document.getElementById('condition_type').value = existingTooth.condition_type || 'healthy';
+            document.getElementById('condition_type').value = existingTooth.condition_type || '';
             document.getElementById('condition_description').value = existingTooth.condition_description || '';
             document.getElementById('treatment_notes').value = existingTooth.treatment_notes || '';
-            document.getElementById('treatment_status').value = existingTooth.treatment_status || 'completed';
+            document.getElementById('treatment_status').value = existingTooth.treatment_status || '';
         } else {
-            document.getElementById('condition_type').value = 'healthy';
+            document.getElementById('condition_type').value = '';
             document.getElementById('condition_description').value = '';
             document.getElementById('treatment_notes').value = '';
-            document.getElementById('treatment_status').value = 'completed';
+            document.getElementById('treatment_status').value = '';
         }
         
         // Show modal with animation
@@ -122,31 +122,7 @@
             }
 
             if (data.success) {
-                // ... update local data logic ...
-                const existingIndex = odontogramData.findIndex(t => parseInt(t.tooth_number) === parseInt(toothNumber));
-                if (existingIndex >= 0) {
-                    odontogramData[existingIndex] = {
-                        tooth_number: parseInt(toothNumber),
-                        condition_type: formData.get('condition_type'),
-                        condition_description: formData.get('condition_description'),
-                        treatment_notes: formData.get('treatment_notes'),
-                        treatment_status: formData.get('treatment_status'),
-                        treatment_date: new Date().toISOString().split('T')[0]
-                    };
-                } else {
-                    odontogramData.push({
-                        tooth_number: parseInt(toothNumber),
-                        condition_type: formData.get('condition_type'),
-                        condition_description: formData.get('condition_description'),
-                        treatment_notes: formData.get('treatment_notes'),
-                        treatment_status: formData.get('treatment_status'),
-                        treatment_date: new Date().toISOString().split('T')[0]
-                    });
-                }
-                
-                updateToothAppearance(toothNumber, formData.get('condition_type'));
-                showNotification(patientShowI18n.toothUpdatedSuccess, 'success');
-                closeToothModal();
+                window.location.reload();
             } else {
                 const errorText = patientShowI18n.toothUpdateError.replace('{message}', data.message || patientShowI18n.unknown);
                 showNotification(errorText, 'error');
@@ -163,7 +139,18 @@
         });
     }
 
-    // ... resetTooth function ...
+    async function resetTooth() {
+        const form = document.getElementById('toothForm');
+        try {
+            const response = await fetch('<?= base_url('odontogram/reset-tooth') ?>', {
+                method: 'POST', body: new FormData(form)
+            });
+            if (!response.ok || !(await response.json()).success) throw new Error();
+            window.location.reload();
+        } catch (error) {
+            showNotification(patientShowI18n.toothUpdateGenericError, 'error');
+        }
+    }
 
     function showNotification(message, type = 'info') {
         // Create notification element

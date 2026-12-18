@@ -337,10 +337,10 @@ $routes->group('odontogram', ['filter' => ['auth', 'tenant', 'subscription']], f
     $routes->get('(:num)/data', 'Odontogram::getOdontogramData/$1', ['filter' => 'permission:patients,view']);
     $routes->get('(:num)/preview-svg', 'Odontogram::previewSvg/$1', ['filter' => 'permission:patients,view']);
     $routes->post('reset-tooth', 'Odontogram::resetTooth', ['filter' => 'permission:patients,edit']);
-    $routes->get('(:num)/export', 'Odontogram::export/$1', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)/print', 'Odontogram::print/$1', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)/pdf', 'Odontogram::pdf/$1', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)/download-pdf', 'Odontogram::downloadPdf/$1', ['filter' => 'permission:patients,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/export', 'Odontogram::export/$1', ['filter' => 'permission:patients,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Odontogram::print/$1', ['filter' => 'permission:patients,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/pdf', 'Odontogram::pdf/$1', ['filter' => 'permission:patients,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/download-pdf', 'Odontogram::downloadPdf/$1', ['filter' => 'permission:patients,view']);
 });
 
 // Finance routes

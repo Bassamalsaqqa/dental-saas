@@ -345,6 +345,12 @@ class Examination extends BaseController
                 : $fallback;
         }
 
+        try {
+            $chart = $this->odontogramModel->getEffectiveOdontogramForExamination((int) $examination['patient_id'], (int) $id);
+        } catch (\DomainException $error) {
+            $chart = [];
+            $chartInvalid = true;
+        }
         $data = [
             'title' => 'Examination Details - ' . $examination['examination_id'],
             'examination' => $examination,
@@ -356,8 +362,9 @@ class Examination extends BaseController
             'examination_finance_currency_options' => ['ILS', 'USD', 'JOD', 'EUR', 'GBP'],
             'examination_finance_liquidity_options' => $liquidityOptions,
             'signature_enabled' => $signatureEnabled,
-            'odontogram' => $this->odontogramModel->where('clinic_id', $clinicId)->getEffectiveOdontogramForExamination((int) $examination['patient_id'], (int) $examination['id']),
-            'odontogram_stats' => $this->odontogramModel->getOdontogramStats((int) $examination['patient_id'], (int) $examination['id']),
+            'chart_invalid' => $chartInvalid ?? false,
+            'odontogram' => $chart,
+            'odontogram_stats' => $this->odontogramModel->buildStatsFromRows($chart),
             'treatments' => $this->treatmentModel->where('clinic_id', $clinicId)->getTreatmentsByExamination($id),
             'condition_types' => $this->odontogramModel->getConditionTypes(),
             'tooth_positions' => $this->odontogramModel->getToothPositions(),
@@ -597,14 +604,12 @@ class Examination extends BaseController
         $conditionDescription = $this->request->getPost('condition_description');
         $treatmentNotes = $this->request->getPost('treatment_notes');
 
-        // Verify patient ownership
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
-        if (!$patient) {
-            return $this->response->setStatusCode(403)->setJSON(['error' => 'Invalid patient context']);
+        if (!is_string($patientId) || (string) (int) $patientId !== $patientId || (int) $patientId <= 0
+            || !is_string($examinationId) || (string) (int) $examinationId !== $examinationId || (int) $examinationId <= 0
+            || !session('user_id') || !$this->patientModel->where('clinic_id', $clinicId)->find($patientId)
+            || !$this->examinationModel->where(['clinic_id' => $clinicId, 'patient_id' => $patientId])->find($examinationId)) {
+            return $this->response->setStatusCode(403)->setJSON(['error' => 'Invalid visit context']);
         }
-
-        $currentUser = $this->getCurrentUser();
-        $currentUserId = $currentUser ? (int) $currentUser->id : (session()->get('user_id') ? (int) session()->get('user_id') : null);
 
         $conditionData = [
             'clinic_id' => $clinicId,
@@ -612,10 +617,11 @@ class Examination extends BaseController
             'condition_type' => $conditionType,
             'condition_description' => $conditionDescription,
             'treatment_notes' => $treatmentNotes,
-            'treatment_date' => date('Y-m-d'),
-            'treatment_status' => 'completed',
-            'created_by' => $currentUserId
+            'created_by' => (int) session('user_id')
         ];
+        if (!\App\Services\ChartEvidence::valid([['tooth_number' => $toothNumber] + $conditionData])) {
+            return $this->response->setStatusCode(400)->setJSON(['success' => false]);
+        }
 
         if ($this->odontogramModel->updateToothCondition($patientId, $toothNumber, $conditionData)) {
             return $this->response->setJSON(['success' => true, 'message' => 'Tooth condition updated successfully']);

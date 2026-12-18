@@ -3,12 +3,17 @@
 namespace App\Controllers;
 
 use App\Models\OdontogramModel;
+use App\Services\ChartEvidence;
+use App\Services\ClinicalHtmlArchive;
+use App\Services\PlanGuard;
 use App\Models\PatientModel;
 use App\Models\ExaminationModel;
 use CodeIgniter\Exceptions\PageNotFoundException;
 
 class Odontogram extends BaseController
 {
+    use ClinicalPrint;
+
     protected $odontogramModel;
     protected $patientModel;
     protected $examinationModel;
@@ -117,498 +122,208 @@ class Odontogram extends BaseController
         }
     }
 
-    public function index($patientId)
+    private function chart($patientId, $visit)
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-            return redirect()->to('/clinic/select');
+        $clinic = (int) session('active_clinic_id');
+        if (!$clinic || (!is_int($patientId) && !is_string($patientId)) || !preg_match('/^[1-9][0-9]*$/D', (string) $patientId)
+            || (string) (int) $patientId !== (string) $patientId) {
+            throw PageNotFoundException::forPageNotFound();
         }
-
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
-        
+        $patient = $this->patientModel->where('clinic_id', $clinic)->find((int) $patientId);
         if (!$patient) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
+            throw PageNotFoundException::forPageNotFound();
         }
-
-        $examinationId = $this->request->getGet('examination_id');
-        $examinationId = is_numeric($examinationId) ? (int)$examinationId : null;
-        if ($examinationId) {
-            $exam = $this->examinationModel->where('clinic_id', $clinicId)->find($examinationId);
-            if (!$exam || (int)$exam['patient_id'] !== (int)$patientId) {
-                throw new \CodeIgniter\Exceptions\PageNotFoundException('Examination not found');
+        $exam = null;
+        if ($visit !== null) {
+            if (!is_string($visit) || (string) (int) $visit !== $visit || (int) $visit < 1) {
+                throw PageNotFoundException::forPageNotFound();
+            }
+            $exam = $this->examinationModel->where(['clinic_id' => $clinic, 'patient_id' => $patientId])->find((int) $visit);
+            if (!$exam) {
+                throw PageNotFoundException::forPageNotFound();
             }
         }
-
-        $odontogram = $examinationId
-            ? $this->odontogramModel->getEffectiveOdontogramForExamination((int) $patientId, $examinationId)
-            : $this->odontogramModel->getOdontogramByPatient($patientId);
-        $data = [
-            'title' => lang('Studio.chart') . ' · ' . $patient['first_name'] . ' ' . $patient['last_name'],
-            'patient' => $patient,
-            'odontogram' => $odontogram,
-            'condition_types' => $this->odontogramModel->getConditionTypes(),
-            'tooth_positions' => $this->odontogramModel->getToothPositions(),
-            'stats' => $this->odontogramModel->buildStatsFromRows($odontogram),
-            'examination_id' => $examinationId,
-            'examination' => $examinationId ? $exam : null,
-            'return_to' => $this->sanitizeInternalReturnTo(
-                $this->request->getGet('return_to'),
-                ['patient', 'patients', 'examination', 'odontogram']
-            )
+        try {
+            $rows = $exam
+                ? $this->odontogramModel->getEffectiveOdontogramForExamination((int) $patientId, (int) $visit)
+                : $this->odontogramModel->getOdontogramByPatient($patientId);
+            if (!ChartEvidence::valid($rows)) {
+                throw new \DomainException();
+            }
+        } catch (\DomainException $error) {
+            return $this->response->noCache()->setStatusCode(409)->setJSON(['error' => lang('Studio.chartConflict')]);
+        }
+        return [
+            'clinic_id' => $clinic, 'patient' => $patient, 'examination' => $exam,
+            'examination_id' => $exam ? (int) $visit : null, 'odontogram' => $rows,
+            'stats' => $this->odontogramModel->buildStatsFromRows($rows),
+            'condition_types' => ChartEvidence::labels(),
         ];
+    }
 
+    public function index($patientId)
+    {
+        $data = $this->chart($patientId, $this->request->getGet('examination_id'));
+        if (!is_array($data)) {
+            return $data;
+        }
+        $patient = $data['patient'];
+        $data['title'] = lang('Studio.chart') . ' · ' . $patient['first_name'] . ' ' . $patient['last_name'];
+        $data['return_to'] = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'),
+            ['patient', 'patients', 'examination', 'odontogram']);
         return $this->view('odontogram/index', $data);
+    }
+
+    private function writeContext()
+    {
+        $visit = $this->request->getPost('examination_id');
+        $tooth = $this->request->getPost('tooth_number');
+        if (!is_string($tooth) || !preg_match('/^[1-9][0-9]?$/D', $tooth) || $tooth > 32 || !session('user_id')) {
+            return $this->response->setStatusCode(400)->setJSON(['success' => false]);
+        }
+        return $this->chart($this->request->getPost('patient_id'), $visit === '' ? null : $visit);
     }
 
     public function updateTooth()
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-            return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
+        $data = $this->writeContext();
+        if (!is_array($data)) {
+            return $data;
         }
-
-        $patientId = $this->request->getPost('patient_id');
-        $examinationId = $this->request->getPost('examination_id');
-        
-        // Verify patient ownership
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
-        if (!$patient) {
-             return $this->response->setStatusCode(403)->setJSON(['error' => 'Invalid patient']);
+        $values = $this->request->getPost(['condition_type', 'condition_description', 'treatment_notes', 'treatment_status']);
+        $values['examination_id'] = $data['examination_id'];
+        $values['created_by'] = (int) session('user_id');
+        if (($values['treatment_status'] ?? '') === '') {
+            $values['treatment_status'] = null;
         }
-
-        $examinationId = is_numeric($examinationId) ? (int)$examinationId : null;
-        if ($examinationId) {
-            $exam = $this->examinationModel->where('clinic_id', $clinicId)->find($examinationId);
-            if (!$exam || (int)$exam['patient_id'] !== (int)$patientId) {
-                return $this->response->setStatusCode(403)->setJSON(['error' => 'Invalid examination']);
-            }
+        $tooth = $this->request->getPost('tooth_number');
+        if (!ChartEvidence::valid([['tooth_number' => $tooth] + $values])) {
+            return $this->response->setStatusCode(400)->setJSON(['success' => false]);
         }
-
-        $toothNumber = $this->request->getPost('tooth_number');
-        $conditionType = $this->request->getPost('condition_type');
-        $conditionDescription = $this->request->getPost('condition_description');
-        $treatmentNotes = $this->request->getPost('treatment_notes');
-        $treatmentStatus = $this->request->getPost('treatment_status');
-
-        $currentUser = $this->getCurrentUser();
-        $conditionData = [
-            'examination_id' => $examinationId,
-            'condition_type' => $conditionType,
-            'condition_description' => $conditionDescription,
-            'treatment_notes' => $treatmentNotes,
-            'treatment_date' => date('Y-m-d'),
-            'treatment_status' => $treatmentStatus,
-            'created_by' => $currentUser ? $currentUser->id : 1
-        ];
-
-        if ($this->odontogramModel->updateToothCondition($patientId, $toothNumber, $conditionData)) {
-            return $this->response->setJSON(['success' => true, 'message' => 'Tooth condition updated successfully']);
-        } else {
-            return $this->response->setJSON(['success' => false, 'message' => 'Failed to update tooth condition']);
-        }
-    }
-
-    public function getToothCondition()
-    {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-            return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
-        }
-
-        $patientId = $this->request->getGet('patient_id');
-        $examinationId = $this->request->getGet('examination_id');
-        
-        // Verify patient ownership
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
-        if (!$patient) {
-             return $this->response->setStatusCode(403)->setJSON(['error' => 'Invalid patient']);
-        }
-
-        $toothNumber = $this->request->getGet('tooth_number');
-
-        $examinationId = is_numeric($examinationId) ? (int)$examinationId : null;
-        if ($examinationId) {
-            $exam = $this->examinationModel->where('clinic_id', $clinicId)->find($examinationId);
-            if (!$exam || (int)$exam['patient_id'] !== (int)$patientId) {
-                return $this->response->setStatusCode(403)->setJSON(['error' => 'Invalid examination']);
-            }
-        }
-
-        $condition = $examinationId
-            ? $this->odontogramModel->getEffectiveToothCondition((int) $patientId, (int) $toothNumber, $examinationId)
-            : $this->odontogramModel->getToothCondition($patientId, $toothNumber);
-        
-        return $this->response->setJSON($condition);
-    }
-
-    public function getOdontogramData($patientId)
-    {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-            return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
-        }
-
-        // Verify patient ownership
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
-        if (!$patient) {
-             return $this->response->setStatusCode(403)->setJSON(['error' => 'Invalid patient']);
-        }
-
-        $odontogram = $this->odontogramModel->getOdontogramByPatient($patientId);
-        $stats = $this->odontogramModel->buildStatsFromRows($odontogram);
-        
-        $data = [
-            'odontogram' => $odontogram,
-            'stats' => $stats
-        ];
-
-        return $this->response->setJSON($data);
-    }
-
-    public function previewSvg($patientId)
-    {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-            return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
-        }
-
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
-        if (!$patient) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
-        }
-
-        $odontogram = $this->odontogramModel->getOdontogramByPatient($patientId);
-        $svgPath = APPPATH . 'Views/odontogram/odontogram.svg';
-        if (!is_file($svgPath)) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Odontogram template not found');
-        }
-
-        $svgContent = preg_replace('/<\?xml.*?\?>/i', '', (string) file_get_contents($svgPath), 1);
-        $conditionColors = [
-            'cavity' => '#fbbf24',
-            'filling' => '#3b82f6',
-            'crown' => '#a855f7',
-            'root_canal' => '#ec4899',
-            'extracted' => '#ef4444',
-            'implant' => '#6366f1',
-            'bridge' => '#0ea5e9',
-            'partial_denture' => '#f97316',
-            'full_denture' => '#f59e0b',
-            'other' => '#6b7280',
-        ];
-
-        $dom = new \DOMDocument();
-        $dom->preserveWhiteSpace = true;
-        $dom->formatOutput = false;
-        $previous = libxml_use_internal_errors(true);
-
-        if (!$dom->loadXML($svgContent)) {
-            libxml_clear_errors();
-            libxml_use_internal_errors($previous);
-            throw new \RuntimeException('Failed to load odontogram SVG');
-        }
-
-        libxml_clear_errors();
-        libxml_use_internal_errors($previous);
-
-        $xpath = new \DOMXPath($dom);
-        foreach ($odontogram as $tooth) {
-            $toothNumber = (int) ($tooth['tooth_number'] ?? 0);
-            if ($toothNumber <= 0) {
-                continue;
-            }
-
-            $condition = $tooth['condition_type'] ?? 'healthy';
-            $group = $xpath->query("//*[@id='tooth-{$toothNumber}']")->item(0);
-            if (!$group) {
-                continue;
-            }
-
-            $overlays = $xpath->query(".//*[contains(concat(' ', normalize-space(@class), ' '), ' tooth-overlay ')]", $group);
-
-            if ($overlays->length === 0) {
-                $base = null;
-                $directPaths = $xpath->query("./*[local-name()='path']", $group);
-                foreach ($directPaths as $path) {
-                    $fill = strtolower(trim($path->getAttribute('fill')));
-                    if ($fill !== '' && $fill !== 'none' && $fill !== 'transparent') {
-                        $base = $path;
-                        break;
-                    }
-                }
-
-                if (!$base) {
-                    $anyPaths = $xpath->query(".//*[local-name()='path']", $group);
-                    foreach ($anyPaths as $path) {
-                        $fill = strtolower(trim($path->getAttribute('fill')));
-                        if ($fill !== '' && $fill !== 'none' && $fill !== 'transparent') {
-                            $base = $path;
-                            break;
-                        }
-                    }
-                }
-
-                if ($base) {
-                    $overlay = $base->cloneNode(true);
-                    if ($overlay instanceof \DOMElement) {
-                        $overlay->removeAttribute('id');
-                        $overlay->setAttribute('class', 'tooth-overlay');
-                        $overlay->setAttribute('fill', 'transparent');
-                        $overlay->setAttribute('opacity', '0');
-                        $group->appendChild($overlay);
-                        $overlays = $xpath->query(".//*[contains(concat(' ', normalize-space(@class), ' '), ' tooth-overlay ')]", $group);
-                    }
-                }
-            }
-
-            if ($overlays->length === 0) {
-                continue;
-            }
-
-            if (!$condition || $condition === 'healthy') {
-                foreach ($overlays as $overlay) {
-                    $overlay->setAttribute('fill', 'transparent');
-                    $overlay->setAttribute('opacity', '0');
-                }
-                continue;
-            }
-
-            $color = $conditionColors[$condition] ?? '#6b7280';
-            foreach ($overlays as $overlay) {
-                $overlay->setAttribute('fill', $color);
-                $overlay->setAttribute('opacity', '0.28');
-            }
-        }
-
-        $svg = $dom->documentElement;
-        if ($svg instanceof \DOMElement) {
-            $style = $dom->createElement('style', '.tooth-overlay{mix-blend-mode:multiply;pointer-events:none;}');
-            $svg->insertBefore($style, $svg->firstChild);
-        }
-
-        return $this->response
-            ->setHeader('Content-Type', 'image/svg+xml; charset=UTF-8')
-            ->setBody((string) preg_replace('/<\?xml.*?\?>/i', '', $dom->saveXML($dom->documentElement), 1));
+        $saved = $this->odontogramModel->updateToothCondition($data['patient']['id'], $tooth, $values);
+        return $this->response->setJSON(['success' => (bool) $saved]);
     }
 
     public function resetTooth()
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-            return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
+        $data = $this->writeContext();
+        if (!is_array($data)) {
+            return $data;
         }
-
-        $patientId = $this->request->getPost('patient_id');
-        $examinationId = $this->request->getPost('examination_id');
-        
-        // Verify patient ownership
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
-        if (!$patient) {
-             return $this->response->setStatusCode(403)->setJSON(['error' => 'Invalid patient']);
-        }
-
-        $toothNumber = $this->request->getPost('tooth_number');
-
-        $examinationId = is_numeric($examinationId) ? (int)$examinationId : null;
-        if ($examinationId) {
-            $exam = $this->examinationModel->where('clinic_id', $clinicId)->find($examinationId);
-            if (!$exam || (int)$exam['patient_id'] !== (int)$patientId) {
-                return $this->response->setStatusCode(403)->setJSON(['error' => 'Invalid examination']);
-            }
-        }
-
-        $condition = $this->odontogramModel->getToothCondition($patientId, $toothNumber, $examinationId);
-        
-        if ($condition) {
-            if ($this->odontogramModel->delete($condition['id'])) {
-                return $this->response->setJSON(['success' => true, 'message' => 'Tooth condition reset successfully']);
-            } else {
-                return $this->response->setJSON(['success' => false, 'message' => 'Failed to reset tooth condition']);
-            }
-        } else {
-            return $this->response->setJSON(['success' => true, 'message' => 'Tooth is already healthy']);
-        }
+        $row = $this->odontogramModel->getToothCondition($data['patient']['id'],
+            $this->request->getPost('tooth_number'), $data['examination_id']);
+        return $this->response->setJSON(['success' => !$row || $this->odontogramModel->delete($row['id'])]);
     }
 
-    public function export($patientId)
+    public function getToothCondition()
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-             return redirect()->to('/clinic/select');
+        $data = $this->chart($this->request->getGet('patient_id'), $this->request->getGet('examination_id'));
+        if (!is_array($data)) {
+            return $data;
         }
-
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
-        
-        if (!$patient) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
+        $key = $this->request->getGet('tooth_number');
+        if (!is_string($key) || !preg_match('/^[1-9][0-9]?$/D', $key) || $key > 32) {
+            return $this->response->setStatusCode(400)->setJSON(['success' => false]);
         }
+        return $this->response->noCache()->setJSON(array_column($data['odontogram'], null, 'tooth_number')[$key] ?? null);
+    }
 
-        $odontogram = $this->odontogramModel->getOdontogramByPatient($patientId);
-        $stats = $this->odontogramModel->buildStatsFromRows($odontogram);
+    public function getOdontogramData($patientId)
+    {
+        $data = $this->chart($patientId, $this->request->getGet('examination_id'));
+        if (!is_array($data)) {
+            return $data;
+        }
+        $patient = $data['patient'];
+        unset($data['examination'], $data['condition_types']);
+        $data['patient'] = ['id' => (int) $patientId, 'name' => trim($patient['first_name'].' '.$patient['last_name']),
+            'patient_id' => $patient['patient_id']];
+        $data['scope'] = $data['examination_id'] ? 'current_visit' : 'current_baseline';
+        return $this->response->noCache()->setJSON($data);
+    }
 
-        $data = [
-            'patient' => $patient,
-            'odontogram' => $odontogram,
-            'stats' => $stats,
-            'condition_types' => $this->odontogramModel->getConditionTypes(),
-            'clinic' => settings()->getClinicInfo()
-        ];
-
-        $html = view('odontogram/export', $data);
-        
-        // Persist artifact
-        $fileName = 'odontogram_export_' . ($patient['patient_id'] ?? $patientId) . '.html';
-        $this->storageService->storeExport(
-            $html, 
-            $fileName, 
-            'text/html', 
-            $clinicId, 
-            'patient', 
-            $patientId, 
-            'odontogram_export'
-        );
-
-        return $this->response
-            ->setHeader('Content-Type', 'text/html')
-            ->setBody($html);
+    public function previewSvg($patientId)
+    {
+        $data = $this->chart($patientId, $this->request->getGet('examination_id'));
+        if (!is_array($data)) {
+            return $data;
+        }
+        $svg = ChartEvidence::preview($data['odontogram']);
+        if (!$svg) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+        return $this->response->noCache()->setContentType('image/svg+xml')->setBody($svg);
     }
 
     public function print($patientId)
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-             return redirect()->to('/clinic/select');
-        }
+        return $this->outputChart($patientId, 'print');
+    }
 
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
-        
-        if (!$patient) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
-        }
-
-        $odontogram = $this->odontogramModel->getOdontogramByPatient($patientId);
-        $stats = $this->odontogramModel->buildStatsFromRows($odontogram);
-
-        $data = [
-            'patient' => $patient,
-            'odontogram' => $odontogram,
-            'stats' => $stats,
-            'condition_types' => $this->odontogramModel->getConditionTypes(),
-            'clinic' => settings()->getClinicInfo()
-        ];
-
-        $html = view('odontogram/print', $data);
-        
-        // Persist artifact
-        $fileName = 'odontogram_print_' . ($patient['patient_id'] ?? $patientId) . '.html';
-        $this->persistPrintArtifact($html, $fileName, 'text/html', $clinicId, $patientId);
-
-        return $this->response
-            ->setHeader('Content-Type', 'text/html')
-            ->setBody($html);
+    public function export($patientId)
+    {
+        return $this->outputChart($patientId, 'export');
     }
 
     public function pdf($patientId)
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-             return redirect()->to('/clinic/select');
-        }
-
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
-        
-        if (!$patient) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
-        }
-
-        $odontogram = $this->odontogramModel->getOdontogramByPatient($patientId);
-        $stats = $this->odontogramModel->buildStatsFromRows($odontogram);
-
-        $data = [
-            'patient' => $patient,
-            'odontogram' => $odontogram,
-            'stats' => $stats,
-            'condition_types' => $this->odontogramModel->getConditionTypes(),
-            'clinic' => settings()->getClinicInfo()
-        ];
-
-        $html = view('odontogram/pdf', $data);
-        
-        // Persist artifact
-        $fileName = 'odontogram_' . ($patient['patient_id'] ?? $patientId) . '.pdf';
-        $this->storageService->storeExport(
-            $html, 
-            $fileName, 
-            'application/pdf', 
-            $clinicId, 
-            'patient', 
-            $patientId, 
-            'odontogram_pdf'
-        );
-
-        return $this->response
-            ->setHeader('Content-Type', 'application/pdf')
-            ->setBody($html);
+        return $this->outputChart($patientId, 'pdf');
     }
 
     public function downloadPdf($patientId)
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-             return redirect()->to('/clinic/select');
-        }
-
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
-        
-        if (!$patient) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
-        }
-
-        $odontogram = $this->odontogramModel->getOdontogramByPatient($patientId);
-        $stats = $this->odontogramModel->buildStatsFromRows($odontogram);
-
-        $data = [
-            'patient' => $patient,
-            'odontogram' => $odontogram,
-            'stats' => $stats,
-            'condition_types' => $this->odontogramModel->getConditionTypes(),
-            'clinic' => settings()->getClinicInfo()
-        ];
-
-        // Generate HTML content for PDF
-        $html = view('odontogram/pdf', $data);
-        
-        // Persist artifact
-        $filename = 'odontogram_' . $patient['patient_id'] . '_' . date('Y-m-d') . '.pdf';
-        $attachment = $this->storageService->storeExport(
-            $html, 
-            $filename, 
-            'application/pdf', 
-            $clinicId, 
-            'patient', 
-            $patientId, 
-            'odontogram_pdf_download'
-        );
-        
-        return redirect()->to(base_url('file/download/' . $attachment['id']));
+        return $this->outputChart($patientId, 'download-pdf');
     }
 
-    private function persistPrintArtifact(string $html, string $fileName, string $mimeType, int $clinicId, int $patientId)
+    private function outputChart($patientId, string $action)
     {
-        try {
-            $this->storageService->storeExport(
-                $html,
-                $fileName,
-                $mimeType,
-                $clinicId,
-                'patient',
-                $patientId,
-                'odontogram_print'
-            );
-        } catch (PageNotFoundException $e) {
-            log_message('warning', 'Odontogram print export blocked: ' . $e->getMessage());
-        } catch (\Exception $e) {
-            log_message('error', 'Odontogram print export failed: ' . $e->getMessage());
+        $actor = (int) session('user_id');
+        if (!$actor || !$this->hasPermission('patients', 'view')) {
+            return $this->response->setStatusCode(403);
         }
+        $visitQuery = $this->request->getGet('examination_id');
+        $visitBody = $this->request->getPost('examination_id');
+        if ($visitBody !== null && $visitQuery !== null && $visitBody !== $visitQuery) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+        $data = $this->chart($patientId, $visitQuery ?? $visitBody);
+        if (!is_array($data)) {
+            return $data;
+        }
+        $clinic = $data['clinic_id'];
+        $id = (int) $patientId;
+        $visit = $data['examination_id'];
+        $response = $this->response->noCache()->setContentType('text/html');
+        if (!$this->request->is('post')) {
+            $data['action'] = $action;
+            return $response->setBody(view('odontogram/confirm', $data));
+        }
+        $key = $this->request->getPost('print_request');
+        if (!is_string($key) || !preg_match('/^[a-f0-9]{32}$/D', $key)) {
+            return $response->setStatusCode(400);
+        }
+        $purpose = $action === 'download-pdf' ? 'odontogram_pdf_download' : 'odontogram_' . $action;
+        $name = $purpose . '_' . $id . ($visit ? '_visit_' . $visit : '') . '.html';
+        $view = match ($action) {
+            'print' => 'print', 'export' => 'export', default => 'pdf',
+        };
+        $render = fn() => view('odontogram/' . $view, $data + [
+            'svg' => ChartEvidence::preview($data['odontogram']), 'clinic' => settings()->getClinicInfo(),
+        ]);
+        if ($action === 'print') {
+            return $this->printDocument($render(), $name, $clinic, 'patient', $id, $purpose);
+        }
+        try {
+            (new PlanGuard())->assertFeature($clinic, 'exports.enabled');
+            $archive = (new ClinicalHtmlArchive($this->storageService))->deliver($key, $clinic, $actor,
+                'patient', $id, $purpose, $name, ['examination_id' => $visit], $render);
+        } catch (\Throwable $error) {
+            log_message('warning', 'Chart export unavailable for patient {id}', ['id' => $id]);
+            return $response->setStatusCode(409)->setBody(esc(lang('Studio.chartOutputError')));
+        }
+        if ($action === 'download-pdf') {
+            return redirect()->to(base_url('file/download/' . $archive['id']));
+        }
+        return $response->setBody($archive['html']);
     }
 }
