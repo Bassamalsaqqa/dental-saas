@@ -442,7 +442,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'transaction_date'=>'2026-11-01','created_by'=>$this->actor]);
         $foreign = $this->db->insertID();
         $chosen = array_slice($ids,0,601);
-        $raw = array_merge(array_reverse($chosen),range($foreign,$foreign+9000),$chosen);
+        $this->db->table('finances')->where('id',$ids[601])->update(['payment_status'=>'paid']);
+        $this->db->table('finances')->where('id',$ids[602])->update(['transaction_date'=>'2026-11-02']);
+        $raw = array_merge(array_reverse($chosen),range($foreign,$foreign+9000),$chosen,[$ids[601],$ids[602],PHP_INT_MAX]);
         $selected = ['ids'=>implode(',', $raw),'export_request'=>bin2hex(random_bytes(16)),
             'start_date'=>'2026-11-01','end_date'=>'2026-11-01','status'=>'pending','include_all_events'=>'0',csrf_token()=>csrf_hash()];
         foreach (['0','01','1,','1,,2','-1','1x',PHP_INT_MAX.'0'] as $bad) {
@@ -781,7 +783,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $check(true);
         $this->db->table('finances')->where('id',$id)->update(['patient_id'=>$this->patient]);
         $check(true);
-        $this->db->table('patients')->where('id',$this->patient)->update(['deleted_at'=>'2026-11-20 12:00:00']);
+        $this->db->table('patients')->where('id',$this->patient)->update(['clinic_id'=>$this->otherClinic]);
+        $check(false);
+        $this->db->table('patients')->where('id',$this->patient)->update(['clinic_id'=>$this->clinic,'deleted_at'=>'2026-11-20 12:00:00']);
         $check(false);
         $this->db->table('finances')->where('id',$id)->update(['patient_id'=>null,'deleted_at'=>'2026-11-20 12:00:00']);
         $check(false);
@@ -2026,6 +2030,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->clinic, 'supplier', $supplier, '2026-10-01', '2026-10-31', 'ILS'
         );
         self::assertSame(190.0, $statement['totals']['ILS']['closing']);
+        $permission = $this->db->table('permissions')->where(['module'=>'inventory','action'=>'view'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        $this->login();
         $legacy = $bills[1]['id'];
         $open = $bills[2]['id'];
         $this->db->table('finances')->where('id',$legacy)->update([
@@ -2039,6 +2046,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $actions = array_column($rows,'can_record_payment','id');
             self::assertSame($eligible,$actions[$legacy]);
             self::assertTrue($actions[$open]);
+            $page = $this->get('/inventory/suppliers/'.$supplier);
+            $page->assertOK();
+            foreach (['data-supplier-pay','data-supplier-paid'] as $action) {
+                self::assertSame($eligible,str_contains($page->getBody(),$action.'="'.$legacy.'"'));
+                self::assertStringContainsString($action.'="'.$open.'"',$page->getBody());
+            }
             foreach (['2026-10-31','9999-12-31'] as $end) {
                 $statement = (new \App\Services\FinanceStatementReadService($this->db))->statement(
                     $this->clinic,'supplier',$supplier,'2026-10-01',$end,'ILS',true
@@ -2049,6 +2062,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             }
         };
         $check(false);
+        $this->db->table('finances')->where('id',$open)->update(['payment_status'=>'cancelled']);
+        $page = $this->get('/inventory/suppliers/'.$supplier);
+        $page->assertOK();
+        self::assertStringNotContainsString('id="supplierPaymentModal"',$page->getBody());
+        $this->db->table('finances')->where('id',$open)->update(['payment_status'=>'pending']);
         $this->db->table('finances')->where('id',$legacy)->update(['payment_status'=>'paid','amount_paid'=>110,'balance_due'=>0]);
         $this->db->table('finance_payments')->insert(['clinic_id'=>$this->clinic,'finance_id'=>$legacy,
             'amount'=>40,'type'=>'payment','payment_method'=>'cash','payment_date'=>'2026-10-26',

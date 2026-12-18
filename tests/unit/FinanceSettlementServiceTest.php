@@ -166,6 +166,13 @@ class FinanceSettlementServiceTest extends CIUnitTestCase
         $this->assertSame(100.00, $stateClean['remaining_base']);
         $this->assertFalse($stateClean['has_ledger']);
 
+        foreach (['pending','overdue','unpaid',null] as $status) {
+            $expense = ['payment_status'=>$status,'balance_due'=>0,'transaction_type'=>'expense'] + $cleanDoc;
+            $display = \App\Services\FinanceDocumentSummary::expense($expense, [], 100, 'ILS');
+            self::assertEquals(100,$display['due']);
+            self::assertSame(100.0,$service->getLockedSettlementState(1,$expense)['remaining_base']);
+        }
+
         // Fully discounted zero-total clean invoice
         $zeroDoc = [
             'id' => 102,
