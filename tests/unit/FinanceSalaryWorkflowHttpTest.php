@@ -3419,15 +3419,16 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $post = ['description'=>'Must roll back','patient_id'=>$this->patient,
             'treatment_type'=>'comprehensive_oral_evaluation','start_date'=>date('Y-m-d'),'estimated_duration'=>30,
             'charge_quantity'=>'1','charge_unit_price'=>'42','charge_currency'=>'ILS'];
-        foreach (['before','after'] as $when) {
+        foreach (['before'=>null,'source_entity_id'=>null,'gross_amount'=>801,'net_production_amount'=>802,
+            'charge_date'=>'2024-02-29','adjustment_amount'=>7] as $when=>$fault) {
             $db->table('clinical_charge_lines')->where('id',$line)->update(['source_entity_id'=>$when === 'before' ? null : $id]);
             $before = $this->stockEvidence($probe);
-            foreach (['0','1'] as $enabled) {
+            foreach (in_array($when,['before','source_entity_id'],true) ? ['0','1'] : ['1'] as $enabled) {
                 $hit = false;
-                $listener = static function ($query) use (&$hit,$db,$line,$when) {
-                    if ($when === 'after' && !$hit && preg_match('/^UPDATE .?clinical_charge_lines/i',(string) $query)) {
+                $listener = static function ($query) use (&$hit,$db,$line,$when,$fault) {
+                    if ($when !== 'before' && !$hit && preg_match('/^UPDATE .?clinical_charge_lines/i',(string) $query)) {
                         $hit = true;
-                        $db->table('clinical_charge_lines')->where('id',$line)->update(['source_entity_id'=>null]);
+                        $db->table('clinical_charge_lines')->where('id',$line)->update([$when=>$fault]);
                     }
                 };
                 \CodeIgniter\Events\Events::on('DBQuery',$listener);
@@ -3436,7 +3437,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 } finally {
                     \CodeIgniter\Events\Events::removeListener('DBQuery',$listener);
                 }
-                self::assertSame($when === 'after',$hit);
+                self::assertSame($when !== 'before',$hit);
                 self::assertSame($before,$this->stockEvidence($probe));
             }
         }
