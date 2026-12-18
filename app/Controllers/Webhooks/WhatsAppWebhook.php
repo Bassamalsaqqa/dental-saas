@@ -114,7 +114,13 @@ class WhatsAppWebhook extends BaseController
         ];
 
         foreach ($this->extractEvents($payload) as $event) {
-            if (!$this->journalEvent($event)) {
+            try {
+                $inserted = $this->journalEvent($event);
+            } catch (\Throwable) {
+                log_message('error', 'WHATSAPP_WEBHOOK_JOURNAL_FAILED');
+                return $this->response->setStatusCode(503)->setJSON(['error' => 'WEBHOOK_JOURNAL_UNAVAILABLE']);
+            }
+            if (!$inserted) {
                 $summary['duplicates']++;
                 continue;
             }
@@ -234,22 +240,12 @@ class WhatsAppWebhook extends BaseController
 
     private function journalEvent(array $event): bool
     {
-        try {
-            $this->eventModel->insert([
-                'provider_event_id' => (string) $event['provider_event_id'],
-                'event_type' => (string) $event['event_type'],
-                'payload_json' => json_encode($event['payload']),
-                'processed_at' => null,
-            ]);
-            return true;
-        } catch (\Throwable $e) {
-            // Duplicate webhook deliveries should be idempotent due to unique key.
-            if (stripos($e->getMessage(), 'Duplicate entry') !== false) {
-                return false;
-            }
-
-            throw $e;
-        }
+        return $this->eventModel->insertOnce([
+            'provider_event_id' => (string) $event['provider_event_id'],
+            'event_type' => (string) $event['event_type'],
+            'payload_json' => json_encode($event['payload'], JSON_THROW_ON_ERROR),
+            'processed_at' => null,
+        ]);
     }
 
     private function isValidWebhookSignature(string $rawBody, string $signature, string $appSecret): bool
