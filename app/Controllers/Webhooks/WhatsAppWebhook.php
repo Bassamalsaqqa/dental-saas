@@ -357,12 +357,18 @@ class WhatsAppWebhook extends BaseController
 
         $this->upsertPatientIdentityFromWebhookPayload($channelClinic, $this->extractIdentitySnapshot($event['payload']));
         $current = $attempt['status'];
+        // Preserve terminal read evidence even when the parent still needs stale recovery.
+        if ($notificationTargetStatus === 'failed' && $current === 'read') {
+            return true;
+        }
         if (isset(self::RECEIPT_RANK[$status]) && (self::RECEIPT_RANK[$current] ?? 0) >= self::RECEIPT_RANK[$status]) {
             // A delayed success can still repair a parent left processing.
             $notificationTargetStatus = $current;
         } else {
             if (isset(self::RECEIPT_RANK[$status])) {
                 $attemptModel->whereNotIn('status', self::receiptsAtOrAbove($status));
+            } else {
+                $attemptModel->where('status !=', 'read');
             }
             $attemptModel->where('clinic_id', $clinicId)->where('notification_id', $notificationId)
                 ->where('channel_type', 'whatsapp')->where('provider_message_id', $providerMessageId)
@@ -408,6 +414,7 @@ class WhatsAppWebhook extends BaseController
         } elseif ($targetStatus === 'failed') {
             // Do not downgrade a read notification.
             if ($current !== 'read') {
+                $notificationModel->where('status !=', 'read');
                 $update = [
                     'status' => 'failed',
                     'failure_reason' => substr('WA_WEBHOOK_FAILED:' . ($errorCode ?: 'UNKNOWN'), 0, 100),

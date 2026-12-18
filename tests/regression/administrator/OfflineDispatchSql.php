@@ -614,8 +614,9 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $delivered = $ledger($receipts['delivered']);
         $message = $delivered[1][0]['provider_message_id'];
         $charged = $usage(1);
-        foreach (['read', 'delivered', 'sent', 'sent'] as $late) {
+        foreach (['read', 'delivered', 'sent', 'sent', 'failed', 'undelivered'] as $late) {
             self::assertTrue($callback($read[1][0]['provider_message_id'], $late));
+            $deny($receipts['read'], 1, RuntimeException::class);
             self::assertSame($read, $ledger($receipts['read']));
             self::assertSame($delivered, $ledger($receipts['delivered']));
         }
@@ -662,6 +663,17 @@ final class OfflineDispatchSql extends CIUnitTestCase
         };
         (new ReflectionProperty($webhook, 'notificationModel'))->setValue($webhook, $model);
         $claim = ['status' => 'processing', 'locked_by' => 'original', 'locked_at' => '2001-01-01 00:00:00'];
+        // A delayed failure must leave a stale claim recoverable from its read receipt.
+        foreach (['failed', 'undelivered'] as $failure) {
+            self::assertTrue($db->table('notifications')->where('id', $read[0]['id'])->update($claim));
+            self::assertTrue($callback($read[1][0]['provider_message_id'], $failure));
+            self::assertSame([array_replace($read[0], $claim), $read[1]], $ledger($receipts['read']));
+            $recovery = $dispatcher->dispatchPendingForClinic(1, 'whatsapp');
+            self::assertSame([1, 0, 0], [$recovery['skipped_claim'], $recovery['sent'], $recovery['attempts_created']]);
+            self::assertSame($read, $ledger($receipts['read']));
+            $deny($receipts['read'], 1, RuntimeException::class);
+        }
+
         // Dispatch finishes between the webhook's parent read and guarded write.
         $model->replacement = ['status' => 'sent', 'locked_by' => null, 'locked_at' => null];
         self::assertTrue($db->table('notifications')->where('id', $read[0]['id'])->update($claim));
