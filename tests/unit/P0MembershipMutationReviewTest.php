@@ -773,6 +773,76 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         return json_decode($event['metadata_json'] ?? '[]', true, 512, JSON_THROW_ON_ERROR);
     }
 
+    public static function administratorWrites(): array
+    {
+        return [['assign'], ['replace']];
+    }
+
+    #[DataProvider('administratorWrites')]
+    public function testAdministratorAuditRollback(string $operation): void
+    {
+        $clinic = $this->clinicA;
+        $operator = $this->platformOperator();
+        $candidate = $this->user('candidate');
+        $this->member($clinic, $candidate, $this->staffRole);
+        $reader = Database::connect('tests', false);
+        self::assertNotSame($this->db, $reader);
+        $service = new class extends ClinicAdminLifecycleService {
+            public function useAudit(ControlPlaneAuditService $audit): void
+            {
+                $this->auditService = $audit;
+            }
+        };
+        $replace = $operation === 'replace';
+        if ($replace) {
+            self::assertTrue($service->assignAdministrator($clinic, $this->target, $operator)['success']);
+        }
+        $before = $this->adminSnapshot($reader, $operator);
+        $audit = new class extends ControlPlaneAuditService {
+            public \Closure $observe;
+
+            public function logEvent(string $eventType, array $context = [], bool $failClosed = false): bool
+            {
+                parent::logEvent($eventType, $context, $failClosed);
+                ($this->observe)($failClosed);
+                throw new \RuntimeException('Synthetic failure after administrator audit insert');
+            }
+        };
+        // Inspect outside the service catch block so it cannot swallow an assertion failure.
+        $observed = null;
+        $audit->observe = function (bool $strict) use (&$observed, $reader, $operator): void {
+            $observed = [$strict, $this->db->transDepth, $this->adminSnapshot($this->db, $operator),
+                $this->adminSnapshot($reader, $operator)];
+        };
+        $service->useAudit($audit);
+        $result = $replace
+            ? $service->replaceAdministrator($clinic, $candidate, $operator, 'demote_to_staff', expectedCurrentAdminUserId: $this->target)
+            : $service->assignAdministrator($clinic, $candidate, $operator);
+        self::assertFalse($result['success']);
+        self::assertSame('system_error', $result['code']);
+        self::assertNotNull($observed);
+        [$strict, $depth, $pending, $visible] = $observed;
+        self::assertTrue($strict);
+        self::assertSame(1, $depth);
+        self::assertSame($before, $visible);
+        $this->assertAdminEvent($before, $pending, $operator, $replace ? 'clinic_admin_replaced' : 'clinic_admin_assigned',
+            "/controlplane/clinics/$clinic/admin/$operation", 'POST');
+        self::assertCount(1, $pending['settings']);
+        self::assertSame((string) $candidate, $pending['settings'][0]['setting_value']);
+        $roles = [];
+        foreach ($pending['members'] as $row) {
+            if ((int) $row['clinic_id'] === $clinic) {
+                $roles[(int) $row['user_id']] = (int) $row['role_id'];
+            }
+        }
+        self::assertSame((int) $service->resolveAdminRole()['id'], $roles[$candidate]);
+        self::assertSame($replace ? (int) $service->resolveStaffRole()['id'] : $this->staffRole, $roles[$this->target]);
+        self::assertSame(0, $this->db->transDepth);
+        self::assertSame($before, $this->adminSnapshot($reader, $operator));
+        self::assertSame($before, $this->adminSnapshot($this->db, $operator));
+        $reader->close();
+    }
+
     private function signedIn(int $user, int $clinic): array
     {
         $membership = $this->membership($clinic, $user);
