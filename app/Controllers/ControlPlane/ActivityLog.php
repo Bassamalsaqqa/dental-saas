@@ -100,7 +100,7 @@ class ActivityLog extends BaseController
             'Route',
             'IP Address',
             'User Agent'
-        ]);
+        ], ',', '"', '');
 
         foreach ($rows as $row) {
             $userName = trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''));
@@ -114,7 +114,7 @@ class ActivityLog extends BaseController
                 $row['route'] ?? '',
                 $row['ip'] ?? '',
                 $row['user_agent'] ?? ''
-            ]);
+            ], ',', '"', '');
         }
 
         rewind($handle);
