@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'patientLinked' => 'This treatment has an invoice or recorded stock usage. Keep it with the original patient.',
     'end_date' => 'End date',
     'created' => 'Treatment saved.',
     'updated' => 'Treatment updated.',

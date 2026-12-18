@@ -3064,6 +3064,87 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertNull($mixed['events'][0]['exchange_rate']);
     }
 
+    private function grantClinicalEdit(): void
+    {
+        foreach (['treatments','inventory'] as $module) {
+            $permission = $this->db->table('permissions')->where(['module'=>$module,'action'=>'edit'])->get()->getRow('id');
+            $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        }
+        $this->login();
+    }
+
+    private function legacyTreatment(): int
+    {
+        $this->db->table('treatments')->insert(['clinic_id'=>$this->clinic,'patient_id'=>$this->patient,
+            'treatment_id'=>'TX'.bin2hex(random_bytes(5)), 'treatment_type'=>'comprehensive_oral_evaluation',
+            'treatment_name'=>'Synthetic treatment','status'=>'active','created_by'=>$this->actor]);
+        return (int) $this->db->insertID();
+    }
+
+    public function testLegacyTreatmentPatientFollowsBilledAndUsageEvidence(): void
+    {
+        $this->grantClinicalEdit();
+        $probe = \Config\Database::connect('tests', false);
+        $db = $this->db;
+        $db->table('patients')->insert(['clinic_id'=>$this->clinic,'patient_id'=>$this->prefix.'2','first_name'=>'Second',
+            'last_name'=>'Patient','gender'=>'other','status'=>'active','created_by'=>$this->actor]);
+        $second = (int) $db->insertID();
+        $post = ['patient_id'=>$second,'treatment_type'=>'comprehensive_oral_evaluation',
+            'description'=>'Synthetic reassignment','start_date'=>date('Y-m-d'),'estimated_duration'=>30];
+        [$invoice] = $this->siblingPayouts();
+        $billed = $this->legacyTreatment();
+        $db->table('clinical_charge_lines')->insert(['clinic_id'=>$this->clinic,'patient_id'=>$this->patient,
+            'treatment_id'=>$billed,'procedure_name'=>'Synthetic charge','currency'=>'ILS','net_production_amount'=>100,
+            'finance_id'=>$invoice['id'],'charge_date'=>date('Y-m-d'),'status'=>'invoiced','source_entity_type'=>'treatment']);
+        $protected = [$billed];
+        $this->setting('finance_auto_post_inventory_cogs',1);
+        foreach (['0.00','12.00'] as $cost) {
+            $id = $this->legacyTreatment();
+            $protected[] = $id;
+            $db->table('inventory')->insert(['clinic_id'=>$this->clinic,'item_name'=>'Synthetic stock','category'=>'supplies',
+                'quantity'=>5,'unit'=>'pieces','min_quantity'=>1,'unit_price'=>$cost,'status'=>'active','created_by'=>$this->actor]);
+            $result = (new \App\Services\InventoryUsageService())->record($this->clinic, ['treatment_id'=>$id,
+                'usage_date'=>date('Y-m-d'),'items'=>[['item_id'=>$db->insertID(),'quantity'=>1]]], $this->actor);
+            self::assertTrue($result['success'], $result['message']);
+        }
+        $before = $this->stockEvidence($probe);
+        self::assertCount(2, $before['inventory_usage']);
+        self::assertCount(2, $before['finances']);
+        foreach ($protected as $id) {
+            foreach ([[],['charge_enabled'=>'0'],['charge_enabled'=>'1','charge_quantity'=>'1','charge_unit_price'=>'20','charge_currency'=>'ILS']] as $controls) {
+                $this->postFinance("/treatment/$id/update", $post+$controls)->assertRedirect();
+                self::assertSame(lang('Treatment.patientLinked'), session()->getFlashdata('error'));
+                self::assertSame($before, $this->stockEvidence($probe));
+            }
+        }
+        $this->postFinance("/treatment/$billed/update", ['patient_id'=>$this->patient]+$post)->assertRedirect();
+        $after = $this->stockEvidence($probe);
+        self::assertSame($post['description'], $after['treatments'][0]['treatment_description']);
+        self::assertSame($before['clinical_charge_lines'], $after['clinical_charge_lines']);
+        // Commit a competing reassignment between the initial read and lock acquisition.
+        $race = $this->legacyTreatment();
+        $moved = false;
+        $listener = function ($query) use ($probe, $race, $second, &$moved) {
+            if (!$moved && !$this->db->transDepth && preg_match('/^SELECT .*FROM treatments\s/is', str_replace(chr(96), '', (string) $query))) {
+                $moved = true;
+                $probe->table('treatments')->where(['clinic_id'=>$this->clinic,'id'=>$race])->update(['patient_id'=>$second]);
+            }
+        };
+        \CodeIgniter\Events\Events::on('DBQuery', $listener);
+        try {
+            $this->postFinance("/treatment/$race/update", ['patient_id'=>$this->patient]+$post)->assertRedirect();
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery', $listener);
+        }
+        self::assertTrue($moved);
+        $winner = $probe->table('treatments')->where('id',$race)->get()->getRowArray();
+        self::assertSame($second, (int) $winner['patient_id']);
+        self::assertNotSame($post['description'], $winner['treatment_description']);
+        $clean = $this->legacyTreatment();
+        $this->postFinance("/treatment/$clean/update", $post)->assertRedirect();
+        self::assertSame($second, (int) $probe->table('treatments')->where('id',$clean)->get()->getRow('patient_id'));
+    }
+
     private function stockEvidence($probe): array
     {
         $evidence = [];

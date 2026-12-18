@@ -715,6 +715,9 @@ class Treatment extends BaseController
                     || $lockedTreatment['treatment_type'] !== $treatment['treatment_type']) {
                     throw new RuntimeException('Treatment changed or is busy. Refresh and retry.');
                 }
+                if ((int) $lockedTreatment['patient_id'] !== (int) $treatmentData['patient_id']) {
+                    $this->appointmentContextService->assertTreatmentPatientChange((int) $clinicId, (int) $id);
+                }
                 $treatmentData += $this->appointmentContextService->correction((int) $clinicId, 'treatment', (int) $id, $lockedTreatment, $this->request->getPost());
                 if (!$this->treatmentModel->update($id, $treatmentData)) {
                     throw new RuntimeException('Failed to update treatment. Please check your input and try again.');

@@ -78,6 +78,16 @@ class ClinicalAppointmentContextService
             WHERE clinic_id=? AND examination_id=? LIMIT 1$suffix", [$clinic, $id])->getRowArray() !== null;
     }
 
+    /** Called after locking the clinic, both patients and the current treatment. */
+    public function assertTreatmentPatientChange(int $clinic, int $id): void
+    {
+        if (!$this->db->transDepth || $this->billed($clinic, 'treatment', $id, true)
+            || $this->db->query('SELECT id FROM inventory_usage WHERE clinic_id=? AND treatment_id=? LIMIT 1 FOR UPDATE NOWAIT',
+                [$clinic, $id])->getRowArray()) {
+            throw new DomainException(lang('Treatment.patientLinked'));
+        }
+    }
+
     /** Parent record is locked by its normal update writer. Preserve unknown and retired clinicians. */
     public function correction(int $clinic, string $kind, int $id, array $locked, array $input): array
     {
