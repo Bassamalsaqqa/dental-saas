@@ -79,7 +79,7 @@ class ClinicNotificationChannelModel extends TenantAwareModel
             $json = $encrypter->decrypt(base64_decode($row['config_encrypted']));
             return json_decode($json, true);
         } catch (\Exception $e) {
-            log_message('error', 'Failed to decrypt channel config: ' . $e->getMessage());
+            log_message('error', 'clinic_notification_config_decrypt_failed');
             return null;
         }
     }

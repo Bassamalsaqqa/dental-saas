@@ -102,7 +102,7 @@ class PermissionFilter implements FilterInterface
             }
         } catch (\Throwable $e) {
             // Fail closed with JSON for API/AJAX requests
-            log_message('error', 'Permission filter error: ' . $e->getMessage());
+            log_message('error', 'permission_filter_check_failed');
 
             if ($wantsJson) {
                 return $jsonError(403, 'forbidden', 'Forbidden.');

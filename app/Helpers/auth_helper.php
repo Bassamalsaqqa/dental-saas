@@ -47,7 +47,7 @@ if (!function_exists('has_permission')) {
             $permissionService = new \App\Services\PermissionService();
             return $permissionService->hasPermission($user->id, $module, $action);
         } catch (\Exception $e) {
-            log_message('error', 'RBAC permission check failed: ' . $e->getMessage());
+            log_message('error', 'auth_helper_permission_check_failed');
             return false;
         }
     }

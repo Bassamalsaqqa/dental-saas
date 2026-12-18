@@ -831,7 +831,7 @@ class Auth extends BaseController
 				['reason' => $reason]
 			);
 		} catch (\Throwable $e) {
-			log_message('error', 'Failed to log password reset issue: ' . $e->getMessage());
+			log_message('error', 'password_reset_audit_write_failed');
 		} finally {
 			ApiRuntimeContext::clear();
 		}
