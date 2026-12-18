@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit;
 
 use App\Libraries\ApiRuntimeContext;
+use App\Models\ClinicUserModel;
 use App\Models\ControlPlaneAuditModel;
 use App\Models\IonAuthModel;
 use App\Services\ClinicAdminLifecycleService;
@@ -678,8 +679,11 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->db->table('clinic_users')->where(['clinic_id' => $clinic, 'user_id' => $inactive])->update(['status' => 'inactive']);
         $this->member($this->clinicB, $other, $this->staffRole);
         $this->member($this->clinicB, $inactive, $this->staffRole);
+        $this->db->table('plans')->where('id', $this->plan)->update(['limits_json' => '{"users_max":4}']);
         $reader = Database::connect('tests', false);
         $snapshot = fn() => $this->adminSnapshot($reader, $operator);
+        // PlanGuard counts active memberships, including the disabled global account.
+        $quota = new ClinicUserModel($reader);
         $session = ['identity' => $this->prefix.'-operator@example.test', 'user_id' => $operator,
             'last_check' => time(), 'global_mode' => true, 'cp_ui_locale' => $locale];
         $tenant = ['global_mode' => true, 'cp_ui_locale' => $locale] + $this->signedIn($this->actor, $clinic);
@@ -691,6 +695,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         };
         $manager = (int) $service->resolveAdminRole()['id'];
         $before = $snapshot();
+        self::assertSame([4, 3], [$quota->countActiveByClinic($clinic), $this->service()->countActiveUsers($clinic, $reader)]);
         foreach (['assign' => $this->target, 'replace' => $replacement] as $operation => $candidate) {
             $replace = $operation === 'replace';
             $eligible = [$this->actor, $replacement];
@@ -733,6 +738,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $message('success', $code);
             self::assertSame(0, $this->db->transDepth);
             $after = $snapshot();
+            self::assertSame([4, 3], [$quota->countActiveByClinic($clinic), $this->service()->countActiveUsers($clinic, $reader)]);
             $event = $this->assertAdminEvent($baseline, $after, $operator, 'clinic_'.$code, $route, 'POST');
             self::assertSame([$clinic, $operator, $candidate, $manager], [$event['clinic_id'], $event['actor_user_id'],
                 $event[$replace ? 'new_user_id' : 'target_user_id'], (int) $event['role_id']]);
