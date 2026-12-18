@@ -46,7 +46,7 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |---|---|
 |SEC-06|Legacy dependency checks below. Browser policy, Filters and actual edge remain open.|
 |FIN-13|FinanceCheckout and InvoiceCorrections default false. [Correction policy](M2C_INVOICE_CORRECTION_POLICY.md) applies. Effective deployment flags unverified, no activation.|
-|ENG-03|Offline confirmation dispatch checked below. The [messaging record](WHATSAPP_CURRENT_STATE.md) cannot establish current delivery, consent or pilot readiness.|
+|ENG-03|Offline confirmation and invoice dispatch checked below. The [messaging record](WHATSAPP_CURRENT_STATE.md) cannot establish current delivery, consent or pilot readiness.|
 |REL-02|December 13 restore in PROJECT_STATE covers the installed checkpoint only. A fresh compatible backup and independent restore need authorization.|
 |REL-03|[Runbook](OPERATIONS_RUNBOOK.md) requires candidate-specific preservation, assets, migration disposition, maintenance and rollback proof before any authorized release.|
 
@@ -68,7 +68,7 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |F12|I · API-03 [session contract](APP_API_CONTRACT.md) and compiled client need supported-consumer evidence. No Android assumption.|
 |F13|E · QA-01/02 scoped manifests above, no full-suite inference.|
 |F14|H · UX-01 consented Arabic-first and low-confidence operators, physical touch and assistive technology outstanding.|
-|F15|G · ENG-03 synthetic confirmation checks below. Live transport status and monitored pilot pending.|
+|F15|G · ENG-03 synthetic confirmation and invoice checks below. Live transport status and monitored pilot pending.|
 |F16|E · PAT-03 matched history and limits below.|
 |F17|E · PERF-05 mixed directory and read parity below.|
 |F18|E · ENG-04 exact phone, shared selection and consent at c979b3ac, large-registry cost open.|
@@ -1139,3 +1139,10 @@ Follow [isolated setup](DEVELOPER_ONBOARDING.md#4-test-tiers--execution-rules) a
 - On synthetic controls, tenant AppModal moved focus inside on Enter and restored it after Escape. Independently exercised Studio current-page handlers via keyboard with intercepted print and downloaded CSV filename, BOM, header and escaped EN transaction or AR supplier name. Layout source 46, asset versions 88, polling six, standalone money handlers, PHP and Node syntax, guardrails, added-line privacy, whitespace and 136/27 reconciliation passed.
 - No trusted vendor copies established. Offline routing aborted all remote requests and excluded preconnects. No Select2 interaction, font rendering, authenticated full pages, visual acceptance, print output, timing, deployment CSP or edge proof. No application asset or policy change.
 - **Next bounded P0 · ENG-03.** Verify invoice reminder debt after queueing with isolated fake transport, including paid-before-claim, unrelated clinic and terminal replay. Keep activation and renewal gated.
+
+### ENG-03 / F15 · December 18 · Invoice debt at claim · GATED
+
+- A full synthetic receipt posted after queueing left a deliberately stale positive invoice cache. The original claim sent through the fake client at assertion 175. At 4df2eeb4 [claim](../app/Services/InvoiceReminderService.php) uses FinanceSettlementService under the parent lock before locking the notification. Ordinary balances must agree with current settlement evidence. Correction projections still supersede issued caches. Unreconciled history fails closed without rewriting finance records.
+- [Offline dispatch](../tests/regression/administrator/OfflineDispatchSql.php) passed one test with 929 assertions including existing STOP checks. Full payment, ledger-only full payment, an obsolete amount after partial payment and unproven partial settlement each produced INVOICE_REMINDER_STALE_OR_INVALID, skipped claim, no attempt or transport. Open debt and a fresh 60 balance after a 40 receipt each recorded one sent attempt and matching fake call. Foreign clinic claims left rows intact. Terminal replay preserved payloads, attempts and call counts. Receipt and invoice snapshots matched across dispatch.
+- Verified donor digest, owned loopback PID, tests database and datadir, events off, private writable path, check-only EXISTS, sole disposable marker and fake alias before dispatch. Owned services stopped, both ports closed and scratch retired. PHP lint, SaaS guardrails, added-line privacy, whitespace and 136/27 indexes checked. Synthetic receipt fixtures only. Concurrent settlement, correction activation and provider delivery untested. No DDL, real sends or production work. Patient STOP and renewal gates unchanged.
+- **Next bounded P0 · ENG-03.** Exercise quota exhaustion after queueing and retry eligibility with isolated fake transport. Check attempts, replay and clinic separation. Keep activation gated.
