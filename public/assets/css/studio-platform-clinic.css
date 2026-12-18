@@ -7,3 +7,5 @@
 .clinic-danger .button.primary,.clinic-dialog:has(form[action$="/terminate"]) .button.primary,.clinic-dialog.is-destructive [data-clinic-proceed]{background:var(--color-danger);color:var(--color-on-frame)}
 
 @media(min-width:1001px){.clinic-sections{position:sticky;inset-block-start:8px;z-index:3;padding:12px;background:var(--color-surface);border-radius:12px;box-shadow:0 6px 20px color-mix(in srgb,var(--color-frame) 9%,transparent)}.clinic-main>section{scroll-margin-block-start:105px}}
+
+.button[data-dialog="clinic-admin-restore"],#clinic-admin-restore h3,#clinic-final-review dd,#clinic-final-review p{max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}

@@ -1,4 +1,4 @@
-<?php helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
+<?php helper(['asset', 'clinic_label']);include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
 <?= $this->extend('layouts/studio_control_plane') ?>
 <?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-platform-account.css') ?>?v=<?= esc(asset_version('assets/css/studio-platform-account.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-platform-directory.css') ?>?v=<?= esc(asset_version('assets/css/studio-platform-directory.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
@@ -93,11 +93,11 @@
 </header>
 <?php foreach($restoreClinics??[] as $clinicId=>$clinic): ?>
 <button class="button secondary" type="button" data-dialog="restore-clinic-<?= $clinicId ?>">
-<?= esc(lang('UI.restoreAuthority')) ?> · <?= esc($clinic['name']) ?>
+<?= esc(lang('UI.restoreAuthority')) ?> · <?= esc(clinic_review_label($clinicId, $clinic['name'])) ?>
 </button>
 <dialog class="platform-directory-review platform-membership-review" id="restore-clinic-<?= $clinicId ?>" aria-labelledby="restore-title-<?= $clinicId ?>">
 <header>
-<h2 id="restore-title-<?= $clinicId ?>"><?= esc($clinic['name']) ?></h2>
+<h2 id="restore-title-<?= $clinicId ?>"><?= esc(clinic_review_label($clinicId, $clinic['name'])) ?></h2>
 <button class="icon-button" type="button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>">
 <?= $studioIcon('close') ?>
 </button>
@@ -124,7 +124,8 @@
 </tr>
 </thead>
 <tbody>
-<?php foreach($memberships as $membership): ?>
+<?php foreach($memberships as $membership):
+$repair = $accountActive && !empty($membership['is_designated_admin']) && empty($membership['admin_is_healthy']); ?>
 <tr data-membership-dialog="membership-<?= (int)$membership['id'] ?>">
 <td>
 <a href="<?= base_url('controlplane/clinics/'.(int)$membership['clinic_id']) ?>">
@@ -145,6 +146,7 @@
 <td>
 <button class="button secondary" type="button" data-dialog="membership-<?= (int)$membership['id'] ?>">
 <?= esc(lang('Studio.actions')) ?>
+<?php if ($repair): ?> · <?= esc(clinic_review_label((int) $membership['clinic_id'], $membership['clinic_name'])) ?><?php endif; ?>
 </button>
 </td>
 </tr>
@@ -187,9 +189,9 @@
 <header>
 <div>
 <h2 id="membership-title-<?= $membershipId ?>">
-<?= esc($membership['clinic_name']) ?>
+<?= esc(clinic_review_label($clinicId, $membership['clinic_name'])) ?>
 </h2>
-<p>#<?= $clinicId ?> · <?= esc($membership['role_name']??'') ?>
+<p> <?= esc($membership['role_name']??'') ?>
 </p>
 </div>
 <button class="icon-button" type="button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>">

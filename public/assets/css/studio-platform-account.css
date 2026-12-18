@@ -3,3 +3,5 @@
 
 .platform-account-confirm-body dl>div{display:block;min-width:0}
 .platform-account-confirm-body dd{white-space:normal}
+.button[data-dialog^="restore-clinic-"],.button[data-dialog^="membership-"],.platform-membership-review h2,[data-membership-dialog] td:first-child a{max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.platform-membership-review header>div{min-width:0}

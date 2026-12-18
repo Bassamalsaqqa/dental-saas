@@ -1,6 +1,7 @@
-<?php helper('asset');$cl=static fn($key)=>esc(lang('Studio.pc'.$key));$clinicState=static function($value){$key='Studio.pcState_'.$value;$label=lang($key);return esc($label===$key?$value:$label);};
+<?php helper(['asset', 'clinic_label']);$cl=static fn($key)=>esc(lang('Studio.pc'.$key));$clinicState=static function($value){$key='Studio.pcState_'.$value;$label=lang($key);return esc($label===$key?$value:$label);};
 $admin_info=$admin_info??[];$subscription=$subscription??null;$clinicRoute='controlplane/clinics/'.(int)$clinic['id'];$waPolicy=is_array($wa_policy??null)?$wa_policy:[];$waPolicyToggles=is_array($wa_policy_toggles??null)?$wa_policy_toggles:[];$waTriggerCatalog=is_array($wa_trigger_catalog??null)?$wa_trigger_catalog:[];$waGlobalTemplates=is_array($wa_global_templates??null)?$wa_global_templates:[];$waGlobalTriggerTemplates=is_array($waGlobalTemplates['trigger_templates']??null)?$waGlobalTemplates['trigger_templates']:[];$waGlobalTriggerToggles=is_array($waGlobalTemplates['trigger_toggles']??null)?$waGlobalTemplates['trigger_toggles']:[];$clinicSettingsSnapshot=is_array($clinic_settings_snapshot??null)?$clinic_settings_snapshot:[];
 $adminStateLabel=!empty($admin_info['is_fallback'])?lang('UI.legacyAdminCandidate'):lang('UI.'.(['healthy'=>'clinicAdminHealthy','disabled_user'=>'clinicAdminDisabledUser','inactive_membership'=>'clinicAdminInactiveMembership','missing_authority'=>'clinicAdminMissingAuthority'][$admin_info['status']??'']??'clinicAdminUnassigned'));
+$restoreLabel = esc(clinic_review_label((int) $clinic['id'], $clinic['name']));
 $clinicForm=static function($action,$title)use($cl){echo '<form class="studio-form clinic-operation-form" action="'.base_url($action).'" method="post" data-clinic-review>
 <h3>'.$title.'</h3>'.csrf_field();};
 $clinicEnd=static function($label,$disabled=false){echo '<footer>
@@ -142,7 +143,7 @@ $clinicEnd=static function($label,$disabled=false){echo '<footer>
 </button>
 <?php elseif(!($admin_info['is_healthy']??false)): ?>
 <button class="button primary" type="button" data-dialog="clinic-admin-restore">
-<?= esc(lang('UI.clinicAdminRestoreBtn')) ?>
+<?= esc(lang('UI.clinicAdminRestoreBtn')) ?> · <?= $restoreLabel ?>
 </button>
 <?php endif; ?>
 <button class="button secondary" type="button" data-dialog="clinic-admin-replace">
@@ -539,7 +540,7 @@ $clinicEnd=static function($label,$disabled=false){echo '<footer>
 <?= $cl('Close') ?>
 </button>
 </header>
-<?php $clinicForm($clinicRoute.'/admin/restore',esc($clinic['name'])); ?>
+<?php $clinicForm($clinicRoute.'/admin/restore',$restoreLabel); ?>
 <input type="hidden" name="user_id" value="<?= (int)($admin_info['admin_user']['id']??0) ?>">
 <input type="hidden" name="expected_designated_admin_id" value="<?= (int)($admin_info['admin_user']['id']??0) ?>">
 <p>

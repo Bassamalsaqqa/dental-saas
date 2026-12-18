@@ -764,7 +764,11 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             self::assertSame((int) $visible, $page->query($button)->length);
             if ($visible) {
                 self::assertSame(1, $page->query($button."[@type='button' and not(@disabled or ancestor-or-self::*[@hidden or @inert or @aria-disabled='true'])]")->length);
-                self::assertSame(lang('UI.'.$key, [], $locale), trim($page->evaluate("string($button)")));
+                $label = lang('UI.'.$key, [], $locale);
+                if ($name === 'restore') {
+                    $label .= ' · '.clinic_review_label($this->clinicA, $this->prefix.'-a');
+                }
+                self::assertSame($label, trim($page->evaluate("string($button)")));
                 self::assertSame(1, $page->query("//*[@id='clinic-admin-$name']")->length);
                 self::assertSame(base_url("$path/admin/$name"), $page->evaluate("string(//dialog[@id='clinic-admin-$name']/form/@action)"));
             }
@@ -1215,6 +1219,38 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             foreach (['active', 'inactive', 'missing'] as $state) {
                 yield [$locale, $state];
             }
+        }
+    }
+
+    #[DataProvider('restoreMembershipStates')]
+    public function testRestoreSameNameClinics(string $locale, string $state): void
+    {
+        $operator = $this->platformOperator();
+        $session = ['identity' => $this->prefix.'-operator@example.test', 'user_id' => $operator,
+            'last_check' => time(), 'global_mode' => true, 'cp_ui_locale' => $locale];
+        $name = str_repeat($locale === 'ar' ? 'ع' : 'A', 97).'<&>';
+        $this->db->table('clinics')->whereIn('id', [$this->clinicA, $this->clinicB])->update(['name' => $name]);
+        $this->prepareRestoreMembership($this->target, $state);
+        $this->designateMember($this->target);
+        $this->db->table('settings')->insert(['clinic_id' => $this->clinicB,
+            'setting_key' => ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN,
+            'setting_value' => (string) $this->target, 'setting_type' => 'number']);
+        $path = "/controlplane/users/$this->target";
+        $profile = $this->adminSurface($session, $path);
+        $action = base_url("$path/admin/restore");
+        self::assertSame(2, $profile->query("//form[@action='$action']")->length);
+        foreach ([$this->clinicA, $this->clinicB] as $id) {
+            $label = "\u{2066}#$id\u{2069} · \u{2068}$name\u{2069}";
+            $form = "//form[@action='$action' and input[@name='clinic_id' and @value='$id']]";
+            self::assertSame(1, $profile->query($form)->length);
+            $dialog = $profile->evaluate("string($form/ancestor::dialog/@id)");
+            self::assertSame($label, trim($profile->evaluate("string(//*[@id='$dialog']//h2)")));
+            self::assertStringContainsString($label, $profile->evaluate("string(//button[@data-dialog='$dialog'])"));
+            $clinic = $this->adminSurface($session, "/controlplane/clinics/$id");
+            self::assertStringContainsString($label, $clinic->evaluate("string(//button[@data-dialog='clinic-admin-restore'])"));
+            $route = base_url("/controlplane/clinics/$id/admin/restore");
+            self::assertSame($label, $clinic->evaluate("string(//form[@action='$route']/h3)"));
+            self::assertSame((string) $this->target, $clinic->evaluate("string(//form[@action='$route']/input[@name='user_id']/@value)"));
         }
     }
 
