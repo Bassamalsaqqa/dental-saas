@@ -102,9 +102,9 @@
 </button>
 <?php $blockedReturn = $globallyDisabled && $viewedUser->email && !$membershipActive; ?>
 <?php if ($blockedReturn): ?>
-<p id="login-prerequisite"><?= esc(lang(!empty($rosterReturn) ? 'UserRole.rosterReturn' : (!empty($rosterReturn) ? 'UserRole.rosterReturn' : 'UserRole.globallyDisabledWarning'))) ?></p>
+<p id="login-prerequisite"><?= esc(lang(!empty($rosterReturn) ? 'UserRole.rosterReturn' : 'UserRole.globallyDisabledWarning')) ?></p>
 <?php endif; ?>
-<button class="button secondary" type="button" data-management-action data-url="<?= base_url('users/'.(int)$viewedUser->id.'/toggle-status') ?>" data-method="POST" data-confirm="<?= esc(lang(!empty($rosterReturn) ? 'UserRole.rosterReturn' : 'UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $blockedReturn ? (empty($rosterReturn) ? 'disabled ' : '').'aria-describedby="login-prerequisite"' : '' ?>>
+<button class="button secondary" type="button" data-management-action data-url="<?= base_url('users/'.(int)$viewedUser->id.'/toggle-status') ?>" data-method="POST" data-status="<?= $membershipActive ? 0 : 1 ?>" data-confirm="<?= esc(lang(!empty($rosterReturn) ? 'UserRole.rosterReturn' : 'UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $blockedReturn ? (empty($rosterReturn) ? 'disabled ' : '').'aria-describedby="login-prerequisite"' : '' ?>>
 <?= esc(lang(!empty($rosterReturn) ? 'UserRole.returnDoctor' : 'UserRole.'.($membershipActive?'deactivate':'activate'))) ?>
 </button>
 <?php else: ?>

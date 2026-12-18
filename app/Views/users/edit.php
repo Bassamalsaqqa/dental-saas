@@ -68,7 +68,7 @@ $loginDisabled = !empty($is_globally_disabled) && empty($credentiallessDoctor);
 <?php if ($loginDisabled): ?>
 <p id="login-prerequisite"><?= esc(lang($membershipActive ? 'UserRole.globallyDisabled' : (!empty($rosterReturn) ? 'UserRole.rosterReturn' : 'UserRole.globallyDisabledWarning'))) ?></p>
 <?php endif; ?>
-<button type="button" class="button secondary" data-management-action data-url="<?= base_url('users/'.(int)$edited_user->id.'/toggle-status') ?>" data-method="POST" data-confirm="<?= esc(lang(!empty($rosterReturn) ? 'UserRole.rosterReturn' : 'UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $loginDisabled && !$membershipActive ? (empty($rosterReturn) ? 'disabled ' : '').'aria-describedby="login-prerequisite"' : '' ?>><?= esc(lang(!empty($rosterReturn) ? 'UserRole.returnDoctor' : 'UserRole.'.($membershipActive?'deactivate':'activate'))) ?></button>
+<button type="button" class="button secondary" data-management-action data-url="<?= base_url('users/'.(int)$edited_user->id.'/toggle-status') ?>" data-method="POST" data-status="<?= $membershipActive ? 0 : 1 ?>" data-confirm="<?= esc(lang(!empty($rosterReturn) ? 'UserRole.rosterReturn' : 'UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $loginDisabled && !$membershipActive ? (empty($rosterReturn) ? 'disabled ' : '').'aria-describedby="login-prerequisite"' : '' ?>><?= esc(lang(!empty($rosterReturn) ? 'UserRole.returnDoctor' : 'UserRole.'.($membershipActive?'deactivate':'activate'))) ?></button>
 </section>
 <?= view('users/partials/studio_action_dialog') ?>
 <script src="<?= base_url('assets/js/studio-management.js') ?>?v=<?= esc(asset_version('assets/js/studio-management.js')) ?>" defer></script>

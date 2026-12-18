@@ -59,7 +59,14 @@ class ProviderDirectoryService
         return array_column($this->fetchProvidersForClinic($clinicId, true, false, $ids), 'user_id');
     }
 
-    private function fetchProvidersForClinic(int $clinicId, bool $schemaReady, bool $forUpdate = false, int|array|null $onlyUserId = null): array
+    /** Check the same provider criteria before restoring an inactive membership. */
+    public function qualifiesForReturn(int $clinicId, int $userId, bool $forUpdate): bool
+    {
+        return $clinicId > 0 && $userId > 0 && $this->isSchemaReady()
+            && $this->fetchProvidersForClinic($clinicId, true, $forUpdate, $userId, 'inactive') !== [];
+    }
+
+    private function fetchProvidersForClinic(int $clinicId, bool $schemaReady, bool $forUpdate = false, int|array|null $onlyUserId = null, string $membershipStatus = 'active'): array
     {
         // Verify active clinic
         $clinic = $this->db->table('clinics')
@@ -89,7 +96,7 @@ class ProviderDirectoryService
             ->join('users', 'users.id = clinic_users.user_id', 'inner')
             ->join('roles', 'roles.id = clinic_users.role_id', 'inner')
             ->where('clinic_users.clinic_id', $clinicId)
-            ->where('clinic_users.status', 'active')
+            ->where('clinic_users.status', $membershipStatus)
             ->where('roles.is_active', 1)
             ->where('roles.slug !=', 'super_admin')
             ->groupStart()

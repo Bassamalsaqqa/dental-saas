@@ -587,8 +587,14 @@ class Users extends BaseController
             return $this->response->setStatusCode(404)->setJSON(['success' => false, 'code' => 'membership_not_found', 'message' => lang('UserRole.membershipOperationDenied')]);
         }
 
-        $currentStatus = $membership['status'] ?? 'inactive';
-        $newStatus = ($currentStatus === 'active') ? 'inactive' : 'active';
+        // A repeated confirmation must keep the intent of the rendered control.
+        $status = json_decode((string) $this->request->getBody(), true)['status'] ?? null;
+        if (!in_array($status, [0, 1], true)) {
+            return $this->response->setStatusCode(422)->setJSON([
+                'success' => false, 'message' => lang('UserRole.membershipOperationDenied'),
+            ]);
+        }
+        $newStatus = $status === 1 ? 'active' : 'inactive';
 
         $currentUserId = (int) ($this->getCurrentUser()->id ?? 0);
         $membershipService = new \App\Services\ClinicMembershipService();

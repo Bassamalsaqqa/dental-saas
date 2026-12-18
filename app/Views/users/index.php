@@ -129,7 +129,7 @@
 <div class="workspace-action-menu"><?= view('components/studio_row_menu_trigger',['rowMenuLabel'=>lang('Studio.actions').': '.$name,'rowMenuId'=>'staff-menu-'.(int)$staff->id]) ?><nav id="<?= esc('staff-menu-'.(int)$staff->id,'attr') ?>" popover="auto" data-studio-menu-panel>
 <?php if ($v4Can('users','edit')): ?>
 
-<button type="button" class="button secondary" data-management-action data-url="<?= base_url('users/'.(int)$staff->id.'/toggle-status') ?>" data-method="POST" data-confirm="<?= esc(lang('UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $globallyDisabled && $staff->email && !$active ? 'disabled' : '' ?>>
+<button type="button" class="button secondary" data-management-action data-url="<?= base_url('users/'.(int)$staff->id.'/toggle-status') ?>" data-method="POST" data-status="<?= $active ? 0 : 1 ?>" data-confirm="<?= esc(lang('UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $globallyDisabled && $staff->email && !$active ? 'disabled' : '' ?>>
 <?= esc(lang('UserRole.'.($active?'deactivate':'activate'))) ?>
 </button>
 <?php endif; ?>

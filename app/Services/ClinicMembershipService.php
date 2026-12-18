@@ -389,14 +389,11 @@ class ClinicMembershipService
     public function canReturnWithoutLogin(int $clinic, int $user, bool $lock = false): bool
     {
         $suffix = $lock ? ' FOR UPDATE' : '';
-        $row = $this->db->query("SELECT u.active, u.email, u.password, u.activation_code, u.activation_selector,
-                r.slug, r.is_doctor FROM users u JOIN clinic_users m ON m.user_id=u.id
-                JOIN roles r ON r.id=m.role_id WHERE u.id=? AND m.clinic_id=? AND r.is_active=1
-                AND (r.clinic_id IS NULL OR r.clinic_id=?) AND r.slug <> 'super_admin'$suffix",
-            [$user, $clinic, $clinic])->getRowArray();
+        $row = $this->db->query("SELECT active, email, password, activation_code, activation_selector
+            FROM users WHERE id=?$suffix", [$user])->getRowArray();
         return $row && (string) $row['active'] === '0' && $row['email'] && $row['password']
             && $row['activation_code'] === null && $row['activation_selector'] === null
-            && ProviderDirectoryService::isDoctorRole($row['slug'], (int) $row['is_doctor'])
+            && (new ProviderDirectoryService($this->db))->qualifiesForReturn($clinic, $user, $lock)
             && $this->soleDoctorMembership($clinic, $user, 'inactive', $lock)
             && $this->disabledHere($clinic, $user, $lock);
     }

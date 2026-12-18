@@ -74,7 +74,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         }
         $this->db->resetTransStatus();
         if (isset($this->clinicA, $this->clinicB)) {
-            foreach (['clinical_procedures', 'appointments', 'patients', 'settings', 'plan_audits', 'clinic_subscriptions', 'clinic_users'] as $table) {
+            foreach (['clinical_procedures', 'appointments', 'patients', 'clinic_provider_profiles', 'settings', 'plan_audits', 'clinic_subscriptions', 'clinic_users'] as $table) {
                 $this->db->table($table)->whereIn('clinic_id', [$this->clinicA, $this->clinicB])->delete();
             }
         }
@@ -2142,13 +2142,62 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertSame(base_url($path.($method === 'POST' ? '/toggle-status' : '')), $button->getAttribute('data-url'));
         $token = $page->evaluate('string(//input[@name="'.csrf_token().'"]/@value)');
         self::assertNotEmpty($token);
+        $body = '';
+        if ($method === 'POST') {
+            self::assertContains($button->getAttribute('data-status'), ['0', '1']);
+            $body = json_encode(['status' => (int) $button->getAttribute('data-status')]);
+        }
+        return $this->sendMembershipAction($button, $token, $body, $allowed);
+    }
+
+    private function sendMembershipAction(\DOMElement $button, string $token, string $body, bool $allowed): array
+    {
+        $this->withBody($body);
         $reply = $this->withSession(session()->get())->withHeaders([
             'Cookie'=>config('Security')->cookieName.'='.$token, 'X-CSRF-TOKEN'=>$token, 'X-Requested-With'=>'XMLHttpRequest',
         ])->call($button->getAttribute('data-method'), parse_url($button->getAttribute('data-url'), PHP_URL_PATH));
+        $this->withBody('');
         $reply->assertStatus($allowed ? 200 : 422);
         $body = json_decode($reply->response()->getBody(), true, 512, JSON_THROW_ON_ERROR);
         self::assertSame($allowed, $body['success']);
         return $body;
+    }
+
+    public function testPlatformStatusAuditFailure(): void
+    {
+        $operator = $this->platformOperator();
+        session()->set(['global_mode' => true, 'user_id' => $operator]);
+        session()->remove(['active_clinic_id', 'active_clinic_role_id', 'active_clinic_membership_id']);
+        $audit = new class extends ControlPlaneAuditService {
+            public array $observed = [];
+
+            public function logEvent(string $eventType, array $context = [], bool $failClosed = false): bool
+            {
+                $db = $this->getAuditModel()->db;
+                $this->observed = [$eventType, $failClosed, $db->transDepth,
+                    (int) $db->table('users')->where('id', $context['metadata']['target_user_id'])->get()->getRow('active'),
+                    parent::logEvent($eventType, $context, $failClosed)];
+                return false;
+            }
+        };
+        $controller = new \App\Controllers\ControlPlane\Users();
+        (new \ReflectionProperty($controller, 'auditService'))->setValue($controller, $audit);
+        $reader = Database::connect('tests', false);
+        try {
+            $snapshot = fn() => [
+                $reader->table('users')->where('id', $this->target)->get()->getRowArray(),
+                $reader->table('control_plane_audits')->where('route', "/controlplane/users/$this->target/toggle-status")->get()->getResultArray(),
+            ];
+            $before = $snapshot();
+            self::assertSame(1, (int) $before[0]['active']);
+            $method = new \ReflectionMethod($controller, 'changeLoginStatus');
+            self::assertFalse($method->invoke($controller, $this->target, 0, 'deactivated'));
+            self::assertSame(['user_status_toggle', true, 1, 0, true], $audit->observed);
+            self::assertSame(0, $audit->getAuditModel()->db->transDepth);
+            self::assertSame($before, $snapshot());
+        } finally {
+            $reader->close();
+        }
     }
 
     public static function doctorDepartures(): iterable
@@ -2156,12 +2205,15 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         foreach (self::roleEditLocales() as [$locale]) {
             foreach ([null, 'POST', 'DELETE'] as $suspendedDeparture) {
                 yield [$locale, $suspendedDeparture];
+                if ($suspendedDeparture !== null) {
+                    yield [$locale, $suspendedDeparture, true];
+                }
             }
         }
     }
 
     #[DataProvider('doctorDepartures')]
-    public function testDoctorLoginRosterQuotaAndDeparture(string $locale, ?string $suspendedDeparture): void
+    public function testDoctorLoginRosterQuotaAndDeparture(string $locale, ?string $suspendedDeparture, bool $profileOnly = false): void
     {
         session()->set('ui_locale', $locale);
         $this->grantUserView();
@@ -2191,7 +2243,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $account = fn() => $db->table('users')->where('id', $id)->get()->getRowArray();
         $groups = fn() => $db->table('users_groups')->where('user_id', $id)->get()->getResultArray();
         $state = fn() => [$account(), $groups(), $this->membership($clinic, $id), $this->membership($clinic, $this->target), $this->auditCount()];
-        $check = function (bool $bookable, bool $access) use ($id, $clinic, $role): void {
+        $check = function (bool $bookable, bool $access) use ($id, $clinic, &$role): void {
             self::assertSame($bookable, (new \App\Services\ProviderDirectoryService())->findBookable($clinic, $id) !== null);
             self::assertSame($access ? $role : null, (new PermissionService())->getTenantRoleId($id, $clinic));
             self::assertSame($bookable ? 'active' : 'inactive', $this->membership($clinic, $id)['status']);
@@ -2283,6 +2335,13 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertSame($before, $state());
         $check(true, true);
         if ($suspendedDeparture !== null) {
+            if ($profileOnly) {
+                $role = $this->staffRole;
+                $db->table('clinic_users')->where(['clinic_id'=>$clinic, 'user_id'=>$id])->update(['role_id'=>$role]);
+                self::assertNull((new \App\Services\ProviderDirectoryService($db))->findBookable($clinic, $id));
+                $db->table('clinic_provider_profiles')->insert(['clinic_id'=>$clinic, 'user_id'=>$id, 'is_clinician'=>1]);
+                $check(true, true);
+            }
             $fields = $this->submission($this->page($profile), '//form[.//input[@name="doctor_action" and @value="disable"]]',
                 $path.'/doctor', [], ['doctor_action'=>'disable']);
             $this->submit(...$fields)->assertRedirectTo(site_url($profile));
@@ -2302,6 +2361,8 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                     trim($page->evaluate('string(//*[@id="login-prerequisite"])')));
                 self::assertSame(0, $page->query('//input[@name="doctor_action" and @value="resume"]')->length);
             }
+            $stale = $page->query($button)->item(0);
+            self::assertSame('1', $stale->getAttribute('data-status'));
             $this->postWithCsrf($path.'/doctor', ['doctor_action'=>'resume'])->assertRedirectTo(site_url($profile));
             self::assertSame(lang('UserRole.membershipOperationDenied', [], $locale), session('error'));
             $db->table('plans')->where('id', $this->plan)->update(['limits_json'=>'{"users_max":2}']);
@@ -2311,6 +2372,11 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             self::assertSame(['clinic_member_status_update', true, true], end($failedAudit->events));
             self::assertSame($departed, $state());
             self::assertSame('active', $this->membershipAction($id, 'POST', true, $suspendedDeparture === 'DELETE')['new_status']);
+            $returned = $state();
+            $this->sendMembershipAction($stale, csrf_hash(), '{"status":1}', true);
+            $this->sendMembershipAction($stale, csrf_hash(), '', false);
+            $this->sendMembershipAction($stale, csrf_hash(), '{"status":2}', false);
+            self::assertSame($returned, $state());
             $check(true, false);
             self::assertSame($auth, [$account(), $groups(), $expiry()]);
             self::assertSame($original, $history());
