@@ -45,11 +45,30 @@ if(['payables','payouts'].includes(c.mode)){
 function reviewLink(row,text){const href=detailLink(row),node=element(href?'a':'button',text||'—','money-review');if(href)node.href=href;else node.type='button';node.dataset.moneyReview=String(row.id);return node;}
 const originalAmount=row=>row.amount_original_formatted+' @ '+row.rate_display;
 const moneyText=(tag,value)=>{const node=element(tag,value);node.dir='ltr';return node;};
-function render(){const fragment=document.createDocumentFragment();for(const [rowIndex,row] of rows.entries()){const tr=element('tr');tr.dataset.reviewKey=String(rowIndex);if(c.mode==='ledger'){tr.append(cell(reviewLink(row,row.transaction_id),element('small','#'+row.id)),cell(element('strong',row.patient_name||row.counterparty_name||'—'),element('small',row.patient_number||row.expense_category||'')),cell(element('span',c.types[row.transaction_type]||row.transaction_type,'money-type')),cell(moneyText('strong',row.amount_formatted??row.amount),...(row.has_original_currency_delta?[moneyText('small',originalAmount(row))]:[])),cell(status(row.payment_status)),cell(element('span',row.created_at_formatted||row.created_at||'—')));const button=element('button',L.review,'button secondary');button.type='button';button.dataset.studioIcon='eye';button.setAttribute('aria-label',L.review+' '+(row.transaction_id||'#'+row.id));button.dataset.moneyReview=row.id;tr.append(cell(button));}
-else if(c.mode==='payables'){const vendor=row.supplier_name||row.counterparty_name||'—';tr.append(cell(reviewLink(row,vendor)),cell(element('strong',row.transaction_id||'#'+row.id)),cell(element('span',c.expenseCategories?.[row.expense_category]||row.expense_category||'—')),cell(element('strong',row.total_formatted)),cell(element('strong',row.balance_formatted)),cell(element('span',row.due_date||row.transaction_date||'—'),element('small',(Number(row.days_past_due)||0)+' '+L.age)),cell(status(row.payment_status)));}
-else if(c.mode==='partners'){tr.append(cell(reviewLink(row,row.name)),cell(element('span',row.type_label||row.type,'money-type')),cell(element('span',row.contact||L.noContact)),cell(element('span',row.activity_label||'')),cell(element('strong',row.outstanding_label??'—'),element('small',row.status_label||'')),cell(element('span',row.last_activity||'—')));}
-else{tr.append(cell(reviewLink(row,row.provider_name),element('small',row.transaction_id||'#'+row.finance_id)),cell(element('span',row.patient_name||'—')),cell(element('strong',native(row.provider_share_amount,row.currency)),element('small',(L.transactionBasis||L.gross)+': '+native(row.gross_amount,row.currency))),cell(element('strong',native(row.provider_paid_amount,row.currency))),cell(element('strong',native(row.provider_balance_due,row.currency))),cell(status(row.status)),cell(element('span',row.created_at_formatted||'—')));}
-fragment.append(tr);}if(!rows.length){const row=element('tr'),td=element('td',L.empty);td.colSpan=c.mode==='partners'?6:7;row.append(td);fragment.append(row);}body.replaceChildren(fragment);document.querySelector('[data-money-range]').textContent=`${L.showing} ${total? page*Number(length.value)+1:0}–${Math.min((page+1)*Number(length.value),total)} ${L.of} ${total}`;document.querySelector('[data-money-page]').textContent=String(page+1);navigation();}
+function prepareRows(rows){
+    const fragment=document.createDocumentFragment();
+    for(const [rowIndex,row] of rows.entries()){
+        if(!row||typeof row!=='object'||Array.isArray(row))throw Error();
+        const tr=element('tr');tr.dataset.reviewKey=String(rowIndex);if(c.mode==='ledger'){tr.append(cell(reviewLink(row,row.transaction_id),element('small','#'+row.id)),cell(element('strong',row.patient_name||row.counterparty_name||'—'),element('small',row.patient_number||row.expense_category||'')),cell(element('span',c.types[row.transaction_type]||row.transaction_type,'money-type')),cell(moneyText('strong',row.amount_formatted??row.amount),...(row.has_original_currency_delta?[moneyText('small',originalAmount(row))]:[])),cell(status(row.payment_status)),cell(element('span',row.created_at_formatted||row.created_at||'—')));const button=element('button',L.review,'button secondary');button.type='button';button.dataset.studioIcon='eye';button.setAttribute('aria-label',L.review+' '+(row.transaction_id||'#'+row.id));button.dataset.moneyReview=row.id;tr.append(cell(button));}
+        else if(c.mode==='payables'){const vendor=row.supplier_name||row.counterparty_name||'—';tr.append(cell(reviewLink(row,vendor)),cell(element('strong',row.transaction_id||'#'+row.id)),cell(element('span',c.expenseCategories?.[row.expense_category]||row.expense_category||'—')),cell(element('strong',row.total_formatted)),cell(element('strong',row.balance_formatted)),cell(element('span',row.due_date||row.transaction_date||'—'),element('small',(Number(row.days_past_due)||0)+' '+L.age)),cell(status(row.payment_status)));}
+        else if(c.mode==='partners'){tr.append(cell(reviewLink(row,row.name)),cell(element('span',row.type_label||row.type,'money-type')),cell(element('span',row.contact||L.noContact)),cell(element('span',row.activity_label||'')),cell(element('strong',row.outstanding_label??'—'),element('small',row.status_label||'')),cell(element('span',row.last_activity||'—')));}
+        else{tr.append(cell(reviewLink(row,row.provider_name),element('small',row.transaction_id||'#'+row.finance_id)),cell(element('span',row.patient_name||'—')),cell(element('strong',native(row.provider_share_amount,row.currency)),element('small',(L.transactionBasis||L.gross)+': '+native(row.gross_amount,row.currency))),cell(element('strong',native(row.provider_paid_amount,row.currency))),cell(element('strong',native(row.provider_balance_due,row.currency))),cell(status(row.status)),cell(element('span',row.created_at_formatted||'—')));}
+        fragment.append(tr);
+    }
+    if(!rows.length){
+        const row=element('tr'),td=element('td',L.empty);
+        td.colSpan=c.mode==='partners'?6:7;
+        row.append(td);
+        fragment.append(row);
+    }
+    return fragment;
+}
+function display(fragment){
+    body.replaceChildren(fragment);
+    document.querySelector('[data-money-range]').textContent=`${L.showing} ${total? page*Number(length.value)+1:0}–${Math.min((page+1)*Number(length.value),total)} ${L.of} ${total}`;
+    document.querySelector('[data-money-page]').textContent=String(page+1);
+    navigation();
+}
 // Settle the UI deadline even when fetch or body parsing ignores cancellation.
 async function read(controller, url, params, method) {
     const {signal}=controller;
@@ -74,8 +93,21 @@ function queryKey(){
 }
 function navigation(){
     const locked=readAbort!==null||displayedQuery!==queryKey();
-    prev.disabled=locked||page===0;
-    next.disabled=locked||(page+1)*Number(length.value)>=total;
+    const first=page===0,last=(page+1)*Number(length.value)>=total;
+    // Native disabling blurs the focused button. Guard its clicks until the read settles.
+    prev.setAttribute('aria-disabled',String(locked||first));
+    next.setAttribute('aria-disabled',String(locked||last));
+    const focused=document.activeElement;
+    if(!locked&&((focused===prev&&first)||(focused===next&&last))){
+        if(first&&last)search.focus();
+        else{
+            const other=focused===prev?next:prev;
+            other.disabled=false;
+            other.focus();
+        }
+    }
+    prev.disabled=locked?focused!==prev:first;
+    next.disabled=locked?focused!==next:last;
 }
 function hideRetry(button,destination){
     if(document.activeElement===button)destination.focus();
@@ -109,7 +141,7 @@ async function load(target=requested){
         page=requested=Math.min(target,Math.max(0,Math.ceil(total/size)-1));
         rows=filtered.slice(page*size,(page+1)*size);
         displayedQuery=query;
-        render();
+        display(prepareRows(rows));
         feedback.hidden=true;
         return;
     }
@@ -133,12 +165,13 @@ async function load(target=requested){
         if(!Array.isArray(data.data)||data.recordsFiltered==null||!Number.isSafeInteger(count)||count<0)throw Error();
         // Keep the previous snapshot intact while recovering a vanished last page.
         if(target>0&&target*size>=count)return load(Math.max(0,Math.ceil(count/size)-1));
+        const fragment=prepareRows(data.data);
         rows=data.data;
         total=count;
         page=target;
         displayedQuery=query;
         hasLoaded=true;
-        render();
+        display(fragment);
         feedback.hidden=true;
     }catch(error){
         if(requestVersion!==version)return;
@@ -436,8 +469,8 @@ filters.forEach(button=>button.addEventListener('click',()=>{
     });
     load(0);
 }));
-prev.addEventListener('click',()=>{if(!prev.disabled)load(page-1);});
-next.addEventListener('click',()=>{if(!next.disabled)load(page+1);});
+prev.addEventListener('click',()=>{if(prev.getAttribute('aria-disabled')==='false')load(page-1);});
+next.addEventListener('click',()=>{if(next.getAttribute('aria-disabled')==='false')load(page+1);});
 retry.addEventListener('click',()=>load());
 document.querySelector('.money-stats-retry')?.addEventListener('click',stats);
 const supplier=document.getElementById('money-supplier-form');supplier?.addEventListener('submit',async event=>{event.preventDefault();const button=supplier.querySelector('[type=submit]'),error=supplier.querySelector('[data-supplier-error]');if(button.disabled||!supplier.reportValidity())return;button.disabled=true;error.hidden=true;try{const data=await request(c.supplierUrl,new FormData(supplier));if(!data.success)throw Error(data.message||L.supplierFail);document.getElementById('money-supplier-dialog').close();supplier.reset();await Promise.all([stats(),load()]);}catch(e){error.textContent=e.message||L.supplierFail;error.hidden=false;}finally{button.disabled=false;}});

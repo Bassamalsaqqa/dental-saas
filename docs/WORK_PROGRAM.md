@@ -2,6 +2,12 @@
 
 ## Revision B · December 17
 
+### F17 · December 18 · Shared money pagination follow-up
+
+- After the measured backend pin, keep focused paging buttons focusable with guarded aria-disabled while pending. At a boundary move focus to the available direction or search only if the initiating direction still has focus. Validate row objects and build the detached page before replacing the retained snapshot.
+- Node syntax and provider-directory/recovery.cjs passed with EN/AR configurations, disabled-focus behavior, repeated activation, both ends and shrink, moved focus, malformed provider and ledger rows, retained navigation, drawer and CSV, both type filters, role-specific totals, ledger sort options, supplier FormData and CSRF header/body/hidden-field races. Existing timeout, retry, payables, payouts and review controls passed. PHP lint, guardrails and diff checks passed.
+- Simulated controls and network only. No browser, native focus, responsive, RTL layout or assistive technology verification. Benchmark evidence remains pinned before this asset change. Next verify keyboard and drawer behavior on a reviewed isolated browser fixture and handle the staff link separately.
+
 ### PERF-01 F17 · December 18 · Page before presentation
 
 - Private diagnostic copy of 0e2c8767, one authenticated large POST. Allocated MiB before supplier query 14, buffered 14, hydrated 18, clinical buffered 20, hydrated 30, grouped 34, summarized 76, after model return 76, presented 84, sort/slice peak 86, serialized peak 86. Allocator observations are cumulative. No row, statement or credential capture.
