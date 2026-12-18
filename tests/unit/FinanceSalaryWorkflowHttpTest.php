@@ -1983,6 +1983,42 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         return json_decode($m[1], true, 512, JSON_THROW_ON_ERROR);
     }
 
+    public function testPayoutReaderScopeFollowsLiveMembership(): void
+    {
+        [, $rows] = $this->siblingPayouts();
+        $this->db->table('roles')->where('id',$this->role)->update(['clinic_id'=>null]);
+        $this->membership($this->actor,$this->otherClinic,$this->role);
+        $select = function ($clinic) {
+            $membership = $this->db->table('clinic_users')->where(['clinic_id'=>$clinic,'user_id'=>$this->actor])->get()->getRow('id');
+            session()->set(['active_clinic_id'=>$clinic,'active_clinic_membership_id'=>$membership]);
+        };
+        $select($this->clinic);
+        $editor = $this->payoutPage()['reviewScope'];
+        $permission = $this->db->table('permissions')->where(['module'=>'finance','action'=>'edit'])->get()->getRow('id');
+        $this->db->table('role_permissions')->where(['role_id'=>$this->role,'permission_id'=>$permission])->delete();
+        $this->login();
+        $select($this->clinic);
+        $page = $this->payoutPage();
+        self::assertFalse($page['permissions']['edit']);
+        self::assertNotEmpty($page['reviewScope']);
+        $scope = ['scope'=>$page['reviewScope']];
+        $check = '/finance/payouts/review-scope';
+        $data = '/finance/payouts/data';
+        $this->postFinance($check,['scope'=>$editor])->assertStatus(404);
+        $this->postFinance($check,$scope)->assertOK();
+        $this->postFinance($data,[])->assertStatus(403);
+        self::assertCount(2,json_decode($this->postFinance($data,$scope)->getJSON(),true)['data']);
+        foreach (['prepare','verify','reviewed','mark-paid','payments'] as $action) {
+            $this->postFinance('/finance/payouts/'.$rows[0]['id'].'/'.$action,$scope)->assertStatus(403);
+        }
+        $select($this->otherClinic);
+        $this->postFinance($check,$scope)->assertStatus(404);
+        $this->postFinance($data,$scope+['search'=>['value'=>'Synthetic']])->assertStatus(403);
+        $other = ['scope'=>$this->payoutPage()['reviewScope']];
+        self::assertNotSame($scope,$other);
+        self::assertSame([],json_decode($this->postFinance($data,$other)->getJSON(),true)['data']);
+    }
+
     public function testPayoutReviewAuthorityAndSettlement(): void
     {
         [, $rows] = $this->siblingPayouts();
@@ -2076,7 +2112,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $ack = $fields + ['attempt' => $reviews[0]['attempt']];
         $this->postFinance($paths[1].'reviewed', $ack)->assertStatus(404);
         session()->set('active_clinic_membership_id', (int) $membership + 1);
-        self::assertSame([], $this->payoutPage()['reviews']);
+        $this->withSession(session()->get())->get('/finance/payouts')->assertStatus(403);
         $this->postFinance($paths[0].'reviewed', $ack)->assertStatus(404);
         session()->set('active_clinic_membership_id', $membership);
         $this->postFinance($paths[0].'reviewed', $ack)->assertOK();

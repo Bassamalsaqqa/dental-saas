@@ -3255,6 +3255,9 @@ class Finance extends BaseController
 
         $this->response->setHeader('Cache-Control', 'private, no-store');
         $scope = $this->payoutReviewScope();
+        if ($scope === null) {
+            return $this->response->setStatusCode(403);
+        }
         $payoutStats = $this->providerPayoutModel->getStatsByClinic((int) $clinicId);
         $data = [
             'title' => 'Provider Payouts',
@@ -3278,7 +3281,7 @@ class Finance extends BaseController
             }
 
             $pageScope = $this->request->getPost('scope');
-            if ($pageScope !== null && $pageScope !== $this->payoutReviewScope()) {
+            if (!is_string($pageScope) || $pageScope !== $this->payoutReviewScope()) {
                 return $this->response->setStatusCode(403)->setJSON(['success' => false]);
             }
 
@@ -5157,7 +5160,7 @@ class Finance extends BaseController
         $impersonating = session('is_impersonating') === true;
         $target = (int) session('impersonated_clinic_id');
         if (!$actor || !$clinic || !$this->payoutImpersonationAllowed()
-            || !$this->hasActorPermission('finance', 'edit') || !$this->hasActorPermission('finance', 'view')) {
+            || !$this->hasActorPermission('finance', 'view')) {
             return null;
         }
         $membership = (int) session('active_clinic_membership_id');
@@ -5170,7 +5173,9 @@ class Finance extends BaseController
         // Opaque page binding prevents an old tab preparing under a different session.
         $seed = session('payout_review_seed') ?? bin2hex(random_bytes(32));
         session()->set('payout_review_seed', $seed);
-        return hash_hmac('sha256', implode('/', [$actor, $clinic, $membership, $target]), $seed);
+        // Preserve existing editor reminders, but invalidate that page on permission loss.
+        $binding = implode('/', [$actor, $clinic, $membership, $target]);
+        return hash_hmac('sha256', $binding . ($this->hasActorPermission('finance', 'edit') ? '' : '/view'), $seed);
     }
 
     public function validatePayoutReviewScope()

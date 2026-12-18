@@ -62,6 +62,12 @@ confirm.addEventListener('close',()=>{
 const reviews=document.querySelector('[data-payout-reviews]');
 const workspace=reviews?.closest('.money-workspace');
 let scopeVersion=0,blocked=false,retired=false;
+let pendingRefresh=null;
+function refreshConfirmedPage(ownsConfirmation){
+    if(!ownsConfirmation()||retired)return;
+    if(blocked)pendingRefresh=ownsConfirmation;
+    else location.reload();
+}
 function conceal(){
     blocked=true;
     workspace.style.visibility='hidden';
@@ -101,6 +107,9 @@ async function validateScope(){
         const result=await request(c.base+'/payouts/review-scope',new URLSearchParams({scope:c.reviewScope}),'POST',AbortSignal.timeout(12000));
         if(check!==scopeVersion)return;
         if(result.success!==true)return retire(true);
+        const refresh=pendingRefresh;
+        pendingRefresh=null;
+        if(refresh?.())return location.reload();
         blocked=false;
         for(const node of [workspace,drawer,confirm]){
             node.style.visibility='';
@@ -175,22 +184,34 @@ if(reviews){
 async function markPaid(row,button){
     if(!drawer.open||current!==row||!button.isConnected)return;
     const generation=++payoutGeneration;
-    const valid=()=>!blocked&&generation===payoutGeneration&&current===row;
+    const owns=()=>!retired&&generation===payoutGeneration&&current===row;
+    const valid=()=>!blocked&&owns();
     const url=c.base+'/payouts/'+row.id+'/mark-paid';
     try{
         const context=await window.StudioSettlement.forUrl(url);
         if(!valid()||!drawer.open||!button.isConnected)return;
         const message=window.StudioSettlement.describe(context)+' | '+L.cashConfirm.replace('{amount}',native(context.facts.due,row.currency));
         await ask(button,message,async()=>{
-            const active=()=>valid()&&!drawer.open&&confirm.open;
+            const active=()=>owns()&&!drawer.open&&confirm.open;
+            // A scope interruption before dispatch requires a fresh confirmation.
+            const confirmedAt=scopeVersion;
+            const interrupted=()=>{
+                if(!active())return true;
+                if(!blocked&&confirmedAt===scopeVersion)return false;
+                refreshConfirmedPage(active);
+                return true;
+            };
             if(!active())return false;
             let record;
             try{
                 record=await reviewRequest('prepare',{payout:row.id,finance:row.finance_id});
-                if(!active())return false;
+                if(interrupted())return false;
                 await reviewRequest('verify',record);
-            }catch{throw Error(L.prepareFailed);}
-            if(!active())return false;
+            }catch{
+                if(blocked){refreshConfirmedPage(active);return false;}
+                throw Error(L.prepareFailed);
+            }
+            if(interrupted())return false;
             const notice=showReview(record);
             const fields=window.StudioSettlement.fields(new URLSearchParams({payment_method:'cash',attempt:record.attempt}),context);
             let data;
@@ -209,7 +230,7 @@ async function markPaid(row,button){
             if(!active()){notice.message.textContent=L.previousPaid;return false;}
             // A failed acknowledgement leaves the review available on reload.
             try{await reviewRequest('reviewed',record);notice.remove();}catch{}
-            if(active())location.reload();
+            refreshConfirmedPage(active);
             return false;
         },valid);
     }catch{
