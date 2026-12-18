@@ -2349,11 +2349,38 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $url = '/controlplane/clinics/' . $expired['clinic_id'];
         $stored = static fn() => $reader->table('clinic_subscriptions')->where('id', $expired['subscription_id'])->get()->getRowArray();
         $original = $stored();
-        $this->postWithCsrf($url . '/suspend', [], $session)->assertRedirectTo($url);
-        $this->assertSame($original, $stored());
-        $this->postWithCsrf($url . '/reactivate', [], $session, ['X-Requested-With' => 'XMLHttpRequest'])
-            ->assertJSONFragment(['success' => true, 'message' => 'Clinic reactivated.']);
-        $this->assertSame($original, $stored());
+        $ajax = ['X-Requested-With' => 'XMLHttpRequest'];
+        $missing = (int) $reader->table('clinics')->selectMax('id')->get()->getRow()->id + 1;
+        foreach (['en', 'ar'] as $locale) {
+            $session['cp_ui_locale'] = $locale;
+            foreach ([false, true] as $json) {
+                foreach (['suspend'=>'clinicSuspended', 'reactivate'=>'clinicReactivated'] as $action=>$key) {
+                    $message = lang("UI.$key", [], $locale);
+                    $response = $this->postWithCsrf("$url/$action", [], $session, $json ? $ajax : []);
+                    if ($json) {
+                        $response->assertOK();
+                        $response->assertJSONFragment(['success'=>true, 'message'=>$message]);
+                    } else {
+                        $response->assertRedirectTo($url);
+                        $this->assertSame($message, session()->getFlashdata('success'));
+                    }
+                    $this->assertSame($original, $stored());
+                    $absent = "/controlplane/clinics/$missing/$action";
+                    if ($json) {
+                        $failure = $this->postWithCsrf($absent, [], $session, $ajax);
+                        $failure->assertOK();
+                        $failure->assertJSONFragment(['success'=>false, 'message'=>lang('UI.clinicNotFound', [], $locale)]);
+                    } else {
+                        try {
+                            $this->postWithCsrf($absent, [], $session);
+                            $this->fail('Expected a missing clinic to return 404.');
+                        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+                            $this->assertSame(404, $e->getCode());
+                        }
+                    }
+                }
+            }
+        }
         $reader->close();
     }
 

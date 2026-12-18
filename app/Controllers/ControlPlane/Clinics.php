@@ -566,12 +566,12 @@ class Clinics extends BaseController
             : $this->subscriptionService->reactivateClinic($id, $actor);
         if ($result['code'] === 'not_found') {
             if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Clinic not found.']);
+                return $this->response->setJSON(['success' => false, 'message' => lang('UI.clinicNotFound')]);
             }
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found');
         }
         $message = $result['success']
-            ? ($suspend ? 'Clinic suspended.' : 'Clinic reactivated.')
+            ? lang($suspend ? 'UI.clinicSuspended' : 'UI.clinicReactivated')
             : $this->formatLocalizedMessage($result['code'], lang('UI.subscriptionCode_system_error'));
         if ($this->request->isAJAX()) {
             return $this->response->setJSON(['success' => $result['success'], 'message' => $message]);

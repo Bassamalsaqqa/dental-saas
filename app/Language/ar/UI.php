@@ -1163,6 +1163,8 @@ return [
     'clinicAdminErrorTargetMismatch' => 'المستخدم المختار لا يطابق المسؤول المعين.',
     'userAlreadyPrimaryAdmin' => 'المستخدم هو المسؤول الأساسي لهذه العيادة بالفعل.',
     'userNotFound' => 'المستخدم غير موجود.',
+    'clinicSuspended' => 'تم تعليق العيادة.',
+    'clinicReactivated' => 'تمت إعادة تفعيل العيادة.',
     'clinicNotFound' => 'العيادة غير موجودة.',
     'clinicAdminSelectClinic' => 'اختر عيادة صحيحة.',
     'operatorIdentityRequired' => 'هوية المشغّل المعتمدة مطلوبة.',

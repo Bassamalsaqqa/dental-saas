@@ -1169,6 +1169,8 @@ return [
     'clinicAdminErrorTargetMismatch' => 'Selected user does not match the designated administrator.',
     'userAlreadyPrimaryAdmin' => 'User is already the primary administrator of this clinic.',
     'userNotFound' => 'User not found.',
+    'clinicSuspended' => 'Clinic suspended.',
+    'clinicReactivated' => 'Clinic reactivated.',
     'clinicNotFound' => 'Clinic not found.',
     'clinicAdminSelectClinic' => 'Select a valid clinic.',
     'operatorIdentityRequired' => 'Authenticated operator identity required.',
