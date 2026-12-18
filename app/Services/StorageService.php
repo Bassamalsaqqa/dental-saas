@@ -88,6 +88,25 @@ class StorageService
     /**
      * Store an export artifact (content-based) in a tenant-isolated directory
      */
+    public function exportDirectory(int $clinicId, bool $create = false): string
+    {
+        $tenant = 'clinic_' . $clinicId;
+        $path = $this->basePath . DIRECTORY_SEPARATOR . $tenant;
+        clearstatcache(true);
+        if ($clinicId <= 0 || is_link($this->basePath) || is_link($path)
+            || ($create && !is_dir($path) && !@mkdir($path, 0700, true) && !is_dir($path))) {
+            throw new \RuntimeException('Export directory unavailable.');
+        }
+        $root = realpath($this->basePath);
+        $actual = realpath($path);
+        $expected = $root . DIRECTORY_SEPARATOR . $tenant;
+        if (!$root || !$actual || !is_dir($path)
+            || (PHP_OS_FAMILY === 'Windows' ? strcasecmp($actual, $expected) !== 0 : $actual !== $expected)) {
+            throw new \RuntimeException('Export directory mismatch.');
+        }
+        return $actual;
+    }
+
     public function storeExport($content, $fileName, $mimeType, $clinicId, $entityType = null, $entityId = null, $purpose = null)
     {
         // Enforce Plan Limits (P5-10)
@@ -100,22 +119,23 @@ class StorageService
         ]);
 
         $tenantPath = 'clinic_' . $clinicId;
-        $uploadPath = $this->basePath . DIRECTORY_SEPARATOR . $tenantPath;
-
-        if (!is_dir($uploadPath)) {
-            mkdir($uploadPath, 0755, true);
+        $uploadPath = $this->exportDirectory((int) $clinicId, true);
+        if (!is_string($fileName) || $fileName === '' || strpbrk($fileName, "/\\\0") !== false) {
+            throw new \RuntimeException('Invalid export name.');
         }
-
         $fileHash = md5($content);
-        // A failed reprint must never truncate an earlier attachment with identical bytes.
-        $prefix = in_array($purpose, ['exam_print', 'appointment_print', 'prescription_print', 'invoice_print', 'finance_export', 'finance_ledger_export'], true)
-            ? bin2hex(random_bytes(16)) : $fileHash;
-        $uniqueName = $prefix . '_' . $fileName;
+        $uniqueName = bin2hex(random_bytes(16)) . '_' . $fileName;
         $fullPath = $uploadPath . DIRECTORY_SEPARATOR . $uniqueName;
-
-        // Preserve previous exports until the new artifact and metadata exist.
-        if (file_put_contents($fullPath, $content, LOCK_EX) !== strlen($content)) {
-            throw new \RuntimeException('Export artifact could not be fully persisted.');
+        $stream = fopen($fullPath, 'xb');
+        if (!$stream) {
+            throw new \RuntimeException('Export creation failed.');
+        }
+        try {
+            if (fwrite($stream, $content) !== strlen($content) || !fflush($stream)) {
+                throw new \RuntimeException('Export artifact could not be fully persisted.');
+            }
+        } finally {
+            fclose($stream);
         }
 
         $data = [
@@ -269,12 +289,7 @@ class StorageService
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
         $tenant = 'clinic_' . $clinicId;
-        $directory = $this->basePath . DIRECTORY_SEPARATOR . $tenant;
-        if ((!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory))
-            || is_link($directory) || is_link($this->basePath)) {
-            throw new \RuntimeException('Report directory unavailable.');
-        }
-
+        $directory = $this->exportDirectory($clinicId, true);
         $db = db_connect();
         $name = bin2hex(random_bytes(16)) . '_' . basename($fileName);
         $path = $directory . DIRECTORY_SEPARATOR . $name;

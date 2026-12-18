@@ -218,6 +218,29 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(1,(int)$this->db->table('plan_usage')->where('clinic_id',$this->clinic)->get()->getRow('metric_value'));
     }
 
+    public function testClinicDirectoryAliasBlocksReplayAndNewWrites(): void
+    {
+        $key = bin2hex(random_bytes(16));
+        $this->submit($key)->assertStatus(200);
+        $directory = WRITEPATH.'uploads/clinic_'.$this->clinic;
+        $private = $directory.'-'.bin2hex(random_bytes(8));
+        $before = scandir($directory);
+        rename($directory,$private);
+        try {
+            self::assertTrue(symlink($private,$directory));
+            $this->submit($key)->assertStatus(409);
+            $failed = bin2hex(random_bytes(16));
+            $this->submit($failed)->assertStatus(409);
+            self::assertSame($before,scandir($private));
+        } finally {
+            if (is_link($directory)) unlink($directory);
+            rename($private,$directory);
+        }
+        $this->submit($failed)->assertStatus(409);
+        $this->submit($key)->assertStatus(200);
+        self::assertCount(1,$this->files());
+    }
+
     public function testIdenticalNewPrintAndBoundReplay(): void
     {
         $key = bin2hex(random_bytes(16));

@@ -77,7 +77,11 @@ foreach ($treatments as $treatment) {
 if ($contract) {
     $sections[] = [$tr('treatment_plan'), [
         'Examination.treatment_plan' => '#' . $contract['id'],
-        'Examination.status' => $contract['status'],
+        'Examination.status' => match ($contract['status']) {
+            'draft' => lang('Studio.crDraft'),
+            'signed' => lang('Studio.crSigned'),
+            default => $contract['status'],
+        },
         'Examination.created' => $contract['created_at'],
         'Examination.total' => isset($contract['total_cost']) ? trim($contract['total_cost'] . ' ' . $contract['currency']) : null,
     ]];

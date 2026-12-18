@@ -34,7 +34,7 @@ final class ExaminationPrintArchive
             || !preg_match("~^clinic_{$clinic}/[a-f0-9]{32}_exam_{$id}\\.html$~D", $file['file_path'])) {
             throw new RuntimeException('Print attachment unavailable.');
         }
-        $path = $this->storage->getAbsolutePath($file);
+        $path = $this->storage->exportDirectory($clinic) . DIRECTORY_SEPARATOR . basename($file['file_path']);
         $bytes = !is_link($path) && is_file($path) ? file_get_contents($path) : false;
         if ($bytes === false || !hash_equals($claim['digest'], hash('sha256', $bytes))) {
             throw new RuntimeException('Print attachment unverified.');

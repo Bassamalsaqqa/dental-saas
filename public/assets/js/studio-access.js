@@ -1,3 +1,10 @@
+// Only deliberate submissions renew the key. Browser POST replay retains the body.
+document.addEventListener('submit',event=>{
+    const form=event.target;
+    if(!form.matches('form[data-clinical-print][target="_blank"]'))return;
+    const bytes=crypto.getRandomValues(new Uint8Array(16));
+    form.elements.print_request.value=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+},true);
 /* Progressive password control. Native names, values, validation and submit contracts are unchanged. */
 (()=>{'use strict';const config=document.getElementById('studio-password-labels');if(!config)return;
 const ns='http://www.w3.org/2000/svg';let sequence=0;
@@ -18,12 +25,7 @@ function enhance(root){[...(root.matches?.('input[type=password]')?[root]:[]),..
 const submissions=new Map();
 // Patient registration opts into studio-forms.js; never attach two pending owners to that form.
 document.addEventListener('submit',event=>{const form=event.target;
-if(form.matches('form[data-clinical-print][target="_blank"]')){
-    // A new submission gets a new key. Browser resubmission reuses the posted body.
-    const bytes=crypto.getRandomValues(new Uint8Array(16));
-    form.elements.print_request.value=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
-    return;
-}
+if(form.matches('form[data-clinical-print][target="_blank"]'))return;
 if(form.method.toLowerCase()!=='post'||form.closest('dialog')||form.matches('[data-patient-create-form][data-pending-text]'))return;if(submissions.has(form)){event.preventDefault();event.stopImmediatePropagation();return;}setTimeout(()=>{if(event.defaultPrevented||submissions.has(form))return;const button=event.submitter;if(!button||button.querySelector('input'))return;submissions.set(form,{button,nodes:[...button.childNodes],label:button.getAttribute('aria-label')});form.setAttribute('aria-busy','true');button.setAttribute('aria-disabled','true');button.textContent=config.dataset.pending;},0);},true);
 window.addEventListener('pageshow',()=>{submissions.forEach(({button,nodes,label},form)=>{button.replaceChildren(...nodes);button.removeAttribute('aria-disabled');if(label!==null)button.setAttribute('aria-label',label);form.removeAttribute('aria-busy');});submissions.clear();});
  enhance(document);new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node.nodeType===1&&!node.closest('.studio-password'))enhance(node);}).observe(document.body,{childList:true,subtree:true});
