@@ -3645,6 +3645,105 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         return (int) $this->db->insertID();
     }
 
+    public static function recoveryBrowsers(): iterable
+    {
+        if (!getenv('DENTA_CHARGE_BROWSER')) {
+            yield 'offline bridge unavailable' => ['', 0, ''];
+            return;
+        }
+        foreach (['en', 'ar'] as $locale) {
+            foreach ([390, 820, 1366] as $width) {
+                foreach (['studioMethod','drawerMethod','interrupt','date','paymentOff','splitOff'] as $scenario) {
+                    yield "$locale-$width-$scenario" => [$locale, $width, $scenario];
+                }
+            }
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('recoveryBrowsers')]
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testProviderRecoveryBrowser(string $locale, int $width, string $scenario): void
+    {
+        if (!$width) self::markTestSkipped('Requires the offline DENTA_CHARGE_BROWSER bridge');
+        self::assertFalse(config('FinanceCheckout')->enabled);
+        $this->setting('date_format', 'd/m/Y');
+        $this->login($locale);
+        service('language')->setLocale($locale);
+        $clinical = $scenario === 'interrupt';
+        $method = str_ends_with($scenario, 'Method');
+        $studio = $clinical || $scenario === 'studioMethod';
+        if ($clinical) [, $line] = $this->chargeFixture('completed', null, false);
+        $source = $studio ? 'finance_create' : 'patientPaymentDrawer';
+        $url = $studio ? "/finance/create?patient_id=$this->patient" : "/patient/$this->patient";
+        $post = ['patient_id'=>(string)$this->patient,'transaction_type'=>$clinical ? 'invoice' : 'payment',
+            'source_modal'=>$source,'amount_original'=>'','currency'=>'ILS','exchange_rate'=>'1',
+            'payment_method'=>'cash','service_type'=>'treatment','provider_split_enabled'=>'1',
+            'provider_type'=>['guest','guest'],'provider_name_snapshot'=>['First','Second'],
+            'provider_split_mode'=>['fixed','fixed'],'provider_split_value'=>['12','9'],
+            'provider_mark_paid_now'=>['0',$method ? '0' : '1'],'provider_paid_amount'=>['','5.25'],
+            'provider_paid_method'=>['cash',$method ? 'car' : 'card'],'provider_paid_date'=>['','2026-04-30']];
+        $reader = \Config\Database::connect('tests', false);
+        $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->where('clinic_id', $this->clinic)
+            ->orderBy('id')->get()->getResultArray(), ['finances','provider_payouts','provider_payout_payments',
+                'activity_logs','clinical_charge_lines','finance_payments','finance_settlement_requests']);
+        $before = $snapshot();
+        $send = function (array $data) {
+            $hash = service('security')->getHash();
+            $this->withSession($_SESSION)->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$hash,
+                'X-CSRF-TOKEN'=>$hash])->post('/finance/store', $data + [config('Security')->tokenName=>$hash])->assertRedirect();
+        };
+        $browser = function (string $step) use ($locale, $width, $url) {
+            $page = $this->withSession($_SESSION)->get($url);
+            $page->assertOK();
+            return $this->serializedTreatment($page->getBody(), $locale, "provider:$step:$width", []);
+        };
+        $send($post);
+        $data = $browser($scenario);
+        self::assertSame($before, $snapshot());
+        if ($clinical) {
+            self::assertSame($source, $data['source_modal']);
+            self::assertNotEmpty($data['provider_recovery_pending']);
+            self::assertArrayNotHasKey('provider_type', $data);
+            self::assertSame([(string)$line], $data['clinical_charge_line_ids']);
+            session()->remove(['_ci_old_input','finance_create_providers']);
+            $send($data);
+            self::assertSame($before, $snapshot());
+            $data = $browser('retry');
+            self::assertSame($source.'_reselect', $data['source_modal']);
+            self::assertSame([(string)$line], $data['clinical_charge_line_ids']);
+        }
+        self::assertArrayNotHasKey('provider_recovery_pending', $data);
+        self::assertSame(['First','Second'], $data['provider_name_snapshot']);
+        self::assertSame(['12','9'], $data['provider_split_value']);
+        self::assertSame(['',''], $data['provider_payout_id']);
+        self::assertSame('5.25', $data['provider_paid_amount'][1]);
+        self::assertSame('card', $data['provider_paid_method'][1]);
+        $paid = !in_array($scenario, ['paymentOff','splitOff'], true);
+        self::assertSame(['0',$paid ? '1' : '0'], $data['provider_mark_paid_now']);
+        if (!$studio) self::assertSame($paid ? [1=>'2026-04-30'] : [], $data['provider_paid_date'] ?? []);
+        if ($method) {
+            $invalid = $data;
+            $invalid['provider_paid_method'][1] = 'car';
+            $send($invalid);
+            self::assertSame($before, $snapshot());
+        }
+        $send($data);
+        $after = $snapshot();
+        self::assertCount(count($before[0])+1, $after[0], (string)session('error'));
+        self::assertCount(count($before[1])+($scenario === 'splitOff' ? 0 : 2), $after[1]);
+        self::assertCount(count($before[2])+(int)$paid, $after[2]);
+        if ($paid) {
+            $payment = end($after[2]);
+            self::assertSame('card', $payment['payment_method']);
+            self::assertSame('5.25', $payment['amount']);
+            self::assertSame('2026-04-30', $payment['paid_date']);
+            self::assertSame(end($after[1])['id'], $payment['provider_payout_id']);
+        }
+        if ($clinical) self::assertSame(end($after[0])['id'], array_column($after[4], 'finance_id', 'id')[$line]);
+        $reader->close();
+    }
+
     private function serializedTreatment(string $html, string $locale, string $mode, array $fallback): array
     {
         if (!getenv('DENTA_CHARGE_BROWSER')) {
@@ -3653,6 +3752,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $process = proc_open(['node', 'tests/regression/InvoicedTreatmentBrowser.cjs', $locale, $mode],
             [['pipe','r'], ['pipe','w'], STDERR], $pipes, ROOTPATH, [
                 'HOME'=>getenv('HOME'), 'PATH'=>getenv('PATH'), 'NODE_PATH'=>getenv('NODE_PATH'),
+                'TMPDIR'=>sys_get_temp_dir(),
                 'DENTA_CHARGE_BROWSER'=>getenv('DENTA_CHARGE_BROWSER'),
             ]);
         fwrite($pipes[0], $html);
@@ -3661,7 +3761,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         fclose($pipes[1]);
         self::assertSame(0, proc_close($process));
         unset($post[config('Security')->tokenName]);
-        if (in_array($mode,['drawer','picker'],true)) {
+        if (str_starts_with($mode, 'provider:') || in_array($mode,['drawer','picker'],true)) {
             return $post;
         }
         self::assertSame("Unrelated description $locale", $post['description']);

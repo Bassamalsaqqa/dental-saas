@@ -51,12 +51,14 @@ if (require.main === module) (async () => {
     const fs = require('node:fs');
     const path = require('node:path');
     const [locale, mode] = process.argv.slice(2);
+    const [, scenario, width] = mode.split(':');
+    const recovery = mode.startsWith('provider:') && require('./ProviderRecoveryBrowser.cjs');
     const cache = process.env.DENTA_CHARGE_BROWSER;
     const map = JSON.parse(fs.readFileSync(path.join(cache,'static-map.json')));
     const html = fs.readFileSync(0,'utf8');
     const browser = await require('playwright').chromium.launch({chromiumSandbox:true});
     try {
-        const page = await browser.newPage({viewport:{width:mode==='history'?820:locale==='ar'?390:1366,height:900},serviceWorkers:'block'});
+        const page = await browser.newPage({viewport:{width:recovery ? Number(width) : mode==='history'?820:locale==='ar'?390:1366,height:900},serviceWorkers:'block'});
         page.setDefaultTimeout(5000);
         await page.route('**/*', route => {
             const url = new URL(route.request().url());
@@ -69,8 +71,9 @@ if (require.main === module) (async () => {
             }
             return route.abort();
         });
+        if (recovery) await recovery.install(page, scenario);
         await page.goto('http://127.0.0.1:57591/treatment/edit');
-        process.stdout.write(await module.exports(page,locale,mode));
+        process.stdout.write(recovery ? await recovery.serialize(page,locale,scenario) : await module.exports(page,locale,mode));
     } finally {
         await browser.close();
     }
