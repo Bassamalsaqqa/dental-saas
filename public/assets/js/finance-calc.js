@@ -187,6 +187,8 @@
 
     const selectedChargeLines = () => chargeCheckboxes.filter((checkbox) => !checkbox.disabled && checkbox.checked);
 
+    let pickerLockedAmount = false;
+    let pickerDetails = null;
     const syncClinicalChargePicker = () => {
       const transactionType = transactionTypeSelect?.value || form.querySelector('[name="transaction_type"][type="hidden"]')?.value || '';
       const isInvoice = transactionType === 'invoice';
@@ -228,7 +230,8 @@
       }
 
       if (selected.length > 0) {
-        if (amountInput) {
+        if (amountInput && (!amountInput.readOnly || pickerLockedAmount)) {
+          pickerLockedAmount = true;
           amountInput.value = total;
           amountInput.readOnly = true;
         }
@@ -242,13 +245,18 @@
             window.jQuery(serviceTypeSelect).val('treatment').trigger('change');
           }
         }
-        if (serviceDetailsField) {
-          serviceDetailsField.value = selected.map((checkbox) => checkbox.dataset.label || '').filter(Boolean).join('\n');
+        if (serviceDetailsField && !serviceDetailsField.readOnly) {
+          pickerDetails = selected.map((checkbox) => checkbox.dataset.label || '').filter(Boolean).join('\n');
+          serviceDetailsField.value = pickerDetails;
         }
-      } else if (amountInput && amountInput.readOnly) {
-        amountInput.readOnly = false;
-        amountInput.value = '';
-        if (serviceDetailsField) serviceDetailsField.value = '';
+      } else {
+        if (pickerLockedAmount) {
+          amountInput.readOnly = false;
+          amountInput.value = '';
+          pickerLockedAmount = false;
+        }
+        if (pickerDetails !== null && serviceDetailsField.value === pickerDetails) serviceDetailsField.value = '';
+        pickerDetails = null;
       }
 
       updateConverted();

@@ -230,6 +230,11 @@ class MockNode {
     const serviceType = new MockNode('select', { name: 'service_type' });
     const serviceDetails = new MockNode('textarea', { name: 'service_details' });
 
+    if (initialType === 'expense') {
+      amount.readOnly = true;
+      amount.value = '82.35';
+      serviceDetails.value = 'Booked details';
+    }
     const chargePicker = new MockNode('section', { 'data-clinical-charge-picker': '' });
     const chargeTotal = new MockNode('span', { 'data-clinical-charge-total': '' });
     const checkbox = new MockNode('input', {
@@ -342,6 +347,11 @@ class MockNode {
   edit.tax.value = '10';
   switchTo('ILS');
   assert.equal(edit.total.value, '18.86');
+
+  const legacy = runFinanceCalc('expense');
+  assert.equal(legacy.amount.value, '82.35');
+  assert.equal(legacy.amount.readOnly, true);
+  assert.equal(legacy.serviceDetails.value, 'Booked details');
 
   // Starting blank must preserve checked state (via disabled) so selecting Invoice restores 120.00
   const blank = runFinanceCalc('');
