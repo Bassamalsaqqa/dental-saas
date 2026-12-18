@@ -259,15 +259,18 @@ class PlanGuard
 
         // Increment
         if ($usage) {
-            $this->usageModel->where('id', $usage['id'])->increment('metric_value', $delta);
+            $written = $this->usageModel->where('id', $usage['id'])->increment('metric_value', $delta);
         } else {
-            $this->usageModel->insert([
+            $written = $this->usageModel->insert([
                 'clinic_id' => $clinicId,
                 'metric_key' => $canonicalKey,
                 'metric_value' => $delta,
                 'period_start' => $periodStart,
                 'period_end' => date('Y-m-t')
             ]);
+        }
+        if ($canonicalKey === 'exports' && (!$written || $this->db->affectedRows() !== 1)) {
+            throw new \RuntimeException('Export usage charge unconfirmed.');
         }
         
         return ['allowed' => true];

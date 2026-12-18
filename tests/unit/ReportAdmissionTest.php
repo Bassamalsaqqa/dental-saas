@@ -48,7 +48,7 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
         parent::tearDown();
     }
 
-    private function race(int $limit, int $capacity, string $left, string $right, bool $foreign = false, bool $rollback = false): array
+    private function race(int $limit, int $capacity, string $left, string $right, bool $foreign = false, bool $rollback = false, bool $clinical = false, bool $mixed = false): array
     {
         $this->db->table('plans')->where('id',$this->plan)->update([
             'features_json'=>'{"exports":{"enabled":true}}',
@@ -85,9 +85,16 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
                         usleep(1000);
                     }
                 })();
-                $file = $storage->storeReport($chunks,'same.csv',$clinic,'csv');
+                if ($clinical) {
+                    iterator_to_array($chunks);
+                    $file = $mixed && $index
+                        ? $storage->storeExport($content,'usage.html','text/html',$clinic,'inventory_usage',1,'usage_print')
+                        : $storage->storeExport($content,'chart.html','text/html',$clinic,'patient',$this->patient,'odontogram_export');
+                } else {
+                    $file = $storage->storeReport($chunks,'same.csv',$clinic,'csv');
+                }
                 $result = file_get_contents($storage->getAbsolutePath($file)) === $content
-                    && $file['file_hash'] === md5($content) && (int)$file['file_size'] === strlen($content)
+                    && $file['file_hash'] === hash($clinical && !($mixed && $index) ? 'sha256' : 'md5', $content) && (int)$file['file_size'] === strlen($content)
                     ? 'saved' : 'corrupt';
             } catch (\Throwable $e) {
                 $result = $e->getMessage();
@@ -172,6 +179,53 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
                 unlink($storage->getAbsolutePath($fresh));
             }
         }
+    }
+
+    public function testClinicalAdmissionAndPublicationLocks(): void
+    {
+        if (!function_exists('pcntl_fork')) self::markTestSkipped('Requires pcntl');
+        $this->login();
+        $this->db->table('plans')->where('id',$this->plan)->update([
+            'features_json'=>'{"exports":{"enabled":true}}', 'limits_json'=>'{"exports":10,"storage_gb":1}',
+        ]);
+        $storage = new \App\Services\StorageService();
+        (new \ReflectionProperty($storage,'basePath'))->setValue($storage,$this->root);
+        $probe = \Config\Database::connect('tests',false);
+        $probe->query('SET SESSION innodb_lock_wait_timeout = 0');
+        $blocked = [];
+        $listener = function ($query) use ($probe, &$blocked) {
+            if (!preg_match('/INSERT INTO .?(plan_usage|file_attachments)/i', (string)$query, $match)) return;
+            try {
+                $probe->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE',[$this->clinic]);
+            } catch (\Throwable $e) {
+                $blocked[$match[1]] = (int)$e->getCode();
+            }
+        };
+        \CodeIgniter\Events\Events::on('DBQuery',$listener);
+        try {
+            $original = $storage->storeExport('orig','chart.html','text/html',$this->clinic,'patient',$this->patient,'odontogram_export');
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery',$listener);
+            $probe->close();
+        }
+        self::assertSame(['plan_usage'=>1205,'file_attachments'=>1205], $blocked);
+        $scope = ['clinic_id'=>$this->clinic,'metric_key'=>'exports'];
+        $usage = fn() => (int)$this->db->table('plan_usage')->where($scope)->get()->getRow('metric_value');
+        $this->db->table('plan_usage')->where($scope)->update(['metric_value'=>9]);
+        self::assertSame(['Access Denied: Plan usage limit reached.','saved'], $this->race(10,-1,'aaaa','bbbb',clinical:true));
+        self::assertSame(10,$usage());
+        self::assertSame(8,(new \App\Models\FileAttachmentModel())->getTotalSizeByClinic($this->clinic));
+        self::assertSame(['Access Denied: Plan storage limit reached.','saved'], $this->race(12,12,'cccc','dddd',clinical:true));
+        self::assertSame(12,$usage());
+        self::assertSame(12,(new \App\Models\FileAttachmentModel())->getTotalSizeByClinic($this->clinic));
+        self::assertSame('orig',file_get_contents($storage->getAbsolutePath($original)));
+        self::assertSame(1,$this->db->table('file_attachments')->where(['clinic_id'=>$this->clinic,'deleted_at'=>null])->countAllResults());
+        self::assertSame(['Access Denied: Plan usage limit reached.','saved'], $this->race(13,16,'eeee','ffff',clinical:true,mixed:true));
+        self::assertSame(13,$usage());
+        self::assertSame(['Access Denied: Plan storage limit reached.','saved'], $this->race(15,20,'gggg','hhhh',clinical:true,mixed:true));
+        self::assertSame(15,$usage());
+        self::assertSame(20,(new \App\Models\FileAttachmentModel())->getTotalSizeByClinic($this->clinic));
+        self::assertSame('orig',file_get_contents($storage->getAbsolutePath($original)));
     }
 
     public function testConcurrentAdmission(): void

@@ -11,12 +11,14 @@ class StorageService
     protected $attachmentModel;
     protected $basePath;
     protected $planGuard;
+    private \CodeIgniter\Database\BaseConnection $exportDb;
 
     public function __construct()
     {
-        $this->attachmentModel = new FileAttachmentModel();
+        $this->exportDb = db_connect();
+        $this->attachmentModel = new FileAttachmentModel($this->exportDb);
         $this->basePath = WRITEPATH . 'uploads';
-        $this->planGuard = new PlanGuard();
+        $this->planGuard = new PlanGuard($this->exportDb);
     }
 
     /**
@@ -117,19 +119,35 @@ class StorageService
     {
         // Enforce Plan Limits (P5-10)
         $clinical = ClinicalHtmlArchive::mandatory((string) $entityType, (string) $purpose);
-        $check = static function ($result) use ($clinical) {
-            if ($clinical && ($result === false || ($result['allowed'] ?? true) === false)) {
-                throw new \RuntimeException('Clinical archive denied.');
-            }
-        };
-        $check($this->planGuard->assertFeature($clinicId, 'exports.enabled'));
-        $check($this->planGuard->assertQuota($clinicId, 'exports', 1));
-        $check($this->planGuard->assertQuota($clinicId, 'storage_gb', (int) strlen($content), [
-            'entity_type' => $entityType,
-            'entity_id' => $entityId,
-            'purpose' => $purpose,
-        ]));
+        $feature = $this->planGuard->assertFeature($clinicId, 'exports.enabled');
+        if ($feature === false || ($feature['allowed'] ?? true) === false) {
+            throw new \RuntimeException('Export denied.');
+        }
 
+        // Share the clinic lock with staged reports. A storage or publication failure
+        // must not refund the independently committed monthly admission.
+        $db = $this->exportDb;
+        $this->beginReportAdmission($db, $clinicId, 'exports', 1);
+        $this->commitReportAdmission($db, 'charge');
+        $this->beginReportAdmission($db, $clinicId, 'storage_gb', strlen($content), [
+            'entity_type' => $entityType, 'entity_id' => $entityId, 'purpose' => $purpose,
+        ]);
+        try {
+            $row = $this->writeExport($content, $fileName, $mimeType, $clinicId, $entityType, $entityId, $purpose, $clinical);
+            if ($db->transDepth !== 1 || !$db->transStatus()) {
+                throw new \RuntimeException('Export publication unconfirmed.');
+            }
+            $this->commitReportAdmission($db, 'publication');
+            return $row;
+        } finally {
+            if ($db->transDepth > 0 && !$db->transRollback()) {
+                throw new \RuntimeException('Export rollback unconfirmed.');
+            }
+        }
+    }
+
+    private function writeExport($content, $fileName, $mimeType, $clinicId, $entityType, $entityId, $purpose, bool $clinical)
+    {
         $tenantPath = 'clinic_' . $clinicId;
         $uploadPath = $this->exportDirectory((int) $clinicId, true);
         if (!is_string($fileName) || $fileName === '' || strpbrk($fileName, "/\\\0") !== false) {
@@ -179,48 +197,38 @@ class StorageService
         $id = $this->attachmentModel->insert($data);
         if (!$id) { throw new \RuntimeException('Export metadata could not be persisted.'); }
         $attachment = $this->attachmentModel->find($id);
-        if (!$attachment) { throw new \RuntimeException('Persisted export metadata is unavailable.'); }
+        if (!$attachment || array_diff_assoc($data, $attachment)
+            || hash_file('sha256', $fullPath) !== hash('sha256', $content)) {
+            throw new \RuntimeException('Persisted export unavailable.');
+        }
 
         // Enforce retention policy after successful persistence
         if ($entityType && $entityId && $purpose) {
-            $retentionService = new \App\Services\RetentionService();
+            $retentionService = new RetentionService($this->exportDb);
             $retentionService->enforcePolicy($clinicId, $entityType, $entityId, $purpose);
         }
         
         return $attachment;
     }
 
-    // Admission is already charged. Serialize publication, never retry an ambiguous commit.
+    // The caller owns the capacity lock until verification and retention complete.
     private function publishClinical(array $data, string $content): array
     {
-        $db = db_connect();
-        if ($db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
-            throw new \RuntimeException('Archive transaction unavailable.');
+        $db = $this->exportDb;
+        $clinic = (int) $data['clinic_id'];
+        $model = new FileAttachmentModel($db);
+        $id = $model->insert($data);
+        $row = $id ? $model->where('clinic_id', $clinic)->find($id) : null;
+        if (!$row || array_diff_assoc($data, $row)
+            || (new ClinicalHtmlArchive($this))->verifiedBytes($row) !== $content) {
+            throw new \RuntimeException('Archive publication unverified.');
         }
-        try {
-            $clinic = (int) $data['clinic_id'];
-            if (!$db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinic])->getRow()) {
-                throw new \RuntimeException('Archive clinic unavailable.');
-            }
-            $model = new FileAttachmentModel($db);
-            $id = $model->insert($data);
-            $row = $id ? $model->where('clinic_id', $clinic)->find($id) : null;
-            if (!$row || array_diff_assoc($data, $row)
-                || (new ClinicalHtmlArchive($this))->verifiedBytes($row) !== $content) {
-                throw new \RuntimeException('Archive publication unverified.');
-            }
-            (new RetentionService($db))->enforcePolicy($clinic, $data['entity_type'], $data['entity_id'], $data['purpose']);
-            $active = $model->where('clinic_id', $clinic)->find($id);
-            if (!$active || array_diff_assoc($data, $active) || $db->transDepth !== 1
-                || !$db->transStatus() || !$db->transCommit()) {
-                throw new \RuntimeException('Archive publication unconfirmed.');
-            }
-            return $row;
-        } finally {
-            if ($db->transDepth > 0 && !$db->transRollback()) {
-                throw new \RuntimeException('Archive rollback unconfirmed.');
-            }
+        (new RetentionService($db))->enforcePolicy($clinic, $data['entity_type'], $data['entity_id'], $data['purpose']);
+        $active = $model->where('clinic_id', $clinic)->find($id);
+        if (!$active || array_diff_assoc($data, $active)) {
+            throw new \RuntimeException('Archive publication unconfirmed.');
         }
+        return $row;
     }
 
     private function writeReportSnapshot(\CodeIgniter\Database\BaseConnection $db, $stream, \Generator $chunks): array
@@ -271,7 +279,7 @@ class StorageService
             }
             try {
                 $result = $this->planGuard->assertQuota($clinicId, $metric, $delta, $meta);
-                if (($result['allowed'] ?? true) === false) {
+                if ($result === false || ($result['allowed'] ?? true) === false) {
                     throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
                 }
             } catch (\CodeIgniter\Exceptions\PageNotFoundException $denial) {
@@ -362,7 +370,7 @@ class StorageService
         }
         $tenant = 'clinic_' . $clinicId;
         $directory = $this->exportDirectory($clinicId, true);
-        $db = db_connect();
+        $db = $this->exportDb;
         $name = bin2hex(random_bytes(16)) . '_' . basename($fileName);
         $path = $directory . DIRECTORY_SEPARATOR . $name;
         $stream = fopen($path, 'xb');
