@@ -4423,15 +4423,8 @@ class Finance extends BaseController
                 $isOutflow = in_array($type, ['refund', 'expense'], true);
                 $signedAmount = $isOutflow ? -$amount : $amount;
                 $booked = \App\Services\ProviderCurrencySummary::currency($finance['booked_currency'] ?? null);
-                $originalCurrency = \App\Services\ProviderCurrencySummary::currency($finance['currency'] ?? null);
-                $amountOriginal = isset($finance['amount_original']) ? (float) $finance['amount_original'] : null;
-                $exchangeRate = isset($finance['exchange_rate']) ? (float) $finance['exchange_rate'] : null;
-                // Legacy rows acquired zero and a unit rate from the migration.
-                if ($amountOriginal === 0.0 && $exchangeRate === 1.0 && $amount > 0 && $booked === 'UNKNOWN') {
-                    $amountOriginal = null;
-                }
-                $hasOriginalCurrencyDelta = $amountOriginal !== null && $originalCurrency !== 'UNKNOWN'
-                    && ($originalCurrency !== $booked || ($exchangeRate !== null && $exchangeRate !== 1.0));
+                [$amountOriginal, $originalCurrency, $exchangeRate, $hasOriginalCurrencyDelta]
+                    = FinanceWebMoney::original($finance, $amount, $booked);
                 $displayName = trim(($finance['first_name'] ?? '') . ' ' . ($finance['last_name'] ?? ''));
                 if ($displayName === '') {
                     $displayName = (string) ($finance['counterparty_name'] ?? 'General');

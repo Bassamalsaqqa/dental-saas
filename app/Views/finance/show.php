@@ -13,9 +13,8 @@
     }
     $baseCurrency = $base_currency ?? ($finance['currency'] ?? 'ILS');
     $documentUnit = $booked_unit ?? lang('Finance.providerCurrencyUnknown');
-    $amountOriginal = $finance['amount_original'] ?? null;
-    $exchangeRate = $finance['exchange_rate'] ?? null;
-    $isConverted = $amountOriginal !== null && !empty($finance['currency']) && $finance['currency'] !== $documentUnit;
+    [$amountOriginal, $originalCurrency, $exchangeRate, $isConverted]
+        = \App\Services\FinanceWebMoney::original($finance, (float) $totalAmount, $documentUnit);
     $settlementRows = $finance['transaction_type'] === 'invoice'
         ? \App\Services\FinanceDocumentSummary::settlement($finance, $payments ?? [], $net_cash ?? null, $paid_total ?? null, $documentUnit)
         : [];
@@ -331,7 +330,7 @@
                                     <div >
                                         <span ><?= lang('Finance.original') ?></span>
                                         <span dir="ltr">
-                                            <?= number_format($amountOriginal, 2) ?> <?= esc($finance['currency']) ?>
+                                            <?= number_format($amountOriginal, 2) ?> <?= esc($originalCurrency) ?>
                                             @ <?= $exchangeRate === null ? esc(lang('Finance.unknown')) : esc(\App\Services\FinanceWebMoney::rate($exchangeRate)) ?>
                                         </span>
                                     </div>

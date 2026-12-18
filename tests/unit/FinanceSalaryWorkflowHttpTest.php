@@ -816,6 +816,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 $row = json_decode($this->get('/finance/getFinancesData')->getJSON(),true,512,JSON_THROW_ON_ERROR)['data'][0];
                 self::assertSame('-120.00 '.lang('Finance.providerCurrencyUnknown'),$row['amount_formatted']);
                 self::assertNull($row['amount_original_formatted']);
+                $detail = $this->get('/finance/'.$bill);
+                $detail->assertStatus(200);
+                self::assertDoesNotMatchRegularExpression('/0\.00 ILS\s+@/',$detail->getBody());
                 $page = $this->get('/inventory/suppliers/'.$supplier);
                 self::assertStringContainsString(lang('Inventory.lastPaymentDate').': '.$date,html_entity_decode($page->getBody()));
             }
@@ -830,6 +833,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->db->table('finances')->where('id',$bill)->update(['amount'=>0,'total_amount'=>0,'balance_due'=>0]);
         $row = json_decode($this->get('/finance/getFinancesData')->getJSON(),true,512,JSON_THROW_ON_ERROR)['data'][0];
         self::assertSame('0.00 ILS',$row['amount_original_formatted']);
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            self::assertMatchesRegularExpression('/0\.00 ILS\s+@ 1\.00/',$this->get('/finance/'.$bill)->getBody());
+        }
     }
 
     public function testLedgerAndSupplierUseIndependentBookedUnits(): void
@@ -860,6 +867,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $row = json_decode($ledger->getJSON(),true,512,JSON_THROW_ON_ERROR)['data'][0];
             self::assertSame('-120.00 ILS',$row['amount_formatted']);
             self::assertSame('30.00 USD',$row['amount_original_formatted']);
+            self::assertMatchesRegularExpression('/30\.00 USD\s+@ 4\.00/',$this->get('/finance/'.$bill['id'])->getBody());
             self::assertSame(4.0,(float)$row['exchange_rate']);
             self::assertFalse($row['can_record_payment']);
             $page = $this->get('/inventory/suppliers/'.$supplier);
