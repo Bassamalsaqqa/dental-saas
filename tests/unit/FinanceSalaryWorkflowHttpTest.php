@@ -3218,6 +3218,51 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testStandaloneUsageAuditFailureRollsBackAllEvidence(): void
+    {
+        $this->grantClinicalEdit();
+        $this->setting('finance_auto_post_inventory_cogs',1);
+        $probe = \Config\Database::connect('tests',false);
+        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic,'item_name'=>'Synthetic stock','category'=>'supplies',
+            'quantity'=>5,'unit'=>'pieces','min_quantity'=>1,'unit_price'=>'12.00','status'=>'active','created_by'=>$this->actor]);
+        $post = ['usage_date'=>date('Y-m-d'),'items'=>[['item_id'=>$this->db->insertID(),'quantity'=>1]]];
+        $path = '/inventory/record-usage';
+        $audit = fn() => $probe->table('activity_logs')->where(['clinic_id'=>$this->clinic,'entity_type'=>'inventory','action'=>'usage'])
+            ->orderBy('id')->get()->getResultArray();
+        foreach (['en','ar'] as $index=>$locale) {
+            $this->login($locale);
+            service('language')->setLocale($locale);
+            $before = $this->stockEvidence($probe);
+            $logs = $audit();
+            $hit = false;
+            $listener = function ($query) use (&$hit) {
+                if (preg_match('/^INSERT INTO activity_logs /i',str_replace(chr(96),'',(string)$query))) {
+                    $hit = $this->db->transDepth === 1;
+                    throw new \RuntimeException('Activity acknowledgement lost');
+                }
+            };
+            \CodeIgniter\Events\Events::on('DBQuery',$listener);
+            try {
+                $this->postFinance($path,$post)->assertRedirect();
+            } finally {
+                \CodeIgniter\Events\Events::removeListener('DBQuery',$listener);
+            }
+            self::assertTrue($hit);
+            self::assertSame(lang('Inventory.stockOperationFailed',[],$locale),session()->getFlashdata('error'));
+            self::assertSame($before,$this->stockEvidence($probe));
+            self::assertSame($logs,$audit());
+            $this->postFinance($path,$post)->assertRedirect();
+            self::assertSame(lang('Studio.noticeUsageSaved',[],$locale),session()->getFlashdata('success'));
+            $saved = $this->stockEvidence($probe);
+            self::assertSame(4-$index,(int)$saved['inventory'][0]['quantity']);
+            foreach (['inventory_usage','inventory_stock_movements','finances'] as $table) {
+                self::assertCount(1+$index,$saved[$table]);
+            }
+            self::assertCount(1+$index,$audit());
+            self::assertSame($saved['inventory_usage'][$index]['id'],$audit()[$index]['entity_id']);
+        }
+    }
+
     private function stockEvidence($probe): array
     {
         $evidence = [];

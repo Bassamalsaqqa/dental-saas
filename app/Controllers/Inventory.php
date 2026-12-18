@@ -30,15 +30,15 @@ class Inventory extends BaseController
     public function __construct()
     {
         $this->inventoryModel = new InventoryModel();
-        $this->activityLogger = new ActivityLogger();
         $this->storageService = new \App\Services\StorageService();
         $this->db = \Config\Database::connect();
+        $this->activityLogger = new ActivityLogger(new \App\Models\ActivityLogModel($this->db));
         $this->supplierModel = new SupplierModel();
         $this->supplierLinkModel = new InventorySupplierLinkModel();
         $this->reorderItemModel = new InventoryReorderItemModel();
         $this->batchModel = new InventoryBatchModel();
         $this->usageModel = new InventoryUsageModel();
-        $this->usageService = new InventoryUsageService();
+        $this->usageService = new InventoryUsageService($this->db);
     }
 
     public function index()
@@ -1152,25 +1152,9 @@ class Inventory extends BaseController
                     'notes' => $this->request->getPost('notes'),
                     'items' => $this->request->getPost('items'),
                 ],
-                (int) ($this->getCurrentUser()->id ?? 0)
+                (int) ($this->getCurrentUser()->id ?? 0),
+                audit: $this->logUsage(...)
             );
-
-            if (!$result['success']) {
-                return redirect()->back()->withInput()->with('error', (string) ($result['message'] ?? lang('Inventory.stockOperationFailed')));
-            }
-
-            $usageData = (array) ($result['usage_data'] ?? []);
-            $itemNames = array_column($usageData, 'item_name');
-            $itemCount = count($usageData);
-            $totalItemsUsed = array_sum(array_column($usageData, 'quantity_used'));
-            $totalCost = (float) ($result['total_cost'] ?? 0);
-
-            $description = "Inventory usage recorded - {$itemCount} item(s): " . implode(', ', $itemNames) . " (Total: {$totalItemsUsed} units, Cost: " . settings()->getCurrencySymbol() . number_format($totalCost, 2) . ")";
-            if (!empty($result['patient_name'])) {
-                $description = "Inventory usage recorded for {$result['patient_name']} - {$itemCount} item(s): " . implode(', ', $itemNames) . " (Total: {$totalItemsUsed} units, Cost: " . settings()->getCurrencySymbol() . number_format($totalCost, 2) . ")";
-            }
-
-            $this->activityLogger->logInventoryActivity('usage', (int) ($result['usage_id'] ?? 0), $description);
         } catch (\Throwable $e) {
             if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
                 throw $e;
@@ -1181,7 +1165,26 @@ class Inventory extends BaseController
             return redirect()->back()->withInput()->with('error', lang('Inventory.stockOperationFailed'));
         }
 
+        if (!$result['success']) {
+            return redirect()->back()->withInput()->with('error', (string) ($result['message'] ?? lang('Inventory.stockOperationFailed')));
+        }
         return redirect()->to(base_url('inventory/usage-history'))->with('success', lang('Studio.noticeUsageSaved'));
+    }
+
+    private function logUsage(array $result): bool
+    {
+        $items = $result['usage_data'];
+        $count = count($items);
+        $units = array_sum(array_column($items, 'quantity_used'));
+        $cost = settings()->getCurrencySymbol() . number_format($result['total_cost'], 2);
+        $patient = empty($result['patient_name']) ? '' : ' for ' . $result['patient_name'];
+        $names = implode(', ', array_column($items, 'item_name'));
+        $description = "Inventory usage recorded{$patient} - {$count} item(s): {$names} (Total: {$units} units, Cost: {$cost})";
+        // Full item names remain on the linked usage when the activity field is too short.
+        if (mb_strlen($description) > 255) {
+            $description = "Inventory usage recorded - {$count} item(s) (Total: {$units} units, Cost: {$cost})";
+        }
+        return (bool) $this->activityLogger->logInventoryActivity('usage', $result['usage_id'], $description);
     }
 
     public function usageHistory()

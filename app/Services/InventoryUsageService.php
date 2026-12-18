@@ -20,7 +20,7 @@ class InventoryUsageService
         $this->financeLedgerService = new FinanceLedgerService($this->db);
     }
 
-    public function record(int $clinicId, array $payload, ?int $actorUserId, array $options = []): array
+    public function record(int $clinicId, array $payload, ?int $actorUserId, array $options = [], ?callable $audit = null): array
     {
         try {
             if ($actorUserId !== InventoryStockService::actor()) {
@@ -36,7 +36,7 @@ class InventoryUsageService
                 ? InventoryStockService::integer($payload['treatment_id']) : null;
             $items = $this->normalizeItems($payload['items'] ?? []);
             $stock = new InventoryStockService($this->db);
-            return $stock->transaction($clinicId, function () use ($clinicId,$date,$notes,$treatmentId,$items,$actorUserId,$options,$stock) {
+            return $stock->transaction($clinicId, function () use ($clinicId,$date,$notes,$treatmentId,$items,$actorUserId,$options,$stock,$audit) {
                 $patientId = null;
                 $patientName = null;
                 $treatmentLabel = null;
@@ -106,7 +106,11 @@ class InventoryUsageService
                         throw new \RuntimeException('Inventory expense was not recorded.');
                     }
                 }
-                return ['success'=>true,'usage_id'=>$usageId,'usage_data'=>$usageData,'total_cost'=>$totalCost,'patient_name'=>$patientName,'treatment_label'=>$treatmentLabel,'message'=>'Inventory usage recorded.'];
+                $result = ['success'=>true,'usage_id'=>$usageId,'usage_data'=>$usageData,'total_cost'=>$totalCost,'patient_name'=>$patientName,'treatment_label'=>$treatmentLabel,'message'=>'Inventory usage recorded.'];
+                if ($audit !== null && !$audit($result)) {
+                    throw new \RuntimeException('Failed to record inventory usage activity.');
+                }
+                return $result;
             });
         } catch (\Throwable $e) {
             // The transaction wrapper rolls back only its own transaction; Treatment owns its rollback.
