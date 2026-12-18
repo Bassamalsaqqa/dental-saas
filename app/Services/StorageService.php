@@ -284,6 +284,21 @@ class StorageService
             'html' => 'text/html',
             'csv', 'excel' => 'text/csv',
         };
+        return $this->storeSnapshot($chunks, $fileName, $clinicId, 'report', $purpose, $mime);
+    }
+
+    public function storeFinanceCsv(\Generator $chunks, string $fileName, int $clinicId, string $purpose): array
+    {
+        if (!in_array($purpose, ['finance_export', 'finance_ledger_export'], true)
+            || $fileName === '' || strpbrk($fileName, "/\\\0") !== false) {
+            throw new \InvalidArgumentException('Invalid finance export.');
+        }
+        return $this->storeSnapshot($chunks, $fileName, $clinicId, 'finance', $purpose, 'text/csv');
+    }
+
+    private function storeSnapshot(\Generator $chunks, string $fileName, int $clinicId, string $type,
+        string $purpose, string $mime): array
+    {
         $feature = $this->planGuard->assertFeature($clinicId, 'exports.enabled');
         if (($feature['allowed'] ?? true) === false) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
@@ -317,10 +332,12 @@ class StorageService
             // A later storage denial or metadata failure must not refund a monthly use.
             $this->beginReportAdmission($db, $clinicId, 'exports', 1);
             $this->commitReportAdmission($db, 'charge');
-            $entity = ['entity_type'=>'report', 'entity_id'=>0, 'purpose'=>$purpose];
+            $entity = ['entity_type'=>$type, 'entity_id'=>0, 'purpose'=>$purpose];
             $this->beginReportAdmission($db, $clinicId, 'storage_gb', $bytes, $entity);
             try {
-                $reuse = $this->reusableReportName($clinicId, $fileName, $bytes, $hash, $digest);
+                $reuse = $type === 'report'
+                    ? $this->reusableReportName($clinicId, $fileName, $bytes, $hash, $digest)
+                    : null;
                 // Only a newly referenced file needs preservation on uncertain commit.
                 $remove = $reuse !== null;
                 $name = $reuse ?? $name;

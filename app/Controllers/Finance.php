@@ -4543,32 +4543,15 @@ class Finance extends BaseController
         }
 
         try {
-            if ($cash) {
-                $ledger = $this->buildFinancialLedger($clinic, $start, $end);
-                $events = \App\Services\FinanceCashReadService::filterEvents($ledger['rows'], $query, $direction);
-                $content = $this->generateLedgerCSVContent($events, $start, $end, $ledger['summary']['undated_expense_cash']);
-                $name = "financial_cash_report_{$start}_to_{$end}_" . date('H-i-s') . '.csv';
-            } else {
-                $unit = (new \App\Services\FinanceBookedCurrency($this->db))->document($clinic, 'finances.id', 'finances.created_at');
-                $documents = $this->financeModel->forClinic($clinic)
-                    ->select('finances.*, patients.first_name, patients.last_name')
-                    ->select("$unit AS booked_currency", false)
-                    ->join('patients', 'patients.id = finances.patient_id AND patients.clinic_id = finances.clinic_id', 'left');
-                if ($start !== '') {
-                    $documents->where('finances.transaction_date >=', $start)->where('finances.transaction_date <=', $end);
-                }
-                if (isset($input['status'])) {
-                    $documents->where('finances.payment_status', $input['status']);
-                }
-                if (isset($input['ids'])) {
-                    $documents->whereIn('finances.id', explode(',', $input['ids']));
-                }
-                $content = $this->generateCSVContent($documents->orderBy('finances.id', 'DESC')->findAll(), $start, $end);
-                $name = 'finance_document_export_' . date('Y-m-d_H-i-s') . '.csv';
-            }
             $claims[$identity] = 0;
             session()->set('finance_exports', $claims);
-            $file = $this->storageService->storeExport($content, $name, 'text/csv', $clinic, 'finance', 0, $purpose);
+            $name = $cash
+                ? "financial_cash_report_{$start}_to_{$end}_" . date('H-i-s') . '.csv'
+                : 'finance_document_export_' . date('Y-m-d_H-i-s') . '.csv';
+            $chunks = $cash
+                ? $this->cashExport($clinic, $start, $end, $query, $direction)
+                : $this->generateCSVContent($this->exportDocuments($clinic, $start, $end, $input), $start, $end);
+            $file = $this->storageService->storeFinanceCsv($chunks, $name, $clinic, $purpose);
             $claims[$identity] = (int) $file['id'];
             session()->set('finance_exports', $claims);
             return redirect()->to(base_url('file/download/' . $file['id']));
@@ -4582,7 +4565,48 @@ class Finance extends BaseController
         }
     }
 
-    private function csvRow($output, array $cells, array $numeric = []): void
+    /** Deferred until StorageService opens its read-only repeatable-read snapshot. */
+    private function exportDocuments(int $clinic, string $start, string $end, array $input): \Generator
+    {
+        $unit = (new \App\Services\FinanceBookedCurrency($this->db))->document($clinic, 'finances.id', 'finances.created_at');
+        $before = null;
+        $batchSize = 100;
+        do {
+            $documents = $this->financeModel->forClinic($clinic)
+                ->select('finances.*, patients.first_name, patients.last_name')
+                ->select("$unit AS booked_currency", false)
+                ->join('patients', 'patients.id = finances.patient_id AND patients.clinic_id = finances.clinic_id', 'left');
+            if ($start !== '') {
+                $documents->where('finances.transaction_date >=', $start)->where('finances.transaction_date <=', $end);
+            }
+            if (isset($input['status'])) {
+                $documents->where('finances.payment_status', $input['status']);
+            }
+            if (isset($input['ids'])) {
+                $documents->whereIn('finances.id', explode(',', $input['ids']));
+            }
+            if ($before !== null) {
+                $documents->where('finances.id <', $before);
+            }
+            $batch = $documents->orderBy('finances.id', 'DESC')->findAll($batchSize);
+            foreach ($batch as $row) {
+                $before = $row['id'];
+                yield $row;
+            }
+            $full = count($batch) === $batchSize;
+            unset($batch);
+        } while ($full);
+    }
+
+    private function cashExport(int $clinic, string $start, string $end, string $query, string $direction): \Generator
+    {
+        // The shared cash reader still materializes the whole window before filtering.
+        $ledger = $this->buildFinancialLedger($clinic, $start, $end);
+        $events = \App\Services\FinanceCashReadService::filterEvents($ledger['rows'], $query, $direction);
+        yield from $this->generateLedgerCSVContent($events, $start, $end, $ledger['summary']['undated_expense_cash']);
+    }
+
+    private function csvRow(array $cells, array $numeric = []): string
     {
         foreach ($cells as $index => $cell) {
             if (is_string($cell) && !(in_array($index, $numeric, true) && is_numeric($cell))
@@ -4590,25 +4614,35 @@ class Finance extends BaseController
                 $cells[$index] = "'" . $cell;
             }
         }
-        if (fputcsv($output, $cells, ',', '"', '') === false) {
-            throw new \RuntimeException('CSV write failed');
+        $stream = fopen('php://memory', 'w+b');
+        if (!$stream) {
+            throw new \RuntimeException('CSV buffer unavailable.');
+        }
+        try {
+            $size = fputcsv($stream, $cells, ',', '"', '');
+            if (!$size || !rewind($stream) || ($line = stream_get_contents($stream)) === false || strlen($line) !== $size) {
+                throw new \RuntimeException('CSV encoding failed.');
+            }
+            return $line;
+        } finally {
+            fclose($stream);
         }
     }
 
-    private function generateCSVContent($data, string $startDate = '', string $endDate = '')
+    private function generateCSVContent(iterable $data, string $startDate = '', string $endDate = ''): \Generator
     {
-        $output = fopen('php://temp', 'r+');
+        yield "\xEF\xBB\xBF";
 
-        $this->csvRow($output, ['Export Type', 'Finance document export']);
-        $this->csvRow($output, ['Report Basis', 'Document basis']);
-        $this->csvRow($output, ['Business Date Rule', 'Transactions are grouped by transaction date. Paid and due dates are included as separate columns when available.']);
+        yield $this->csvRow(['Export Type', 'Finance document export']);
+        yield $this->csvRow(['Report Basis', 'Document basis']);
+        yield $this->csvRow(['Business Date Rule', 'Transactions are grouped by transaction date. Paid and due dates are included as separate columns when available.']);
         if ($startDate !== '' || $endDate !== '') {
-            $this->csvRow($output, ['Date Range', trim($startDate . ' to ' . $endDate)]);
+            yield $this->csvRow(['Date Range', trim($startDate . ' to ' . $endDate)]);
         }
-        $this->csvRow($output, []);
+        yield $this->csvRow([]);
 
         // CSV headers
-        $this->csvRow($output, [
+        yield $this->csvRow([
             'ID',
             'Transaction ID',
             'Patient Name',
@@ -4633,7 +4667,7 @@ class Finance extends BaseController
         // CSV data
         foreach ($data as $row) {
             $amount = floatval($row['total_amount'] ?? ($row['amount'] - ($row['discount_amount'] ?? 0) + ($row['tax_amount'] ?? 0)));
-            $this->csvRow($output, [
+            yield $this->csvRow([
                 $row['id'],
                 $row['transaction_id'] ?? $row['id'],
                 ($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''),
@@ -4655,30 +4689,24 @@ class Finance extends BaseController
                 $row['created_at'], \App\Services\ProviderCurrencySummary::currency($row['booked_currency'] ?? null),
             ], [6,8,9]);
         }
-
-        rewind($output);
-        $content = stream_get_contents($output);
-        fclose($output);
-
-        return "\xEF\xBB\xBF" . $content;
     }
 
-    private function generateLedgerCSVContent(array $rows, string $startDate, string $endDate, bool $undated): string
+    private function generateLedgerCSVContent(array $rows, string $startDate, string $endDate, bool $undated): \Generator
     {
-        $output = fopen('php://temp', 'r+');
+        yield "\xEF\xBB\xBF";
 
-        $this->csvRow($output, ['Export Type', 'Finance cash report']);
-        $this->csvRow($output, ['Report Basis', 'Cash basis']);
-        $this->csvRow($output, ['Business Date Rule', 'Payments, refunds, expenses, invoice settlements, and provider payouts are grouped by settlement date.']);
+        yield $this->csvRow(['Export Type', 'Finance cash report']);
+        yield $this->csvRow(['Report Basis', 'Cash basis']);
+        yield $this->csvRow(['Business Date Rule', 'Payments, refunds, expenses, invoice settlements, and provider payouts are grouped by settlement date.']);
         if ($startDate !== '' || $endDate !== '') {
-            $this->csvRow($output, ['Date Range', trim($startDate . ' to ' . $endDate)]);
+            yield $this->csvRow(['Date Range', trim($startDate . ' to ' . $endDate)]);
         }
         if ($undated) {
-            $this->csvRow($output, [lang('Finance.undatedExpenseCash')]);
+            yield $this->csvRow([lang('Finance.undatedExpenseCash')]);
         }
-        $this->csvRow($output, []);
+        yield $this->csvRow([]);
 
-        $this->csvRow($output, [
+        yield $this->csvRow([
             'Report Date',
             'Recorded At',
             'Source',
@@ -4700,7 +4728,7 @@ class Finance extends BaseController
         ]);
 
         foreach ($rows as $row) {
-            $this->csvRow($output, [
+            yield $this->csvRow([
                 $row['report_date'] ?? '',
                 $row['created_at'] ?? '',
                 $row['event_source'] ?? '',
@@ -4722,22 +4750,6 @@ class Finance extends BaseController
                 $row['base_currency'] ?? 'UNKNOWN',
             ], [14,15,16,17]);
         }
-
-        rewind($output);
-        $content = stream_get_contents($output);
-        fclose($output);
-
-        return "\xEF\xBB\xBF" . $content;
-    }
-
-    private function exportToCSV($data)
-    {
-        // Deprecated - using generateCSVContent + persistence
-    }
-
-    private function exportToExcel($data)
-    {
-        // Deprecated - using generateCSVContent + persistence
     }
 
     private function validateCheckScan($file): ?string
