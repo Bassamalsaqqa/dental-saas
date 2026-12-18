@@ -2,6 +2,13 @@
 
 ## Revision B · December 17
 
+### F17 · December 18 · Providers recovery
+
+- Local change `b668366d` separates directory and totals failures from genuine empty results and zeros. Exceptions return localized HTTP 500 JSON. Independent 12-second deadlines, retry focus, retained rows and page tracking, stale response and token protection, and immediate totals refresh after supplier creation. Successful provider responses, permissions, calculations, SQL and recorded samples unchanged. The mixed benchmark's empty activity log snapshots cover only rows with `entity_type = finance`.
+- `node tests/regression/provider-directory/recovery.cjs` passed using the real loading and workspace scripts, rendered EN/AR configuration, stubbed controller dependencies, a simulated DOM, controlled promises and clock. Covers abort-ignoring responses, retry and denial, busy state, changed queries, page shrink, drawer lookup, totals races, ledger CSV, payables, payouts and review scope concealment, revalidation and retirement. PHP lint, Node syntax, SaaS guardrails and diff checks passed.
+- Browser and authenticated behavior remain unverified, including real keyboard focus, RTL and responsive layout. Observed 619 visible threads against the launcher requirement of fewer than 550. No reviewed provider-live asset inventory. No browser, services, database, network, deployment or activation used.
+- Next authenticated parity check on an isolated fixture once capacity and asset provenance permit it. Compare finance-only users with and without `users:view`. Source confirms Providers sets `show_link` for staff and the drawer offers `/users/{id}`, while the Users::show route requires `permission:users,view`. Verify the denied destination, allowed profile, payout access and recovery in both languages before a separate link visibility fix. Keep route enforcement intact.
+
 ### PERF-01 F17 · December 18 · Current supplier bills
 
 - A private diagnostic router timed one 10,000-per-kind mixed-v1 POST at 7c3eddd0. Statement 19 (suppliers) took 20,607.5 ms of 20,871.7 ms summed DBQuery time. Statement 20 (clinical) took 259.8 ms. In-memory EXPLAIN reported a full scan of the grouped supplier summary (10,028 rows estimated). Three correlated booking lookups each estimated one row. A same-fixture probe using current document terms brought statement 19 to 346.4 ms and the join estimate to 10 rows without a full scan. Estimates are not actual loop counts. Only numeric timing and plan observations retained.
