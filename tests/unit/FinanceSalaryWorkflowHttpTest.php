@@ -725,6 +725,48 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testExpenseAttachmentVisibility(): void
+    {
+        $this->db->table('finances')->insert([
+            'clinic_id'=>$this->clinic,'transaction_id'=>bin2hex(random_bytes(6)),'transaction_type'=>'expense',
+            'amount'=>100,'total_amount'=>100,'payment_status'=>'pending','payment_method'=>'cash',
+            'transaction_date'=>'2026-11-01','created_by'=>$this->actor,
+        ]);
+        $id = $this->db->insertID();
+        foreach (['old.png','active.png'] as $name) {
+            (new \App\Models\FileAttachmentModel())->supersedePrevious($this->clinic,'finance',$id,'attachment');
+            $this->db->table('file_attachments')->insert([
+                'clinic_id'=>$this->clinic,'entity_type'=>'finance','entity_id'=>$id,'purpose'=>'attachment',
+                'file_name'=>$name,'original_name'=>$name,'file_path'=>"clinic_$this->clinic/$name",
+                'mime_type'=>'image/png','file_size'=>1,'file_hash'=>md5('x'),'created_by'=>$this->actor,
+            ]);
+        }
+        $file = $this->db->insertID();
+        $check = function (bool $visible, bool $editOnly = false) use ($file,$id): void {
+            foreach ($editOnly ? ['/edit'] : ['', '/edit'] as $suffix) {
+                $this->login();
+                $result = $this->get("/finance/$id$suffix");
+                $result->assertOK();
+                $html = html_entity_decode($result->response()->getBody());
+                self::assertStringNotContainsString('old.png',$html);
+                self::assertSame($visible,str_contains($html,'active.png'));
+                self::assertSame($visible,str_contains($html,"file/download/$file"));
+                if ($suffix) self::assertStringContainsString('name="attachment"',$html);
+            }
+        };
+        $check(true);
+        $this->db->table('finances')->where('id',$id)->update(['patient_id'=>$this->patient]);
+        $check(true);
+        $this->db->table('patients')->where('id',$this->patient)->update(['deleted_at'=>'2026-11-20 12:00:00']);
+        $check(false);
+        $this->db->table('finances')->where('id',$id)->update(['patient_id'=>null,'deleted_at'=>'2026-11-20 12:00:00']);
+        $check(false);
+        $this->db->table('finances')->where('id',$id)->update(['deleted_at'=>null]);
+        $view = $this->db->table('permissions')->where(['module'=>'finance','action'=>'view'])->get()->getRow('id');
+        $this->db->table('role_permissions')->where(['role_id'=>$this->role,'permission_id'=>$view])->delete();
+        $check(false,true);
+    }
+
     public function testExpenseEvidenceOnDetailAndPrint(): void
     {
         $this->db->table('finances')->insert([

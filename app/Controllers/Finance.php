@@ -602,7 +602,7 @@ class Finance extends BaseController
         return null;
     }
 
-    private function buildExpenseViewData(?array $finance = null): array
+    private function buildExpenseViewData(?array $finance = null, ?array $patient = null): array
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
         $employees = !$finance && $clinicId > 0 && config('ClinicOperations')->employeeSalaryPayees
@@ -629,14 +629,7 @@ class Finance extends BaseController
             'employee_request_key' => $employees?->writable() ? bin2hex(random_bytes(16)) : '',
             'supplier_directory' => $clinicId > 0 ? $this->supplierModel->getActiveOptionsByClinic($clinicId) : [],
             'selected_supplier_id' => (int) ($this->request->getGet('supplier_id') ?? $this->request->getPost('supplier_id') ?? ($finance['supplier_id'] ?? 0)),
-            'expense_attachment' => ($clinicId > 0 && !empty($finance['id']) && $this->hasActorPermission('finance', 'view'))
-                ? $this->attachmentModel
-                    ->where('clinic_id', $clinicId)
-                    ->where('entity_type', 'finance')
-                    ->where('entity_id', $finance['id'])
-                    ->where('purpose', 'attachment')
-                    ->first()
-                : null,
+            'expense_attachment' => $finance ? $this->documentAttachment($clinicId, $finance, $patient, 'attachment') : null,
             'expense_has_settlement_entries' => $hasSettlementEntries,
             'expense_settled_total' => $settledTotal,
             'legacy_paid_expense' => !$hasSettlementEntries && (float) ($finance['amount_paid'] ?? 0) > 0,
@@ -1826,16 +1819,17 @@ class Finance extends BaseController
             ->findAll();
     }
 
-    private function documentScan(int $clinicId, array $finance, ?array $patient): ?array
+    private function documentAttachment(int $clinicId, array $finance, ?array $patient, string $purpose = 'check_scan'): ?array
     {
         $invalidPatient = !empty($finance['patient_id']) && (!$patient || (int) $patient['id'] !== (int) $finance['patient_id']
             || (int) $patient['clinic_id'] !== $clinicId || $patient['deleted_at'] !== null);
-        if ($invalidPatient || !$this->hasActorPermission('finance', 'view')) {
+        if ($clinicId <= 0 || (int) $finance['clinic_id'] !== $clinicId || $finance['deleted_at'] !== null
+            || $invalidPatient || !$this->hasActorPermission('finance', 'view')) {
             return null;
         }
         return $this->attachmentModel->where('clinic_id', $clinicId)
             ->where('entity_type', 'finance')->where('entity_id', $finance['id'])
-            ->where('purpose', 'check_scan')->orderBy('id', 'DESC')->first();
+            ->where('purpose', $purpose)->orderBy('id', 'DESC')->first();
     }
 
     public function show($id)
@@ -1986,13 +1980,8 @@ class Finance extends BaseController
             'liquidity_account_options' => $this->getLiquidityAccountOptions(),
             'check_outgoing_liquidity_options' => $this->getCheckOutgoingLiquidityOptions(),
             'supports_payment_exchange_fields' => $this->supportsFinancePaymentExchangeFields(),
-            'check_attachment' => $this->documentScan((int) $clinicId, $finance, $patient),
-            'finance_attachment' => $this->attachmentModel
-                ->where('clinic_id', $clinicId)
-                ->where('entity_type', 'finance')
-                ->where('entity_id', $finance['id'])
-                ->where('purpose', 'attachment')
-                ->first(),
+            'check_attachment' => $this->documentAttachment((int) $clinicId, $finance, $patient),
+            'finance_attachment' => $this->documentAttachment((int) $clinicId, $finance, $patient, 'attachment'),
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'finance', 'inventory/suppliers'])
         ];
 
@@ -2057,13 +2046,13 @@ class Finance extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found in current clinic');
         }
 
+        $patient = !empty($finance['patient_id']) ? $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id']) : null;
         if (($finance['transaction_type'] ?? '') === 'expense') {
-            $data = $this->buildExpenseViewData($finance);
+            $data = $this->buildExpenseViewData($finance, $patient);
             $data['return_to'] = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['finance', 'finance/payables', 'inventory/suppliers']);
             return $this->view('finance/expense_edit', $data);
         }
 
-        $patient = !empty($finance['patient_id']) ? $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id']) : null;
         $examination = $finance['examination_id'] ? $this->examinationModel->where('clinic_id', $clinicId)->find($finance['examination_id']) : null;
 
         $data = [
@@ -2079,7 +2068,7 @@ class Finance extends BaseController
             'currency_options' => $this->getFinanceCurrencyOptions(),
             'liquidity_account_options' => $this->getLiquidityAccountOptions(),
             'check_outgoing_liquidity_options' => $this->getCheckOutgoingLiquidityOptions(),
-            'check_attachment' => $this->documentScan((int) $clinicId, $finance, $patient),
+            'check_attachment' => $this->documentAttachment((int) $clinicId, $finance, $patient),
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'finance'])
         ];
 
@@ -4287,7 +4276,7 @@ class Finance extends BaseController
             'booked_unit' => $this->editBaseCurrency((int) $clinicId, $finance),
             'base_currency' => settings()->get('currency', 'ILS'),
         ];
-        $scan = $this->documentScan((int) $clinicId, $finance, $patient);
+        $scan = $this->documentAttachment((int) $clinicId, $finance, $patient);
         $data['scanId'] = (int) ($scan['id'] ?? 0);
         $action = $data['scanId'] > 0
             ? '<a class="print-download" href="' . esc(base_url('file/download/' . $data['scanId']), 'attr')
