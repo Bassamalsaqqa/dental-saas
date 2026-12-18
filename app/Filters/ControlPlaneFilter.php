@@ -68,7 +68,7 @@ class ControlPlaneFilter implements FilterInterface
         $isSuperAdmin = $permissionService->isSuperAdmin($userId);
 
         // 3. Session 'global_mode' check
-        if (!$session->get('global_mode')) {
+        if ($session->get('global_mode') !== true) {
             // If Super Admin, redirect to Entry Gate for re-entry
             if ($isSuperAdmin) {
                 return redirect()->to('/controlplane');

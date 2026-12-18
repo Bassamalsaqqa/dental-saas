@@ -13,28 +13,22 @@ declare(strict_types=1);
 
 namespace CodeIgniter\Validation;
 
-/**
- * @see \CodeIgniter\Validation\DotArrayFilterTest
- */
 final class DotArrayFilter
 {
     /**
      * Creates a new array with only the elements specified in dot array syntax.
      *
-     * @param array $indexes The dot array syntax pattern to use for filtering.
-     * @param array $array   The array to filter.
+     * @param list<string>            $indexes The dot array syntax pattern to use for filtering.
+     * @param array<array-key, mixed> $array   The array to filter.
      *
-     * @return array The filtered array.
+     * @return array<array-key, mixed> The filtered array.
      */
     public static function run(array $indexes, array $array): array
     {
         $result = [];
 
         foreach ($indexes as $index) {
-            $segments = preg_split('/(?<!\\\\)\./', $index, -1, PREG_SPLIT_NO_EMPTY);
-            $segments = array_map(static fn ($key): string => str_replace('\.', '.', $key), $segments);
-
-            $filteredArray = self::filter($segments, $array);
+            $filteredArray = self::filter(self::parseIndex($index), $array);
 
             if ($filteredArray !== []) {
                 $result = array_replace_recursive($result, $filteredArray);
@@ -45,12 +39,24 @@ final class DotArrayFilter
     }
 
     /**
+     * @internal
+     *
+     * @return list<string>
+     */
+    public static function parseIndex(string $index): array
+    {
+        $segments = preg_split('/(?<!\\\\)\./', $index, -1, PREG_SPLIT_NO_EMPTY);
+
+        return array_map(static fn ($key): string => str_replace('\.', '.', $key), $segments);
+    }
+
+    /**
      * Used by `run()` to recursively filter the array with wildcards.
      *
-     * @param array $indexes The dot array syntax pattern to use for filtering.
-     * @param array $array   The array to filter.
+     * @param list<string>            $indexes The dot array syntax pattern to use for filtering.
+     * @param array<array-key, mixed> $array   The array to filter.
      *
-     * @return array The filtered array.
+     * @return array<array-key, mixed> The filtered array.
      */
     private static function filter(array $indexes, array $array): array
     {
@@ -62,8 +68,9 @@ final class DotArrayFilter
         // Get the current index
         $currentIndex = array_shift($indexes);
 
-        // If the current index doesn't exist and is not a wildcard, return an empty array
-        if (! isset($array[$currentIndex]) && $currentIndex !== '*') {
+        // If the current index doesn't exist and is not a wildcard, return an empty array.
+        // Use array_key_exists() so explicit null values are preserved.
+        if ($currentIndex !== '*' && ! array_key_exists($currentIndex, $array)) {
             return [];
         }
 
@@ -88,9 +95,9 @@ final class DotArrayFilter
             return $result;
         }
 
-        // If this is the last index, return the value
+        // If this is the last index, return the value as-is, including null.
         if ($indexes === []) {
-            return [$currentIndex => $array[$currentIndex] ?? []];
+            return [$currentIndex => $array[$currentIndex]];
         }
 
         // If the current value is an array, recursively filter it

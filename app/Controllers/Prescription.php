@@ -8,6 +8,8 @@ use App\Services\ActivityLogger;
 
 class Prescription extends BaseController
 {
+    use ClinicalPrint;
+
     protected $prescriptionModel;
     protected $patientModel;
     protected $activityLogger;
@@ -33,6 +35,8 @@ class Prescription extends BaseController
             }
 
             $data = [
+                'treatingDoctors' => has_permission('prescriptions', 'create')
+                    ? (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId) : [],
                 'title' => 'Prescription Management',
                 'prescriptions' => [], // Will be loaded via AJAX
                 'total_prescriptions' => $this->prescriptionModel->where('clinic_id', $clinicId)->countAllResults(),
@@ -43,8 +47,9 @@ class Prescription extends BaseController
 
             return $this->view('prescription/index', $data);
         } catch (\Exception $e) {
-            // Log the error
-            log_message('error', 'Prescription index error: ' . $e->getMessage());
+            log_message('error', 'Prescription index load failed: event=PRESCRIPTION_INDEX_LOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             
             // Return a simplified version
             $data = [
@@ -74,7 +79,7 @@ class Prescription extends BaseController
             // DataTables parameters with defaults
             $draw = intval($request->getPost('draw') ?? 1);
             $start = intval($request->getPost('start') ?? 0);
-            $length = intval($request->getPost('length') ?? 10);
+            $length = max(1, min(200, (int) ($request->getPost('length') ?? 100)));
             
             // Handle search parameter
             $searchParam = $request->getPost('search');
@@ -128,19 +133,22 @@ class Prescription extends BaseController
             // Format data
             $data = [];
             foreach ($prescriptions as $prescription) {
+                $matchedPatient = !empty($prescription['matched_patient_id']);
                 $data[] = [
+                    'has_patient' => $matchedPatient,
+                    'can_correct_patient' => $prescription['source_appointment_id'] === null,
                     'id' => intval($prescription['id'] ?? 0),
                     'prescription_id' => 'RX-' . str_pad($prescription['id'], 6, '0', STR_PAD_LEFT),
-                    'patient_name' => trim(($prescription['first_name'] ?? '') . ' ' . ($prescription['last_name'] ?? '')),
-                    'patient_number' => $prescription['patient_number'] ?? '',
-                    'gender' => $prescription['gender'] ?? 'other',
-                    'phone' => $prescription['phone'] ?? '',
+                    'patient_name' => $matchedPatient ? trim(($prescription['first_name'] ?? '') . ' ' . ($prescription['last_name'] ?? '')) : '',
+                    'patient_number' => $matchedPatient ? ($prescription['patient_number'] ?? '') : '',
+                    'gender' => $matchedPatient ? ($prescription['gender'] ?? 'other') : 'other',
+                    'phone' => $matchedPatient ? ($prescription['phone'] ?? '') : '',
                     'medication_name' => $prescription['medication_name'] ?? '',
                     'notes' => $prescription['notes'] ?? '',
                     'status' => $prescription['status'] ?? '',
                     'prescribed_date' => $prescription['prescribed_date'] ?? $prescription['created_at'] ?? '',
                     'prescribed_date_formatted' => formatDate($prescription['prescribed_date'] ?? $prescription['created_at'] ?? ''),
-                    'patient_id' => intval($prescription['patient_id'] ?? 0)
+                    'patient_id' => $matchedPatient ? intval($prescription['patient_id'] ?? 0) : 0
                 ];
             }
             
@@ -151,15 +159,19 @@ class Prescription extends BaseController
                 'data' => $data
             ]);
             
-        } catch (\Exception $e) {
-            log_message('error', 'Prescription DataTables error: ' . $e->getMessage());
-            log_message('error', 'Stack trace: ' . $e->getTraceAsString());
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
+            }
+            log_message('error', 'Prescription list load failed: event=PRESCRIPTION_LIST_LOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'draw' => $draw,
                 'recordsTotal' => 0,
                 'recordsFiltered' => 0,
                 'data' => [],
-                'error' => 'An error occurred while loading data: ' . $e->getMessage()
+                'error' => lang('Prescription.error_loading_data'),
             ]);
         }
     }
@@ -174,18 +186,32 @@ class Prescription extends BaseController
         $patientId = $this->request->getGet('patient_id');
         $selectedPatient = null;
         if ($patientId) {
-            $selectedPatient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
+            $selectedPatient = $this->patientModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($patientId);
             if (!$selectedPatient) {
                 throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
             }
         }
 
+        try {
+            $appointmentContext = (new \App\Services\ClinicalAppointmentContextService($this->db))->resolve(
+                (int) $clinicId, (int) ($selectedPatient['id'] ?? 0), $this->request->getGet('appointment_id')
+            );
+        } catch (\DomainException $e) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        if (!$appointmentContext && old('patient_id', null, false) !== null) {
+            $selectedPatient = $this->resolveActiveClinicPatient((int) $clinicId, old('patient_id', null, false));
+        }
         $returnTo = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']);
-        if (!$returnTo && !empty($selectedPatient['id'])) {
+        if ($appointmentContext) {
+            $returnTo = 'appointment/' . (int) $appointmentContext['id'];
+        } elseif (!$returnTo && !empty($selectedPatient['id'])) {
             $returnTo = 'patient/' . (int) $selectedPatient['id'];
         }
 
         $data = [
+            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
+            'visit' => $appointmentContext ?? null,
             'title' => 'Create New Prescription',
             'patients' => [], // S4-02f: No bulk preload
             'medications' => $this->getMedications(),
@@ -195,6 +221,32 @@ class Prescription extends BaseController
         ];
 
         return $this->view('prescription/create', $data);
+    }
+
+    private function expiryDateIso(mixed $value): ?string
+    {
+        if (!is_string($value)) {
+            return null;
+        }
+        if (preg_match('~^(\d{4})-(\d{2})-(\d{2})$~D', $value, $parts)) {
+            return checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1]) ? $value : null;
+        }
+        $format = $this->getClinicDateFormat();
+        if (!in_array($format, ['d/m/Y', 'm/d/Y'], true)
+            || !preg_match('~^(\d{1,2})/(\d{1,2})/(\d{4})$~D', $value, $parts)) {
+            return null;
+        }
+        [$month, $day] = $format === 'm/d/Y' ? [$parts[1], $parts[2]] : [$parts[2], $parts[1]];
+        return checkdate((int) $month, (int) $day, (int) $parts[3])
+            ? sprintf('%04d-%02d-%02d', $parts[3], $month, $day) : null;
+    }
+
+    private function expiryCalendarRule(): \Closure
+    {
+        return function ($value, $data, &$error): bool {
+            $error = lang('Prescription.expiry_invalid');
+            return $this->expiryDateIso($value) !== null;
+        };
     }
 
     public function store()
@@ -208,11 +260,19 @@ class Prescription extends BaseController
             'patient_id' => 'required|integer',
             'instructions' => 'permit_empty|min_length[10]',
             'prescribed_date' => 'required|valid_date',
-            'expiry_date' => 'permit_empty|valid_date',
+            'expiry_date' => ['required', $this->expiryCalendarRule()],
         ];
 
-        if (!$this->validate($rules)) {
+        if (!$this->validate($rules, [
+            'expiry_date' => ['required'=>'Prescription.expiry_required'],
+            'instructions' => ['min_length' => 'Prescription.instructions_min_length'],
+        ])) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+        }
+
+        $patient = $this->resolveActiveClinicPatient((int) $clinicId, $this->request->getPost('patient_id'));
+        if (!$patient) {
+            return redirect()->back()->withInput()->with('error', 'Selected patient does not belong to the active clinic.');
         }
 
         // Get medicines data
@@ -230,50 +290,58 @@ class Prescription extends BaseController
         }
 
         // Create prescription with medicines as JSON
-        $medicinesJson = json_encode($medicines);
+        $medicinesJson = json_encode(array_values($medicines));
         
         $currentUser = $this->getCurrentUser();
         $currentUserId = $currentUser ? (int) $currentUser->id : (session()->get('user_id') ? (int) session()->get('user_id') : null);
 
         $prescriptionData = [
             'clinic_id' => $clinicId,
-            'patient_id' => $this->request->getPost('patient_id'),
+            'patient_id' => (int) $patient['id'],
             'medication_name' => $medicinesJson, // Store as JSON
             'dosage' => '', // Not used in new structure
             'frequency' => '', // Not used in new structure
             'duration' => '', // Not used in new structure
             'instructions' => $this->request->getPost('instructions') ?: '',
             'prescribed_date' => $this->normalizePostedDateOnly('prescribed_date'),
-            'expiry_date' => $this->normalizePostedDateOnly('expiry_date'),
+            'expiry_date' => $this->expiryDateIso($this->request->getPost('expiry_date')),
             'status' => 'active',
             'created_by' => $currentUserId,
         ];
 
-        if ($this->prescriptionModel->insert($prescriptionData)) {
-            $prescriptionId = $this->prescriptionModel->getInsertID();
-            
-            // Get patient name for the activity log (scoped)
-            $patient = $this->patientModel->where('clinic_id', $clinicId)->find($prescriptionData['patient_id']);
-            $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
-            
-            // Count medicines for description
-            $medicineCount = count($medicines);
-            
-            // Log the prescription creation activity
-            $this->activityLogger->logPrescriptionActivity(
-                'create',
-                $prescriptionId,
-                "New prescription created for {$patientName} with {$medicineCount} medication(s)"
-            );
+        try {
+            $context = new \App\Services\ClinicalAppointmentContextService($this->db);
+            $visit = $context->resolve((int) $clinicId, (int) $patient['id'], $this->request->getPost('appointment_id'));
+            $prescriptionData['source_appointment_id'] = $visit['id'] ?? null;
+            $inserted = $context->insert(
+                $this->prescriptionModel, (int) $clinicId, $prescriptionData, $visit, (array) $this->request->getPost(), null,
+                function ($prescriptionId) use ($patient, $medicines) {
+                    $patientName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')) ?: 'Unknown Patient';
 
-            $returnTo = $this->resolveCreateReturnTo((int) $prescriptionData['patient_id'], $this->request->getPost('return_to'));
+                    // Count medicines for description
+                    $medicineCount = count($medicines);
+
+                    // Log the prescription creation activity
+                    return $this->activityLogger->logPrescriptionActivity(
+                        'create',
+                        $prescriptionId,
+                        "New prescription created for {$patientName} with {$medicineCount} medication(s)"
+                    );
+                }
+            );
+        } catch (\DomainException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
+        if ($inserted) {
+            $prescriptionId = $this->prescriptionModel->getInsertID();
+            $returnTo = $visit ? 'appointment/' . (int) $visit['id'] : $this->resolveCreateReturnTo((int) $prescriptionData['patient_id'], $this->request->getPost('return_to'));
             if ($returnTo) {
-                return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'prescription', 'prescriptions'])
-                    ->with('success', 'Prescription has been created successfully!');
+                return $this->redirectAfterWorkflow($returnTo, ['appointment', 'patient', 'patients', 'prescription', 'prescriptions'])
+                    ->with('success', lang('Studio.noticePrescriptionCreated'));
             }
             
             return $this->redirectAfterWorkflow('prescription', ['patient', 'patients', 'prescription', 'prescriptions'])
-                ->with('success', 'Prescription has been created successfully!');
+                ->with('success', lang('Studio.noticePrescriptionCreated'));
         } else {
             return redirect()->back()->withInput()->with('error', 'Failed to create prescription. Please check your input and try again.');
         }
@@ -287,10 +355,12 @@ class Prescription extends BaseController
         }
 
         $prescription = $this->prescriptionModel->select('prescriptions.*, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as creator_first_name, users.last_name as creator_last_name')
-                    ->join('patients', 'patients.id = prescriptions.patient_id')
+                    ->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id')
                     ->join('users', 'users.id = prescriptions.created_by', 'left')
                     ->where('prescriptions.clinic_id', $clinicId)
                     ->where('patients.clinic_id', $clinicId)
+                    ->where('patients.deleted_at', null)
+                    ->where('prescriptions.deleted_at', null)
                     ->where('prescriptions.id', $id)
                     ->first();
         
@@ -301,7 +371,8 @@ class Prescription extends BaseController
         $data = [
             'title' => 'Prescription Details',
             'prescription' => $prescription,
-            'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']),
+            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'prescriptions')
+                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']),
         ];
 
         return $this->view('prescription/show', $data);
@@ -332,21 +403,29 @@ class Prescription extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic to edit prescriptions.');
         }
 
-        $prescription = $this->prescriptionModel->where('clinic_id', $clinicId)->find($id);
+        $prescription = $this->prescriptionModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($id);
         
         if (!$prescription) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Prescription not found');
         }
 
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($prescription['patient_id']);
+        $patient = $this->patientModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($prescription['patient_id']);
+        if ($prescription['source_appointment_id'] === null && old('patient_id', null, false) !== null) {
+            $patient = $this->resolveActiveClinicPatient((int) $clinicId, old('patient_id', null, false));
+        }
+        if (!$patient && $prescription['source_appointment_id'] !== null) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException('Prescription not found');
+        }
 
         $data = [
+            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
             'title' => 'Edit Prescription',
             'prescription' => $prescription,
             'patients' => $patient ? [$patient] : [],
             'medications' => $this->getMedications(),
             'loadSelect2' => true,
-            'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'prescription', 'prescriptions'])
+            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'prescriptions')
+                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'prescription', 'prescriptions'])
         ];
 
         return $this->view('prescription/edit', $data);
@@ -359,7 +438,7 @@ class Prescription extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic.');
         }
 
-        $prescription = $this->prescriptionModel->where('clinic_id', $clinicId)->find($id);
+        $prescription = $this->prescriptionModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($id);
         
         if (!$prescription) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Prescription not found');
@@ -369,12 +448,20 @@ class Prescription extends BaseController
             'patient_id' => 'required|integer',
             'instructions' => 'permit_empty|min_length[10]',
             'prescribed_date' => 'required|valid_date',
-            'expiry_date' => 'permit_empty|valid_date',
+            'expiry_date' => ['if_exist', 'required', $this->expiryCalendarRule()],
             'status' => 'required|in_list[active,expired,cancelled,pending]',
         ];
 
-        if (!$this->validate($rules)) {
+        if (!$this->validate($rules, [
+            'expiry_date' => ['required'=>'Prescription.expiry_required'],
+            'instructions' => ['min_length' => 'Prescription.instructions_min_length'],
+        ])) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+        }
+
+        $patient = $this->resolveActiveClinicPatient((int) $clinicId, $this->request->getPost('patient_id'));
+        if (!$patient) {
+            return redirect()->back()->withInput()->with('error', 'Selected patient does not belong to the active clinic.');
         }
 
         // Get medicines data
@@ -392,43 +479,53 @@ class Prescription extends BaseController
         }
 
         // Create prescription with medicines as JSON
-        $medicinesJson = json_encode($medicines);
+        $medicinesJson = json_encode(array_values($medicines));
         
         $prescriptionData = [
-            'patient_id' => $this->request->getPost('patient_id'),
+            'patient_id' => (int) $patient['id'],
             'medication_name' => $medicinesJson, // Store as JSON
             'dosage' => '', // Not used in new structure
             'frequency' => '', // Not used in new structure
             'duration' => '', // Not used in new structure
             'instructions' => $this->request->getPost('instructions'),
             'prescribed_date' => $this->normalizePostedDateOnly('prescribed_date'),
-            'expiry_date' => $this->normalizePostedDateOnly('expiry_date'),
             'status' => $this->request->getPost('status'),
         ];
+        if (array_key_exists('expiry_date', $this->request->getPost())) {
+            $prescriptionData['expiry_date'] = $this->expiryDateIso($this->request->getPost('expiry_date'));
+        }
 
-        if ($this->prescriptionModel->update($id, $prescriptionData)) {
-            // Get patient name for the activity log (scoped)
-            $patient = $this->patientModel->where('clinic_id', $clinicId)->find($prescriptionData['patient_id']);
-            $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
-            
-            // Count medicines for description
-            $medicineCount = count($medicines);
-            
-            // Log the prescription update activity
-            $this->activityLogger->logPrescriptionActivity(
-                'update',
-                $id,
-                "Prescription updated for {$patientName} with {$medicineCount} medication(s) - Status: {$prescriptionData['status']}"
+        try {
+            $updated = $this->prescriptionModel->updateForPatient(
+                (int) $clinicId, (int) $id, $prescriptionData, $this->request->getPost(),
+                function ($id) use ($patient, $medicines, $prescriptionData) {
+                    $patientName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')) ?: 'Unknown Patient';
+
+                    // Count medicines for description
+                    $medicineCount = count($medicines);
+
+                    // Log the prescription update activity
+                    return $this->activityLogger->logPrescriptionActivity(
+                        'update',
+                        $id,
+                        "Prescription updated for {$patientName} with {$medicineCount} medication(s) - Status: {$prescriptionData['status']}"
+                    );
+                }
             );
+        } catch (\DomainException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
 
-            $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']);
+        if ($updated) {
+            $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'prescriptions')
+                ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']);
             if ($returnTo) {
                 return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'prescription', 'prescriptions'])
-                    ->with('success', 'Prescription has been updated successfully!');
+                    ->with('success', lang('Studio.noticePrescriptionUpdated'));
             }
             
             return $this->redirectAfterWorkflow('prescription', ['patient', 'patients', 'prescription', 'prescriptions'])
-                ->with('success', 'Prescription has been updated successfully!');
+                ->with('success', lang('Studio.noticePrescriptionUpdated'));
         } else {
             return redirect()->back()->withInput()->with('error', 'Failed to update prescription. Please check your input and try again.');
         }
@@ -441,7 +538,7 @@ class Prescription extends BaseController
             return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
         }
 
-        $prescription = $this->prescriptionModel->where('clinic_id', $clinicId)->find($id);
+        $prescription = $this->prescriptionModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($id);
         
         if (!$prescription) {
             if ($this->request->isAJAX()) {
@@ -452,7 +549,7 @@ class Prescription extends BaseController
 
         if ($this->prescriptionModel->delete($id)) {
             // Get patient name for the activity log (scoped)
-            $patient = $this->patientModel->where('clinic_id', $clinicId)->find($prescription['patient_id']);
+            $patient = $this->patientModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($prescription['patient_id']);
             $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
             
             // Log the prescription deletion activity
@@ -471,9 +568,9 @@ class Prescription extends BaseController
                 ['patient', 'patients', 'prescription', 'prescriptions']
             );
             if ($returnTo) {
-                return redirect()->to(base_url($returnTo))->with('success', 'Prescription has been deleted successfully!');
+                return redirect()->to(base_url($returnTo))->with('success', lang('Studio.noticePrescriptionDeleted'));
             }
-            return redirect()->to(base_url('prescription'))->with('success', 'Prescription has been deleted successfully!');
+            return redirect()->to(base_url('prescription'))->with('success', lang('Studio.noticePrescriptionDeleted'));
         } else {
             if ($this->request->isAJAX()) {
                 return $this->response->setJSON(['success' => false, 'message' => 'Failed to delete prescription']);
@@ -494,11 +591,13 @@ class Prescription extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic.');
         }
 
-        $prescription = $this->prescriptionModel->select('prescriptions.*, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as creator_first_name, users.last_name as creator_last_name')
-                    ->join('patients', 'patients.id = prescriptions.patient_id')
+        $prescription = $this->prescriptionModel->select('prescriptions.*, patients.patient_id as patient_number, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as creator_first_name, users.last_name as creator_last_name')
+                    ->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id')
                     ->join('users', 'users.id = prescriptions.created_by', 'left')
                     ->where('prescriptions.clinic_id', $clinicId)
                     ->where('patients.clinic_id', $clinicId)
+                    ->where('patients.deleted_at', null)
+                    ->where('prescriptions.deleted_at', null)
                     ->where('prescriptions.id', $id)
                     ->first();
         
@@ -514,28 +613,8 @@ class Prescription extends BaseController
 
         $html = view('prescription/print', $data);
         
-        // Persist artifact (best-effort; do not block print on plan limits)
         $fileName = 'prescription_' . str_pad($prescription['id'], 6, '0', STR_PAD_LEFT) . '.html';
-        try {
-            $this->storageService->storeExport(
-                $html, 
-                $fileName, 
-                'text/html', 
-                $clinicId, 
-                'prescription', 
-                $id, 
-                'prescription_print'
-            );
-        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
-            log_message('warning', 'Prescription print export blocked: ' . $e->getMessage());
-        } catch (\Exception $e) {
-            log_message('error', 'Prescription print export failed: ' . $e->getMessage());
-        }
-
-        return $this->response
-            ->setHeader('Content-Type', 'text/html')
-            ->setHeader('Content-Disposition', 'inline; filename="' . $fileName . '"')
-            ->setBody($html);
+        return $this->printDocument($html, $fileName, (int) $clinicId, 'prescription', (int) $id, 'prescription_print');
     }
 
     public function getPrescriptionStats()
@@ -557,6 +636,23 @@ class Prescription extends BaseController
         ];
 
         return $this->response->setJSON($stats);
+    }
+
+    private function resolveActiveClinicPatient(int $clinicId, mixed $rawPatientId): ?array
+    {
+        if ((!is_int($rawPatientId) && !is_string($rawPatientId))
+            || !preg_match('/^[1-9][0-9]*$/D', (string) $rawPatientId)
+            || strlen((string) $rawPatientId) > 10
+            || (float) $rawPatientId > 2147483647) {
+            return null;
+        }
+
+        $patientId = (int) $rawPatientId;
+        if ($clinicId <= 0 || $patientId <= 0) {
+            return null;
+        }
+
+        return $this->patientModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($patientId);
     }
 
     private function getMedications()

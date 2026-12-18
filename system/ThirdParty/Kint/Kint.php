@@ -36,6 +36,7 @@ use Kint\Renderer\RendererInterface;
 use Kint\Renderer\TextRenderer;
 use Kint\Value\Context\BaseContext;
 use Kint\Value\Context\ContextInterface;
+use Kint\Value\TraceFrameValue;
 use Kint\Value\UninitializedValue;
 
 /**
@@ -43,8 +44,16 @@ use Kint\Value\UninitializedValue;
  * Psalm bug #8523
  *
  * @psalm-import-type CallParameter from CallFinder
+ * @psalm-import-type TraceFrame from TraceFrameValue
  *
- * @psalm-type KintMode = Kint::MODE_*|bool
+ * @psalm-type KintMode = array-key|bool
+ * @psalm-type KintCallInfo = array{
+ *   params: ?list<CallParameter>,
+ *   modifiers: array,
+ *   callee: ?TraceFrame,
+ *   caller: ?TraceFrame,
+ *   trace: TraceFrame[],
+ * }
  *
  * @psalm-api
  */
@@ -117,7 +126,7 @@ class Kint implements FacadeInterface
     ];
 
     /**
-     * @psalm-var array<RendererInterface|class-string<ConstructableRendererInterface>>
+     * @psalm-var array<class-string<ConstructableRendererInterface>|RendererInterface>
      *
      * Array of modes to renderer class names
      */
@@ -129,7 +138,7 @@ class Kint implements FacadeInterface
     ];
 
     /**
-     * @psalm-var array<PluginInterface|class-string<ConstructablePluginInterface>>
+     * @psalm-var array<class-string<ConstructablePluginInterface>|PluginInterface>
      */
     public static array $plugins = [
         \Kint\Parser\ArrayLimitPlugin::class,
@@ -396,9 +405,9 @@ class Kint implements FacadeInterface
      * @param array[] $trace   Backtrace
      * @param array   $args    Arguments
      *
-     * @return array Call info
-     *
      * @psalm-param list<non-empty-array> $trace
+     *
+     * @return KintCallInfo Call info
      */
     public static function getCallInfo(array $aliases, array $trace, array $args): array
     {
@@ -424,15 +433,9 @@ class Kint implements FacadeInterface
         }
 
         foreach ($miniTrace as $index => $frame) {
-            if ((0 === $index && $callee === $frame) || isset($frame['file'], $frame['line'])) {
-                unset($frame['object'], $frame['args']);
-                $miniTrace[$index] = $frame;
-            } else {
-                unset($miniTrace[$index]);
-            }
+            unset($frame['object'], $frame['args']);
+            $miniTrace[$index] = $frame;
         }
-
-        $miniTrace = \array_values($miniTrace);
 
         $call = static::getSingleCall($callee ?: [], $args);
 
@@ -622,8 +625,8 @@ class Kint implements FacadeInterface
 
                             foreach ($keys as $key) {
                                 $call['parameters'][] = [
-                                    'name' => \substr($param['name'], 3).'['.\var_export($key, true).']',
-                                    'path' => \substr($param['path'], 3).'['.\var_export($key, true).']',
+                                    'name' => ((string) \substr($param['name'], 3)).'['.\var_export($key, true).']',
+                                    'path' => ((string) \substr($param['path'], 3)).'['.\var_export($key, true).']',
                                     'expression' => false,
                                     'literal' => false,
                                     'new_without_parens' => false,
@@ -634,8 +637,8 @@ class Kint implements FacadeInterface
                             // through array_values so we can't access them directly at all
                             for ($j = 0; $j + $i < $argc; ++$j) {
                                 $call['parameters'][] = [
-                                    'name' => 'array_values('.\substr($param['name'], 3).')['.$j.']',
-                                    'path' => 'array_values('.\substr($param['path'], 3).')['.$j.']',
+                                    'name' => 'array_values('.((string) \substr($param['name'], 3)).')['.$j.']',
+                                    'path' => 'array_values('.((string) \substr($param['path'], 3)).')['.$j.']',
                                     'expression' => false,
                                     'literal' => false,
                                     'new_without_parens' => false,

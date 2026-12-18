@@ -128,8 +128,7 @@ class PlanGuard
         $features = json_decode($plan['features_json'] ?? '{}', true) ?? [];
 
         if (!$this->checkNestedKey($features, $featureKey)) {
-            $this->audit($clinicId, 'feature_check', self::PLAN_FEATURE_DISABLED, array_merge($meta, ['feature' => $featureKey]));
-            log_message('error', "PLAN_FEATURE_BLOCK: clinic_id={$clinicId} feature={$featureKey}");
+            $this->auditDisabledFeature($clinicId, $featureKey, $meta);
             
             if ($this->isApiScope()) {
                 return ['allowed' => false, 'code' => 'feature_disabled', 'message' => 'Feature not available in current plan.', 'details' => ['feature' => $featureKey]];
@@ -239,11 +238,7 @@ class PlanGuard
 
         // Monthly Usage Quota
         $periodStart = date('Y-m-01');
-        $usage = $this->usageModel->where('clinic_id', $clinicId)
-                                  ->where('metric_key', $canonicalKey)
-                                  ->where('period_start', $periodStart)
-                                  ->first();
-                                  
+        $usage = $this->monthlyUsage($clinicId, $canonicalKey, $periodStart);
         $currentUsage = $usage ? (int)$usage['metric_value'] : 0;
 
         if ($currentUsage + $delta > $limit) {
@@ -259,9 +254,9 @@ class PlanGuard
 
         // Increment
         if ($usage) {
-            $this->usageModel->where('id', $usage['id'])->increment('metric_value', $delta);
+            $written = $this->usageModel->where('id', $usage['id'])->increment('metric_value', $delta);
         } else {
-            $this->usageModel->insert([
+            $written = $this->usageModel->insert([
                 'clinic_id' => $clinicId,
                 'metric_key' => $canonicalKey,
                 'metric_value' => $delta,
@@ -269,8 +264,53 @@ class PlanGuard
                 'period_end' => date('Y-m-t')
             ]);
         }
+        if ($canonicalKey === 'exports' && (!$written || $this->db->affectedRows() !== 1)) {
+            throw new \RuntimeException('Export usage charge unconfirmed.');
+        }
         
         return ['allowed' => true];
+    }
+
+    private function monthlyUsage(int $clinicId, string $metric, string $period): ?array
+    {
+        return $this->usageModel->where('clinic_id', $clinicId)
+            ->where('metric_key', $metric)->where('period_start', $period)->first();
+    }
+
+    /** Configuration only. Usage and remaining capacity belong to admission. */
+    public function allowsWhatsAppSetup(int $clinicId): bool
+    {
+        try {
+            $plan = $this->getClinicPlan($clinicId);
+            $features = json_decode($plan['features_json'] ?? '{}', true);
+            $limits = json_decode($plan['limits_json'] ?? '{}', true);
+            $limit = self::whatsAppLimit($limits['notifications_whatsapp'] ?? null);
+            return ($features['notifications']['whatsapp']['enabled'] ?? null) === true
+                && ($limit === -1 || $limit > 0);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    private static function whatsAppLimit(mixed $limit): ?int
+    {
+        return is_int($limit) || (is_string($limit) && preg_match('/^(-1|[0-9]+)$/D', $limit))
+            ? (int) $limit : null;
+    }
+
+    /** Enqueue already charged this recipient. Recheck the current ceiling without charging twice. */
+    public function allowsQueuedWhatsApp(int $clinicId): bool
+    {
+        $metric = 'notifications_whatsapp';
+        $limit = self::whatsAppLimit($this->getLimitValue($clinicId, $metric, 0));
+        if ($limit === null) {
+            return false;
+        }
+        if ((int) $limit === -1) {
+            return true;
+        }
+        $usage = $this->monthlyUsage($clinicId, $metric, date('Y-m-01'));
+        return (int) $limit > 0 && (int) ($usage['metric_value'] ?? 0) <= (int) $limit;
     }
 
     private function getClinicPlan(int $clinicId)
@@ -288,6 +328,46 @@ class PlanGuard
              throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound("Access Denied: Subscription required.");
         }
         return $this->planModel->find($sub['plan_id']);
+    }
+
+    /** Caller holds the clinic lock. Return a private denial code for a new administrator seat. */
+    public function administratorSeatDenial(int $clinicId, ?array $candidate = null): ?string
+    {
+        try {
+            return $this->lockedAdministratorSeatDenial($clinicId, $candidate);
+        } catch (\Throwable $failure) {
+            // MariaDB ER_CHECKREAD can reject a locking read after a concurrent
+            // change to the snapshot. Standing is unverified. Roll back without replay.
+            if ((int) $this->db->error()['code'] === 1020) {
+                return 'subscription_inactive';
+            }
+            throw $failure;
+        }
+    }
+
+    private function lockedAdministratorSeatDenial(int $clinicId, ?array $candidate): ?string
+    {
+        // The ordinary read only selects a lock candidate. Revalidate after both waits.
+        $subscriptions = $this->subscriptionModel->withoutTenantScope();
+        // An empty prefetch means no candidate. Never refresh it from a snapshot.
+        $candidate ??= $subscriptions->getCurrentSubscription($clinicId);
+        $plan = $candidate ? $this->db->query(
+            'SELECT id, limits_json FROM plans WHERE id = ? FOR UPDATE', [$candidate['plan_id']]
+        )->getRowArray() : null;
+        $current = $subscriptions->lockCurrentSubscription($clinicId);
+        if (!$plan || !$current || $current['id'] !== $candidate['id']
+            || $current['plan_id'] !== $plan['id']) {
+            return 'subscription_inactive';
+        }
+
+        $limits = json_decode($plan['limits_json'] ?? '{}', true);
+        $limit = $limits['users_max'] ?? 0;
+        $unlimited = in_array($limit, [-1, '-1'], true);
+        $used = $unlimited ? 0 : $this->clinicUserModel->countActiveByClinic($clinicId, forUpdate: true);
+        if (!ClinicSubscriptionModel::evaluateStanding($current)['is_valid']) {
+            return 'subscription_inactive';
+        }
+        return $unlimited || (is_numeric($limit) && $used + 1 <= $limit) ? null : 'plan_quota_exceeded';
     }
 
     /**
@@ -319,23 +399,34 @@ class PlanGuard
      */
     public function isFeatureEnabled(int $clinicId, string $featureKey, bool $default = false): bool
     {
+        $features = $this->planFeatures($clinicId);
+        return $features !== null && $this->featureEnabled($features, $featureKey, $default);
+    }
+
+    private function planFeatures(int $clinicId): ?array
+    {
         try {
             $plan = $this->getClinicPlan($clinicId);
         } catch (\Throwable $e) {
-            log_message('error', "PlanGuard::isFeatureEnabled storage/context failure for clinic {$clinicId}: {message}", ['message' => $e->getMessage()]);
-            return false;
+            log_message('error', 'PLAN_FEATURE_LOOKUP_FAILED');
+            return null;
         }
 
         if (!is_array($plan)) {
-            return false;
+            return null;
         }
 
         $features = json_decode($plan['features_json'] ?? '{}', true);
         if (!is_array($features)) {
             log_message('error', "PlanGuard::isFeatureEnabled malformed features JSON for clinic {$clinicId}");
-            return false;
+            return null;
         }
 
+        return $features;
+    }
+
+    private function featureEnabled(array $features, string $featureKey, bool $default = false): bool
+    {
         $keys = explode('.', $featureKey);
         $current = $features;
         foreach ($keys as $k) {
@@ -346,6 +437,38 @@ class PlanGuard
         }
 
         return (bool) $current;
+    }
+
+    public function canAccessFinanceReports(int $clinicId): bool
+    {
+        return $this->reportsEnabled($this->planFeatures($clinicId) ?? []);
+    }
+
+    private function reportsEnabled(array $features): bool
+    {
+        return $this->featureEnabled($features, 'finance_reports.enabled')
+            || $this->featureEnabled($features, 'reports');
+    }
+
+    public function canExportFinanceCsv(int $clinicId): bool
+    {
+        if ($clinicId <= 0) {
+            return false;
+        }
+        if (!$this->isWebRequest() && !$this->isApiScope()) {
+            $this->assertSubscriptionActive($clinicId);
+        }
+
+        // A plan change between reads must never combine two incomplete grants.
+        $features = $this->planFeatures($clinicId) ?? [];
+        if (($features['finance_reports']['enabled'] ?? null) !== true && ($features['reports'] ?? null) !== true) {
+            return false;
+        }
+        if (($features['exports']['enabled'] ?? null) !== true) {
+            $this->auditDisabledFeature($clinicId, 'exports.enabled', []);
+            return false;
+        }
+        return true;
     }
 
     private function checkNestedKey($array, $key)
@@ -359,6 +482,12 @@ class PlanGuard
             $current = $current[$k];
         }
         return (bool)$current;
+    }
+
+    private function auditDisabledFeature(int $clinicId, string $featureKey, array $meta): void
+    {
+        $this->audit($clinicId, 'feature_check', self::PLAN_FEATURE_DISABLED, array_merge($meta, ['feature' => $featureKey]));
+        log_message('error', "PLAN_FEATURE_BLOCK: clinic_id={$clinicId} feature={$featureKey}");
     }
 
     private function audit($clinicId, $action, $reason, $meta = [])

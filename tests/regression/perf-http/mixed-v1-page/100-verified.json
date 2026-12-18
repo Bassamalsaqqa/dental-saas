@@ -1,0 +1,249 @@
+{
+  "run": "ff674b457f97b2f490d3e13ba80137ad",
+  "file": "100-verified.json",
+  "before": {
+    "hashes": {
+      "patients": [
+        "1afbc5113de848883da4e45c1fd82fd32cb17bf73402bb44b0d1d4b16e7e038e",
+        "b9a26428a2d9065c4f2dcd9425e05209552c8e78239a9e75a2436a0b2f5322c0"
+      ],
+      "suppliers": [
+        "d73600a8e585957b08bcd950376b663a9e9fa765d00e51c66ccc7641c4d16a3b",
+        "923e26cd9ccbad090db2b4915b7eed0a9473153bf5fbf15a2b77ff87497b7873"
+      ],
+      "appointments": [
+        "81edfb76d53c2fb1841b66bb5ff1ea19dcf1c912fcd344c0862c001d09f52796",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "finances": [
+        "f95f865cad6ecff05fdd1644b1ff77f221d23815861cf685214a0c6fa6509423",
+        "9361c98ad40a148a3721f44ab1e19a71fe06d5747f94e72f3eeaa2edf8d3ac82"
+      ],
+      "provider_payouts": [
+        "77fcc4afe75b6f23c71c069fd303eb36bdffc90bef514474e98ce0e0f479b36d",
+        "1a9924195e03e7d78b90930a129a5b29ab23f321db12c721206dd4d33e484460"
+      ],
+      "finance_payments": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "provider_payout_payments": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "settings": [
+        "db4203fecc81ca64835d5ddc68677996f4d6d65e07a422fcd36321b801d2b54d",
+        "bdd3bb2be969f71b1a6312c2c27e7a8291d437308023919c61229b3d3de92783"
+      ],
+      "clinic_users": [
+        "b7d4422daf4af3105bd1d8e66a8ca180dee544ea376c36d8034cdfff35386495",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "users": [
+        "094726825acca1496e6b454b955004a5ad0eafc7d023d5cf40186099626bd06d",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "activity_logs": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "inventory": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "inventory_supplier_links": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ]
+    },
+    "counts": {
+      "patients": [
+        100,
+        1
+      ],
+      "suppliers": [
+        100,
+        1
+      ],
+      "appointments": [
+        24,
+        0
+      ],
+      "finances": [
+        200,
+        2
+      ],
+      "provider_payouts": [
+        100,
+        1
+      ],
+      "finance_payments": [
+        0,
+        0
+      ],
+      "provider_payout_payments": [
+        0,
+        0
+      ],
+      "settings": [
+        1,
+        1
+      ],
+      "clinic_users": [
+        2,
+        0
+      ],
+      "users": [
+        1,
+        0
+      ],
+      "activity_logs": [
+        0,
+        0
+      ],
+      "inventory": [
+        0,
+        0
+      ],
+      "inventory_supplier_links": [
+        0,
+        0
+      ]
+    },
+    "visits": 24,
+    "identity": {
+      "php": "8.4.29",
+      "database": "10.11.19-MariaDB-0+deb12u1",
+      "schema": "9a45a282bbb85ff81e61bd38a19158ac03eec87cc864e2c6a4bbb0d0dfa13fe7",
+      "indexes": "64c8e053e9bb06b39b6085af7ed627597074fa2e014a9aa6900f5e6300650776",
+      "migrations": "93376aa83d47c492b59da17039e45f4a20e859fdc24c30171c2cd2c49dd8ad03"
+    }
+  },
+  "after": {
+    "hashes": {
+      "patients": [
+        "1afbc5113de848883da4e45c1fd82fd32cb17bf73402bb44b0d1d4b16e7e038e",
+        "b9a26428a2d9065c4f2dcd9425e05209552c8e78239a9e75a2436a0b2f5322c0"
+      ],
+      "suppliers": [
+        "d73600a8e585957b08bcd950376b663a9e9fa765d00e51c66ccc7641c4d16a3b",
+        "923e26cd9ccbad090db2b4915b7eed0a9473153bf5fbf15a2b77ff87497b7873"
+      ],
+      "appointments": [
+        "81edfb76d53c2fb1841b66bb5ff1ea19dcf1c912fcd344c0862c001d09f52796",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "finances": [
+        "f95f865cad6ecff05fdd1644b1ff77f221d23815861cf685214a0c6fa6509423",
+        "9361c98ad40a148a3721f44ab1e19a71fe06d5747f94e72f3eeaa2edf8d3ac82"
+      ],
+      "provider_payouts": [
+        "77fcc4afe75b6f23c71c069fd303eb36bdffc90bef514474e98ce0e0f479b36d",
+        "1a9924195e03e7d78b90930a129a5b29ab23f321db12c721206dd4d33e484460"
+      ],
+      "finance_payments": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "provider_payout_payments": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "settings": [
+        "db4203fecc81ca64835d5ddc68677996f4d6d65e07a422fcd36321b801d2b54d",
+        "bdd3bb2be969f71b1a6312c2c27e7a8291d437308023919c61229b3d3de92783"
+      ],
+      "clinic_users": [
+        "b7d4422daf4af3105bd1d8e66a8ca180dee544ea376c36d8034cdfff35386495",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "users": [
+        "094726825acca1496e6b454b955004a5ad0eafc7d023d5cf40186099626bd06d",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "activity_logs": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "inventory": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ],
+      "inventory_supplier_links": [
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ]
+    },
+    "counts": {
+      "patients": [
+        100,
+        1
+      ],
+      "suppliers": [
+        100,
+        1
+      ],
+      "appointments": [
+        24,
+        0
+      ],
+      "finances": [
+        200,
+        2
+      ],
+      "provider_payouts": [
+        100,
+        1
+      ],
+      "finance_payments": [
+        0,
+        0
+      ],
+      "provider_payout_payments": [
+        0,
+        0
+      ],
+      "settings": [
+        1,
+        1
+      ],
+      "clinic_users": [
+        2,
+        0
+      ],
+      "users": [
+        1,
+        0
+      ],
+      "activity_logs": [
+        0,
+        0
+      ],
+      "inventory": [
+        0,
+        0
+      ],
+      "inventory_supplier_links": [
+        0,
+        0
+      ]
+    },
+    "visits": 24,
+    "identity": {
+      "php": "8.4.29",
+      "database": "10.11.19-MariaDB-0+deb12u1",
+      "schema": "9a45a282bbb85ff81e61bd38a19158ac03eec87cc864e2c6a4bbb0d0dfa13fe7",
+      "indexes": "64c8e053e9bb06b39b6085af7ed627597074fa2e014a9aa6900f5e6300650776",
+      "migrations": "93376aa83d47c492b59da17039e45f4a20e859fdc24c30171c2cd2c49dd8ad03"
+    }
+  },
+  "donor": "7608300f258a00acdd5a83ecf19111b58d2b0f8aa89b37d4a85022ebda218aff",
+  "source": {
+    "commit": "9cc2e51cb69487eb427c9c268972dcc0b1876c5b",
+    "tree": "5b4cf0e2946d6eb4b6fba7f58d78afee7284a03c",
+    "harness": "cb79418f3bfbade13116aec669886efc8ca35c8f8835c82910f62ec94c77fb67",
+    "python": "3.13.5",
+    "system": "Linux",
+    "machine": "x86_64"
+  }
+}

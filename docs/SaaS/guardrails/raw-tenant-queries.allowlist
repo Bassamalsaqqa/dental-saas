@@ -1,3 +1,34 @@
 # Allowlist for existing raw tenant queries in the controller layer.
 # Entries must be removed when the offending code is refactored through TenantAwareModel or scoped services.
-# (Intentionally empty)
+# Exact-line exceptions below were independently inspected; no query patterns or whole files are exempt.
+
+# Evidence: docs/M2C_IMPLEMENTATION_EVIDENCE_20261021.md / Final bounded security guardrail classification.
+
+# Owned invoice creation transaction; authenticated runtime actor/clinic and clinic-id-bound new-row update/audit.
+app/Controllers/Api/Finance.php:162:                if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
+app/Controllers/Api/Finance.php:168:            if (!$db->table('activity_logs')->insert([
+
+# Authenticated global identity plus canonical tenant role, scoped attachment/entity/finance/patient/settings, entity permissions and path confinement.
+app/Controllers/FileController.php:248:        $userRow = $db->table('users')->where('id', $userId)->where('active', 1)->get()->getRowArray();
+app/Controllers/FileController.php:283:            $query = $db->table($config['table'])
+app/Controllers/FileController.php:309:                $record = $db->table('finances')
+app/Controllers/FileController.php:354:            $setting = $db->table('settings')
+app/Controllers/FileController.php:423:        return $db->table('patients')
+
+# Scoped report/history projections and clinic-id-bound settlement locks/updates under routed finance view/edit authority and checked transactions.
+app/Controllers/Finance.php:1968:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')
+app/Controllers/Finance.php:2050:        $rows = $this->db->table('provider_payout_payments ppp')
+app/Controllers/Finance.php:3591:        return $this->db->query(
+app/Controllers/Finance.php:3858:            $finance = $this->db->query(
+app/Controllers/Finance.php:4027:            $finance = $this->db->query(
+app/Controllers/Finance.php:4368:        return (bool) $this->db->table('finances')
+
+# Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
+app/Controllers/Inventory.php:493:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
+app/Controllers/Inventory.php:499:                $history = $this->db->query(
+app/Controllers/Inventory.php:646:        $paymentRows = $this->db->table('finance_payments fp')
+
+# Settings authority; canonical active clinic roster and clinic-scoped profiles.
+
+# Treatments-edit authority; checked parent-lock transaction and clinic/id-bound NOWAIT current identity validation.
+app/Controllers/Treatment.php:847:        $lockedQuery = $this->db->query(

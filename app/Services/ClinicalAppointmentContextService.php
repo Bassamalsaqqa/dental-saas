@@ -6,7 +6,7 @@ use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 use DomainException;
 
-final class ClinicalAppointmentContextService
+class ClinicalAppointmentContextService
 {
     public function __construct(private ?BaseConnection $db = null)
     {
@@ -19,11 +19,11 @@ final class ClinicalAppointmentContextService
             return null;
         }
 
-        if ($clinicId <= 0 || $patientId <= 0 || !is_numeric($appointmentId) || (int) $appointmentId <= 0) {
+        if ($clinicId <= 0 || $patientId <= 0 || ClinicSchedulingSettings::positiveInt($appointmentId) === null) {
             throw new DomainException('Invalid appointment context.');
         }
 
-        $appointment = $this->db->table('appointments')
+        $appointment = (new AppointmentEffectiveSchedule($this->db))->builder()
             ->where('clinic_id', $clinicId)
             ->where('patient_id', $patientId)
             ->where('id', (int) $appointmentId)
@@ -35,5 +35,104 @@ final class ClinicalAppointmentContextService
         }
 
         return $appointment;
+    }
+
+    /** Called within the clinical write transaction. Never infer a doctor from the actor or payee. */
+    public function attribution(int $clinicId, int $patientId, ?array $visit, array $input): array
+    {
+        $revision = null;
+        if ($visit) {
+            $locked = $this->db->query('SELECT id, provider_user_id FROM appointments
+                WHERE clinic_id = ? AND patient_id = ? AND id = ? FOR UPDATE',
+                [$clinicId, $patientId, $visit['id']])->getRowArray();
+            if (!$locked) throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
+            $head = $this->db->query('SELECT revision, provider_user_id FROM appointment_schedule_amendments
+                WHERE clinic_id = ? AND appointment_id = ? ORDER BY revision DESC LIMIT 1 FOR UPDATE',
+                [$clinicId, $visit['id']])->getRowArray();
+            $revision = (int) ($head['revision'] ?? 0);
+            if (!is_scalar($input['source_schedule_revision'] ?? null) || (string) $input['source_schedule_revision'] !== (string) $revision
+                || !is_scalar($input['source_provider_user_id'] ?? null)
+                || (string) $input['source_provider_user_id'] !== (string) (int) ($head ?? $locked)['provider_user_id']
+                || (int) ($head ?? $locked)['provider_user_id'] !== (int) $visit['provider_user_id']) {
+                throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
+            }
+        }
+        $raw = $input['treating_user_id'] ?? $visit['provider_user_id'] ?? null;
+        $id = ClinicSchedulingSettings::positiveInt($raw);
+        $doctor = $id ? (new ProviderDirectoryService($this->db))->findBookable($clinicId, $id, true) : null;
+        if (!$doctor) throw new DomainException(lang('DoctorScheduleSettings.invalidDoctor'));
+        return ['treating_user_id' => $id, 'treating_name_snapshot' => $doctor['name'], 'source_schedule_revision' => $revision];
+    }
+
+    public function billed(int $clinic, string $kind, int $id, bool $lock = false): bool
+    {
+        if ($kind === 'prescription') return false;
+        $column = match ($kind) {
+            'examination' => 'examination_id',
+            'treatment' => 'treatment_id',
+        };
+        $suffix = $lock ? ' FOR UPDATE' : '';
+        if ($this->db->query("SELECT id FROM clinical_charge_lines WHERE clinic_id=? AND $column=?
+            AND (finance_id IS NOT NULL OR status='invoiced') LIMIT 1$suffix", [$clinic, $id])->getRowArray()) return true;
+        return $kind === 'examination' && $this->db->query("SELECT id FROM finances
+            WHERE clinic_id=? AND examination_id=? LIMIT 1$suffix", [$clinic, $id])->getRowArray() !== null;
+    }
+
+    /** Called after locking the clinic, both patients and the current treatment. */
+    public function assertTreatmentPatientChange(int $clinic, int $id): void
+    {
+        if (!$this->db->transDepth || $this->billed($clinic, 'treatment', $id, true)
+            || $this->db->query('SELECT id FROM inventory_usage WHERE clinic_id=? AND treatment_id=? LIMIT 1 FOR UPDATE NOWAIT',
+                [$clinic, $id])->getRowArray()) {
+            throw new DomainException(lang('Treatment.patientLinked'));
+        }
+    }
+
+    /** Parent record is locked by its normal update writer. Preserve unknown and retired clinicians. */
+    public function correction(int $clinic, string $kind, int $id, array $locked, array $input): array
+    {
+        if (!array_key_exists('treating_user_id', $input)) return [];
+        $old = (int) ($locked['treating_user_id'] ?? 0);
+        if (!$this->db->transDepth || ($input['original_treating_user_id'] ?? null) !== (string) $old) {
+            throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
+        }
+        if (($old === 0 && $input['treating_user_id'] === '') || (string) $old === $input['treating_user_id']) return [];
+        if ($this->billed($clinic, $kind, $id, true)) throw new DomainException(lang('DoctorScheduleSettings.billedDoctor'));
+        $change = $this->attribution($clinic, (int) $locked['patient_id'], null, $input);
+        unset($change['source_schedule_revision']);
+        $new = $change['treating_user_id'];
+        if ($kind === 'treatment' && !$this->db->table('clinical_procedures')
+            ->where(['clinic_id'=>$clinic, 'treatment_id'=>$id])->update([
+                'provider_type'=>'user', 'provider_user_id'=>$new, 'provider_name_snapshot'=>$change['treating_name_snapshot'],
+            ])) throw new DomainException(lang('DoctorScheduleSettings.clinicalFailure'));
+        $logger = new ActivityLogger(new \App\Models\ActivityLogModel($this->db));
+        if (!$logger->logCustomActivity('update', $kind, $id, "Treating doctor #$old → #$new")) {
+            throw new DomainException(lang('DoctorScheduleSettings.clinicalFailure'));
+        }
+        return $change;
+    }
+
+    public function insert(\CodeIgniter\Model $model, int $clinicId, array $row, ?array $visit, array $input, ?int $copyFrom = null, ?callable $audit = null)
+    {
+        if ($model->db !== $this->db || $this->db->transDepth || !$this->db->transStatus() || !$this->db->transBegin()) {
+            throw new DomainException(lang('DoctorScheduleSettings.clinicalFailure'));
+        }
+        try {
+            PatientWriteLock::acquire($this->db, $clinicId, (int) $row['patient_id']);
+            if ($copyFrom !== null) {
+                (new ExaminationNoteGovernanceService($this->db))->assertCopySource($clinicId, $copyFrom, (int) $row['patient_id']);
+            }
+            $row += $this->attribution($clinicId, (int) $row['patient_id'], $visit, $input);
+            $id = $model->insert($row);
+            if (!$id || ($audit && !$audit($id)) || (int) $this->db->transDepth !== 1
+                || !$this->db->transStatus() || !$this->db->transCommit()) {
+                $this->db->transRollback();
+                return false;
+            }
+            return $id;
+        } catch (\Throwable $e) {
+            $this->db->transRollback();
+            throw $e;
+        }
     }
 }

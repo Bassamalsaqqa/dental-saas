@@ -27,6 +27,17 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
     private RoleModel $roleModel;
     private SettingsModel $settingsModel;
 
+    private array $restoreClinics = [];
+    private array $restoreUsers = [];
+    private ?int $restorePlan = null;
+
+    // Restore must own its transaction. Track only these synthetic IDs for cleanup.
+    private function startRestoreFixture(): void
+    {
+        self::assertSame(1, $this->db->transDepth);
+        self::assertTrue($this->db->transRollback());
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -45,6 +56,19 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
     {
         if ($this->db && $this->db->transDepth > 0) {
             $this->db->transRollback();
+        }
+        if ($this->restoreClinics) {
+            foreach (['clinic_subscriptions', 'settings', 'clinic_users'] as $table) {
+                $this->db->table($table)->whereIn('clinic_id', $this->restoreClinics)->delete();
+            }
+            $this->db->table('clinics')->whereIn('id', $this->restoreClinics)->delete();
+        }
+        if ($this->restoreUsers) {
+            $this->db->table('control_plane_audits')->whereIn('actor_user_id', $this->restoreUsers)->delete();
+            $this->db->table('users')->whereIn('id', $this->restoreUsers)->delete();
+        }
+        if ($this->restorePlan) {
+            $this->db->table('plans')->where('id', $this->restorePlan)->delete();
         }
         parent::tearDown();
     }
@@ -86,6 +110,9 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             'created_at' => date('Y-m-d H:i:s'),
         ]);
         $clinicId = (int) $this->db->insertID();
+        if ($this->db->transDepth === 0) {
+            $this->restoreClinics[] = $clinicId;
+        }
 
         return $this->clinicModel->find($clinicId);
     }
@@ -106,6 +133,9 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             'created_on' => time(),
         ]);
         $userId = (int) $this->db->insertID();
+        if ($this->db->transDepth === 0) {
+            $this->restoreUsers[] = $userId;
+        }
 
         return $this->userModel->find($userId);
     }
@@ -576,10 +606,11 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testGlobalAccountActivationDecoupledFromRestore(): void
     {
+        $this->startRestoreFixture();
         $clinic = $this->createClinic('Decoupled Restore Clinic');
         $user = $this->createUser('disabled_user_restore', 0); // Globally disabled
         $staffRoleId = $this->getStaffRoleId();
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createUser('restore_actor');
 
         $this->addMembership($clinic['id'], $user['id'], $staffRoleId, 'inactive');
         $this->setDesignatedAdmin($clinic['id'], $user['id']);
@@ -605,14 +636,28 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testRestoreAdministratorSucceedsWhenUserActive(): void
     {
+        $this->startRestoreFixture();
         $clinic = $this->createClinic('Restore Active Clinic');
         $user = $this->createUser('active_user_restore', 1);
         $staffRoleId = $this->getStaffRoleId();
         $adminRoleId = $this->getAdminRoleId();
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createUser('restore_actor');
 
         $this->addMembership($clinic['id'], $user['id'], $staffRoleId, 'inactive');
         $this->setDesignatedAdmin($clinic['id'], $user['id']);
+
+        $denied = $this->service->restoreAdministrator(
+            $clinic['id'], $user['id'], (int) $actor['id'], expectedDesignatedAdminUserId: (int) $user['id']
+        );
+        $this->assertSame('subscription_inactive', $denied['code']);
+        $this->assertSame('inactive', $this->clinicUserModel->where('clinic_id', $clinic['id'])
+            ->where('user_id', $user['id'])->first()['status']);
+
+        $this->db->table('plans')->insert(['name' => $clinic['slug'], 'status' => 'active',
+            'limits_json' => '{"users_max":1}', 'features_json' => '{}']);
+        $this->restorePlan = (int) $this->db->insertID();
+        $this->db->table('clinic_subscriptions')->insert(['clinic_id' => $clinic['id'],
+            'plan_id' => $this->restorePlan, 'status' => 'active', 'start_at' => gmdate('Y-m-d H:i:s', time() - 60)]);
 
         $result = $this->service->restoreAdministrator(
             $clinic['id'],
@@ -949,10 +994,11 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testRestoreAdministratorRejectsWhenNoDesignatedAdminWithZeroMutation(): void
     {
+        $this->startRestoreFixture();
         $clinic = $this->createClinic('No Designated Admin Clinic');
         $user = $this->createUser('member_no_designation', 1);
         $staffRoleId = $this->getStaffRoleId();
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createUser('restore_actor');
 
         $mId = $this->addMembership($clinic['id'], $user['id'], $staffRoleId, 'active');
 
@@ -982,12 +1028,13 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testRestoreAdministratorRejectsTargetMismatchWithZeroMutation(): void
     {
+        $this->startRestoreFixture();
         $clinic = $this->createClinic('Target Mismatch Clinic');
         $user1 = $this->createUser('designated_user_1', 1);
         $user2 = $this->createUser('arbitrary_user_2', 1);
         $adminRoleId = $this->getAdminRoleId();
         $staffRoleId = $this->getStaffRoleId();
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createUser('restore_actor');
 
         // User 1 is designated, degraded (inactive membership)
         $m1Id = $this->addMembership($clinic['id'], $user1['id'], $adminRoleId, 'inactive');
@@ -1022,10 +1069,11 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testRestoreAdministratorRejectsStaleExpectedDesignatedAdminWithZeroMutation(): void
     {
+        $this->startRestoreFixture();
         $clinic = $this->createClinic('Stale Restore Clinic');
         $user = $this->createUser('degraded_admin_user', 1);
         $adminRoleId = $this->getAdminRoleId();
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createUser('restore_actor');
 
         $mId = $this->addMembership($clinic['id'], $user['id'], $adminRoleId, 'inactive');
         $this->setDesignatedAdmin($clinic['id'], $user['id']);

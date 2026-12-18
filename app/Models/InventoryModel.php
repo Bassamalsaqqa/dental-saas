@@ -131,6 +131,7 @@ class InventoryModel extends TenantAwareModel
         }
 
         return $builder->orderBy($orderColumn, $orderDir)
+            ->orderBy('id', 'ASC')
             ->limit($limit, $offset)
             ->findAll();
     }
@@ -205,6 +206,18 @@ class InventoryModel extends TenantAwareModel
                     ->findAll();
     }
 
+    /** Same registry counters in one clinic-scoped aggregate, without loading stock rows. */
+    public function getListStatsByClinic(int $clinicId): array
+    {
+        if ($clinicId <= 0) { throw new \DomainException('Active clinic required.'); }
+        $row = $this->db->table($this->table)->select("COUNT(*) AS total_items,
+            COALESCE(SUM(status='active' AND quantity>0),0) AS in_stock_items,
+            COALESCE(SUM(quantity<=min_quantity),0) AS low_stock_items,
+            COALESCE(SUM(quantity=0),0) AS out_of_stock_items", false)
+            ->where('clinic_id', $clinicId)->get()->getRowArray();
+        return array_map('intval', $row);
+    }
+
     public function getInventoryStats()
     {
         return [
@@ -267,20 +280,14 @@ class InventoryModel extends TenantAwareModel
 
     public function adjustQuantity($id, $adjustment, $type = 'add')
     {
-        $item = $this->find($id);
-        if (!$item) {
+        $clinicId = (int) (\App\Libraries\ApiRuntimeContext::getClinicId() ?: session()->get('active_clinic_id'));
+        try {
+            (new \App\Services\InventoryStockService())->adjust($clinicId, $id, $adjustment, (string) $type, 'Manual adjustment', (int) session()->get('user_id') ?: null);
+            return true;
+        } catch (\Throwable $e) {
+            log_message('error', 'INVENTORY_ADJUSTMENT_FAILED');
             return false;
         }
-
-        $newQuantity = $type === 'add' 
-            ? $item['quantity'] + $adjustment 
-            : $item['quantity'] - $adjustment;
-
-        if ($newQuantity < 0) {
-            return false;
-        }
-
-        return $this->update($id, ['quantity' => $newQuantity]);
     }
 
     public function getMonthlyInventoryValue($year = null)

@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'hireDate' => 'Hire date',
     'accountInformation' => 'Account Information',
     'accountSecurity' => 'Account Security',
     'actions' => 'Actions',
@@ -228,6 +229,7 @@ return [
     'permissionActionDescription.reports' => 'Generate reports',
     'permissionActionDescription.roles' => 'Manage user roles',
     'existingAccountRestricted' => 'An account with this email address already exists. To add an existing user to your clinic, contact support.',
+    'cannotDeactivateSelf' => 'You cannot deactivate your own clinic access.',
     'cannotDemoteLastAdmin' => 'Cannot modify or demote the last active clinic manager or designated administrator.',
     'cannotDeactivateLastUser' => 'Cannot deactivate or remove the last active member of the clinic.',
     'cannotEditOtherUserIdentity' => 'Tenant managers cannot edit another user\'s account identity or password. Identity edits must be performed by the account owner.',
@@ -244,6 +246,8 @@ return [
     'globalAccountStatus' => 'Account Status',
     'globalAccountActive' => 'Active Account',
     'globallyDisabled' => 'Globally Disabled',
+    'returnDoctor' => 'Return to roster',
+    'rosterReturn' => 'The doctor will be available for new appointments. Login will stay disabled.',
     'globallyDisabledWarning' => 'This account is globally disabled. Clinic access cannot be activated until the global account is reactivated.',
     'profileRedirectNotice' => 'To update your personal details or password, please visit your Profile.',
     'membershipRoleUpdated' => 'Clinic role updated successfully.',

@@ -7,9 +7,9 @@ namespace Tests\Unit;
 use App\Libraries\ApiRuntimeContext;
 use App\Services\AppointmentSchedulingService;
 use App\Services\ScheduleImpactService;
-use Tests\Support\PhaseBFixture;
+use Tests\Support\ScheduleImpactFixture;
 
-final class ScheduleImpactServiceTest extends PhaseBFixture
+final class ScheduleImpactServiceTest extends ScheduleImpactFixture
 {
     protected function tearDown(): void
     {
@@ -30,62 +30,91 @@ final class ScheduleImpactServiceTest extends PhaseBFixture
     {
         $service = new ScheduleImpactService($this->db);
 
-        // 1. Scheduled today
-        $today = (new \DateTimeImmutable('now', (new \App\Services\ClinicSchedulingSettings($this->db))->timezone($this->clinic)))->format('Y-m-d');
-        $id1 = $this->book(['appointment_date' => $today, 'appointment_time' => '10:00']);
+        // 1. Scheduled today (using CodeIgniter's deterministic Time::setTestNow clock fixture)
+        $tz = (new \App\Services\ClinicSchedulingSettings($this->db))->timezone($this->clinic);
+        $today = \App\Services\ClinicTemporalPolicyService::now($tz)->format('Y-m-d');
 
-        // 2. Confirmed future visit
-        $id2 = $this->book(['appointment_date' => '2026-11-09', 'appointment_time' => '11:00']);
-        $this->db->table('appointments')->where('id', $id2)->update(['status' => 'confirmed']);
+        try {
+            // Retrospective booking and ordinary corrections use real clinic working hours.
+            \CodeIgniter\I18n\Time::setTestNow($today . ' 11:00:00', $tz);
+            $yesterday = (new \DateTimeImmutable($today, $tz))->modify('-1 day')->format('Y-m-d');
+            $retroCreate = (new AppointmentSchedulingService($this->db))->createForClinic(
+                $this->clinic,
+                $this->payload(['appointment_date' => $yesterday, 'appointment_time' => '09:30', 'provider_user_id' => $this->providers[1]]),
+                $this->actor
+            );
+            $this->assertTrue($retroCreate['success'], json_encode($retroCreate));
+            $this->assertSame('scheduled', $retroCreate['appointment']['status'] ?? null);
 
-        // 3. Completed future visit (remains preserved and reported)
-        $id3 = $this->book(['appointment_date' => '2026-11-09', 'appointment_time' => '12:00']);
-        $this->db->table('appointments')->where('id', $id3)->update(['status' => 'completed']);
+            \CodeIgniter\I18n\Time::setTestNow($today . ' 08:00:00', $tz);
+            $monday = $this->futureWorkingDate();
+            $id1 = $this->book(['appointment_date' => $today, 'appointment_time' => '10:00']);
+            \CodeIgniter\I18n\Time::setTestNow($today . ' 11:00:00', $tz);
+            $pastReschedule = (new AppointmentSchedulingService($this->db))->updateForClinic(
+                $this->clinic,
+                $id1,
+                $this->payload(['appointment_date' => $today, 'appointment_time' => '09:00']),
+                $this->actor
+            );
+            $this->assertTrue($pastReschedule['success'], json_encode($pastReschedule));
+            \CodeIgniter\I18n\Time::setTestNow($today . ' 08:00:00', $tz);
 
-        // 4. Cancelled visit (releases capacity, omitted from conflict analysis)
-        $id4 = $this->book(['appointment_date' => '2026-11-09', 'appointment_time' => '14:00']);
-        $this->db->table('appointments')->where('id', $id4)->update(['status' => 'cancelled']);
+            // 2. Confirmed future visit
+            $id2 = $this->book(['appointment_date' => $monday, 'appointment_time' => '11:00']);
+            $this->db->table('appointments')->where('id', $id2)->update(['status' => 'confirmed']);
 
-        // 5. No_show visit (releases capacity, omitted)
-        $id5 = $this->book(['appointment_date' => '2026-11-09', 'appointment_time' => '15:00']);
-        $this->db->table('appointments')->where('id', $id5)->update(['status' => 'no_show']);
+            // 3. Completed future visit (remains preserved and reported)
+            $id3 = $this->book(['appointment_date' => $monday, 'appointment_time' => '12:00']);
+            $this->db->table('appointments')->where('id', $id3)->update(['status' => 'completed']);
 
-        // 6. Unresolved historical NULL provider visit
-        $id6 = $this->book(['appointment_date' => '2026-11-09', 'appointment_time' => '16:00']);
-        $this->db->table('appointments')->where('id', $id6)->update(['provider_user_id' => null]);
+            // 4. Cancelled visit (releases capacity, omitted from conflict analysis)
+            $id4 = $this->book(['appointment_date' => $monday, 'appointment_time' => '14:00']);
+            $this->db->table('appointments')->where('id', $id4)->update(['status' => 'cancelled']);
 
-        $dummyDto = [
-            'working_hours_start' => '09:00',
-            'working_hours_end' => '17:00',
-            'appointment_duration' => '30',
-            'working_days' => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'],
-            'dynamic_doctor_scheduling_enabled' => '1',
-        ];
+            // 5. No_show visit (releases capacity, omitted)
+            $id5 = $this->book(['appointment_date' => $monday, 'appointment_time' => '15:00']);
+            $this->db->table('appointments')->where('id', $id5)->update(['status' => 'no_show']);
 
-        $report = $service->generateReport($this->db, $this->clinic, 'clinic_hours', $dummyDto);
+            // 6. Unresolved historical NULL provider visit
+            $id6 = $this->book(['appointment_date' => $monday, 'appointment_time' => '16:00']);
+            $this->db->table('appointments')->where('id', $id6)->update(['provider_user_id' => null]);
 
-        // Cancelled and no_show are excluded: exactly 4 visits remain in future horizon ($id1, $id2, $id3, $id6)
-        $this->assertSame(4, $report['total_future_visits']);
-        $reportedIds = array_column($report['items'], 'appointment_id');
-        $this->assertContains($id1, $reportedIds);
-        $this->assertContains($id2, $reportedIds);
-        $this->assertContains($id3, $reportedIds);
-        $this->assertContains($id6, $reportedIds);
-        $this->assertNotContains($id4, $reportedIds);
-        $this->assertNotContains($id5, $reportedIds);
+            $dummyDto = [
+                'working_hours_start' => '09:00',
+                'working_hours_end' => '17:00',
+                'appointment_duration' => '30',
+                'working_days' => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'],
 
-        // NULL provider item must be reported with UNRESOLVED_PROVIDER
-        $nullItem = current(array_filter($report['items'], static fn($i) => $i['appointment_id'] === $id6));
-        $this->assertFalse($nullItem['after_outcome']['compliant']);
-        $this->assertSame('UNRESOLVED_PROVIDER', $nullItem['after_outcome']['code']);
+            ];
+
+            $report = $service->generateReport($this->db, $this->clinic, 'clinic_hours', $dummyDto);
+
+            // Cancelled and no_show are excluded: exactly 4 visits remain in future horizon ($id1, $id2, $id3, $id6)
+            $this->assertSame(4, $report['total_future_visits']);
+            $reportedIds = array_column($report['items'], 'appointment_id');
+            $this->assertContains($id1, $reportedIds);
+            $this->assertContains($id2, $reportedIds);
+            $this->assertContains($id3, $reportedIds);
+            $this->assertContains($id6, $reportedIds);
+            $this->assertNotContains($id4, $reportedIds);
+            $this->assertNotContains($id5, $reportedIds);
+
+            // NULL provider item must be reported with UNRESOLVED_PROVIDER
+            $nullItem = current(array_filter($report['items'], static fn($i) => $i['appointment_id'] === $id6));
+            $this->assertFalse($nullItem['after_outcome']['compliant']);
+            $this->assertSame('UNRESOLVED_PROVIDER', $nullItem['after_outcome']['code']);
+        } finally {
+            \CodeIgniter\I18n\Time::setTestNow();
+        }
     }
 
-    public function testBeforeAndAfterConflictEvaluationsForHoursAndProfiles(): void
+    public function testBeforeAndAfterConflictEvaluationsForClinicHours(): void
     {
         $service = new ScheduleImpactService($this->db);
 
-        // Visit at 16:30 for 30m (ends 17:00) on a Monday (2026-11-09)
-        $id = $this->book(['appointment_date' => '2026-11-09', 'appointment_time' => '16:30', 'duration' => 30]);
+        // Visit at 16:30 for 30m (ends 17:00) on a future Monday
+        $monday = $this->futureWorkingDate();
+        $id = $this->book(['appointment_date' => $monday, 'appointment_time' => '16:30', 'duration' => 30]);
 
         // A. Proposed hours end at 16:00 -> OUTSIDE_CLINIC_HOURS
         $hoursDto = [
@@ -93,7 +122,7 @@ final class ScheduleImpactServiceTest extends PhaseBFixture
             'working_hours_end' => '16:00',
             'appointment_duration' => '30',
             'working_days' => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'],
-            'dynamic_doctor_scheduling_enabled' => '1',
+
         ];
         $reportHours = $service->generateReport($this->db, $this->clinic, 'clinic_hours', $hoursDto);
         $itemHours = current(array_filter($reportHours['items'], static fn($i) => $i['appointment_id'] === $id));
@@ -107,50 +136,13 @@ final class ScheduleImpactServiceTest extends PhaseBFixture
             'working_hours_end' => '17:00',
             'appointment_duration' => '30',
             'working_days' => ['tuesday', 'wednesday', 'thursday', 'friday'],
-            'dynamic_doctor_scheduling_enabled' => '1',
+
         ];
         $reportDays = $service->generateReport($this->db, $this->clinic, 'clinic_hours', $daysDto);
         $itemDays = current(array_filter($reportDays['items'], static fn($i) => $i['appointment_id'] === $id));
         $this->assertFalse($itemDays['after_outcome']['compliant']);
         $this->assertSame('CLINIC_NON_WORKING_DAY', $itemDays['after_outcome']['code']);
 
-        // C. Provider profile: unbookable -> PROVIDER_NOT_BOOKABLE
-        $profileDto = [
-            'is_bookable' => false,
-            'is_clinician' => true,
-            'weekly_hours' => null,
-            'exceptions' => null,
-        ];
-        $reportProfile = $service->generateReport($this->db, $this->clinic, 'provider_profile', $profileDto, $this->providers[0]);
-        $itemProfile = current(array_filter($reportProfile['items'], static fn($i) => $i['appointment_id'] === $id));
-        $this->assertFalse($itemProfile['after_outcome']['compliant']);
-        $this->assertSame('PROVIDER_NOT_BOOKABLE', $itemProfile['after_outcome']['code']);
-
-        // D. Provider profile: leave exception on 2026-11-09 -> PROVIDER_ON_LEAVE
-        $leaveDto = [
-            'is_bookable' => true,
-            'is_clinician' => true,
-            'weekly_hours' => null,
-            'exceptions' => ['2026-11-09' => []],
-        ];
-        $reportLeave = $service->generateReport($this->db, $this->clinic, 'provider_profile', $leaveDto, $this->providers[0]);
-        $itemLeave = current(array_filter($reportLeave['items'], static fn($i) => $i['appointment_id'] === $id));
-        $this->assertFalse($itemLeave['after_outcome']['compliant']);
-        $this->assertSame('PROVIDER_ON_LEAVE', $itemLeave['after_outcome']['code']);
-
-        // E. Provider profile: lunch break 16:00 - 17:00 -> OUTSIDE_PROVIDER_HOURS
-        $breakDto = [
-            'is_bookable' => true,
-            'is_clinician' => true,
-            'weekly_hours' => [
-                'monday' => [['start' => '09:00', 'end' => '16:00']],
-            ],
-            'exceptions' => null,
-        ];
-        $reportBreak = $service->generateReport($this->db, $this->clinic, 'provider_profile', $breakDto, $this->providers[0]);
-        $itemBreak = current(array_filter($reportBreak['items'], static fn($i) => $i['appointment_id'] === $id));
-        $this->assertFalse($itemBreak['after_outcome']['compliant']);
-        $this->assertSame('OUTSIDE_PROVIDER_HOURS', $itemBreak['after_outcome']['code']);
     }
 
     public function testCustomRoleWithoutClinicianQualificationFailsEligibility(): void
@@ -165,26 +157,17 @@ final class ScheduleImpactServiceTest extends PhaseBFixture
         $id = $this->book(['appointment_time'=>'10:00']);
         $this->db->table('appointments')->where('id', $id)->update(['provider_user_id'=>$assistantUser]);
 
-        // Without is_clinician override: PROVIDER_NOT_ELIGIBLE
-        $dtoWithoutClinician = [
-            'is_bookable' => true,
-            'is_clinician' => false,
-            'weekly_hours' => null,
-            'exceptions' => null,
-        ];
-        $report = $service->generateReport($this->db, $this->clinic, 'provider_profile', $dtoWithoutClinician, $assistantUser);
+        // Without is_clinician override: PROVIDER_INACTIVE_OR_INVALID
+        $report = $service->generateCurrentHealthReport($this->db, $this->clinic);
         $item = current(array_filter($report['items'], static fn($i) => $i['appointment_id'] === $id));
         $this->assertFalse($item['after_outcome']['compliant']);
-        $this->assertSame('PROVIDER_NOT_ELIGIBLE', $item['after_outcome']['code']);
+        $this->assertSame('PROVIDER_INACTIVE_OR_INVALID', $item['after_outcome']['code']);
 
         // With explicit is_clinician override: COMPLIANT
-        $dtoWithClinician = [
-            'is_bookable' => true,
-            'is_clinician' => true,
-            'weekly_hours' => null,
-            'exceptions' => null,
-        ];
-        $reportQualified = $service->generateReport($this->db, $this->clinic, 'provider_profile', $dtoWithClinician, $assistantUser);
+        $this->db->table('clinic_provider_profiles')->insert([
+            'clinic_id' => $this->clinic, 'user_id' => $assistantUser, 'is_clinician' => 1, 'is_bookable' => 0,
+        ]);
+        $reportQualified = $service->generateCurrentHealthReport($this->db, $this->clinic);
         $itemQualified = current(array_filter($reportQualified['items'], static fn($i) => $i['appointment_id'] === $id));
         $this->assertTrue($itemQualified['after_outcome']['compliant']);
         $this->assertSame('COMPLIANT', $itemQualified['after_outcome']['code']);
@@ -216,7 +199,7 @@ final class ScheduleImpactServiceTest extends PhaseBFixture
             'clinic_id' => $this->clinic,
             'appointment_id' => $id,
             'patient_id' => $this->patient,
-            'examination_date' => '2026-11-09',
+            'examination_date' => $this->futureWorkingDate(),
             'examination_id' => 'EX'.bin2hex(random_bytes(7)),
             'examination_type' => 'initial', 'chief_complaint' => 'Synthetic digest link',
         ]);
@@ -228,13 +211,13 @@ final class ScheduleImpactServiceTest extends PhaseBFixture
     {
         $service = new ScheduleImpactService($this->db);
 
-        $id = $this->book(['appointment_date' => '2026-11-09', 'appointment_time' => '16:30', 'duration' => 30]);
+        $id = $this->book(['appointment_date' => $this->futureWorkingDate(), 'appointment_time' => '16:30', 'duration' => 30]);
         $proposedHours = [
             'working_hours_start' => '09:00',
             'working_hours_end' => '16:00',
             'appointment_duration' => '30',
             'working_days' => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
-            'dynamic_doctor_scheduling_enabled' => '1',
+
         ];
 
         $report = $service->generateReport($this->db, $this->clinic, 'clinic_hours', $proposedHours);
@@ -352,7 +335,7 @@ final class ScheduleImpactServiceTest extends PhaseBFixture
             'working_hours_end' => '17:00',
             'appointment_duration' => '30',
             'working_days' => ['monday', 'tuesday'],
-            'dynamic_doctor_scheduling_enabled' => '1',
+
         ];
         $report = $service->generateReport($this->db, $this->clinic, 'clinic_hours', $proposedHours);
         $token = $service->issueProof($this->clinic, $this->actor, 'clinic_hours', $proposedHours, $report);
@@ -412,7 +395,7 @@ final class ScheduleImpactServiceTest extends PhaseBFixture
         $service = new ScheduleImpactService($this->db);
         $id = $this->book();
         $dto = $service->validateProposedHoursDto(['working_hours_start'=>'09:00','working_hours_end'=>'09:30',
-            'appointment_duration'=>'30','working_days'=>['monday','tuesday'],'dynamic_doctor_scheduling_enabled'=>'1'], $this->clinic);
+            'appointment_duration'=>'30','working_days'=>['monday','tuesday']], $this->clinic);
         $report = $service->generateReport($this->db,$this->clinic,'clinic_hours',$dto);
         $this->assertSame([$id],$report['affected_appointment_ids']);
         $dispositions = [$id=>['action'=>'retain','reason'=>'Retained by operator']];
@@ -437,10 +420,10 @@ final class ScheduleImpactServiceTest extends PhaseBFixture
         $this->assertSame(0,$meta['part_index']);
     }
 
-    public function testCorruptProviderProfileFailsClosed(): void
+    public function testObsoleteWeeklyHoursDoNotBlockBookings(): void
     {
         $service = new ScheduleImpactService($this->db);
-        $id = $this->book(['appointment_date' => '2026-11-09', 'appointment_time' => '10:00']);
+        $id = $this->book(['appointment_date' => $this->futureWorkingDate(), 'appointment_time' => '10:00']);
 
         // Insert corrupt weekly_hours_json in clinic_provider_profiles
         $this->db->table('clinic_provider_profiles')->insert([
@@ -458,16 +441,15 @@ final class ScheduleImpactServiceTest extends PhaseBFixture
             'working_hours_end' => '17:00',
             'appointment_duration' => '30',
             'working_days' => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
-            'dynamic_doctor_scheduling_enabled' => '1',
+
         ];
 
         $report = $service->generateReport($this->db, $this->clinic, 'clinic_hours', $dto);
         $item = current(array_filter($report['items'], static fn($i) => $i['appointment_id'] === $id));
-        $this->assertFalse($item['after_outcome']['compliant']);
-        $this->assertSame('PROVIDER_PROFILE_CORRUPT', $item['after_outcome']['code']);
+        $this->assertTrue($item['after_outcome']['compliant']);
     }
 
-    public function testValidateProposedHoursDtoRejectsMalformedAndPreservesCurrentFlag(): void
+    public function testValidateProposedHoursDtoRejectsMalformedAndOmitsRetiredFlag(): void
     {
         $service = new ScheduleImpactService($this->db);
 
@@ -492,7 +474,7 @@ final class ScheduleImpactServiceTest extends PhaseBFixture
             $this->assertSame('invalidInput', $e->getMessage());
         }
 
-        // Missing dynamic flag preserves current clinic setting
+        // Stored legacy flags are ignored
         $this->db->table('settings')->where(['clinic_id' => $this->clinic, 'setting_key' => 'dynamic_doctor_scheduling_enabled'])->update(['setting_value' => '1']);
         $dto = $service->validateProposedHoursDto([
             'working_hours_start' => '09:00',
@@ -500,48 +482,17 @@ final class ScheduleImpactServiceTest extends PhaseBFixture
             'appointment_duration' => 30,
             'working_days' => ['monday', 'tuesday'],
         ], $this->clinic);
-        $this->assertSame('1', $dto['dynamic_doctor_scheduling_enabled']);
+        $this->assertArrayNotHasKey('dynamic_doctor_scheduling_enabled', $dto);
         $this->assertArrayNotHasKey('booking_chair_count', $dto);
     }
 
-    public function testValidateProposedProfileDtoRejectsUnknownKeysAndMalformedIntervals(): void
+    public function testRejectsRetiredScheduleFields(): void
     {
-        $service = new ScheduleImpactService($this->db);
-
-        // Unknown top-level key
-        try {
-            $service->validateProposedProfileDto(['bogus_field' => 'data']);
-            $this->fail('Unknown profile keys must be rejected');
-        } catch (\DomainException $e) {
-            $this->assertSame('invalidInput', $e->getMessage());
-        }
-
-        // Unknown weekday in weekly_hours
-        try {
-            $service->validateProposedProfileDto([
-                'is_bookable' => true,
-                'weekly_hours' => ['funday' => []],
-            ]);
-            $this->fail('Unknown weekday must be rejected');
-        } catch (\DomainException $e) {
-            $this->assertSame('invalidInput', $e->getMessage());
-        }
-
-        // Overlapping intervals in same day
-        try {
-            $service->validateProposedProfileDto([
-                'is_bookable' => true,
-                'weekly_hours' => [
-                    'monday' => [
-                        ['start' => '09:00', 'end' => '13:00'],
-                        ['start' => '12:00', 'end' => '16:00'],
-                    ],
-                ],
-            ]);
-            $this->fail('Overlapping intervals must be rejected');
-        } catch (\DomainException $e) {
-            $this->assertSame('invalidInput', $e->getMessage());
-        }
+        $this->expectException(\DomainException::class);
+        (new ScheduleImpactService($this->db))->validateProposedHoursDto([
+            'working_hours_start'=>'09:00', 'working_hours_end'=>'17:00', 'working_days'=>['monday'],
+            'appointment_duration'=>30, 'dynamic_doctor_scheduling_enabled'=>'1',
+        ]);
     }
 
     public function testPureIntervalValidationDstGapsAndFolds(): void

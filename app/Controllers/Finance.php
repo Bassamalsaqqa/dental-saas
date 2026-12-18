@@ -2,7 +2,8 @@
 
 namespace App\Controllers;
 
-use App\Models\FinanceModel;
+use App\Services\{FinanceStatementReadService, FinanceWebMoney, FinanceSettlementRequestService, FinanceHistoryAudit};
+use App\Models\{AppointmentModel, FinanceModel};
 use App\Models\FinancePaymentModel;
 use App\Models\FileAttachmentModel;
 use App\Models\PatientModel;
@@ -16,12 +17,16 @@ use App\Models\UserModel;
 use App\Services\ActivityLogger;
 use App\Services\ClinicalChargeLineService;
 use App\Services\FinanceTreasuryService;
+use App\Services\FinanceMutationService;
+use App\Services\FinanceSettlementService;
 use App\Services\PlanGuard;
 use App\Services\WhatsAppWorkflowService;
 use App\Libraries\ApiRuntimeContext;
 
 class Finance extends BaseController
 {
+    use ClinicalPrint;
+
     protected $financeModel;
     protected $financePaymentModel;
     protected $attachmentModel;
@@ -36,10 +41,14 @@ class Finance extends BaseController
     protected $activityLogger;
     protected $storageService;
     protected $financeTreasuryService;
+    protected FinanceMutationService $financeMutationService;
+    protected FinanceSettlementService $financeSettlementService;
     protected $planGuard;
     protected $db;
     protected ClinicalChargeLineService $chargeLineService;
     protected WhatsAppWorkflowService $whatsAppWorkflowService;
+    protected ?AppointmentModel $appointmentModel = null;
+    protected ?\App\Models\TreatmentModel $treatmentModel = null;
 
     public function __construct()
     {
@@ -59,14 +68,86 @@ class Finance extends BaseController
         $this->financeTreasuryService = new FinanceTreasuryService();
         $this->planGuard = new PlanGuard();
         $this->db = \Config\Database::connect();
+        $this->financeMutationService = new FinanceMutationService($this->db, $this->financeTreasuryService);
+        $this->financeSettlementService = new FinanceSettlementService($this->db, $this->financeTreasuryService);
         $this->chargeLineService = new ClinicalChargeLineService();
         $this->whatsAppWorkflowService = new WhatsAppWorkflowService();
     }
 
+    private ?\App\Services\FinanceSettlementRequestService $settlementRequestService = null;
+
+    private function settlementRequests(): \App\Services\FinanceSettlementRequestService
+    { return $this->settlementRequestService ??= new \App\Services\FinanceSettlementRequestService($this->db); }
+
+    private function settlementInput(): array
+    {
+        $input=$this->request->getPost();
+        if(str_contains((string)$this->request->getHeaderLine('Content-Type'),'application/json'))$input=$this->request->getJSON(true)??[];
+        if(!is_array($input))throw new \App\Services\FinanceSettlementConflict('SETTLEMENT_CONTEXT_REQUIRED');
+        return $input;
+    }
+
+    private function claimSettlement(string $operation,array $targets,array $extra=[]):array
+    {
+        $input=$this->settlementInput();
+        $files=[];
+        foreach(['attachment','check_scan'] as $name){
+            $file=$this->request->getFile($name);
+            if($file&&$file->getError()!==UPLOAD_ERR_NO_FILE){
+                if(!$file->isValid())throw new \App\Services\FinanceSettlementConflict('SETTLEMENT_CONTEXT_REQUIRED');
+                $files[$name]=['name'=>$file->getClientName(),'bytes'=>$file->getSize(),'sha256'=>hash_file('sha256',$file->getTempName())];
+            }
+        }
+        if($files)$extra['uploaded_files']=$files;
+        return $this->settlementRequests()->claim((int)session('active_clinic_id'),$this->resolveActorUserId(),$operation,$targets,$input,array_merge($input,$extra));
+    }
+
+    private function rememberSettlement(array $result, bool $replayed = false): void
+    {
+        $operation = $result['operation'] ?? '';
+        if (!in_array($operation, ['payment', 'refund', 'void'], true)) {
+            return;
+        }
+        $key = !empty($result['outcome']['already_paid']) ? 'alreadyPaidNotice'
+            : ($replayed ? 'replayNotice' : $operation . 'RecordedNotice');
+        session()->setFlashdata('settlement_' . session('active_clinic_id') . '_' . (int) $result['targets'][0], [
+            'key' => $key,
+            'receipt' => (int) ($result['receipts']['finance'][0]['id'] ?? 0),
+        ]);
+    }
+
+    private function replaySettlement(array $claim)
+    {
+        $this->db->transRollback();
+        $this->rememberSettlement($claim['result'], true);
+        return $this->response->setHeader('Cache-Control','no-store, private')->setJSON(['success'=>true,'request_replayed'=>true,'settlement_result'=>$claim['result'],'csrf_token'=>csrf_hash()]);
+    }
+
+    private function settlementConflict(\App\Services\FinanceSettlementConflict $error)
+    {
+        return $this->response->setHeader('Cache-Control','no-store, private')->setStatusCode($error->httpStatus)->setJSON(['success'=>false,'error'=>$error->reason,'message'=>lang($error->reason === 'SETTLEMENT_STALE' ? 'Finance.staleBalance' : 'Finance.settlementConflictHelp'),'csrf_token'=>csrf_hash()]);
+    }
+
+    public function settlementContext()
+    {
+        try {
+            $clinic=(int)session('active_clinic_id');$actor=$this->resolveActorUserId();
+            if($clinic<=0||$actor<=0)return $this->response->setStatusCode(403)->setJSON(['success'=>false,'error'=>'TENANT_CONTEXT_REQUIRED']);
+            if (in_array($this->request->getGet('operation'), ['provider_mark_paid', 'provider_payment'], true)
+                && !$this->payoutImpersonationAllowed()) {
+                return $this->response->setHeader('Cache-Control', 'private, no-store')->setStatusCode(403)->setJSON(['success'=>false]);
+            }
+            $targets=explode(',',(string)$this->request->getGet('targets'));
+            $context=$this->settlementRequests()->issue($clinic,$actor,(string)$this->request->getGet('operation'),$targets);
+            return $this->response->setHeader('Cache-Control','no-store, private')->setJSON(['success'=>true,'context'=>$context]);
+        } catch(\App\Services\FinanceSettlementConflict $e){return $this->settlementConflict($e);}
+          catch(\Throwable $e){log_message('error','Settlement context unavailable.');return $this->response->setStatusCode(503)->setJSON(['success'=>false,'error'=>'SETTLEMENT_CONTEXT_UNAVAILABLE','message'=>lang('Finance.settlementConflictHelp')]);}
+    }
+
     private function canAccessFinanceReports(int $clinicId): bool
     {
-        return $this->planGuard->isFeatureEnabled($clinicId, 'finance_reports.enabled', false)
-            || $this->planGuard->isFeatureEnabled($clinicId, 'reports', false);
+        // Stored CSV downloads must use the same report entitlement as generation.
+        return $this->planGuard->canAccessFinanceReports($clinicId);
     }
 
     private function requireFinanceReportsFeature(int $clinicId): void
@@ -261,52 +342,178 @@ class Finance extends BaseController
             && $this->db->fieldExists('exchange_rate', 'finance_payments');
     }
 
-    private function normalizeSettlementAmount(float $amountOriginal, float $exchangeRate): float
+    private function validateWebAmounts(): void
     {
-        return round($amountOriginal * $exchangeRate, 2);
+        foreach (['amount_original', 'discount_amount', 'tax_percentage'] as $field) {
+            $raw = $this->request->getPost($field);
+            if ($raw !== null && $raw !== '' && !FinanceWebMoney::valid($raw)) {
+                throw new \DomainException(lang('Finance.twoDecimalAmount'));
+            }
+        }
     }
 
-    private function normalizeFinanceSettlementInput(array $finance, ?float $maxBaseAmount = null): array
+    /** Use the stored document basis for payments, allocations and the model callbacks. */
+    private function documentTotals(float $original, bool $baseCurrency): array
     {
-        $baseCurrency = (string) settings()->get('currency', 'ILS');
-        $currency = strtoupper((string) ($this->request->getPost('currency') ?: $baseCurrency));
-        if (!in_array($currency, $this->getFinanceCurrencyOptions(), true)) {
-            throw new \RuntimeException('Invalid settlement currency.');
+        $rawRate = $this->request->getPost('exchange_rate');
+        if ($baseCurrency && ($rawRate === null || $rawRate === '')) {
+            $rawRate = 1;
         }
+        if ($baseCurrency && (!is_numeric($rawRate) || (float) $rawRate !== 1.0)) {
+            throw new \DomainException(lang('Finance.checkoutBaseRate'));
+        }
+        $this->validateWebAmounts();
+        $rate = FinanceWebMoney::valid($rawRate) ? (float) $rawRate : 0.0;
+        if (!is_finite($rate) || $rate <= 0 || $rate > 999999.999999) {
+            throw new \DomainException(lang('Finance.invalidDocumentRate'));
+        }
+        $original = round($original, 2);
+        $converted = $original > 0 && $original <= 9999999999.99
+            ? FinanceModel::convertedAmount($original, $rate) : 0.0;
+        if (!is_finite($original) || $original <= 0 || $original > 9999999999.99
+            || $converted > 99999999.99 || $converted <= 0) {
+            throw new \DomainException(lang('Finance.invalidDocumentAmount'));
+        }
+        $discount = $this->request->getPost('discount_amount') ?? 0;
+        $tax = $this->request->getPost('tax_percentage') ?? 0;
+        $totals = $this->financeModel->computeGuardedTotals(
+            $converted, $discount === '' ? 0 : $discount, $tax === '' ? 0 : $tax
+        );
+        return [$original, $rate, ...$totals];
+    }
 
-        $rawAmountOriginal = $this->request->getPost('amount_original');
+    /** Use booking evidence for display only. Fresh writes still lock the current setting. */
+    private function editBaseCurrency(int $clinic, array $row): string
+    {
+        $unit = (new \App\Services\FinanceBookedCurrency($this->db))->documentUnit($clinic, (int) $row['id']);
+        return $unit ?: lang('Finance.providerCurrencyUnknown');
+    }
+
+    private function editFailureMessage(\Throwable $error): string
+    {
+        $safe = ['bookingConflict', 'settlementConflictHelp', 'billPaymentDetailsRequired',
+            'invalidDocumentAmount', 'invalidDocumentRate', 'checkoutBaseRate', 'twoDecimalAmount'];
+        foreach ($safe as $key) {
+            if ($error instanceof \DomainException && $error->getMessage() === lang('Finance.' . $key)) {
+                return $error->getMessage();
+            }
+        }
+        return lang('Finance.saveUnconfirmed');
+    }
+
+    private function requireBookingCurrency(int $clinic, int $id, string $base): string
+    {
+        try {
+            return (new \App\Services\FinanceBookedCurrency($this->db))->requireCompatible($clinic, $id, $base);
+        } catch (\DomainException $e) {
+            throw new \DomainException(lang('Finance.bookingConflict'), 0, $e);
+        }
+    }
+
+    private function editedTotals(array $row, float $original, string $currency, string $base): array
+    {
+        $this->validateWebAmounts();
+        $rate = $this->request->getPost('exchange_rate');
+        // A blank replacement preserves the locked booking only for an unchanged document.
+        $retain = $rate === '' && FinanceWebMoney::precise($row['exchange_rate']);
+        if ($currency === $row['currency'] && $original === (float) $row['amount_original']
+            && ($retain || (is_numeric($rate) && (float) $rate === (float) $row['exchange_rate']))
+            && (float) $this->request->getPost('discount_amount') === (float) $row['discount_amount']
+            && (float) $this->request->getPost('tax_percentage') === (float) $row['tax_percentage']) {
+            return array_map('floatval', [$row['amount_original'], $row['exchange_rate'], $row['amount'],
+                $row['discount_amount'], $row['tax_percentage'], $row['tax_amount'], $row['total_amount']]);
+        }
+        if ($retain) {
+            throw new \DomainException(lang('Finance.invalidDocumentRate'));
+        }
+        if ($currency === $base && $currency === $row['currency']
+            && (float) $row['exchange_rate'] !== 1.0 && (float) $rate === (float) $row['exchange_rate']) {
+            throw new \DomainException(lang('Finance.bookingConflict'));
+        }
+        return $this->documentTotals($original, $currency === $base);
+    }
+
+    private static function settlementRate(float $rate): float
+    {
+        // Match the receipt column and the existing replay fingerprint before converting money.
+        $rate = round($rate, 6);
+        if ($rate <= 0 || $rate > 999999999.999999) {
+            throw new \DomainException('Exchange rate out of allowable range.');
+        }
+        return $rate;
+    }
+
+    private function normalizeFinanceSettlementInput(array $finance, ?float $maxBaseAmount = null, ?array $input = null): array
+    {
+        $rawAmountOriginal = ($input !== null ? ($input['amount_original'] ?? null) : $this->request->getPost('amount_original'));
         if ($rawAmountOriginal === null || $rawAmountOriginal === '') {
-            $rawAmountOriginal = $this->request->getPost('amount');
+            $rawAmountOriginal = ($input !== null ? ($input['amount'] ?? null) : $this->request->getPost('amount'));
         }
-        $amountOriginal = round(floatval($rawAmountOriginal ?? 0), 2);
-        if ($amountOriginal <= 0) {
-            throw new \RuntimeException('Settlement amount must be greater than 0.');
+        if (!is_numeric($rawAmountOriginal) || !is_finite((float) $rawAmountOriginal) || (float) $rawAmountOriginal <= 0) {
+            throw new \DomainException('Settlement amount must be a finite number.');
+        }
+        if (!FinanceWebMoney::valid($rawAmountOriginal)) {
+            throw new \DomainException(lang('Finance.twoDecimalAmount'));
+        }
+        $amountOriginal = (float) $rawAmountOriginal;
+        if ($amountOriginal <= 0 || $amountOriginal > 9999999999999.99) {
+            throw new \DomainException('Settlement amount must be greater than 0.');
         }
 
-        $exchangeRate = floatval($this->request->getPost('exchange_rate') ?? 0);
+        $rawPaymentMethod = ($input !== null ? ($input['payment_method'] ?? null) : $this->request->getPost('payment_method'));
+        $paymentMethod = ($rawPaymentMethod !== null && $rawPaymentMethod !== '') ? $rawPaymentMethod : ($finance['payment_method'] ?? 'cash');
+        if (!is_string($paymentMethod) || !in_array($paymentMethod, ['cash', 'card', 'bank_transfer', 'check', 'insurance', 'other'], true)) {
+            throw new \DomainException('Invalid payment method.');
+        }
+
+        $rawExchangeRate = ($input !== null ? ($input['exchange_rate'] ?? null) : $this->request->getPost('exchange_rate'));
+        if ($rawExchangeRate !== null && $rawExchangeRate !== ''
+            && (!is_numeric($rawExchangeRate) || !is_finite((float) $rawExchangeRate) || (float) $rawExchangeRate <= 0)) {
+            throw new \DomainException('Exchange rate must be a finite positive number.');
+        }
+
+        if ($rawExchangeRate !== null && $rawExchangeRate !== '' && !FinanceWebMoney::valid($rawExchangeRate)) {
+            throw new \DomainException(lang('Finance.invalidDocumentRate'));
+        }
+        $baseCurrency = (string) settings()->get('currency', 'ILS');
+        $rawCurrency = ($input !== null ? ($input['currency'] ?? null) : $this->request->getPost('currency'));
+        if ($rawCurrency === null || $rawCurrency === '') {
+            $rawCurrency = $baseCurrency;
+        }
+        if (!is_string($rawCurrency) || !in_array(strtoupper($rawCurrency), $this->getFinanceCurrencyOptions(), true)) {
+            throw new \DomainException('Invalid settlement currency.');
+        }
+        $currency = strtoupper($rawCurrency);
+        $exchangeRate = (float) ($rawExchangeRate ?? 0);
         if ($currency === $baseCurrency) {
             $exchangeRate = 1.0;
         } elseif ($exchangeRate <= 0) {
             throw new \RuntimeException('Exchange rate is required for non-default currency.');
         }
 
-        $amountBase = $this->normalizeSettlementAmount($amountOriginal, $exchangeRate);
-        if ($amountBase <= 0) {
-            throw new \RuntimeException('Settlement amount must be greater than 0.');
+        $exchangeRate = self::settlementRate($exchangeRate);
+        try {
+            $amountBase = FinanceModel::convertedAmount($amountOriginal, $exchangeRate);
+        } catch (\InvalidArgumentException $e) {
+            throw new \DomainException('Settlement amount exceeds storage range.', 0, $e);
+        }
+        if (!is_finite($amountBase) || $amountBase <= 0 || $amountBase > 999999999999.99) {
+            throw new \DomainException('Settlement amount must be a finite number greater than 0.');
         }
 
         if ($maxBaseAmount !== null && $amountBase - $maxBaseAmount > 0.0001) {
-            throw new \RuntimeException('Settlement exceeds remaining balance.');
+            throw new \DomainException(lang('Finance.invalidPaymentAmount'));
         }
 
         return [
             'currency' => $currency,
+            'base_currency' => $baseCurrency,
             'amount_original' => $amountOriginal,
             'exchange_rate' => $exchangeRate,
             'amount_base' => $amountBase,
-            'payment_method' => (string) ($this->request->getPost('payment_method') ?: ($finance['payment_method'] ?? 'cash')),
-            'payment_date' => $this->normalizePostedDateOnly('payment_date') ?: date('Y-m-d'),
-            'notes' => $this->request->getPost('notes'),
+            'payment_method' => $paymentMethod,
+            'payment_date' => $input !== null ? $input['payment_date'] : ($this->normalizePostedDateOnly('payment_date') ?: date('Y-m-d')),
+            'notes' => ($input !== null ? ($input['notes'] ?? null) : $this->request->getPost('notes')),
         ];
     }
 
@@ -315,52 +522,38 @@ class Finance extends BaseController
         return $this->normalizeFinanceSettlementInput($finance, $maxBaseAmount);
     }
 
-    private function buildExpensePaymentState(float $totalAmount, ?float $lockedSettledAmount = null, ?string $existingPaidDate = null): array
+    private function buildExpensePaymentState(float $totalAmount, float $rate, array $before = [], ?float $settled = null): array
     {
         $today = date('Y-m-d');
-        $requestedStatus = strtolower((string) ($this->request->getPost('payment_status') ?? 'paid'));
-        if (!in_array($requestedStatus, ['pending', 'partial', 'paid'], true)) {
-            $requestedStatus = 'paid';
+        $oldPaid = round((float) ($before['amount_paid'] ?? 0), 2);
+        $locked = $settled !== null || $oldPaid > 0;
+        $status = $this->request->getPost('payment_status');
+        $raw = $this->request->getPost('amount_paid');
+        $paidDate = $this->normalizePostedDateOnly('paid_date');
+        $dueDate = $this->request->getPost('due_date') === null
+            ? ($before['due_date'] ?? null) : $this->normalizePostedDateOnly('due_date');
+        if ($raw !== null && $raw !== '' && !FinanceWebMoney::valid($raw)) {
+            throw new \DomainException(lang('Finance.twoDecimalAmount'));
         }
+        $amountPaid = ($raw === null || $raw === '') ? $oldPaid : round((float) $raw, 2);
+        $expected = $amountPaid <= 0 ? 'pending' : ($amountPaid < $totalAmount ? 'partial' : 'paid');
 
-        $rawAmountPaid = $this->request->getPost('amount_paid');
-        $amountPaid = ($rawAmountPaid === null || $rawAmountPaid === '')
-            ? null
-            : round(floatval($rawAmountPaid), 2);
-
-        if ($lockedSettledAmount !== null) {
-            $amountPaid = round(max(0, $lockedSettledAmount), 2);
-        } else {
-            if ($requestedStatus === 'paid') {
-                $amountPaid = $totalAmount;
-            } elseif ($requestedStatus === 'pending') {
-                $amountPaid = round(max(0, $amountPaid ?? 0), 2);
-            } else {
-                if ($amountPaid === null || $amountPaid <= 0) {
-                    throw new \RuntimeException('Partial expenses must include an amount already paid.');
-                }
+        if ($amountPaid < 0 || $amountPaid > $totalAmount
+            || ($status !== null && $status !== $expected)
+            || ($status === null && $amountPaid !== $oldPaid)
+            || ($locked && ($amountPaid !== round($settled ?? $oldPaid, 2)
+                || ($paidDate && $paidDate !== $before['paid_date'])))
+            || (!$locked && $amountPaid > 0 && (!$paidDate || !$this->request->getPost('payment_method')))
+            || ($before && !$amountPaid && $paidDate)) {
+            throw new \DomainException(lang('Finance.billPaymentDetailsRequired'));
+        }
+        if (!$locked && $amountPaid > 0) {
+            $receiptOriginal = round($amountPaid / $rate, 2);
+            if ($receiptOriginal <= 0 || $receiptOriginal > 9999999999999.99) {
+                throw new \DomainException(lang('Finance.invalidDocumentAmount'));
             }
         }
-
-        if ($amountPaid === null) {
-            $amountPaid = 0.0;
-        }
-
-        if ($amountPaid < 0) {
-            throw new \RuntimeException('Amount paid cannot be negative.');
-        }
-        if ($amountPaid - $totalAmount > 0.0001) {
-            throw new \RuntimeException('Amount paid cannot exceed the total expense amount.');
-        }
-
-        $dueDate = $this->normalizePostedDateOnly('due_date');
-        $paidDate = $this->normalizePostedDateOnly('paid_date') ?: $existingPaidDate;
-        if ($amountPaid > 0 && empty($paidDate)) {
-            $paidDate = $today;
-        }
-        if ($amountPaid <= 0) {
-            $paidDate = null;
-        }
+        $paidDate = $amountPaid > 0 ? ($paidDate ?: $before['paid_date'] ?? null) : null;
 
         $balanceDue = round(max(0, $totalAmount - $amountPaid), 2);
         if ($balanceDue <= 0.0001) {
@@ -368,8 +561,8 @@ class Finance extends BaseController
                 'payment_status' => 'paid',
                 'amount_paid' => round($totalAmount, 2),
                 'balance_due' => 0.0,
-                'due_date' => null,
-                'paid_date' => $paidDate ?: $today,
+                'due_date' => $locked ? $dueDate : null,
+                'paid_date' => $paidDate,
             ];
         }
 
@@ -404,14 +597,19 @@ class Finance extends BaseController
             if (!$exam) {
                 return 'Selected examination does not belong to the active clinic.';
             }
+            if ($patientId !== null && $patientId > 0 && (int) ($exam['patient_id'] ?? 0) !== $patientId) {
+                return 'Selected examination does not belong to the selected patient.';
+            }
         }
 
         return null;
     }
 
-    private function buildExpenseViewData(array $finance = null): array
+    private function buildExpenseViewData(?array $finance = null, ?array $patient = null): array
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
+        $employees = !$finance && $clinicId > 0 && config('ClinicOperations')->employeeSalaryPayees
+            ? new \App\Services\FinanceEmployeePayees($this->db) : null;
         $hasSettlementEntries = ($clinicId > 0 && !empty($finance['id']))
             ? $this->financePaymentModel->hasSettlementEntries($clinicId, (int) $finance['id'])
             : false;
@@ -423,23 +621,21 @@ class Finance extends BaseController
             'title' => $finance ? ('Edit Expense - ' . ($finance['transaction_id'] ?? '')) : 'New Expense',
             'finance' => $finance,
             'validation' => \Config\Services::validation(),
-            'base_currency' => settings()->get('currency', 'ILS'),
+            'base_currency' => $finance ? $this->editBaseCurrency((int) $clinicId, $finance) : settings()->get('currency', 'ILS'),
             'currency_options' => $this->getFinanceCurrencyOptions(),
             'liquidity_account_options' => $this->getLiquidityAccountOptions(),
             'check_outgoing_liquidity_options' => $this->getCheckOutgoingLiquidityOptions(),
             'expense_category_options' => $this->getExpenseCategoryOptions(),
+            'employee_options' => $employees?->writable()
+                ? $employees->directory($clinicId, true)->orderBy('display_name')->orderBy('employee_id')->get()->getResultArray()
+                : [],
+            'employee_request_key' => $employees?->writable() ? bin2hex(random_bytes(16)) : '',
             'supplier_directory' => $clinicId > 0 ? $this->supplierModel->getActiveOptionsByClinic($clinicId) : [],
             'selected_supplier_id' => (int) ($this->request->getGet('supplier_id') ?? $this->request->getPost('supplier_id') ?? ($finance['supplier_id'] ?? 0)),
-            'expense_attachment' => ($clinicId > 0 && !empty($finance['id']))
-                ? $this->attachmentModel
-                    ->where('clinic_id', $clinicId)
-                    ->where('entity_type', 'finance')
-                    ->where('entity_id', $finance['id'])
-                    ->where('purpose', 'attachment')
-                    ->first()
-                : null,
+            'expense_attachment' => $finance ? $this->documentAttachment($clinicId, $finance, $patient, 'attachment') : null,
             'expense_has_settlement_entries' => $hasSettlementEntries,
             'expense_settled_total' => $settledTotal,
+            'legacy_paid_expense' => !$hasSettlementEntries && (float) ($finance['amount_paid'] ?? 0) > 0,
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to') ?? $this->request->getPost('return_to'), ['finance', 'finance/payables', 'inventory/suppliers']),
         ];
     }
@@ -471,6 +667,23 @@ class Finance extends BaseController
         return array_key_exists($index, $values) ? $values[$index] : $default;
     }
 
+    private function providerPaymentDate(string $value): string
+    {
+        $value = trim($value);
+        if (preg_match('~^(\d{4})-(\d{2})-(\d{2})$~D', $value, $parts)
+            && checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+            return $value;
+        }
+        if (preg_match('~^\d{1,2}/\d{1,2}/\d{4}$~D', $value)
+            && in_array($this->getClinicDateFormat(), ['d/m/Y', 'm/d/Y'], true)) {
+            $date = $this->normalizeDateOnly($value);
+            if ($date !== null) {
+                return $date;
+            }
+        }
+        throw new \DomainException(lang('Finance.providerPaymentDateInvalid'));
+    }
+
     private function normalizeProviderSplitPayloads(int $clinicId, float $grossAmount): array
     {
         $enabled = filter_var($this->request->getPost('provider_split_enabled'), FILTER_VALIDATE_BOOLEAN);
@@ -487,7 +700,7 @@ class Finance extends BaseController
         $seenProviders = [];
         $totalProviderShare = 0.0;
 
-        foreach (array_values($types) as $index => $providerTypeRaw) {
+        foreach ($types as $index => $providerTypeRaw) {
             $providerType = strtolower(trim((string) $providerTypeRaw));
             if (!in_array($providerType, ['user', 'guest'], true)) {
                 throw new \RuntimeException('Please select a valid provider type.');
@@ -523,7 +736,11 @@ class Finance extends BaseController
                 throw new \RuntimeException('Please select a valid split mode.');
             }
 
-            $splitValue = floatval($this->requestArrayValue('provider_split_value', $index, 0));
+            $rawSplit = $this->requestArrayValue('provider_split_value', $index, 0);
+            if ($splitMode === 'fixed' && !FinanceWebMoney::valid($rawSplit)) {
+                throw new \DomainException(lang('Finance.twoDecimalAmount'));
+            }
+            $splitValue = floatval($rawSplit);
             if ($splitValue < 0) {
                 throw new \RuntimeException('Provider split value must be 0 or greater.');
             }
@@ -542,7 +759,11 @@ class Finance extends BaseController
             $providerPaymentMethod = null;
             $providerPaidDate = null;
             if ($markPaidNow && $providerShareAmount > 0) {
-                $providerPaidAmount = floatval($this->requestArrayValue('provider_paid_amount', $index, $providerShareAmount));
+                $rawPaid = $this->requestArrayValue('provider_paid_amount', $index, $providerShareAmount);
+                if (!FinanceWebMoney::valid($rawPaid)) {
+                    throw new \DomainException(lang('Finance.twoDecimalAmount'));
+                }
+                $providerPaidAmount = floatval($rawPaid);
                 $providerPaidAmount = max(0, min(round($providerPaidAmount, 2), $providerShareAmount));
                 if ($providerPaidAmount > 0) {
                     $providerPaymentMethod = (string) ($this->requestArrayValue('provider_paid_method', $index, 'cash') ?: 'cash');
@@ -550,7 +771,7 @@ class Finance extends BaseController
                         $providerPaymentMethod = 'cash';
                     }
                     $postedDate = $this->requestArrayValue('provider_paid_date', $index, null);
-                    $providerPaidDate = (string) ($this->normalizeDateOnly($postedDate) ?: date('Y-m-d'));
+                    $providerPaidDate = $postedDate === null ? date('Y-m-d') : $this->providerPaymentDate((string) $postedDate);
                 }
             }
 
@@ -561,6 +782,7 @@ class Finance extends BaseController
                 'provider_name_snapshot' => $providerNameSnapshot,
                 'split_mode' => $splitMode,
                 'split_value' => $splitValue,
+                'split_value_input' => $this->requestArrayValue('provider_split_value', $index, null),
                 'gross_amount' => round($grossAmount, 2),
                 'provider_share_amount' => round($providerShareAmount, 2),
                 'clinic_share_amount' => 0.0,
@@ -587,10 +809,11 @@ class Finance extends BaseController
         return $payloads;
     }
 
-    private function upsertProviderPayouts(int $clinicId, int $financeId, int $patientId, float $grossAmount): void
+    private function upsertProviderPayouts(int $clinicId, int $financeId, int $patientId, float $grossAmount, ?array $lockedRows = null): void
     {
         $payloads = $this->normalizeProviderSplitPayloads($clinicId, $grossAmount);
-        $existingRows = $this->providerPayoutModel->getRowsByFinanceId($clinicId, $financeId);
+        // Cooperate with same parent -> payout ordering, locking current payment rows
+        $existingRows = $lockedRows ?? $this->financeMutationService->lockPayouts($clinicId, $financeId);
         $existingById = [];
         foreach ($existingRows as $row) {
             $existingById[(int) $row['id']] = $row;
@@ -598,13 +821,22 @@ class Finance extends BaseController
 
         if (empty($payloads)) {
             foreach ($existingRows as $existing) {
-                $paidTotal = $this->providerPayoutPaymentModel->getPaidTotal($clinicId, (int) $existing['id']);
-                if ($paidTotal > 0) {
+                $existingId = (int) $existing['id'];
+                if (($existing['status'] ?? '') === 'void') {
+                    throw new \DomainException(lang('Finance.voidProviderAllocationProtected'));
+                }
+                $payments = $this->financeMutationService->payoutPayments($clinicId, $existingId);
+                $ledgerPaid = round(array_sum(array_column($payments, 'amount')), 2);
+                $cachedPaid = round((float) ($existing['provider_paid_amount'] ?? 0), 2);
+                $actualPaid = round(max($ledgerPaid, $cachedPaid), 2);
+                if ($payments !== [] || $actualPaid > 0) {
                     throw new \RuntimeException('Cannot disable clinical provider compensation after payout payments are recorded.');
                 }
             }
             foreach ($existingRows as $existing) {
-                $this->providerPayoutModel->delete((int) $existing['id']);
+                if (!$this->providerPayoutModel->delete((int) $existing['id'])) {
+                    throw new \RuntimeException('Failed to delete provider allocation.');
+                }
             }
             return;
         }
@@ -638,50 +870,99 @@ class Finance extends BaseController
                     throw new \RuntimeException('A provider allocation could not be matched for update.');
                 }
 
-                $paidTotal = $this->providerPayoutPaymentModel->getPaidTotal($clinicId, $payoutId);
-                if ($paidTotal > $payload['provider_share_amount']) {
-                    throw new \RuntimeException('Provider share cannot be lower than payout already recorded.');
+                if (($existing['status'] ?? '') === 'void') {
+                    $this->assertVoidProviderAllocationRoundtrip($existing, $payoutData, $payload['split_value_input'] ?? null);
+                    // Exact form roundtrips may update unrelated metadata, never void history.
+                    $keptIds[] = $payoutId;
+                    continue;
+                }
+
+                $payments = $this->financeMutationService->payoutPayments($clinicId, $payoutId);
+                $ledgerPaid = round(array_sum(array_column($payments, 'amount')), 2);
+                $cachedPaid = round((float) ($existing['provider_paid_amount'] ?? 0), 2);
+                $actualPaid = round(max($ledgerPaid, $cachedPaid), 2);
+
+                if ($payments !== [] || $actualPaid > 0) {
+                    if ((int) ($existing['patient_id'] ?? 0) !== $patientId
+                        || $existing['provider_type'] !== $payload['provider_type']
+                        || (int) ($existing['provider_user_id'] ?? 0) !== (int) ($payload['provider_user_id'] ?? 0)) {
+                        throw new \RuntimeException('Cannot reassign provider allocation after payout payments are recorded.');
+                    }
+                    if ($existing['provider_type'] === 'guest'
+                        && trim((string) ($existing['provider_name_snapshot'] ?? '')) !== trim((string) ($payload['provider_name_snapshot'] ?? ''))) {
+                        throw new \RuntimeException('Cannot reassign provider allocation after payout payments are recorded.');
+                    }
+                    if ((string) ($existing['currency'] ?? '') !== (string) ($payload['currency'] ?? '')) {
+                        throw new \RuntimeException('Cannot change currency of a provider allocation after payout payments are recorded.');
+                    }
+                    if ($payload['provider_share_amount'] < $actualPaid) {
+                        throw new \RuntimeException('Provider share cannot be lower than payout already recorded.');
+                    }
                 }
 
                 $additionalPaymentAmount = round((float) ($payload['provider_paid_amount'] ?? 0), 2);
-                $remainingBeforeInlinePayment = round(max(0, $payload['provider_share_amount'] - $paidTotal), 2);
+                $remainingBeforeInlinePayment = round(max(0, $payload['provider_share_amount'] - $actualPaid), 2);
                 if ($additionalPaymentAmount > $remainingBeforeInlinePayment) {
                     throw new \RuntimeException('Provider payment cannot exceed the remaining provider balance.');
                 }
 
                 if ($additionalPaymentAmount > 0) {
                     $inlineMethod = $payload['provider_payment_method'] ?? 'cash';
-                    $this->providerPayoutPaymentModel->insert([
+                    if (!in_array($inlineMethod, ['cash', 'card', 'bank_transfer', 'check', 'other'], true)) {
+                        $inlineMethod = 'cash';
+                    }
+                    $inlineAccount = $this->normalizeLiquidityAccountInput($inlineMethod, 'out', 'provider_payout');
+                    $paidDate = $payload['provider_paid_date'] ?? date('Y-m-d');
+
+                    if (!$this->providerPayoutPaymentModel->insert([
+                        'clinic_id' => $clinicId,
                         'provider_payout_id' => $payoutId,
                         'amount' => $additionalPaymentAmount,
                         'payment_method' => $inlineMethod,
-                        'liquidity_account' => $this->normalizeLiquidityAccountInput($inlineMethod, 'out', 'provider_payout'),
-                        'paid_date' => $payload['provider_paid_date'] ?? date('Y-m-d'),
+                        'liquidity_account' => $inlineAccount,
+                        'paid_date' => $paidDate,
                         'notes' => 'Paid while updating transaction',
                         'created_by' => $this->resolveActorUserId(),
-                    ]);
+                    ])) {
+                        throw new \RuntimeException('Failed to record provider payout payment.');
+                    }
 
-                    $paidTotal += $additionalPaymentAmount;
+                    $actualPaid = round($actualPaid + $additionalPaymentAmount, 2);
                 }
 
-                $payoutData['provider_paid_amount'] = round($paidTotal, 2);
-                $payoutData['provider_balance_due'] = round(max(0, $payload['provider_share_amount'] - $paidTotal), 2);
-                $payoutData['status'] = $payoutData['provider_balance_due'] <= 0 ? 'paid' : ($paidTotal > 0 ? 'partial' : 'unpaid');
-                $this->providerPayoutModel->update($payoutId, $payoutData);
+                $payoutData['provider_paid_amount'] = $actualPaid;
+                $payoutData['provider_balance_due'] = round(max(0, $payload['provider_share_amount'] - $actualPaid), 2);
+                $payoutData['status'] = $payoutData['provider_balance_due'] <= 0 ? 'paid' : ($actualPaid > 0 ? 'partial' : 'unpaid');
+                unset($payoutData['created_by']);
+                if (!$this->providerPayoutModel->update($payoutId, $payoutData)) {
+                    throw new \RuntimeException('Failed to update provider allocation.');
+                }
             } else {
-                $this->providerPayoutModel->insert($payoutData);
+                if (!$this->providerPayoutModel->insert($payoutData)) {
+                    throw new \RuntimeException('Failed to insert provider allocation.');
+                }
                 $payoutId = (int) $this->providerPayoutModel->getInsertID();
+                if ($payoutId <= 0) {
+                    throw new \RuntimeException('Failed to retrieve provider allocation ID.');
+                }
                 if ($payload['provider_paid_amount'] > 0) {
                     $inlineMethod = $payload['provider_payment_method'] ?? 'cash';
-                    $this->providerPayoutPaymentModel->insert([
+                    if (!in_array($inlineMethod, ['cash', 'card', 'bank_transfer', 'check', 'other'], true)) {
+                        $inlineMethod = 'cash';
+                    }
+                    $inlineAccount = $this->normalizeLiquidityAccountInput($inlineMethod, 'out', 'provider_payout');
+                    if (!$this->providerPayoutPaymentModel->insert([
+                        'clinic_id' => $clinicId,
                         'provider_payout_id' => $payoutId,
                         'amount' => $payload['provider_paid_amount'],
                         'payment_method' => $inlineMethod,
-                        'liquidity_account' => $this->normalizeLiquidityAccountInput($inlineMethod, 'out', 'provider_payout'),
+                        'liquidity_account' => $inlineAccount,
                         'paid_date' => $payload['provider_paid_date'] ?? date('Y-m-d'),
                         'notes' => 'Paid at transaction creation',
                         'created_by' => $this->resolveActorUserId(),
-                    ]);
+                    ])) {
+                        throw new \RuntimeException('Failed to record provider payout payment.');
+                    }
                 }
             }
 
@@ -694,51 +975,73 @@ class Finance extends BaseController
             if (in_array($existingId, $keptIds, true)) {
                 continue;
             }
-            $paidTotal = $this->providerPayoutPaymentModel->getPaidTotal($clinicId, $existingId);
-            if ($paidTotal > 0) {
+            if (($existing['status'] ?? '') === 'void') {
+                throw new \DomainException(lang('Finance.voidProviderAllocationProtected'));
+            }
+            $payments = $this->financeMutationService->payoutPayments($clinicId, $existingId);
+            $ledgerPaid = round(array_sum(array_column($payments, 'amount')), 2);
+            $cachedPaid = round((float) ($existing['provider_paid_amount'] ?? 0), 2);
+            $actualPaid = round(max($ledgerPaid, $cachedPaid), 2);
+            if ($payments !== [] || $actualPaid > 0) {
                 throw new \RuntimeException('Cannot remove a provider allocation after payout payments are recorded.');
             }
-            $this->providerPayoutModel->delete($existingId);
+            if (!$this->providerPayoutModel->delete($existingId)) {
+                throw new \RuntimeException('Failed to delete provider allocation.');
+            }
         }
+    }
+
+    /** Void rows are retained verbatim; form normalization is not a cancellation workflow. */
+    private function assertVoidProviderAllocationRoundtrip(array $existing, array $proposed, mixed $rawSplitValue = null): void
+    {
+        \App\Services\ProviderAllocationRoundtripPolicy::assertEquivalent($existing, $proposed, $rawSplitValue);
     }
 
     private function syncProviderPayoutStatus(int $clinicId, int $payoutId): void
     {
         $payout = $this->providerPayoutModel->findByClinic($clinicId, $payoutId);
-        if (!$payout) {
+        if (!$payout || ($payout['status'] ?? '') === 'void') {
             return;
         }
 
-        $totalPaid = $this->providerPayoutPaymentModel->getPaidTotal($clinicId, $payoutId);
+        $payments = $this->financeMutationService->payoutPayments($clinicId, $payoutId);
+        $totalPaid = round(array_sum(array_column($payments, 'amount')), 2);
+        $cachedPaid = round((float) ($payout['provider_paid_amount'] ?? 0), 2);
+        $effectivePaid = round(max($totalPaid, $cachedPaid), 2);
         $share = floatval($payout['provider_share_amount'] ?? 0);
-        $balance = max(0, round($share - $totalPaid, 2));
+        $balance = max(0, round($share - $effectivePaid, 2));
 
         $status = 'unpaid';
         if ($share <= 0 || $balance <= 0) {
             $status = 'paid';
-        } elseif ($totalPaid > 0) {
+        } elseif ($effectivePaid > 0) {
             $status = 'partial';
         }
 
         $this->providerPayoutModel->setValidationRules([]);
-        $this->providerPayoutModel->update($payoutId, [
-            'provider_paid_amount' => round($totalPaid, 2),
+        if (!$this->providerPayoutModel->update($payoutId, [
+            'provider_paid_amount' => $effectivePaid,
             'provider_balance_due' => $balance,
             'status' => $status,
-        ]);
+        ])) {
+            throw new \RuntimeException('Failed to sync provider payout status.');
+        }
     }
 
     public function index()
     {
         $clinicId = session()->get('active_clinic_id');
         $expenseViewData = $this->buildExpenseViewData();
+        [$startDate, $endDate] = $this->financeOverviewPeriod();
 
         $data = [
             'title' => 'Finance Management',
+            'overview_start' => $startDate,
+            'overview_end' => $endDate,
             'finances' => [], // Data will be loaded via AJAX
-            'stats' => $clinicId ? $this->financeModel->getFinanceStatsByClinic($clinicId) : [],
+            // Summary stats are loaded asynchronously via GET finance/stats.
             'can_access_finance_reports' => $clinicId ? $this->canAccessFinanceReports((int) $clinicId) : false,
-            'disableDataTables' => true, // Disable DataTables scripts for custom implementation
+            // Studio handles current-page CSV and print in studio-money.js.
             'currency_position' => settings()->get('currency_position', 'before'),
             'currency_symbol' => settings()->getCurrencySymbol(),
             'patients' => [],
@@ -774,18 +1077,32 @@ class Finance extends BaseController
             }
         }
 
-        $returnTo = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'finance', 'examination', 'treatment', 'treatments']);
-        if (!$returnTo && $patientId) {
+        $returnTo = $this->resolveTransactionReturnTo(
+            $this->request->getGet('return_to'),
+            (int) $clinicId,
+            $patientId
+        );
+        if (!$returnTo && $patientId && $this->hasActorPermission('patients', 'view')) {
             $returnTo = 'patient/' . $patientId;
         }
-        $transactionTypePreset = (string) ($this->request->getGet('transaction_type') ?? '');
-        if (!in_array($transactionTypePreset, ['payment', 'invoice', 'refund', 'adjustment'], true)) {
-            $transactionTypePreset = '';
+        $selectedChargeLineIds = $this->selectedClinicalChargeLineIds($this->request->getGet());
+        if ($selectedChargeLineIds === null) {
+            return $this->response->setStatusCode(422)->setBody(esc(lang('Finance.checkoutInvalid')));
         }
-        $selectedChargeLineIds = $this->normalizeClinicalChargeLineIdList($this->request->getGet('clinical_charge_line_ids') ?? []);
+        $clinicalChargeLines = $patientId
+            ? $this->chargeLineService->getInvoiceableForPatient((int) $clinicId, (int) $patientId)
+            : [];
+        $transactionTypePreset = $this->resolveCreateTransactionTypePreset(
+            $this->request->getGet('transaction_type'),
+            $patientId,
+            $selectedChargeLineIds,
+            $clinicalChargeLines
+        );
 
         $data = [
             'title' => 'New Financial Transaction',
+            'can_initial_receipt' => config('FinanceCheckout')->enabled && $this->hasActorPermission('finance', 'edit'),
+            'checkout_request_key' => bin2hex(random_bytes(24)),
             'patients' => $selectedPatient ? [$selectedPatient] : [], // S4-02f: No bulk preload
             'examinations' => [], // S4-02f: No bulk preload
             'clinic_providers' => $this->getClinicProviders((int) $clinicId),
@@ -795,7 +1112,7 @@ class Finance extends BaseController
             'currency_options' => $this->getFinanceCurrencyOptions(),
             'liquidity_account_options' => $this->getLiquidityAccountOptions(),
             'check_outgoing_liquidity_options' => $this->getCheckOutgoingLiquidityOptions(),
-            'clinical_charge_lines' => $patientId ? $this->chargeLineService->getInvoiceableForPatient((int) $clinicId, (int) $patientId) : [],
+            'clinical_charge_lines' => $clinicalChargeLines,
             'selected_clinical_charge_line_ids' => $selectedChargeLineIds,
             'transaction_type_preset' => $transactionTypePreset,
             'selected_patient_id' => $patientId,
@@ -805,6 +1122,29 @@ class Finance extends BaseController
         return $this->view('finance/create', $data);
     }
 
+    private function expenseStockReceipt(int $clinicId, mixed $id): ?array
+    {
+        if ($id === null || $id === '') {
+            return null;
+        }
+        $receipt = is_string($id) && ctype_digit($id) && $this->hasActorPermission('inventory', 'view')
+            ? (new \App\Models\InventoryStockMovementModel($this->db))->findReceipt($clinicId, (int) $id)
+            : null;
+        if ($receipt === null) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        return $receipt;
+    }
+
+    private function existingReceiptBillResponse(array $receipt, array $bill)
+    {
+        if ($this->hasActorPermission('finance', 'view')) {
+            $return = 'inventory/' . (int) $receipt['inventory_id'] . '?received=' . (int) $receipt['id'];
+            return redirect()->to(workflow_context_url('finance/' . (int) $bill['id'], $return));
+        }
+        return $this->response->setStatusCode(409)->setBody(lang('Finance.receiptBillExists'));
+    }
+
     public function createExpense()
     {
         $clinicId = session()->get('active_clinic_id');
@@ -812,7 +1152,28 @@ class Finance extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic to create an expense.');
         }
 
-        return $this->view('finance/expense_create', $this->buildExpenseViewData());
+        $receipt = $this->expenseStockReceipt((int) $clinicId, $this->request->getGet('stock_receipt'));
+        $data = $this->buildExpenseViewData();
+        $employee = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('employee_id'), PHP_INT_MAX);
+        if (!$receipt && $this->request->getGet('category') === 'salaries' && $employee) {
+            if (empty($data['employee_request_key']) || !in_array($employee, array_map('intval', array_column($data['employee_options'], 'employee_id')), true)) {
+                return redirect()->back()->with('error', lang('Finance.employeeSelectionUnavailable'));
+            }
+            $data['selected_employee'] = $employee;
+            $data['return_to'] = \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'finance') ?? $data['return_to'];
+        }
+        if ($receipt) {
+            $bills = $this->financeModel->stockReceiptBills((int) $clinicId, (int) $receipt['id']);
+            if (count($bills) > 1) {
+                return $this->response->setStatusCode(409)->setBody(esc(lang('Finance.receiptBillConflict')));
+            }
+            if ($bills) {
+                return $this->existingReceiptBillResponse($receipt, $bills[0]);
+            }
+            $data['stock_receipt'] = $receipt;
+            $data['return_to'] = 'inventory/' . (int) $receipt['inventory_id'] . '?received=' . (int) $receipt['id'];
+        }
+        return $this->view('finance/expense_create', $data);
     }
 
     public function storeExpense()
@@ -822,88 +1183,185 @@ class Finance extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $rules = [
-            'counterparty_name' => 'required|max_length[150]',
-            'supplier_id' => 'permit_empty|integer',
-            'expense_category' => 'required|in_list[' . implode(',', array_keys($this->getExpenseCategoryOptions())) . ']',
-            'amount_original' => 'required|decimal|greater_than[0]',
-            'currency' => 'required|in_list[ILS,USD,JOD,EUR,GBP]',
-            'payment_method' => 'required|in_list[cash,card,bank_transfer,check,insurance,other]',
-            'payment_status' => 'permit_empty|in_list[pending,partial,paid]',
-            'amount_paid' => 'permit_empty|decimal|greater_than_equal_to[0]',
-            'tax_percentage' => 'permit_empty|decimal|greater_than_equal_to[0]|less_than_equal_to[100]',
-            'transaction_date' => 'permit_empty|valid_date',
-            'paid_date' => 'permit_empty|valid_date',
-            'due_date' => 'permit_empty|valid_date',
-        ];
-        if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+        $receipt = $this->expenseStockReceipt((int) $clinicId, $this->request->getPost('stock_receipt'));
+        $employee = $this->request->getPost('employee_id');
+        $hasEmployee = $employee !== null && $employee !== '';
+        $employeeKey = $this->request->getPost('employee_request_key');
+        $employees = new \App\Services\FinanceEmployeePayees($this->db);
+        if ($hasEmployee && (!$employees->writable() || $receipt || !is_string($employee) || !ctype_digit($employee)
+            || (int) $employee <= 0 || !is_string($employeeKey) || $this->request->getPost('expense_category') !== 'salaries'
+            || !in_array($this->request->getPost('supplier_id'), ['', null], true))) {
+            return redirect()->back()->withInput()->with('error', lang('Finance.employeeSelectionUnavailable'));
         }
-
-        $amountOriginal = floatval($this->request->getPost('amount_original'));
+        $attachmentFile = $this->request->getFile('attachment');
+        if ($attachmentFile && $attachmentFile->getError() !== UPLOAD_ERR_NO_FILE) {
+            $validation = $attachmentFile->isValid() ? $this->validateFinanceAttachment($attachmentFile) : lang('Finance.expenseSaveFailed');
+            if ($validation !== null) {
+                return redirect()->back()->withInput()->with('error', $validation);
+            }
+        }
+        $receiptFingerprint = null;
+        if ($receipt || $hasEmployee) {
+            $terms = $this->settlementInput();
+            if ($attachmentFile && $attachmentFile->isValid()) {
+                $digest = hash_file('sha256', $attachmentFile->getTempName());
+                if ($digest === false) {
+                    return redirect()->back()->withInput()->with('error', lang('Finance.expenseSaveFailed'));
+                }
+                $terms['uploaded_files']['attachment'] = [
+                    'name' => $attachmentFile->getClientName(),
+                    'bytes' => $attachmentFile->getSize(),
+                    'sha256' => $digest,
+                ];
+            }
+            $receiptFingerprint = hash('sha256', json_encode($this->settlementRequests()->terms($terms), JSON_THROW_ON_ERROR));
+        }
+        $transactionStarted = false;
+        $commitAttempted = false;
         try {
-            [$supplierId, $counterpartyName] = $this->resolveExpenseSupplierSelection((int) $clinicId);
-        } catch (\RuntimeException $e) {
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
-        }
-        $currency = $this->request->getPost('currency') ?: settings()->get('currency', 'ILS');
-        $baseCurrency = settings()->get('currency', 'ILS');
-        $exchangeRate = floatval($this->request->getPost('exchange_rate') ?? 0);
-        if ($currency === $baseCurrency) {
-            $exchangeRate = $exchangeRate > 0 ? $exchangeRate : 1.0;
-        } elseif ($exchangeRate <= 0) {
-            return redirect()->back()->withInput()->with('error', 'Exchange rate is required for non-default currency.');
-        }
+            if (!$this->isTransactionContextSafe() || $this->resolveActorUserId() <= 0) {
+                throw new \RuntimeException('Expense creation requires its own authenticated transaction.');
+            }
+            $transactionStarted = $this->db->transBegin();
+            if (!$transactionStarted) {
+                throw new \RuntimeException('Unable to start expense creation transaction.');
+            }
 
-        $amount = $amountOriginal * $exchangeRate;
-        $discountAmount = floatval($this->request->getPost('discount_amount') ?? 0);
-        $taxPercentage = floatval($this->request->getPost('tax_percentage') ?? 0);
-        $taxableBase = max(0, $amount - $discountAmount);
-        $taxAmount = $taxableBase * ($taxPercentage / 100);
-        $totalAmount = $amount - $discountAmount + $taxAmount;
-        $expensePaymentState = $this->buildExpensePaymentState($totalAmount);
-        $transactionDate = $this->resolveFinanceTransactionDate(
-            $this->normalizePostedDateOnly('transaction_date'),
-            $expensePaymentState['paid_date'] ?: date('Y-m-d')
-        );
+            $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
+            $employeeClaim = null;
+            if ($hasEmployee) {
+                $employeeClaim = $employees->claim((int) $clinicId, $this->resolveActorUserId(), (int) $employee, $employeeKey, $receiptFingerprint);
+                if ($employeeClaim['replayed']) {
+                    $this->db->transRollback();
+                    return $this->redirectAfterWorkflow('finance/' . $employeeClaim['finance_id'], ['finance'])
+                        ->with('success', lang('Finance.settlementReplay'));
+                }
+            }
+            if ($receipt) {
+                $receiptId = (int) $receipt['id'];
+                $movements = new \App\Models\InventoryStockMovementModel($this->db);
+                if (!$movements->lockReceipt((int) $clinicId, $receiptId)) {
+                    throw new \RuntimeException('Stock receipt is unavailable.');
+                }
+                $bills = $this->financeModel->stockReceiptBills((int) $clinicId, $receiptId, true);
+                if ($bills) {
+                    $bill = $bills[0];
+                    $proof = \App\Services\FinanceHistoryAudit::creation($this->db, (int) $clinicId, (int) $bill['id']);
+                    $metadata = json_decode($proof['metadata'] ?? '', true);
+                    $original = $metadata['stock_receipt_request'] ?? [];
+                    $exact = count($bills) === 1
+                        && (int) ($proof['user_id'] ?? 0) === $this->resolveActorUserId()
+                        && ($original['receipt_id'] ?? null) === $receiptId
+                        && hash_equals((string) ($original['fingerprint'] ?? ''), $receiptFingerprint);
+                    $this->db->transRollback();
+                    $transactionStarted = false;
+                    return $exact
+                        ? $this->existingReceiptBillResponse($receipt, $bill)
+                        : $this->response->setStatusCode(409)->setBody(esc(lang('Finance.receiptBillConflict')));
+                }
+            }
 
-        $financeData = [
-            'patient_id' => null,
-            'examination_id' => null,
-            'transaction_type' => 'expense',
-            'amount' => $amount,
-            'currency' => $currency,
-            'amount_original' => $amountOriginal,
-            'exchange_rate' => $exchangeRate,
-            'payment_method' => $this->request->getPost('payment_method'),
-            'liquidity_account' => null,
-            'payment_status' => $expensePaymentState['payment_status'],
-            'description' => $this->request->getPost('description'),
-            'service_type' => 'other',
-            'expense_category' => $this->request->getPost('expense_category'),
-            'counterparty_name' => $counterpartyName,
-            'supplier_id' => $supplierId,
-            'service_details' => $this->request->getPost('service_details'),
-            'discount_amount' => $discountAmount,
-            'tax_percentage' => $taxPercentage,
-            'tax_amount' => $taxAmount,
-            'amount_paid' => $expensePaymentState['amount_paid'],
-            'balance_due' => $expensePaymentState['balance_due'],
-            'due_date' => $expensePaymentState['due_date'],
-            'paid_date' => $expensePaymentState['paid_date'],
-            'transaction_date' => $transactionDate,
-            'notes' => $this->request->getPost('notes'),
-            'created_by' => $this->resolveActorUserId(),
-        ];
+            $rules = [
+                'counterparty_name' => ($hasEmployee ? 'permit_empty' : 'required') . '|max_length[150]',
+                'supplier_id' => 'permit_empty|integer',
+                'expense_category' => 'required|in_list[' . implode(',', array_keys($this->getExpenseCategoryOptions())) . ']',
+                'amount_original' => 'required|decimal|greater_than[0]',
+                'currency' => 'required|in_list[ILS,USD,JOD,EUR,GBP]',
+                'payment_method' => 'permit_empty|in_list[cash,card,bank_transfer,check,insurance,other]',
+                'payment_status' => 'permit_empty|in_list[pending,partial,paid]',
+                'amount_paid' => 'permit_empty|decimal|greater_than_equal_to[0]',
+                'discount_amount' => 'permit_empty|decimal|greater_than_equal_to[0]',
+                'tax_percentage' => 'permit_empty|decimal|greater_than_equal_to[0]|less_than_equal_to[100]',
+                'transaction_date' => 'permit_empty|valid_date',
+                'paid_date' => 'permit_empty|valid_date',
+                'due_date' => 'permit_empty|valid_date',
+            ];
+            if (!$this->validate($rules)) {
+                $this->db->transRollback();
+                return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+            }
 
-        try {
-            $this->db->transBegin();
+            $amountOriginal = floatval($this->request->getPost('amount_original'));
+            try {
+                [$supplierId, $counterpartyName] = $this->resolveExpenseSupplierSelection((int) $clinicId);
+            } catch (\RuntimeException $e) {
+                $this->db->transRollback();
+                return redirect()->back()->withInput()->with('error', $e->getMessage());
+            }
+            if ($receipt && (!$supplierId || $this->request->getPost('expense_category') === 'salaries')) {
+                $this->db->transRollback();
+                return redirect()->back()->withInput()->with('error', lang('Finance.receiptSupplierRequired'));
+            }
+            if ($employeeClaim) {
+                $counterpartyName = $employeeClaim['record']['display_name_snapshot'];
+            }
+            $currency = $this->request->getPost('currency') ?: settings()->get('currency', 'ILS');
+            $baseCurrency = (new \App\Services\FinanceBookedCurrency($this->db))->current((int) $clinicId, settings()->get('currency', 'ILS'));
+            try {
+                [$amountOriginal, $exchangeRate, $amount, $discountAmount, $taxPercentage, $taxAmount, $totalAmount]
+                    = $this->documentTotals($amountOriginal, $currency === $baseCurrency);
+            } catch (\DomainException | \InvalidArgumentException $e) {
+                $this->db->transRollback();
+                return redirect()->back()->withInput()->with('error', $e->getMessage());
+            }
+            $paymentMethod = $this->request->getPost('payment_method');
+            try {
+                $expensePaymentState = $this->buildExpensePaymentState($totalAmount, $exchangeRate);
+            } catch (\DomainException $e) {
+                $this->db->transRollback();
+                return redirect()->back()->withInput()->with('error', $e->getMessage());
+            }
+            $transactionDate = $this->resolveFinanceTransactionDate(
+                $this->normalizePostedDateOnly('transaction_date'),
+                $expensePaymentState['paid_date'] ?: date('Y-m-d')
+            );
+
+            $financeData = [
+                'patient_id' => null,
+                'examination_id' => null,
+                'transaction_type' => 'expense',
+                'amount' => $amount,
+                'currency' => $currency,
+                'amount_original' => $amountOriginal,
+                'exchange_rate' => $exchangeRate,
+                'payment_method' => $paymentMethod ?: 'other',
+                'liquidity_account' => null,
+                'payment_status' => $expensePaymentState['payment_status'],
+                'description' => $this->request->getPost('description'),
+                'service_type' => 'other',
+                'expense_category' => $this->request->getPost('expense_category'),
+                'counterparty_name' => $counterpartyName,
+                'supplier_id' => $supplierId,
+                'service_details' => $this->request->getPost('service_details'),
+                'discount_amount' => $discountAmount,
+                'tax_percentage' => $taxPercentage,
+                'tax_amount' => $taxAmount,
+                'amount_paid' => $expensePaymentState['amount_paid'],
+                'balance_due' => $expensePaymentState['balance_due'],
+                'due_date' => $expensePaymentState['due_date'],
+                'paid_date' => $expensePaymentState['paid_date'],
+                'transaction_date' => $transactionDate,
+                'notes' => $this->request->getPost('notes'),
+                'created_by' => $this->resolveActorUserId(),
+            ];
+
+            if ($receipt) {
+                $financeData['source_entity_type'] = 'inventory_receive';
+                $financeData['source_entity_id'] = (int) $receipt['id'];
+            }
+
             if (!$this->financeModel->insert($financeData)) {
                 $this->db->transRollback();
-                return redirect()->back()->withInput()->with('error', implode(', ', $this->financeModel->errors()));
+                $transactionStarted = false;
+                log_message('error', 'EXPENSE_INSERT_FAILED');
+                return redirect()->back()->withInput()->with('error', lang('Finance.expenseSaveFailed'));
             }
 
             $financeId = (int) $this->financeModel->getInsertID();
+            if ($employeeClaim) {
+                $employees->attach($financeId, $employeeClaim);
+            }
+            $initialReceiptId = null;
             if (($expensePaymentState['amount_paid'] ?? 0) > 0) {
                 $paymentData = [
                     'finance_id' => $financeId,
@@ -917,50 +1375,145 @@ class Finance extends BaseController
                 ];
                 if ($this->supportsFinancePaymentExchangeFields()) {
                     $paymentData['currency'] = $financeData['currency'];
-                    $paymentData['amount_original'] = round(((float) $expensePaymentState['amount_paid']) / max(0.0001, (float) $financeData['exchange_rate']), 2);
+                    $paymentData['amount_original'] = round(((float) $expensePaymentState['amount_paid']) / (float) $financeData['exchange_rate'], 2);
                     $paymentData['exchange_rate'] = $financeData['exchange_rate'];
                 }
                 if (!$this->financePaymentModel->insert($paymentData)) {
                     $this->db->transRollback();
-                    return redirect()->back()->withInput()->with('error', 'Failed to record the initial expense payment.');
+                    $transactionStarted = false;
+                    return redirect()->back()->withInput()->with('error', lang('Finance.expenseSaveFailed'));
                 }
+                $initialReceiptId = $this->insertedReceiptId();
             }
 
-            $attachmentFile = $this->request->getFile('attachment');
-            if ($attachmentFile && $attachmentFile->isValid() && $attachmentFile->getName() !== '') {
-                $validation = $this->validateFinanceAttachment($attachmentFile);
-                if ($validation !== null) {
-                    $this->db->transRollback();
-                    return redirect()->back()->withInput()->with('error', $validation);
-                }
+            if ($attachmentFile && $attachmentFile->getError() !== UPLOAD_ERR_NO_FILE) {
                 $financeRecord = $this->financeModel->find($financeId) ?: ['id' => $financeId, 'paid_date' => ($expensePaymentState['paid_date'] ?: date('Y-m-d'))];
                 $archiveName = $this->generateFinanceArchiveName($financeRecord, (int) $clinicId, 'attachment', $attachmentFile);
                 $this->attachmentModel->supersedePrevious($clinicId, 'finance', $financeId, 'attachment');
-                $this->storageService->store($attachmentFile, $clinicId, 'finance', $financeId, 'attachment', [
+                $attachment = $this->storageService->storeInTransaction($this->db, $attachmentFile, $clinicId, 'finance', $financeId, 'attachment', [
                     'display_name' => $archiveName,
-                ]);
+                ], $undoUpload);
+                if (!$attachment) {
+                    throw new \RuntimeException('Expense attachment record could not be saved.');
+                }
             }
-            $this->syncFinanceSettlementStatus($financeId, (int) $clinicId);
-            $this->activityLogger->logFinanceActivity(
+            if (!$this->syncFinanceSettlementStatus($financeId, (int) $clinicId)) {
+                throw new \RuntimeException('Unable to synchronize expense settlement.');
+            }
+            $audit = ['booked_currency' => $baseCurrency, 'receipt_id' => $initialReceiptId]
+                + ($initialReceiptId ? FinanceHistoryAudit::initialExpense($paymentData, $baseCurrency, $financeData) : []);
+            if ($receipt) {
+                $audit['stock_receipt_request'] = ['receipt_id' => $receiptId, 'fingerprint' => $receiptFingerprint];
+            }
+            if (!$this->activityLogger->logFinanceActivity(
                 'create',
                 $financeId,
-                "New expense of " . settings()->getCurrencySymbol() . number_format($totalAmount, 2) . " recorded for " . ($financeData['counterparty_name'] ?: 'counterparty')
-            );
+                "New expense of " . settings()->getCurrencySymbol() . number_format($totalAmount, 2) . " recorded for " . ($financeData['counterparty_name'] ?: 'counterparty'),
+                $audit
+            )) {
+                throw new \RuntimeException('Unable to record expense creation audit.');
+            }
 
             if ($this->db->transStatus() === false) {
-                $this->db->transRollback();
+                $this->rollbackFinanceUpload($undoUpload ?? null);
+                $transactionStarted = false;
                 return redirect()->back()->withInput()->with('error', 'Failed to create expense.');
             }
-            $this->db->transCommit();
+            $undoUpload = null;
+            $commitAttempted = true;
+            if (!$this->commitExpenseCreation()) {
+                throw new \RuntimeException('Unable to commit expense creation.');
+            }
+            $transactionStarted = false;
 
+            if ($receipt && $this->hasActorPermission('finance', 'view')) {
+                return redirect()->to(site_url('finance/' . $financeId))->with('success', lang('Finance.recordBillSaved'));
+            }
+            $profile = $employee ? \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'finance') : null;
+            if ($profile) {
+                return $this->redirectAfterWorkflow($profile, [], $profile)->with('success', lang('Finance.recordBillSaved'));
+            }
             $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['finance', 'finance/payables', 'inventory/suppliers']);
             return $this->redirectAfterWorkflow($returnTo ?: 'finance/' . $financeId, ['finance', 'finance/payables', 'inventory/suppliers'])
-                ->with('success', 'Expense has been recorded successfully.');
+                ->with('success', lang('Studio.noticeExpenseCreated'));
         } catch (\Throwable $e) {
-            $this->db->transRollback();
-            log_message('error', 'Expense create failed: ' . $e->getMessage());
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
+            if ($transactionStarted && (int) $this->db->transDepth > 0) {
+                $this->rollbackFinanceUpload($undoUpload ?? null);
+            }
+            log_message('error', 'Expense create failed: ' . $e::class);
+            if ($commitAttempted && $receipt) {
+                return redirect()->to(site_url('finance/expenses/create') . '?stock_receipt=' . (int) $receipt['id'])
+                    ->withInput()->with('error', lang('Finance.receiptBillUnconfirmed'));
+            }
+            if ($hasEmployee && $commitAttempted) {
+                return redirect()->back()->withInput()->with('error', lang('Finance.employeeBillUnconfirmed'));
+            }
+            if ($e instanceof \App\Services\FinanceSettlementConflict) {
+                return $this->response->setStatusCode(409)->setBody(esc(lang('Finance.settlementConflictHelp')));
+            }
+            if ($e instanceof \DomainException) {
+                return redirect()->back()->withInput()->with('error', $e->getMessage());
+            }
+            return redirect()->back()->withInput()->with('error', lang('Finance.expenseSaveFailed'));
         }
+    }
+
+    private function rollbackFinanceUpload(?\Closure $undo): void
+    {
+        if ($this->db->transDepth === 1 && $this->db->transRollback() && $undo) {
+            $undo();
+        }
+    }
+
+    protected function commitExpenseCreation(): bool
+    {
+        return $this->db->transCommit();
+    }
+
+    public function employees()
+    {
+        $store = new \App\Services\FinanceEmployeePayees($this->db);
+        if (!$store->writable()) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        return $this->view('finance/employees', [
+            'title' => lang('Finance.employees'),
+            'employees' => $store->directory((int) session('active_clinic_id'))
+                ->orderBy('is_active', 'DESC')->orderBy('display_name')->orderBy('employee_id')->get()->getResultArray(),
+        ]);
+    }
+
+    public function createEmployee()
+    {
+        $store = new \App\Services\FinanceEmployeePayees($this->db);
+        if (!$store->writable()) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $name = $this->request->getPost('display_name');
+        if (!is_string($name) || preg_match('//u', $name) !== 1 || trim($name) === '' || mb_strlen(trim($name)) > 150) {
+            return redirect()->back()->withInput()->with('error', lang('Finance.employeeNameRequired'));
+        }
+        if (!$store->create((int) session('active_clinic_id'), $this->resolveActorUserId(), trim($name))) {
+            throw new \RuntimeException('Unable to create employee.');
+        }
+        return redirect()->to(site_url('finance/employees'))->with('success', lang('Finance.employeeSaved'));
+    }
+
+    public function setEmployeeStatus(int $id)
+    {
+        $store = new \App\Services\FinanceEmployeePayees($this->db);
+        $active = $this->request->getPost('is_active');
+        if (!$store->writable() || !in_array($active, ['0', '1'], true)) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $scope = $store->directory((int) session('active_clinic_id'))->where('employee_id', $id);
+        if (!(clone $scope)->select('employee_id')->get()->getRowArray()) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        if (!$scope->update(['is_active' => (int) $active])) {
+            throw new \RuntimeException('Unable to change employee status.');
+        }
+        return redirect()->to(site_url('finance/employees'))->with('success', lang('Finance.employeeSaved'));
     }
 
     public function store()
@@ -970,7 +1523,31 @@ class Finance extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $selectedChargeLineIds = $this->selectedClinicalChargeLineIds();
+        $checkoutRequested = $this->request->getPost('initial_receipt') === '1';
+        $rawCheckout = $this->request->getPost('initial_receipt');
+        if ($rawCheckout !== null && $rawCheckout !== '' && $rawCheckout !== '0' && $rawCheckout !== '1') {
+            return $this->response->setStatusCode(422)->setBody(esc(lang('Finance.checkoutInvalid')));
+        }
+        if ($checkoutRequested && (!config('FinanceCheckout')->enabled
+            || !$this->permissionService->hasPermission($this->resolveActorUserId(), 'finance', 'edit')
+            || $this->request->getPost('transaction_type') !== 'invoice')) {
+            return $this->response->setStatusCode(403)->setBody(esc(lang('Finance.checkoutUnavailable')));
+        }
+
+        if (!$checkoutRequested && array_key_exists('provider_recovery_pending', $this->request->getPost())) {
+            return $this->retryCreate();
+        }
+        if (!$checkoutRequested && !\App\Services\ProviderAllocationInput::validShape($this->request->getPost())) {
+            return redirect()->back()->with('error', lang('Finance.settlementConflictHelp'));
+        }
+        $selectedChargeLineIds = $this->selectedClinicalChargeLineIds($this->request->getPost());
+        if ($selectedChargeLineIds === null) {
+            return $this->response->setStatusCode(422)->setBody(esc(lang('Finance.checkoutInvalid')));
+        }
+        if ($this->request->getPost('transaction_type') === 'invoice' && !$selectedChargeLineIds
+            && in_array($this->request->getPost('source_modal'), ['finance_create_reselect', 'patientChargeDrawer_reselect', 'studio_finance_transaction_reselect'], true)) {
+            return $this->retryCreate()->with('error', lang('Finance.chargeSelectionUnavailable'));
+        }
         $usingClinicalChargeLines = $this->request->getPost('transaction_type') === 'invoice' && $selectedChargeLineIds !== [];
         $rules = [
             'patient_id' => 'required|integer',
@@ -979,6 +1556,7 @@ class Finance extends BaseController
             'currency' => ($usingClinicalChargeLines ? 'permit_empty|in_list[ILS,USD,JOD,EUR,GBP]' : 'required|in_list[ILS,USD,JOD,EUR,GBP]'),
             'payment_method' => 'required|in_list[cash,card,bank_transfer,check,insurance,other]',
             'service_type' => 'required|in_list[consultation,treatment,medication,procedure,other]',
+            'discount_amount' => 'permit_empty|decimal|greater_than_equal_to[0]',
             'tax_percentage' => 'permit_empty|decimal|greater_than_equal_to[0]|less_than_equal_to[100]',
             'transaction_date' => 'permit_empty|valid_date',
         ];
@@ -987,24 +1565,73 @@ class Finance extends BaseController
             if ($this->request->getPost('source_modal') === 'finance_income_quick_create') {
                 return redirect()->to(base_url('finance'))
                     ->withInput()
-                    ->with('validation', $this->validator)
+                    ->with('errors', $this->validator->getErrors())
                     ->with('error', 'Please review the highlighted fields.');
             }
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+            return $this->retryCreate()->with('errors', $this->validator->getErrors());
         }
 
         $patientId = intval($this->request->getPost('patient_id') ?? 0);
         $examId = intval($this->request->getPost('examination_id') ?? 0);
         $ownershipError = $this->validateOwnedFinanceReferences((int) $clinicId, $patientId ?: null, $examId ?: null);
         if ($ownershipError !== null) {
-            return redirect()->back()->withInput()->with('error', $ownershipError);
+            return $this->retryCreate()->with('error', $ownershipError);
         }
+
+        $transactionStarted = false;
+        $checkoutClaim = null;
+        $checkoutService = null;
+        $committedFinanceId = 0;
+        $committedPatientId = null;
+        $committedBalanceDue = 0.0;
+        $committedTransactionType = '';
+        try {
+            if ($checkoutRequested) {
+                if (!$this->isTransactionContextSafe() || !$this->db->transBegin()) {
+                    throw new \RuntimeException('Unable to start invoice checkout.');
+                }
+                $transactionStarted = true;
+                $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
+                $payload = $this->request->getPost();
+                unset($payload[config('Security')->tokenName], $payload['checkout_request_key'], $payload['return_to'], $payload['source_modal']);
+                $scan = $this->request->getFile('check_scan');
+                $payload['_check_scan_sha256'] = $scan && $scan->isValid() ? hash_file('sha256', $scan->getTempName()) : null;
+                $checkoutService = new \App\Services\FinanceCheckoutRequestService($this->db);
+                $checkoutClaim = $checkoutService->claim((int) $clinicId, $this->resolveActorUserId(),
+                    (string) ($this->request->getPost('checkout_request_key') ?? ''), $payload, $patientId, $examId ?: null);
+                // Parent locks are held; permissions are checked again before any invoice/receipt writes.
+                if (!$this->permissionService->hasPermission($this->resolveActorUserId(), 'finance', 'create')
+                    || !$this->permissionService->hasPermission($this->resolveActorUserId(), 'finance', 'edit')) {
+                    throw new \DomainException(lang('Finance.checkoutUnavailable'));
+                }
+                if ($checkoutClaim['idempotent']) {
+                    if (!$this->db->transCommit()) { throw new \RuntimeException('Unable to confirm prior checkout.'); }
+                    $transactionStarted = false;
+                    return $this->redirectAfterFinanceStoreCommit(
+                        (int) $clinicId,
+                        (int) $checkoutClaim['finance_id'],
+                        $patientId > 0 ? $patientId : null,
+                        lang('Finance.checkoutAlreadyRecorded')
+                    );
+                }
+                if (!\App\Services\ProviderAllocationInput::validShape($this->request->getPost())) {
+                    throw new \DomainException(lang('Finance.checkoutInvalid'));
+                }
+                $lockedOwnershipError = $this->validateOwnedFinanceReferences((int) $clinicId, $patientId ?: null, $examId ?: null);
+                if ($lockedOwnershipError !== null) { throw new \DomainException($lockedOwnershipError); }
+
+            }
 
         $clinicalChargeSelection = ['success' => true, 'rows' => [], 'total' => 0.0, 'currency' => null, 'service_details' => '', 'examination_id' => null];
         if ($usingClinicalChargeLines) {
             $clinicalChargeSelection = $this->chargeLineService->prepareInvoiceSelection((int) $clinicId, $patientId, $selectedChargeLineIds);
             if (!$clinicalChargeSelection['success']) {
-                return redirect()->back()->withInput()->with('error', $clinicalChargeSelection['message']);
+                return $this->retryCreate()->with('error', $clinicalChargeSelection['message']);
+            }
+            // Completed checkout retries have already returned above. A fresh
+            // quote is valid only for the currency the operator reviewed.
+            if ($this->request->getPost('currency') !== $clinicalChargeSelection['currency']) {
+                return $this->retryCreate()->with('error', lang('Finance.chargeCurrencyMismatch'));
             }
         }
 
@@ -1016,23 +1643,18 @@ class Finance extends BaseController
             ? (string) $clinicalChargeSelection['currency']
             : ($this->request->getPost('currency') ?: settings()->get('currency', 'ILS'));
         $baseCurrency = settings()->get('currency', 'ILS');
-        $exchangeRate = floatval($this->request->getPost('exchange_rate') ?? 0);
-        if ($currency === $baseCurrency) {
-            $exchangeRate = $exchangeRate > 0 ? $exchangeRate : 1.0;
-        } elseif ($exchangeRate <= 0) {
-            return redirect()->back()->withInput()->with('error', 'Exchange rate is required for non-default currency.');
+        try {
+            [$amountOriginal, $exchangeRate, $amount, $discountAmount, $taxPercentage, $taxAmount, $totalAmount]
+                = $this->documentTotals($amountOriginal, $currency === $baseCurrency);
+        } catch (\DomainException | \InvalidArgumentException $e) {
+            return $this->retryCreate()->with('error', $e->getMessage());
         }
-
-        $amount = $amountOriginal * $exchangeRate;
-        $discountAmount = floatval($this->request->getPost('discount_amount') ?? 0);
-        $taxPercentage = floatval($this->request->getPost('tax_percentage') ?? 0);
-        $taxableBase = max(0, $amount - $discountAmount);
-        $taxAmount = $taxableBase * ($taxPercentage / 100);
-        $totalAmount = $amount - $discountAmount + $taxAmount;
         $transactionType = $this->request->getPost('transaction_type');
         $dueDate = $this->normalizePostedDateOnly('due_date');
         $paidDate = $this->normalizePostedDateOnly('paid_date');
-        $today = date('Y-m-d');
+        $today = $checkoutRequested
+            ? (new \DateTimeImmutable('now', (new \App\Services\ClinicSchedulingSettings($this->db))->timezone((int) $clinicId)))->format('Y-m-d')
+            : date('Y-m-d');
         $transactionDate = $this->resolveFinanceTransactionDate($this->normalizePostedDateOnly('transaction_date'), $paidDate ?: $today);
 
         $amountPaid = 0;
@@ -1081,9 +1703,27 @@ class Finance extends BaseController
             'created_by' => $this->resolveActorUserId()
         ];
 
-        try {
-            $this->db->transBegin();
+            if ((!$transactionStarted && !$this->isTransactionContextSafe()) || $this->resolveActorUserId() <= 0) {
+                throw new \RuntimeException($transactionType === 'invoice'
+                    ? 'Invoice creation requires its own authenticated transaction.'
+                    : 'Finance creation requires its own authenticated transaction.');
+            }
+            if (!$transactionStarted) {
+                $transactionStarted = $this->db->transBegin();
+                if ($transactionStarted) {
+                    $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
+                }
+            }
+            if (!$transactionStarted) {
+                throw new \RuntimeException($transactionType === 'invoice'
+                    ? 'Unable to start invoice creation.'
+                    : 'Unable to start finance creation.');
+            }
 
+            (new \App\Services\FinanceBookedCurrency($this->db))->current((int) $clinicId, $baseCurrency);
+            if ($this->request->getPost('provider_split_enabled') === '1' && !$this->payoutImpersonationAllowed()) {
+                throw new \DomainException(lang('Finance.settlementConflictHelp'));
+            }
             if ($this->financeModel->insert($financeData)) {
             $financeId = $this->financeModel->getInsertID();
 
@@ -1091,23 +1731,44 @@ class Finance extends BaseController
             if ($checkFile && $checkFile->isValid() && ($this->request->getPost('payment_method') === 'check')) {
                 $validation = $this->validateCheckScan($checkFile);
                 if ($validation !== null) {
-                    return redirect()->back()->withInput()->with('error', $validation);
+                    $this->db->transRollback();
+                    $transactionStarted = false;
+                    return $this->retryCreate()->with('error', $validation);
                 }
                 $financeRecord = $this->financeModel->find($financeId) ?: ['id' => $financeId, 'paid_date' => $paidDate];
                 $archiveName = $this->generateFinanceArchiveName($financeRecord, (int) $clinicId, 'check_scan', $checkFile);
                 $this->attachmentModel->supersedePrevious($clinicId, 'finance', $financeId, 'check_scan');
-                $this->storageService->store($checkFile, $clinicId, 'finance', $financeId, 'check_scan', [
+                $this->storageService->storeInTransaction($this->db, $checkFile, $clinicId, 'finance', $financeId, 'check_scan', [
                     'display_name' => $archiveName,
-                ]);
+                ], $undoUpload);
             }
 
             if ($transactionType === 'invoice') {
-                $this->syncInvoicePaymentStatus($financeId, session()->get('active_clinic_id'));
+                if (!$this->syncInvoicePaymentStatus($financeId, session()->get('active_clinic_id'))) {
+                    throw new \RuntimeException('Unable to initialize invoice settlement status.');
+                }
             }
 
-            if ($usingClinicalChargeLines && !$this->chargeLineService->markInvoiced((int) $clinicId, $selectedChargeLineIds, (int) $financeId)) {
-                $this->db->transRollback();
-                return redirect()->back()->withInput()->with('error', 'Failed to link selected clinical charge lines to this invoice.');
+            if ($checkoutRequested) {
+                $finance = $this->lockOwnedFinanceRow((int) $clinicId, (int) $financeId);
+                $state = $this->financeSettlementService->getLockedSettlementState((int) $clinicId, $finance);
+                $settlement = $this->normalizeFinanceSettlementInput($finance, (float) $state['remaining_base'], [
+                    'amount_original' => $this->request->getPost('initial_payment_amount'),
+                    'currency' => $currency,
+                    'exchange_rate' => $exchangeRate,
+                    'payment_method' => $financeData['payment_method'],
+                    'payment_date' => $this->normalizePostedDateOnly('paid_date') ?: $today,
+                    'notes' => $this->request->getPost('notes'),
+                ]);
+                $paymentId = $this->recordLockedFinancePayment((int) $clinicId, $finance, $settlement, $this->resolveActorUserId());
+                $checkoutService->finalize((int) $clinicId, (int) $checkoutClaim['request_id'], (int) $financeId, $paymentId);
+                $balanceDue = $this->financeSettlementService->getLockedSettlementState((int) $clinicId, $finance)['remaining_base'];
+            }
+
+            if ($usingClinicalChargeLines && !$this->chargeLineService->markInvoiced((int) $clinicId, $selectedChargeLineIds, (int) $financeId, $clinicalChargeSelection['rows'])) {
+                $this->rollbackFinanceUpload($undoUpload ?? null);
+                $transactionStarted = false;
+                return $this->retryCreate()->with('error', 'Failed to link selected clinical charge lines to this invoice.');
             }
 
             $this->upsertProviderPayouts(
@@ -1122,68 +1783,107 @@ class Finance extends BaseController
             $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
 
             // Log the finance creation activity
-            $this->activityLogger->logFinanceActivity(
+            $createdAudit = $this->activityLogger->logFinanceActivity(
                 'create',
                 $financeId,
-                "New {$financeData['transaction_type']} of " . settings()->getCurrencySymbol() . number_format($totalAmount, 2) . " created for {$patientName}"
+                "New {$financeData['transaction_type']} of " . settings()->getCurrencySymbol() . number_format($totalAmount, 2) . " created for {$patientName}",
+                ['booked_currency' => $baseCurrency]
             );
 
+            if (!$createdAudit) { throw new \RuntimeException('Unable to audit finance creation.'); }
+
             if ($this->db->transStatus() === false) {
-                $this->db->transRollback();
-                return redirect()->back()->withInput()->with('error', 'Failed to create financial transaction.');
+                $this->rollbackFinanceUpload($undoUpload ?? null);
+                $transactionStarted = false;
+                return $this->retryCreate()->with('error', 'Failed to create financial transaction.');
             }
-            $this->db->transCommit();
-
-            if ($transactionType === 'invoice' && $balanceDue > 0) {
-                try {
-                    $this->whatsAppWorkflowService->queueInvoicePaymentReminder((int) $clinicId, (int) $financeId, $this->resolveActorUserId(), 'created');
-                } catch (\Throwable $e) {
-                    log_message('warning', 'WhatsApp invoice reminder enqueue failed for finance_id={finance_id}: {message}', [
-                        'finance_id' => $financeId,
-                        'message' => substr($e->getMessage(), 0, 255),
-                    ]);
-                }
+            $undoUpload = null;
+            $committed = $this->db->transCommit();
+            if (!$committed) {
+                throw new \RuntimeException($transactionType === 'invoice'
+                    ? 'Unable to commit invoice creation.'
+                    : 'Unable to commit financial transaction.');
             }
-
-            $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'finance', 'examination', 'treatment', 'treatments']);
-            if ($returnTo !== null && !empty($financeData['patient_id'])) {
-                if (preg_match('#^patient/(\\d+)$#', $returnTo, $matches) && (int) $matches[1] !== (int) $financeData['patient_id']) {
-                    $returnTo = null;
-                }
-            }
-            if ($returnTo !== null) {
-                return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'finance', 'examination', 'treatment', 'treatments'])
-                    ->with('success', 'Financial transaction has been created successfully!');
-            }
-
-                return $this->redirectAfterWorkflow('finance', ['patient', 'patients', 'finance', 'examination', 'treatment', 'treatments'], null, false)
-                    ->with('success', 'Financial transaction has been created successfully!');
+            $transactionStarted = false;
+            $committedFinanceId = (int) $financeId;
+            $committedPatientId = !empty($financeData['patient_id']) ? (int) $financeData['patient_id'] : null;
+            $committedBalanceDue = (float) $balanceDue;
+            $committedTransactionType = (string) $transactionType;
             } else {
-                $this->db->transRollback();
-                $errors = $this->financeModel->errors();
-                log_message('error', 'Finance creation failed: ' . json_encode($errors));
-                log_message('error', 'Finance data that failed: ' . json_encode($financeData));
-                return redirect()->back()->withInput()->with('error', 'Failed to create financial transaction. Please check your input and try again.');
+                if ($transactionStarted && (int) $this->db->transDepth > 0) {
+                    $this->rollbackFinanceUpload($undoUpload ?? null);
+                    $transactionStarted = false;
+                }
+                // Validation details can echo submitted values. Keep one fixed event
+                // for this rejection, including when the transaction type is invalid.
+                log_message('error', 'FINANCE_INSERT_FAILED');
+                return $this->retryCreate()->with('error', 'Failed to create financial transaction. Please check your input and try again.');
             }
         } catch (\Throwable $e) {
-            $this->db->transRollback();
-            log_message('error', 'Finance create failed with provider split: ' . $e->getMessage());
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
+            if ($transactionStarted && (int) $this->db->transDepth > 0) {
+                $this->rollbackFinanceUpload($undoUpload ?? null);
+            }
+            log_message('error', 'FINANCE_CREATE_WITH_SPLIT_FAILED');
+            return $this->retryCreate()->with('error', $checkoutRequested && !($e instanceof \DomainException) ? lang('Finance.checkoutFailed') : $e->getMessage());
+        } finally {
+            if ($transactionStarted && (int) $this->db->transDepth > 0) {
+                $this->rollbackFinanceUpload($undoUpload ?? null);
+            }
         }
+
+        if ($committedTransactionType === 'invoice' && $committedBalanceDue > 0) {
+            try {
+                $this->whatsAppWorkflowService->queueInvoicePaymentReminder((int) $clinicId, $committedFinanceId, $this->resolveActorUserId(), 'created');
+            } catch (\Throwable $e) {
+                log_message('warning', 'WhatsApp invoice reminder enqueue failed: event=FINANCE_WHATSAPP_REMINDER_FAILED finance_id={finance_id} exception={exception}', [
+                    'finance_id' => $committedFinanceId,
+                    'exception' => get_class($e),
+                ]);
+            }
+        }
+
+        return $this->redirectAfterFinanceStoreCommit(
+            (int) $clinicId,
+            $committedFinanceId,
+            $committedPatientId,
+            lang('Studio.noticeTransactionCreated')
+        );
     }
 
-    private function selectedClinicalChargeLineIds(): array
+    // Only an absent field means manual entry. Keep the original request untouched
+    // so checkout replay compares the submitted order and duplicate values.
+    private function selectedClinicalChargeLineIds(array $input): ?array
     {
-        return $this->normalizeClinicalChargeLineIdList($this->request->getPost('clinical_charge_line_ids') ?? []);
-    }
-
-    private function normalizeClinicalChargeLineIdList($ids): array
-    {
-        if (!is_array($ids)) {
+        if (!array_key_exists('clinical_charge_line_ids', $input)) {
             return [];
         }
+        return ClinicalChargeLineService::selectionIds($input['clinical_charge_line_ids']) ?: null;
+    }
 
-        return array_values(array_unique(array_filter(array_map('intval', $ids), static fn (int $id): bool => $id > 0)));
+    private function documentPayments(int $clinicId, int $id): array
+    {
+        return $this->financePaymentModel
+            ->select('finance_payments.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
+            ->select((new \App\Services\FinanceBookedCurrency($this->db))->receipt((int) $clinicId, 'finance_payments') . ' AS booked_unit', false)
+            ->join('users', 'users.id = finance_payments.created_by', 'left')
+            ->where('finance_payments.clinic_id', $clinicId)
+            ->where('finance_payments.finance_id', $id)
+            ->orderBy('payment_date', 'DESC')
+            ->orderBy('finance_payments.id', 'DESC')
+            ->findAll();
+    }
+
+    private function documentAttachment(int $clinicId, array $finance, ?array $patient, string $purpose = 'check_scan'): ?array
+    {
+        $invalidPatient = !empty($finance['patient_id']) && (!$patient || (int) $patient['id'] !== (int) $finance['patient_id']
+            || (int) $patient['clinic_id'] !== $clinicId || $patient['deleted_at'] !== null);
+        if ($clinicId <= 0 || (int) $finance['clinic_id'] !== $clinicId || $finance['deleted_at'] !== null
+            || $invalidPatient || !$this->hasActorPermission('finance', 'view')) {
+            return null;
+        }
+        return $this->attachmentModel->where('clinic_id', $clinicId)
+            ->where('entity_type', 'finance')->where('entity_id', $finance['id'])
+            ->where('purpose', $purpose)->orderBy('id', 'DESC')->first();
     }
 
     public function show($id)
@@ -1204,6 +1904,17 @@ class Finance extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found');
         }
 
+        $salaryTag = $this->request->getGet('salary_group');
+        if ($salaryTag !== null && (!is_string($salaryTag)
+            || ($finance['expense_category'] ?? '') !== 'salaries'
+            || !hash_equals(FinanceStatementReadService::salaryTag((int) $clinicId, (string) $finance['counterparty_name']), $salaryTag)
+            || !(new FinanceStatementReadService($this->db))->accounts((int) $clinicId, 'salary', '', (int) $id))) {
+            return $this->reselectSalary();
+        }
+
+        $projectedRows = $this->financeModel->withInvoiceCorrectionBalances([$finance], (int) $clinicId);
+        $finance = $projectedRows[0];
+
         $patient = !empty($finance['patient_id'])
             ? $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id'])
             : null;
@@ -1216,47 +1927,30 @@ class Finance extends BaseController
         $payments = [];
         $paidTotal = 0;
         $financeGrossAmount = floatval($finance['total_amount'] ?? ($finance['amount'] - $finance['discount_amount'] + $finance['tax_amount']));
-        $providerPayouts = $this->providerPayoutModel->getRowsByFinanceId((int) $clinicId, (int) $id);
-        $providerPayoutSummary = [
-            'gross_amount' => $financeGrossAmount,
-            'provider_share_amount' => 0.0,
-            'provider_paid_amount' => 0.0,
-            'provider_balance_due' => 0.0,
-            'clinic_share_amount' => 0.0,
-        ];
-        foreach ($providerPayouts as &$providerPayout) {
-            if (!empty($providerPayout['provider_user_id'])) {
-                $providerUser = $this->userModel
-                    ->select('first_name, last_name')
-                    ->find((int) $providerPayout['provider_user_id']);
-                if ($providerUser) {
-                    $providerPayout['provider_first_name'] = $providerUser['first_name'] ?? '';
-                    $providerPayout['provider_last_name'] = $providerUser['last_name'] ?? '';
-                }
-            }
-            $providerPayout['payments'] = $this->providerPayoutPaymentModel
+        $providerPayouts = $this->providerPayoutModel->getFinanceDetailRows(
+            (int) $clinicId,
+            (int) $id
+        );
+        $providerPayoutSummary = \App\Services\ProviderCurrencySummary::summarize($providerPayouts);
+        $paymentsByPayout = [];
+        if ($providerPayouts !== []) {
+            $payoutPayments = $this->providerPayoutPaymentModel
                 ->where('clinic_id', $clinicId)
-                ->where('provider_payout_id', $providerPayout['id'])
+                ->whereIn('provider_payout_id', array_column($providerPayouts, 'id'))
                 ->orderBy('paid_date', 'DESC')
                 ->orderBy('id', 'DESC')
                 ->findAll();
-
-            $providerPayoutSummary['provider_share_amount'] += (float) ($providerPayout['provider_share_amount'] ?? 0);
-            $providerPayoutSummary['provider_paid_amount'] += (float) ($providerPayout['provider_paid_amount'] ?? 0);
-            $providerPayoutSummary['provider_balance_due'] += (float) ($providerPayout['provider_balance_due'] ?? 0);
+            foreach ($payoutPayments as $payment) {
+                $paymentsByPayout[$payment['provider_payout_id']][] = $payment;
+            }
+        }
+        foreach ($providerPayouts as &$providerPayout) {
+            $providerPayout['payments'] = $paymentsByPayout[$providerPayout['id']] ?? [];
         }
         unset($providerPayout);
-        $providerPayoutSummary['clinic_share_amount'] = max(0, round($providerPayoutSummary['gross_amount'] - $providerPayoutSummary['provider_share_amount'], 2));
 
         if (in_array(($finance['transaction_type'] ?? ''), ['invoice', 'expense'], true)) {
-            $payments = $this->financePaymentModel
-                ->select('finance_payments.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
-                ->join('users', 'users.id = finance_payments.created_by', 'left')
-                ->where('finance_payments.clinic_id', $clinicId)
-                ->where('finance_payments.finance_id', $finance['id'])
-                ->orderBy('payment_date', 'DESC')
-                ->orderBy('finance_payments.id', 'DESC')
-                ->findAll();
+            $payments = $this->documentPayments((int) $clinicId, (int) $finance['id']);
             $paidTotal = $this->financePaymentModel->getNetSettledAmount($clinicId, $finance['id']);
         }
 
@@ -1273,14 +1967,26 @@ class Finance extends BaseController
         if ($billedTreatmentIds !== []) {
             $billedInventoryUsageRows = $this->db->table('inventory_usage iu')
                 ->select('iu.*, t.treatment_id AS treatment_number, t.treatment_name, cogs.id AS finance_entry_id, cogs.transaction_id AS finance_transaction_id')
+                // FinanceLedgerService posts usage as an unconverted, source-linked COGS expense.
+                ->select("CASE WHEN cogs.expense_category = 'inventory_cogs'
+                    AND cogs.amount_original = iu.total_cost AND cogs.amount = iu.total_cost
+                    AND cogs.exchange_rate = 1 AND cogs.transaction_date = iu.usage_date
+                    AND cogs.discount_amount = 0 AND cogs.tax_amount = 0
+                    AND cogs.payment_status = 'paid' AND cogs.amount_paid = iu.total_cost
+                    THEN cogs.currency END AS cost_unit", false)
                 ->join('treatments t', 't.id = iu.treatment_id AND t.clinic_id = iu.clinic_id', 'left')
                 ->join(
                     'finances cogs',
                     "cogs.clinic_id = iu.clinic_id
                     AND cogs.source_entity_type = 'inventory_usage'
                     AND cogs.source_entity_id = iu.id
-                    AND cogs.transaction_type = 'expense'",
-                    'left'
+                    AND cogs.transaction_type = 'expense'
+                    AND NOT EXISTS (SELECT 1 FROM finances other_cost
+                        WHERE other_cost.clinic_id = iu.clinic_id
+                        AND other_cost.source_entity_type = 'inventory_usage'
+                        AND other_cost.source_entity_id = iu.id
+                        AND other_cost.transaction_type = 'expense' AND other_cost.id <> cogs.id)",
+                    'left', false
                 )
                 ->where('iu.clinic_id', (int) $clinicId)
                 ->whereIn('iu.treatment_id', $billedTreatmentIds)
@@ -1290,36 +1996,49 @@ class Finance extends BaseController
                 ->getResultArray();
         }
 
+        $refundableCash = null;
+        if (($finance['transaction_type'] ?? '') === 'invoice') {
+            try {
+                $refundableCash = $this->refundableInvoiceCash((int) $clinicId, $finance, false);
+            } catch (\DomainException $e) {
+                // An unverified legacy capacity is unavailable, never inferred as cash or zero.
+                log_message('warning', 'Finance display: refundable capacity requires reconciliation.');
+            }
+        }
+
         $data = [
             'title' => 'Financial Transaction Details - ' . $finance['transaction_id'],
+            'salaryGroup' => $salaryTag,
             'finance' => $finance,
             'patient' => $patient,
             'supplier' => $supplier,
+            'stock_receipt' => ($finance['source_entity_type'] ?? '') === 'inventory_receive' && $this->hasActorPermission('inventory', 'view')
+                ? (new \App\Models\InventoryStockMovementModel($this->db))->findReceipt((int) $clinicId, (int) $finance['source_entity_id'])
+                : null,
             'examination' => $examination,
             'payments' => $payments,
             'paid_total' => $paidTotal,
+            'net_cash' => $finance['transaction_type'] === 'invoice'
+                ? $this->financePaymentModel->getNetCashPaidTotal((int) $clinicId, (int) $finance['id']) : null,
+            'refundable_cash' => $refundableCash,
+            'reversible' => FinancePaymentModel::reversibleReceipts($payments, (float) $refundableCash),
+            'settlementNotice' => session()->getFlashdata('settlement_' . $clinicId . '_' . $finance['id']),
             'billed_clinical_charge_lines' => $billedClinicalChargeLines,
             'billed_inventory_usage_rows' => $billedInventoryUsageRows,
             'provider_payouts' => $providerPayouts,
             'provider_payout_summary' => $providerPayoutSummary,
             'provider_payout_payment_history' => $this->getProviderPayoutPaymentHistoryByFinanceId((int) $clinicId, (int) $finance['id']),
+            'expense_payable' => $finance['transaction_type'] === 'expense' && !empty(
+                (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, [$finance['id']])[$finance['id']]
+            ),
+            'booked_unit' => $this->editBaseCurrency((int) $clinicId, $finance),
             'base_currency' => settings()->get('currency', 'ILS'),
             'currency_options' => $this->getFinanceCurrencyOptions(),
             'liquidity_account_options' => $this->getLiquidityAccountOptions(),
             'check_outgoing_liquidity_options' => $this->getCheckOutgoingLiquidityOptions(),
             'supports_payment_exchange_fields' => $this->supportsFinancePaymentExchangeFields(),
-            'check_attachment' => $this->attachmentModel
-                ->where('clinic_id', $clinicId)
-                ->where('entity_type', 'finance')
-                ->where('entity_id', $finance['id'])
-                ->where('purpose', 'check_scan')
-                ->first(),
-            'finance_attachment' => $this->attachmentModel
-                ->where('clinic_id', $clinicId)
-                ->where('entity_type', 'finance')
-                ->where('entity_id', $finance['id'])
-                ->where('purpose', 'attachment')
-                ->first(),
+            'check_attachment' => $this->documentAttachment((int) $clinicId, $finance, $patient),
+            'finance_attachment' => $this->documentAttachment((int) $clinicId, $finance, $patient, 'attachment'),
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'finance', 'inventory/suppliers'])
         ];
 
@@ -1384,13 +2103,13 @@ class Finance extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found in current clinic');
         }
 
+        $patient = !empty($finance['patient_id']) ? $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id']) : null;
         if (($finance['transaction_type'] ?? '') === 'expense') {
-            $data = $this->buildExpenseViewData($finance);
+            $data = $this->buildExpenseViewData($finance, $patient);
             $data['return_to'] = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['finance', 'finance/payables', 'inventory/suppliers']);
             return $this->view('finance/expense_edit', $data);
         }
 
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id']);
         $examination = $finance['examination_id'] ? $this->examinationModel->where('clinic_id', $clinicId)->find($finance['examination_id']) : null;
 
         $data = [
@@ -1399,23 +2118,43 @@ class Finance extends BaseController
             'patients' => $patient ? [$patient] : [],
             'examinations' => $examination ? [$examination] : [],
             'clinic_providers' => $this->getClinicProviders((int) $clinicId),
+            'directDraft' => session()->getFlashdata($this->directDraftKey((int) $clinicId, (int) $id)) ?? [],
             'provider_payouts' => $this->providerPayoutModel->getRowsByFinanceId((int) $clinicId, (int) $id),
             'validation' => \Config\Services::validation(),
             'loadSelect2' => true,
-            'base_currency' => settings()->get('currency', 'ILS'),
+            'base_currency' => $this->editBaseCurrency((int) $clinicId, $finance),
             'currency_options' => $this->getFinanceCurrencyOptions(),
             'liquidity_account_options' => $this->getLiquidityAccountOptions(),
             'check_outgoing_liquidity_options' => $this->getCheckOutgoingLiquidityOptions(),
-            'check_attachment' => $this->attachmentModel
-                ->where('clinic_id', $clinicId)
-                ->where('entity_type', 'finance')
-                ->where('entity_id', $finance['id'])
-                ->where('purpose', 'check_scan')
-                ->first(),
+            'check_attachment' => $this->documentAttachment((int) $clinicId, $finance, $patient),
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'finance'])
         ];
 
         return $this->view('finance/edit', $data);
+    }
+
+    private function retryCreate()
+    {
+        $post = $this->request->getPost();
+        if (array_key_exists('provider_recovery_pending', $post)) {
+            $draft = \App\Services\ProviderAllocationInput::pendingDraft($post,
+                (int) session('active_clinic_id'), $this->resolveActorUserId());
+            $retry = redirect()->back()->with('error', lang('Finance.providerRecovery'));
+            if (!$draft) {
+                return $retry;
+            }
+            $parent = array_filter($post, static fn ($key) => !str_starts_with((string) $key, 'provider_'), ARRAY_FILTER_USE_KEY);
+            return $retry->with('_ci_old_input', ['get' => $this->request->getGet(), 'post' => $parent + $draft['fields']])
+                ->with('finance_create_providers', $draft);
+        }
+        return redirect()->back()->withInput()->with('finance_create_providers',
+            \App\Services\ProviderAllocationInput::createDraft($this->request->getPost(),
+                (int) session('active_clinic_id'), $this->resolveActorUserId()));
+    }
+
+    private function directDraftKey(int $clinic, int $id): string
+    {
+        return 'finance_edit_' . $clinic . '_' . $this->resolveActorUserId() . '_' . $id;
     }
 
     public function update($id)
@@ -1431,6 +2170,34 @@ class Finance extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found');
         }
 
+        if (($finance['transaction_type'] ?? '') === 'invoice') {
+            try {
+                $payload = [];
+                $transport = [config('Security')->tokenName, 'return_to', 'request_key', 'settlement_revision'];
+                foreach ($this->request->getPost() as $field => $value) {
+                    if (in_array($field, $transport, true)) { continue; }
+                    if (!in_array($field, \App\Services\FinanceApiMutationService::ALLOWED_PAYLOAD_FIELDS, true)) {
+                        throw new \DomainException('Invoice financial and provider changes require an approved correction workflow.');
+                    }
+                    if ($field === 'internal_note' && is_string($value) && trim($value) === '') { continue; }
+                    $payload[$field] = $value;
+                }
+                $check = $this->request->getFile('check_scan');
+                if ($check && $check->getError() !== UPLOAD_ERR_NO_FILE) {
+                    throw new \DomainException('Existing invoice check documents cannot be replaced through document editing.');
+                }
+                (new \App\Services\FinanceApiMutationService($this->db, $this->financeModel))
+                    ->updateFinance((int) $clinicId, (int) $id, $payload, $this->resolveActorUserId(), true);
+                return $this->redirectAfterWorkflow('finance/' . $id, ['patient', 'patients', 'finance'])
+                    ->with('success', lang('Finance.internalNoteSaved'));
+            } catch (\DomainException|\InvalidArgumentException $e) {
+                return redirect()->back()->withInput()->with('error', lang('Finance.invoiceChangeRejected'));
+            } catch (\Throwable $e) {
+                log_message('error', 'INVOICE_ADDENDUM_FAILED');
+                return redirect()->back()->withInput()->with('error', lang('Finance.internalNoteFailed'));
+            }
+        }
+
         $rules = [
             'patient_id' => 'required|integer',
             'transaction_type' => 'required|in_list[payment,invoice,refund,adjustment]',
@@ -1438,282 +2205,323 @@ class Finance extends BaseController
             'currency' => 'required|in_list[ILS,USD,JOD,EUR,GBP]',
             'payment_method' => 'required|in_list[cash,card,bank_transfer,check,insurance,other]',
             'service_type' => 'required|in_list[consultation,treatment,medication,procedure,other]',
+            'discount_amount' => 'permit_empty|decimal|greater_than_equal_to[0]',
             'tax_percentage' => 'permit_empty|decimal|greater_than_equal_to[0]|less_than_equal_to[100]',
             'transaction_date' => 'permit_empty|valid_date',
         ];
 
         if (($finance['transaction_type'] ?? '') === 'expense') {
-            return $this->updateExpense($id, $finance, (int) $clinicId);
+            return $this->updateExpense((int) $id, (int) $clinicId);
         }
 
+        // Never attach fresh versions to an unversioned or stale draft on redirect.
+        $post = $this->request->getPost();
+        $splitVersion = $post['provider_split_version'] ?? null;
+        $providerFields = array_filter(array_keys($post), static fn ($key) => str_starts_with((string) $key, 'provider_'));
+        $currentAllocations = $providerFields
+            ? $this->providerPayoutModel->getRowsByFinanceId((int) $clinicId, (int) $id) : [];
+        if (($post['parent_version'] ?? null) !== FinanceSettlementRequestService::parentVersion($finance)
+            || ($providerFields && $splitVersion !== FinanceMutationService::allocationVersion($currentAllocations))
+            || !\App\Services\ProviderAllocationInput::validEdit($post, $currentAllocations)) {
+            return redirect()->back()->with('error', lang('Finance.settlementConflictHelp'));
+        }
+        unset($post[config('Security')->tokenName]);
+        $retry = fn () => redirect()->back()->with($this->directDraftKey((int) $clinicId, (int) $id), $post);
+
         if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+            return $retry()->with('errors', $this->validator->getErrors());
         }
 
         $patientId = intval($this->request->getPost('patient_id') ?? 0);
         $examId = intval($this->request->getPost('examination_id') ?? 0);
         $ownershipError = $this->validateOwnedFinanceReferences((int) $clinicId, $patientId ?: null, $examId ?: null);
         if ($ownershipError !== null) {
-            return redirect()->back()->withInput()->with('error', $ownershipError);
+            return $retry()->with('error', $ownershipError);
         }
 
         $amountOriginal = floatval($this->request->getPost('amount_original'));
         $currency = $this->request->getPost('currency') ?: settings()->get('currency', 'ILS');
         $baseCurrency = settings()->get('currency', 'ILS');
-        $exchangeRate = floatval($this->request->getPost('exchange_rate') ?? 0);
-        if ($currency === $baseCurrency) {
-            $exchangeRate = $exchangeRate > 0 ? $exchangeRate : 1.0;
-        } elseif ($exchangeRate <= 0) {
-            return redirect()->back()->withInput()->with('error', 'Exchange rate is required for non-default currency.');
-        }
-
-        $amount = $amountOriginal * $exchangeRate;
-        $discountAmount = floatval($this->request->getPost('discount_amount') ?? 0);
-        $taxPercentage = floatval($this->request->getPost('tax_percentage') ?? 0);
-        $taxableBase = max(0, $amount - $discountAmount);
-        $taxAmount = $taxableBase * ($taxPercentage / 100);
-        $totalAmount = $amount - $discountAmount + $taxAmount;
         $requestedType = (string) $this->request->getPost('transaction_type');
         $currentType = (string) ($finance['transaction_type'] ?? '');
         if ($requestedType !== $currentType) {
-            return redirect()->back()->withInput()->with('error', 'Transaction type cannot be changed after creation.');
+            return $retry()->with('error', 'Transaction type cannot be changed after creation.');
         }
-
-        $amountPaid = floatval($finance['amount_paid'] ?? 0);
-        $paymentStatus = (string) ($finance['payment_status'] ?? 'pending');
-        $dueDate = $this->normalizePostedDateOnly('due_date');
-        $paidDate = $this->normalizePostedDateOnly('paid_date');
-        $transactionDate = $this->resolveFinanceTransactionDate(
-            $this->normalizePostedDateOnly('transaction_date'),
-            $paidDate ?: ($finance['paid_date'] ?? null)
-        );
-        if ($currentType !== 'invoice') {
-            $amountPaid = $totalAmount;
-            $paymentStatus = 'paid';
-            $paidDate = $paidDate ?: date('Y-m-d');
-            $dueDate = null;
-            $transactionDate = $this->resolveFinanceTransactionDate($transactionDate, $paidDate);
-        }
-
-        if ($currentType === 'invoice' && $amountPaid > $totalAmount) {
-            return redirect()->back()->withInput()->with('error', 'Invoice total cannot be less than the amount already paid.');
-        }
-
-        $financeData = [
-            'patient_id' => $this->request->getPost('patient_id'),
-            'examination_id' => $this->request->getPost('examination_id'),
-            'transaction_type' => $currentType,
-            'amount' => $amount,
-            'currency' => $currency,
-            'amount_original' => $amountOriginal,
-            'exchange_rate' => $exchangeRate,
-            'payment_method' => $this->request->getPost('payment_method'),
-            'liquidity_account' => $this->resolveDirectFinanceLiquidityAccount((string) $currentType, (string) $this->request->getPost('payment_method')),
-            'payment_status' => $paymentStatus,
-            'description' => $this->request->getPost('description'),
-            'service_type' => $this->request->getPost('service_type'),
-            'service_details' => $this->request->getPost('service_details'),
-            'discount_amount' => $discountAmount,
-            'tax_percentage' => $taxPercentage,
-            'tax_amount' => $taxAmount,
-            'amount_paid' => $amountPaid,
-            'balance_due' => max(0, $totalAmount - $amountPaid),
-            'due_date' => $dueDate,
-            'paid_date' => $paidDate,
-            'transaction_date' => $transactionDate,
-            'notes' => $this->request->getPost('notes')
-        ];
 
         try {
-            $this->db->transBegin();
+            if (!$this->isTransactionContextSafe() || !$this->db->transBegin()) {
+                return $retry()->with('error', lang('Finance.updateFailed'));
+            }
 
+            $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
+            $before = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
+            $version = FinanceSettlementRequestService::parentVersion($finance);
+            if (!$before || $version !== FinanceSettlementRequestService::parentVersion($before)
+                || $this->request->getPost('parent_version') !== $version) {
+                throw new \DomainException(lang('Finance.settlementConflictHelp'));
+            }
+
+            [$amountOriginal, $exchangeRate, $amount, $discountAmount, $taxPercentage, $taxAmount, $totalAmount]
+                = $this->editedTotals($before, $amountOriginal, $currency, $baseCurrency);
+            $paidDate = $this->normalizePostedDateOnly('paid_date') ?: $before['paid_date'];
+            $transactionDate = $this->resolveFinanceTransactionDate(
+                $this->normalizePostedDateOnly('transaction_date') ?: $before['transaction_date'], $paidDate
+            );
+            $financeData = [
+                'patient_id' => $this->request->getPost('patient_id'),
+                'examination_id' => $this->request->getPost('examination_id'),
+                'transaction_type' => $currentType,
+                'amount' => $amount,
+                'currency' => $currency,
+                'amount_original' => $amountOriginal,
+                'exchange_rate' => $exchangeRate,
+                'payment_method' => $this->request->getPost('payment_method'),
+                'liquidity_account' => $this->resolveDirectFinanceLiquidityAccount((string) $currentType, (string) $this->request->getPost('payment_method')),
+                'payment_status' => 'paid',
+                'description' => $this->request->getPost('description'),
+                'service_type' => $this->request->getPost('service_type'),
+                'service_details' => $this->request->getPost('service_details'),
+                'discount_amount' => $discountAmount,
+                'tax_percentage' => $taxPercentage,
+                'tax_amount' => $taxAmount,
+                'amount_paid' => $totalAmount,
+                'balance_due' => 0.0,
+                'due_date' => null,
+                'paid_date' => $paidDate,
+                'transaction_date' => $transactionDate,
+                'notes' => $this->request->getPost('notes')
+            ];
+
+            $moneyChanged = \App\Services\FinanceBookedCurrency::changesMoney($before, $financeData);
+            $allocations = $this->financeMutationService->lockPayouts((int) $clinicId, (int) $id);
+            $splitVersion = $this->request->getPost('provider_split_version');
+            if ($splitVersion === null) {
+                // A partial submission cannot remove shares or silently change their basis.
+                if ($this->request->getPost('provider_split_enabled') !== null
+                    || ($allocations && ($moneyChanged || $patientId !== (int) $before['patient_id']))) {
+                    throw new \DomainException(lang('Finance.settlementConflictHelp'));
+                }
+            } elseif ($splitVersion !== FinanceMutationService::allocationVersion($allocations)
+                || !in_array($this->request->getPost('provider_split_enabled'), [null, '1'], true)) {
+                throw new \DomainException(lang('Finance.settlementConflictHelp'));
+            }
+            if (!\App\Services\ProviderAllocationInput::validEdit($post, $allocations)) {
+                throw new \DomainException(lang('Finance.settlementConflictHelp'));
+            }
+            $writeAllocations = $splitVersion !== null && ($allocations || isset($post['provider_split_enabled']))
+                && ($moneyChanged || $patientId !== (int) $before['patient_id']
+                    || !\App\Services\ProviderAllocationRoundtripPolicy::unchanged($allocations, $post, $patientId));
+            if ($writeAllocations && !$this->payoutImpersonationAllowed()) {
+                throw new \DomainException(lang('Finance.settlementConflictHelp'));
+            }
+            if ($moneyChanged || $writeAllocations) {
+                $unit = $this->requireBookingCurrency((int) $clinicId, (int) $id, $baseCurrency);
+                foreach ($allocations as $allocation) {
+                    if (($allocation['currency'] ?? null) !== $unit) {
+                        throw new \DomainException(lang('Finance.bookingConflict'));
+                    }
+                }
+            }
+            if (!$moneyChanged) {
+                // Keep historical tax cents out of the new posting calculation callback.
+                unset($financeData['amount'], $financeData['discount_amount'], $financeData['tax_percentage'], $financeData['tax_amount']);
+            }
             if ($this->financeModel->update($id, $financeData)) {
                 $checkFile = $this->request->getFile('check_scan');
                 if ($checkFile && $checkFile->isValid() && ($this->request->getPost('payment_method') === 'check')) {
                     $validation = $this->validateCheckScan($checkFile);
                     if ($validation !== null) {
-                        return redirect()->back()->withInput()->with('error', $validation);
+                        $this->db->transRollback();
+                        return $retry()->with('error', $validation);
                     }
                     $financeRecord = $this->financeModel->find($id) ?: ['id' => $id, 'paid_date' => $paidDate];
                     $archiveName = $this->generateFinanceArchiveName($financeRecord, (int) $clinicId, 'check_scan', $checkFile);
                     $this->attachmentModel->supersedePrevious($clinicId, 'finance', $id, 'check_scan');
-                    $this->storageService->store($checkFile, $clinicId, 'finance', $id, 'check_scan', [
+                    $this->storageService->storeInTransaction($this->db, $checkFile, $clinicId, 'finance', $id, 'check_scan', [
                         'display_name' => $archiveName,
-                    ]);
+                    ], $undoUpload);
                 }
 
-                if ($financeData['transaction_type'] === 'invoice') {
-                    $this->syncInvoicePaymentStatus($id, $clinicId);
+                if ($writeAllocations) {
+                    $this->upsertProviderPayouts((int) $clinicId, (int) $id, $patientId, $totalAmount, $allocations);
                 }
-
-                $this->upsertProviderPayouts(
-                    (int) $clinicId,
-                    (int) $id,
-                    (int) $financeData['patient_id'],
-                    (float) $totalAmount
-                );
 
                 // Get patient name for the activity log (scoped)
                 $patient = $this->patientModel->where('clinic_id', $clinicId)->find($financeData['patient_id']);
                 $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
 
                 // Log the finance update activity
-                $this->activityLogger->logFinanceActivity(
+                if (!$this->activityLogger->logFinanceActivity(
                     'update',
                     $id,
-                    "Financial transaction updated for {$patientName} - {$financeData['transaction_type']} of " . settings()->getCurrencySymbol() . number_format($financeData['amount'], 2)
-                );
+                    "Financial transaction updated for {$patientName} - {$financeData['transaction_type']} of " . settings()->getCurrencySymbol() . number_format($amount, 2)
+                )) {
+                    throw new \RuntimeException('Finance update audit failed.');
+                }
 
                 if ($this->db->transStatus() === false) {
-                    $this->db->transRollback();
-                    return redirect()->back()->withInput()->with('error', 'Failed to update financial transaction.');
+                    $this->rollbackFinanceUpload($undoUpload ?? null);
+                    return $retry()->with('error', 'Failed to update financial transaction.');
                 }
-                $this->db->transCommit();
+                $undoUpload = null;
+                if (!$this->db->transCommit()) {
+                    throw new \RuntimeException('Finance update commit failed.');
+                }
 
                 $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'finance']);
                 if ($returnTo) {
                     return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'finance'])
-                        ->with('success', 'Financial transaction has been updated successfully!');
+                        ->with('success', lang('Studio.noticeTransactionUpdated'));
                 }
 
                 return $this->redirectAfterWorkflow('finance/' . $id, ['patient', 'patients', 'finance'])
-                    ->with('success', 'Financial transaction has been updated successfully!');
+                    ->with('success', lang('Studio.noticeTransactionUpdated'));
             }
 
-            $this->db->transRollback();
-            return redirect()->back()->withInput()->with('error', 'Failed to update financial transaction. Please check your input and try again.');
+            $this->rollbackFinanceUpload($undoUpload ?? null);
+            return $retry()->with('error', 'Failed to update financial transaction. Please check your input and try again.');
         } catch (\Throwable $e) {
-            $this->db->transRollback();
-            log_message('error', 'Finance update failed with provider split: ' . $e->getMessage());
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
+            $this->rollbackFinanceUpload($undoUpload ?? null);
+            log_message('error', 'FINANCE_UPDATE_WITH_SPLIT_FAILED');
+            $message = $this->editFailureMessage($e);
+            if ($message === lang('Finance.settlementConflictHelp')) {
+                return redirect()->back()->with('error', $message);
+            }
+            return $retry()->with('error', $message);
         }
     }
 
-    private function updateExpense(int $id, array $finance, int $clinicId)
+    private function updateExpense(int $id, int $clinicId)
     {
-        $rules = [
-            'counterparty_name' => 'required|max_length[150]',
-            'supplier_id' => 'permit_empty|integer',
-            'expense_category' => 'required|in_list[' . implode(',', array_keys($this->getExpenseCategoryOptions())) . ']',
-            'amount_original' => 'required|decimal|greater_than[0]',
-            'currency' => 'required|in_list[ILS,USD,JOD,EUR,GBP]',
-            'payment_method' => 'required|in_list[cash,card,bank_transfer,check,insurance,other]',
-            'payment_status' => 'permit_empty|in_list[pending,partial,paid]',
-            'amount_paid' => 'permit_empty|decimal|greater_than_equal_to[0]',
-            'tax_percentage' => 'permit_empty|decimal|greater_than_equal_to[0]|less_than_equal_to[100]',
-            'transaction_date' => 'permit_empty|valid_date',
-            'paid_date' => 'permit_empty|valid_date',
-            'due_date' => 'permit_empty|valid_date',
-        ];
-        if (!$this->validate($rules)) {
-            if ($this->request->getPost('source_modal') === 'finance_expense_quick_create') {
-                return redirect()->to(base_url('finance'))
-                    ->withInput()
-                    ->with('validation', $this->validator)
-                    ->with('error', 'Please review the highlighted fields.');
+        if (!$this->isTransactionContextSafe() || !$this->db->transBegin()) {
+            return redirect()->back()->withInput()->with('error', lang('Finance.expenseSaveFailed'));
+        }
+        try {
+            $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
+            $requestClaim=$this->claimSettlement('update',[$id]);
+            if($requestClaim['replayed']){ $this->db->transRollback();return redirect()->to(base_url('finance/'.$id))->with('success',lang('Finance.settlementReplay')); }
+            $before = $this->lockOwnedFinanceRow($clinicId, $id);
+            if (!$before || $before['transaction_type'] !== 'expense') {
+                throw new \RuntimeException('Expense is unavailable for update.');
             }
-            return redirect()->back()->withInput()->with('validation', $this->validator);
-        }
+            $rules = [
+                'counterparty_name' => 'required|max_length[150]',
+                'supplier_id' => 'permit_empty|integer',
+                'expense_category' => 'required|in_list[' . implode(',', array_keys($this->getExpenseCategoryOptions())) . ']',
+                'amount_original' => 'required|decimal|greater_than[0]',
+                'currency' => 'required|in_list[ILS,USD,JOD,EUR,GBP]',
+                'payment_method' => 'permit_empty|in_list[cash,card,bank_transfer,check,insurance,other]',
+                'payment_status' => 'permit_empty|in_list[pending,partial,paid]',
+                'amount_paid' => 'permit_empty|decimal|greater_than_equal_to[0]',
+                'discount_amount' => 'permit_empty|decimal|greater_than_equal_to[0]',
+                'tax_percentage' => 'permit_empty|decimal|greater_than_equal_to[0]|less_than_equal_to[100]',
+                'transaction_date' => 'permit_empty|valid_date',
+                'paid_date' => 'permit_empty|valid_date',
+                'due_date' => 'permit_empty|valid_date',
+            ];
+            if (!$this->validate($rules)) {
+                $this->db->transRollback();
+                if ($this->request->getPost('source_modal') === 'finance_expense_quick_create') {
+                    return redirect()->to(base_url('finance'))
+                        ->withInput()
+                        ->with('errors', $this->validator->getErrors())
+                        ->with('error', 'Please review the highlighted fields.');
+                }
+                return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+            }
 
-        $amountOriginal = floatval($this->request->getPost('amount_original'));
-        try {
-            [$supplierId, $counterpartyName] = $this->resolveExpenseSupplierSelection((int) $clinicId);
-        } catch (\RuntimeException $e) {
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
-        }
-        $currency = $this->request->getPost('currency') ?: settings()->get('currency', 'ILS');
-        $baseCurrency = settings()->get('currency', 'ILS');
-        $exchangeRate = floatval($this->request->getPost('exchange_rate') ?? 0);
-        if ($currency === $baseCurrency) {
-            $exchangeRate = $exchangeRate > 0 ? $exchangeRate : 1.0;
-        } elseif ($exchangeRate <= 0) {
-            return redirect()->back()->withInput()->with('error', 'Exchange rate is required for non-default currency.');
-        }
+            $amountOriginal = floatval($this->request->getPost('amount_original'));
+            try {
+                [$supplierId, $counterpartyName] = $this->resolveExpenseSupplierSelection((int) $clinicId);
+            } catch (\RuntimeException $e) {
+                $this->db->transRollback();
+                return redirect()->back()->withInput()->with('error', $e->getMessage());
+            }
+            if (($before['source_entity_type'] ?? '') === 'inventory_receive'
+                && (!$supplierId || $this->request->getPost('expense_category') === 'salaries')) {
+                $this->db->transRollback();
+                return redirect()->back()->withInput()->with('error', lang('Finance.receiptSupplierRequired'));
+            }
+            $currency = $this->request->getPost('currency') ?: settings()->get('currency', 'ILS');
+            $baseCurrency = settings()->get('currency', 'ILS');
+            [$amountOriginal, $exchangeRate, $amount, $discountAmount, $taxPercentage, $taxAmount, $totalAmount]
+                = $this->editedTotals($before, $amountOriginal, $currency, $baseCurrency);
+            $update = [
+                'patient_id' => $before['patient_id'] ?? null,
+                'examination_id' => $before['examination_id'] ?? null,
+                'transaction_type' => 'expense',
+                'amount' => $amount,
+                'currency' => $currency,
+                'amount_original' => $amountOriginal,
+                'exchange_rate' => $exchangeRate,
+                'payment_method' => $this->request->getPost('payment_method') ?: $before['payment_method'],
+                'liquidity_account' => $before['liquidity_account'] ?? null,
+                'description' => $this->request->getPost('description'),
+                'service_type' => $before['service_type'] ?? 'other',
+                'expense_category' => $this->request->getPost('expense_category'),
+                'counterparty_name' => $counterpartyName,
+                'supplier_id' => $supplierId,
+                'service_details' => $this->request->getPost('service_details'),
+                'discount_amount' => $discountAmount,
+                'tax_percentage' => $taxPercentage,
+                'tax_amount' => $taxAmount,
+                'notes' => $this->request->getPost('notes'),
+            ];
 
-        $amount = $amountOriginal * $exchangeRate;
-        $discountAmount = floatval($this->request->getPost('discount_amount') ?? 0);
-        $taxPercentage = floatval($this->request->getPost('tax_percentage') ?? 0);
-        $taxableBase = max(0, $amount - $discountAmount);
-        $taxAmount = $taxableBase * ($taxPercentage / 100);
-        $totalAmount = $amount - $discountAmount + $taxAmount;
-        $existingSettledAmount = $this->financePaymentModel->getNetSettledAmount($clinicId, $id);
-        $hasSettlementEntries = $this->financePaymentModel->hasSettlementEntries($clinicId, $id);
-        if ($hasSettlementEntries && $existingSettledAmount - $totalAmount > 0.0001) {
-            return redirect()->back()->withInput()->with('error', 'Expense total cannot be less than the amount already settled.');
-        }
-
-        $expensePaymentState = $this->buildExpensePaymentState(
-            $totalAmount,
-            $hasSettlementEntries ? $existingSettledAmount : null,
-            $finance['paid_date'] ?? null
-        );
-        $transactionDate = $this->resolveFinanceTransactionDate(
-            $this->normalizePostedDateOnly('transaction_date'),
-            $expensePaymentState['paid_date'] ?: ($finance['paid_date'] ?? null)
-        );
-
-        $update = [
-            'patient_id' => null,
-            'examination_id' => null,
-            'transaction_type' => 'expense',
-            'amount' => $amount,
-            'currency' => $currency,
-            'amount_original' => $amountOriginal,
-            'exchange_rate' => $exchangeRate,
-            'payment_method' => $this->request->getPost('payment_method'),
-            'liquidity_account' => null,
-            'payment_status' => $expensePaymentState['payment_status'],
-            'description' => $this->request->getPost('description'),
-            'service_type' => 'other',
-            'expense_category' => $this->request->getPost('expense_category'),
-            'counterparty_name' => $counterpartyName,
-            'supplier_id' => $supplierId,
-            'service_details' => $this->request->getPost('service_details'),
-            'discount_amount' => $discountAmount,
-            'tax_percentage' => $taxPercentage,
-            'tax_amount' => $taxAmount,
-            'amount_paid' => $expensePaymentState['amount_paid'],
-            'balance_due' => $expensePaymentState['balance_due'],
-            'due_date' => $expensePaymentState['due_date'],
-            'paid_date' => $expensePaymentState['paid_date'],
-            'transaction_date' => $transactionDate,
-            'notes' => $this->request->getPost('notes'),
-        ];
-
-        try {
-            $this->db->transBegin();
-
+            $payments = $this->financeSettlementService->lockSettlementPayments($clinicId, $id);
+            $hasSettlementEntries = $payments !== [];
+            $settled = 0.0;
+            foreach ($payments as $payment) {
+                $settled += in_array($payment['type'], ['refund', 'void'], true)
+                    ? -(float) $payment['amount'] : (float) $payment['amount'];
+            }
+            $expensePaymentState = $this->buildExpensePaymentState(
+                $totalAmount, $exchangeRate, $before, $hasSettlementEntries ? $settled : null
+            );
+            if (!$hasSettlementEntries && (float) $before['amount_paid'] > 0) {
+                // Legacy payment history has no receipt ledger to reconstruct it from.
+                if (\App\Services\FinanceBookedCurrency::changesMoney($before, $update)
+                    || $expensePaymentState['due_date'] !== $before['due_date']) {
+                    throw new \DomainException(lang('Finance.settlementConflictHelp'));
+                }
+            } else {
+                $update += $expensePaymentState;
+            }
+            $newReceipt = !$hasSettlementEntries && !(float) $before['amount_paid'] && $expensePaymentState['amount_paid'] > 0;
+            $update['transaction_date'] = $this->resolveFinanceTransactionDate(
+                $this->normalizePostedDateOnly('transaction_date') ?: $before['transaction_date'], $before['paid_date']
+            );
+            $initialReceiptId = null;
+            if (\App\Services\FinanceBookedCurrency::changesMoney($before, $update)
+                || $newReceipt) {
+                $this->requireBookingCurrency($clinicId, $id, $baseCurrency);
+            }
             if (!$this->financeModel->update($id, $update)) {
                 $this->db->transRollback();
                 return redirect()->back()->withInput()->with('error', implode(', ', $this->financeModel->errors()));
             }
 
-            if (!$hasSettlementEntries) {
-                $this->financePaymentModel->where('clinic_id', $clinicId)
-                    ->where('finance_id', $id)
-                    ->delete();
-
-                if (($expensePaymentState['amount_paid'] ?? 0) > 0) {
-                    $paymentData = [
-                        'finance_id' => $id,
-                        'amount' => (float) $expensePaymentState['amount_paid'],
-                        'type' => 'payment',
-                        'payment_method' => $update['payment_method'],
-                        'liquidity_account' => $this->resolveExpenseOutgoingLiquidityAccount((string) $update['payment_method']),
-                        'payment_date' => $expensePaymentState['paid_date'] ?: date('Y-m-d'),
-                        'notes' => 'Initial expense settlement',
-                        'created_by' => $this->resolveActorUserId(),
-                    ];
-                    if ($this->supportsFinancePaymentExchangeFields()) {
-                        $paymentData['currency'] = $update['currency'];
-                        $paymentData['amount_original'] = round(((float) $expensePaymentState['amount_paid']) / max(0.0001, (float) $update['exchange_rate']), 2);
-                        $paymentData['exchange_rate'] = $update['exchange_rate'];
-                    }
-                    if (!$this->financePaymentModel->insert($paymentData)) {
-                        $this->db->transRollback();
-                        return redirect()->back()->withInput()->with('error', 'Failed to record the initial expense payment.');
-                    }
+            if ($newReceipt) {
+                $paymentData = [
+                    'finance_id' => $id,
+                    'amount' => (float) $expensePaymentState['amount_paid'],
+                    'type' => 'payment',
+                    'payment_method' => $update['payment_method'],
+                    'liquidity_account' => $this->resolveExpenseOutgoingLiquidityAccount((string) $update['payment_method']),
+                    'payment_date' => $expensePaymentState['paid_date'] ?: date('Y-m-d'),
+                    'notes' => 'Initial expense settlement',
+                    'created_by' => $this->resolveActorUserId(),
+                ];
+                if ($this->supportsFinancePaymentExchangeFields()) {
+                    $paymentData['currency'] = $update['currency'];
+                    $paymentData['amount_original'] = round(((float) $expensePaymentState['amount_paid']) / (float) $update['exchange_rate'], 2);
+                    $paymentData['exchange_rate'] = $update['exchange_rate'];
                 }
+                if (!$this->financePaymentModel->insert($paymentData)) {
+                    $this->db->transRollback();
+                    return redirect()->back()->withInput()->with('error', lang('Finance.expenseSaveFailed'));
+                }
+                $initialReceiptId = $this->insertedReceiptId();
             }
 
             $attachmentFile = $this->request->getFile('attachment');
@@ -1726,32 +2534,47 @@ class Finance extends BaseController
                 $financeRecord = $this->financeModel->find($id) ?: ['id' => $id, 'paid_date' => ($expensePaymentState['paid_date'] ?: date('Y-m-d'))];
                 $archiveName = $this->generateFinanceArchiveName($financeRecord, (int) $clinicId, 'attachment', $attachmentFile);
                 $this->attachmentModel->supersedePrevious($clinicId, 'finance', $id, 'attachment');
-                $this->storageService->store($attachmentFile, $clinicId, 'finance', $id, 'attachment', [
+                $this->storageService->storeInTransaction($this->db, $attachmentFile, $clinicId, 'finance', $id, 'attachment', [
                     'display_name' => $archiveName,
-                ]);
+                ], $undoUpload);
             }
 
-            $this->syncFinanceSettlementStatus($id, $clinicId);
+            if (($hasSettlementEntries || $newReceipt) && !$this->syncFinanceSettlementStatus($id, $clinicId)) {
+                throw new \RuntimeException('Unable to synchronize expense settlement.');
+            }
 
-            $this->activityLogger->logFinanceActivity(
+            $after = $this->lockOwnedFinanceRow($clinicId, $id);
+            $fields = array_flip(FinanceHistoryAudit::DOCUMENT_FIELDS);
+            if (!$this->activityLogger->logFinanceActivity(
                 'update',
                 $id,
-                "Expense transaction updated for " . ($update['counterparty_name'] ?: 'counterparty')
-            );
+                "Expense transaction updated for " . ($update['counterparty_name'] ?: 'counterparty'),
+                ['receipt_id' => $initialReceiptId, 'booked_currency' => $initialReceiptId ? $baseCurrency : null,
+                    'finance_before' => array_intersect_key($before, $fields),
+                    'finance_after' => array_intersect_key($after ?? [], $fields)]
+                    + ($initialReceiptId ? FinanceHistoryAudit::initialExpense($paymentData, $baseCurrency, $update) : [])
+            )) { throw new \RuntimeException('Failed to record expense update audit.'); }
 
             if ($this->db->transStatus() === false) {
-                $this->db->transRollback();
-                return redirect()->back()->withInput()->with('error', 'Failed to update expense.');
+                $this->rollbackFinanceUpload($undoUpload ?? null);
+                return redirect()->back()->withInput()->with('error', lang('Finance.expenseSaveFailed'));
             }
-            $this->db->transCommit();
+            $this->settlementRequests()->complete($requestClaim);
+            $undoUpload = null;
+            if(!$this->db->transCommit())throw new \RuntimeException('Failed to commit expense update.');
 
             $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['finance', 'finance/payables', 'inventory/suppliers']);
             return $this->redirectAfterWorkflow($returnTo ?: 'finance/' . $id, ['finance', 'finance/payables', 'inventory/suppliers'])
-                ->with('success', 'Expense updated successfully.');
+                ->with('success', lang('Studio.noticeExpenseUpdated'));
+        } catch (\App\Services\FinanceSettlementConflict $e) {
+            $this->rollbackFinanceUpload($undoUpload ?? null);
+            if($this->request->isAJAX())return $this->settlementConflict($e);
+            return redirect()->back()->withInput()->with('error',lang('Finance.settlementConflictHelp'));
         } catch (\Throwable $e) {
-            $this->db->transRollback();
-            log_message('error', 'Expense update failed: ' . $e->getMessage());
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
+            $this->rollbackFinanceUpload($undoUpload ?? null);
+            log_message('error', 'EXPENSE_UPDATE_FAILED');
+            $message = $this->editFailureMessage($e);
+            return redirect()->back()->withInput()->with('error', $message);
         }
     }
 
@@ -1766,56 +2589,43 @@ class Finance extends BaseController
                 return redirect()->to('/clinic/select');
             }
 
-            $finance = $this->financeModel->findByClinic($clinicId, $id);
-
-            if (!$finance) {
+            $actorId = $this->resolveActorUserId();
+            if ($actorId <= 0) {
                 if ($this->request->isAJAX()) {
-                    return $this->response->setJSON(['success' => false, 'message' => 'Financial transaction not found']);
-                } else {
-                    return redirect()->back()->with('error', 'Financial transaction not found');
+                    return $this->response->setStatusCode(401)->setJSON(['success' => false, 'message' => 'Authentication required.']);
                 }
+                return redirect()->to('/login');
             }
 
-            if ($this->financeModel->delete($id)) {
-                // Get patient name for the activity log (scoped)
-                $patient = $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id']);
-                $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
+            $this->financeMutationService->deleteUnused((int) $clinicId, [$id], $actorId);
 
-                // Calculate total amount for the activity log
-                $totalAmount = floatval($finance['amount']) - floatval($finance['discount_amount'] ?? 0) + floatval($finance['tax_amount'] ?? 0);
-
-                // Log the finance deletion activity
-                $this->activityLogger->logFinanceActivity(
-                    'delete',
-                    $id,
-                    "Financial transaction deleted for {$patientName} - {$finance['transaction_type']} of " . settings()->getCurrencySymbol() . number_format($totalAmount, 2)
-                );
-
-                if ($this->request->isAJAX()) {
-                    return $this->response->setJSON(['success' => true, 'message' => 'Financial transaction has been deleted successfully!']);
-                } else {
-                    $returnTo = $this->sanitizeInternalReturnTo(
-                        (string) ($this->request->getPost('return_to') ?: $this->request->getGet('return_to')),
-                        ['patient', 'patients', 'finance']
-                    );
-                    if ($returnTo) {
-                        return redirect()->to(base_url($returnTo))->with('success', 'Financial transaction has been deleted successfully!');
-                    }
-                    return redirect()->to(base_url('finance'))->with('success', 'Financial transaction has been deleted successfully!');
-                }
-            } else {
-                if ($this->request->isAJAX()) {
-                    return $this->response->setJSON(['success' => false, 'message' => 'Failed to delete transaction. Please try again.']);
-                } else {
-                    return redirect()->back()->with('error', 'Failed to delete transaction. Please try again.');
-                }
-            }
-        } catch (\Exception $e) {
-            log_message('error', 'Exception in delete - ID: ' . $id . ', Error: ' . $e->getMessage());
             if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'An error occurred: ' . $e->getMessage()]);
+                return $this->response->setJSON(['success' => true, 'message' => 'Financial transaction has been deleted successfully!']);
             } else {
-                return redirect()->back()->with('error', 'An error occurred: ' . $e->getMessage());
+                $returnTo = $this->sanitizeInternalReturnTo(
+                    (string) ($this->request->getPost('return_to') ?: $this->request->getGet('return_to')),
+                    ['patient', 'patients', 'finance']
+                );
+                if ($returnTo) {
+                    return redirect()->to(base_url($returnTo))->with('success', lang('Studio.noticeTransactionDeleted'));
+                }
+                return redirect()->to(base_url('finance'))->with('success', lang('Studio.noticeTransactionDeleted'));
+            }
+        } catch (\DomainException $e) {
+            $message = $e->getMessage();
+            if (str_contains($message, 'not found')) {
+                $message = 'Financial transaction not found';
+            }
+            if ($this->request->isAJAX()) {
+                return $this->response->setJSON(['success' => false, 'message' => $message]);
+            }
+            return redirect()->back()->with('error', $message);
+        } catch (\Throwable $e) {
+            log_message('error', 'FINANCE_DELETE_FAILED');
+            if ($this->request->isAJAX()) {
+                return $this->response->setJSON(['success' => false, 'message' => 'Failed to delete transaction. Please try again.']);
+            } else {
+                return redirect()->back()->with('error', 'Failed to delete transaction. Please try again.');
             }
         }
     }
@@ -1828,32 +2638,31 @@ class Finance extends BaseController
         }
         $this->requireFinanceReportsFeature((int) $clinicId);
 
-        $startDate = $this->normalizeDateOnly($this->request->getGet('start_date')) ?? date('Y-m-01');
-        $endDate = $this->normalizeDateOnly($this->request->getGet('end_date')) ?? date('Y-m-d');
-        if ($startDate > $endDate) {
-            [$startDate, $endDate] = [$endDate, $startDate];
-        }
+        [$startDate, $endDate] = $this->financeOverviewPeriod();
 
         $ledger = $this->buildFinancialLedger((int) $clinicId, $startDate, $endDate);
-        $stats = $this->summarizeCashReport($ledger['rows']);
+        $eventQuery = $this->cashEventQuery();
+        $eventDirection = $this->cashEventDirection();
+        $eventSize = (int) $this->request->getGet('event_size');
+        $eventSize = in_array($eventSize, [25, 50, 100], true) ? $eventSize : 100;
+        $events = \App\Services\FinanceCashReadService::filterEvents($ledger['rows'], $eventQuery, $eventDirection);
+        $eventCount = count($events);
+        $eventPage = max(1, min((int) ceil($eventCount / $eventSize), (int) $this->request->getGet('event_page')));
+        $stats = $this->summarizeLedgerCashReport($ledger);
         $monthlyRevenue = $this->buildMonthlyCollectionsSeries($ledger['rows'], $startDate, $endDate);
-        $arAgingDetail = $this->getHistoricalAccountsReceivableAgingDetail((int) $clinicId, $endDate, 100);
-        $arAgingSummary = $this->summarizeAccountsReceivableBuckets($arAgingDetail, $endDate);
-        $apAgingDetail = $this->financeModel->getAccountsPayableAgingDetailByClinic((int) $clinicId, $endDate, 100);
+        $arPage = max(1, min(1000000, (int) $this->request->getGet('ar_page')));
+        $apPage = max(1, min(1000000, (int) $this->request->getGet('ap_page')));
+        $arAgingDetail = $this->financeModel->getAccountsReceivableAgingDetailByClinic((int) $clinicId, $endDate, 100, ($arPage - 1) * 100);
+        $arAgingSummary = $this->financeModel->getAccountsReceivableAgingSummaryByClinic((int) $clinicId, $endDate);
+        $apAgingDetail = $this->financeModel->getAccountsPayableAgingDetailByClinic((int) $clinicId, $endDate, 100, ($apPage - 1) * 100);
         $apAgingSummary = $this->financeModel->getAccountsPayableAgingSummaryByClinic((int) $clinicId, $endDate);
-        $providerPayoutStats = $this->providerPayoutModel->getStatsByClinic((int) $clinicId, null, $endDate);
-        $treasuryMovement = $this->financeTreasuryService->summarizeMovement($ledger['treasury_rows']);
-        $treasuryClosing = $this->financeTreasuryService->summarizeClosingBalances(
-            $this->buildFinancialLedger((int) $clinicId, null, $endDate)['treasury_rows']
+        $providerPayoutStats = $this->providerPayoutModel->getClosingBalancesByClinic((int) $clinicId, $endDate);
+        $treasuryMovement = $this->financeTreasuryService->summarizeMovement(
+            $ledger['treasury_rows'], $ledger['summary']['undated_expense_accounts']
         );
 
-        $moneyIn = (float) ($stats['gross_collections'] ?? 0);
-        $moneyOut = (float) (($stats['refunds_total'] ?? 0) + ($stats['expenses_paid'] ?? 0) + ($stats['provider_paid_cash_total'] ?? 0));
-        $customersOweUs = (float) ($arAgingSummary['total_balance_due'] ?? 0);
-        $expensePayables = (float) ($apAgingSummary['total_balance_due'] ?? 0);
-        $providerPayables = (float) ($providerPayoutStats['total_provider_balance'] ?? 0);
-        $weOweOthers = $expensePayables + $providerPayables;
-        $netPosition = $moneyIn - $moneyOut + $customersOweUs - $weOweOthers;
+        $treasuryMovement = \App\Services\ProviderCurrencySummary::guardBaseSummary($treasuryMovement, $ledger['treasury_rows']);
+        $overview = $this->buildOwnerOverview((int) $clinicId, $endDate, $ledger, $arAgingSummary, $apAgingSummary, $providerPayoutStats);
 
         $data = [
             'title' => 'Financial Reports',
@@ -1861,31 +2670,246 @@ class Finance extends BaseController
             'end_date' => $endDate,
             'stats' => $stats,
             'treasury_movement' => $treasuryMovement,
-            'treasury_closing' => $treasuryClosing,
+            'treasury_closing' => $overview['treasury_closing'],
             'liquidity_account_labels' => $this->getLiquidityAccountOptions(),
             'monthly_revenue_labels' => $monthlyRevenue['labels'],
             'monthly_revenue_values' => $monthlyRevenue['values'],
-            'ledger_rows' => $ledger['rows'],
+            'ledger_rows' => array_slice($events, ($eventPage - 1) * $eventSize, $eventSize),
+            'event_query' => $eventQuery,
+            'event_direction' => $eventDirection,
+            'event_count' => $eventCount,
+            'event_page' => $eventPage,
+            'event_size' => $eventSize,
             'ledger_summary' => $ledger['summary'],
+            'can_export_finance' => $this->planGuard->isFeatureEnabled((int) $clinicId, 'exports.enabled', false),
+            'aging_pages' => ['ar' => $arPage, 'ap' => $apPage],
             'ar_aging_summary' => $arAgingSummary,
             'ar_aging_detail' => $arAgingDetail,
             'ap_aging_summary' => $apAgingSummary,
             'ap_aging_detail' => $apAgingDetail,
-            'owner_summary' => [
-                'money_in' => round($moneyIn, 2),
-                'money_out' => round($moneyOut, 2),
-                'customers_owe_us' => round($customersOweUs, 2),
-                'we_owe_others' => round($weOweOthers, 2),
-                'expense_payables' => round($expensePayables, 2),
-                'provider_payables' => round($providerPayables, 2),
-                'net_position' => round($netPosition, 2),
-                'as_of_date' => $endDate,
-            ],
+            'owner_summary' => $overview['owner_summary'],
             'currency_position' => settings()->get('currency_position', 'before'),
             'currency_symbol' => settings()->getCurrencySymbol()
         ];
 
         return $this->view('finance/reports', $data);
+    }
+
+    private function statementData(bool $lookup = false, bool $interactive = false, ?callable $emit = null): array
+    {
+        $clinic = (int) session()->get('active_clinic_id');
+        if ($clinic <= 0 || !$this->hasActorPermission('finance', 'view')) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $read = function (string $key): string {
+            $value = $this->request->getGet($key);
+            if ($value !== null && (!is_string($value) || str_contains($value, "\0"))) {
+                throw new \CodeIgniter\Exceptions\PageNotFoundException(lang('Finance.statementInvalidFilters'));
+            }
+            return $value ?? '';
+        };
+        $kind = $read('kind');
+        if ($kind === '') {
+            $kind = 'patient';
+        }
+        $accountId = $read('account');
+        $currency = $read('currency');
+        $query = mb_substr(trim($read('q')), 0, 100);
+        $start = $read('start_date');
+        $end = $read('end_date');
+        $through = $end !== '' ? $end : '9999-12-31';
+        $accountPage = max(1, min(1000000, (int) $this->request->getGet('account_page')));
+        $pageSize = FinanceStatementReadService::PAGE_SIZE;
+        $validDate = static function (string $date): bool {
+            $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+            return $day && $day->format('Y-m-d') === $date;
+        };
+        $salaryKey = $kind === 'salary'
+            && preg_match('/^salary-(\d{4}-\d{2}-\d{2})-([1-9]\d*)(?:-([a-f0-9]{64}))?$/D', $accountId, $anchor)
+            && $validDate($anchor[1]) && $anchor[1] >= '1000-01-01';
+        $employeeDirectory = new \App\Services\FinanceEmployeePayees($this->db);
+        if (!in_array($kind, ['patient', 'supplier', 'provider', 'salary', 'employee'], true)
+            || ($kind === 'employee' && !$employeeDirectory->ready())
+            || ($accountId !== '' && !$salaryKey && !ctype_digit($accountId))
+            || ($currency !== '' && ($kind !== 'provider' || !preg_match('/^(?:[A-Z]{3}|UNKNOWN)$/D', $currency)))
+            || ($start !== '' && (!$validDate($start) || $start < '1000-01-01'))
+            || !$validDate($through) || $through < '1000-01-01' || $start > $through) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException(lang('Finance.statementInvalidFilters'));
+        }
+        $service = new \App\Services\FinanceStatementReadService($this->db);
+        $opening = $kind === 'salary' && $start > '1000-01-01'
+            ? (new \DateTimeImmutable($start))->modify('-1 day')->format('Y-m-d') : null;
+        if ($lookup) {
+            $size = 5;
+            $page = max(1, min(1000000, (int) $this->request->getGet('page')));
+            $matches = $service->accounts($clinic, $kind, $query, asOf: $through,
+                offset: ($page - 1) * $size, limit: $size + 1, opening: $opening);
+            return [
+                'results' => array_map(static fn(array $row): array => [
+                    'id' => $row['key'] ?? (int) $row['id'],
+                    'text' => $row['name'] . ' · ' . ($row['code'] ?? '#' . $row['id']),
+                ], array_slice($matches, 0, $size)),
+                'pagination' => ['more' => count($matches) > $size],
+            ];
+        }
+        $account = $statement = null;
+        $scope = $kind === 'salary' ? '' : 0;
+        $base = null;
+        if ($accountId !== '') {
+            $selection = $service->selectedStatement($clinic, $kind, $salaryKey ? (int) $anchor[2] : (int) $accountId,
+                $salaryKey ? $anchor[1] : null, $start, $through, $interactive && $this->hasActorPermission('finance', 'edit'),
+                $interactive ? (int) $read('page') : null, (int) $read('event_page'), $currency, $emit, $anchor[3] ?? null);
+            if (!$selection && isset($anchor[3])) {
+                return ['stale_salary' => true];
+            }
+            if (!$selection) {
+                throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            }
+            ['account' => $account, 'scope' => $scope, 'base' => $base, 'statement' => $statement] = $selection;
+            $accountId = $account['key'] ?? $accountId;
+        }
+        $statementCurrencies = $statement['currencies'] ?? [];
+
+        $accounts = $account ? [] : $service->accounts($clinic, $kind, $query, asOf: $through,
+            offset: ($accountPage - 1) * $pageSize, limit: $pageSize + 1, opening: $opening);
+        return [
+            'page_size' => $pageSize,
+            'account_page' => $accountPage,
+            'has_more_accounts' => count($accounts) > $pageSize,
+            'title' => lang('Finance.accountStatements'),
+            'statement_currency' => $currency,
+            'statement_currencies' => $statementCurrencies,
+            'kind' => $kind,
+            'q' => $query,
+            'start' => $start,
+            'end' => $end,
+            'account' => $account,
+            'account_scope' => $scope,
+            'accounts' => array_slice($accounts, 0, $pageSize),
+            'filters' => ['kind' => $kind, 'account' => $accountId, 'q' => $query, 'start_date' => $start, 'end_date' => $end, 'currency' => $currency],
+            'statement' => $statement,
+            'base_currency' => $base,
+            'can_export_statement' => $this->hasActorPermission('finance', 'export')
+                && $this->planGuard->isFeatureEnabled($clinic, 'exports.enabled', false),
+            'can_access_finance_reports' => $this->canAccessFinanceReports($clinic),
+            'has_employee_statements' => $employeeDirectory->ready()
+                && ($employeeDirectory->writable() || $employeeDirectory->hasAssociations($clinic)),
+            'can_manage_employees' => $employeeDirectory->writable() && $this->hasActorPermission('finance', 'edit'),
+        ];
+    }
+
+    private function reselectSalary()
+    {
+        return redirect()->to('finance/statements?kind=salary')->with('salary_reselect', lang('Finance.statementSalaryReselect'));
+    }
+
+    public function statements()
+    {
+        if ($this->request->getGet('lookup') === 'accounts') {
+            return $this->response->noCache()->setJSON($this->statementData(true));
+        }
+        $data = $this->statementData(interactive: true);
+        if (!empty($data['stale_salary'])) { return $this->reselectSalary(); }
+        $data['page'] = $data['statement']['rows_page'] ?? 1;
+        $data['event_page'] = $data['statement']['events_page'] ?? 1;
+        $data['current_settlements'] = $data['statement']['current_settlements'] ?? [];
+        return $this->view('finance/statements', $data);
+    }
+
+    public function printStatement()
+    {
+        $print = new \App\Services\FinanceStatementPrint();
+        $data = $this->statementData(emit: $print->append(...));
+        if (!empty($data['stale_salary'])) { return $this->reselectSalary(); }
+        if (!$data['account']) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        return $print->render($data);
+    }
+
+    public function exportStatement()
+    {
+        $clinic = (int) session()->get('active_clinic_id');
+        if ($clinic <= 0 || !$this->hasActorPermission('finance', 'view') || !$this->hasActorPermission('finance', 'export')
+            || !$this->planGuard->isFeatureEnabled($clinic, 'exports.enabled', false)) {
+            return $this->response->setStatusCode(403);
+        }
+        $safe = static fn(string $text): string => preg_match('/^\s*[=+\-@]|^[\t\r\n]/u', $text) ? "'" . $text : $text;
+        $amount = static fn(?float $value): string => $value === null
+            ? lang('Finance.historicalBalanceUnavailable') : number_format($value, 2, '.', '');
+        // Stage in private temporary files. No response is sent until every batch,
+        // the snapshot commit and the final write have all succeeded.
+        $csv = tmpfile();
+        $detail = tmpfile();
+        $line = fopen('php://memory', 'w+');
+        if (!$csv || !$detail || !$line) {
+            throw new \RuntimeException('Statement export storage unavailable.');
+        }
+        $write = static function ($stream, array $fields) use ($line): void {
+            if (!rewind($line) || !ftruncate($line, 0)
+                || ($length = fputcsv($line, $fields, ',', '"', '')) === false
+                || !rewind($line) || stream_copy_to_stream($line, $stream) !== $length) {
+                throw new \RuntimeException('Statement export write failed.');
+            }
+        };
+        $eventsStarted = false;
+        $emit = static function (string $section, array $batch) use ($detail, $write, $safe, $amount, &$eventsStarted): void {
+            if ($section === 'rows') {
+                foreach ($batch as $row) {
+                    $write($detail, [$safe($row['reference'] ?? ''), $row['document_date'], $row['currency'] === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $row['currency'],
+                        $amount($row['opening']), $amount($row['movement']), $amount($row['closing'])]);
+                }
+                return;
+            }
+            if (!$eventsStarted) {
+                $eventsStarted = true;
+                $write($detail, []);
+                $write($detail, [
+                    lang('Finance.transactionId'), lang('Finance.date'), lang('Finance.type'),
+                    lang('Finance.statementBaseMovement'), lang('Finance.bookedCurrency'),
+                    lang('Finance.statementOriginalAmount'), lang('Finance.currency'),
+                ]);
+            }
+            foreach ($batch as $event) {
+                $write($detail, [
+                    $safe($event['reference']),
+                    $event['report_date'],
+                    lang('Finance.' . ($event['event_type'] === 'provider_payout_payment' ? 'providerPayout' : $event['event_type'])),
+                    $amount($event['signed_amount_base']),
+                    $event['base_currency'] === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $event['base_currency'],
+                    $amount($event['amount_original']),
+                    $event['currency'] === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $event['currency'],
+                ]);
+            }
+        };
+        $data = $this->statementData(emit: $emit);
+        if (!empty($data['stale_salary'])) { return $this->reselectSalary(); }
+        if (!$data['account']) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $emit('events', []);
+        if (fwrite($csv, "\xEF\xBB\xBF") !== 3) {
+            throw new \RuntimeException('Statement export header failed.');
+        }
+        $write($csv, [lang('Finance.accountStatements'), $safe($data['account']['name']), $data['start'], $data['end'], $data['statement_currency']]);
+        if ($data['statement']['undated_expense_cash']) {
+            $write($csv, [lang('Finance.undatedExpenseCash')]);
+        }
+        $balanceLabels = array_map(static fn(string $key): string => lang('Finance.statement' . $key), ['Opening', 'Movement', 'Closing']);
+        $write($csv, [lang('Finance.currency'), ...$balanceLabels]);
+        foreach ($data['statement']['totals'] as $currency => $values) {
+            $write($csv, [$currency === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $currency, ...array_map($amount, array_values($values))]);
+        }
+        $write($csv, []);
+        $write($csv, [lang('Finance.transactionId'), lang('Finance.transactionDate'), lang('Finance.currency'), ...$balanceLabels]);
+        $size = ftell($detail);
+        if ($size === false || !rewind($detail) || stream_copy_to_stream($detail, $csv) !== $size || !fflush($csv)) {
+            throw new \RuntimeException('Statement export incomplete.');
+        }
+        // CI sends file downloads after the controller returns. Retain the handle until shutdown.
+        register_shutdown_function(static fn() => fclose($csv));
+        return $this->response->download(stream_get_meta_data($csv)['uri'], null)
+            ->setFileName('account-statement.csv')->setContentType('text/csv');
     }
 
     public function transfers()
@@ -1919,29 +2943,23 @@ class Finance extends BaseController
 
         $asOfDate = $this->normalizeDateOnly($this->request->getGet('as_of')) ?? date('Y-m-d');
         $rows = $this->financeModel->getAccountsPayableAgingDetailByClinic((int) $clinicId, $asOfDate, 500);
+        $actions = (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, array_column($rows, 'id'));
+        foreach ($rows as $key => $row) {
+            $rows[$key]['can_record_payment'] = $actions[$row['id']] ?? false;
+        }
         $agingSummary = $this->financeModel->getAccountsPayableAgingSummaryByClinic((int) $clinicId, $asOfDate);
 
         $summary = [
-            'open_count' => count($rows),
-            'open_balance' => 0.0,
-            'document_total' => 0.0,
-            'overdue_count' => 0,
-            'overdue_balance' => 0.0,
+            'open_count' => $agingSummary['expense_count'],
+            'open_balance' => $agingSummary['total_balance_due'],
+            'overdue_count' => $agingSummary['overdue_count'],
+            'overdue_balance' => $agingSummary['overdue_balance'],
         ];
-
-        foreach ($rows as $row) {
-            $balance = (float) ($row['balance_due'] ?? 0);
-            $summary['open_balance'] += $balance;
-            $summary['document_total'] += (float) ($row['total_amount'] ?? 0);
-            if ((int) ($row['days_past_due'] ?? 0) > 0) {
-                $summary['overdue_count']++;
-                $summary['overdue_balance'] += $balance;
-            }
-        }
 
         return $this->view('finance/payables', [
             'title' => 'Supplier Payables',
             'as_of_date' => $asOfDate,
+            'historical_date' => $asOfDate !== date('Y-m-d'),
             'rows' => $rows,
             'summary' => $summary,
             'aging_summary' => $agingSummary,
@@ -1967,9 +2985,12 @@ class Finance extends BaseController
             'transfer_type' => 'required|in_list[cash_deposit_to_bank,bank_withdrawal_to_safe,check_deposit_to_bank,internal_transfer]',
         ];
         if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
+        if (!FinanceWebMoney::valid($this->request->getPost('amount'))) {
+            return redirect()->back()->withInput()->with('error', lang('Finance.twoDecimalAmount'));
+        }
         $from = (string) $this->request->getPost('from_account');
         $to = (string) $this->request->getPost('to_account');
         if ($from === $to) {
@@ -1991,367 +3012,86 @@ class Finance extends BaseController
             return redirect()->back()->withInput()->with('error', implode(', ', $this->financeLiquidityTransferModel->errors()));
         }
 
-        return redirect()->to(base_url('finance/transfers'))->with('success', 'Treasury transfer recorded successfully.');
+        return redirect()->to(base_url('finance/transfers'))->with('success', lang('Studio.noticeTransferRecorded'));
+    }
+
+    private function cashEventQuery(): string
+    {
+        $query = $this->request->getGet('event_q');
+        return is_string($query) ? mb_substr(trim($query), 0, 120) : '';
+    }
+
+    private function cashEventDirection(): string
+    {
+        $direction = $this->request->getGet('event_direction');
+        return in_array($direction, ['in', 'out'], true) ? $direction : '';
     }
 
     private function buildFinancialLedger(int $clinicId, ?string $startDate, string $endDate): array
     {
-        $baseCurrency = settings()->get('currency', 'ILS');
-        $directReportDateExpr = "CASE WHEN f.transaction_type = 'expense' THEN COALESCE(f.paid_date, f.transaction_date, DATE(f.created_at)) ELSE " . $this->financeDocumentDateExpr('f') . " END";
-        $financeAmountExpr = $this->db->fieldExists('total_amount', 'finances')
-            ? 'f.total_amount'
-            : '(f.amount - COALESCE(f.discount_amount, 0) + COALESCE(f.tax_amount, 0))';
-        $rows = [];
+        return (new \App\Services\FinanceCashReadService($this->db))->ledger($clinicId, $startDate, $endDate);
+    }
 
-        $financeRowsBuilder = $this->db->table('finances f')
-            ->select("
-                f.id,
-                f.transaction_id,
-                f.transaction_type,
-                f.payment_method,
-                f.liquidity_account,
-                f.payment_status,
-                f.description,
-                f.created_at,
-                f.paid_date,
-                f.transaction_date,
-                f.currency,
-                f.exchange_rate,
-                f.amount_original,
-                f.amount_paid,
-                f.counterparty_name,
-                f.expense_category,
-                f.amount,
-                f.discount_amount,
-                f.tax_amount,
-                (
-                    SELECT COUNT(*)
-                    FROM finance_payments fp_exists
-                    WHERE fp_exists.clinic_id = f.clinic_id
-                      AND fp_exists.finance_id = f.id
-                ) AS settlement_count,
-                {$financeAmountExpr} AS amount_base,
-                p.first_name AS patient_first_name,
-                p.last_name AS patient_last_name,
-                p.patient_id AS patient_number
-            ")
-            ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')
-            ->where('f.clinic_id', $clinicId)
-            ->whereIn('f.transaction_type', ['payment', 'refund', 'expense']);
-        if ($startDate !== null && $startDate !== '') {
-            $financeRowsBuilder = $financeRowsBuilder->where($directReportDateExpr . ' >= ' . $this->db->escape($startDate), null, false);
+    private function financeOverviewPeriod(): array
+    {
+        $today = new \DateTimeImmutable('now', new \DateTimeZone(settings()->get('timezone', 'Asia/Hebron')));
+        $start = $this->normalizeDateOnly($this->request->getGet('start_date')) ?? $today->format('Y-m-01');
+        $end = $this->normalizeDateOnly($this->request->getGet('end_date')) ?? $today->format('Y-m-d');
+        return $start <= $end ? [$start, $end] : [$end, $start];
+    }
+
+    /** Reports and the landing endpoint must apply the same missing-date rule. */
+    private function summarizeLedgerCashReport(array $ledger): array
+    {
+        $stats = $this->summarizeCashReport($ledger['rows']);
+        if ($ledger['summary']['undated_expense_cash']) {
+            foreach (['expenses_paid', 'net_clinic_cash', 'safe_cash_out', 'safe_cash_net', 'average_transaction'] as $key) {
+                $stats[$key] = null;
+            }
+            $stats['transaction_summary'] = [];
         }
-        $financeRows = $financeRowsBuilder
-            ->where($directReportDateExpr . ' <= ' . $this->db->escape($endDate), null, false)
-            ->orderBy($directReportDateExpr, 'DESC', false)
-            ->orderBy('f.id', 'DESC')
-            ->get()
-            ->getResultArray();
+        return $stats;
+    }
 
-        foreach ($financeRows as $row) {
-            $amountBase = isset($row['amount_base']) ? floatval($row['amount_base']) : 0.0;
-            $type = (string) ($row['transaction_type'] ?? '');
-            if ($type === 'expense') {
-                $settlementCount = (int) ($row['settlement_count'] ?? 0);
-                $legacyPaidAmount = round(floatval($row['amount_paid'] ?? 0), 2);
-                if ($settlementCount > 0 || $legacyPaidAmount <= 0) {
-                    continue;
+    /** One owner position, shared by Finance and Reports without changing their access rules. */
+    private function buildOwnerOverview(int $clinicId, string $endDate, array $ledger, array $arAgingSummary, array $apAgingSummary, array $providerPayoutStats): array
+    {
+        $closingLedger = $this->buildFinancialLedger((int) $clinicId, null, $endDate);
+        $treasuryClosing = $this->financeTreasuryService->summarizeClosingBalances(
+            $closingLedger['treasury_rows'], $closingLedger['summary']['undated_expense_accounts']
+        );
+        $treasuryClosing = \App\Services\ProviderCurrencySummary::guardBaseSummary($treasuryClosing, $closingLedger['treasury_rows']);
+
+        $moneyIn = $ledger['summary']['inflow_total'];
+        $moneyOut = $ledger['summary']['outflow_total'];
+        $customersOweUs = $arAgingSummary['total_balance_due'];
+        $expensePayables = $apAgingSummary['total_balance_due'];
+        $providerCompatible = \App\Services\ProviderCurrencySummary::baseCompatible($providerPayoutStats, (string) settings()->get('currency', 'ILS'));
+        $providerPayables = $providerCompatible ? $providerPayoutStats['total_provider_balance'] : null;
+        $weOweOthers = $providerPayables !== null && $expensePayables !== null ? $expensePayables + $providerPayables : null;
+        $clinicOwesByCurrency = null;
+        if ($expensePayables !== null && empty($providerPayoutStats['unknown_count'])) {
+            $baseCurrency = \App\Services\ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
+            if ($baseCurrency !== 'UNKNOWN') {
+                $clinicOwesByCurrency = [$baseCurrency => $expensePayables];
+                foreach ($providerPayoutStats['currency_buckets'] as $currency => $bucket) {
+                    $clinicOwesByCurrency[$currency] = ($clinicOwesByCurrency[$currency] ?? 0)
+                        + $bucket['total_provider_balance'];
                 }
-                $amountBase = min($amountBase, $legacyPaidAmount);
-            }
-            $signedAmount = in_array($type, ['refund', 'expense'], true) ? -$amountBase : $amountBase;
-            $patientName = trim((string) (($row['patient_first_name'] ?? '') . ' ' . ($row['patient_last_name'] ?? '')));
-            $reportDate = $type === 'expense'
-                ? (!empty($row['paid_date']) ? (string) $row['paid_date'] : (!empty($row['transaction_date']) ? (string) $row['transaction_date'] : substr((string) ($row['created_at'] ?? ''), 0, 10)))
-                : (!empty($row['transaction_date']) ? (string) $row['transaction_date'] : (!empty($row['paid_date']) ? (string) $row['paid_date'] : substr((string) ($row['created_at'] ?? ''), 0, 10)));
-
-            $rows[] = [
-                'finance_id' => (int) ($row['id'] ?? 0),
-                'provider_payout_id' => null,
-                'event_source' => 'direct_transaction',
-                'source_label' => 'Direct transaction',
-                'event_type' => $type,
-                'event_at' => $reportDate . ' 00:00:00',
-                'report_date' => $reportDate,
-                'created_at' => (string) ($row['created_at'] ?? ''),
-                'reference' => (string) ($row['transaction_id'] ?? ('F-' . $row['id'])),
-                'patient_label' => $patientName !== '' ? $patientName : null,
-                'patient_number' => $row['patient_number'] ?? null,
-                'counterparty' => $row['counterparty_name'] ?? null,
-                'payment_method' => $row['payment_method'] ?? null,
-                'liquidity_account' => $row['liquidity_account'] ?? null,
-                'payment_status' => $row['payment_status'] ?? null,
-                'notes' => $row['description'] ?? null,
-                'category' => $row['expense_category'] ?? null,
-                'currency' => $row['currency'] ?: $baseCurrency,
-                'exchange_rate' => floatval($row['exchange_rate'] ?? 1),
-                'amount_original' => isset($row['amount_original']) ? floatval($row['amount_original']) : null,
-                'amount_base' => $amountBase,
-                'signed_amount_base' => $signedAmount,
-            ];
-        }
-
-        $paymentFxSelect = $this->supportsFinancePaymentExchangeFields()
-            ? "
-                fp.currency AS settlement_currency,
-                fp.amount_original AS settlement_amount_original,
-                fp.exchange_rate AS settlement_exchange_rate,
-            "
-            : "
-                NULL AS settlement_currency,
-                NULL AS settlement_amount_original,
-                NULL AS settlement_exchange_rate,
-            ";
-
-        $invoicePaymentRowsBuilder = $this->db->table('finance_payments fp')
-            ->select("
-                fp.id,
-                fp.finance_id,
-                fp.type,
-                fp.payment_method,
-                fp.liquidity_account,
-                fp.payment_date,
-                fp.notes,
-                fp.amount,
-                f.transaction_type AS finance_transaction_type,
-                f.counterparty_name,
-                {$paymentFxSelect}
-                f.transaction_id AS invoice_transaction_id,
-                f.currency,
-                p.first_name AS patient_first_name,
-                p.last_name AS patient_last_name,
-                p.patient_id AS patient_number
-            ")
-            ->join('finances f', 'f.id = fp.finance_id AND f.clinic_id = fp.clinic_id', 'inner')
-            ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')
-            ->where('fp.clinic_id', $clinicId);
-        if ($startDate !== null && $startDate !== '') {
-            $invoicePaymentRowsBuilder = $invoicePaymentRowsBuilder->where('fp.payment_date >=', $startDate);
-        }
-        $invoicePaymentRows = $invoicePaymentRowsBuilder
-            ->where('fp.payment_date <=', $endDate)
-            ->whereIn('f.transaction_type', ['invoice', 'expense'])
-            ->whereIn('fp.type', ['payment', 'refund', 'void', 'adjustment'])
-            ->orderBy('fp.payment_date', 'DESC')
-            ->orderBy('fp.id', 'DESC')
-            ->get()
-            ->getResultArray();
-
-        foreach ($invoicePaymentRows as $row) {
-            $amountBase = floatval($row['amount'] ?? 0);
-            $type = (string) ($row['type'] ?? '');
-            $financeTransactionType = (string) ($row['finance_transaction_type'] ?? 'invoice');
-            $patientName = trim((string) (($row['patient_first_name'] ?? '') . ' ' . ($row['patient_last_name'] ?? '')));
-
-            if ($financeTransactionType === 'expense') {
-                $signedAmount = in_array($type, ['refund', 'void'], true) ? $amountBase : -$amountBase;
-                $normalizedType = 'expense';
-                $eventSource = 'expense_settlement';
-                $reference = (string) (($row['invoice_transaction_id'] ?? 'Expense') . ' / EXP-' . ($row['id'] ?? ''));
-                $counterparty = $row['counterparty_name'] ?? null;
-                $patientLabel = null;
-                $patientNumber = null;
-            } else {
-                $signedAmount = in_array($type, ['refund', 'void'], true) ? -$amountBase : $amountBase;
-                $normalizedType = $type === 'void' ? 'void' : $type;
-                $eventSource = 'invoice_settlement';
-                $reference = (string) (($row['invoice_transaction_id'] ?? 'Invoice') . ' / PMT-' . ($row['id'] ?? ''));
-                $counterparty = null;
-                $patientLabel = $patientName !== '' ? $patientName : null;
-                $patientNumber = $row['patient_number'] ?? null;
-            }
-
-            $rows[] = [
-                'finance_id' => (int) ($row['finance_id'] ?? 0),
-                'provider_payout_id' => null,
-                'event_source' => $eventSource,
-                'source_label' => $financeTransactionType === 'expense' ? 'Expense settlement' : 'Invoice settlement',
-                'event_type' => $normalizedType,
-                'event_at' => ((string) ($row['payment_date'] ?? '')) . ' 00:00:00',
-                'report_date' => (string) ($row['payment_date'] ?? ''),
-                'created_at' => ((string) ($row['payment_date'] ?? '')) . ' 00:00:00',
-                'reference' => $reference,
-                'patient_label' => $patientLabel,
-                'patient_number' => $patientNumber,
-                'counterparty' => $counterparty,
-                'payment_method' => $row['payment_method'] ?? null,
-                'liquidity_account' => $row['liquidity_account'] ?? null,
-                'payment_status' => null,
-                'notes' => $row['notes'] ?? null,
-                'category' => null,
-                'currency' => $row['settlement_currency'] ?: ($row['currency'] ?: $baseCurrency),
-                'exchange_rate' => floatval($row['settlement_exchange_rate'] ?? 1),
-                'amount_original' => isset($row['settlement_amount_original']) ? floatval($row['settlement_amount_original']) : null,
-                'amount_base' => $amountBase,
-                'signed_amount_base' => $signedAmount,
-            ];
-        }
-
-        $payoutPaymentRowsBuilder = $this->db->table('provider_payout_payments ppp')
-            ->select("
-                ppp.id,
-                ppp.provider_payout_id,
-                ppp.amount,
-                ppp.payment_method,
-                ppp.liquidity_account,
-                ppp.paid_date,
-                ppp.notes,
-                pp.provider_user_id,
-                pp.provider_name_snapshot,
-                f.transaction_id,
-                p.first_name AS patient_first_name,
-                p.last_name AS patient_last_name,
-                p.patient_id AS patient_number,
-                u.first_name AS provider_first_name,
-                u.last_name AS provider_last_name
-            ")
-            ->join('provider_payouts pp', 'pp.id = ppp.provider_payout_id AND pp.clinic_id = ppp.clinic_id', 'inner')
-            ->join('finances f', 'f.id = pp.finance_id AND f.clinic_id = pp.clinic_id', 'left')
-            ->join('patients p', 'p.id = pp.patient_id AND p.clinic_id = pp.clinic_id', 'left')
-            ->join('users u', 'u.id = pp.provider_user_id', 'left')
-            ->where('ppp.clinic_id', $clinicId);
-        if ($startDate !== null && $startDate !== '') {
-            $payoutPaymentRowsBuilder = $payoutPaymentRowsBuilder->where('ppp.paid_date >=', $startDate);
-        }
-        $payoutPaymentRows = $payoutPaymentRowsBuilder
-            ->where('ppp.paid_date <=', $endDate)
-            ->orderBy('ppp.paid_date', 'DESC')
-            ->orderBy('ppp.id', 'DESC')
-            ->get()
-            ->getResultArray();
-
-        foreach ($payoutPaymentRows as $row) {
-            $providerLabel = trim((string) (($row['provider_first_name'] ?? '') . ' ' . ($row['provider_last_name'] ?? '')));
-            if ($providerLabel === '') {
-                $providerLabel = (string) ($row['provider_name_snapshot'] ?? ('Provider #' . (string) ($row['provider_user_id'] ?? '0')));
-            }
-            $patientName = trim((string) (($row['patient_first_name'] ?? '') . ' ' . ($row['patient_last_name'] ?? '')));
-            $amountBase = floatval($row['amount'] ?? 0);
-
-            $rows[] = [
-                'finance_id' => (int) ($row['finance_id'] ?? 0),
-                'provider_payout_id' => (int) ($row['provider_payout_id'] ?? 0),
-                'event_source' => 'provider_payout_payment',
-                'source_label' => 'Provider payout',
-                'event_type' => 'provider_payout_payment',
-                'event_at' => ((string) ($row['paid_date'] ?? '')) . ' 00:00:00',
-                'report_date' => (string) ($row['paid_date'] ?? ''),
-                'created_at' => ((string) ($row['paid_date'] ?? '')) . ' 00:00:00',
-                'reference' => (string) (($row['transaction_id'] ?? 'Finance') . ' / PYP-' . ($row['id'] ?? '')),
-                'patient_label' => $patientName !== '' ? $patientName : null,
-                'patient_number' => $row['patient_number'] ?? null,
-                'counterparty' => $providerLabel,
-                'payment_method' => $row['payment_method'] ?? null,
-                'liquidity_account' => $row['liquidity_account'] ?? null,
-                'payment_status' => null,
-                'notes' => $row['notes'] ?? 'Provider payout cash payment',
-                'category' => 'provider_payout_cash',
-                'currency' => $baseCurrency,
-                'exchange_rate' => 1.0,
-                'amount_original' => null,
-                'amount_base' => $amountBase,
-                'signed_amount_base' => -$amountBase,
-            ];
-        }
-
-        $transferRowsBuilder = $this->db->table('finance_liquidity_transfers ft')
-            ->select('ft.*')
-            ->where('ft.clinic_id', $clinicId);
-        if ($startDate !== null && $startDate !== '') {
-            $transferRowsBuilder = $transferRowsBuilder->where('ft.transfer_date >=', $startDate);
-        }
-        $transferRows = $transferRowsBuilder
-            ->where('ft.transfer_date <=', $endDate)
-            ->orderBy('ft.transfer_date', 'DESC')
-            ->orderBy('ft.id', 'DESC')
-            ->get()
-            ->getResultArray();
-
-        foreach ($transferRows as $row) {
-            $amountBase = floatval($row['amount'] ?? 0);
-            $transferDate = (string) ($row['transfer_date'] ?? '');
-            $reference = 'TRF-' . (string) ($row['id'] ?? '0');
-            $routeReference = strtoupper((string) ($row['from_account'] ?? '')) . ' -> ' . strtoupper((string) ($row['to_account'] ?? ''));
-            $label = ucfirst(str_replace('_', ' ', (string) ($row['transfer_type'] ?? 'internal_transfer')));
-
-            $rows[] = [
-                'finance_id' => !empty($row['related_finance_id']) ? (int) $row['related_finance_id'] : 0,
-                'provider_payout_id' => null,
-                'event_source' => 'liquidity_transfer',
-                'source_label' => 'Liquidity transfer',
-                'event_type' => 'transfer_out',
-                'event_at' => $transferDate . ' 00:00:00',
-                'report_date' => $transferDate,
-                'created_at' => (string) ($row['created_at'] ?? ($transferDate . ' 00:00:00')),
-                'reference' => $reference,
-                'patient_label' => null,
-                'patient_number' => null,
-                'counterparty' => $routeReference,
-                'payment_method' => null,
-                'liquidity_account' => $row['from_account'] ?? null,
-                'payment_status' => null,
-                'notes' => trim($label . ' / ' . (string) ($row['notes'] ?? '')),
-                'category' => 'transfer',
-                'currency' => $baseCurrency,
-                'exchange_rate' => 1.0,
-                'amount_original' => $amountBase,
-                'amount_base' => $amountBase,
-                'signed_amount_base' => -$amountBase,
-            ];
-
-            $rows[] = [
-                'finance_id' => !empty($row['related_finance_id']) ? (int) $row['related_finance_id'] : 0,
-                'provider_payout_id' => null,
-                'event_source' => 'liquidity_transfer',
-                'source_label' => 'Liquidity transfer',
-                'event_type' => 'transfer_in',
-                'event_at' => $transferDate . ' 00:00:00',
-                'report_date' => $transferDate,
-                'created_at' => (string) ($row['created_at'] ?? ($transferDate . ' 00:00:00')),
-                'reference' => $reference,
-                'patient_label' => null,
-                'patient_number' => null,
-                'counterparty' => $routeReference,
-                'payment_method' => null,
-                'liquidity_account' => $row['to_account'] ?? null,
-                'payment_status' => null,
-                'notes' => trim($label . ' / ' . (string) ($row['notes'] ?? '')),
-                'category' => 'transfer',
-                'currency' => $baseCurrency,
-                'exchange_rate' => 1.0,
-                'amount_original' => $amountBase,
-                'amount_base' => $amountBase,
-                'signed_amount_base' => $amountBase,
-            ];
-        }
-
-        usort($rows, static function (array $a, array $b): int {
-            return strcmp((string) ($b['event_at'] ?? ''), (string) ($a['event_at'] ?? ''));
-        });
-
-        $inflow = 0.0;
-        $outflow = 0.0;
-        $net = 0.0;
-        foreach ($rows as $row) {
-            $signed = floatval($row['signed_amount_base'] ?? 0);
-            $net += $signed;
-            if ($signed >= 0) {
-                $inflow += $signed;
-            } else {
-                $outflow += abs($signed);
             }
         }
-
-        $treasuryRows = array_values(array_filter($rows, static fn(array $row): bool => !empty($row['liquidity_account'])));
-
         return [
-            'rows' => $rows,
-            'treasury_rows' => $treasuryRows,
-            'summary' => [
-                'count' => count($rows),
-                'inflow_total' => $inflow,
-                'outflow_total' => $outflow,
-                'net_total' => $net,
+            'treasury_closing' => $treasuryClosing,
+            'owner_summary' => [
+                'money_in' => $moneyIn === null ? null : round($moneyIn, 2),
+                'money_out' => $moneyOut === null ? null : round($moneyOut, 2),
+                'customers_owe_us' => $customersOweUs,
+                'we_owe_others' => $weOweOthers !== null ? round($weOweOthers, 2) : null,
+                'clinic_owes_by_currency' => $clinicOwesByCurrency,
+                'expense_payables' => $expensePayables,
+                'provider_currency_summary' => $providerPayoutStats,
+                'provider_payables' => $providerPayables !== null ? round($providerPayables, 2) : null,
+                'as_of_date' => $endDate,
             ],
         ];
     }
@@ -2362,23 +3102,36 @@ class Finance extends BaseController
             'gross_collections' => 0.0,
             'refunds_total' => 0.0,
             'expenses_paid' => 0.0,
+            'supplier_refunds' => 0.0,
             'provider_paid_cash_total' => 0.0,
             'net_clinic_cash' => 0.0,
             'safe_cash_in' => 0.0,
             'safe_cash_out' => 0.0,
             'safe_cash_net' => 0.0,
-            'total_transactions' => count($rows),
+            'total_transactions' => 0,
             'average_transaction' => 0.0,
             'transaction_summary' => [],
         ];
 
         $summary = [];
+        $externalTransactionsCount = 0;
+        $absoluteExternalCash = 0.0;
 
         foreach ($rows as $row) {
             $type = (string) ($row['event_type'] ?? '');
             $source = (string) ($row['event_source'] ?? '');
             $amountBase = floatval($row['amount_base'] ?? 0);
+            $signedAmount = floatval($row['signed_amount_base'] ?? 0);
+            $liquidityAccount = (string) ($row['liquidity_account'] ?? '');
             $paymentMethod = strtolower((string) ($row['payment_method'] ?? ''));
+
+            // Exclude nonexternal rows: transfers and noncash adjustments
+            if ($source === 'liquidity_transfer' || in_array($type, ['transfer_in', 'transfer_out', 'adjustment'], true)) {
+                continue;
+            }
+
+            $externalTransactionsCount++;
+            $absoluteExternalCash += abs($signedAmount);
 
             if ($type === 'payment') {
                 $stats['gross_collections'] += $amountBase;
@@ -2386,15 +3139,26 @@ class Finance extends BaseController
                 $stats['refunds_total'] += $amountBase;
             } elseif ($type === 'expense') {
                 $stats['expenses_paid'] += $amountBase;
+            } elseif (in_array($type, ['vendor_refund', 'supplier_refund'], true)) {
+                $stats['expenses_paid'] -= $amountBase;
+                $stats['supplier_refunds'] += $amountBase;
             } elseif ($source === 'provider_payout_payment') {
                 $stats['provider_paid_cash_total'] += $amountBase;
             }
 
-            if ($paymentMethod === 'cash') {
-                if ($type === 'payment') {
-                    $stats['safe_cash_in'] += $amountBase;
-                } elseif (in_array($type, ['refund', 'void', 'expense'], true) || $source === 'provider_payout_payment') {
-                    $stats['safe_cash_out'] += $amountBase;
+            // Preserve the legacy cash fallback only when no account was recorded.
+            $isSafeCash = false;
+            if ($liquidityAccount === 'safe_cash') {
+                $isSafeCash = true;
+            } elseif ($liquidityAccount === '' && $paymentMethod === 'cash') {
+                $isSafeCash = true;
+            }
+
+            if ($isSafeCash) {
+                if ($signedAmount > 0) {
+                    $stats['safe_cash_in'] += $signedAmount;
+                } elseif ($signedAmount < 0) {
+                    $stats['safe_cash_out'] += abs($signedAmount);
                 }
             }
 
@@ -2409,7 +3173,7 @@ class Finance extends BaseController
             }
 
             $summary[$summaryKey]['count']++;
-            $summary[$summaryKey]['total_amount'] += abs(floatval($row['signed_amount_base'] ?? 0));
+            $summary[$summaryKey]['total_amount'] += abs($signedAmount);
         }
 
         foreach ($summary as &$row) {
@@ -2420,9 +3184,11 @@ class Finance extends BaseController
 
         usort($summary, static fn(array $a, array $b): int => strcmp((string) $a['transaction_type'], (string) $b['transaction_type']));
 
+        $stats['total_transactions'] = $externalTransactionsCount;
         $stats['gross_collections'] = round($stats['gross_collections'], 2);
         $stats['refunds_total'] = round($stats['refunds_total'], 2);
         $stats['expenses_paid'] = round($stats['expenses_paid'], 2);
+        $stats['supplier_refunds'] = round($stats['supplier_refunds'], 2);
         $stats['provider_paid_cash_total'] = round($stats['provider_paid_cash_total'], 2);
         $stats['safe_cash_in'] = round($stats['safe_cash_in'], 2);
         $stats['safe_cash_out'] = round($stats['safe_cash_out'], 2);
@@ -2432,10 +3198,27 @@ class Finance extends BaseController
             2
         );
         $stats['average_transaction'] = $stats['total_transactions'] > 0
-            ? round(($stats['gross_collections'] + $stats['refunds_total'] + $stats['expenses_paid'] + $stats['provider_paid_cash_total']) / $stats['total_transactions'], 2)
+            ? round($absoluteExternalCash / $stats['total_transactions'], 2)
             : 0.0;
         $stats['transaction_summary'] = $summary;
 
+        $unconverted = array_filter($rows, static fn(array $r): bool => ($r['event_source'] ?? '') === 'provider_payout_payment' && $r['amount_base'] === null);
+        $nativeCash = \App\Services\ProviderCurrencySummary::summarize([], array_map(static fn(array $r): array => ['currency' => $r['currency'], 'amount' => $r['amount_original']], array_values(array_filter($rows, static fn(array $r): bool => ($r['event_source'] ?? '') === 'provider_payout_payment'))));
+        $stats['provider_cash_summary'] = $nativeCash;
+        $stats['provider_currency_unavailable'] = (bool) $unconverted;
+        if ($unconverted) { foreach (['provider_paid_cash_total', 'net_clinic_cash', 'safe_cash_out', 'safe_cash_net', 'average_transaction'] as $key) { $stats[$key] = null; } $stats['transaction_summary'] = []; }
+        foreach ($rows as $row) {
+            if ($row['amount_base'] !== null || $row['event_source'] === 'provider_payout_payment'
+                || $row['event_source'] === 'liquidity_transfer' || $row['event_type'] === 'adjustment') {
+                continue;
+            }
+            foreach (['gross_collections', 'refunds_total', 'expenses_paid', 'supplier_refunds',
+                'net_clinic_cash', 'safe_cash_in', 'safe_cash_out', 'safe_cash_net', 'average_transaction'] as $key) {
+                $stats[$key] = null;
+            }
+            $stats['transaction_summary'] = [];
+            break;
+        }
         return $stats;
     }
 
@@ -2474,113 +3257,6 @@ class Finance extends BaseController
         ];
     }
 
-    private function getHistoricalAccountsReceivableAgingDetail(int $clinicId, string $asOfDate, int $limit = 100): array
-    {
-        $limit = max(1, min($limit, 10000));
-        $asOfDateTime = $asOfDate . ' 23:59:59';
-        $sumField = $this->db->fieldExists('total_amount', 'finances')
-            ? 'f.total_amount'
-            : '(f.amount - COALESCE(f.discount_amount, 0) + COALESCE(f.tax_amount, 0))';
-
-        $rows = $this->db->table('finances f')
-            ->select("
-                f.id,
-                f.transaction_id,
-                {$sumField} AS total_amount,
-                f.due_date,
-                f.transaction_date,
-                f.created_at,
-                p.first_name,
-                p.last_name,
-                p.patient_id AS patient_number,
-                COALESCE((
-                    SELECT SUM(
-                        CASE
-                            WHEN fp.type IN ('payment','adjustment') THEN fp.amount
-                            WHEN fp.type IN ('refund','void') THEN -fp.amount
-                            ELSE 0
-                        END
-                    )
-                    FROM finance_payments fp
-                    WHERE fp.clinic_id = f.clinic_id
-                      AND fp.finance_id = f.id
-                      AND fp.payment_date <= " . $this->db->escape($asOfDate) . "
-                ), 0) AS paid_total
-            ", false)
-            ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')
-            ->where('f.clinic_id', $clinicId)
-            ->where('f.transaction_type', 'invoice')
-            ->where('f.created_at <=', $asOfDateTime)
-            ->having('total_amount - paid_total >', 0, false)
-            ->orderBy('f.due_date', 'ASC')
-            ->limit($limit)
-            ->get()
-            ->getResultArray();
-
-        foreach ($rows as &$row) {
-            $totalAmount = floatval($row['total_amount'] ?? 0);
-            $paidTotal = floatval($row['paid_total'] ?? 0);
-            $balanceDue = max(0, $totalAmount - $paidTotal);
-            $dueDate = !empty($row['due_date'])
-                ? (string) $row['due_date']
-                : (!empty($row['transaction_date']) ? (string) $row['transaction_date'] : substr((string) ($row['created_at'] ?? $asOfDate), 0, 10));
-            $daysPastDue = (int) floor((strtotime($asOfDate) - strtotime($dueDate)) / 86400);
-            $row['due_date'] = $dueDate;
-            $row['balance_due'] = round($balanceDue, 2);
-            $row['days_past_due'] = max(0, $daysPastDue);
-            $row['aging_bucket'] = $this->mapAgingBucket($daysPastDue);
-        }
-        unset($row);
-
-        return $rows;
-    }
-
-    private function summarizeAccountsReceivableBuckets(array $rows, string $asOfDate): array
-    {
-        $summary = [
-            'current' => 0.0,
-            'days_1_30' => 0.0,
-            'days_31_60' => 0.0,
-            'days_61_90' => 0.0,
-            'days_91_plus' => 0.0,
-            'total_balance_due' => 0.0,
-            'invoice_count' => 0,
-            'as_of_date' => $asOfDate,
-        ];
-
-        foreach ($rows as $row) {
-            $balance = (float) ($row['balance_due'] ?? 0);
-            $bucket = (string) ($row['aging_bucket'] ?? 'current');
-            if (!array_key_exists($bucket, $summary)) {
-                $bucket = 'current';
-            }
-
-            $summary[$bucket] += $balance;
-            $summary['total_balance_due'] += $balance;
-            $summary['invoice_count']++;
-        }
-
-        return $summary;
-    }
-
-    private function mapAgingBucket(int $daysPastDue): string
-    {
-        if ($daysPastDue <= 0) {
-            return 'current';
-        }
-        if ($daysPastDue <= 30) {
-            return 'days_1_30';
-        }
-        if ($daysPastDue <= 60) {
-            return 'days_31_60';
-        }
-        if ($daysPastDue <= 90) {
-            return 'days_61_90';
-        }
-
-        return 'days_91_plus';
-    }
-
     public function getFinanceStats()
     {
         $clinicId = session()->get('active_clinic_id');
@@ -2588,40 +3264,54 @@ class Finance extends BaseController
             return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
         }
 
-        $startDate = $this->request->getGet('start_date');
-        $endDate = $this->request->getGet('end_date');
-
-        $startDate = $startDate ?: '2000-01-01';
-        $endDate = $endDate ?: date('Y-m-d');
+        [$startDate, $endDate] = $this->financeOverviewPeriod();
 
         $ledger = $this->buildFinancialLedger((int) $clinicId, $startDate, $endDate);
-        $stats = $this->summarizeCashReport($ledger['rows']);
-        $openInvoices = $this->getHistoricalAccountsReceivableAgingDetail((int) $clinicId, $endDate, 500);
-        $openPayables = $this->financeModel->getAccountsPayableAgingDetailByClinic((int) $clinicId, $endDate, 500);
-        $openInvoicesBalance = 0.0;
-        foreach ($openInvoices as $invoice) {
-            $openInvoicesBalance += floatval($invoice['balance_due'] ?? 0);
-        }
-        $openPayablesBalance = 0.0;
-        foreach ($openPayables as $payable) {
-            $openPayablesBalance += floatval($payable['balance_due'] ?? 0);
-        }
+        $stats = $this->summarizeLedgerCashReport($ledger);
+        $arSummary = $this->financeModel->getAccountsReceivableAgingSummaryByClinic((int) $clinicId, $endDate);
+        $apSummary = $this->financeModel->getAccountsPayableAgingSummaryByClinic((int) $clinicId, $endDate);
+        $openInvoicesBalance = $arSummary['total_balance_due'];
+        $openPayablesBalance = $apSummary['total_balance_due'];
+        $providerPayoutStats = $this->providerPayoutModel->getClosingBalancesByClinic((int) $clinicId, $endDate);
+        $overview = $this->buildOwnerOverview((int) $clinicId, $endDate, $ledger, $arSummary, $apSummary, $providerPayoutStats);
+        $owner = $overview['owner_summary'];
+        $base = (string) settings()->get('currency', 'ILS');
+        $money = static fn($value) => $value === null ? lang('Finance.historicalBalanceUnavailable') : \App\Services\ProviderCurrencySummary::native($value, $base);
+        $owed = $owner['clinic_owes_by_currency'];
+        $owedLabel = $owed === null ? lang('Finance.historicalBalanceUnavailable') : implode(' / ', array_map(
+            static fn($currency, $amount) => \App\Services\ProviderCurrencySummary::native($amount, $currency),
+            array_keys($owed), array_values($owed)
+        ));
 
         $response = [
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+            'money_received' => $owner['money_in'],
+            'money_received_formatted' => $money($owner['money_in']),
+            'money_paid' => $owner['money_out'],
+            'money_paid_formatted' => $money($owner['money_out']),
+            'patients_owe' => $owner['customers_owe_us'],
+            'patients_owe_formatted' => $money($owner['customers_owe_us']),
+            'recorded_funds' => $overview['treasury_closing']['total_liquid_funds'],
+            'recorded_funds_formatted' => $money($overview['treasury_closing']['total_liquid_funds']),
+            'clinic_owes' => $owner['we_owe_others'],
+            'clinic_owes_by_currency' => $owed,
+            'clinic_owes_formatted' => $owedLabel,
             'gross_collections' => $stats['gross_collections'],
-            'gross_collections_formatted' => formatCurrency($stats['gross_collections']),
+            'gross_collections_formatted' => ($stats['gross_collections'] === null ? lang('Finance.providerCurrencyUnavailable') : formatCurrency($stats['gross_collections'])),
             'provider_paid_cash_total' => $stats['provider_paid_cash_total'],
-            'provider_paid_cash_total_formatted' => formatCurrency($stats['provider_paid_cash_total']),
+            'provider_paid_cash_total_formatted' => \App\Services\ProviderCurrencySummary::format($stats['provider_cash_summary'], 'total_provider_paid_cash'),
+            'provider_cash_currency_summary' => $stats['provider_cash_summary'],
             'expenses_paid' => $stats['expenses_paid'],
-            'expenses_paid_formatted' => formatCurrency($stats['expenses_paid']),
+            'expenses_paid_formatted' => ($stats['expenses_paid'] === null ? lang('Finance.providerCurrencyUnavailable') : formatCurrency($stats['expenses_paid'])),
             'net_clinic_cash' => $stats['net_clinic_cash'],
-            'net_clinic_cash_formatted' => formatCurrency($stats['net_clinic_cash']),
-            'outstanding_invoices' => count($openInvoices),
-            'outstanding_invoices_balance' => round($openInvoicesBalance, 2),
-            'outstanding_invoices_balance_formatted' => formatCurrency($openInvoicesBalance),
-            'outstanding_payables' => count($openPayables),
-            'outstanding_payables_balance' => round($openPayablesBalance, 2),
-            'outstanding_payables_balance_formatted' => formatCurrency($openPayablesBalance),
+            'net_clinic_cash_formatted' => ($stats['net_clinic_cash'] === null ? lang('Finance.providerCurrencyUnavailable') : formatCurrency($stats['net_clinic_cash'])),
+            'outstanding_invoices' => $arSummary['invoice_count'],
+            'outstanding_invoices_balance' => $openInvoicesBalance,
+            'outstanding_invoices_balance_formatted' => $openInvoicesBalance === null ? lang('Finance.historicalBalanceUnavailable') : formatCurrency($openInvoicesBalance),
+            'outstanding_payables' => $apSummary['expense_count'],
+            'outstanding_payables_balance' => $openPayablesBalance,
+            'outstanding_payables_balance_formatted' => $openPayablesBalance === null ? lang('Finance.historicalBalanceUnavailable') : formatCurrency($openPayablesBalance),
             'total_transactions' => $stats['total_transactions'],
         ];
 
@@ -2645,13 +3335,23 @@ class Finance extends BaseController
     public function providerPayouts()
     {
         $clinicId = session()->get('active_clinic_id');
+        if (!$this->payoutImpersonationAllowed()) {
+            return $this->response->setHeader('Cache-Control', 'private, no-store')->setStatusCode(403);
+        }
         if (!$clinicId) {
             return redirect()->to('/clinic/select');
         }
 
+        $this->response->setHeader('Cache-Control', 'private, no-store');
+        $scope = $this->payoutReviewScope();
+        if ($scope === null) {
+            return $this->response->setStatusCode(403);
+        }
         $payoutStats = $this->providerPayoutModel->getStatsByClinic((int) $clinicId);
         $data = [
             'title' => 'Provider Payouts',
+            'reviewScope' => $scope,
+            'outstandingReviews' => $this->payoutReviews($scope),
             'stats' => $payoutStats,
             'can_access_finance_reports' => $this->canAccessFinanceReports((int) $clinicId),
             'currency_symbol' => settings()->getCurrencySymbol(),
@@ -2665,13 +3365,18 @@ class Finance extends BaseController
     {
         try {
             $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
+            if (!$clinicId || !$this->payoutImpersonationAllowed()) {
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
+            }
+
+            $pageScope = $this->request->getPost('scope');
+            if (!is_string($pageScope) || $pageScope !== $this->payoutReviewScope()) {
+                return $this->response->setStatusCode(403)->setJSON(['success' => false]);
             }
 
             $draw = intval($this->request->getPost('draw') ?? 1);
             $start = intval($this->request->getPost('start') ?? 0);
-            $length = intval($this->request->getPost('length') ?? 10);
+            $length = max(1, min(200, (int) ($this->request->getPost('length') ?? 100)));
             $search = trim((string) (($this->request->getPost('search')['value'] ?? '')));
             $statusFilter = trim((string) ($this->request->getPost('status') ?? ''));
 
@@ -2703,6 +3408,7 @@ class Finance extends BaseController
                     'patient_gender' => $row['patient_gender'] ?? null,
                     'provider_name' => $providerName,
                     'provider_type' => $row['provider_type'],
+                    'currency' => \App\Services\ProviderCurrencySummary::currency($row['currency'] ?? null),
                     'gross_amount' => floatval($row['gross_amount'] ?? 0),
                     'provider_share_amount' => floatval($row['provider_share_amount'] ?? 0),
                     'clinic_share_amount' => floatval($row['clinic_share_amount'] ?? 0),
@@ -2721,7 +3427,7 @@ class Finance extends BaseController
                 'data' => $data,
             ]);
         } catch (\Throwable $e) {
-            log_message('error', 'Provider payouts data error: ' . $e->getMessage());
+            log_message('error', 'PROVIDER_PAYOUT_LIST_FAILED');
             return $this->response->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
@@ -2736,54 +3442,64 @@ class Finance extends BaseController
     {
         try {
             $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
+            if (!$clinicId || !$this->payoutImpersonationAllowed()) {
                 return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
-            $payout = $this->providerPayoutModel->findByClinic((int) $clinicId, (int) $id);
-            if (!$payout || ($payout['status'] ?? '') === 'void') {
-                return $this->response->setJSON(['success' => false, 'message' => 'Provider payout not found.']);
+            $actorId = $this->resolveActorUserId();
+            if ($actorId <= 0) {
+                return $this->response->setStatusCode(401)->setJSON(['success' => false, 'message' => 'Authentication required.', 'csrf_token' => csrf_hash()]);
             }
 
-            $amount = floatval($this->request->getPost('amount') ?? 0);
+            if (!is_scalar($id) || !preg_match('/^[1-9][0-9]*$/D', (string) $id)) {
+                return $this->response->setJSON(['success' => false, 'message' => 'Provider payout not found.', 'csrf_token' => csrf_hash()]);
+            }
+
+            $rawAmount = $this->request->getPost('amount');
+            if ($rawAmount === null || $rawAmount === '' || !is_numeric($rawAmount)) {
+                return $this->response->setJSON(['success' => false, 'message' => 'Payment amount must be greater than 0.', 'csrf_token' => csrf_hash()]);
+            }
+            $amount = floatval($rawAmount);
+            if (!is_finite($amount) || $amount <= 0 || round($amount, 2) <= 0) {
+                return $this->response->setJSON(['success' => false, 'message' => 'Payment amount must be greater than 0.', 'csrf_token' => csrf_hash()]);
+            }
+
             $method = (string) ($this->request->getPost('payment_method') ?? 'cash');
+            $account = (string) ($this->request->getPost('liquidity_account') ?? '');
             $paidDate = (string) ($this->normalizePostedDateOnly('paid_date') ?: date('Y-m-d'));
             $notes = trim((string) ($this->request->getPost('notes') ?? ''));
 
-            if ($amount <= 0) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Payment amount must be greater than 0.']);
-            }
-            if (!in_array($method, ['cash', 'card', 'bank_transfer', 'check', 'other'], true)) {
-                $method = 'cash';
-            }
-
-            $remaining = floatval($payout['provider_balance_due'] ?? 0);
-            if ($amount > $remaining) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Payment exceeds provider balance due.']);
-            }
-
-            $this->providerPayoutPaymentModel->insert([
-                'provider_payout_id' => (int) $id,
-                'amount' => round($amount, 2),
-                'payment_method' => $method,
-                'liquidity_account' => $this->normalizeLiquidityAccountInput($method, 'out', 'provider_payout'),
-                'paid_date' => $paidDate,
-                'notes' => $notes,
-                'created_by' => $this->resolveActorUserId(),
-            ]);
-
-            $this->syncProviderPayoutStatus((int) $clinicId, (int) $id);
+            $result = $this->financeMutationService->recordPayout(
+                (int) $clinicId,
+                (int) $id,
+                $actorId,
+                $amount,
+                $method,
+                $account,
+                $paidDate,
+                $notes,
+                $this->settlementInput()
+            );
 
             return $this->response->setJSON([
                 'success' => true,
+                    'request_replayed'=>$result['request_replayed']??false,'settlement_result'=>$result['settlement_result']??null,
                 'message' => 'Provider payout payment recorded successfully.',
                 'csrf_token' => csrf_hash(),
             ]);
-        } catch (\Throwable $e) {
-            log_message('error', 'Provider payout payment error: ' . $e->getMessage());
+        } catch (\App\Services\FinanceSettlementConflict $e) {
+            return $this->settlementConflict($e);
+        } catch (\DomainException $e) {
             return $this->response->setJSON([
                 'success' => false,
                 'message' => $e->getMessage(),
+                'csrf_token' => csrf_hash(),
+            ]);
+        } catch (\Throwable $e) {
+            log_message('error', 'PROVIDER_PAYOUT_PAYMENT_FAILED');
+            return $this->response->setJSON([
+                'success' => false,
+                'message' => 'Unable to record provider payout payment. Please try again.',
                 'csrf_token' => csrf_hash(),
             ]);
         }
@@ -2793,50 +3509,89 @@ class Finance extends BaseController
     {
         try {
             $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
+            if (!$clinicId || !$this->payoutImpersonationAllowed()) {
                 return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
-            $payout = $this->providerPayoutModel->findByClinic((int) $clinicId, (int) $id);
-            if (!$payout || ($payout['status'] ?? '') === 'void') {
-                return $this->response->setJSON(['success' => false, 'message' => 'Provider payout not found.']);
+            $actorId = $this->resolveActorUserId();
+            if ($actorId <= 0) {
+                return $this->response->setStatusCode(401)->setJSON(['success' => false, 'message' => 'Authentication required.', 'csrf_token' => csrf_hash()]);
             }
 
-            $remaining = floatval($payout['provider_balance_due'] ?? 0);
-            if ($remaining <= 0) {
-                return $this->response->setJSON(['success' => true, 'message' => 'Provider payout is already fully paid.', 'csrf_token' => csrf_hash()]);
+            if (!is_scalar($id) || !preg_match('/^[1-9][0-9]*$/D', (string) $id)) {
+                return $this->response->setJSON(['success' => false, 'message' => 'Provider payout not found.', 'csrf_token' => csrf_hash()]);
+            }
+
+            // Existing settlement clients retain their original contract.
+            $attempt = $this->request->getPost('attempt');
+            if ($attempt !== null) {
+                $scope = $this->payoutReviewScope();
+                $entry = is_string($attempt) ? (session('payout_reviews')[$attempt] ?? null) : null;
+                if (!$scope || !$entry || $entry['scope'] !== $scope || $entry['record'] !== $this->payoutReviewRecord((int) $id)) {
+                    return $this->response->setStatusCode(404)->setJSON(['success' => false]);
+                }
             }
 
             $method = (string) ($this->request->getPost('payment_method') ?? 'cash');
-            if (!in_array($method, ['cash', 'card', 'bank_transfer', 'check', 'other'], true)) {
-                $method = 'cash';
+            $account = (string) ($this->request->getPost('liquidity_account') ?? '');
+
+            $result = $this->financeMutationService->recordPayout(
+                (int) $clinicId,
+                (int) $id,
+                $actorId,
+                null,
+                $method,
+                $account,
+                date('Y-m-d'),
+                'Marked fully paid',
+                $this->settlementInput(), 'provider_mark_paid'
+            );
+
+            if ($result['already_paid']) {
+                return $this->response->setJSON([
+                    'success' => true,
+                    'request_replayed'=>$result['request_replayed']??false,'settlement_result'=>$result['settlement_result']??null,
+                    'message' => 'Provider payout is already fully paid.',
+                    'csrf_token' => csrf_hash(),
+                ]);
             }
-
-            $this->providerPayoutPaymentModel->insert([
-                'provider_payout_id' => (int) $id,
-                'amount' => round($remaining, 2),
-                'payment_method' => $method,
-                'liquidity_account' => $this->normalizeLiquidityAccountInput($method, 'out', 'provider_payout'),
-                'paid_date' => date('Y-m-d'),
-                'notes' => 'Marked fully paid',
-                'created_by' => $this->resolveActorUserId(),
-            ]);
-
-            $this->syncProviderPayoutStatus((int) $clinicId, (int) $id);
 
             return $this->response->setJSON([
                 'success' => true,
+                    'request_replayed'=>$result['request_replayed']??false,'settlement_result'=>$result['settlement_result']??null,
                 'message' => 'Provider payout marked as paid.',
                 'csrf_token' => csrf_hash(),
             ]);
-        } catch (\Throwable $e) {
-            log_message('error', 'Mark provider payout paid error: ' . $e->getMessage());
+        } catch (\App\Services\FinanceSettlementConflict $e) {
+            return $this->settlementConflict($e);
+        } catch (\DomainException $e) {
             return $this->response->setJSON([
                 'success' => false,
                 'message' => $e->getMessage(),
                 'csrf_token' => csrf_hash(),
             ]);
+        } catch (\Throwable $e) {
+            log_message('error', 'PROVIDER_PAYOUT_MARK_PAID_FAILED');
+            return $this->response->setJSON([
+                'success' => false,
+                'message' => 'Unable to record provider payout payment. Please try again.',
+                'csrf_token' => csrf_hash(),
+            ]);
         }
+    }
+
+    private function isTransactionContextSafe(): bool
+    {
+        return (int) $this->db->transDepth === 0 && $this->db->transStatus() !== false;
+    }
+
+    private function lockOwnedFinanceRow(int $clinicId, int $id): ?array
+    {
+        $table = $this->db->escapeIdentifiers($this->db->prefixTable('finances'));
+        return $this->db->query(
+            "SELECT * FROM {$table} WHERE clinic_id = ? AND id = ? FOR UPDATE",
+            [(int) $clinicId, (int) $id]
+        )->getRowArray();
     }
 
     public function markAsPaid($id)
@@ -2847,172 +3602,322 @@ class Finance extends BaseController
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
-            $finance = $this->financeModel->findByClinic($clinicId, $id);
-
-            if (!$finance) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Financial transaction not found']);
+            $actorId = $this->resolveActorUserId();
+            if ($actorId <= 0) {
+                return $this->response->setStatusCode(401)->setJSON(['success' => false, 'message' => 'Authentication required.']);
             }
 
-            if (in_array(($finance['transaction_type'] ?? ''), ['invoice', 'expense'], true)) {
-                $totalAmount = floatval($finance['total_amount'] ?? ($finance['amount'] - $finance['discount_amount'] + $finance['tax_amount']));
-                $settledTotal = $this->financePaymentModel->getNetSettledAmount($clinicId, (int) $finance['id']);
-                $remaining = max(0, $totalAmount - $settledTotal);
+            if (!is_scalar($id) || !preg_match('/^[1-9][0-9]*$/D', (string) $id)) {
+                return $this->response->setJSON([
+                    'success' => false,
+                    'message' => 'Financial transaction not found',
+                    'csrf_token' => csrf_hash(),
+                ]);
+            }
 
-                if ($remaining <= 0) {
-                    return $this->response->setJSON([
-                        'success' => true,
-                        'message' => ($finance['transaction_type'] === 'expense') ? 'Expense already fully paid.' : 'Invoice already fully paid.',
-                        'csrf_token' => csrf_hash()
-                    ]);
-                }
+            $row = $this->financeModel->where('clinic_id', (int) $clinicId)->find((int) $id);
+            if (!$row) {
+                return $this->response->setJSON([
+                    'success' => false,
+                    'message' => 'Financial transaction not found',
+                    'csrf_token' => csrf_hash(),
+                ]);
+            }
+            $isExpense = ($row['transaction_type'] ?? '') === 'expense';
 
-                $paymentData = [
-                    'finance_id' => $finance['id'],
-                    'amount' => $remaining,
-                    'type' => 'payment',
-                    'payment_method' => $finance['payment_method'] ?? 'cash',
-                    'liquidity_account' => $this->resolveSettlementLiquidityAccount($finance, 'payment'),
-                    'payment_date' => date('Y-m-d'),
-                    'notes' => ($finance['transaction_type'] === 'expense') ? 'Full payment via Mark as Paid' : 'Full payment via Mark as Paid',
-                    'created_by' => $this->resolveActorUserId()
-                ];
-                if ($this->supportsFinancePaymentExchangeFields()) {
-                    $rate = max(0.0001, (float) ($finance['exchange_rate'] ?? 1));
-                    $paymentData['currency'] = $finance['currency'] ?? settings()->get('currency', 'ILS');
-                    $paymentData['amount_original'] = round($remaining / $rate, 2);
-                    $paymentData['exchange_rate'] = $rate;
-                }
+            $result = $this->financeSettlementService->bulkSettle((int) $clinicId, [(int) $id], $actorId, [], $this->settlementInput(), 'mark_paid');
 
-                $this->financePaymentModel->insert($paymentData);
-                $this->syncFinanceSettlementStatus((int) $finance['id'], (int) $clinicId);
-
+            if ($result['skipped_count'] > 0) {
                 return $this->response->setJSON([
                     'success' => true,
-                    'message' => ($finance['transaction_type'] === 'expense') ? 'Expense marked as paid.' : 'Invoice marked as paid.',
-                    'csrf_token' => csrf_hash()
+                    'request_replayed'=>$result['request_replayed']??false,'settlement_result'=>$result['settlement_result']??null,
+                    'message' => $isExpense ? 'Expense already fully paid.' : 'Invoice already fully paid.',
+                    'csrf_token' => csrf_hash(),
                 ]);
             }
 
             return $this->response->setJSON([
-                'success' => false,
-                'message' => 'Only invoices and expenses support settlement tracking.',
-                'csrf_token' => csrf_hash()
+                'success' => true,
+                    'request_replayed'=>$result['request_replayed']??false,'settlement_result'=>$result['settlement_result']??null,
+                'message' => $isExpense ? 'Expense marked as paid.' : 'Invoice marked as paid.',
+                'csrf_token' => csrf_hash(),
             ]);
-        } catch (\Exception $e) {
-            log_message('error', 'Exception in markAsPaid - ID: ' . $id . ', Error: ' . $e->getMessage());
+        } catch (\App\Services\FinanceSettlementConflict $e) {
+            return $this->settlementConflict($e);
+        } catch (\DomainException $e) {
+            $msg = $e->getMessage();
+            if (str_contains($msg, 'not found') || str_contains($msg, 'No valid transactions')) {
+                $msg = 'Financial transaction not found';
+            }
             return $this->response->setJSON([
                 'success' => false,
-                'message' => 'An error occurred: ' . $e->getMessage(),
-                'csrf_token' => csrf_hash()
+                'message' => $msg,
+                'csrf_token' => csrf_hash(),
+            ]);
+        } catch (\Throwable $e) {
+            log_message('error', 'FINANCE_MARK_PAID_FAILED');
+            return $this->response->setJSON([
+                'success' => false,
+                'message' => 'Unable to mark the transaction as paid. Please try again.',
+                'csrf_token' => csrf_hash(),
             ]);
         }
     }
 
+    private function insertedReceiptId(): int
+    {
+        $id = (int) $this->financePaymentModel->getInsertID();
+        if ($id <= 0) {
+            throw new \RuntimeException('Missing finance receipt ID.');
+        }
+        return $id;
+    }
+
+    /** The caller owns exactly one transaction and the locked finance parent. */
+    private function recordLockedFinancePayment(int $clinicId, array $finance, array $settlement, int $actorId): int
+    {
+        if ((int) $this->db->transDepth !== 1 || $this->db->transStatus() === false || $actorId <= 0
+            || (int) ($finance['clinic_id'] ?? 0) !== $clinicId) {
+            throw new \DomainException('Payment requires an owned tenant transaction.');
+        }
+        $paymentData = [
+            'clinic_id' => $clinicId,
+            'finance_id' => (int) $finance['id'],
+            'amount' => $settlement['amount_base'],
+            'type' => 'payment',
+            'payment_method' => $settlement['payment_method'],
+            'liquidity_account' => $this->resolveSettlementLiquidityAccount($finance, 'payment'),
+            'payment_date' => $settlement['payment_date'],
+            'notes' => $settlement['notes'],
+            'created_by' => $actorId,
+        ];
+        if ($this->supportsFinancePaymentExchangeFields()) {
+            $paymentData['currency'] = $settlement['currency'];
+            $paymentData['amount_original'] = $settlement['amount_original'];
+            $paymentData['exchange_rate'] = $settlement['exchange_rate'];
+        }
+        if (!$this->financePaymentModel->insert($paymentData)) {
+            throw new \RuntimeException('Failed to add payment.');
+        }
+        $paymentId = (int) $this->financePaymentModel->getInsertID();
+        if ($paymentId <= 0) { throw new \RuntimeException('Unable to identify recorded payment.'); }
+        if (!$this->syncFinanceSettlementStatus((int) $finance['id'], $clinicId, $finance)) {
+            throw new \RuntimeException('Failed to update invoice settlement status.');
+        }
+        if (!$this->activityLogger->logFinanceActivity('payment', (int) $finance['id'],
+            'Payment of ' . number_format((float) $settlement['amount_base'], 2) . ' added for ' . ($finance['transaction_id'] ?? $finance['id']),
+            ['receipt_id' => $paymentId, 'booked_currency' => $settlement['base_currency']])) {
+            throw new \RuntimeException('Failed to record settlement audit.');
+        }
+        return $paymentId;
+    }
+
+    private function settlementFailure(\Throwable $error, string $operation)
+    {
+        if (!$error instanceof \DomainException) {
+            log_message('error', 'Unable to confirm finance ' . $operation . '.');
+            return $this->response->setStatusCode(503)->setJSON([
+                'success' => false, 'message' => lang('Studio.financeUnconfirmed'), 'csrf_token' => csrf_hash(),
+            ]);
+        }
+        if ($error->getMessage() === lang('Finance.bookingConflict')) {
+            return $this->response->setStatusCode(409)->setJSON([
+                'success' => false, 'error' => 'SETTLEMENT_CURRENCY', 'message' => lang('Finance.bookingConflict'),
+                'csrf_token' => csrf_hash(),
+            ]);
+        }
+        $key = 'checkSettlement';
+        foreach (['invalidPaymentAmount', 'invalidDocumentAmount', 'invalidDocumentRate', 'twoDecimalAmount'] as $candidate) {
+            if ($error->getMessage() === lang('Finance.' . $candidate)) {
+                $key = $candidate === 'invalidPaymentAmount' && $operation === 'refund' ? 'invalidRefundAmount' : $candidate;
+                break;
+            }
+        }
+        return $this->response->setJSON([
+            'success' => false, 'message' => lang('Finance.' . $key), 'csrf_token' => csrf_hash(),
+        ]);
+    }
+
     public function addInvoicePayment($id)
     {
+        $transactionStarted = false;
         try {
             $clinicId = session()->get('active_clinic_id');
             if (!$clinicId) {
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
-            $finance = $this->financeModel->findByClinic($clinicId, $id);
-            if (!$finance || !in_array(($finance['transaction_type'] ?? ''), ['invoice', 'expense'], true)) {
+            $actorId = $this->resolveActorUserId();
+            if ($actorId <= 0) {
+                return $this->response->setStatusCode(401)->setJSON(['success' => false, 'message' => lang('Studio.financeDenied')]);
+            }
+
+            if (!$this->isTransactionContextSafe()) {
                 return $this->response->setJSON([
                     'success' => false,
-                    'message' => 'Transaction not found',
+                    'message' => lang('Finance.settlementConflictHelp'),
                     'csrf_token' => csrf_hash()
                 ]);
             }
 
-            $totalAmount = floatval($finance['total_amount'] ?? ($finance['amount'] - $finance['discount_amount'] + $finance['tax_amount']));
-            $settledTotal = $this->financePaymentModel->getNetSettledAmount($clinicId, (int) $finance['id']);
-            $remaining = max(0, $totalAmount - $settledTotal);
+            if (!$this->db->transBegin()) {
+                throw new \RuntimeException('Unable to start settlement transaction.');
+            }
+            $transactionStarted = true;
+
+            $finance = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
+            if (!$finance || !in_array(($finance['transaction_type'] ?? ''), ['invoice', 'expense'], true)) {
+                $this->db->transRollback();
+                return $this->response->setJSON([
+                    'success' => false,
+                    'message' => lang('Finance.settlementConflictHelp'),
+                    'csrf_token' => csrf_hash()
+                ]);
+            }
+
+            $requestClaim=$this->claimSettlement('payment',[(int)$id]);
+            if($requestClaim['replayed']){ $transactionStarted=false;return $this->replaySettlement($requestClaim); }
+
+            $state = $this->financeSettlementService->getLockedSettlementState((int) $clinicId, $finance);
+            $remaining = $state['remaining_base'];
+
+            if ($remaining <= 0.0) {
+                $requestResult=$this->settlementRequests()->complete($requestClaim,['already_paid'=>true]);
+                if(!$this->db->transStatus()||!$this->db->transCommit())throw new \RuntimeException('Unable to commit settlement outcome.');
+                $transactionStarted=false;
+                $this->rememberSettlement($requestResult);
+                return $this->response->setJSON([
+                    'success' => true,
+                    'request_replayed'=>false,'settlement_result'=>$requestResult,
+                    'message' => lang('Finance.alreadyPaidNotice'),
+                    'csrf_token' => csrf_hash()
+                ]);
+            }
+
+            $this->requireBookingCurrency((int) $clinicId, (int) $id, (string) settings()->get('currency', 'ILS'));
             $settlement = $this->normalizeFinanceSettlementInput($finance, $remaining);
 
-            $paymentData = [
-                'finance_id' => $finance['id'],
-                'amount' => $settlement['amount_base'],
-                'type' => 'payment',
-                'payment_method' => $settlement['payment_method'],
-                'liquidity_account' => $this->resolveSettlementLiquidityAccount($finance, 'payment'),
-                'payment_date' => $settlement['payment_date'],
-                'notes' => $settlement['notes'],
-                'created_by' => $this->resolveActorUserId()
-            ];
-            if ($this->supportsFinancePaymentExchangeFields()) {
-                $paymentData['currency'] = $settlement['currency'];
-                $paymentData['amount_original'] = $settlement['amount_original'];
-                $paymentData['exchange_rate'] = $settlement['exchange_rate'];
-            }
+            $this->recordLockedFinancePayment((int) $clinicId, $finance, $settlement, $actorId);
 
-            if (!$this->financePaymentModel->insert($paymentData)) {
+            if ($this->db->transStatus() === false) {
+                $this->db->transRollback();
                 return $this->response->setJSON([
                     'success' => false,
-                    'message' => 'Failed to add payment.',
+                    'message' => lang('Finance.settlementConflictHelp'),
                     'csrf_token' => csrf_hash()
                 ]);
             }
 
-            $this->syncFinanceSettlementStatus((int) $finance['id'], (int) $clinicId);
+            $requestResult=$this->settlementRequests()->complete($requestClaim);
+            if (!$this->db->transCommit()) {
+                throw new \RuntimeException('Failed to commit settlement transaction.');
+            }
+            $transactionStarted = false;
 
+            $this->rememberSettlement($requestResult);
             return $this->response->setJSON([
                 'success' => true,
-                'message' => (($finance['transaction_type'] ?? '') === 'expense') ? 'Expense payment recorded successfully.' : 'Payment added successfully.',
+                'request_replayed'=>false,'settlement_result'=>$requestResult,
+                'message' => lang('Finance.paymentRecordedNotice'),
                 'csrf_token' => csrf_hash()
             ]);
-        } catch (\Exception $e) {
-            log_message('error', 'Invoice payment error: ' . $e->getMessage());
-            return $this->response->setJSON([
-                'success' => false,
-                'message' => 'An error occurred: ' . $e->getMessage(),
-                'csrf_token' => csrf_hash()
-            ]);
+        } catch (\App\Services\FinanceSettlementConflict $e) {
+            if($transactionStarted)$this->db->transRollback();
+            return $this->settlementConflict($e);
+        } catch (\Throwable $e) {
+            if ($transactionStarted) {
+                $this->db->transRollback();
+            }
+            return $this->settlementFailure($e, 'payment');
         }
     }
 
     public function refundInvoicePayment($id)
     {
+        $transactionStarted = false;
         try {
             $clinicId = session()->get('active_clinic_id');
             if (!$clinicId) {
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
-            $finance = $this->financeModel->findByClinic($clinicId, $id);
-            if (!$finance || $finance['transaction_type'] !== 'invoice') {
+            if ((int) $this->db->transDepth !== 0 || $this->db->transStatus() === false) {
                 return $this->response->setJSON([
                     'success' => false,
-                    'message' => 'Invoice not found',
+                    'message' => lang('Finance.settlementConflictHelp'),
                     'csrf_token' => csrf_hash()
                 ]);
             }
 
-            $netPaid = $this->financePaymentModel->getPaidTotalByInvoice($clinicId, $finance['id']);
-            $settlement = $this->normalizeInvoiceSettlementInput($finance, $netPaid);
-            $amount = $settlement['amount_base'];
+            if (!$this->db->transBegin()) {
+                throw new \RuntimeException('Unable to start settlement transaction.');
+            }
+            $transactionStarted = true;
+
+            $table = $this->db->escapeIdentifiers($this->db->prefixTable('finances'));
+            $finance = $this->db->query(
+                "SELECT * FROM {$table} WHERE clinic_id = ? AND id = ? FOR UPDATE",
+                [(int) $clinicId, (int) $id]
+            )->getRowArray();
+
+            if (!$finance || ($finance['transaction_type'] ?? '') !== 'invoice') {
+                $this->db->transRollback();
+                return $this->response->setJSON([
+                    'success' => false,
+                    'message' => lang('Finance.settlementConflictHelp'),
+                    'csrf_token' => csrf_hash()
+                ]);
+            }
+
+            $requestClaim=$this->claimSettlement('refund',[(int)$id]);
+            if($requestClaim['replayed']){ $transactionStarted=false;return $this->replaySettlement($requestClaim); }
+
+            $globalCashRemaining = $this->refundableInvoiceCash((int) $clinicId, $finance);
+            if ($globalCashRemaining <= 0) {
+                $this->db->transRollback();
+                return $this->response->setJSON([
+                    'success' => false,
+                    'message' => lang('Finance.nothingToReverse'),
+                    'csrf_token' => csrf_hash()
+                ]);
+            }
+
+            $bookedCurrency = $this->requireBookingCurrency((int) $clinicId, (int) $id, (string) settings()->get('currency', 'ILS'));
+            $settlement = $this->normalizeInvoiceSettlementInput($finance, $globalCashRemaining);
+            $amount = floatval($settlement['amount_base']);
+            if ($amount <= 0 || $amount > $globalCashRemaining) {
+                $this->db->transRollback();
+                return $this->response->setJSON([
+                    'success' => false,
+                    'message' => lang('Finance.invalidRefundAmount'),
+                    'csrf_token' => csrf_hash()
+                ]);
+            }
 
             $relatedPaymentId = (int) ($this->request->getPost('related_payment_id') ?? 0);
-            if ($relatedPaymentId) {
+            $payment = null;
+            if ($relatedPaymentId !== 0) {
                 $payment = $this->financePaymentModel
-                    ->where('clinic_id', $clinicId)
-                    ->where('finance_id', $finance['id'])
+                    ->where('clinic_id', (int) $clinicId)
+                    ->where('finance_id', (int) $finance['id'])
                     ->find($relatedPaymentId);
 
                 if (!$payment || ($payment['type'] ?? 'payment') !== 'payment') {
+                    $this->db->transRollback();
                     return $this->response->setJSON([
                         'success' => false,
-                        'message' => 'Related payment not found.',
+                        'message' => lang('Finance.settlementConflictHelp'),
                         'csrf_token' => csrf_hash()
                     ]);
                 }
 
-                $refunded = $this->financePaymentModel->getRelatedAdjustmentsTotal($clinicId, $relatedPaymentId);
-                $remaining = max(0, floatval($payment['amount']) - $refunded);
-                if ($amount > $remaining) {
+                $refunded = $this->financePaymentModel->getRelatedAdjustmentsTotal((int) $clinicId, $relatedPaymentId);
+                $receiptRemaining = FinancePaymentModel::receiptRemaining((float) $payment['amount'], $refunded);
+                if ($amount > $receiptRemaining) {
+                    $this->db->transRollback();
                     return $this->response->setJSON([
                         'success' => false,
-                        'message' => 'Refund exceeds remaining amount for the selected payment.',
+                        'message' => lang('Finance.invalidRefundAmount'),
                         'csrf_token' => csrf_hash()
                     ]);
                 }
@@ -3020,10 +3925,10 @@ class Finance extends BaseController
 
             $refundData = [
                 'finance_id' => $finance['id'],
-                'amount' => $settlement['amount_base'],
+                'amount' => $amount,
                 'type' => 'refund',
                 'payment_method' => $settlement['payment_method'],
-                'liquidity_account' => $this->resolveSettlementLiquidityAccount($finance, 'refund', $payment ?? null),
+                'liquidity_account' => $this->resolveSettlementLiquidityAccount($finance, 'refund', $payment),
                 'payment_date' => $settlement['payment_date'],
                 'notes' => $settlement['notes'],
                 'related_payment_id' => $relatedPaymentId ?: null,
@@ -3036,124 +3941,252 @@ class Finance extends BaseController
             }
 
             if (!$this->financePaymentModel->insert($refundData)) {
+                $this->db->transRollback();
                 return $this->response->setJSON([
                     'success' => false,
-                    'message' => 'Failed to record refund.',
+                    'message' => lang('Finance.settlementConflictHelp'),
                     'csrf_token' => csrf_hash()
                 ]);
             }
 
-            $this->syncInvoicePaymentStatus($finance['id'], $clinicId);
+            $receiptId = $this->insertedReceiptId();
+            if (!$this->syncFinanceSettlementStatus((int) $finance['id'], (int) $clinicId)) {
+                $this->db->transRollback();
+                return $this->response->setJSON([
+                    'success' => false,
+                    'message' => lang('Finance.settlementConflictHelp'),
+                    'csrf_token' => csrf_hash()
+                ]);
+            }
 
+            if (!$this->activityLogger->logFinanceActivity(
+                'refund',
+                (int) $finance['id'],
+                "Refund of " . number_format($amount, 2) . " recorded for invoice {$finance['transaction_id']}",
+                ['receipt_id' => $receiptId, 'booked_currency' => $bookedCurrency]
+            )) {
+                throw new \RuntimeException('Failed to record settlement audit.');
+            }
+
+            if ($this->db->transStatus() === false) {
+                $this->db->transRollback();
+                return $this->response->setJSON([
+                    'success' => false,
+                    'message' => lang('Finance.settlementConflictHelp'),
+                    'csrf_token' => csrf_hash()
+                ]);
+            }
+
+            $requestResult=$this->settlementRequests()->complete($requestClaim);
+            if (!$this->db->transCommit()) {
+                throw new \RuntimeException('Failed to commit settlement transaction.');
+            }
+            $transactionStarted = false;
+
+            $this->rememberSettlement($requestResult);
             return $this->response->setJSON([
                 'success' => true,
-                'message' => 'Refund recorded successfully.',
+                'request_replayed'=>false,'settlement_result'=>$requestResult,
+                'message' => lang('Finance.refundRecordedNotice'),
                 'csrf_token' => csrf_hash()
             ]);
-        } catch (\Exception $e) {
-            log_message('error', 'Invoice refund error: ' . $e->getMessage());
-            return $this->response->setJSON([
-                'success' => false,
-                'message' => 'An error occurred: ' . $e->getMessage(),
-                'csrf_token' => csrf_hash()
-            ]);
+        } catch (\App\Services\FinanceSettlementConflict $e) {
+            if($transactionStarted)$this->db->transRollback();
+            return $this->settlementConflict($e);
+        } catch (\Throwable $e) {
+            if ($transactionStarted) {
+                $this->db->transRollback();
+            }
+            return $this->settlementFailure($e, 'refund');
         }
     }
 
     public function voidInvoicePayment($id, $paymentId)
     {
+        $transactionStarted = false;
         try {
             $clinicId = session()->get('active_clinic_id');
             if (!$clinicId) {
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
-            $finance = $this->financeModel->findByClinic($clinicId, $id);
-            if (!$finance || $finance['transaction_type'] !== 'invoice') {
+            if ((int) $this->db->transDepth !== 0 || $this->db->transStatus() === false) {
                 return $this->response->setJSON([
                     'success' => false,
-                    'message' => 'Invoice not found',
+                    'message' => lang('Finance.settlementConflictHelp'),
                     'csrf_token' => csrf_hash()
                 ]);
             }
 
+            if (!$this->db->transBegin()) {
+                throw new \RuntimeException('Unable to start settlement transaction.');
+            }
+            $transactionStarted = true;
+
+            $table = $this->db->escapeIdentifiers($this->db->prefixTable('finances'));
+            $finance = $this->db->query(
+                "SELECT * FROM {$table} WHERE clinic_id = ? AND id = ? FOR UPDATE",
+                [(int) $clinicId, (int) $id]
+            )->getRowArray();
+
+            if (!$finance || ($finance['transaction_type'] ?? '') !== 'invoice') {
+                $this->db->transRollback();
+                return $this->response->setJSON([
+                    'success' => false,
+                    'message' => lang('Finance.settlementConflictHelp'),
+                    'csrf_token' => csrf_hash()
+                ]);
+            }
+
+            $requestClaim=$this->claimSettlement('void',[(int)$id], ['void_payment_id'=>(int)$paymentId]);
+            if($requestClaim['replayed']){ $transactionStarted=false;return $this->replaySettlement($requestClaim); }
+
             $payment = $this->financePaymentModel
-                ->where('clinic_id', $clinicId)
-                ->where('finance_id', $finance['id'])
+                ->where('clinic_id', (int) $clinicId)
+                ->where('finance_id', (int) $finance['id'])
                 ->find($paymentId);
 
             if (!$payment || ($payment['type'] ?? 'payment') !== 'payment') {
+                $this->db->transRollback();
                 return $this->response->setJSON([
                     'success' => false,
-                    'message' => 'Payment not found.',
+                    'message' => lang('Finance.settlementConflictHelp'),
                     'csrf_token' => csrf_hash()
                 ]);
             }
 
-            $refunded = $this->financePaymentModel->getRelatedAdjustmentsTotal($clinicId, $paymentId);
-            $remaining = max(0, floatval($payment['amount']) - $refunded);
-            if ($remaining <= 0) {
+            $refunded = $this->financePaymentModel->getRelatedAdjustmentsTotal((int) $clinicId, (int) $paymentId);
+            $receiptRemaining = FinancePaymentModel::receiptRemaining((float) $payment['amount'], $refunded);
+            if ($receiptRemaining <= 0) {
+                $this->db->transRollback();
                 return $this->response->setJSON([
                     'success' => false,
-                    'message' => 'Payment already refunded or voided.',
+                    'message' => lang('Finance.nothingToReverse'),
                     'csrf_token' => csrf_hash()
                 ]);
             }
 
+            // Cap void by BOTH selected receipt un-reversed remainder AND invoice net actual cash remaining
+            $globalCashRemaining = $this->refundableInvoiceCash((int) $clinicId, $finance);
+            $voidAmount = min($receiptRemaining, $globalCashRemaining);
+            if ($voidAmount <= 0) {
+                $this->db->transRollback();
+                return $this->response->setJSON([
+                    'success' => false,
+                    'message' => lang('Finance.nothingToReverse'),
+                    'csrf_token' => csrf_hash()
+                ]);
+            }
+
+            $bookedCurrency = $this->requireBookingCurrency((int) $clinicId, (int) $id, (string) settings()->get('currency', 'ILS'));
             $voidData = [
                 'finance_id' => $finance['id'],
-                'amount' => $remaining,
+                'amount' => round($voidAmount, 2),
                 'type' => 'void',
                 'payment_method' => $payment['payment_method'] ?? ($finance['payment_method'] ?? 'cash'),
                 'liquidity_account' => $this->resolveSettlementLiquidityAccount($finance, 'void', $payment),
                 'payment_date' => date('Y-m-d'),
                 'notes' => $this->request->getPost('notes') ?? 'Payment voided',
-                'related_payment_id' => $paymentId,
+                'related_payment_id' => (int) $paymentId,
                 'created_by' => $this->resolveActorUserId()
             ];
             if ($this->supportsFinancePaymentExchangeFields()) {
                 $voidRate = floatval($payment['exchange_rate'] ?? 1);
-                $voidRate = $voidRate > 0 ? $voidRate : 1;
+                $voidRate = self::settlementRate($voidRate);
                 $voidData['currency'] = $payment['currency'] ?? settings()->get('currency', 'ILS');
                 $voidData['exchange_rate'] = $voidRate;
-                $voidData['amount_original'] = round($remaining / $voidRate, 2);
+                $voidData['amount_original'] = round($voidAmount / $voidRate, 2);
+                if ($voidData['amount_original'] <= 0 || $voidData['amount_original'] > 9999999999999.99) {
+                    throw new \DomainException(lang('Finance.invalidDocumentAmount'));
+                }
             }
 
             if (!$this->financePaymentModel->insert($voidData)) {
+                $this->db->transRollback();
                 return $this->response->setJSON([
                     'success' => false,
-                    'message' => 'Failed to void payment.',
+                    'message' => lang('Finance.settlementConflictHelp'),
                     'csrf_token' => csrf_hash()
                 ]);
             }
 
-            $this->syncInvoicePaymentStatus($finance['id'], $clinicId);
+            $receiptId = $this->insertedReceiptId();
+            if (!$this->syncFinanceSettlementStatus((int) $finance['id'], (int) $clinicId)) {
+                $this->db->transRollback();
+                return $this->response->setJSON([
+                    'success' => false,
+                    'message' => lang('Finance.settlementConflictHelp'),
+                    'csrf_token' => csrf_hash()
+                ]);
+            }
 
+            if (!$this->activityLogger->logFinanceActivity(
+                'void',
+                (int) $finance['id'],
+                "Payment {$paymentId} voided for amount " . number_format($voidAmount, 2) . " on invoice {$finance['transaction_id']}",
+                ['receipt_id' => $receiptId, 'booked_currency' => $bookedCurrency]
+            )) {
+                throw new \RuntimeException('Failed to record settlement audit.');
+            }
+
+            if ($this->db->transStatus() === false) {
+                $this->db->transRollback();
+                return $this->response->setJSON([
+                    'success' => false,
+                    'message' => lang('Finance.settlementConflictHelp'),
+                    'csrf_token' => csrf_hash()
+                ]);
+            }
+
+            $requestResult=$this->settlementRequests()->complete($requestClaim);
+            if (!$this->db->transCommit()) {
+                throw new \RuntimeException('Failed to commit settlement transaction.');
+            }
+            $transactionStarted = false;
+
+            $this->rememberSettlement($requestResult);
             return $this->response->setJSON([
                 'success' => true,
-                'message' => 'Payment voided successfully.',
+                'request_replayed'=>false,'settlement_result'=>$requestResult,
+                'message' => lang('Finance.voidRecordedNotice'),
                 'csrf_token' => csrf_hash()
             ]);
-        } catch (\Exception $e) {
-            log_message('error', 'Invoice void error: ' . $e->getMessage());
-            return $this->response->setJSON([
-                'success' => false,
-                'message' => 'An error occurred: ' . $e->getMessage(),
-                'csrf_token' => csrf_hash()
-            ]);
+        } catch (\App\Services\FinanceSettlementConflict $e) {
+            if($transactionStarted)$this->db->transRollback();
+            return $this->settlementConflict($e);
+        } catch (\Throwable $e) {
+            if ($transactionStarted) {
+                $this->db->transRollback();
+            }
+            return $this->settlementFailure($e, 'void');
         }
     }
 
     public function closeInvoiceBalance($id)
     {
+        $transactionStarted = false;
         try {
             $clinicId = session()->get('active_clinic_id');
             if (!$clinicId) {
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
-            $finance = $this->financeModel->findByClinic($clinicId, $id);
-            if (!$finance || $finance['transaction_type'] !== 'invoice') {
+            if (!$this->isTransactionContextSafe()) {
+                return $this->response->setJSON([
+                    'success' => false,
+                    'message' => 'Unable to close invoice balance. Please try again.',
+                    'csrf_token' => csrf_hash()
+                ]);
+            }
+
+            if (!$this->db->transBegin()) {
+                throw new \RuntimeException('Unable to start settlement transaction.');
+            }
+            $transactionStarted = true;
+
+            $finance = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
+            if (!$finance || ($finance['transaction_type'] ?? '') !== 'invoice') {
+                $this->db->transRollback();
                 return $this->response->setJSON([
                     'success' => false,
                     'message' => 'Invoice not found',
@@ -3161,17 +4194,21 @@ class Finance extends BaseController
                 ]);
             }
 
-            $totalAmount = floatval($finance['total_amount'] ?? ($finance['amount'] - $finance['discount_amount'] + $finance['tax_amount']));
-            $paidTotal = $this->financePaymentModel->getPaidTotalByInvoice($clinicId, $finance['id']);
-            $remaining = max(0, $totalAmount - $paidTotal);
+            $requestClaim=$this->claimSettlement('close_balance',[(int)$id]);
+            if($requestClaim['replayed']){ $transactionStarted=false;return $this->replaySettlement($requestClaim); }
+
+            $state = $this->financeSettlementService->getLockedSettlementState((int) $clinicId, $finance);
+            $remaining = (float) $state['remaining_base'];
 
             if ($remaining <= 0) {
+                $this->db->transRollback();
                 return $this->response->setJSON([
                     'success' => true,
                     'message' => 'Invoice is already closed.',
                     'csrf_token' => csrf_hash()
                 ]);
             }
+            $bookedCurrency = (new \App\Services\FinanceBookedCurrency($this->db))->requireCompatible((int) $clinicId, (int) $id, (string) settings()->get('currency', 'ILS'));
 
             $reason = trim((string) $this->request->getPost('reason'));
             $notes = 'Balance closed via write-off/credit';
@@ -3196,6 +4233,7 @@ class Finance extends BaseController
             }
 
             if (!$this->financePaymentModel->insert($adjustmentData)) {
+                $this->db->transRollback();
                 return $this->response->setJSON([
                     'success' => false,
                     'message' => 'Failed to close invoice balance.',
@@ -3203,60 +4241,139 @@ class Finance extends BaseController
                 ]);
             }
 
-            $this->syncInvoicePaymentStatus($finance['id'], $clinicId);
+            $receiptId = $this->insertedReceiptId();
+            $written = $this->financePaymentModel->where([
+                'clinic_id' => $clinicId, 'finance_id' => $finance['id'], 'id' => $receiptId,
+            ])->first();
+            if (($written['type'] ?? null) !== 'adjustment') {
+                throw new \RuntimeException('The payment schema cannot record an adjustment.');
+            }
+            if (!$this->syncInvoicePaymentStatus((int) $finance['id'], (int) $clinicId)) {
+                $this->db->transRollback();
+                return $this->response->setJSON([
+                    'success' => false,
+                    'message' => 'Failed to update invoice settlement status.',
+                    'csrf_token' => csrf_hash()
+                ]);
+            }
+
+            if (!$this->activityLogger->logFinanceActivity(
+                'write_off',
+                (int) $finance['id'],
+                "Invoice balance of " . number_format($remaining, 2) . " closed via write-off/credit for " . ($finance['transaction_id'] ?? $finance['id']),
+                ['receipt_id' => $receiptId, 'booked_currency' => $bookedCurrency]
+            )) {
+                throw new \RuntimeException('Failed to record settlement audit.');
+            }
+
+            if ($this->db->transStatus() === false) {
+                $this->db->transRollback();
+                return $this->response->setJSON([
+                    'success' => false,
+                    'message' => 'Transaction failure during balance close.',
+                    'csrf_token' => csrf_hash()
+                ]);
+            }
+
+            $requestResult=$this->settlementRequests()->complete($requestClaim);
+            if (!$this->db->transCommit()) {
+                throw new \RuntimeException('Failed to commit settlement transaction.');
+            }
+            $transactionStarted = false;
 
             return $this->response->setJSON([
                 'success' => true,
+                'request_replayed'=>false,'settlement_result'=>$requestResult,
                 'message' => 'Invoice balance closed successfully.',
                 'csrf_token' => csrf_hash()
             ]);
-        } catch (\Exception $e) {
-            log_message('error', 'Invoice close-balance error: ' . $e->getMessage());
+        } catch (\App\Services\FinanceSettlementConflict $e) {
+            if($transactionStarted)$this->db->transRollback();
+            return $this->settlementConflict($e);
+        } catch (\Throwable $e) {
+            if ($transactionStarted) {
+                $this->db->transRollback();
+            }
+            log_message('error', 'INVOICE_CLOSE_BALANCE_FAILED');
             return $this->response->setJSON([
                 'success' => false,
-                'message' => 'An error occurred: ' . $e->getMessage(),
+                'message' => 'Unable to close invoice balance. Please try again.',
                 'csrf_token' => csrf_hash()
             ]);
         }
     }
 
-    private function syncFinanceSettlementStatus(int $financeId, int $clinicId): void
+    /** Mutators retain locked=true; the detail presenter explicitly requests a nonlocking read. */
+    private function refundableInvoiceCash(int $clinicId, array $finance, bool $locked = true): float
     {
-        $finance = $this->financeModel->findByClinic($clinicId, $financeId);
+        $service = new \App\Services\InvoiceCorrectionService($this->db);
+        if ($service->supportsSchema()) {
+            return (float) $service->position($clinicId, (int) $finance['id'], $locked)['refundable_base'];
+        }
+        return $this->financePaymentModel->getNetCashPaidTotal($clinicId, (int) $finance['id']);
+    }
+
+    private function syncFinanceSettlementStatus(int $financeId, int $clinicId, ?array $lockedFinance = null): bool
+    {
+        $finance = $lockedFinance ?? $this->lockOwnedFinanceRow($clinicId, $financeId);
         if (!$finance || !in_array(($finance['transaction_type'] ?? ''), ['invoice', 'expense'], true)) {
-            return;
+            return false;
         }
 
-        $totalAmount = floatval($finance['total_amount'] ?? ($finance['amount'] - $finance['discount_amount'] + $finance['tax_amount']));
-        $settledTotal = $this->financePaymentModel->getNetSettledAmount($clinicId, (int) $finance['id']);
-        $balanceDue = max(0, $totalAmount - $settledTotal);
+        $totalAmount = round((float) ($finance['total_amount'] ?? ($finance['amount'] - $finance['discount_amount'] + $finance['tax_amount'])), 2);
+        $lockedPayments = $this->financeSettlementService->lockSettlementPayments($clinicId, $financeId);
+        $settledTotal = 0.0;
+        foreach ($lockedPayments as $p) {
+            $amt = (float) ($p['amount'] ?? 0);
+            $type = (string) ($p['type'] ?? 'payment');
+            if ($type === 'payment' || $type === 'adjustment') {
+                $settledTotal += $amt;
+            } elseif ($type === 'refund' || $type === 'void') {
+                $settledTotal -= $amt;
+            }
+        }
+        $settledTotal = round($settledTotal, 2);
+        $balanceDue = round(max(0.0, $totalAmount - $settledTotal), 2);
+        if (($finance['transaction_type'] ?? '') === 'invoice') {
+            $corrections = new \App\Services\InvoiceCorrectionService($this->db);
+            if ($corrections->supportsSchema()) {
+                $position = $corrections->position($clinicId, $financeId, true);
+                $balanceDue = (float) $position['remaining_base'];
+            }
+        }
 
         $status = 'pending';
-        if ($balanceDue <= 0) {
+        if ($balanceDue <= 0.0) {
             $status = 'paid';
         } elseif (!empty($finance['due_date']) && strtotime($finance['due_date']) < strtotime(date('Y-m-d'))) {
             $status = 'overdue';
-        } elseif ($settledTotal > 0 && $balanceDue > 0) {
+        } elseif ($settledTotal > 0.0 && $balanceDue > 0.0) {
             $status = 'partial';
         }
+
+        // Cash reversals preserve cancellation; they do not revive the invoice.
+        if (($finance['payment_status'] ?? '') === 'cancelled') { $status = 'cancelled'; }
 
         $updateData = [
             'amount_paid' => $settledTotal,
             'balance_due' => $balanceDue,
             'payment_status' => $status,
+            'updated_at' => date('Y-m-d H:i:s'),
         ];
 
-        if ($status === 'paid' && empty($finance['paid_date'])) {
+        if ($status === 'paid' && $settledTotal > 0.0 && empty($finance['paid_date'])) {
             $updateData['paid_date'] = date('Y-m-d');
         }
 
-        $this->financeModel->setValidationRules([]);
-        $this->financeModel->update($finance['id'], $updateData);
+        return (bool) $this->db->table('finances')
+            ->where('clinic_id', $clinicId)
+            ->where('id', $financeId)
+            ->update($updateData);
     }
 
-    private function syncInvoicePaymentStatus($invoiceId, $clinicId)
+    private function syncInvoicePaymentStatus($invoiceId, $clinicId): bool
     {
-        $this->syncFinanceSettlementStatus((int) $invoiceId, (int) $clinicId);
+        return $this->syncFinanceSettlementStatus((int) $invoiceId, (int) $clinicId);
     }
 
     public function generateInvoice($id)
@@ -3266,74 +4383,60 @@ class Finance extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $finance = $this->financeModel->findByClinic($clinicId, $id);
+        $finance = $this->financeModel
+            ->select('finances.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
+            ->join('users', 'users.id = finances.created_by', 'left')
+            ->where('finances.clinic_id', $clinicId)
+            ->where('finances.id', $id)
+            ->first();
 
         if (!$finance) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found');
         }
 
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id']);
+        $finance = $this->financeModel->withInvoiceCorrectionBalances([$finance], (int) $clinicId)[0];
+        $patient = !empty($finance['patient_id'])
+            ? $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id']) : null;
         $examination = $finance['examination_id'] ? $this->examinationModel->where('clinic_id', $clinicId)->find($finance['examination_id']) : null;
         $payments = [];
         $paidTotal = 0;
+        if ($finance['transaction_type'] === 'invoice'
+            || ($finance['transaction_type'] === 'expense' && ($finance['source_entity_type'] ?? '') !== 'inventory_usage')) {
+            $payments = $this->documentPayments((int) $clinicId, (int) $finance['id']);
+        }
         if ($finance['transaction_type'] === 'invoice') {
-            $payments = $this->financePaymentModel
-                ->select('finance_payments.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
-                ->join('users', 'users.id = finance_payments.created_by', 'left')
-                ->where('finance_payments.clinic_id', $clinicId)
-                ->where('finance_payments.finance_id', $finance['id'])
-                ->orderBy('payment_date', 'DESC')
-                ->orderBy('finance_payments.id', 'DESC')
-                ->findAll();
             $paidTotal = $this->financePaymentModel->getPaidTotalByInvoice($clinicId, $finance['id']);
         }
 
         $data = [
-            'title' => 'Invoice - ' . $finance['transaction_id'],
+            'billed_clinical_charge_lines' => $this->chargeLineService->getRowsForFinance((int) $clinicId, (int) $finance['id']),
             'finance' => $finance,
             'patient' => $patient,
             'examination' => $examination,
             'payments' => $payments,
             'paid_total' => $paidTotal,
+            'net_cash' => $finance['transaction_type'] === 'invoice'
+                ? $this->financePaymentModel->getNetCashPaidTotal((int) $clinicId, (int) $finance['id']) : null,
             'clinic' => settings()->getClinicInfo(),
+            'booked_unit' => $this->editBaseCurrency((int) $clinicId, $finance),
             'base_currency' => settings()->get('currency', 'ILS'),
-            'check_attachment' => $this->attachmentModel
-                ->where('clinic_id', $clinicId)
-                ->where('entity_type', 'finance')
-                ->where('entity_id', $finance['id'])
-                ->where('purpose', 'check_scan')
-                ->first()
         ];
+        $scan = $this->documentAttachment((int) $clinicId, $finance, $patient);
+        $data['scanId'] = (int) ($scan['id'] ?? 0);
+        $action = $data['scanId'] > 0
+            ? '<a class="print-download" href="' . esc(base_url('file/download/' . $data['scanId']), 'attr')
+                . '">' . esc(lang('Finance.downloadCheckScan')) . '</a>'
+            : '';
 
-        $html = view('finance/invoice', $data);
-        
-        // Persist artifact (best-effort; do not block invoice view on plan limits)
-        $fileName = 'invoice_' . $finance['transaction_id'] . '.html';
-        try {
-            $this->storageService->storeExport(
-                $html, 
-                $fileName, 
-                'text/html', 
-                $clinicId, 
-                'finance', 
-                $id, 
-                'invoice_print'
-            );
-        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
-            log_message('warning', 'Finance invoice export blocked: ' . $e->getMessage());
-        } catch (\Exception $e) {
-            log_message('error', 'Finance invoice export failed: ' . $e->getMessage());
-        }
-
-        // Stream the response (standard print behavior)
-        return $this->response
-            ->setHeader('Content-Type', 'text/html')
-            ->setHeader('Content-Disposition', 'inline; filename="' . $fileName . '"')
-            ->setBody($html);
+        $reference = preg_replace('/[^A-Za-z0-9_-]/', '_', (string) $finance['transaction_id']);
+        return $this->printDocument(view('finance/invoice', $data), "invoice_{$reference}.html",
+            (int) $clinicId, 'finance', (int) $finance['id'], 'invoice_print', $action);
     }
 
     public function testFinancesData()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         try {
             // S4-02c: Fail closed if clinic context is missing
             $clinicId = session()->get('active_clinic_id');
@@ -3378,14 +4481,14 @@ class Finance extends BaseController
 
             // DataTables parameters with defaults
             $draw = intval($request->getPost('draw') ?? 1);
-            $start = intval($request->getPost('start') ?? 0);
-            $length = intval($request->getPost('length') ?? 10);
+            $start = max(0, (int) $request->getPost('start'));
+            $length = max(1, min(100, (int) ($request->getPost('length') ?? 100)));
 
             // Handle search parameter
             $searchParam = $request->getPost('search');
             $searchValue = '';
-            if (is_array($searchParam) && isset($searchParam['value'])) {
-                $searchValue = trim($searchParam['value']);
+            if (is_array($searchParam) && is_string($searchParam['value'] ?? null)) {
+                $searchValue = mb_substr(trim($searchParam['value']), 0, 120);
             }
 
             // Handle order parameter
@@ -3429,18 +4532,17 @@ class Finance extends BaseController
             // Get data
             $finances = $this->financeModel->getFinancesByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir);
 
-            // Format data
+            $expenses = array_filter($finances, static fn($row) => $row['transaction_type'] === 'expense');
+            $actions = (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, array_column($expenses, 'id'));
             $data = [];
             foreach ($finances as $finance) {
                 $amount = floatval($finance['total_amount'] ?? ($finance['amount'] - ($finance['discount_amount'] ?? 0) + ($finance['tax_amount'] ?? 0)));
                 $type = (string) ($finance['transaction_type'] ?? '');
                 $isOutflow = in_array($type, ['refund', 'expense'], true);
                 $signedAmount = $isOutflow ? -$amount : $amount;
-                $originalCurrency = (string) ($finance['currency'] ?? settings()->get('currency', 'ILS'));
-                $baseCurrency = (string) settings()->get('currency', 'ILS');
-                $amountOriginal = floatval($finance['amount_original'] ?? $finance['amount'] ?? $amount);
-                $exchangeRate = floatval($finance['exchange_rate'] ?? 1);
-                $hasOriginalCurrencyDelta = strtoupper($originalCurrency) !== strtoupper($baseCurrency) || abs($exchangeRate - 1.0) > 0.000001;
+                $booked = \App\Services\ProviderCurrencySummary::currency($finance['booked_currency'] ?? null);
+                [$amountOriginal, $originalCurrency, $exchangeRate, $hasOriginalCurrencyDelta]
+                    = FinanceWebMoney::original($finance, $amount, $booked);
                 $displayName = trim(($finance['first_name'] ?? '') . ' ' . ($finance['last_name'] ?? ''));
                 if ($displayName === '') {
                     $displayName = (string) ($finance['counterparty_name'] ?? 'General');
@@ -3452,12 +4554,16 @@ class Finance extends BaseController
                     'phone' => $finance['phone'] ?? '',
                     'transaction_type' => $finance['transaction_type'] ?? '',
                     'amount' => $signedAmount,
-                    'amount_formatted' => ($signedAmount < 0 ? '-' : '') . formatCurrency(abs($signedAmount)),
+                    'amount_formatted' => \App\Services\ProviderCurrencySummary::native($signedAmount, $booked),
                     'amount_original' => $amountOriginal,
                     'amount_original_currency' => $originalCurrency,
-                    'amount_original_formatted' => number_format($amountOriginal, 2) . ' ' . $originalCurrency,
+                    'amount_original_formatted' => $hasOriginalCurrencyDelta ? number_format($amountOriginal, 2) . ' ' . $originalCurrency : null,
                     'exchange_rate' => $exchangeRate,
+                    'rate_display' => FinanceWebMoney::historicalRate($exchangeRate),
                     'has_original_currency_delta' => $hasOriginalCurrencyDelta,
+                    'can_record_payment' => $type === 'expense' ? ($actions[$finance['id']] ?? false)
+                        : ($type === 'invoice' && ($finance['balance_due'] ?? 0) > 0 && !in_array($finance['payment_status'], ['cancelled','void'], true)),
+                    'balance_due' => isset($finance['balance_due']) ? (float) $finance['balance_due'] : null,
                     'payment_status' => $finance['payment_status'] ?? '',
                     'description' => $finance['description'] ?? '',
                     'created_at' => $finance['created_at'] ?? '',
@@ -3479,7 +4585,7 @@ class Finance extends BaseController
             ]);
 
         } catch (\Exception $e) {
-            log_message('error', 'Finance DataTables error: ' . $e->getMessage());
+            log_message('error', 'FINANCE_TABLE_FAILED');
             return $this->response->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
@@ -3490,106 +4596,187 @@ class Finance extends BaseController
         }
     }
 
+    private function validExport(array $input): bool
+    {
+        // PHP normally collapses repeated form keys to the last value.
+        $body = (string) $this->request->getBody();
+        $media = strtolower(trim(explode(';', $this->request->getHeaderLine('Content-Type'))[0]));
+        if ($media !== '' && $media !== 'application/x-www-form-urlencoded') {
+            return false;
+        }
+        if ($body !== '') {
+            $seen = [];
+            foreach (explode('&', $body) as $pair) {
+                $key = urldecode(explode('=', $pair, 2)[0]);
+                if (isset($seen[$key]) || !preg_match('/^[a-zA-Z0-9_]+$/D', $key)) {
+                    return false;
+                }
+                $seen[$key] = true;
+            }
+        }
+        $cash = ($input['include_all_events'] ?? '') === '1';
+        $fields = ['format', 'export_request', 'start_date', 'end_date', 'include_all_events', csrf_token()];
+        $allowed = array_merge($fields, $cash ? ['event_direction', 'event_q'] : ['status', 'ids', 'all_history']);
+        if (array_diff(array_keys($input), $allowed) || array_filter($input, static fn($v) => !is_string($v))
+            || ($input['format'] ?? 'csv') !== 'csv'
+            || !preg_match('/^[a-f0-9]{32}$/D', $input['export_request'] ?? '')
+            || !in_array($input['include_all_events'] ?? '', ['0','1'], true)
+            || !in_array($input['event_direction'] ?? '', ['', 'in', 'out'], true)
+            || !mb_check_encoding($input['event_q'] ?? '', 'UTF-8') || mb_strlen($input['event_q'] ?? '') > 120
+            || (isset($input['status']) && !in_array($input['status'], ['pending','paid','partial','overdue','cancelled'], true))) {
+            return false;
+        }
+        if (isset($input['ids']) && !\App\Services\FinanceExportSelection::valid($input['ids'])) {
+            return false;
+        }
+        if (isset($input['all_history'])) {
+            return $input['all_history'] === '1' && !isset($input['start_date']) && !isset($input['end_date']);
+        }
+        foreach (['start_date', 'end_date'] as $field) {
+            if (!preg_match('/^([1-9][0-9]{3})-([0-9]{2})-([0-9]{2})$/D', $input[$field] ?? '', $parts)
+                || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+                return false;
+            }
+        }
+        return $input['start_date'] <= $input['end_date'];
+    }
+
     public function export()
     {
+        $clinic = (int) session()->get('active_clinic_id');
+        $actor = $this->resolveActorUserId();
+        if (!$clinic || !$actor || !$this->hasActorPermission('finance', 'export')) {
+            return $this->response->setStatusCode(403);
+        }
+        if (!$this->planGuard->canExportFinanceCsv($clinic)) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $input = $this->request->getPost();
+        if ($this->request->getGet() || !$this->validExport($input)) {
+            return $this->response->setStatusCode(400)->setBody(lang('Finance.exportFailed'));
+        }
+        $cash = $input['include_all_events'] === '1';
+        $purpose = $cash ? 'finance_ledger_export' : 'finance_export';
+        $start = $input['start_date'] ?? '';
+        $end = $input['end_date'] ?? '';
+        $query = trim($input['event_q'] ?? '');
+        $direction = $input['event_direction'] ?? '';
+        $identity = hash('sha256', serialize([$clinic, $actor, $purpose, $start, $end, $query, $direction,
+            $input['status'] ?? '', $input['ids'] ?? '', $input['export_request']]));
+        // Session locking serializes retries. Never retry an ambiguous storage failure.
+        $claims = session()->get('finance_exports') ?? [];
+        if (array_key_exists($identity, $claims)) {
+            $claim = $claims[$identity];
+            if ($claim === 'denied') {
+                throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            }
+            return is_int($claim) && $claim > 0 ? redirect()->to(base_url('file/download/' . $claim))
+                : $this->response->setStatusCode(409)->setBody(lang('Finance.exportFailed'));
+        }
+
         try {
-            $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
-                return redirect()->to('/clinic/select');
-            }
-            $this->requireFinanceReportsFeature((int) $clinicId);
-
-            $format = $this->request->getGet('format') ?? 'csv';
-            $startDate = $this->request->getGet('start_date');
-            $endDate = $this->request->getGet('end_date');
-            $status = $this->request->getGet('status');
-            $ids = $this->request->getGet('ids');
-            $includeAllEvents = filter_var($this->request->getGet('include_all_events'), FILTER_VALIDATE_BOOLEAN);
-
-            if ($includeAllEvents && $startDate && $endDate) {
-                $ledger = $this->buildFinancialLedger((int) $clinicId, (string) $startDate, (string) $endDate);
-                $content = $this->generateLedgerCSVContent($ledger['rows'], (string) $startDate, (string) $endDate);
-                $mimeType = 'text/csv';
-                $fileName = 'financial_cash_report_' . $startDate . '_to_' . $endDate . '_' . date('H-i-s') . '.csv';
-
-                $attachment = $this->storageService->storeExport(
-                    $content,
-                    $fileName,
-                    $mimeType,
-                    $clinicId,
-                    'finance',
-                    0,
-                    'finance_ledger_export'
-                );
-
-                return redirect()->to(base_url('file/download/' . $attachment['id']));
-            }
-
-            // Build query
-            $query = $this->financeModel->forClinic($clinicId)
-                ->select('finances.*, patients.first_name, patients.last_name')
-                ->join('patients', 'patients.id = finances.patient_id', 'left');
-
-            if ($startDate && $endDate) {
-                $query->where('finances.transaction_date >=', $startDate)
-                    ->where('finances.transaction_date <=', $endDate);
-            }
-
-            if ($status) {
-                $query->where('finances.payment_status', $status);
-            }
-
-            if ($ids) {
-                $idArray = explode(',', $ids);
-                $query->whereIn('finances.id', $idArray);
-            }
-
-            $data = $query->findAll();
-
-            $content = '';
-            $mimeType = 'text/csv';
-              $fileName = 'finance_document_export_' . date('Y-m-d_H-i-s') . '.csv';
-
-              if ($format === 'csv') {
-                  $content = $this->generateCSVContent($data, (string) ($startDate ?? ''), (string) ($endDate ?? ''));
-              } else {
-                  $content = $this->generateCSVContent($data, (string) ($startDate ?? ''), (string) ($endDate ?? '')); // Fallback
-              }
-
-            // Persist artifact
-            $attachment = $this->storageService->storeExport(
-                $content, 
-                $fileName, 
-                $mimeType, 
-                $clinicId, 
-                'finance', 
-                0, // Global export
-                'finance_export'
-            );
-
-            return redirect()->to(base_url('file/download/' . $attachment['id']));
-
-        } catch (\Exception $e) {
-            log_message('error', 'Export error: ' . $e->getMessage());
-            return redirect()->to(base_url('finance'))->with('error', 'Export failed: ' . $e->getMessage());
+            $claims[$identity] = 0;
+            session()->set('finance_exports', $claims);
+            $name = $cash
+                ? "financial_cash_report_{$start}_to_{$end}_" . date('H-i-s') . '.csv'
+                : 'finance_document_export_' . date('Y-m-d_H-i-s') . '.csv';
+            $chunks = $cash
+                ? $this->cashExport($clinic, $start, $end, $query, $direction)
+                : $this->generateCSVContent($this->exportDocuments($clinic, $start, $end, $input), $start, $end);
+            $file = $this->storageService->storeFinanceCsv($chunks, $name, $clinic, $purpose);
+            $claims[$identity] = (int) $file['id'];
+            session()->set('finance_exports', $claims);
+            return redirect()->to(base_url('file/download/' . $file['id']));
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $denied) {
+            $claims[$identity] = 'denied';
+            session()->set('finance_exports', $claims);
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        } catch (\Throwable) {
+            log_message('error', 'FINANCE_EXPORT_FAILED');
+            return $this->response->setStatusCode(409)->setBody(lang('Finance.exportFailed'));
         }
     }
 
-    private function generateCSVContent($data, string $startDate = '', string $endDate = '')
+    /** Deferred until StorageService opens its read-only repeatable-read snapshot. */
+    private function exportDocuments(int $clinic, string $start, string $end, array $input): \Generator
     {
-        $output = fopen('php://temp', 'r+');
-        $baseCurrency = settings()->get('currency', 'ILS');
+        $unit = (new \App\Services\FinanceBookedCurrency($this->db))->document($clinic, 'finances.id', 'finances.created_at');
+        $before = null;
+        $batchSize = 100;
+        $selection = isset($input['ids']) ? \App\Services\FinanceExportSelection::batches($input['ids'], $batchSize) : null;
+        do {
+            $documents = $this->financeModel->forClinic($clinic)
+                ->select('finances.*, patients.first_name, patients.last_name')
+                ->select("$unit AS booked_currency", false)
+                ->join('patients', 'patients.id = finances.patient_id AND patients.clinic_id = finances.clinic_id', 'left');
+            if ($start !== '') {
+                $documents->where('finances.transaction_date >=', $start)->where('finances.transaction_date <=', $end);
+            }
+            if (isset($input['status'])) {
+                $documents->where('finances.payment_status', $input['status']);
+            }
+            if ($selection) {
+                $documents->whereIn('finances.id', $selection->current());
+                $selection->next();
+            }
+            if ($before !== null) {
+                $documents->where('finances.id <', $before);
+            }
+            $batch = $documents->orderBy('finances.id', 'DESC')->findAll($batchSize);
+            foreach ($batch as $row) {
+                $before = $row['id'];
+                yield $row;
+            }
+            $full = $selection ? $selection->valid() : count($batch) === $batchSize;
+            unset($batch);
+        } while ($full);
+    }
 
-        fputcsv($output, ['Export Type', 'Finance document export']);
-        fputcsv($output, ['Report Basis', 'Document basis']);
-        fputcsv($output, ['Business Date Rule', 'Transactions are grouped by transaction date. Paid and due dates are included as separate columns when available.']);
-        if ($startDate !== '' || $endDate !== '') {
-            fputcsv($output, ['Date Range', trim($startDate . ' to ' . $endDate)]);
+    private function cashExport(int $clinic, string $start, string $end, string $query, string $direction): \Generator
+    {
+        // The shared cash reader still materializes the whole window before filtering.
+        $ledger = $this->buildFinancialLedger($clinic, $start, $end);
+        $events = \App\Services\FinanceCashReadService::filterEvents($ledger['rows'], $query, $direction);
+        yield from $this->generateLedgerCSVContent($events, $start, $end, $ledger['summary']['undated_expense_cash']);
+    }
+
+    private function csvRow(array $cells, array $numeric = []): string
+    {
+        foreach ($cells as $index => $cell) {
+            if (is_string($cell) && !(in_array($index, $numeric, true) && is_numeric($cell))
+                && preg_match('/^[\p{Z}\p{C}\s]*[=+@-]/u', $cell)) {
+                $cells[$index] = "'" . $cell;
+            }
         }
-        fputcsv($output, []);
+        $stream = fopen('php://memory', 'w+b');
+        if (!$stream) {
+            throw new \RuntimeException('CSV buffer unavailable.');
+        }
+        try {
+            $size = fputcsv($stream, $cells, ',', '"', '');
+            if (!$size || !rewind($stream) || ($line = stream_get_contents($stream)) === false || strlen($line) !== $size) {
+                throw new \RuntimeException('CSV encoding failed.');
+            }
+            return $line;
+        } finally {
+            fclose($stream);
+        }
+    }
+
+    private function generateCSVContent(iterable $data, string $startDate = '', string $endDate = ''): \Generator
+    {
+        yield "\xEF\xBB\xBF";
+
+        yield $this->csvRow(['Export Type', 'Finance document export']);
+        yield $this->csvRow(['Report Basis', 'Document basis']);
+        yield $this->csvRow(['Business Date Rule', 'Transactions are grouped by transaction date. Paid and due dates are included as separate columns when available.']);
+        if ($startDate !== '' || $endDate !== '') {
+            yield $this->csvRow(['Date Range', trim($startDate . ' to ' . $endDate)]);
+        }
+        yield $this->csvRow([]);
 
         // CSV headers
-        fputcsv($output, [
+        yield $this->csvRow([
             'ID',
             'Transaction ID',
             'Patient Name',
@@ -3599,7 +4786,7 @@ class Finance extends BaseController
             'Original Amount',
             'Original Currency',
             'Exchange Rate',
-            'Amount (' . $baseCurrency . ')',
+            'Amount (booked base)',
             'Payment Method',
             'Liquidity Account',
             'Payment Status',
@@ -3608,23 +4795,23 @@ class Finance extends BaseController
             'Paid Date',
             'Service Type',
             'Description',
-            'Recorded At'
+            'Recorded At', 'Booked Currency'
           ]);
 
         // CSV data
         foreach ($data as $row) {
             $amount = floatval($row['total_amount'] ?? ($row['amount'] - ($row['discount_amount'] ?? 0) + ($row['tax_amount'] ?? 0)));
-            fputcsv($output, [
+            yield $this->csvRow([
                 $row['id'],
                 $row['transaction_id'] ?? $row['id'],
                 ($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''),
                 $row['counterparty_name'] ?? '',
                 $row['transaction_type'],
                 $row['expense_category'] ?? '',
-                $row['amount_original'] ?? $row['amount'],
-                $row['currency'] ?? $baseCurrency,
-                $row['exchange_rate'] ?? 1,
-                $amount,
+                FinanceWebMoney::amount($row['amount_original'] ?? null),
+                $row['currency'] ?? 'UNKNOWN',
+                FinanceWebMoney::rate($row['exchange_rate'] ?? null),
+                FinanceWebMoney::amount($amount),
                 $row['payment_method'],
                 $row['liquidity_account'] ?? '',
                 $row['payment_status'],
@@ -3633,30 +4820,27 @@ class Finance extends BaseController
                 $row['paid_date'] ?? '',
                 $row['service_type'],
                 $row['description'],
-                $row['created_at']
-            ]);
+                $row['created_at'], \App\Services\ProviderCurrencySummary::currency($row['booked_currency'] ?? null),
+            ], [6,8,9]);
         }
-
-        rewind($output);
-        $content = stream_get_contents($output);
-        fclose($output);
-
-        return "\xEF\xBB\xBF" . $content;
     }
 
-    private function generateLedgerCSVContent(array $rows, string $startDate = '', string $endDate = ''): string
+    private function generateLedgerCSVContent(array $rows, string $startDate, string $endDate, bool $undated): \Generator
     {
-        $output = fopen('php://temp', 'r+');
+        yield "\xEF\xBB\xBF";
 
-        fputcsv($output, ['Export Type', 'Finance cash report']);
-        fputcsv($output, ['Report Basis', 'Cash basis']);
-        fputcsv($output, ['Business Date Rule', 'Payments, refunds, expenses, invoice settlements, and provider payouts are grouped by settlement date.']);
+        yield $this->csvRow(['Export Type', 'Finance cash report']);
+        yield $this->csvRow(['Report Basis', 'Cash basis']);
+        yield $this->csvRow(['Business Date Rule', 'Payments, refunds, expenses, invoice settlements, and provider payouts are grouped by settlement date.']);
         if ($startDate !== '' || $endDate !== '') {
-            fputcsv($output, ['Date Range', trim($startDate . ' to ' . $endDate)]);
+            yield $this->csvRow(['Date Range', trim($startDate . ' to ' . $endDate)]);
         }
-        fputcsv($output, []);
+        if ($undated) {
+            yield $this->csvRow([lang('Finance.undatedExpenseCash')]);
+        }
+        yield $this->csvRow([]);
 
-        fputcsv($output, [
+        yield $this->csvRow([
             'Report Date',
             'Recorded At',
             'Source',
@@ -3674,11 +4858,11 @@ class Finance extends BaseController
             'Exchange Rate',
             'Original Amount',
             'Base Amount',
-            'Signed Base Amount',
+            'Signed Base Amount', 'Booked Currency',
         ]);
 
         foreach ($rows as $row) {
-            fputcsv($output, [
+            yield $this->csvRow([
                 $row['report_date'] ?? '',
                 $row['created_at'] ?? '',
                 $row['event_source'] ?? '',
@@ -3693,28 +4877,13 @@ class Finance extends BaseController
                 $row['category'] ?? '',
                 $row['notes'] ?? '',
                 $row['currency'] ?? '',
-                $row['exchange_rate'] ?? '',
-                $row['amount_original'] ?? '',
-                $row['amount_base'] ?? '',
-                $row['signed_amount_base'] ?? '',
-            ]);
+                FinanceWebMoney::rate($row['exchange_rate'] ?? null),
+                FinanceWebMoney::amount($row['amount_original'] ?? null),
+                FinanceWebMoney::amount($row['amount_base'] ?? null),
+                FinanceWebMoney::amount($row['signed_amount_base'] ?? null),
+                $row['base_currency'] ?? 'UNKNOWN',
+            ], [14,15,16,17]);
         }
-
-        rewind($output);
-        $content = stream_get_contents($output);
-        fclose($output);
-
-        return "\xEF\xBB\xBF" . $content;
-    }
-
-    private function exportToCSV($data)
-    {
-        // Deprecated - using generateCSVContent + persistence
-    }
-
-    private function exportToExcel($data)
-    {
-        // Deprecated - using generateCSVContent + persistence
     }
 
     private function validateCheckScan($file): ?string
@@ -3769,71 +4938,23 @@ class Finance extends BaseController
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
-            $input = json_decode($this->request->getBody(), true);
+            $actorId = $this->resolveActorUserId();
+            if ($actorId <= 0) {
+                return $this->response->setStatusCode(401)->setJSON(['success' => false, 'message' => 'Authentication required.']);
+            }
+
+            $input = json_decode((string) $this->request->getBody(), true);
             $ids = $input['ids'] ?? [];
 
-            if (empty($ids)) {
+            if (empty($ids) || !is_array($ids)) {
                 return $this->response->setJSON(['success' => false, 'message' => 'No transactions selected']);
             }
 
-            $finances = $this->financeModel
-                ->where('clinic_id', $clinicId)
-                ->whereIn('id', $ids)
-                ->findAll();
+            $overrides = array_diff_key($input, ['ids' => true]);
 
-            if (empty($finances)) {
-                return $this->response->setJSON(['success' => false, 'message' => 'No valid transactions found']);
-            }
-
-            $updated = 0;
-            $skipped = 0;
-            $today = date('Y-m-d');
-
-            foreach ($finances as $finance) {
-                $financeId = (int) ($finance['id'] ?? 0);
-                $totalAmount = floatval($finance['total_amount'] ?? ($finance['amount'] - ($finance['discount_amount'] ?? 0) + ($finance['tax_amount'] ?? 0)));
-
-                if (($finance['transaction_type'] ?? '') === 'invoice') {
-                    $paidTotal = $this->financePaymentModel->getPaidTotalByInvoice($clinicId, $financeId);
-                    $remaining = max(0, $totalAmount - $paidTotal);
-
-                    if ($remaining <= 0) {
-                        $skipped++;
-                        continue;
-                    }
-
-                    $paymentData = [
-                        'finance_id' => $financeId,
-                        'amount' => $remaining,
-                        'type' => 'payment',
-                        'payment_method' => $finance['payment_method'] ?? 'cash',
-                        'payment_date' => $today,
-                        'notes' => 'Bulk mark as paid',
-                        'created_by' => $this->resolveActorUserId()
-                    ];
-                    if ($this->supportsFinancePaymentExchangeFields()) {
-                        $baseCurrency = settings()->get('currency', 'ILS');
-                        $paymentData['currency'] = $baseCurrency;
-                        $paymentData['amount_original'] = $remaining;
-                        $paymentData['exchange_rate'] = 1;
-                    }
-
-                    $this->financePaymentModel->insert($paymentData);
-                    $this->syncInvoicePaymentStatus($financeId, $clinicId);
-                    $updated++;
-                    continue;
-                }
-
-                $this->financeModel->setValidationRules([]);
-                if ($this->financeModel->update($financeId, [
-                    'payment_status' => 'paid',
-                    'paid_date' => $today,
-                    'amount_paid' => $totalAmount,
-                    'balance_due' => 0
-                ])) {
-                    $updated++;
-                }
-            }
+            $result = $this->financeSettlementService->bulkSettle((int) $clinicId, $ids, $actorId, $overrides, $input);
+            $updated = $result['settled_count'];
+            $skipped = $result['skipped_count'];
 
             $message = $updated . ' transaction(s) marked as paid successfully';
             if ($skipped > 0) {
@@ -3842,11 +4963,26 @@ class Finance extends BaseController
 
             return $this->response->setJSON([
                 'success' => true,
-                'message' => $message
+                    'request_replayed'=>$result['request_replayed']??false,'settlement_result'=>$result['settlement_result']??null,
+                'message' => $message,
             ]);
-        } catch (\Exception $e) {
-            log_message('error', 'Bulk mark as paid error: ' . $e->getMessage());
-            return $this->response->setJSON(['success' => false, 'message' => 'An error occurred: ' . $e->getMessage()]);
+        } catch (\App\Services\FinanceSettlementConflict $e) {
+            return $this->settlementConflict($e);
+        } catch (\DomainException $e) {
+            $message = $e->getMessage();
+            if (str_contains($message, 'not found') || str_contains($message, 'No valid transactions')) {
+                $message = 'No valid transactions found';
+            }
+            return $this->response->setJSON([
+                'success' => false,
+                'message' => $message,
+            ]);
+        } catch (\Throwable $e) {
+            log_message('error', 'FINANCE_BULK_MARK_PAID_FAILED');
+            return $this->response->setJSON([
+                'success' => false,
+                'message' => 'Unable to process bulk mark as paid. Please try again.',
+            ]);
         }
     }
 
@@ -3858,22 +4994,332 @@ class Finance extends BaseController
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
-            $input = json_decode($this->request->getBody(), true);
+            $actorId = $this->resolveActorUserId();
+            if ($actorId <= 0) {
+                return $this->response->setStatusCode(401)->setJSON(['success' => false, 'message' => 'Authentication required.']);
+            }
+
+            $input = json_decode((string) $this->request->getBody(), true);
             $ids = $input['ids'] ?? [];
 
-            if (empty($ids)) {
+            if (empty($ids) || !is_array($ids)) {
                 return $this->response->setJSON(['success' => false, 'message' => 'No transactions selected']);
             }
 
-            $this->financeModel->whereIn('id', $ids)->where('clinic_id', $clinicId)->delete();
+            $deletedCount = $this->financeMutationService->deleteUnused((int) $clinicId, $ids, $actorId);
 
             return $this->response->setJSON([
                 'success' => true,
-                'message' => count($ids) . ' transactions deleted successfully'
+                'message' => $deletedCount . ' transactions deleted successfully'
             ]);
-        } catch (\Exception $e) {
-            log_message('error', 'Bulk delete error: ' . $e->getMessage());
-            return $this->response->setJSON(['success' => false, 'message' => 'An error occurred: ' . $e->getMessage()]);
+        } catch (\DomainException $e) {
+            $message = $e->getMessage();
+            if (str_contains($message, 'not found')) {
+                $message = 'Financial transaction not found';
+            }
+            return $this->response->setJSON(['success' => false, 'message' => $message]);
+        } catch (\Throwable $e) {
+            log_message('error', 'FINANCE_BULK_DELETE_FAILED');
+            return $this->response->setJSON(['success' => false, 'message' => 'Unable to process bulk delete. Please try again.']);
         }
+    }
+
+    private function resolveCreateTransactionTypePreset($rawType, ?int $patientId, array $selectedChargeLineIds, array $clinicalChargeLines): string
+    {
+        $preset = is_string($rawType) ? $rawType : '';
+        if (!in_array($preset, ['payment', 'invoice', 'refund', 'adjustment'], true)) {
+            $preset = '';
+        }
+        if ($preset === '' && $patientId && $selectedChargeLineIds !== []) {
+            $invoiceableIds = array_map(static fn (array $line): int => (int) ($line['id'] ?? 0), $clinicalChargeLines);
+            if (array_intersect($selectedChargeLineIds, $invoiceableIds) !== []) {
+                $preset = 'invoice';
+            }
+        }
+        return $preset;
+    }
+
+    private function hasActorPermission(string $module, string $action): bool
+    {
+        $actorUserId = $this->resolveActorUserId();
+        if ($actorUserId <= 0) {
+            return false;
+        }
+
+        try {
+            $this->initPermissionService();
+            return (bool) $this->permissionService->hasPermission($actorUserId, $module, $action);
+        } catch (\Throwable $e) {
+            log_message('warning', 'Permission lookup failed during finance navigation check: event=FINANCE_NAV_PERMISSION_CHECK_FAILED module={module} action={action} exception={exception}', [
+                'module' => $module,
+                'action' => $action,
+                'exception' => get_class($e),
+            ]);
+            return false;
+        }
+    }
+
+    private function resolvePostCommitFinanceFallback(int $financeId, ?int $patientId): string
+    {
+        if ($financeId > 0 && $this->hasActorPermission('finance', 'view')) {
+            return 'finance/' . $financeId;
+        }
+
+        if ($patientId !== null && $patientId > 0 && $this->hasActorPermission('patients', 'view')) {
+            return 'patient/' . $patientId;
+        }
+
+        if ($this->hasActorPermission('finance', 'view')) {
+            return 'finance';
+        }
+
+        if ($this->hasActorPermission('patients', 'view')) {
+            return 'patients';
+        }
+
+        if ($this->hasActorPermission('appointments', 'view')) {
+            return 'appointments';
+        }
+
+        if ($this->hasActorPermission('dashboard', 'view')) {
+            return 'dashboard';
+        }
+
+        return 'finance/create';
+    }
+
+    protected function redirectAfterFinanceStoreCommit(int $clinicId, int $financeId, ?int $patientId, string $successMessage)
+    {
+        $returnTo = null;
+        try {
+            $returnTo = $this->resolveTransactionReturnTo(
+                $this->request->getPost('return_to'),
+                $clinicId,
+                $patientId
+            );
+        } catch (\Throwable $e) {
+            log_message('warning', 'Post-commit return_to resolution failed: event=FINANCE_POST_COMMIT_RETURN_TO_FAILED finance_id={finance_id} exception={exception}', [
+                'finance_id' => $financeId,
+                'exception' => get_class($e),
+            ]);
+            $returnTo = null;
+        }
+
+        $destination = 'finance/create';
+        try {
+            $destination = $returnTo ?? $this->resolvePostCommitFinanceFallback($financeId, $patientId);
+        } catch (\Throwable $e) {
+            log_message('warning', 'Post-commit fallback resolution failed: event=FINANCE_POST_COMMIT_FALLBACK_FAILED finance_id={finance_id} exception={exception}', [
+                'finance_id' => $financeId,
+                'exception' => get_class($e),
+            ]);
+            $destination = 'finance/create';
+        }
+
+        return $this->redirectAfterWorkflow(
+            $destination,
+            ['patient', 'patients', 'finance', 'examination', 'examinations', 'treatment', 'treatments', 'appointment', 'appointments'],
+            $destination,
+            false
+        )->with('success', $successMessage);
+    }
+
+    private function resolveTransactionReturnTo($rawReturnTo, int $clinicId, ?int $patientId): ?string
+    {
+        if (!is_string($rawReturnTo)) {
+            return null;
+        }
+
+        $trimmedRaw = trim($rawReturnTo);
+        if ($trimmedRaw === '' || str_starts_with($trimmedRaw, '//')) {
+            return null;
+        }
+
+        $returnTo = $this->sanitizeInternalReturnTo(
+            $trimmedRaw,
+            ['patient', 'patients', 'finance', 'examination', 'examinations', 'treatment', 'treatments', 'appointment', 'appointments']
+        );
+        if ($returnTo === null) {
+            return null;
+        }
+
+        [$path] = explode('?', $returnTo, 2);
+
+        $detailRules = [
+            'patients' => [
+                'pattern' => '#^patients?/(\d+)$#',
+                'permission' => ['patients', 'view'],
+                'resolve' => fn (): object => $this->patientModel ?? new PatientModel(),
+                'checkPatientOnColumn' => 'id',
+            ],
+            'appointments' => [
+                'pattern' => '#^appointments?/(\d+)$#',
+                'permission' => ['appointments', 'view'],
+                'resolve' => fn (): object => $this->appointmentModel ?? new AppointmentModel(),
+                'checkPatientOnColumn' => 'patient_id',
+            ],
+            'examinations' => [
+                'pattern' => '#^examinations?/(\d+)$#',
+                'permission' => ['examinations', 'view'],
+                'resolve' => fn (): object => $this->examinationModel ?? new ExaminationModel(),
+                'checkPatientOnColumn' => 'patient_id',
+            ],
+            'treatments' => [
+                'pattern' => '#^treatments?/(\d+)$#',
+                'permission' => ['treatments', 'view'],
+                'resolve' => fn (): object => $this->treatmentModel ?? new \App\Models\TreatmentModel(),
+                'checkPatientOnColumn' => 'patient_id',
+            ],
+            'finance' => [
+                'pattern' => '#^finance/(\d+)$#',
+                'permission' => ['finance', 'view'],
+                'resolve' => fn (): object => $this->financeModel ?? new FinanceModel(),
+                'checkPatientOnColumn' => 'patient_id',
+            ],
+        ];
+
+        foreach ($detailRules as $rule) {
+            if (preg_match($rule['pattern'], $path, $matches)) {
+                $targetId = (int) $matches[1];
+                if ($targetId <= 0) {
+                    return null;
+                }
+                if (!$this->hasActorPermission($rule['permission'][0], $rule['permission'][1])) {
+                    return null;
+                }
+                if ($rule['checkPatientOnColumn'] === 'id' && $patientId !== null && $patientId > 0 && $targetId !== $patientId) {
+                    return null;
+                }
+                try {
+                    $model = ($rule['resolve'])();
+                    $record = $model->where('clinic_id', $clinicId)->find($targetId);
+                } catch (\Throwable $e) {
+                    log_message('warning', 'Return target lookup failed: event=FINANCE_RETURN_TARGET_LOOKUP_FAILED path={path} exception={exception}', [
+                        'path' => $path,
+                        'exception' => get_class($e),
+                    ]);
+                    return null;
+                }
+                if (!is_array($record) || (isset($record['clinic_id']) && (int) $record['clinic_id'] !== $clinicId)) {
+                    return null;
+                }
+                if ($patientId !== null && $patientId > 0 && (int) ($record[$rule['checkPatientOnColumn']] ?? 0) !== $patientId) {
+                    return null;
+                }
+                return $returnTo;
+            }
+        }
+
+        $listRules = [
+            '#^patients?$#' => ['patients', 'view'],
+            '#^appointments?$#' => ['appointments', 'view'],
+            '#^examinations?$#' => ['examinations', 'view'],
+            '#^treatments?$#' => ['treatments', 'view'],
+            '#^finance$#' => ['finance', 'view'],
+        ];
+
+        foreach ($listRules as $pattern => [$module, $action]) {
+            if (preg_match($pattern, $path)) {
+                return $this->hasActorPermission($module, $action) ? $returnTo : null;
+            }
+        }
+
+        return null;
+    }
+
+    private function payoutImpersonationAllowed(): bool
+    {
+        $clinic = (int) session('active_clinic_id');
+        $target = (int) session('impersonated_clinic_id');
+        if (session('global_mode') === true) {
+            return false;
+        }
+        if (session('is_impersonating') !== true) {
+            return $target === 0;
+        }
+        $this->initPermissionService();
+        return $clinic > 0 && $target === $clinic
+            && $this->permissionService->isSuperAdmin($this->resolveActorUserId())
+            && (new \App\Models\ClinicModel($this->db))->where('status', 'active')->find($clinic);
+    }
+
+    private function payoutReviewScope(): ?string
+    {
+        $actor = $this->resolveActorUserId();
+        $clinic = (int) session('active_clinic_id');
+        $impersonating = session('is_impersonating') === true;
+        $target = (int) session('impersonated_clinic_id');
+        if (!$actor || !$clinic || !$this->payoutImpersonationAllowed()
+            || !$this->hasActorPermission('finance', 'view')) {
+            return null;
+        }
+        $membership = (int) session('active_clinic_membership_id');
+        if (!$impersonating) {
+            $current = $this->clinicUserModel->findActiveMembershipByClinicAndUser($clinic, $actor);
+            if (!$membership || $membership !== (int) ($current['id'] ?? 0)) {
+                return null;
+            }
+        }
+        // Opaque page binding prevents an old tab preparing under a different session.
+        $seed = session('payout_review_seed') ?? bin2hex(random_bytes(32));
+        session()->set('payout_review_seed', $seed);
+        // Preserve existing editor reminders, but invalidate that page on permission loss.
+        $binding = implode('/', [$actor, $clinic, $membership, $target]);
+        return hash_hmac('sha256', $binding . ($this->hasActorPermission('finance', 'edit') ? '' : '/view'), $seed);
+    }
+
+    public function validatePayoutReviewScope()
+    {
+        $this->response->setHeader('Cache-Control', 'private, no-store');
+        $scope = $this->payoutReviewScope();
+        $valid = $scope !== null && $scope === $this->request->getPost('scope');
+        return $this->response->setStatusCode($valid ? 200 : 404)->setJSON(['success' => $valid]);
+    }
+
+    private function payoutReviewRecord(int $id): ?array
+    {
+        $clinic = (int) session('active_clinic_id');
+        $row = $this->providerPayoutModel->findByClinic($clinic, $id);
+        $finance = $row ? $this->financeModel->findByClinic($clinic, $row['finance_id']) : null;
+        return $finance ? ['payout' => (int) $row['id'], 'finance' => (int) $finance['id']] : null;
+    }
+
+    private function payoutReviews(?string $scope): array
+    {
+        $reviews = [];
+        foreach (session('payout_reviews') ?? [] as $attempt => $entry) {
+            if ($scope && $entry['scope'] === $scope && $this->payoutReviewRecord($entry['record']['payout']) === $entry['record']) {
+                $reviews[] = ['attempt' => $attempt] + $entry['record'];
+            }
+        }
+        return $reviews;
+    }
+
+    public function payoutReview($id, string $action)
+    {
+        $this->response->setHeader('Cache-Control', 'private, no-store');
+        $scope = $this->payoutReviewScope();
+        $entries = session('payout_reviews') ?? [];
+        $attempt = $this->request->getPost('attempt');
+        $record = $scope && (string) (int) $id === $id && (int) $id > 0 ? $this->payoutReviewRecord((int) $id) : null;
+        if (!$record || $scope !== $this->request->getPost('scope')) {
+            return $this->response->setStatusCode(404)->setJSON(['success' => false]);
+        }
+        $entry = compact('scope', 'record');
+        if ($action === 'prepare') {
+            // Never evict an unresolved attempt to admit a new one.
+            if (count($entries) >= 64) {
+                return $this->response->setStatusCode(409)->setJSON(['success' => false]);
+            }
+            $attempt = bin2hex(random_bytes(16));
+            $entries[$attempt] = $entry;
+            session()->set('payout_reviews', $entries);
+        } elseif (!is_string($attempt) || ($entries[$attempt] ?? null) !== $entry) {
+            return $this->response->setStatusCode(404)->setJSON(['success' => false]);
+        } elseif ($action === 'reviewed') {
+            unset($entries[$attempt]);
+            session()->set('payout_reviews', $entries);
+        }
+        return $this->response->setJSON(['success' => true, 'attempt' => $attempt, 'csrf_token' => csrf_hash()] + $record);
     }
 }

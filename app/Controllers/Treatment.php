@@ -9,6 +9,7 @@ use App\Models\InventoryUsageModel;
 use App\Models\ClinicUserModel;
 use App\Libraries\TreatmentCatalog;
 use App\Services\ActivityLogger;
+use App\Services\ClinicalWriteTransaction;
 use App\Services\ClinicalChargeLineService;
 use App\Services\ClinicalAppointmentContextService;
 use App\Services\InventoryUsageService;
@@ -34,13 +35,13 @@ class Treatment extends BaseController
 
     public function __construct()
     {
-        $this->treatmentModel = new TreatmentModel();
+        $this->db = \Config\Database::connect();
+        $this->treatmentModel = new TreatmentModel($this->db);
         $this->patientModel = new PatientModel();
         $this->inventoryModel = new InventoryModel();
-        $this->activityLogger = new ActivityLogger();
-        $this->db = \Config\Database::connect();
+        $this->activityLogger = new ActivityLogger(new \App\Models\ActivityLogModel($this->db));
         $this->storageService = new StorageService();
-        $this->chargeLineService = new ClinicalChargeLineService();
+        $this->chargeLineService = new ClinicalChargeLineService(new \App\Models\ClinicalChargeLineModel($this->db));
         $this->treatmentProcedureService = new TreatmentProcedureIntegrationService($this->db);
         $this->appointmentContextService = new ClinicalAppointmentContextService($this->db);
     }
@@ -58,63 +59,32 @@ class Treatment extends BaseController
             $statusFilter = $this->request->getGet('status') ?? '';
             $typeFilter = $this->request->getGet('type') ?? '';
             
-            // Get treatments with patient information (scoped)
-            $query = $this->treatmentModel
-                ->select('treatments.*, patients.first_name, patients.last_name, patients.phone')
-                ->join('patients', 'patients.id = treatments.patient_id', 'left')
-                ->where('treatments.clinic_id', $clinicId);
-            
-            // Apply filters if provided
-            if (!empty($search)) {
-                $query->groupStart()
-                    ->like('patients.first_name', $search)
-                    ->orLike('patients.last_name', $search)
-                    ->orLike('patients.phone', $search)
-                    ->orLike('treatments.treatment_type', $search)
-                    ->orLike('treatments.status', $search)
-                    ->orLike('treatments.treatment_description', $search)
-                    ->groupEnd();
-            }
-            
-            if (!empty($statusFilter)) {
-                $query->where('treatments.status', $statusFilter);
-            }
-            
-            if (!empty($typeFilter)) {
-                $query->where('treatments.treatment_type', $typeFilter);
-            }
-            
-            $treatments = $query->orderBy('treatments.created_at', 'DESC')->findAll();
+            // The DataTable owns filtered, paginated rows; do not hydrate an unused clinic history.
+            $treatmentStats = $this->treatmentModel->getTreatmentStatsByClinic((int) $clinicId);
 
-            // Debug logging
-            log_message('debug', 'Treatments loaded: ' . count($treatments ?? []));
-
-            $inventoryItems = $this->inventoryModel->where('status', 'active')
-                ->where('clinic_id', $clinicId)
-                ->where('quantity >', 0)
-                ->orderBy('item_name', 'ASC')
-                ->findAll();
-
+            $canCreate = has_permission('treatments', 'create');
             $data = [
+                'treatingDoctors' => $canCreate
+                    ? (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId) : [],
                 'title' => 'Treatment Management',
-                'treatments' => $treatments ?? [],
-                'total_treatments' => $this->treatmentModel->where('clinic_id', $clinicId)->countAllResults(),
-                'active_treatments' => $this->treatmentModel->where('clinic_id', $clinicId)->where('status', 'active')->countAllResults(),
-                'completed_treatments' => $this->treatmentModel->where('clinic_id', $clinicId)->where('status', 'completed')->countAllResults(),
+                'treatments' => [],
+                'total_treatments' => $treatmentStats['total'],
+                'active_treatments' => $treatmentStats['active'],
+                'completed_treatments' => $treatmentStats['completed'],
                 'search_term' => $search,
                 'selected_status' => $statusFilter,
                 'selected_type' => $typeFilter,
                 'loadSelect2' => true,
                 'treatment_types' => $this->getTreatmentTypes(),
-                'inventory_items' => $inventoryItems,
-                'clinic_providers' => $this->getClinicProviders((int) $clinicId),
+                'inventory_items' => $this->selectedStock((int) $clinicId, $canCreate ? old('usage_items', [], false) : []),
+                'clinic_providers' => $canCreate ? $this->getClinicProviders((int) $clinicId) : [],
                 'validation' => session()->getFlashdata('validation'),
                 'accepted_treatment_queue' => (new AcceptedTreatmentQueueService($this->db))->summary((int) $clinicId, 8),
             ];
 
             return $this->view('treatment/index', $data);
         } catch (\Exception $e) {
-            log_message('error', 'Treatment index error: ' . $e->getMessage());
+            log_message('error', 'TREATMENT_INDEX_FAILED');
             
             $data = [
                 'title' => 'Treatment Management',
@@ -142,7 +112,7 @@ class Treatment extends BaseController
             // DataTables parameters with defaults
             $draw = intval($request->getVar('draw') ?? 1);
             $start = intval($request->getVar('start') ?? 0);
-            $length = intval($request->getVar('length') ?? 10);
+            $length = max(1, min(200, (int) ($request->getVar('length') ?? 100)));
             
             // Handle search parameter
             $searchParam = $request->getVar('search');
@@ -201,7 +171,7 @@ class Treatment extends BaseController
                     'patient_name' => trim(($treatment['first_name'] ?? '') . ' ' . ($treatment['last_name'] ?? '')),
                     'gender' => $treatment['gender'] ?? 'other',
                     'phone' => $treatment['phone'] ?? '',
-                    'treatment_name' => $this->getTreatmentName($treatment['treatment_type'] ?? ''),
+                    'treatment_name' => TreatmentCatalog::displayName($treatment['treatment_type'] ?? ''),
                     'treatment_type' => $treatment['treatment_type'] ?? '',
                     'tooth_number' => $treatment['tooth_number'] ?? '',
                     'description' => $treatment['treatment_description'] ?? '',
@@ -225,7 +195,7 @@ class Treatment extends BaseController
             ]);
             
         } catch (\Exception $e) {
-            log_message('error', 'Treatment DataTables error: ' . $e->getMessage());
+            log_message('error', 'TREATMENT_TABLE_FAILED');
             return $this->response->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
@@ -236,11 +206,47 @@ class Treatment extends BaseController
         }
     }
 
+    private function selectedStock(int $clinicId, $rows): array
+    {
+        return \App\Services\TreatmentStock::selected($clinicId, $rows, $this->inventoryModel);
+    }
+
+    private function stockOptions(int $clinicId)
+    {
+        $query = $this->request->getGet('q') ?? '';
+        $page = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('page') ?? 1);
+        if (!is_string($query) || !$page || $page > intdiv(PHP_INT_MAX, 5)) {
+            return $this->response->setStatusCode(400)->setJSON(['results' => []]);
+        }
+
+        $stock = \App\Services\TreatmentStock::available($clinicId, $this->inventoryModel);
+        if (trim($query) !== '') {
+            $stock->like('item_name', trim($query));
+        }
+        $items = $stock->orderBy('item_name', 'ASC')->orderBy('id', 'ASC')->findAll(6, ($page - 1) * 5);
+        $results = [];
+        foreach (array_slice($items, 0, 5) as $item) {
+            $results[] = [
+                'id' => $item['id'],
+                'text' => $item['item_name'].' · '.$item['quantity'].' '.$item['unit'],
+                'price' => $item['unit_price'],
+            ];
+        }
+        return $this->response->setHeader('Cache-Control', 'private, no-store')->setJSON([
+            'results' => $results,
+            'pagination' => ['more' => count($items) > 5],
+        ]);
+    }
+
     public function create()
     {
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic to create a treatment.');
+        }
+
+        if ($this->request->getGet('lookup') === 'stock') {
+            return $this->stockOptions((int) $clinicId);
         }
 
         $examinationId = $this->request->getGet('examination_id');
@@ -290,12 +296,6 @@ class Treatment extends BaseController
             }
         }
 
-        $inventoryItems = $this->inventoryModel->where('status', 'active')
-            ->where('clinic_id', $clinicId)
-            ->where('quantity >', 0)
-            ->orderBy('item_name', 'ASC')
-            ->findAll();
-
         $data = [
             'title' => 'Create New Treatment',
             'patients' => $selectedPatient ? [$selectedPatient] : [], // S4-02f: No bulk preload
@@ -303,9 +303,11 @@ class Treatment extends BaseController
             'validation' => null, // Initialize validation as null
             'loadSelect2' => true,
             'selected_examination_id' => $examinationId,
+            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
+            'visit' => $appointmentContext ?? null,
             'selected_appointment_id' => $appointmentContext['id'] ?? null,
             'selected_tooth_number' => $selectedToothNumber,
-            'inventory_items' => $inventoryItems,
+            'inventory_items' => $this->selectedStock((int) $clinicId, old('usage_items', [], false)),
             'clinic_providers' => $this->getClinicProviders((int) $clinicId),
             'return_to' => $returnTo
         ];
@@ -341,41 +343,34 @@ class Treatment extends BaseController
                 ) ?: 'treatment';
                 return redirect()->to(base_url($modalReturnTo))
                     ->withInput()
-                    ->with('validation', $this->validator)
                     ->with('errors', $this->validator->getErrors())
-                    ->with('error', 'Please review the highlighted fields and try again.');
+                    ->with('error', lang('Studio.checkFields'));
             }
 
             $examId = $this->request->getPost('examination_id');
             $examId = is_numeric($examId) ? (int)$examId : null;
-            $selectedPatient = null;
+            $patientId = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getPost('patient_id'));
             if ($examId) {
                 $exam = (new \App\Models\ExaminationModel())->where('clinic_id', $clinicId)->find($examId);
-                if ($exam) {
-                    $selectedPatient = $this->patientModel->where('clinic_id', $clinicId)->find($exam['patient_id']);
-                }
-            } else {
-                $patientId = $this->request->getPost('patient_id');
-                $patientId = is_numeric($patientId) ? (int)$patientId : null;
-                if ($patientId) {
-                    $selectedPatient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
+                if (!$exam || (int) $exam['patient_id'] !== $patientId) {
+                    $patientId = null;
                 }
             }
-            $inventoryItems = $this->inventoryModel->where('status', 'active')
-                ->where('clinic_id', $clinicId)
-                ->where('quantity >', 0)
-                ->orderBy('item_name', 'ASC')
-                ->findAll();
-
+            $selectedPatient = $patientId
+                ? $this->patientModel->where('clinic_id', $clinicId)->find($patientId)
+                : null;
             $data = [
                 'title' => 'Create New Treatment',
                 'patients' => $selectedPatient ? [$selectedPatient] : [], 
                 'treatment_types' => $this->getTreatmentTypes(),
                 'validation' => $this->validator,
+                'treatmentDraft' => $this->validationDraft(),
                 'loadSelect2' => true,
+                'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
+                'visit' => ['provider_user_id' => $this->request->getPost('source_provider_user_id'), 'schedule_revision' => $this->request->getPost('source_schedule_revision')],
                 'selected_examination_id' => $examId,
                 'selected_appointment_id' => is_numeric($this->request->getPost('appointment_id')) ? (int) $this->request->getPost('appointment_id') : null,
-                'inventory_items' => $inventoryItems,
+                'inventory_items' => $this->selectedStock((int) $clinicId, $this->request->getPost('usage_items')),
                 'clinic_providers' => $this->getClinicProviders((int) $clinicId),
                 'return_to' => $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments'])
             ];
@@ -427,48 +422,55 @@ class Treatment extends BaseController
             'created_by' => $currentUserId,
         ];
 
-        $this->db->transBegin();
         try {
-            if (!$this->treatmentModel->insert($treatmentData)) {
-                throw new RuntimeException('Failed to create treatment. Please check your input and try again.');
-            }
+            $treatmentId = ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $treatmentData, $currentUserId, $appointmentContext) {
+                ClinicalWriteTransaction::lockParents(
+                    $this->db, (int) $clinicId, $treatmentData['patient_id'],
+                    $treatmentData['examination_id']
+                );
+                $treatmentData += $this->appointmentContextService->attribution(
+                    (int) $clinicId, (int) $treatmentData['patient_id'], $appointmentContext, $this->request->getPost()
+                );
+                if (!$this->treatmentModel->insert($treatmentData)) {
+                    throw new RuntimeException('Failed to create treatment. Please check your input and try again.');
+                }
 
-            $treatmentId = $this->treatmentModel->getInsertID();
-            $usageResult = $this->recordInventoryUsage($clinicId, $treatmentId);
-            if ($usageResult && !$usageResult['success']) {
-                throw new RuntimeException((string) $usageResult['message']);
-            }
+                $treatmentId = (int) $this->treatmentModel->getInsertID();
+                if ($treatmentId < 1) {
+                    throw new RuntimeException('Missing treatment identity.');
+                }
+                $usageResult = $this->recordInventoryUsage($clinicId, $treatmentId);
+                if ($usageResult && !$usageResult['success']) {
+                    throw new RuntimeException((string) $usageResult['message']);
+                }
 
-            $treatmentForCharge = array_merge($treatmentData, [
-                'id' => $treatmentId,
-                'clinic_id' => (int) $clinicId,
-            ]);
-            $chargeResult = $this->chargeLineService->syncTreatmentChargeLine(
-                (int) $clinicId,
-                $treatmentForCharge,
-                $this->request->getPost(),
-                $currentUserId
-            );
-            if (!$chargeResult['success']) {
-                throw new RuntimeException((string) $chargeResult['message']);
-            }
+                $treatmentForCharge = array_merge($treatmentData, [
+                    'id' => $treatmentId,
+                    'clinic_id' => (int) $clinicId,
+                ]);
+                $chargeResult = $this->chargeLineService->syncTreatmentChargeLine(
+                    (int) $clinicId,
+                    $treatmentForCharge,
+                    $this->request->getPost(),
+                    $currentUserId
+                );
+                if (!$chargeResult['success']) {
+                    throw new RuntimeException((string) $chargeResult['message']);
+                }
 
-            $this->treatmentProcedureService->createForTreatment(
-                (int) $clinicId,
-                $treatmentForCharge,
-                (string) ($this->request->getPost('procedure_intent') ?: 'planned'),
-                $currentUserId,
-                $chargeResult['line'] ?? null,
-                isset($appointmentContext['id']) ? (int) $appointmentContext['id'] : null
-            );
+                $this->treatmentProcedureService->createForTreatment(
+                    (int) $clinicId,
+                    $treatmentForCharge,
+                    (string) ($this->request->getPost('procedure_intent') ?: 'planned'),
+                    $currentUserId,
+                    $chargeResult['line'] ?? null,
+                    isset($appointmentContext['id']) ? (int) $appointmentContext['id'] : null
+                );
 
-            if (!$this->db->transStatus()) {
-                throw new RuntimeException('Treatment workflow could not be completed.');
-            }
-            $this->db->transCommit();
+                return $treatmentId;
+            }, true);
         } catch (Throwable $e) {
-            $this->db->transRollback();
-            log_message('error', 'Treatment workflow creation failed: ' . $e->getMessage());
+            log_message('error', 'TREATMENT_CREATE_FAILED');
 
             $fallback = $this->request->getPost('source_modal') === 'treatment_quick_create'
                 ? ($this->sanitizeInternalReturnTo(
@@ -497,15 +499,15 @@ class Treatment extends BaseController
         );
         if ($returnTo) {
             return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-                ->with('success', 'Treatment has been created successfully!');
+                ->with('success', lang('Treatment.created'));
         }
 
         if ($examinationId) {
             return $this->redirectAfterWorkflow('examination/' . $examinationId, ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-                ->with('success', 'Treatment has been created successfully!');
+                ->with('success', lang('Treatment.created'));
         }
         return $this->redirectAfterWorkflow('treatment', ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-            ->with('success', 'Treatment has been created successfully!');
+            ->with('success', lang('Treatment.created'));
     }
 
     public function show($id)
@@ -531,15 +533,16 @@ class Treatment extends BaseController
             $totalUsageCost += (float) ($usage['total_cost'] ?? 0);
         }
 
+        $canViewFinance = has_permission('finance', 'view');
         $data = [
             'title' => 'Treatment Details',
             'loadSelect2' => true,
             'treatment' => $treatment,
             'usage_records' => $usageRecords,
             'usage_total_cost' => $totalUsageCost,
-            'charge_line' => $this->chargeLineService->getActiveForTreatment((int) $clinicId, (int) $id),
+            ...(($canViewFinance || has_permission('finance', 'create')) ? $this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id) : []),
             'procedure_lifecycle' => $this->treatmentProcedureService->getForTreatment((int) $clinicId, (int) $id),
-            'money_trail' => (new MoneyTrailService())->forTreatment((int) $clinicId, (int) $id),
+            'money_trail' => $canViewFinance ? (new MoneyTrailService())->forTreatment((int) $clinicId, (int) $id) : [],
             'clinic_providers' => $this->getClinicProviders((int) $clinicId),
             'treatment_finance_base_currency' => settings()->get('currency', 'ILS'),
             'treatment_finance_currency_options' => ['ILS', 'USD', 'JOD', 'EUR', 'GBP'],
@@ -548,7 +551,8 @@ class Treatment extends BaseController
                 'bank' => lang('Finance.liquidityAccount.bank') !== 'Finance.liquidityAccount.bank' ? lang('Finance.liquidityAccount.bank') : 'Bank',
                 'undeposited_checks' => lang('Finance.liquidityAccount.undeposited_checks') !== 'Finance.liquidityAccount.undeposited_checks' ? lang('Finance.liquidityAccount.undeposited_checks') : 'Checks on Hand',
             ],
-            'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments']),
+            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'treatments')
+                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments']),
         ];
 
         return $this->view('treatment/show', $data);
@@ -612,25 +616,26 @@ class Treatment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
         }
 
+        if ($this->request->getGet('lookup') === 'stock') {
+            return $this->stockOptions((int) $clinicId);
+        }
+
         $patient = $this->patientModel->where('clinic_id', $clinicId)->find($treatment['patient_id']);
 
-        $inventoryItems = $this->inventoryModel->where('status', 'active')
-            ->where('clinic_id', $clinicId)
-            ->where('quantity >', 0)
-            ->orderBy('item_name', 'ASC')
-            ->findAll();
-
         $data = [
+            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
+            'doctorLocked' => $this->appointmentContextService->billed((int) $clinicId, 'treatment', (int) $id),
             'title' => 'Edit Treatment',
             'treatment' => $treatment,
             'patients' => $patient ? [$patient] : [], // Only emit current patient
             'treatment_types' => $this->getTreatmentTypes($treatment['treatment_type'] ?? null),
             'validation' => null,
             'loadSelect2' => true,
-            'inventory_items' => $inventoryItems,
+            'inventory_items' => $this->selectedStock((int) $clinicId, old('usage_items', [], false)),
             'clinic_providers' => $this->getClinicProviders((int) $clinicId),
-            'charge_line' => $this->chargeLineService->getActiveForTreatment((int) $clinicId, (int) $id),
-            'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments'])
+            ...$this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id),
+            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'treatments')
+                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments'])
         ];
 
         return $this->view('treatment/edit', $data);
@@ -649,9 +654,12 @@ class Treatment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
         }
 
+        $keepUnknown = ($treatment['treatment_type'] ?? null) === ''
+            && $this->request->getPost('treatment_type') === TreatmentCatalog::KEEP_UNKNOWN;
+
         $rules = [
             'patient_id' => 'required|integer',
-            'treatment_type' => TreatmentCatalog::validationRule(),
+            'treatment_type' => $keepUnknown ? 'required|in_list['.TreatmentCatalog::KEEP_UNKNOWN.']' : TreatmentCatalog::validationRule(),
             'tooth_number' => 'permit_empty|string|max_length[10]',
             'description' => 'required|min_length[10]',
             'start_date' => 'required|valid_date',
@@ -660,22 +668,25 @@ class Treatment extends BaseController
         $rules = array_merge($rules, $this->chargeLineValidationRules());
 
         if (!$this->validate($rules)) {
-            $inventoryItems = $this->inventoryModel->where('status', 'active')
-                ->where('clinic_id', $clinicId)
-                ->where('quantity >', 0)
-                ->orderBy('item_name', 'ASC')
-                ->findAll();
-
+            // Never put a draft for a different patient back under the stored name.
+            $patientId = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getPost('patient_id'));
+            $patient = $patientId !== null && $patientId === (int) $treatment['patient_id']
+                ? $this->patientModel->where('clinic_id', $clinicId)->find($patientId)
+                : null;
             $data = [
+                'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
+                'doctorLocked' => $this->appointmentContextService->billed((int) $clinicId, 'treatment', (int) $id),
                 'title' => 'Edit Treatment',
                 'treatment' => $treatment,
-                'patients' => $this->patientModel->where('clinic_id', $clinicId)->findAll(),
+                'patients' => $patient ? [$patient] : [],
                 'treatment_types' => $this->getTreatmentTypes($treatment['treatment_type'] ?? null),
                 'validation' => $this->validator,
-                'inventory_items' => $inventoryItems,
+                'treatmentDraft' => $this->validationDraft(),
+                'inventory_items' => $this->selectedStock((int) $clinicId, $this->request->getPost('usage_items')),
                 'clinic_providers' => $this->getClinicProviders((int) $clinicId),
-                'charge_line' => $this->chargeLineService->getActiveForTreatment((int) $clinicId, (int) $id),
-                'return_to' => $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments'])
+                ...$this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id),
+                'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'treatments')
+                    ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments'])
             ];
             return $this->view('treatment/edit', $data);
         }
@@ -692,53 +703,58 @@ class Treatment extends BaseController
             // Don't set updated_at - it's auto-generated by the database
         ];
 
+        if ($keepUnknown) {
+            // Existing historical bytes/name remain untouched; this is not a catalog write.
+            unset($treatmentData['treatment_type'], $treatmentData['treatment_name']);
+        }
+
         $currentUser = $this->getCurrentUser();
         $currentUserId = $currentUser ? (int) $currentUser->id : (int) session()->get('user_id');
         if ($currentUserId <= 0) {
             return redirect()->back()->withInput()->with('error', 'Authenticated user context is required.');
         }
 
-        $this->db->transBegin();
         try {
-            if (!$this->treatmentModel->update($id, $treatmentData)) {
-                throw new RuntimeException('Failed to update treatment. Please check your input and try again.');
-            }
+            ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $treatmentData, $currentUserId, $id, $treatment) {
+                $lockedTreatment = $this->lockTreatment((int) $clinicId, (int) $id, $treatment, $treatmentData['patient_id']);
+                if ((int) $lockedTreatment['patient_id'] !== (int) $treatmentData['patient_id']) {
+                    $this->appointmentContextService->assertTreatmentPatientChange((int) $clinicId, (int) $id);
+                }
+                $treatmentData += $this->appointmentContextService->correction((int) $clinicId, 'treatment', (int) $id, $lockedTreatment, $this->request->getPost());
+                if (!$this->treatmentModel->update($id, $treatmentData)) {
+                    throw new RuntimeException('Failed to update treatment. Please check your input and try again.');
+                }
 
-            $usageResult = $this->recordInventoryUsage($clinicId, $id);
-            if ($usageResult && !$usageResult['success']) {
-                throw new RuntimeException((string) $usageResult['message']);
-            }
+                $usageResult = $this->recordInventoryUsage($clinicId, $id);
+                if ($usageResult && !$usageResult['success']) {
+                    throw new RuntimeException((string) $usageResult['message']);
+                }
 
-            $treatmentForCharge = array_merge($treatment, $treatmentData, ['id' => (int) $id, 'clinic_id' => (int) $clinicId]);
-            $chargeResult = $this->chargeLineService->syncTreatmentChargeLine(
-                (int) $clinicId,
-                $treatmentForCharge,
-                $this->request->getPost(),
-                $currentUserId
-            );
-            if (!$chargeResult['success']) {
-                throw new RuntimeException((string) $chargeResult['message']);
-            }
+                $treatmentForCharge = array_merge($treatment, $treatmentData, ['id' => (int) $id, 'clinic_id' => (int) $clinicId]);
+                $chargeResult = $this->chargeLineService->syncTreatmentChargeLine(
+                    (int) $clinicId,
+                    $treatmentForCharge,
+                    $this->request->getPost(),
+                    $currentUserId, (int) $lockedTreatment['patient_id']
+                );
+                if (!$chargeResult['success']) {
+                    throw new RuntimeException((string) $chargeResult['message']);
+                }
 
-            $this->treatmentProcedureService->syncTreatment(
-                (int) $clinicId,
-                $treatmentForCharge,
-                $currentUserId
-            );
-            $this->treatmentProcedureService->linkChargeLine(
-                (int) $clinicId,
-                (int) $id,
-                $chargeResult['line'] ?? null,
-                $currentUserId
-            );
-
-            if (!$this->db->transStatus()) {
-                throw new RuntimeException('Treatment workflow could not be updated.');
-            }
-            $this->db->transCommit();
+                $this->treatmentProcedureService->syncTreatment(
+                    (int) $clinicId,
+                    $treatmentForCharge,
+                    $currentUserId
+                );
+                $this->treatmentProcedureService->linkChargeLine(
+                    (int) $clinicId,
+                    (int) $id,
+                    $chargeResult['line'] ?? null,
+                    $currentUserId
+                );
+            }, true);
         } catch (Throwable $e) {
-            $this->db->transRollback();
-            log_message('error', 'Treatment workflow update failed: ' . $e->getMessage());
+            log_message('error', 'TREATMENT_UPDATE_FAILED');
             return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
 
@@ -747,17 +763,18 @@ class Treatment extends BaseController
         $this->activityLogger->logTreatmentActivity(
             'update',
             $id,
-            "Treatment updated for {$patientName} - {$treatmentData['treatment_type']}"
+            "Treatment updated for {$patientName} - " . ($keepUnknown ? 'historical unknown category preserved' : $treatmentData['treatment_type'])
         );
 
-        $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments']);
+        $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'treatments')
+                ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments']);
         if ($returnTo) {
             return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-                ->with('success', 'Treatment has been updated successfully!');
+                ->with('success', lang('Treatment.updated'));
         }
 
         return $this->redirectAfterWorkflow('treatment', ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-            ->with('success', 'Treatment has been updated successfully!');
+            ->with('success', lang('Treatment.updated'));
     }
 
     public function delete($id)
@@ -801,16 +818,16 @@ class Treatment extends BaseController
             );
             
             if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => true, 'message' => 'Treatment has been deleted successfully!']);
+                return $this->response->setJSON(['success' => true, 'message' => lang('Treatment.deleted')]);
             } else {
                 $returnTo = $this->sanitizeInternalReturnTo(
                     (string) ($this->request->getPost('return_to') ?: $this->request->getGet('return_to')),
                     ['patient', 'patients', 'examination', 'treatment', 'treatments']
                 );
                 if ($returnTo) {
-                    return redirect()->to(base_url($returnTo))->with('success', 'Treatment has been deleted successfully!');
+                    return redirect()->to(base_url($returnTo))->with('success', lang('Treatment.deleted'));
                 }
-                return redirect()->back()->with('success', 'Treatment has been deleted successfully!');
+                return redirect()->back()->with('success', lang('Treatment.deleted'));
             }
         } else {
             if ($this->request->isAJAX()) {
@@ -819,6 +836,27 @@ class Treatment extends BaseController
                 return redirect()->back()->with('error', 'Failed to delete treatment. Please try again.');
             }
         }
+    }
+
+    private function lockTreatment(int $clinicId, int $id, array $treatment, mixed $patient): array
+    {
+        ClinicalWriteTransaction::lockParents(
+            $this->db, (int) $clinicId, $patient,
+            $treatment['examination_id'], (int) $treatment['patient_id']
+        );
+        $lockedQuery = $this->db->query(
+            'SELECT id, patient_id, examination_id, treatment_type, treating_user_id, status, completion_date, end_date FROM ' . $this->db->escapeIdentifiers($this->db->prefixTable('treatments'))
+            . ' WHERE clinic_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE NOWAIT', [(int) $clinicId, (int) $id]
+        );
+        $lockedTreatment = $lockedQuery === false ? null : $lockedQuery->getRowArray();
+        if (!$lockedTreatment || (int) $lockedTreatment['patient_id'] !== (int) $treatment['patient_id']
+            || (int) ($lockedTreatment['examination_id'] ?? 0) !== (int) ($treatment['examination_id'] ?? 0)
+            || (int) $lockedTreatment['treating_user_id'] !== (int) $treatment['treating_user_id']
+            || $lockedTreatment['status'] !== $treatment['status']
+            || $lockedTreatment['treatment_type'] !== $treatment['treatment_type']) {
+            throw new RuntimeException('Treatment changed or is busy. Refresh and retry.');
+        }
+        return $lockedTreatment;
     }
 
     public function complete($id)
@@ -834,39 +872,58 @@ class Treatment extends BaseController
             return $this->response->setJSON(['success' => false, 'message' => 'Treatment not found']);
         }
 
-        $updateData = [
-            'status' => 'completed',
-            'completion_date' => date('Y-m-d H:i:s'),
-            'end_date' => date('Y-m-d'),
-            'updated_at' => date('Y-m-d H:i:s'),
-        ];
-
         $currentUser = $this->getCurrentUser();
         $currentUserId = $currentUser ? (int) $currentUser->id : (int) session()->get('user_id');
         if ($currentUserId <= 0) {
             return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'Authenticated user context is required.']);
         }
 
-        $this->db->transBegin();
         try {
-            $this->treatmentProcedureService->completeForTreatment((int) $clinicId, (int) $id, $currentUserId);
-            if (!$this->treatmentModel->update($id, $updateData) || !$this->db->transStatus()) {
-                throw new RuntimeException('Failed to complete treatment');
-            }
-            $this->db->transCommit();
+            ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $id, $currentUserId, $treatment) {
+                $locked = $this->lockTreatment((int) $clinicId, (int) $id, $treatment, $treatment['patient_id']);
+                $completed = $locked['status'] === 'completed';
+                $procedure = $this->treatmentProcedureService->completeForTreatment((int) $clinicId, (int) $id, $currentUserId, $completed);
+                if ($procedure && ((int) $procedure['patient_id'] !== (int) $locked['patient_id']
+                    || (int) $procedure['treatment_id'] !== (int) $id || $procedure['status'] !== 'completed')) {
+                    throw new RuntimeException('Treatment procedure mismatch.');
+                }
+                if ($completed) {
+                    if (empty($locked['completion_date']) || empty($locked['end_date'])
+                        || substr($locked['completion_date'], 0, 10) !== $locked['end_date']) {
+                        throw new RuntimeException('Inconsistent treatment completion dates.');
+                    }
+                    return;
+                }
+                $now = date('Y-m-d H:i:s');
+                $updateData = [
+                    'status' => 'completed',
+                    'completion_date' => $now,
+                    'end_date' => substr($now, 0, 10),
+                    'updated_at' => $now,
+                ];
+                if (!$this->treatmentModel->update($id, $updateData)) {
+                    throw new RuntimeException('Treatment update failed.');
+                }
+                $saved = $this->treatmentModel->where('clinic_id', $clinicId)->find($id);
+                if (!$saved || $saved['status'] !== 'completed' || $saved['end_date'] !== $updateData['end_date']
+                    || $saved['completion_date'] !== $updateData['completion_date']) {
+                    throw new RuntimeException('Treatment completion readback failed.');
+                }
+                $patient = $this->patientModel->where('clinic_id', $clinicId)->find($locked['patient_id']);
+                $patientName = $patient['first_name'] . ' ' . $patient['last_name'];
+                if (!$this->activityLogger->logTreatmentActivity('complete', $id,
+                    "Treatment completed for {$patientName} - {$locked['treatment_type']}")) {
+                    throw new RuntimeException('Treatment activity failed.');
+                }
+            }, true);
         } catch (Throwable $e) {
-            $this->db->transRollback();
-            log_message('error', 'Treatment completion workflow failed: ' . $e->getMessage());
-            return $this->response->setStatusCode(422)->setJSON(['success' => false, 'message' => $e->getMessage()]);
+            $uncertain = $e instanceof \App\Services\PatientWriteUnconfirmed;
+            log_message('error', 'Treatment completion failed: {exception}', ['exception'=>get_class($e)]);
+            return $this->response->setStatusCode($uncertain ? 503 : 422)->setJSON([
+                'success'=>false, 'unconfirmed'=>$uncertain,
+                'message'=>lang($uncertain ? 'Treatment.completionUnconfirmed' : 'Treatment.completionFailed'),
+            ]);
         }
-
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($treatment['patient_id']);
-        $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
-        $this->activityLogger->logTreatmentActivity(
-            'complete',
-            $id,
-            "Treatment completed for {$patientName} - {$treatment['treatment_type']}"
-        );
 
         return $this->response->setJSON(['success' => true, 'message' => 'Treatment marked as completed']);
     }
@@ -883,6 +940,8 @@ class Treatment extends BaseController
         return $this->response->setJSON($stats);
     }
 
+    use ClinicalPrint;
+
     public function print($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -896,35 +955,9 @@ class Treatment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
         }
 
-        $data = [
-            'title' => 'Treatment Report - ' . ($treatment['treatment_id'] ?? $treatment['id']),
-            'treatment' => $treatment,
-            'clinic' => settings()->getClinicInfo()
-        ];
-
-        $html = view('treatment/print', $data);
-
-        $fileName = 'treatment_' . str_pad((string) $treatment['id'], 6, '0', STR_PAD_LEFT) . '.html';
-        try {
-            $this->storageService->storeExport(
-                $html,
-                $fileName,
-                'text/html',
-                $clinicId,
-                'treatment',
-                $id,
-                'treatment_print'
-            );
-        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
-            log_message('warning', 'Treatment print export blocked: ' . $e->getMessage());
-        } catch (\Exception $e) {
-            log_message('error', 'Treatment print export failed: ' . $e->getMessage());
-        }
-
-        return $this->response
-            ->setHeader('Content-Type', 'text/html')
-            ->setHeader('Content-Disposition', 'inline; filename="' . $fileName . '"')
-            ->setBody($html);
+        $html = view('treatment/print', ['treatment' => $treatment, 'clinic' => settings()->getClinicInfo()]);
+        return $this->recordPrint($html, sprintf('treatment_%06d.html', $id), (int) $clinicId,
+            'treatment', (int) $id, 'treatment_print', "treatment/$id/print", $treatment);
     }
 
     private function recordInventoryUsage(int $clinicId, int $treatmentId): ?array
@@ -947,7 +980,7 @@ class Treatment extends BaseController
             return ['success' => false, 'message' => 'Please select at least one inventory item to record usage.'];
         }
 
-        return (new InventoryUsageService())->record(
+        return (new InventoryUsageService($this->db))->record(
             $clinicId,
             [
                 'treatment_id' => $treatmentId,
@@ -960,6 +993,24 @@ class Treatment extends BaseController
                 'movement_note' => 'Treatment-linked inventory usage',
             ]
         );
+    }
+
+    // Immediate validation renders have no flashed input. Keep identity and locks server-owned.
+    private function validationDraft(): array
+    {
+        $draft = array_filter($this->request->getPost([
+            'treating_user_id', 'treatment_type', 'tooth_number', 'start_date', 'estimated_duration',
+            'description', 'treatment_notes', 'usage_enabled', 'usage_date', 'usage_notes',
+            'charge_enabled', 'charge_procedure_name', 'charge_status', 'charge_quantity',
+            'charge_currency', 'charge_unit_price', 'charge_discount_amount', 'charge_tax_amount',
+            'charge_provider_type', 'charge_provider_user_id', 'charge_provider_name_snapshot', 'charge_notes',
+        ]), 'is_scalar');
+        foreach ((array) $this->request->getPost('usage_items') as $row) {
+            if (is_array($row)) {
+                $draft['usage_items'][] = array_filter(array_intersect_key($row, ['item_id'=>true, 'quantity'=>true]), 'is_scalar');
+            }
+        }
+        return $draft;
     }
 
     private function chargeLineValidationRules(): array
@@ -997,6 +1048,9 @@ class Treatment extends BaseController
     private function getTreatmentTypes(?string $currentType = null)
     {
         $types = TreatmentCatalog::forSelection();
+        if ($currentType === '') {
+            $types = [TreatmentCatalog::KEEP_UNKNOWN => TreatmentCatalog::nameFor('')] + $types;
+        }
 
         if ($currentType !== null && $currentType !== '' && !isset($types[$currentType])) {
             $allTypes = TreatmentCatalog::all();

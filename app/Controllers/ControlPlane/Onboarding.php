@@ -61,20 +61,20 @@ class Onboarding extends BaseController
             ],
         ]);
 
-        $adminEmail   = trim((string) $this->request->getPost('admin_email'));
-        $existingUser = (new UserModel())->where('email', $adminEmail)->first();
+        $adminEmail = $this->request->getPost('admin_email');
+        $existingUser = is_string($adminEmail) && $this->userModel->where('email', trim($adminEmail))->first();
 
-        $passwordRule = $existingUser ? 'permit_empty|min_length[8]' : 'required|min_length[8]';
+        $passwordRule = $existingUser ? 'permit_empty|string|min_length[8]' : 'required|string|min_length[8]';
 
         $rules = [
-            'clinic_name'    => 'required|min_length[3]|max_length[100]',
-            'admin_name'     => 'required|min_length[3]|max_length[100]',
-            'admin_email'    => 'required|valid_email',
-            'admin_password' => $passwordRule,
-            'plan_id'        => 'required|integer',
+            'clinic_name' => ['label' => 'Studio.platformClinicName', 'rules' => 'required|min_length[3]|max_length[100]'],
+            'admin_name' => ['label' => 'Studio.platformAdminName', 'rules' => 'required|min_length[3]|max_length[100]'],
+            'admin_email' => ['label' => 'Studio.platformEmail', 'rules' => 'required|valid_email'],
+            'admin_password' => ['label' => 'UserRole.password', 'rules' => $passwordRule],
+            'plan_id' => ['label' => 'Studio.platformStartingPlan', 'rules' => 'required|integer'],
         ];
 
-        if (!$this->validate($rules)) {
+        if (!$this->validateCredentialForm($rules)) {
             $errors = array_keys($this->validator->getErrors());
             $this->auditService->logEvent('onboarding_fail', [
                 'route'    => '/controlplane/onboarding/clinic/create',
@@ -83,7 +83,8 @@ class Onboarding extends BaseController
                     'error_fields' => $errors,
                 ],
             ]);
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+            $this->flashOnboardingInput();
+            return redirect()->back()->with('errors', $this->validator->getErrors());
         }
 
         try {
@@ -109,7 +110,7 @@ class Onboarding extends BaseController
                 'route'    => '/controlplane/onboarding/clinic/create',
                 'metadata' => ['reason_code' => $reasonCode],
             ]);
-            log_message('error', '[Onboarding] ' . $e->getMessage());
+            log_message('error', 'CONTROL_PLANE_ONBOARDING_FAILED');
 
             // Surface a user-safe message; never expose raw stack traces
             $key = match ($reasonCode) {
@@ -120,8 +121,14 @@ class Onboarding extends BaseController
                 default => 'onboardingFailed',
             };
             $userMessage = lang('UI.' . $key);
-            return redirect()->back()->withInput()->with('error', $userMessage);
+            $this->flashOnboardingInput();
+            return redirect()->back()->with('error', $userMessage);
         }
+    }
+
+    private function flashOnboardingInput(): void
+    {
+        $this->flashFormInput(['clinic_name', 'admin_name', 'admin_email', 'plan_id']);
     }
 
     /**
@@ -172,7 +179,7 @@ class Onboarding extends BaseController
                 'in_current_clinic' => false,
             ]);
         } catch (\Throwable $e) {
-            log_message('error', 'Control-plane onboarding email check failed: {message}', ['message' => $e->getMessage()]);
+            log_message('error', 'CONTROL_PLANE_ONBOARDING_EMAIL_CHECK_FAILED');
             return $this->response->setStatusCode(503)->setJSON(['error' => ['code' => 'email_check_unavailable', 'message' => lang('UI.onboardingFailed')]]);
         }
     }

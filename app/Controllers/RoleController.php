@@ -6,7 +6,6 @@ use App\Models\RoleModel;
 use App\Models\PermissionModel;
 use App\Models\UserRoleModel;
 use App\Services\PermissionService;
-use App\Services\PermissionSyncService;
 use App\Libraries\IonAuth;
 
 class RoleController extends BaseController
@@ -15,7 +14,6 @@ class RoleController extends BaseController
     protected $permissionModel;
     protected $userRoleModel;
     protected $permissionService;
-    protected $syncService;
     protected $ionAuth;
 
     public function __construct()
@@ -24,7 +22,6 @@ class RoleController extends BaseController
         $this->permissionModel = new PermissionModel();
         $this->userRoleModel = new UserRoleModel();
         $this->permissionService = new PermissionService();
-        $this->syncService = new PermissionSyncService();
         $this->ionAuth = new IonAuth(); 
     }
 
@@ -44,9 +41,15 @@ class RoleController extends BaseController
                 return false;
             }
             
+            if (session()->get('global_mode') === true) {
+                return !session()->get('active_clinic_id') && $this->permissionService->isSuperAdmin($user->id);
+            }
+            if ((int) session()->get('active_clinic_id') <= 0) {
+                return false;
+            }
             return $this->permissionService->canManageRoles($user->id);
         } catch (\Throwable $e) {
-            log_message('error', 'canManageRoles error: ' . $e->getMessage());
+            log_message('error', 'ROLE_MANAGEMENT_CHECK_FAILED');
             return false;
         }
     }
@@ -65,7 +68,7 @@ class RoleController extends BaseController
                 $isSuperAdmin = $this->permissionService->isSuperAdmin($user->id);
             }
         } catch (\Throwable $e) {
-            log_message('error', 'ensureControlPlane error: ' . $e->getMessage());
+            log_message('error', 'ROLE_CONTROL_PLANE_CHECK_FAILED');
             $isSuperAdmin = false;
         }
 
@@ -119,7 +122,7 @@ class RoleController extends BaseController
             $builder->groupStart()
                     ->where('clinic_id', null)
                     ->orWhere('clinic_id', $clinicId)
-                    ->groupEnd();
+                    ->groupEnd()->where('slug !=', 'super_admin');
             $roles = $builder->orderBy('name', 'ASC')->get()->getResultArray();
         }
         
@@ -148,7 +151,7 @@ class RoleController extends BaseController
             'rolesRoute' => $this->getRolesRoute(),
             'diagnostics' => [
                 'total_permissions' => $this->permissionModel->countAll(),
-                'total_user_roles' => $this->userRoleModel->countAll(),
+                'total_user_roles' => $globalMode ? $this->userRoleModel->countAll() : null,
                 'rbac_ready' => true
             ]
         ];
@@ -207,7 +210,7 @@ class RoleController extends BaseController
         ];
 
         if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
         $roleData = [
@@ -232,7 +235,7 @@ class RoleController extends BaseController
 
         if ($roleId) {
             return $this->redirectAfterWorkflow($this->getRolesRoute(), ['roles', 'controlplane/roles'])
-                           ->with('success', 'Role created successfully.');
+                           ->with('success', lang('Studio.noticeRoleCreated'));
         } else {
             return redirect()->back()->withInput()->with('error', 'Failed to create role.');
         }
@@ -342,7 +345,7 @@ class RoleController extends BaseController
         ];
 
         if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
         $roleData = [
@@ -355,11 +358,11 @@ class RoleController extends BaseController
 
         $permissions = $this->request->getPost('permissions') ?? [];
 
-        $success = $this->roleModel->updateWithPermissions($id, $roleData, $permissions);
+        $success = $this->roleModel->updateWithPermissions($id, $roleData, $permissions, $role);
 
         if ($success) {
             return $this->redirectAfterWorkflow($this->getRolesRoute(), ['roles', 'controlplane/roles'])
-                           ->with('success', 'Role updated successfully.');
+                           ->with('success', lang('Studio.noticeRoleUpdated'));
         } else {
             return redirect()->back()->withInput()->with('error', 'Failed to update role.');
         }
@@ -413,7 +416,7 @@ class RoleController extends BaseController
         }
 
         if ($success) {
-            return redirect()->to('/' . $this->getRolesRoute())->with('success', 'Role deleted.');
+            return redirect()->to('/' . $this->getRolesRoute())->with('success', lang('Studio.noticeRoleDeleted'));
         } else {
             return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Failed to delete role (may have users assigned).');
         }
@@ -429,44 +432,11 @@ class RoleController extends BaseController
             return redirect()->to('/dashboard')->with('error', 'You do not have permission to manage roles.');
         }
 
-        $role = $this->roleModel->getWithPermissions($id);
-        
-        if (!$role || $role['clinic_id'] !== null) {
-            return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Role not found.');
+        $role = $this->roleModel->findReadableRole($id, session()->get('active_clinic_id'), session()->get('global_mode') === true);
+        if (!$role) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
-
-        $clinicId = session()->get('active_clinic_id');
-
-        $data = [
-            'title' => 'Role Details: ' . $role['name'],
-            'role' => $role,
-            'users' => $this->roleModel->getUsers($id, $clinicId),
-            'permissions_grouped' => $this->roleModel->getPermissionsGrouped($id)
-        ];
-
-        return $this->view('roles/show', $data);
-    }
-
-    /**
-     * Sync permissions from config
-     */
-    public function sync()
-    { 
-        if ($response = $this->ensureControlPlane()) return $response;
-
-        try {
-            $result = $this->syncService->fullSync();
-            $message = "Successfully synced {$result['permissions_synced']} permissions and {$result['roles_synced']} roles.";
-            
-            if (isset($result['admin_assigned']) && $result['admin_assigned'] > 0) {
-                $message .= " Assigned {$result['admin_assigned']} admin user(s) to Super Admin role.";
-            }
-            
-            return redirect()->to('/' . $this->getRolesRoute())->with('success', $message);
-        } catch (\Exception $e) {
-            log_message('error', 'Permission sync failed: ' . $e->getMessage());
-            return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Failed to sync permissions: ' . $e->getMessage());
-        }
+        return redirect()->to('/' . $this->getRolesRoute());
     }
 
     /**
@@ -479,11 +449,11 @@ class RoleController extends BaseController
             return $this->response->setJSON(['error' => 'Permission denied']);
         }
 
-        $role = $this->roleModel->getWithPermissions($id);
-        
+        $role = $this->roleModel->findReadableRole($id, session()->get('active_clinic_id'), session()->get('global_mode') === true);
         if (!$role) {
-            return $this->response->setJSON(['error' => 'Role not found']);
+            return $this->response->setStatusCode(404)->setJSON(['error' => 'Role not found']);
         }
+        $role = $this->roleModel->getWithPermissions($role['id']);
 
         return $this->response->setJSON([
             'success' => true,
@@ -501,15 +471,7 @@ class RoleController extends BaseController
             return redirect()->to('/dashboard')->with('error', 'You do not have permission to manage roles.');
         }
 
-        $data = [
-            'title' => 'Role Statistics',
-            'role_stats' => $this->userRoleModel->getAssignmentStats(),
-            'total_roles' => $this->roleModel->countAll(),
-            'total_permissions' => $this->permissionModel->countAll(),
-            'sync_status' => $this->syncService->getSyncStatus()
-        ];
-
-        return $this->view('roles/stats', $data);
+        return redirect()->to('/' . $this->getRolesRoute());
     }
 
     /**

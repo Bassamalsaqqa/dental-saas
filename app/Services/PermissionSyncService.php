@@ -22,128 +22,88 @@ class PermissionSyncService
      */
     public function syncPermissions()
     {
-        $configPermissions = Permissions::getDefaultPermissions();
-        $syncedCount = 0;
-        
-        foreach ($configPermissions as $module => $actions) {
-            foreach ($actions as $action => $name) {
-                // Check if permission exists
-                if (!$this->permissionModel->exists($module, $action)) {
-                    // Create new permission
-                    $this->permissionModel->createIfNotExists(
-                        $module, 
-                        $action, 
-                        $name, 
-                        $name, 
-                        $module, 
-                        1 // System permission
-                    );
-                    $syncedCount++;
-                }
-            }
+        $count = 0;
+        foreach (Permissions::getDefaultPermissions() as $module => $actions) {
+            $count += $this->createMissingPermissions($module, $actions, 1);
         }
-        
-        return $syncedCount;
+        return $count;
     }
-    
+
     /**
      * Sync roles from config to database
      */
-    public function syncRoles()
+    public function syncRoles(&$missingDefaults = null)
     {
         $configRoles = Permissions::getDefaultRoles();
         $syncedCount = 0;
+        $missingDefaults = 0;
         
         $medicalRoles = ['senior_doctor', 'doctor', 'dental_assistant'];
 
         foreach ($configRoles as $slug => $roleData) {
-            // Check if role exists
-            $existingRole = $this->roleModel->getBySlug($slug, null);
-            
-            $isMedical = in_array($slug, $medicalRoles) ? 1 : 0;
-
-            if (!$existingRole) {
-                // Create new role
-                $roleId = $this->roleModel->insert([
-                    'name' => $roleData['name'],
-                    'slug' => $slug,
-                    'description' => $roleData['description'],
-                    'is_system' => 1,
-                    'is_medical' => $isMedical,
-                    'is_active' => 1,
-                    'clinic_id' => null,
-                    'created_by' => 1 // Super admin
-                ]);
-                
-                if ($roleId) {
-                    // Assign permissions to role
-                    $this->assignPermissionsToRole($roleId, $roleData['permissions']);
-                    $syncedCount++;
-                }
+            $ids = $this->defaultPermissionIds($roleData['permissions']);
+            $missing = $this->roleModel->syncGlobalRole([
+                'name' => $roleData['name'],
+                'slug' => $slug,
+                'description' => $roleData['description'],
+                'is_system' => 1,
+                'is_medical' => in_array($slug, $medicalRoles, true) ? 1 : 0,
+                'is_active' => 1,
+                'created_by' => 1
+            ], $ids);
+            if ($missing === null) {
+                $syncedCount++;
             } else {
-                // Role exists, ensure it is marked as system and medical if applicable
-                $this->roleModel->update($existingRole['id'], [
-                    'clinic_id' => null,
-                    'is_system' => 1,
-                    'is_medical' => $isMedical
-                ]);
-                
-                // Role exists, but ensure permissions are assigned
-                $this->assignPermissionsToRole($existingRole['id'], $roleData['permissions']);
+                $missingDefaults += $missing;
             }
         }
-        
+
         return $syncedCount;
     }
-    
-    /**
-     * Assign permissions to a role
-     */
-    protected function assignPermissionsToRole($roleId, $permissions)
+
+    private function defaultPermissionIds($permissions): array
     {
-        log_message('debug', "Assigning permissions to role ID: {$roleId}");
-        
         if ($permissions === '*') {
-            // Super admin gets all permissions
-            $allPermissions = $this->permissionModel->findAll();
-            log_message('debug', "Super admin role - found " . count($allPermissions) . " permissions");
-            
-            foreach ($allPermissions as $permission) {
-                $result = $this->roleModel->assignPermission($roleId, $permission['id']);
-                log_message('debug', "Assigned permission {$permission['id']} ({$permission['module']}.{$permission['action']}) to role {$roleId}: " . ($result ? 'SUCCESS' : 'FAILED'));
-            }
-        } else {
-            // Assign specific permissions
-            log_message('debug', "Specific permissions for role {$roleId}: " . json_encode($permissions));
-            
-            foreach ($permissions as $module => $actions) {
-                foreach ($actions as $action) {
-                    $permission = $this->permissionModel->getByModuleAction($module, $action);
-                    
-                    if ($permission) {
-                        $result = $this->roleModel->assignPermission($roleId, $permission['id']);
-                        log_message('debug', "Assigned permission {$permission['id']} ({$module}.{$action}) to role {$roleId}: " . ($result ? 'SUCCESS' : 'FAILED'));
-                    } else {
-                        log_message('error', "Permission not found: {$module}.{$action}");
-                    }
+            return array_column($this->permissionModel->findAll(), 'id');
+        }
+
+        $ids = [];
+        foreach ($permissions as $module => $actions) {
+            foreach ($actions as $action) {
+                $permission = $this->exactPermission($module, $action);
+                if (!$permission) {
+                    throw new \RuntimeException("Missing permission {$module}.{$action}.");
                 }
+                $ids[] = $permission['id'];
             }
         }
+        return array_unique($ids);
     }
-    
+
+    // SQL collation can match a different identifier. Never use its ID for a named grant.
+    private function exactPermission(string $module, string $action): ?array
+    {
+        $row = $this->permissionModel->getByModuleAction($module, $action);
+        if ($row && (($row['module'] ?? null) !== $module || ($row['action'] ?? null) !== $action)) {
+            throw new \RuntimeException("Permission identifier mismatch for {$module}.{$action}.");
+        }
+        return $row ?: null;
+    }
+
     /**
      * Run full sync (permissions + roles)
      */
     public function fullSync()
     {
         $permissionCount = $this->syncPermissions();
-        $roleCount = $this->syncRoles();
+        $roleCount = $this->syncRoles($missingDefaults);
         $adminAssigned = $this->assignAdminToSuperAdmin();
         
         return [
             'permissions_synced' => $permissionCount,
             'roles_synced' => $roleCount,
-            'admin_assigned' => $adminAssigned
+            'admin_assigned' => $adminAssigned,
+            'missing_defaults' => $missingDefaults
         ];
     }
 
@@ -161,23 +121,34 @@ class PermissionSyncService
      */
     public function syncModulePermissions($module, $permissions)
     {
-        $syncedCount = 0;
-        
+        return $this->createMissingPermissions($module, $permissions, 0);
+    }
+
+    private function createMissingPermissions(string $module, array $permissions, int $system): int
+    {
+        $count = 0;
         foreach ($permissions as $action => $name) {
-            if (!$this->permissionModel->exists($module, $action)) {
-                $this->permissionModel->createIfNotExists(
-                    $module, 
-                    $action, 
-                    $name, 
-                    $name, 
-                    $module, 
-                    0 // Custom permission
-                );
-                $syncedCount++;
+            if ($this->exactPermission($module, $action)) {
+                continue;
+            }
+            try {
+                if ($this->permissionModel->createForSync($module, $action, $name, $system)) {
+                    $count++;
+                    continue;
+                }
+            } catch (\CodeIgniter\Database\Exceptions\DatabaseException $e) {
+                if ($e->getCode() !== 1062) {
+                    throw $e;
+                }
+            }
+
+            // Another writer may have won between the initial check and the model's check or insert.
+            $row = $this->permissionModel->getByModuleAction($module, $action);
+            if (($row['module'] ?? null) !== $module || ($row['action'] ?? null) !== $action) {
+                throw new \RuntimeException("Could not create permission {$module}.{$action}.");
             }
         }
-        
-        return $syncedCount;
+        return $count;
     }
 
     /**
@@ -185,9 +156,8 @@ class PermissionSyncService
      */
     public function updateRolePermissions($roleSlug, $permissions)
     {
-        $role = $this->roleModel->getBySlug($roleSlug, null);
-        
-        if (!$role) {
+        $expected = $this->roleModel->getBySlug($roleSlug, null);
+        if (!$expected || $expected['slug'] !== $roleSlug) {
             return false;
         }
 
@@ -202,7 +172,7 @@ class PermissionSyncService
             // Specific permissions
             foreach ($permissions as $module => $actions) {
                 foreach ($actions as $action) {
-                    $permission = $this->permissionModel->getByModuleAction($module, $action);
+                    $permission = $this->exactPermission($module, $action);
                     if ($permission) {
                         $permissionIds[] = $permission['id'];
                     }
@@ -211,7 +181,9 @@ class PermissionSyncService
         }
 
         // Update role permissions
-        return $this->roleModel->assignPermissions($role['id'], $permissionIds);
+        return $this->roleModel->withGlobalRole($roleSlug, function ($role) use ($expected, $permissionIds) {
+            return $role && $role['id'] === $expected['id'] ? $this->roleModel->assignPermissions($role['id'], $permissionIds) : false;
+        });
     }
 
     /**
@@ -225,18 +197,24 @@ class PermissionSyncService
         $dbPermissions = $this->permissionModel->getSystemPermissions();
         $dbRoles = $this->roleModel->getSystemRoles();
         
-        $permissionCount = 0;
+        $configured = [];
         foreach ($configPermissions as $module => $actions) {
-            $permissionCount += count($actions);
+            foreach (array_keys($actions) as $action) {
+                $configured[] = "{$module}.{$action}";
+            }
         }
-        
-        return [
-            'config_permissions' => $permissionCount,
-            'db_permissions' => count($dbPermissions),
-            'config_roles' => count($configRoles),
-            'db_roles' => count($dbRoles),
-            'permissions_synced' => $permissionCount === count($dbPermissions),
-            'roles_synced' => count($configRoles) === count($dbRoles)
-        ];
+        $stored = array_map(static fn ($row) => $row['module'] . '.' . $row['action'], $dbPermissions);
+        $roleSlugs = array_column($dbRoles, 'slug');
+        $status = [];
+        foreach (['permissions' => [$configured, $stored], 'roles' => [array_keys($configRoles), $roleSlugs]] as $type => [$expected, $actual]) {
+            $missing = array_values(array_diff($expected, $actual));
+            $extra = array_values(array_diff($actual, $expected));
+            $status["config_{$type}"] = count($expected);
+            $status["db_{$type}"] = count($actual);
+            $status["missing_{$type}"] = $missing;
+            $status["extra_{$type}"] = $extra;
+            $status["{$type}_synced"] = !$missing && !$extra && count($expected) === count($actual);
+        }
+        return $status;
     }
 }

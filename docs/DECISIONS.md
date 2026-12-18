@@ -1,10 +1,18 @@
 # Architectural Decision Log
 
+## 2026-12-18 — Patient-linked WhatsApp STOP survives identity changes
+
+Owner decision. “Keep the patient opted out until they explicitly opt back in for the new identity (recommended).”
+
+Within the same clinic, a linked STOP continues to block that patient after any or all WhatsApp identifiers change. Independent identifier STOPs still apply. A contact edit, verified identity, message, appointment, configuration change or previous consent cannot renew consent. Preserve historical evidence and terminal notifications. Do not attribute an unlinked historical STOP to a patient retrospectively.
+
+There is no authoritative renewal record in the current schema or workflow. Keep the block until an approved mechanism records an explicit patient action for this clinic and new identity, with reliable ordering after the applicable STOP and evidence of what it supersedes. Any eventual renewal must leave unrelated STOPs intact and apply only to newly eligible work. This decision does not authorize delivery or activation.
+
 ## 2026-10-15 — Clinic membership owns tenant authority and access
 
 `clinic_users.role_id` is the sole tenant role binding after validating active account, clinic, membership and role scope. Historical global tenant `user_roles` and unscoped direct permission rows remain stored for review but confer no tenant authority. Platform privilege requires a genuine active/unexpired global `super_admin` assignment; authentication groups are not platform authority.
 
-Tenant user management owns clinic membership, not shared identity/password/global activation. Existing-identity linking is refused in tenant creation until a consented invitation workflow exists; explicitly authorized global control-plane linking remains available. Membership removal deactivates clinic access and preserves global identity and historical clinical/finance records. No automatic mapping/backfill is included.
+Tenant managers control membership. The December 13 doctor workflow also permits audited corrections and optional login on eligible single-clinic doctors. Shared and privileged identities remain protected. Suspending login leaves active doctor membership intact. Existing-identity linking is refused in tenant creation until a consented invitation workflow exists; explicitly authorized global control-plane linking remains available. Membership removal deactivates clinic access and preserves global identity and historical clinical/finance records. No automatic mapping/backfill is included.
 
 Strict public Bearer requests never inherit web impersonation or session clinic authority. Existing web dropdowns use a separate narrow session search boundary. All nine existing types preserve payload and permission contracts. CI4.6 requires route filters written `permission:module,action`; parser support for colon arguments alone cannot repair truncated route declarations.
 
@@ -201,3 +209,33 @@ Append-only. Do not edit previous entries.
 - **Consistency:** Booking, availability, hours and feature changes serialize on the clinic row. Mutations revalidate actor, provider and overlap under an owned checked transaction. Public Bearer writes use explicit runtime context and explicit clinic settings. Visit-stage/checkout transitions retain their dedicated contract.
 - **Preservation:** Unresolved historical visits block overlapping bookings conservatively and remain visible. Timezone changes are refused for clinics with appointments. Disabling dynamic mode is refused once provider-linked appointments exist. Expansion rollback refuses populated provider/profile data; later reconciliation requires separate reviewed authorization.
 - **Release boundary:** P0 PR #1 merged at `8694607c4977b60be374a2b9edba0790247ab759` without deployment. Phase B is a separate review PR; production schema, assignments and data remain untouched.
+
+## 2026-11-09 — Architecture Documentation Consolidation and Canonical Authority
+
+- **Decision:** The durable domain contracts in `docs/refactor/` (`CLINICAL_FINANCE_TRACEABILITY_PLAN.md`, `ENTITY_CENTERED_COMMAND_WORKSPACE_PLAN.md`, `PATIENT_CLINICAL_WORKFLOW_PLAN.md`, `PRODUCT_WORKFLOW_OPTIMIZATION_ROADMAP.md`, `APP_API_ROUTE_INVENTORY.md`, `LOVABLE_STRATEGY_CODEX.md`, and `DENTA_PLUS_HARDENING_PERFORMANCE_PROGRAM.md`) are retained with their current-contract, implementation-plan or historical-context status distinguished in `docs/refactor/README.md`. Developer onboarding and operational boundaries are consolidated in `docs/DEVELOPER_ONBOARDING.md`. Historical PR22 narrative logs are retired with explicit Git commit references to `83295f93`.
+- **Rationale:** Technical debt from preliminary roadmaps must be separated from durable domain invariants (such as clinical-to-finance charge capture, entity workspace drawers, and React API boundaries) while preserving exact backward reference stability across existing codebase documentation, comments, and contracts.
+- **Impact:** Historical references in decisions (2026-05-19, 2026-05-06) remain valid and resolve to canonical files. Incoming engineers consult `docs/DEVELOPER_ONBOARDING.md` and `docs/START_HERE.md` for current operational rules.
+
+
+## 2026-11-13 — Documentation Slimdown, Checkout Reconciliation, and Environmental Verification
+
+- **Decision:** Adopt incremental workflow and documentation simplification (deferring full application rewrite); record installed production SHA `1b17d06587a07a473f714e296af27f977134208d` (tree `257f1661717e898a430c5bec0d7128af1568ead1`) with root `.htaccess` overlay distinctly from repository HEAD `da31f1cf` on `release/production-20261017` (audit baseline 2026-11-13). Retain operative rules in `docs/M2C_INVOICE_CORRECTION_POLICY.md` and `docs/M2C_RELEASE_PROCEDURE.md`.
+- **Rationale:** Documentation had accumulated redundant historical receipts across multiple checkpoints that obscured current operational boundaries. Environment verification confirmed an audit baseline (2026-11-13) clean ~76 MB checkout on Linux without `vendor/` or `node_modules/` at repository HEAD `da31f1cf`. Canonical release facts belong in `docs/PROJECT_STATE.md`. Retain operational evidence and note unresolved dev-tool `minimatch` advisory (Dependabot #33); port 3307 prior recovery datadir is protected and requires independent proof of synthetic isolation on this machine before database execution.
+- **Impact:** Core documentation (`docs/WORK_PROGRAM.md`, `docs/PROJECT_STATE.md`, `docs/DEVELOPER_ONBOARDING.md`, `DEPLOYMENT_GUIDE.md`) is streamlined and cross-referenced. Historical batch details are compressed to Git history pointers (`83295f93`, `9d967df2`, `78b444e4`, `da31f1cf`). Current Owner explicitly authorizes eventual commit/push/deploy, with execution gated by reviewed candidate commits and runbook preflight gates.
+
+## 2026-12-18 — WhatsApp clinic call limits
+
+The Owner resolved ENG-03 clinic quota accounting. Apply the existing clinic policy values over rolling windows. Count calls strictly newer than each cutoff. A call at the cutoff has aged out.
+
+|Policy field|Scope|Window|
+|---|---|---|
+|per_hour_limit|Clinic|1 hour|
+|daily_limit|Clinic|24 hours|
+|monthly_limit|Clinic|30 days|
+|per_patient_daily_limit|Clinic and patient|24 hours|
+
+Each outbound provider POST counts once, including failed calls, rate limits, retries and a second call using the fallback sender. External test calls use the clinic limits only. Local refusals use no capacity. At a patient cap of three, two accepted calls and one rate-limited call block a retry until the oldest expires, subject to the other limits. Monthly plan accounting remains separate. Preserve all existing entitlement, STOP, recipient and financial checks.
+
+Implementation prerequisite for [admission](../app/Services/WhatsAppCallQuota.php) is separately authorized, durable call storage with verified history. Existing notification attempts can represent zero, one or two calls. They cannot establish historical usage. The proposed nullable policy timestamp records verification of complete clinic history across the rolling windows. No automatic backfill, certification or activation is authorized. The timestamp is outside editable policy fields. Keep it unset until independent evidence establishes coverage, including any pre-cutover activity.
+
+Admission serializes on the clinic policy and commits immediately before transport. A crash or indeterminate commit near that boundary may consume capacity without proof of a POST. An admission proves neither delivery nor a billable plan event. Preserve uncertain evidence for reconciliation.

@@ -4,6 +4,8 @@ namespace App\Libraries;
 
 final class TreatmentCatalog
 {
+    /** Transport-only edit choice; never a stored clinical category. */
+    public const KEEP_UNKNOWN = '__keep_historical_unknown__';
     /**
      * Core procedure list shown to users.
      *
@@ -94,10 +96,24 @@ final class TreatmentCatalog
         return 'required|in_list[' . implode(',', array_keys(self::all())) . ']';
     }
 
+    /** Translate generated labels only. Preserve custom and historical text. */
+    public static function recordName(array $row): string
+    {
+        $key = (string) ($row['treatment_type'] ?? '');
+        $name = (string) ($row['treatment_name'] ?? '');
+        return (self::all()[$key] ?? null) === $name ? self::displayName($key) : $name;
+    }
+
+    public static function displayName(string $key): string
+    {
+        $labels = lang('Treatment.procedures');
+        return $labels[$key] ?? self::nameFor($key);
+    }
+
     public static function nameFor(string $key): string
     {
         $all = self::all();
-        return $all[$key] ?? 'Treatment';
+        return $all[$key] ?? (function_exists('lang') ? lang('Treatment.historical_unknown_type') : 'Unknown historical treatment (unclassified)');
     }
 }
 

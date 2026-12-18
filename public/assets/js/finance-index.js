@@ -139,8 +139,8 @@
             dataType: 'json',
             success: function (data) {
                 $('#totalRevenue').text(data.gross_collections_formatted ? formatCurrencyAbbreviated(data.gross_collections) : formatCurrencyAbbreviated(0));
-                $('#providerPaidCash').text(data.provider_paid_cash_total_formatted ? formatCurrencyAbbreviated(data.provider_paid_cash_total) : formatCurrencyAbbreviated(0));
-                $('#netClinicCash').text(data.net_clinic_cash_formatted ? formatCurrencyAbbreviated(data.net_clinic_cash) : formatCurrencyAbbreviated(0));
+                $('#providerPaidCash').text(data.provider_paid_cash_total_formatted || '?');
+                $('#netClinicCash').text(data.net_clinic_cash === null ? data.net_clinic_cash_formatted : (data.net_clinic_cash_formatted ? formatCurrencyAbbreviated(data.net_clinic_cash) : formatCurrencyAbbreviated(0)));
                 $('#outstandingInvoices').text(data.outstanding_invoices || 0);
                 $('#outstandingInvoicesBalance').text(data.outstanding_invoices_balance_formatted || '');
             },
@@ -308,7 +308,7 @@
                         var colorClass = isPositive ? 'text-green-600' : 'text-red-600';
                         var iconClass = isPositive ? 'fas fa-arrow-up' : 'fas fa-arrow-down';
                         var originalLine = row.has_original_currency_delta
-                            ? '<div class="text-xs text-gray-500">' + row.amount_original_formatted + ' @ ' + parseFloat(row.exchange_rate || 1).toFixed(4) + '</div>'
+                            ? '<div class="text-xs text-gray-500">' + row.amount_original_formatted + ' @ ' + row.rate_display + '</div>'
                             : '';
                         return '<div>' +
                             '<div class="flex items-center space-x-2">' +
@@ -389,7 +389,7 @@
                 }
             ],
             dom: 'B<"px-6 py-4 border-b border-gray-200 bg-gray-50"<"flex items-center justify-between"<"flex items-center space-x-4"l><"flex items-center space-x-4"f>>rt<"px-6 py-4 border-t border-gray-200 bg-gray-50"<"flex items-center justify-between"<"flex items-center"i><"flex items-center"p>>>',
-            pageLength: 10,
+            pageLength: 100,
             lengthMenu: [[10, 25, 50, 100], [10, 25, 50, 100]],
             order: [[0, 'desc']],
             buttons: [

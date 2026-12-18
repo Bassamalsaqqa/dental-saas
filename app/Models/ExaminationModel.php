@@ -6,6 +6,70 @@ use CodeIgniter\Model;
 
 class ExaminationModel extends TenantAwareModel
 {
+    /** Page-scoped counts in one query; never reuse a mutable per-patient model builder. */
+    public function countByPatientIdsForClinic(int $clinicId, array $patientIds): array
+    {
+        if ($clinicId <= 0) { throw new \InvalidArgumentException('Active clinic required.'); }
+        $ids = array_values(array_unique(array_filter(array_map('intval', $patientIds), static fn(int $id): bool => $id > 0)));
+        if ($ids === []) { return []; }
+        $counts = array_fill_keys($ids, 0);
+        // Bound IN lists while preserving existing caller pagination/all-record semantics.
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $rows = $this->db->table('examinations')->select('patient_id, COUNT(*) AS examination_count', false)
+                ->where('clinic_id', $clinicId)->whereIn('patient_id', $chunk)->groupBy('patient_id')->get()->getResultArray();
+            foreach ($rows as $row) { $counts[(int) $row['patient_id']] = (int) $row['examination_count']; }
+        }
+        return $counts;
+    }
+
+    /**
+     * Page-scoped batch loader for examinations explicitly associated with appointments for a clinic.
+     * Prevents N+1 queries while enforcing clinic tenant scope.
+     *
+     * @param int $clinicId
+     * @param array<int> $appointmentIds
+     * @return array<int, array<int, array>>|null Map of appointment_id => list of associated examination records, or null if query failed
+     */
+    public function getAssociatedByAppointmentIdsForClinic(int $clinicId, array $appointmentIds): ?array
+    {
+        if ($clinicId <= 0) {
+            throw new \InvalidArgumentException('Active clinic required.');
+        }
+        $ids = array_values(array_unique(array_filter(array_map('intval', $appointmentIds), static fn(int $id): bool => $id > 0)));
+        if ($ids === []) {
+            return [];
+        }
+
+        $map = array_fill_keys($ids, []);
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $builder = $this->db->table('examinations')
+                ->select('id, examination_id, clinic_id, patient_id, appointment_id, status, examination_date, examination_type')
+                ->where('clinic_id', $clinicId)
+                ->whereIn('appointment_id', $chunk)
+                ->orderBy('id', 'ASC');
+
+            $query = $builder->get();
+            if ($query === false) {
+                log_message('error', 'Examination query failed in getAssociatedByAppointmentIdsForClinic');
+                return null;
+            }
+
+            $rows = $query->getResultArray();
+            if (!is_array($rows)) {
+                return null;
+            }
+
+            foreach ($rows as $row) {
+                $aptId = (int) ($row['appointment_id'] ?? 0);
+                if (isset($map[$aptId])) {
+                    $map[$aptId][] = $row;
+                }
+            }
+        }
+
+        return $map;
+    }
+
     protected $table = 'examinations';
     protected $primaryKey = 'id';
     protected $useAutoIncrement = true;
@@ -36,6 +100,7 @@ class ExaminationModel extends TenantAwareModel
         'examination_notes',
         'status',
         'created_by',
+        'treating_user_id', 'treating_name_snapshot', 'source_schedule_revision',
         'created_at',
         'updated_at'
     ];
@@ -222,7 +287,7 @@ class ExaminationModel extends TenantAwareModel
                 'emergency_examinations' => (clone $base)->where('examination_type', 'emergency')->countAllResults()
             ];
         } catch (\Exception $e) {
-            log_message('error', 'Examination stats error: ' . $e->getMessage());
+            log_message('error', 'CLINIC_EXAM_STATS_FAILED');
             return [
                 'total_examinations' => 0,
                 'pending_examinations' => 0,
@@ -244,7 +309,7 @@ class ExaminationModel extends TenantAwareModel
                 ->limit($limit)
                 ->findAll();
         } catch (\Exception $e) {
-            log_message('error', 'Recent examinations error: ' . $e->getMessage());
+            log_message('error', 'CLINIC_RECENT_EXAMS_FAILED');
             return [];
         }
     }
@@ -304,7 +369,7 @@ class ExaminationModel extends TenantAwareModel
                 ->limit($limit)
                 ->findAll();
         } catch (\Exception $e) {
-            log_message('error', 'Recent examinations error: ' . $e->getMessage());
+            log_message('error', 'RECENT_EXAMS_FAILED');
             return [];
         }
     }
@@ -337,7 +402,7 @@ class ExaminationModel extends TenantAwareModel
                 'emergency_examinations' => $builder->where('examination_type', 'emergency')->countAllResults(false)
             ];
         } catch (\Exception $e) {
-            log_message('error', 'Examination stats error: ' . $e->getMessage());
+            log_message('error', 'EXAM_STATS_FAILED');
             return [
                 'total_examinations' => 0,
                 'pending_examinations' => 0,

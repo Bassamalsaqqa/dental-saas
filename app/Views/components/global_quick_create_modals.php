@@ -8,7 +8,7 @@ $renderPatientCreate = !in_array($currentUri, ['patient', 'patients', 'patient/c
 $renderExaminationCreate = !in_array($currentUri, ['patient', 'patients', 'examination', 'examinations', 'examination/create', 'examinations/create'], true)
     && !preg_match('#^patients?/\d+$#', $currentUri)
     && !preg_match('#^appointments?/\d+$#', $currentUri);
-$renderAppointmentCreate = !in_array($currentUri, ['appointment', 'appointments', 'appointment/create', 'appointments/create'], true)
+$renderAppointmentCreate = !in_array($currentUri, ['appointment', 'appointments', 'appointment/create', 'appointments/create', 'appointment/calendar', 'appointments/calendar'], true)
     && !preg_match('#^examinations?/\d+$#', $currentUri);
 ?>
 
@@ -26,8 +26,8 @@ $renderAppointmentCreate = !in_array($currentUri, ['appointment', 'appointments'
         'isRtl' => $isRtl,
         'contextual' => false,
         'selected_patient' => null,
-        'chair_options' => service('settings')->getBookingChairNames(),
-        'requested_date' => old('appointment_date', date('Y-m-d')),
+        'clinic_today' => $clinic_today ?? null,
+        'requested_date' => old('appointment_date', $clinic_today ?? null),
         'appointment_type_prefill' => old('appointment_type', ''),
     ]) ?>
 <?php endif; ?>

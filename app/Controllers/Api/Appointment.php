@@ -49,13 +49,55 @@ class Appointment extends ResourceController
         if ($db->fieldExists('provider_user_id', 'appointments')) {
             $fields[] = 'provider_user_id';
         }
+        foreach (['room_id', 'room_name_snapshot'] as $field) {
+            if ($db->fieldExists($field, 'appointments')) $fields[] = $field;
+        }
 
-        $data = $this->model->select(implode(', ', $fields))
-            ->where('clinic_id', $clinicId)
-            ->where('appointment_date >=', date('Y-m-d'))
+        $date = $this->request->getGet('date');
+        $from = $this->request->getGet('from');
+        $to = $this->request->getGet('to');
+
+        foreach (['date' => $date, 'from' => $from, 'to' => $to] as $param => $val) {
+            if ($val !== null && $val !== '' && !\App\Services\ClinicSchedulingSettings::validDate($val)) {
+                return $this->failValidationErrors(['INVALID_DATE' => 'Valid ISO date (YYYY-MM-DD) required.']);
+            }
+        }
+        if ($from !== null && $from !== '' && $to !== null && $to !== '' && $from > $to) {
+            return $this->failValidationErrors(['INVALID_DATE' => 'Start date must not exceed end date.']);
+        }
+
+        if ((new \App\Services\AppointmentEffectiveSchedule($db))->ready()) {
+            $fields[] = 'schedule_revision';
+        }
+        $rangeStart = $date ?: ($from ?: null);
+        $rangeEnd = $date ?: ($to ?: null);
+        $query = $this->model->scheduleBuilder($clinicId, $rangeStart, $rangeEnd)->select(implode(', ', $fields))
+            ->where('clinic_id', $clinicId);
+
+        if ($date !== null && $date !== '') {
+            $query->where('appointment_date', $date);
+        } elseif (($from !== null && $from !== '') || ($to !== null && $to !== '')) {
+            if ($from !== null && $from !== '') {
+                $query->where('appointment_date >=', $from);
+            }
+            if ($to !== null && $to !== '') {
+                $query->where('appointment_date <=', $to);
+            }
+        } else {
+            try {
+                $clinicToday = \App\Services\ClinicTemporalPolicyService::now(
+                    (new \App\Services\ClinicSchedulingSettings($db))->timezone((int) $clinicId)
+                )->format('Y-m-d');
+            } catch (\Throwable) {
+                $clinicToday = date('Y-m-d');
+            }
+            $query->where('appointment_date >=', $clinicToday);
+        }
+
+        $data = $query
             ->orderBy('appointment_date', 'ASC')
             ->orderBy('appointment_time', 'ASC')
-            ->findAll(100);
+            ->limit(100)->get()->getResultArray();
 
         return $this->respond($data);
     }
@@ -90,15 +132,25 @@ class Appointment extends ResourceController
         if ($db->fieldExists('provider_user_id', 'appointments')) {
             $fields[] = 'provider_user_id';
         }
+        foreach (['room_id', 'room_name_snapshot'] as $field) {
+            if ($db->fieldExists($field, 'appointments')) $fields[] = $field;
+        }
 
-        $data = $this->model->select(implode(', ', $fields))
+        if ((new \App\Services\AppointmentEffectiveSchedule($db))->ready()) {
+            $fields[] = 'schedule_revision';
+        }
+        $data = $this->model->scheduleBuilder()->select(implode(', ', $fields))
             ->where('clinic_id', $clinicId)
-            ->find((int) $id);
+            ->where('id', (int) $id)->get()->getRowArray();
 
         if (!$data) {
             return $this->failNotFound('Appointment not found');
         }
 
+        if (!empty($data['schedule_revision'])) {
+            $original = $this->model->findByClinic($clinicId, (int) $id);
+            $data['original_schedule'] = array_intersect_key($original ?? [], array_flip(\App\Services\AppointmentEffectiveSchedule::FIELDS));
+        }
         return $this->respond($data);
     }
 
@@ -203,11 +255,19 @@ class Appointment extends ResourceController
             case 'APPOINTMENT_NOT_FOUND':
                 return $this->failNotFound($message);
             case 'SLOT_UNAVAILABLE':
+            case 'ROOM_NOT_AVAILABLE':
             case 'PROVIDER_NOT_WORKING':
             case 'OUTSIDE_WORKING_HOURS':
             case 'NON_WORKING_DAY':
             case 'PAST_APPOINTMENT_LOCKED':
+            case 'AMENDMENT_CONFLICT':
                 return $this->fail($message, 409, $code);
+            case 'SCHEMA_NOT_READY':
+                return $this->fail($message, 503, $code);
+            case 'EXECUTION_ERROR':
+                return $this->fail($message, 500, $code);
+            case 'AMENDMENT_SCHEDULE_ONLY':
+            case 'AMENDMENT_REASON_REQUIRED':
             case 'INVALID_DST_INTERVAL':
             case 'AMBIGUOUS_DST_INTERVAL':
             case 'CROSS_MIDNIGHT':
@@ -215,8 +275,11 @@ class Appointment extends ResourceController
             case 'INVALID_TIME':
             case 'INVALID_DURATION':
             case 'INVALID_PATIENT':
+            case 'INVALID_ROOM':
+            case 'ROOM_REQUIRED':
             case 'INVALID_PROVIDER':
             case 'INVALID_PROCEDURE':
+            case 'PROCEDURE_REQUIRES_UPCOMING':
             case 'INVALID_APPOINTMENT_TYPE':
             case 'INVALID_NOTES':
             case 'PROVIDER_REQUIRED':

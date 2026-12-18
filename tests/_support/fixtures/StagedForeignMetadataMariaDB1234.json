@@ -1,0 +1,848 @@
+{
+  "source": "Captured native MariaDB 12.3.4 metadata after 73/84 additive rollout; no business rows. Owner schema normalized to catalog_fixture.",
+  "tables": {
+    "clinic_employees": {
+      "engine": "InnoDB",
+      "columns": [
+        {
+          "COLUMN_NAME": "employee_id",
+          "COLUMN_TYPE": "bigint(20) unsigned",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": "auto_increment"
+        },
+        {
+          "COLUMN_NAME": "clinic_id",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "reference_code",
+          "COLUMN_TYPE": "varchar(32)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": "utf8mb4_uca1400_ai_ci",
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "display_name",
+          "COLUMN_TYPE": "varchar(150)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": "utf8mb4_uca1400_ai_ci",
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "is_active",
+          "COLUMN_TYPE": "tinyint(1)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": "1",
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "created_by",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "created_at",
+          "COLUMN_TYPE": "datetime",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        }
+      ],
+      "indexes": [
+        {
+          "Table": "clinic_employees",
+          "Non_unique": "0",
+          "Key_name": "PRIMARY",
+          "Seq_in_index": "1",
+          "Column_name": "employee_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "clinic_employees",
+          "Non_unique": "0",
+          "Key_name": "uq_clinic_employee",
+          "Seq_in_index": "1",
+          "Column_name": "clinic_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "clinic_employees",
+          "Non_unique": "0",
+          "Key_name": "uq_clinic_employee",
+          "Seq_in_index": "2",
+          "Column_name": "employee_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "clinic_employees",
+          "Non_unique": "0",
+          "Key_name": "uq_clinic_employee_reference",
+          "Seq_in_index": "1",
+          "Column_name": "clinic_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "clinic_employees",
+          "Non_unique": "0",
+          "Key_name": "uq_clinic_employee_reference",
+          "Seq_in_index": "2",
+          "Column_name": "reference_code",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        }
+      ],
+      "parts": [
+        {
+          "CONSTRAINT_NAME": "fk_clinic_employee_clinic",
+          "COLUMN_NAME": "clinic_id",
+          "REFERENCED_TABLE_SCHEMA": "catalog_fixture",
+          "REFERENCED_TABLE_NAME": "clinics",
+          "REFERENCED_COLUMN_NAME": "id"
+        }
+      ],
+      "rules": [
+        {
+          "CONSTRAINT_NAME": "fk_clinic_employee_clinic",
+          "DELETE_RULE": "RESTRICT",
+          "UPDATE_RULE": "RESTRICT"
+        }
+      ],
+      "joined": [
+        {
+          "CONSTRAINT_NAME": "fk_clinic_employee_clinic",
+          "COLUMN_NAME": "clinic_id",
+          "REFERENCED_TABLE_SCHEMA": "catalog_fixture",
+          "REFERENCED_TABLE_NAME": "clinics",
+          "REFERENCED_COLUMN_NAME": "id",
+          "DELETE_RULE": "RESTRICT",
+          "UPDATE_RULE": "RESTRICT"
+        }
+      ],
+      "checks": []
+    },
+    "finance_employee_payees": {
+      "engine": "InnoDB",
+      "columns": [
+        {
+          "COLUMN_NAME": "clinic_id",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "finance_id",
+          "COLUMN_TYPE": "int(11)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "employee_id",
+          "COLUMN_TYPE": "bigint(20) unsigned",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "display_name_snapshot",
+          "COLUMN_TYPE": "varchar(150)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": "utf8mb4_uca1400_ai_ci",
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "recorded_by",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "recorded_at",
+          "COLUMN_TYPE": "datetime",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "request_key",
+          "COLUMN_TYPE": "char(32)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": "ascii_bin",
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "request_fingerprint",
+          "COLUMN_TYPE": "char(64)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": "ascii_bin",
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        }
+      ],
+      "indexes": [
+        {
+          "Table": "finance_employee_payees",
+          "Non_unique": "0",
+          "Key_name": "PRIMARY",
+          "Seq_in_index": "1",
+          "Column_name": "clinic_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "finance_employee_payees",
+          "Non_unique": "0",
+          "Key_name": "PRIMARY",
+          "Seq_in_index": "2",
+          "Column_name": "finance_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "finance_employee_payees",
+          "Non_unique": "0",
+          "Key_name": "uq_employee_payee_request",
+          "Seq_in_index": "1",
+          "Column_name": "clinic_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "finance_employee_payees",
+          "Non_unique": "0",
+          "Key_name": "uq_employee_payee_request",
+          "Seq_in_index": "2",
+          "Column_name": "recorded_by",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "finance_employee_payees",
+          "Non_unique": "0",
+          "Key_name": "uq_employee_payee_request",
+          "Seq_in_index": "3",
+          "Column_name": "request_key",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "finance_employee_payees",
+          "Non_unique": "1",
+          "Key_name": "idx_employee_payee_statement",
+          "Seq_in_index": "1",
+          "Column_name": "clinic_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "finance_employee_payees",
+          "Non_unique": "1",
+          "Key_name": "idx_employee_payee_statement",
+          "Seq_in_index": "2",
+          "Column_name": "employee_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "finance_employee_payees",
+          "Non_unique": "1",
+          "Key_name": "idx_employee_payee_statement",
+          "Seq_in_index": "3",
+          "Column_name": "finance_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        }
+      ],
+      "parts": [
+        {
+          "CONSTRAINT_NAME": "fk_employee_payee_finance",
+          "COLUMN_NAME": "clinic_id",
+          "REFERENCED_TABLE_SCHEMA": "catalog_fixture",
+          "REFERENCED_TABLE_NAME": "finances",
+          "REFERENCED_COLUMN_NAME": "clinic_id"
+        },
+        {
+          "CONSTRAINT_NAME": "fk_employee_payee_employee",
+          "COLUMN_NAME": "clinic_id",
+          "REFERENCED_TABLE_SCHEMA": "catalog_fixture",
+          "REFERENCED_TABLE_NAME": "clinic_employees",
+          "REFERENCED_COLUMN_NAME": "clinic_id"
+        },
+        {
+          "CONSTRAINT_NAME": "fk_employee_payee_employee",
+          "COLUMN_NAME": "employee_id",
+          "REFERENCED_TABLE_SCHEMA": "catalog_fixture",
+          "REFERENCED_TABLE_NAME": "clinic_employees",
+          "REFERENCED_COLUMN_NAME": "employee_id"
+        },
+        {
+          "CONSTRAINT_NAME": "fk_employee_payee_finance",
+          "COLUMN_NAME": "finance_id",
+          "REFERENCED_TABLE_SCHEMA": "catalog_fixture",
+          "REFERENCED_TABLE_NAME": "finances",
+          "REFERENCED_COLUMN_NAME": "id"
+        }
+      ],
+      "rules": [
+        {
+          "CONSTRAINT_NAME": "fk_employee_payee_employee",
+          "DELETE_RULE": "RESTRICT",
+          "UPDATE_RULE": "RESTRICT"
+        },
+        {
+          "CONSTRAINT_NAME": "fk_employee_payee_finance",
+          "DELETE_RULE": "RESTRICT",
+          "UPDATE_RULE": "RESTRICT"
+        }
+      ],
+      "joined": [
+        {
+          "CONSTRAINT_NAME": "fk_employee_payee_employee",
+          "COLUMN_NAME": "clinic_id",
+          "REFERENCED_TABLE_SCHEMA": "catalog_fixture",
+          "REFERENCED_TABLE_NAME": "clinic_employees",
+          "REFERENCED_COLUMN_NAME": "clinic_id",
+          "DELETE_RULE": "RESTRICT",
+          "UPDATE_RULE": "RESTRICT"
+        },
+        {
+          "CONSTRAINT_NAME": "fk_employee_payee_finance",
+          "COLUMN_NAME": "clinic_id",
+          "REFERENCED_TABLE_SCHEMA": "catalog_fixture",
+          "REFERENCED_TABLE_NAME": "finances",
+          "REFERENCED_COLUMN_NAME": "clinic_id",
+          "DELETE_RULE": "RESTRICT",
+          "UPDATE_RULE": "RESTRICT"
+        },
+        {
+          "CONSTRAINT_NAME": "fk_employee_payee_finance",
+          "COLUMN_NAME": "finance_id",
+          "REFERENCED_TABLE_SCHEMA": "catalog_fixture",
+          "REFERENCED_TABLE_NAME": "finances",
+          "REFERENCED_COLUMN_NAME": "id",
+          "DELETE_RULE": "RESTRICT",
+          "UPDATE_RULE": "RESTRICT"
+        },
+        {
+          "CONSTRAINT_NAME": "fk_employee_payee_employee",
+          "COLUMN_NAME": "employee_id",
+          "REFERENCED_TABLE_SCHEMA": "catalog_fixture",
+          "REFERENCED_TABLE_NAME": "clinic_employees",
+          "REFERENCED_COLUMN_NAME": "employee_id",
+          "DELETE_RULE": "RESTRICT",
+          "UPDATE_RULE": "RESTRICT"
+        }
+      ],
+      "checks": []
+    },
+    "appointment_schedule_amendments": {
+      "engine": "InnoDB",
+      "columns": [
+        {
+          "COLUMN_NAME": "clinic_id",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "appointment_id",
+          "COLUMN_TYPE": "int(11)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "revision",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "previous_revision",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "actor_user_id",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "request_key",
+          "COLUMN_TYPE": "char(32)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": "ascii_bin",
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "request_fingerprint",
+          "COLUMN_TYPE": "char(64)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": "ascii_bin",
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "recorded_at",
+          "COLUMN_TYPE": "datetime(6)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "reason",
+          "COLUMN_TYPE": "varchar(500)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": "utf8mb4_general_ci",
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "prior_schedule",
+          "COLUMN_TYPE": "longtext",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": "utf8mb4_bin",
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "appointment_date",
+          "COLUMN_TYPE": "date",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "appointment_time",
+          "COLUMN_TYPE": "time",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "duration",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "provider_user_id",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "YES",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": "NULL",
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "chair_name",
+          "COLUMN_TYPE": "varchar(100)",
+          "IS_NULLABLE": "YES",
+          "COLLATION_NAME": "utf8mb4_general_ci",
+          "COLUMN_DEFAULT": "NULL",
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "legacy_chair_name",
+          "COLUMN_TYPE": "varchar(100)",
+          "IS_NULLABLE": "YES",
+          "COLLATION_NAME": "utf8mb4_general_ci",
+          "COLUMN_DEFAULT": "NULL",
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "room_id",
+          "COLUMN_TYPE": "int(10) unsigned",
+          "IS_NULLABLE": "YES",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": "NULL",
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "room_name_snapshot",
+          "COLUMN_TYPE": "varchar(100)",
+          "IS_NULLABLE": "YES",
+          "COLLATION_NAME": "utf8mb4_general_ci",
+          "COLUMN_DEFAULT": "NULL",
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "timezone",
+          "COLUMN_TYPE": "varchar(64)",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": "utf8mb4_general_ci",
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "start_utc",
+          "COLUMN_TYPE": "datetime",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        },
+        {
+          "COLUMN_NAME": "end_utc",
+          "COLUMN_TYPE": "datetime",
+          "IS_NULLABLE": "NO",
+          "COLLATION_NAME": null,
+          "COLUMN_DEFAULT": null,
+          "EXTRA": ""
+        }
+      ],
+      "indexes": [
+        {
+          "Table": "appointment_schedule_amendments",
+          "Non_unique": "0",
+          "Key_name": "PRIMARY",
+          "Seq_in_index": "1",
+          "Column_name": "clinic_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "appointment_schedule_amendments",
+          "Non_unique": "0",
+          "Key_name": "PRIMARY",
+          "Seq_in_index": "2",
+          "Column_name": "appointment_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "appointment_schedule_amendments",
+          "Non_unique": "0",
+          "Key_name": "PRIMARY",
+          "Seq_in_index": "3",
+          "Column_name": "revision",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "appointment_schedule_amendments",
+          "Non_unique": "0",
+          "Key_name": "uq_amendment_request",
+          "Seq_in_index": "1",
+          "Column_name": "clinic_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "appointment_schedule_amendments",
+          "Non_unique": "0",
+          "Key_name": "uq_amendment_request",
+          "Seq_in_index": "2",
+          "Column_name": "appointment_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "appointment_schedule_amendments",
+          "Non_unique": "0",
+          "Key_name": "uq_amendment_request",
+          "Seq_in_index": "3",
+          "Column_name": "request_key",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "appointment_schedule_amendments",
+          "Non_unique": "1",
+          "Key_name": "idx_amendment_schedule_date",
+          "Seq_in_index": "1",
+          "Column_name": "clinic_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "appointment_schedule_amendments",
+          "Non_unique": "1",
+          "Key_name": "idx_amendment_schedule_date",
+          "Seq_in_index": "2",
+          "Column_name": "appointment_date",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "appointment_schedule_amendments",
+          "Non_unique": "1",
+          "Key_name": "idx_amendment_schedule_date",
+          "Seq_in_index": "3",
+          "Column_name": "appointment_id",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        },
+        {
+          "Table": "appointment_schedule_amendments",
+          "Non_unique": "1",
+          "Key_name": "idx_amendment_schedule_date",
+          "Seq_in_index": "4",
+          "Column_name": "revision",
+          "Collation": "A",
+          "Cardinality": "0",
+          "Sub_part": null,
+          "Packed": null,
+          "Null": "",
+          "Index_type": "BTREE",
+          "Comment": "",
+          "Index_comment": "",
+          "Ignored": "NO"
+        }
+      ],
+      "parts": [
+        {
+          "CONSTRAINT_NAME": "fk_amendment_appointment",
+          "COLUMN_NAME": "clinic_id",
+          "REFERENCED_TABLE_SCHEMA": "catalog_fixture",
+          "REFERENCED_TABLE_NAME": "appointments",
+          "REFERENCED_COLUMN_NAME": "clinic_id"
+        },
+        {
+          "CONSTRAINT_NAME": "fk_amendment_appointment",
+          "COLUMN_NAME": "appointment_id",
+          "REFERENCED_TABLE_SCHEMA": "catalog_fixture",
+          "REFERENCED_TABLE_NAME": "appointments",
+          "REFERENCED_COLUMN_NAME": "id"
+        }
+      ],
+      "rules": [
+        {
+          "CONSTRAINT_NAME": "fk_amendment_appointment",
+          "DELETE_RULE": "RESTRICT",
+          "UPDATE_RULE": "RESTRICT"
+        }
+      ],
+      "joined": [
+        {
+          "CONSTRAINT_NAME": "fk_amendment_appointment",
+          "COLUMN_NAME": "clinic_id",
+          "REFERENCED_TABLE_SCHEMA": "catalog_fixture",
+          "REFERENCED_TABLE_NAME": "appointments",
+          "REFERENCED_COLUMN_NAME": "clinic_id",
+          "DELETE_RULE": "RESTRICT",
+          "UPDATE_RULE": "RESTRICT"
+        },
+        {
+          "CONSTRAINT_NAME": "fk_amendment_appointment",
+          "COLUMN_NAME": "appointment_id",
+          "REFERENCED_TABLE_SCHEMA": "catalog_fixture",
+          "REFERENCED_TABLE_NAME": "appointments",
+          "REFERENCED_COLUMN_NAME": "id",
+          "DELETE_RULE": "RESTRICT",
+          "UPDATE_RULE": "RESTRICT"
+        }
+      ],
+      "checks": [
+        {
+          "CONSTRAINT_NAME": "prior_schedule",
+          "CHECK_CLAUSE": "json_valid(`prior_schedule`)"
+        },
+        {
+          "CONSTRAINT_NAME": "ck_amendment_revision",
+          "CHECK_CLAUSE": "`revision` = `previous_revision` + 1"
+        },
+        {
+          "CONSTRAINT_NAME": "ck_amendment_interval",
+          "CHECK_CLAUSE": "`duration` > 0 and `start_utc` < `end_utc`"
+        }
+      ]
+    }
+  }
+}

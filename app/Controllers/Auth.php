@@ -120,14 +120,8 @@ class Auth extends BaseController
 	 */
 	public function login()
 	{
-		// Debug session data
 		$session = \Config\Services::session();
-		$identity = $session->get('identity');
-		$userId = $session->get('user_id');
 		$loggedIn = $this->ionAuth->loggedIn();
-		
-		// Log debug info
-		log_message('debug', 'Login check - Identity: ' . ($identity ?: 'null') . ', User ID: ' . ($userId ?: 'null') . ', Logged In: ' . ($loggedIn ? 'true' : 'false'));
 		
 		// If user is already logged in, redirect based on current context
 		if ($loggedIn) {
@@ -147,16 +141,16 @@ class Auth extends BaseController
 		$this->data['demo'] = $appConfig->demo;
 
 		// validate form input
-		$this->validation->setRule('identity', str_replace(':', '', lang('Auth.login_identity_label')), 'required');
-		$this->validation->setRule('password', str_replace(':', '', lang('Auth.login_password_label')), 'required');
+		$this->validation->setRule('identity', str_replace(':', '', lang('Auth.login_identity_label')), 'required|string', ['required' => 'CredentialForm.required', 'string' => 'CredentialForm.invalid']);
+		$this->validation->setRule('password', str_replace(':', '', lang('Auth.login_password_label')), 'required|string', ['required' => 'CredentialForm.required', 'string' => 'CredentialForm.invalid']);
 
-		if ($this->request->getPost() && $this->validation->withRequest($this->request)->run())
+		if ($this->request->getPost() && $this->validation->run($this->request->getPost()))
 		{
 			// check to see if the user is logging in
 			// check for "remember me"
-			$remember = (bool)$this->request->getVar('remember');
+			$remember = (bool)$this->request->getPost('remember');
 
-			if ($this->ionAuth->login($this->request->getVar('identity'), $this->request->getVar('password'), $remember))
+			if ($this->ionAuth->login($this->request->getPost('identity'), $this->request->getPost('password'), $remember))
 			{
 				// S2-02: Tenant Context Contract
 				$userId = $this->ionAuth->getUserId();
@@ -192,7 +186,8 @@ class Auth extends BaseController
 				// redirect them back to the login page
 				$this->session->setFlashdata('message', $this->ionAuth->errors($this->validationListTemplate));
 				// use redirects instead of loading views for compatibility with MY_Controller libraries
-				return redirect()->back()->withInput();
+				$this->flashFormInput(['identity']);
+				return redirect()->to('/auth/login');
 			}
 		}
 		else
@@ -201,11 +196,12 @@ class Auth extends BaseController
 			// set the flash data error message if there is one
 			$this->data['message'] = $this->validation->getErrors() ? $this->validation->listErrors($this->validationListTemplate) : $this->session->getFlashdata('message');
 
+			$identity = set_value('identity');
 			$this->data['identity'] = [
 				'name'  => 'identity',
 				'id'    => 'identity',
 				'type'  => 'text',
-				'value' => set_value('identity'),
+				'value' => is_string($identity) ? $identity : '',
 			];
 
 			$this->data['password'] = [
@@ -223,28 +219,30 @@ class Auth extends BaseController
 	{
 		$locale = strtolower(trim((string) ($requestedLocale ?? $this->request->getGet('ui_language') ?? $this->request->getPost('ui_language'))));
 		if (!in_array($locale, ['en', 'ar'], true)) {
-			return redirect()->back()->with('message', lang('Auth.error_security'));
+			return redirect()->to(service('navigation')->localReturnUrl(null, 'auth/login'))->with('message', lang('Auth.error_security'));
 		}
 
 		$this->session->set('ui_locale', $locale);
 
-		$returnTo = trim((string) ($this->request->getGet('return_to') ?? $this->request->getPost('return_to')));
-		if ($returnTo !== '') {
-			return redirect()->to($returnTo);
-		}
-
-		return redirect()->back();
+		$returnTo = $this->request->getGet('return_to') ?? $this->request->getPost('return_to');
+		return redirect()->to(service('navigation')->languageReturnUrl($returnTo, 'auth/login'));
 	}
 
 	/**
 	 * Log the user out
 	 *
-	 * @return \CodeIgniter\HTTP\RedirectResponse
+	 * @return \CodeIgniter\HTTP\ResponseInterface
 	 */
 	public function logout()
 	{
-		$this->data['title'] = 'Logout';
+		if (!$this->isSameOriginPost()) {
+			return $this->response->setStatusCode(403);
+		}
+		return $this->finishLogout();
+	}
 
+	private function finishLogout()
+	{
 		// log the user out
 		$this->ionAuth->logout();
 
@@ -315,7 +313,7 @@ class Auth extends BaseController
 			{
 				//if the password was successfully changed
 				$this->session->setFlashdata('message', $this->ionAuth->messages());
-				return $this->logout();
+				return $this->finishLogout();
 			}
 			else
 			{
@@ -430,6 +428,19 @@ class Auth extends BaseController
 			throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
 		}
 
+		// The framework records HTML navigation after the controller returns. Recovery proofs stay out of that history.
+		$session = $this->session;
+		$response = $this->response;
+		$resetPath = parse_url(base_url('auth/reset-password/'), PHP_URL_PATH);
+		\CodeIgniter\Events\Events::on('post_system', static function () use ($session, $response, $resetPath): void {
+			$response->setHeader('Referrer-Policy', 'strict-origin');
+			$response->setHeader('Cache-Control', 'no-store');
+			$previousPath = parse_url((string) $session->get('_ci_previous_url'), PHP_URL_PATH);
+			if (is_string($resetPath) && is_string($previousPath) && str_starts_with($previousPath, $resetPath)) {
+				$session->remove('_ci_previous_url');
+			}
+		});
+
 		$this->data['title'] = lang('Auth.reset_password_heading');
 
 		$user = $this->ionAuth->forgottenPasswordCheck($code);
@@ -517,24 +528,36 @@ class Auth extends BaseController
 	 * @param integer $id   The user ID
 	 * @param string  $code The activation code
 	 *
-	 * @return \CodeIgniter\HTTP\RedirectResponse
+	 * @return \CodeIgniter\HTTP\ResponseInterface
 	 */
-	public function activate(int $id, string $code = ''): \CodeIgniter\HTTP\RedirectResponse
+	public function activate(int $id, string $code = ''): \CodeIgniter\HTTP\ResponseInterface
 	{
-		$activation = false;
-
-		if ($code)
-		{
-			$activation = $this->ionAuth->activate($id, $code);
-		}
-		else
-		{
-			$redirect = $this->requirePlatformSuperAdmin();
-			if ($redirect) {
+		$this->response->noCache();
+		if ($code === '') {
+			if ($redirect = $this->requirePlatformSuperAdmin()) {
 				return $redirect;
 			}
-			$activation = $this->ionAuth->activate($id);
+		} elseif (!preg_match('/^[a-f0-9]+\.[a-f0-9]+$/D', $code)) {
+			return $this->response->setStatusCode(404);
 		}
+
+		$key = 'activation_' . hash('sha256', $id . ':' . $code);
+		if ($this->request->is('get')) {
+			$token = $this->session->get($key) ?? bin2hex(random_bytes(24));
+			$this->session->set($key, $token);
+			return $this->response->setBody(view('auth/activate', [
+				'confirmation' => $token,
+				'localLanguageSwitch' => true,
+				'title' => lang('Studio.activateAccount'),
+				'accountId' => $code === '' ? $id : null,
+			]));
+		}
+		if (!$this->isSameOriginPost() || !is_string($this->session->get($key))
+			|| $this->request->getPost('confirm') !== $this->session->get($key)) {
+			return $this->response->setStatusCode(403);
+		}
+		$this->session->remove($key);
+		$activation = $this->ionAuth->activate($id, $code);
 
 		if ($activation)
 		{
@@ -808,7 +831,7 @@ class Auth extends BaseController
 				['reason' => $reason]
 			);
 		} catch (\Throwable $e) {
-			log_message('error', 'Failed to log password reset issue: ' . $e->getMessage());
+			log_message('error', 'password_reset_audit_write_failed');
 		} finally {
 			ApiRuntimeContext::clear();
 		}

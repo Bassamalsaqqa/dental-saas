@@ -143,16 +143,9 @@ final class AppointmentCheckoutService
         $trail = $this->moneyTrail->forChargeLines($clinicId, $chargeLineIds, 'appointment_checkout');
         $invoiceableChargeLines = array_values(array_filter(
             $trail['charge_lines'] ?? [],
-            static fn(array $row): bool => !in_array(
-                strtolower((string) ($row['status'] ?? 'planned')),
-                ['invoiced', 'voided'],
-                true
-            )
+            static fn(array $row): bool => \App\Models\ClinicalChargeLineModel::isOpen($row)
         ));
-        $currencies = array_values(array_unique(array_filter(array_map(
-            static fn(array $row): string => strtoupper(trim((string) ($row['currency'] ?? ''))),
-            $invoiceableChargeLines
-        ))));
+        $invoiceCurrency = ClinicalChargeLineService::invoiceCurrency($invoiceableChargeLines);
 
         $openProcedureStatuses = ['proposed', 'presented', 'accepted', 'scheduled', 'in_progress'];
         $openProcedureCount = count(array_filter(
@@ -177,8 +170,8 @@ final class AppointmentCheckoutService
             'summary' => $summary,
             'invoiceable_charge_lines' => $invoiceableChargeLines,
             'invoiceable_charge_line_ids' => $this->ids($invoiceableChargeLines),
-            'invoiceable_currency' => count($currencies) === 1 ? $currencies[0] : null,
-            'has_mixed_invoiceable_currencies' => count($currencies) > 1,
+            'invoiceable_currency' => $invoiceCurrency,
+            'has_mixed_invoiceable_currencies' => count(array_unique(array_column($invoiceableChargeLines, 'currency'))) > 1,
             'clinical_state' => $procedures === [] && $treatments === []
                 ? 'not_recorded'
                 : (($openProcedureCount > 0 || ($procedures === [] && $legacyOpenTreatmentCount > 0)) ? 'needs_review' : 'reviewed'),

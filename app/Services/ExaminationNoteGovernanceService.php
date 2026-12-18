@@ -14,6 +14,7 @@ class ExaminationNoteGovernanceService
         'health_update_allergies_reactions', 'health_update_pregnancy',
         'health_update_current_symptoms', 'health_update_details',
         'clinical_findings', 'diagnosis', 'prognosis', 'recommendations', 'examination_notes', 'status',
+        'treating_user_id', 'treating_name_snapshot', 'source_schedule_revision',
         'created_by', 'created_at', 'updated_at',
     ];
 
@@ -43,6 +44,68 @@ class ExaminationNoteGovernanceService
         return ['signed' => $signature !== null, 'signature' => $signature, 'addenda' => $addenda];
     }
 
+    /** The v1 digest covers the original JSON bytes, including nulls and field order. */
+    public function printableNote(int $clinic, array $exam): array
+    {
+        $id = (int) $exam['id'];
+        $scope = ['clinic_id' => $clinic, 'examination_id' => $id];
+        $signature = $this->db->table('examination_note_signatures')->where($scope)->get()->getRowArray();
+        // A moved final correction cannot be detected from the remaining hash chain alone.
+        $entries = $this->db->table('examination_note_addenda')->where('clinic_id', $clinic)
+            ->groupStart()->where('examination_id', $id)->orWhere('signature_id', $signature['id'] ?? null)->groupEnd()
+            ->orderBy('created_at')->orderBy('id')->get()->getResultArray();
+        if (!$signature && !$entries) {
+            return [$exam, null, []];
+        }
+        $invalid = new DomainException('Inconsistent examination evidence.');
+        if (!$signature || $signature['attestation_version'] !== 'v1'
+            || (int) $signature['patient_id'] !== (int) $exam['patient_id']) {
+            throw $invalid;
+        }
+        $raw = $signature['snapshot_json'];
+        $hash = hash('sha256', implode('|', [$clinic, $id, $signature['signed_by_user_id'], $signature['signed_at'], $raw]));
+        if (!hash_equals($hash, $signature['content_hash'])) {
+            throw $invalid;
+        }
+        $note = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
+        $legacy = array_values(array_diff(self::SNAPSHOT_FIELDS, [
+            'treating_user_id', 'treating_name_snapshot', 'source_schedule_revision',
+        ]));
+        if (!is_array($note) || !in_array(array_keys($note), [self::SNAPSHOT_FIELDS, $legacy], true)
+            || $note['status'] !== 'completed' || !in_array($note['patient_id'], [(int) $exam['patient_id'], (string) $exam['patient_id']], true)
+            || !is_string($note['examination_id']) || trim($note['examination_id']) === '') {
+            throw $invalid;
+        }
+        $numeric = ['patient_id', 'appointment_id', 'created_by', 'treating_user_id', 'source_schedule_revision'];
+        foreach ($note as $field => $value) {
+            if ($value === null) {
+                continue;
+            }
+            if (in_array($field, $numeric, true)) {
+                $valid = (is_int($value) || is_string($value)) && ctype_digit((string) $value);
+            } elseif (str_starts_with($field, 'health_update_') && $field !== 'health_update_details') {
+                $valid = in_array($value, ['0', '1', 0, 1], true);
+            } else {
+                $valid = is_string($value);
+            }
+            if (!$valid) {
+                throw $invalid;
+            }
+        }
+        foreach ($entries as $entry) {
+            if ((int) $entry['examination_id'] !== $id || $entry['created_at'] < $signature['signed_at'] || (int) $entry['signature_id'] !== (int) $signature['id']
+                || !hash_equals($hash, $entry['previous_hash'])) {
+                throw $invalid;
+            }
+            $hash = hash('sha256', implode('|', [$hash, $clinic, $id, $entry['added_by_user_id'],
+                $entry['created_at'], $entry['reason'], $entry['body']]));
+            if (!hash_equals($hash, $entry['content_hash'])) {
+                throw $invalid;
+            }
+        }
+        return [$note, $signature, $entries];
+    }
+
     public function isSigned(int $clinicId, int $examinationId): bool
     {
         return $this->db->table('examination_note_signatures')
@@ -51,17 +114,88 @@ class ExaminationNoteGovernanceService
             ->countAllResults() > 0;
     }
 
+    /** Shared edit/sign serialization: clinic -> patient(s) -> examination -> signature.
+     * The callback must keep all mandatory narrative/audit/snapshot writes on this DB.
+     * Notifications and filesystem operations belong outside this transaction.
+     */
+    public function updateUnsignedWithLock(int $clinicId, int $examinationId, int $patientId, callable $write): bool
+    {
+        $this->beginOwnedTransaction();
+        try {
+            $locked = $this->lockUnsignedExamination($clinicId, $examinationId, $patientId);
+            if (!empty($locked['appointment_id']) && (int) $locked['patient_id'] !== $patientId) {
+                throw new DomainException(lang('DoctorScheduleSettings.linkedPatient'));
+            }
+            $completed = $write($locked);
+            if (!is_bool($completed) || (int) $this->db->transDepth !== 1 || !$this->db->transStatus() || !$this->db->transCommit()) {
+                throw new DomainException('Unable to confirm examination update commit.');
+            }
+            return $completed;
+        } catch (\Throwable $e) {
+            while ((int) $this->db->transDepth > 0) {
+                if (!$this->db->transRollback()) {
+                    throw new DomainException('Examination update requires reconciliation; rollback could not be confirmed.', 0, $e);
+                }
+            }
+            throw $e;
+        }
+    }
+
+    private function beginOwnedTransaction(): void
+    {
+        if ((int) $this->db->transDepth !== 0 || !$this->db->transStatus() || !$this->db->transBegin()) {
+            throw new DomainException('A healthy exclusively owned examination transaction is required.');
+        }
+    }
+
+    public function assertCopySource(int $clinicId, int $id, int $patientId): void
+    {
+        $source = $this->lockUnsignedExamination($clinicId, $id);
+        if ((int) $source['patient_id'] !== $patientId || !empty($source['deleted_at'])) {
+            throw new DomainException(lang('Studio.copyUnavailable'));
+        }
+    }
+
+    private function lockUnsignedExamination(int $clinicId, int $examinationId, ?int $targetPatientId = null): array
+    {
+        $row = fn(string $sql, array $args) => $this->db->query($sql, $args)->getRowArray();
+        if (!$row('SELECT id FROM clinics WHERE id=? FOR UPDATE', [$clinicId])) {
+            throw new DomainException('Clinic not found.');
+        }
+        $hint = $row('SELECT patient_id FROM examinations WHERE clinic_id=? AND id=?', [$clinicId, $examinationId]);
+        if (!$hint) { throw new DomainException('Examination not found.'); }
+        $patientIds = array_unique([(int) $hint['patient_id'], $targetPatientId ?? (int) $hint['patient_id']]);
+        sort($patientIds, SORT_NUMERIC);
+        foreach ($patientIds as $patientId) {
+            if (!$row('SELECT id FROM patients WHERE clinic_id=? AND id=? FOR UPDATE', [$clinicId, $patientId])) {
+                throw new DomainException('Patient not found in this clinic.');
+            }
+        }
+        $examination = $row('SELECT * FROM examinations WHERE clinic_id=? AND id=? FOR UPDATE', [$clinicId, $examinationId]);
+        if (!$examination || (int) $examination['patient_id'] !== (int) $hint['patient_id']) {
+            throw new DomainException('Examination ownership changed; reload before continuing.');
+        }
+        $this->assertUnsignedInTransaction($clinicId, $examinationId);
+        return $examination;
+    }
+
+    /** Caller owns clinic/examination locks; use a current read, never an old MVCC snapshot. */
+    public function assertUnsignedInTransaction(int $clinicId, int $examinationId): void
+    {
+        if ((int) $this->db->transDepth !== 1 || !$this->db->transStatus()) {
+            throw new DomainException('Unsigned-state validation requires an owned healthy transaction.');
+        }
+        if ($this->db->query('SELECT id FROM examination_note_signatures WHERE clinic_id=? AND examination_id=? FOR UPDATE',
+            [$clinicId, $examinationId])->getRowArray()) {
+            throw new DomainException('This clinical note is already signed.');
+        }
+    }
+
     public function sign(int $clinicId, int $examinationId, int $actorUserId, string $actorName): array
     {
-        $this->db->transBegin();
+        $this->beginOwnedTransaction();
         try {
-            $examination = $this->db->table('examinations')
-                ->where('clinic_id', $clinicId)
-                ->where('id', $examinationId)
-                ->get()->getRowArray();
-            if (!$examination) {
-                throw new DomainException('Examination not found.');
-            }
+            $examination = $this->lockUnsignedExamination($clinicId, $examinationId);
             if (($examination['status'] ?? '') !== 'completed') {
                 throw new DomainException('Complete the examination before signing the clinical note.');
             }
@@ -77,7 +211,7 @@ class ExaminationNoteGovernanceService
             $signedAt = date('Y-m-d H:i:s');
             $contentHash = hash('sha256', $clinicId . '|' . $examinationId . '|' . $actorUserId . '|' . $signedAt . '|' . $snapshotJson);
 
-            $this->db->table('examination_note_signatures')->insert([
+            $written = $this->db->table('examination_note_signatures')->insert([
                 'clinic_id' => $clinicId,
                 'examination_id' => $examinationId,
                 'patient_id' => (int) $examination['patient_id'],
@@ -90,18 +224,26 @@ class ExaminationNoteGovernanceService
                 'created_at' => $signedAt,
             ]);
 
-            if ($this->db->transStatus() === false) {
+            if (!$written || (int) $this->db->transDepth !== 1 || $this->db->transStatus() === false) {
                 throw new DomainException('Unable to sign the clinical note.');
             }
-            $this->db->transCommit();
-            return $this->state($clinicId, $examinationId);
+            $state = $this->state($clinicId, $examinationId);
+            if (!$this->db->transCommit()) { throw new DomainException('Unable to confirm clinical note signature commit.'); }
+            return $state;
         } catch (\Throwable $e) {
-            $this->db->transRollback();
+            while ((int) $this->db->transDepth > 0) {
+                if (!$this->db->transRollback()) { throw new DomainException('Signature rollback could not be confirmed.', 0, $e); }
+            }
             if ($e instanceof DomainException) {
                 throw $e;
             }
             throw new DomainException('Unable to sign the clinical note.', 0, $e);
         }
+    }
+
+    protected function appendTimestamp(): string
+    {
+        return date('Y-m-d H:i:s');
     }
 
     public function addAddendum(
@@ -121,20 +263,36 @@ class ExaminationNoteGovernanceService
             throw new DomainException('Addendum text must be between 3 and 10000 characters.');
         }
 
-        $this->db->transBegin();
+        $this->beginOwnedTransaction();
         try {
-            $state = $this->state($clinicId, $examinationId);
-            if (!$state['signed']) {
+            // Serialize even the first append, when there is no tip row to lock.
+            $signature = $this->db->query(
+                'SELECT id, content_hash, signed_at FROM examination_note_signatures WHERE clinic_id=? AND examination_id=? FOR UPDATE',
+                [$clinicId, $examinationId]
+            )->getRowArray();
+            if (!$signature) {
                 throw new DomainException('Sign the clinical note before adding an addendum.');
             }
-            $signature = $state['signature'];
-            $previousHash = !empty($state['addenda'])
-                ? (string) end($state['addenda'])['content_hash']
-                : (string) $signature['content_hash'];
-            $createdAt = date('Y-m-d H:i:s');
+            $tip = $this->db->query(
+                'SELECT content_hash, created_at FROM examination_note_addenda
+                 WHERE clinic_id=? AND examination_id=? AND signature_id=?
+                 ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE',
+                [$clinicId, $examinationId, $signature['id']]
+            )->getRowArray();
+            $exam = $this->db->table('examinations')->select('id, patient_id')
+                ->where(['clinic_id' => $clinicId, 'id' => $examinationId])->get()->getRowArray();
+            if (!$exam) {
+                throw new DomainException('Missing examination.');
+            }
+            $this->printableNote($clinicId, $exam);
+            $previousHash = (string) ($tip ?? $signature)['content_hash'];
+            $createdAt = $this->appendTimestamp();
+            if ($createdAt < $signature['signed_at'] || ($tip && $createdAt < $tip['created_at'])) {
+                throw new DomainException('Addendum time precedes the latest entry.');
+            }
             $contentHash = hash('sha256', $previousHash . '|' . $clinicId . '|' . $examinationId . '|' . $actorUserId . '|' . $createdAt . '|' . $reason . '|' . $body);
 
-            $this->db->table('examination_note_addenda')->insert([
+            $written = $this->db->table('examination_note_addenda')->insert([
                 'clinic_id' => $clinicId,
                 'examination_id' => $examinationId,
                 'signature_id' => (int) $signature['id'],
@@ -147,13 +305,20 @@ class ExaminationNoteGovernanceService
                 'created_at' => $createdAt,
             ]);
 
-            if ($this->db->transStatus() === false) {
+            $state = $this->state($clinicId, $examinationId);
+            if (!$written || (int) $this->db->transDepth !== 1 || !$this->db->transStatus()) {
                 throw new DomainException('Unable to add the clinical note addendum.');
             }
-            $this->db->transCommit();
-            return $this->state($clinicId, $examinationId);
+            if (!$this->db->transCommit()) {
+                throw new DomainException('Unable to confirm addendum commit.');
+            }
+            return $state;
         } catch (\Throwable $e) {
-            $this->db->transRollback();
+            while ((int) $this->db->transDepth > 0) {
+                if (!$this->db->transRollback()) {
+                    throw new DomainException('Unable to confirm addendum rollback.', 0, $e);
+                }
+            }
             if ($e instanceof DomainException) {
                 throw $e;
             }

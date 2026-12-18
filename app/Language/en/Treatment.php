@@ -1,6 +1,14 @@
 <?php
 
 return [
+    'completionFailed' => 'Could not complete treatment. Refresh the patient record to check its status.',
+    'completionUnconfirmed' => 'Completion could not be confirmed. Check the patient record and procedure history before trying again.',
+    'patientLinked' => 'This treatment has an invoice or recorded stock usage. Keep it with the original patient.',
+    'end_date' => 'End date',
+    'created' => 'Treatment saved.',
+    'updated' => 'Treatment updated.',
+    'deleted' => 'Treatment deleted.',
+    'procedures' => [],
     'create_new_treatment' => 'Create New Treatment',
     'create_new_treatment_subtitle' => 'Enter treatment details to create a new procedure record',
     'edit_treatment' => 'Edit Treatment',
@@ -29,6 +37,7 @@ return [
     'mark_as_completed' => 'Mark as Completed',
     'select_patient_required' => 'Select Patient *',
     'select_patient' => 'Select a patient',
+    'reselect_patient' => 'Select the patient again before saving. Your other changes are still here.',
     'search_patients_placeholder' => 'Search patients by name, phone, or ID...',
     'treatment_type_required' => 'Treatment Type *',
     'select_treatment_type' => 'Select Treatment Type',
@@ -58,6 +67,7 @@ return [
     'items_must_be_in_stock' => 'Items must be in stock to record usage.',
     'item_required' => 'Item *',
     'item' => 'Item',
+    'stock_unavailable' => 'This item is no longer available. Choose another item or remove this row.',
     'select_item' => 'Select item...',
     'pieces' => 'pieces',
     'quantity_required' => 'Quantity *',
@@ -136,6 +146,9 @@ return [
     'no_id' => 'No ID',
     'no_cost' => 'No cost',
     'em_dash' => '—',
+    'charge_currency_locked' => 'This charge is read-only because its recorded currency is missing or unsupported.',
+    'charge_history_locked' => 'This treatment has invoice history. Use Finance to review its charges.',
+    'invoiced_charge' => 'Invoiced charge',
     'capture_patient_charge' => 'Capture Patient Charge',
     'capture_patient_charge_hint' => 'Optional: link this treatment to the patient money trail.',
     'charge_procedure_name' => 'Charge Label',
@@ -207,4 +220,6 @@ return [
         'female' => 'Female',
         'other' => 'Other',
     ],
+    'historical_unknown_type' => 'Unknown historical treatment (unclassified)',
+    'historical_unknown_help' => 'The historical category was not recorded correctly. Its original empty value is preserved. Keep it unknown, or deliberately select a procedure; saving other details does not classify it.',
 ];

@@ -1,50 +1,57 @@
 # Documentation Start
 
-This is the authoritative map. Read only the documents relevant to the task; removed historical material in Git is not current direction.
+This is the authoritative active document map for Denta+. Read only the documents relevant to your task; obsolete historical chronology belongs in Git history rather than current instructions.
 
 ## Start Here
 
+Read the [permanent product and workflow specification](../PRODUCT.md) before changing any workflow.
+
 | Need | Source |
 |---|---|
-| Current implementation and next work | `PROJECT_STATE.md` |
+| Developer Onboarding & Architecture Boundaries | `DEVELOPER_ONBOARDING.md` |
+| Current implementation and deployment | `PROJECT_STATE.md` |
+| Open findings and next bounded task | `WORK_PROGRAM.md` |
+| Durable journey guidance and component architecture | `UI_STUDIO_COMPONENTS.md` |
+| Historical Owner design reference (read-only; not a restart gate) | Owner-supplied `DentaPlus_StateOfTheArt_UX_Workflow_Theme_System_Codex_Master.md` (read-only original checkout asset; not a tracked file here) |
 | Recent implementation history | `CHANGELOG.md` |
 | Durable architecture/product decisions | `DECISIONS.md` |
-| Local/deployment operations | `OPERATIONS_RUNBOOK.md`, repository `README.md` |
-| SaaS governance and tenant isolation | `SaaS/SAAS_PROGRAM.md`, `SaaS/TENANT_CONTEXT_CONTRACT.md` |
-| Public API | `API_CONTRACT.md` |
-| First-party React App API | `APP_API_CONTRACT.md`, `refactor/APP_API_ROUTE_INVENTORY.md` |
-| Modernization Program & Roadmap | `refactor/DENTA_PLUS_HARDENING_PERFORMANCE_PROGRAM.md` |
+| Local/deployment operations & runbook | `OPERATIONS_RUNBOOK.md`, repository `README.md` |
+| SaaS governance & tenant isolation | `SaaS/SAAS_PROGRAM.md`, `SaaS/TENANT_CONTEXT_CONTRACT.md` |
+| Public API contract | `API_CONTRACT.md` |
+| First-party React App API contract | `APP_API_CONTRACT.md`, `refactor/APP_API_ROUTE_INVENTORY.md` |
+| Modernization program & architecture index | `refactor/README.md`, `refactor/DENTA_PLUS_HARDENING_PERFORMANCE_PROGRAM.md` |
+
+## Fresh thread
+
+1. Read [the shared guide](../AGENTS.md), [the product contract](../PRODUCT.md), [the work register](WORK_PROGRAM.md) and [the installed state](PROJECT_STATE.md). Treat old roadmaps as background, not authorization.
+2. Run `git status -sb --untracked-files=all`, `git log -1 --oneline`, `git worktree list` and `git ls-remote --symref origin HEAD`. Verify the release ref and compare HEAD with the installed SHA. Preserve unrelated changes. Do not recreate this thread’s agents or reuse expired sessions.
+3. Use [local setup](../README.md#local-setup-and-continuing-on-another-machine) and [test tiers](DEVELOPER_ONBOARDING.md#4-test-tiers--execution-rules). Read the [runbook](OPERATIONS_RUNBOOK.md) before any operations. Private tools and recovery material do not travel with a clone.
 
 ## Module State
 
 | Domain | Source |
 |---|---|
-| Clinical and odontogram | `CLINICAL_CURRENT_STATE.md`, `refactor/PATIENT_CLINICAL_WORKFLOW_PLAN.md` |
-| Clinical/finance traceability | `FINANCE_CURRENT_STATE.md`, `refactor/CLINICAL_FINANCE_TRACEABILITY_PLAN.md` |
-| Cross-module workflow roadmap | `refactor/PRODUCT_WORKFLOW_OPTIMIZATION_ROADMAP.md` |
-| WhatsApp | `WHATSAPP_CURRENT_STATE.md` |
-| Entity workspaces/drawers | `refactor/ENTITY_CENTERED_COMMAND_WORKSPACE_PLAN.md` |
-| React/Lovable strategy | `refactor/LOVABLE_STRATEGY_CODEX.md` |
-| Dynamic doctor scheduling | `SaaS/DOCTOR_SCHEDULING_CONTRACT.md` |
-| Control-plane entitlements | `SaaS/CP-01_CONTROL_PLANE_ENTITLEMENTS_CONTRACT.md` |
+| Clinical & odontogram workflows | `CLINICAL_CURRENT_STATE.md`, `refactor/PATIENT_CLINICAL_WORKFLOW_PLAN.md` |
+| Clinical/finance traceability & ledger | `FINANCE_CURRENT_STATE.md`, `refactor/CLINICAL_FINANCE_TRACEABILITY_PLAN.md` |
+| Cross-module workflow optimization | `refactor/PRODUCT_WORKFLOW_OPTIMIZATION_ROADMAP.md` |
+| Entity workspaces & command drawers | `refactor/ENTITY_CENTERED_COMMAND_WORKSPACE_PLAN.md` |
+| WhatsApp messaging & notifications | `WHATSAPP_CURRENT_STATE.md` |
+| Studio components & journey contracts | `UI_STUDIO_COMPONENTS.md` |
+| React frontend boundaries & Lovable guidelines | `refactor/LOVABLE_STRATEGY_CODEX.md`, `DEVELOPER_ONBOARDING.md` |
+| Doctor scheduling contract | `SaaS/DOCTOR_SCHEDULING_CONTRACT.md` |
+| Control Plane entitlements contract | `SaaS/CP-01_CONTROL_PLANE_ENTITLEMENTS_CONTRACT.md` |
 
-## Assistant Guides
+## Assistant Operating Guides
 
-- `../AGENTS.md`: Codex operating rules.
-- `../gemini.md`: Gemini operating rules.
+- `../AGENTS.md`: Codex operating rules & shared safeguards.
+- `../gemini.md`: Gemini/AGY entry point; follows the shared guide.
+- `../CLAUDE.md`: Claude operating guide & shared safeguards.
 
 ## Documentation Rules
 
-1. Contracts keep necessary detail; summaries link to them instead of repeating them.
-2. `PROJECT_STATE.md` states current truth. Do not turn it into a chronological log.
-3. `CHANGELOG.md` retains recent continuation context only. Git history preserves older entries.
-4. `DECISIONS.md` is append-only for durable decisions.
-5. Delete completed studies, audits, prompts, and obsolete verification files after current conclusions are recorded; Git preserves history.
-6. New active documents must be added to this map.
-7. Guardrail allowlists under `SaaS/guardrails/` are configuration and must remain in place.
-
-## Historical Material
-
-The working tree intentionally contains no documentation archive. Use Git history only when historical evidence is necessary, then confirm every conclusion against this active map and current code.
-
-- [P0 identity/RBAC review, deployment boundary and rollback (2026-10-15)](SaaS/P0_IDENTITY_RBAC_REVIEW_2026-10-15.md) — review branch evidence; not a deployment authorization.
+1. **Contracts preserve detail:** Summaries link to authoritative contracts rather than replicating partial rules.
+2. **Current state truth:** `PROJECT_STATE.md` reflects current deployed reality and active engineering boundaries; it is not a chronological log.
+3. **Recent history only:** `CHANGELOG.md` retains recent continuation context. Historical development chronology is preserved in Git history.
+4. **Append-only decisions:** `DECISIONS.md` records durable architectural choices and is append-only.
+5. **Preservation of assets:** Retained accepted evidence (`docs/ui-evidence/`), guardrail configurations (`docs/SaaS/guardrails/`), and operational recovery material are active operational and audit assets, not disposable clutter.
+6. **No fabricated evidence:** Do not claim documentation, test suites, or verification evidence not actually present in the repository or recorded receipts.

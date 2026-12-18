@@ -15,15 +15,11 @@ use CodeIgniter\Autoloader\FileLocatorInterface;
 use CodeIgniter\View\Exceptions\ViewException;
 use Config\View as ViewConfig;
 use ParseError;
+use PhpToken;
 use Psr\Log\LoggerInterface;
 
 /**
  * Class for parsing pseudo-vars
- *
- * @phpstan-type parser_callable (callable(mixed): mixed)
- * @phpstan-type parser_callable_string (callable(mixed): mixed)&string
- *
- * @see \CodeIgniter\View\ParserTest
  */
 class Parser extends View
 {
@@ -63,8 +59,7 @@ class Parser extends View
     /**
      * Stores any plugins registered at run-time.
      *
-     * @var         array<string, callable|list<string>|string>
-     * @phpstan-var array<string, array<parser_callable_string>|parser_callable_string|parser_callable>
+     * @var array<string, (callable(mixed...): mixed)|((callable(mixed...): mixed)&string)|list<(callable(mixed...): mixed)&string>>
      */
     protected $plugins = [];
 
@@ -75,6 +70,56 @@ class Parser extends View
      * @var array<string, mixed>
      */
     protected $dataContexts = [];
+
+    /**
+     * The values the escaping contexts in $dataContexts were assigned for.
+     * A `raw` context applies only while the rendered value is still that value.
+     *
+     * @var array<string, mixed>
+     */
+    private array $dataContextValues = [];
+
+    /**
+     * Escaping contexts belonging to the saved view data.
+     *
+     * @var array<string, mixed>
+     */
+    private array $savedDataContexts = [];
+
+    /**
+     * The values the escaping contexts in $savedDataContexts were assigned for.
+     *
+     * @var array<string, mixed>
+     */
+    private array $savedDataContextValues = [];
+
+    /**
+     * Escaping contexts for the data snapshot currently being parsed.
+     *
+     * @var array<string, mixed>|null
+     */
+    private ?array $renderDataContexts = null;
+
+    /**
+     * Substitution values are temporarily replaced with opaque tokens so they
+     * cannot be interpreted as Parser syntax by a later substitution pass.
+     *
+     * @var array<string, string>
+     */
+    private array $replacementTokens = [];
+
+    private ?string $replacementTokenPrefix = null;
+
+    /**
+     * @var list<string>
+     */
+    private array $conditionalSources = [];
+
+    /**
+     * Whether conditionals in the template being parsed are restricted
+     * to variables, literals, arithmetic, comparison and logical operators.
+     */
+    private bool $restrictConditionals = false;
 
     /**
      * Constructor
@@ -106,10 +151,10 @@ class Parser extends View
      */
     public function render(string $view, ?array $options = null, ?bool $saveData = null): string
     {
+        $this->synchronizeSavedDataContexts();
+
         $start = microtime(true);
-        if ($saveData === null) {
-            $saveData = $this->config->saveData;
-        }
+        $saveData ??= $this->config->saveData;
 
         $fileExt = pathinfo($view, PATHINFO_EXTENSION);
         $view    = ($fileExt === '') ? $view . '.php' : $view; // allow Views as .html, .tpl, etc (from CI3)
@@ -139,16 +184,16 @@ class Parser extends View
             }
         }
 
-        if ($this->tempData === null) {
-            $this->tempData = $this->data;
-        }
+        $this->tempData ??= $this->data;
 
         $template = file_get_contents($file);
         $output   = $this->parse($template, $this->tempData, $options);
         $this->logPerformance($start, microtime(true), $view);
 
         if ($saveData) {
-            $this->data = $this->tempData;
+            $this->data                   = $this->tempData;
+            $this->savedDataContexts      = $this->dataContexts;
+            $this->savedDataContextValues = $this->dataContextValues;
         }
 
         $output = $this->decorateOutput($output);
@@ -158,6 +203,7 @@ class Parser extends View
             cache()->save($cacheName, $output, (int) $options['cache']);
         }
         $this->tempData = null;
+        $this->restoreSavedDataContexts();
 
         return $output;
     }
@@ -174,24 +220,25 @@ class Parser extends View
      */
     public function renderString(string $template, ?array $options = null, ?bool $saveData = null): string
     {
-        $start = microtime(true);
-        if ($saveData === null) {
-            $saveData = $this->config->saveData;
-        }
+        $this->synchronizeSavedDataContexts();
 
-        if ($this->tempData === null) {
-            $this->tempData = $this->data;
-        }
+        $start = microtime(true);
+        $saveData ??= $this->config->saveData;
+
+        $this->tempData ??= $this->data;
 
         $output = $this->parse($template, $this->tempData, $options);
 
         $this->logPerformance($start, microtime(true), $this->excerpt($template));
 
         if ($saveData) {
-            $this->data = $this->tempData;
+            $this->data                   = $this->tempData;
+            $this->savedDataContexts      = $this->dataContexts;
+            $this->savedDataContextValues = $this->dataContextValues;
         }
 
         $this->tempData = null;
+        $this->restoreSavedDataContexts();
 
         return $output;
     }
@@ -208,6 +255,8 @@ class Parser extends View
      */
     public function setData(array $data = [], ?string $context = null): RendererInterface
     {
+        $this->synchronizeSavedDataContexts();
+
         if ($context !== null && $context !== '') {
             foreach ($data as $key => &$value) {
                 if (is_array($value)) {
@@ -218,12 +267,46 @@ class Parser extends View
                     $value = $this->objectToArray($value);
                 }
 
-                $this->dataContexts[$key] = $context;
+                $this->dataContexts[$key]      = $context;
+                $this->dataContextValues[$key] = $value;
+            }
+        } else {
+            foreach (array_keys($data) as $key) {
+                unset($this->dataContexts[$key], $this->dataContextValues[$key]);
             }
         }
 
         $this->tempData ??= $this->data;
         $this->tempData = array_merge($this->tempData, $data);
+
+        return $this;
+    }
+
+    public function setVar(string $name, $value = null, ?string $context = null): RendererInterface
+    {
+        $this->synchronizeSavedDataContexts();
+
+        parent::setVar($name, $value, $context);
+
+        if ($context === null) {
+            // An unescaped value must not inherit a context assigned to a previous value.
+            unset($this->dataContexts[$name], $this->dataContextValues[$name]);
+        } elseif (array_key_exists($name, $this->dataContexts)) {
+            // The parent has escaped the value; keep applying the existing context to it.
+            $this->dataContextValues[$name] = $this->tempData[$name];
+        }
+
+        return $this;
+    }
+
+    public function resetData(): RendererInterface
+    {
+        parent::resetData();
+
+        $this->dataContexts           = [];
+        $this->dataContextValues      = [];
+        $this->savedDataContexts      = [];
+        $this->savedDataContextValues = [];
 
         return $this;
     }
@@ -243,57 +326,170 @@ class Parser extends View
             return '';
         }
 
-        // Remove any possible PHP tags since we don't support it
-        // and parseConditionals needs it clean anyway...
+        $parseState = [
+            $this->replacementTokens,
+            $this->replacementTokenPrefix,
+            $this->renderDataContexts,
+        ];
+
+        $this->replacementTokens      = [];
+        $this->replacementTokenPrefix = bin2hex(random_bytes(16));
+        $this->renderDataContexts     = $this->applicableDataContexts($data);
+
+        try {
+            return $this->parseTemplate($template, $data, $options);
+        } finally {
+            [
+                $this->replacementTokens,
+                $this->replacementTokenPrefix,
+                $this->renderDataContexts,
+            ] = $parseState;
+        }
+    }
+
+    /**
+     * Adopts the current escaping contexts as the saved ones when a render
+     * finished without updating them, e.g. a subclass overriding render()
+     * or renderString(). Such a render may have saved the data, so restoring
+     * the older contexts could apply them to the newer values.
+     */
+    private function synchronizeSavedDataContexts(): void
+    {
+        if ($this->tempData !== null) {
+            return;
+        }
+
+        if ($this->dataContexts !== $this->savedDataContexts || $this->dataContextValues !== $this->savedDataContextValues) {
+            $this->savedDataContexts      = $this->dataContexts;
+            $this->savedDataContextValues = $this->dataContextValues;
+        }
+    }
+
+    /**
+     * Replaces the escaping contexts with the saved ones after rendering.
+     *
+     * A saved `raw` context does not replace a pending non-raw context when
+     * the saved data already holds the pending value, e.g. because a subclass
+     * saved it directly. That value was last assigned with escaping, so the
+     * saved `raw` context may belong to an earlier, identical value.
+     */
+    private function restoreSavedDataContexts(): void
+    {
+        $contexts = $this->savedDataContexts;
+        $values   = $this->savedDataContextValues;
+
+        foreach ($this->dataContexts as $key => $context) {
+            if ($context === 'raw' || ($contexts[$key] ?? null) !== 'raw') {
+                continue;
+            }
+
+            if (! array_key_exists($key, $this->dataContextValues)) {
+                $contexts[$key] = $context;
+                unset($values[$key]);
+            } elseif (array_key_exists($key, $this->data) && $this->data[$key] === $this->dataContextValues[$key]) {
+                $contexts[$key] = $context;
+                $values[$key]   = $this->dataContextValues[$key];
+            }
+        }
+
+        $this->dataContexts      = $contexts;
+        $this->dataContextValues = $values;
+    }
+
+    /**
+     * Returns the escaping contexts applicable to the given data.
+     *
+     * A `raw` context is dropped when the value it was assigned for has been
+     * replaced, so it cannot disable escaping for a different, possibly
+     * untrusted, value. Other contexts still escape any value.
+     *
+     * @param array<string, mixed> $data
+     *
+     * @return array<string, mixed>
+     */
+    private function applicableDataContexts(array $data): array
+    {
+        $contexts = $this->dataContexts;
+
+        foreach ($this->dataContextValues as $key => $value) {
+            if (($contexts[$key] ?? null) === 'raw' && (! array_key_exists($key, $data) || $data[$key] !== $value)) {
+                unset($contexts[$key]);
+            }
+        }
+
+        return $contexts;
+    }
+
+    /**
+     * @param array<string, mixed>      $data
+     * @param array<string, mixed>|null $options
+     */
+    private function parseTemplate(string $template, array $data, ?array $options): string
+    {
+        $template = $this->parseComments($template);
+
+        // Neutralize PHP tags after stripping comments, which can assemble them.
+        // parseConditionals() evaluates the template as PHP.
         $template = str_replace(['<?', '?>'], ['&lt;?', '?&gt;'], $template);
 
-        $template = $this->parseComments($template);
         $template = $this->extractNoparse($template);
 
-        // Replace any conditional code here so we don't have to parse as much
-        $template = $this->parseConditionals($template);
+        $restrictConditionals = $this->restrictConditionals;
 
-        // Handle any plugins before normal data, so that
-        // it can potentially modify any template between its tags.
-        $template = $this->parsePlugins($template);
+        // Nested renders must not weaken the restriction of the outer render.
+        $this->restrictConditionals = $restrictConditionals
+            || (bool) ($options['restrictConditionals'] ?? $this->config->restrictParserConditionals);
 
-        // Parse stack for each parse type (Single and Pairs)
-        $replaceSingleStack = [];
-        $replacePairsStack  = [];
+        try {
+            // Replace any conditional code here so we don't have to parse as much
+            $template = $this->parseConditionals($template);
 
-        // loop over the data variables, saving regex and data
-        // for later replacement.
-        foreach ($data as $key => $val) {
-            $escape = true;
+            // Handle any plugins before normal data, so that
+            // it can potentially modify any template between its tags.
+            $template = $this->parsePlugins($template);
 
-            if (is_array($val)) {
-                $escape              = false;
-                $replacePairsStack[] = [
-                    'replace' => $this->parsePair($key, $val, $template),
-                    'escape'  => $escape,
-                ];
-            } else {
-                $replaceSingleStack[] = [
-                    'replace' => $this->parseSingle($key, (string) $val),
-                    'escape'  => $escape,
-                ];
+            // Parse stack for each parse type (Single and Pairs)
+            $replaceSingleStack = [];
+            $replacePairsStack  = [];
+
+            // loop over the data variables, saving regex and data
+            // for later replacement.
+            foreach ($data as $key => $val) {
+                $escape = true;
+
+                if (is_array($val)) {
+                    $escape              = false;
+                    $replacePairsStack[] = [
+                        'replace' => $this->parsePair($key, $val, $template),
+                        'escape'  => $escape,
+                    ];
+                } else {
+                    $replaceSingleStack[] = [
+                        'replace' => $this->parseSingle($key, (string) $val),
+                        'escape'  => $escape,
+                    ];
+                }
             }
-        }
 
-        // Merge both stacks, pairs first + single stacks
-        // This allows for nested data with the same key to be replaced properly
-        $replace = array_merge($replacePairsStack, $replaceSingleStack);
+            // Merge both stacks, pairs first + single stacks
+            // This allows for nested data with the same key to be replaced properly
+            $replace = array_merge($replacePairsStack, $replaceSingleStack);
 
-        // Loop over each replace array item which
-        // holds all the data to be replaced
-        foreach ($replace as $replaceItem) {
-            // Loop over the actual data to be replaced
-            foreach ($replaceItem['replace'] as $pattern => $content) {
-                $template = $this->replaceSingle($pattern, $content, $template, $replaceItem['escape']);
+            // Loop over each replace array item which
+            // holds all the data to be replaced
+            foreach ($replace as $replaceItem) {
+                // Loop over the actual data to be replaced
+                foreach ($replaceItem['replace'] as $pattern => $content) {
+                    $template = $this->replaceSingle($pattern, $content, $template, $replaceItem['escape']);
+                }
             }
-        }
 
-        return $this->insertNoparse($template);
+            $template = $this->insertNoparse($template);
+
+            return strtr($template, $this->replacementTokens);
+        } finally {
+            $this->restrictConditionals = $restrictConditionals;
+        }
     }
 
     /**
@@ -367,7 +563,9 @@ class Parser extends View
                         $pair = $this->parsePair($key, $val, $match[1]);
 
                         if ($pair !== []) {
-                            $pairs[array_keys($pair)[0]] = true;
+                            foreach (array_keys($pair) as $pattern) {
+                                $pairs[$pattern] = true;
+                            }
 
                             $temp = array_merge($temp, $pair);
                         }
@@ -384,9 +582,20 @@ class Parser extends View
                     $temp['#' . $this->leftDelimiter . '!?\s*' . preg_quote($key, '#') . '(?(?=\s*\|\s*)(\s*\|*\s*([|\w<>=\(\),:.\-\s\+\\\\/]+)*\s*))(\s*)!?' . $this->rightDelimiter . '#us'] = $val;
                 }
 
-                // Now replace our placeholders with the new content.
-                foreach ($temp as $pattern => $content) {
-                    $out = $this->replaceSingle($pattern, $content, $out, ! isset($pairs[$pattern]));
+                // A `raw` context assigned to a top-level value must not disable
+                // escaping for a row value with the same name.
+                $renderDataContexts       = $this->renderDataContexts;
+                $this->renderDataContexts = array_filter(
+                    $renderDataContexts ?? $this->applicableDataContexts($this->getData()),
+                    static fn ($context): bool => $context !== 'raw',
+                );
+
+                try {
+                    foreach ($temp as $pattern => $content) {
+                        $out = $this->replaceSingle($pattern, $content, $out, ! isset($pairs[$pattern]));
+                    }
+                } finally {
+                    $this->renderDataContexts = $renderDataContexts;
                 }
 
                 $str .= $out;
@@ -480,6 +689,10 @@ class Parser extends View
             // Build the string to replace the `if` statement with.
             $condition = $match[2];
 
+            if ($this->restrictConditionals && ! $this->isRestrictedCondition($condition)) {
+                throw ViewException::forRestrictedConditional($match[0]);
+            }
+
             $statement = $match[1] === 'elseif' ? '<?php elseif (' . $condition . '): ?>' : '<?php if (' . $condition . '): ?>';
             $template  = str_replace($match[0], $statement, $template);
         }
@@ -498,21 +711,88 @@ class Parser extends View
         // Parse the PHP itself, or insert an error so they can debug
         ob_start();
 
-        if ($this->tempData === null) {
-            $this->tempData = $this->data;
-        }
+        $this->tempData ??= $this->data;
 
-        extract($this->tempData);
+        $this->conditionalSources[] = $template;
 
         try {
-            eval('?>' . $template . '<?php ');
+            extract($this->tempData);
+            // The source must survive a parser-data variable named $template.
+            eval('?>' . $this->conditionalSources[count($this->conditionalSources) - 1] . '<?php ');
         } catch (ParseError) {
             ob_end_clean();
 
-            throw ViewException::forTagSyntaxError(str_replace(['?>', '<?php '], '', $template));
+            throw ViewException::forTagSyntaxError(str_replace(
+                ['?>', '<?php '],
+                '',
+                $this->conditionalSources[count($this->conditionalSources) - 1],
+            ));
+        } finally {
+            array_pop($this->conditionalSources);
         }
 
         return ob_get_clean();
+    }
+
+    /**
+     * Checks that a conditional expression only contains variables,
+     * literals, arithmetic, comparison and logical operators, and grouping parentheses.
+     */
+    private function isRestrictedCondition(string $condition): bool
+    {
+        $allowedTokens = [
+            T_VARIABLE,
+            T_CONSTANT_ENCAPSED_STRING,
+            T_LNUMBER,
+            T_DNUMBER,
+            T_POW,
+            T_IS_EQUAL,
+            T_IS_NOT_EQUAL,
+            T_IS_IDENTICAL,
+            T_IS_NOT_IDENTICAL,
+            T_IS_SMALLER_OR_EQUAL,
+            T_IS_GREATER_OR_EQUAL,
+            T_BOOLEAN_AND,
+            T_BOOLEAN_OR,
+            T_LOGICAL_AND,
+            T_LOGICAL_OR,
+        ];
+        $valueTokens = [
+            T_VARIABLE,
+            T_CONSTANT_ENCAPSED_STRING,
+            T_LNUMBER,
+            T_DNUMBER,
+            T_STRING,
+        ];
+
+        $afterValue = false;
+
+        foreach (PhpToken::tokenize('<?php ' . $condition) as $index => $token) {
+            if ($index === 0 || $token->is(T_WHITESPACE)) {
+                continue;
+            }
+
+            if ($token->text === '(') {
+                // A parenthesis after a value would be a call.
+                if ($afterValue) {
+                    return false;
+                }
+            } elseif ($token->is(T_STRING)) {
+                if (! in_array(strtolower($token->text), ['true', 'false', 'null'], true)) {
+                    return false;
+                }
+            } elseif ($token->is(T_VARIABLE)) {
+                if ($token->text === '$this') {
+                    return false;
+                }
+            } elseif (! $token->is($allowedTokens) && ! in_array($token->text, [')', '<', '>', '!', '+', '-', '*', '/', '%'], true)) {
+                return false;
+            }
+
+            $afterValue = $token->is($valueTokens) || $token->text === ')';
+        }
+
+        return true;
     }
 
     /**
@@ -547,16 +827,20 @@ class Parser extends View
      * Handles replacing a pseudo-variable with the actual content. Will double-check
      * for escaping brackets.
      *
-     * @param array|string $pattern
-     * @param string       $content
-     * @param string       $template
+     * @param array<array-key, string>|string $pattern
+     * @param string                          $content
+     * @param string                          $template
      */
     protected function replaceSingle($pattern, $content, $template, bool $escape = false): string
     {
         $content = (string) $content;
 
+        // Callers enable escaping for scalar data, but not assembled pairs.
+        // Protect scalar data even when {! !} disables escaping below.
+        $protectReplacement = $escape;
+
         // Replace the content in the template
-        return preg_replace_callback($pattern, function ($matches) use ($content, $escape): string {
+        return preg_replace_callback($pattern, function ($matches) use ($content, $escape, $protectReplacement): string {
             // Check for {! !} syntax to not escape this one.
             if (
                 str_starts_with($matches[0], $this->leftDelimiter . '!')
@@ -565,8 +849,29 @@ class Parser extends View
                 $escape = false;
             }
 
-            return $this->prepareReplacement($matches, $content, $escape);
+            $replacement = $this->prepareReplacement($matches, $content, $escape);
+
+            if (! $protectReplacement || $this->replacementTokenPrefix === null) {
+                return $replacement;
+            }
+
+            return $this->protectReplacement($replacement);
         }, (string) $template);
+    }
+
+    /**
+     * Keeps rendered data opaque until all template processing is complete.
+     */
+    private function protectReplacement(string $replacement): string
+    {
+        if ($this->replacementTokenPrefix === null) {
+            return $replacement;
+        }
+
+        $token                           = "\x1A{$this->replacementTokenPrefix}:" . count($this->replacementTokens) . "\x1A";
+        $this->replacementTokens[$token] = $replacement;
+
+        return $token;
     }
 
     /**
@@ -600,11 +905,13 @@ class Parser extends View
 
         $key = trim(str_replace(['{', '}'], '', $key));
 
+        $dataContexts = $this->renderDataContexts ?? $this->applicableDataContexts($this->getData());
+
         // If the key has a context stored (from setData)
         // we need to respect that.
-        if (array_key_exists($key, $this->dataContexts)) {
-            if ($this->dataContexts[$key] !== 'raw') {
-                return $this->dataContexts[$key];
+        if (array_key_exists($key, $dataContexts)) {
+            if ($dataContexts[$key] !== 'raw') {
+                return $dataContexts[$key];
             }
         }
         // No pipes, then we know we need to escape
@@ -713,9 +1020,19 @@ class Parser extends View
                     }
                 }
 
-                $template = $isPair
-                    ? str_replace($match[0], $callable($match[2], $params), $template)
-                    : str_replace($match[0], $callable($params), $template);
+                $replacement = $isPair ? $callable($match[2], $params) : $callable($params);
+
+                // Built-in plugins return rendered data. Custom plugins may
+                // intentionally return template code for subsequent processing.
+                // Identify the implementation, not the alias applications can override.
+                if (
+                    is_string($callable)
+                    && str_starts_with(strtolower(ltrim($callable, '\\')), strtolower(Plugins::class) . '::')
+                ) {
+                    $replacement = $this->protectReplacement((string) $replacement);
+                }
+
+                $template = str_replace($match[0], $replacement, $template);
             }
         }
 
@@ -724,6 +1041,8 @@ class Parser extends View
 
     /**
      * Makes a new plugin available during the parsing of the template.
+     *
+     * @param (callable(array<array-key, string>): string)|(callable(string, array<array-key, string>): string) $callback
      *
      * @return $this
      */
@@ -750,7 +1069,7 @@ class Parser extends View
      * Converts an object to an array, respecting any
      * toArray() methods on an object.
      *
-     * @param array<string, mixed>|bool|float|int|object|string|null $value
+     * @param mixed $value
      *
      * @return array<string, mixed>|bool|float|int|string|null
      */

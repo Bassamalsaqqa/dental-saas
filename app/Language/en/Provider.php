@@ -46,6 +46,7 @@ return [
     'viewProvider' => 'Open profile',
     'viewPayouts' => 'Open payouts',
     'tableTitle' => 'Provider Directory',
+    'itemActivity' => '{items} items',
     'supplierActivity' => '{items} items, {bills} bills',
     'providerActivity' => '{cases} cases',
     'openAmount' => 'Open amount',

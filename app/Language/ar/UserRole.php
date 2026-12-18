@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'hireDate' => 'تاريخ التعيين',
     'accountInformation' => 'معلومات الحساب',
     'accountSecurity' => 'أمان الحساب',
     'actions' => 'الإجراءات',
@@ -125,7 +126,7 @@ return [
     'rolesAndPermissions' => 'الأدوار والصلاحيات',
     'rolesColon' => 'الأدوار:',
     'searchDepartments' => 'البحث في الأقسام',
-    'searchFilterUsers' => 'البحث وتصفية المستخدمين',
+    'searchFilterUsers' => 'البحث وفلترة المستخدمين',
     'searchRoles' => 'البحث في الأدوار',
     'searchUsers' => 'ابحث عن المستخدمين...',
     'selectDepartment' => 'اختر القسم',
@@ -228,6 +229,7 @@ return [
     'permissionActionDescription.reports' => 'إنشاء التقارير',
     'permissionActionDescription.roles' => 'إدارة أدوار المستخدمين',
     'existingAccountRestricted' => 'يوجد حساب مسجل بهذا البريد الإلكتروني مسبقاً. لإضافة مستخدم موجود إلى عيادتك، يرجى التواصل مع الدعم الفني.',
+    'cannotDeactivateSelf' => 'لا يمكنك إلغاء وصولك إلى العيادة بنفسك.',
     'cannotDemoteLastAdmin' => 'لا يمكن تعديل أو تقليص صلاحيات آخر مدير نشط للعيادة أو المسؤول المعين.',
     'cannotDeactivateLastUser' => 'لا يمكن تعطيل أو إزالة آخر عضو نشط في العيادة.',
     'cannotEditOtherUserIdentity' => 'لا يمكن لمديري العيادة تعديل هوية أو كلمة مرور مستخدم آخر. يجب إجراء تعديلات الهوية بواسطة صاحب الحساب.',
@@ -244,6 +246,8 @@ return [
     'globalAccountStatus' => 'حالة الحساب',
     'globalAccountActive' => 'حساب نشط',
     'globallyDisabled' => 'معطل عالمياً',
+    'returnDoctor' => 'إعادة الطبيب إلى القائمة',
+    'rosterReturn' => 'سيصبح الطبيب متاحًا لحجز مواعيد جديدة. سيبقى تسجيل الدخول معطّلًا.',
     'globallyDisabledWarning' => 'هذا الحساب معطل على مستوى النظام. لا يمكن تفعيل وصول العيادة حتى يتم تنشيط الحساب العام.',
     'profileRedirectNotice' => 'لتحديث بياناتك الشخصية أو كلمة المرور، يرجى الانتقال إلى ملفك الشخصي.',
     'membershipRoleUpdated' => 'تم تحديث دور العيادة بنجاح.',
@@ -254,5 +258,5 @@ return [
     'membershipOperationDenied' => 'تعذر تغيير الوصول إلى العيادة. تحقق من صلاحياتك وحالة العضوية الحالية.',
     'removeClinicAccess' => 'إزالة الوصول إلى العيادة',
     'confirmRemoveClinicAccess' => 'هل تريد إزالة الوصول إلى هذه العيادة؟ سيُحفظ الحساب والسجل السابق.',
-    'membershipClinicRoleRequired' => 'يرجى اختيار عيادة ودور صالحين.',
+    'membershipClinicRoleRequired' => 'اختار عيادة ودور صالحين.',
 ];

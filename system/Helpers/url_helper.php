@@ -17,6 +17,7 @@ use CodeIgniter\HTTP\SiteURI;
 use CodeIgniter\HTTP\URI;
 use CodeIgniter\Router\Exceptions\RouterException;
 use Config\App;
+use Config\Hostnames;
 
 // CodeIgniter URL Helpers
 
@@ -24,11 +25,11 @@ if (! function_exists('site_url')) {
     /**
      * Returns a site URL as defined by the App config.
      *
-     * @param array|string $relativePath URI string or array of URI segments.
-     * @param string|null  $scheme       URI scheme. E.g., http, ftp. If empty
-     *                                   string '' is set, a protocol-relative
-     *                                   link is returned.
-     * @param App|null     $config       Alternate configuration to use.
+     * @param list<string>|string $relativePath URI string or array of URI segments.
+     * @param string|null         $scheme       URI scheme. E.g., http, ftp. If empty
+     *                                          string '' is set, a protocol-relative
+     *                                          link is returned.
+     * @param App|null            $config       Alternate configuration to use.
      */
     function site_url($relativePath = '', ?string $scheme = null, ?App $config = null): string
     {
@@ -45,10 +46,10 @@ if (! function_exists('base_url')) {
      * Returns the base URL as defined by the App config.
      * Base URLs are trimmed site URLs without the index page.
      *
-     * @param array|string $relativePath URI string or array of URI segments.
-     * @param string|null  $scheme       URI scheme. E.g., http, ftp. If empty
-     *                                   string '' is set, a protocol-relative
-     *                                   link is returned.
+     * @param list<string>|string $relativePath URI string or array of URI segments.
+     * @param string|null         $scheme       URI scheme. E.g., http, ftp. If empty
+     *                                          string '' is set, a protocol-relative
+     *                                          link is returned.
      */
     function base_url($relativePath = '', ?string $scheme = null): string
     {
@@ -67,10 +68,10 @@ if (! function_exists('current_url')) {
      * @param bool                 $returnObject True to return an object instead of a string
      * @param IncomingRequest|null $request      A request to use when retrieving the path
      *
-     * @return string|URI When returning string, the query and fragment parts are removed.
-     *                    When returning URI, the query and fragment parts are preserved.
+     * @return ($returnObject is true ? URI : string) When returning string, the query and fragment parts are removed.
+     *                                                When returning URI, the query and fragment parts are preserved.
      */
-    function current_url(bool $returnObject = false, ?IncomingRequest $request = null)
+    function current_url(bool $returnObject = false, ?IncomingRequest $request = null): string|URI
     {
         $request ??= service('request');
         /** @var CLIRequest|IncomingRequest $request */
@@ -87,9 +88,9 @@ if (! function_exists('previous_url')) {
      * If that's not available, however, we'll use a sanitized url from $_SERVER['HTTP_REFERER']
      * which can be set by the user so is untrusted and not set by certain browsers/servers.
      *
-     * @return string|URI
+     * @return ($returnObject is true ? URI : string)
      */
-    function previous_url(bool $returnObject = false)
+    function previous_url(bool $returnObject = false): string|URI
     {
         // Grab from the session first, if we have it,
         // since it's more reliable and safer.
@@ -145,10 +146,10 @@ if (! function_exists('anchor')) {
      *
      * Creates an anchor based on the local URL.
      *
-     * @param array|string        $uri        URI string or array of URI segments
-     * @param string              $title      The link title
-     * @param array|object|string $attributes Any attributes
-     * @param App|null            $altConfig  Alternate configuration to use
+     * @param list<string>|string                      $uri        URI string or array of URI segments
+     * @param string                                   $title      The link title
+     * @param array<string, scalar|null>|object|string $attributes Any attributes
+     * @param App|null                                 $altConfig  Alternate configuration to use
      */
     function anchor($uri = '', string $title = '', $attributes = '', ?App $altConfig = null): string
     {
@@ -156,18 +157,17 @@ if (! function_exists('anchor')) {
         $config = $altConfig ?? config(App::class);
 
         $siteUrl = is_array($uri) ? site_url($uri, null, $config) : (preg_match('#^(\w+:)?//#i', $uri) ? $uri : site_url($uri, null, $config));
-        // eliminate trailing slash
         $siteUrl = rtrim($siteUrl, '/');
 
         if ($title === '') {
-            $title = $siteUrl;
+            $title = esc($siteUrl);
         }
 
         if ($attributes !== '') {
             $attributes = stringify_attributes($attributes);
         }
 
-        return '<a href="' . $siteUrl . '"' . $attributes . '>' . $title . '</a>';
+        return sprintf('<a href="%s"%s>%s</a>', esc($siteUrl), $attributes, $title);
     }
 }
 
@@ -178,33 +178,36 @@ if (! function_exists('anchor_popup')) {
      * Creates an anchor based on the local URL. The link
      * opens a new window based on the attributes specified.
      *
-     * @param string                    $uri        the URL
-     * @param string                    $title      the link title
-     * @param array|false|object|string $attributes any attributes
-     * @param App|null                  $altConfig  Alternate configuration to use
+     * @param string                                         $uri        the URL
+     * @param string                                         $title      the link title
+     * @param array<string, scalar|null>|false|object|string $attributes any attributes
+     * @param App|null                                       $altConfig  Alternate configuration to use
      */
     function anchor_popup($uri = '', string $title = '', $attributes = false, ?App $altConfig = null): string
     {
-        // use alternate config if provided, else default one
         $config = $altConfig ?? config(App::class);
 
         $siteUrl = preg_match('#^(\w+:)?//#i', $uri) ? $uri : site_url($uri, null, $config);
         $siteUrl = rtrim($siteUrl, '/');
 
         if ($title === '') {
-            $title = $siteUrl;
+            $title = esc($siteUrl);
         }
 
         if ($attributes === false) {
-            return '<a href="' . $siteUrl . '" onclick="window.open(\'' . $siteUrl . "', '_blank'); return false;\">" . $title . '</a>';
+            return sprintf(
+                '<a href="%s" onclick="window.open(\'%s\', \'_blank\'); return false;">%s</a>',
+                esc($siteUrl),
+                esc($siteUrl, 'js'),
+                $title,
+            );
         }
 
         if (! is_array($attributes)) {
             $attributes = [$attributes];
-
             // Ref: http://www.w3schools.com/jsref/met_win_open.asp
             $windowName = '_blank';
-        } elseif (! empty($attributes['window_name'])) {
+        } elseif (($attributes['window_name'] ?? '') !== '') {
             $windowName = $attributes['window_name'];
             unset($attributes['window_name']);
         } else {
@@ -220,9 +223,15 @@ if (! function_exists('anchor_popup')) {
 
         $attributes = stringify_attributes($attributes);
 
-        return '<a href="' . $siteUrl
-                . '" onclick="window.open(\'' . $siteUrl . "', '" . $windowName . "', '" . stringify_attributes($atts, true) . "'); return false;\""
-                . $attributes . '>' . $title . '</a>';
+        return sprintf(
+            '<a href="%s" onclick="window.open(\'%s\', \'%s\', \'%s\'); return false;"%s>%s</a>',
+            esc($siteUrl),
+            esc($siteUrl, 'js'),
+            esc($windowName, 'js'),
+            stringify_attributes($atts, true),
+            $attributes,
+            $title,
+        );
     }
 }
 
@@ -230,17 +239,17 @@ if (! function_exists('mailto')) {
     /**
      * Mailto Link
      *
-     * @param string              $email      the email address
-     * @param string              $title      the link title
-     * @param array|object|string $attributes any attributes
+     * @param string                                   $email      the email address
+     * @param string                                   $title      the link title
+     * @param array<string, scalar|null>|object|string $attributes any attributes
      */
     function mailto(string $email, string $title = '', $attributes = ''): string
     {
         if (trim($title) === '') {
-            $title = $email;
+            $title = esc($email);
         }
 
-        return '<a href="mailto:' . $email . '"' . stringify_attributes($attributes) . '>' . $title . '</a>';
+        return sprintf('<a href="mailto:%s"%s>%s</a>', esc($email), stringify_attributes($attributes), $title);
     }
 }
 
@@ -250,9 +259,9 @@ if (! function_exists('safe_mailto')) {
      *
      * Create a spam-protected mailto link written in Javascript
      *
-     * @param string              $email      the email address
-     * @param string              $title      the link title
-     * @param array|object|string $attributes any attributes
+     * @param string                                   $email      the email address
+     * @param string                                   $title      the link title
+     * @param array<string, scalar|null>|object|string $attributes any attributes
      */
     function safe_mailto(string $email, string $title = '', $attributes = ''): string
     {
@@ -272,6 +281,10 @@ if (! function_exists('safe_mailto')) {
         if ($attributes !== '') {
             if (is_array($attributes)) {
                 foreach ($attributes as $key => $val) {
+                    if (preg_match('/\A[a-zA-Z_:][-a-zA-Z0-9_:.]*\z/', (string) $key) !== 1) {
+                        continue;
+                    }
+
                     $x[] = ' ' . $key . '="';
 
                     for ($i = 0, $l = strlen($val); $i < $l; $i++) {
@@ -352,51 +365,56 @@ if (! function_exists('auto_link')) {
      */
     function auto_link(string $str, string $type = 'both', bool $popup = false): string
     {
-        // Find and replace any URLs.
-        if (
-            $type !== 'email'
-            && preg_match_all(
-                '#([a-z][a-z0-9+\-.]*://|www\.)[a-z0-9]+(-+[a-z0-9]+)*(\.[a-z0-9]+(-+[a-z0-9]+)*)+(/([^\s()<>;]+\w)?/?)?#i',
-                $str,
-                $matches,
-                PREG_OFFSET_CAPTURE | PREG_SET_ORDER,
-            ) >= 1
-        ) {
-            // Set our target HTML if using popup links.
-            $target = ($popup) ? ' target="_blank"' : '';
+        // Keep complete HTML entities together so escaped input is not split or escaped twice.
+        $entity = '&(?:\#[0-9]+|\#x[0-9a-f]+|[a-z][a-z0-9]*);';
+        // Escaped quotes and angle brackets around a URL are not part of it, as with unescaped input.
+        $end    = '(?:\w|(?!&(?:quot|apos|lt|gt|\#0*(?:34|39|60|62)|\#x0*(?:22|27|3c|3e));)' . $entity . ')';
+        $scheme = '[a-z][a-z0-9+\-.]*://|www\.';
+        // Repeat runs of plain characters rather than single characters, so long input does not exhaust the PCRE stack.
+        $chars = '[^\s()<>;&]*';
+        $path  = $chars . '(?:(?>' . $entity . '|&)' . $chars . ')*' . $end;
+        $rest  = '[a-z0-9]+(?:-+[a-z0-9]+)*(?:\.[a-z0-9]+(?:-+[a-z0-9]+)*)+(?:/(?:' . $path . ')?/?)?';
+        $email = '[\w\.\-\+]+@[a-z0-9\-]+\.[a-z0-9\-\.]+[^[:punct:]\s]';
 
-            // We process the links in reverse order (last -> first) so that
-            // the returned string offsets from preg_match_all() are not
-            // moved as we add more HTML.
-            foreach (array_reverse($matches) as $match) {
-                // $match[0] is the matched string/link
-                // $match[1] is either a protocol prefix or 'www.'
-                //
-                // With PREG_OFFSET_CAPTURE, both of the above is an array,
-                // where the actual value is held in [0] and its offset at the [1] index.
-                $a   = '<a href="' . (strpos($match[1][0], '/') ? '' : 'http://') . $match[0][0] . '"' . $target . '>' . $match[0][0] . '</a>';
-                $str = substr_replace($str, $a, $match[0][1], strlen($match[0][0]));
-            }
+        // A link or e-mail address wrapped as <...> is linked: the generated tag
+        // turns the "<" into text, and there are no attributes to inject into.
+        $wrapped = [];
+
+        if ($type !== 'email') {
+            $wrapped[] = '(?!(?:javascript|vbscript|data)://)(?:' . $scheme . ')' . $rest . '>';
         }
 
-        // Find and replace any emails.
-        if (
-            $type !== 'url'
-            && preg_match_all(
-                '#([\w\.\-\+]+@[a-z0-9\-]+\.[a-z0-9\-\.]+[^[:punct:]\s])#i',
-                $str,
-                $matches,
-                PREG_OFFSET_CAPTURE,
-            ) >= 1
-        ) {
-            foreach (array_reverse($matches[0]) as $match) {
-                if (filter_var($match[0], FILTER_VALIDATE_EMAIL) !== false) {
-                    $str = substr_replace($str, safe_mailto($match[0]), $match[1], strlen($match[0]));
+        if ($type !== 'url') {
+            $wrapped[] = $email . '>';
+        }
+
+        // Never insert links inside HTML tags or comments, including unfinished ones.
+        $pattern = '#<(?!' . implode('|', $wrapped) . ')(?:!--[\s\S]*?(?:-->|$)|[a-z/!?](?:"[^"]*+(?:"|$)|\'[^\']*+(?:\'|$)|[^\'">]++)*+(?:>|$))(*SKIP)(*F)';
+
+        if ($type !== 'email') {
+            $pattern .= '|(?<url>(?<prefix>' . $scheme . ')' . $rest . ')';
+        }
+
+        if ($type !== 'url') {
+            $pattern .= '|(?<email>' . $email . ')';
+        }
+
+        // Use one pass so email replacement cannot introduce HTML into a generated link.
+        return preg_replace_callback($pattern . '#i', static function (array $match) use ($popup): string {
+            if (($match['url'] ?? '') !== '') {
+                if (in_array(strtolower($match['prefix']), ['javascript://', 'vbscript://', 'data://'], true)) {
+                    return $match[0];
                 }
-            }
-        }
 
-        return $str;
+                $url    = htmlspecialchars($match['url'], ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8', false);
+                $prefix = strcasecmp($match['prefix'], 'www.') === 0 ? 'http://' : '';
+                $target = $popup ? ' target="_blank"' : '';
+
+                return '<a href="' . $prefix . $url . '"' . $target . '>' . $url . '</a>';
+            }
+
+            return filter_var($match['email'], FILTER_VALIDATE_EMAIL) !== false ? safe_mailto($match['email']) : $match[0];
+        }, $str) ?? $str;
     }
 }
 
@@ -422,7 +440,7 @@ if (! function_exists('prep_url')) {
 
         // force replace http:// with https://
         if ($secure) {
-            $str = preg_replace('/^(?:http):/i', 'https:', $str);
+            return preg_replace('/^(?:http):/i', 'https:', $str);
         }
 
         return $str;
@@ -532,5 +550,63 @@ if (! function_exists('url_is')) {
         $currentPath = '/' . trim(uri_string(), '/ ');
 
         return (bool) preg_match("|^{$path}$|", $currentPath, $matches);
+    }
+}
+
+if (! function_exists('parse_subdomain')) {
+    /**
+     * Parses the subdomain from the current host name.
+     *
+     * @param string|null $host The hostname to parse. If null, uses the current request's host.
+     *
+     * @return string The subdomain, or an empty string if none exists.
+     */
+    function parse_subdomain(?string $host = null): string
+    {
+        $host ??= service('request')->getUri()->getHost();
+
+        // Handle IPv6 enclosed in brackets, with or without port: e.g. [::1] or [::1]:8080
+        if (str_starts_with($host, '[')) {
+            return '';
+        }
+
+        // If host has a port (e.g. host:8080 or 192.168.1.1:8080), strip the port.
+        // IPv6 addresses without brackets have multiple colons and are handled by FILTER_VALIDATE_IP.
+        if (substr_count($host, ':') === 1) {
+            $host = explode(':', $host, 2)[0];
+        }
+
+        // Handle localhost and IP addresses - they don't have subdomains
+        if ($host === 'localhost' || filter_var($host, FILTER_VALIDATE_IP)) {
+            return '';
+        }
+
+        $parts     = explode('.', $host);
+        $partCount = count($parts);
+
+        // Need at least 3 parts for a subdomain (subdomain.domain.tld)
+        // e.g., api.example.com
+        if ($partCount < 3) {
+            return '';
+        }
+
+        // Check if we have a two-part TLD (e.g., co.uk, com.au)
+        $lastTwoParts = $parts[$partCount - 2] . '.' . $parts[$partCount - 1];
+
+        if (in_array($lastTwoParts, Hostnames::TWO_PART_TLDS, true)) {
+            // For two-part TLD, need at least 4 parts for subdomain
+            // e.g., api.example.co.uk (4 parts)
+            if ($partCount < 4) {
+                return ''; // No subdomain, just domain.co.uk
+            }
+
+            // Remove the two-part TLD and domain name (last 3 parts)
+            // e.g., admin.api.example.co.uk -> admin.api
+            return implode('.', array_slice($parts, 0, $partCount - 3));
+        }
+
+        // Standard TLD: Remove TLD and domain (last 2 parts)
+        // e.g., admin.api.example.com -> admin.api
+        return implode('.', array_slice($parts, 0, $partCount - 2));
     }
 }

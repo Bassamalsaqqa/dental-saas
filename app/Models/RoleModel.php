@@ -241,6 +241,197 @@ class RoleModel extends Model
         return $role;
     }
 
+    /** Scope role inspection before loading permission assignments. */
+    public function findReadableRole($roleId, $clinicId, bool $globalMode = false)
+    {
+        $builder = $this->builder()->where('id', $roleId);
+        if ($globalMode) {
+            $builder->where('clinic_id', null);
+        } elseif (filter_var($clinicId, FILTER_VALIDATE_INT) && (int) $clinicId > 0) {
+            $builder->groupStart()->where('clinic_id', $clinicId)
+                ->orWhere('clinic_id', null)->groupEnd()->where('slug !=', 'super_admin');
+        } else {
+            return null;
+        }
+        return $builder->get()->getRowArray();
+    }
+
+    /** A denial is an existing decision too. */
+    public function assignedPermissionIds(int $roleId): array
+    {
+        $result = $this->db->table('role_permissions')->where(['role_id' => $roleId])->get();
+        if (!$result) {
+            throw new \RuntimeException('Could not read role permissions.');
+        }
+        return array_column($result->getResultArray(), 'permission_id');
+    }
+
+    // A nullable clinic_id does not make global slugs unique. Serialize even empty bootstrap
+    // on the writing connection, before opening a transaction or taking a read snapshot.
+    public function withGlobalRole(string $slug, callable $write)
+    {
+        $db = $this->db;
+        if ($db->DBDriver !== 'MySQLi' || $db->transDepth !== 0) {
+            throw new \RuntimeException('Global role writes require an independent MySQL transaction.');
+        }
+        $lock = 'denta.global-role-writes';
+        try {
+            $result = $db->query('SELECT GET_LOCK(?, 5) AS acquired', [$lock]);
+            if (!$result || (int) $result->getRowArray()['acquired'] !== 1) {
+                throw new \RuntimeException('Could not lock global roles.');
+            }
+        } catch (\Throwable $error) {
+            $this->discardRoleConnection();
+            throw $error;
+        }
+
+        $primary = null;
+        $cancelling = false;
+        try {
+            if (!$db->transBegin()) {
+                throw new \RuntimeException('Could not start role transaction.');
+            }
+            $value = $write($this->lockedGlobalRole($slug));
+            if ($value === false) {
+                $cancelling = true;
+                if (!$db->transRollback()) {
+                    throw new \RuntimeException('Could not cancel role write.');
+                }
+                return false;
+            }
+            if ($db->transDepth !== 1 || !$db->transStatus() || !$db->transCommit()) {
+                throw new \RuntimeException('Could not commit role write.');
+            }
+            return $value;
+        } catch (\Throwable $error) {
+            $primary = $error;
+            if (!$cancelling && $db->transDepth > 0) {
+                try {
+                    $db->transRollback();
+                } catch (\Throwable) {
+                    // Outstanding depth below requires discarding the socket.
+                }
+            }
+            throw $error;
+        } finally {
+            if ($db->transDepth !== 0) {
+                $this->discardRoleConnection();
+            } else {
+                try {
+                    $result = $db->query('SELECT RELEASE_LOCK(?) AS released', [$lock]);
+                    if (!$result || (int) $result->getRowArray()['released'] !== 1) {
+                        throw new \RuntimeException('Could not release global role lock.');
+                    }
+                } catch (\Throwable $error) {
+                    $this->discardRoleConnection();
+                    if ($primary === null) {
+                        throw $error;
+                    }
+                }
+            }
+        }
+    }
+
+    private function discardRoleConnection(): void
+    {
+        try {
+            $this->db->close();
+            if ($this->db->transDepth > 0) {
+                // CI close retains depth. Reconnect abandons the lost transaction
+                // and marks it failed before attempting to open another socket.
+                $this->db->reconnect();
+            }
+        } catch (\Throwable) {
+            // Preserve the original lock, write or release failure.
+        }
+    }
+
+    private function lockedGlobalRole(string $slug): ?array
+    {
+        $result = $this->db->query(
+            'SELECT * FROM roles WHERE clinic_id IS NULL AND slug = ? LIMIT 2 FOR UPDATE', [$slug]
+        );
+        if (!$result) {
+            throw new \RuntimeException('Could not read global role.');
+        }
+        $rows = $result->getResultArray();
+        if (count($rows) > 1 || ($rows && $rows[0]['slug'] !== $slug)) {
+            throw new \RuntimeException('Ambiguous global role identifier.');
+        }
+        return $rows[0] ?? null;
+    }
+
+    private function insertGlobalRole(array $role)
+    {
+        $id = $this->insert($role);
+        if (!$id) {
+            return false;
+        }
+        if ((int) ($this->lockedGlobalRole($role['slug'])['id'] ?? 0) !== (int) $id) {
+            throw new \RuntimeException("Could not create role {$role['slug']}.");
+        }
+        return $id;
+    }
+
+    /** Null means created. Existing roles report omissions without filling them. */
+    public function syncGlobalRole(array $role, array $ids): ?int
+    {
+        $role['clinic_id'] = null;
+        return $this->withGlobalRole($role['slug'], function ($existing) use ($role, $ids) {
+            if ($existing) {
+                $metadata = ['is_system' => $role['is_system'], 'is_medical' => $role['is_medical']];
+                $changes = array_diff_assoc($metadata, $existing);
+                if ($changes && !$this->update($existing['id'], $changes)) {
+                    throw new \RuntimeException('Could not update role metadata.');
+                }
+                return count(array_diff($ids, $this->assignedPermissionIds($existing['id'])));
+            }
+
+            $roleId = $this->insertGlobalRole($role);
+            if (!$roleId) {
+                throw new \RuntimeException("Could not create role {$role['slug']}.");
+            }
+            foreach ($ids as $id) {
+                if (!$this->ensureDefaultPermission($roleId, $id)) {
+                    throw new \RuntimeException("Could not assign permission {$id} to role {$roleId}.");
+                }
+            }
+            return null;
+        });
+    }
+
+    /** Only used when initializing a new role. Explicit edits use assignPermission(). */
+    public function ensureDefaultPermission(int $roleId, int $permissionId): bool
+    {
+        $key = ['role_id' => $roleId, 'permission_id' => $permissionId];
+        $exists = function () use ($key): bool {
+            $result = $this->db->table('role_permissions')->where($key)->get();
+            if (!$result) {
+                throw new \RuntimeException('Could not read role permission.');
+            }
+            return $result->getRowArray() !== null;
+        };
+
+        if ($exists()) {
+            return true;
+        }
+
+        // unique_role_permission arbitrates concurrent inserts. Never retry as an update.
+        try {
+            if ($this->db->table('role_permissions')->insert($key + ['granted' => 1])) {
+                return true;
+            }
+            $code = (int) $this->db->error()['code'];
+        } catch (\CodeIgniter\Database\Exceptions\DatabaseException $e) {
+            if ($e->getCode() !== 1062) {
+                throw $e;
+            }
+            $code = $e->getCode();
+        }
+
+        return $code === 1062 && $exists();
+    }
+
     /**
      * Assign permission to role
      */
@@ -362,66 +553,92 @@ class RoleModel extends Model
      */
     public function getUsers($roleId, $clinicId = null)
     {
-        $db = $this->db;
-        $builder = $db->table('user_roles ur')
-                 ->select('u.*, ur.assigned_at, ur.expires_at, ur.is_active')
-                 ->join('users u', 'u.id = ur.user_id')
-                 ->where('ur.role_id', $roleId)
-                 ->where('ur.is_active', 1);
-
-        if ($clinicId) {
-            $builder->join('clinic_users cu', 'cu.user_id = u.id')
-                    ->where('cu.clinic_id', $clinicId);
+        if ($clinicId !== null) {
+            if ((int) $clinicId <= 0) {
+                return [];
+            }
+            return $this->db->table('clinic_users cu')
+                ->select('u.*, cu.created_at AS assigned_at, cu.status AS membership_status')
+                ->join('users u', 'u.id = cu.user_id')
+                ->where('cu.clinic_id', $clinicId)->where('cu.role_id', $roleId)
+                ->where('cu.status', 'active')->get()->getResultArray();
         }
-
-        return $builder->get()->getResultArray();
+        return $this->db->table('user_roles ur')
+            ->select('u.*, ur.assigned_at, ur.expires_at, ur.is_active')
+            ->join('users u', 'u.id = ur.user_id')->where('ur.role_id', $roleId)
+            ->where('ur.is_active', 1)->get()->getResultArray();
     }
 
-    /**
-     * Count users assigned to role (scoped to clinic if provided)
-     */
     public function getUserCount($roleId, $clinicId = null)
     {
-        $db = $this->db;
-        $builder = $db->table('user_roles ur')
-                 ->where('ur.role_id', $roleId)
-                 ->where('ur.is_active', 1);
-
-        if ($clinicId) {
-            $builder->join('clinic_users cu', 'cu.user_id = ur.user_id')
-                    ->where('cu.clinic_id', $clinicId);
+        if ($clinicId !== null) {
+            if ((int) $clinicId <= 0) {
+                return 0;
+            }
+            return $this->db->table('clinic_users')->where('clinic_id', $clinicId)
+                ->where('role_id', $roleId)->where('status', 'active')->countAllResults();
         }
-
-        return $builder->countAllResults();
+        return $this->db->table('user_roles')->where('role_id', $roleId)
+            ->where('is_active', 1)->countAllResults();
     }
 
-    /**
-     * Delete role (only if not system role and no users assigned)
-     */
+    /** Lock the same clinic/role rows used by ClinicMembershipService. */
+    protected function lockDeletionRole($id, $clinicId)
+    {
+        // Unsupported engines fail closed; SQLite tests override this lock seam explicitly.
+        if ($this->db->DBDriver !== 'MySQLi') {
+            throw new \RuntimeException('Role deletion requires MySQL row locks.');
+        }
+        if ($clinicId !== null) {
+            $clinic = $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
+            if (!$clinic) {
+                return null;
+            }
+        }
+        return $this->db->query('SELECT * FROM roles WHERE id = ? FOR UPDATE', [$id])->getRowArray();
+    }
+
+    /** Refuse every membership or legacy assignment reference, including inactive history. */
     public function deleteRole($id)
     {
+        if ($this->db->transDepth !== 0) {
+            return false;
+        }
         $role = $this->find($id);
-        
         if (!$role) {
             return false;
         }
-
-        // Cannot delete Super Admin role
-        if ($role['slug'] === 'super_admin') {
+        try {
+            if (!$this->db->transBegin()) {
+                return false;
+            }
+            $locked = $this->lockDeletionRole($id, $role['clinic_id']);
+            if (!$locked || $locked['clinic_id'] !== $role['clinic_id']
+                || $locked['slug'] === 'super_admin' || (int) $locked['is_system'] === 1) {
+                $this->db->transRollback();
+                return false;
+            }
+            // Locking reads see the latest committed references after the role lock is acquired.
+            $suffix = $this->db->DBDriver === 'MySQLi' ? ' FOR UPDATE' : '';
+            foreach (['clinic_users', 'user_roles'] as $table) {
+                if ($this->db->query('SELECT id FROM ' . $table . ' WHERE role_id = ?' . $suffix, [$id])->getRowArray()) {
+                    $this->db->transRollback();
+                    return false;
+                }
+            }
+            if (!$this->delete($id) || !$this->db->transStatus() || !$this->db->transCommit()) {
+                if ($this->db->transDepth > 0) {
+                    $this->db->transRollback();
+                }
+                return false;
+            }
+            return true;
+        } catch (\Throwable $e) {
+            if ($this->db->transDepth > 0) {
+                $this->db->transRollback();
+            }
             return false;
         }
-
-        // Cannot delete system roles
-        if ($role['is_system'] == 1) {
-            return false;
-        }
-
-        // Cannot delete if users are assigned
-        if ($this->getUserCount($id) > 0) {
-            return false;
-        }
-
-        return $this->delete($id);
     }
 
     /**
@@ -429,6 +646,19 @@ class RoleModel extends Model
      */
     public function createWithPermissions($roleData, $permissions = [])
     {
+        if ($roleData['clinic_id'] === null) {
+            return $this->withGlobalRole($roleData['slug'], function ($existing) use ($roleData, $permissions) {
+                if ($existing) {
+                    return false;
+                }
+                $id = $this->insertGlobalRole($roleData);
+                if (!$id || ($permissions && !$this->assignPermissions($id, $permissions))) {
+                    return false;
+                }
+                return $id;
+            });
+        }
+
         $this->db->transStart();
 
         // Create role
@@ -447,11 +677,27 @@ class RoleModel extends Model
     /**
      * Update role with permissions
      */
-    public function updateWithPermissions($id, $roleData, $permissions = [])
+    public function updateWithPermissions($id, $roleData, $permissions, array $expected)
     {
+        if ($expected['clinic_id'] === null) {
+            return $this->withGlobalRole($roleData['slug'], function ($target) use ($id, $roleData, $permissions, $expected) {
+                $current = $this->lockedGlobalRole($expected['slug']);
+                if (!$current || (int) $current['id'] !== (int) $id || $current['slug'] === 'super_admin'
+                    || ($target && (int) $target['id'] !== (int) $id)) {
+                    return false;
+                }
+                try {
+                    $this->skipValidation(true);
+                    return $this->update($id, $roleData) && (!$permissions || $this->assignPermissions($id, $permissions));
+                } finally {
+                    $this->skipValidation(false);
+                }
+            });
+        }
+
         $role = $this->find($id);
         
-        if (!$role) {
+        if (!$role || $role['clinic_id'] !== $expected['clinic_id']) {
             return false;
         }
 

@@ -17,11 +17,16 @@ use DateTime;
 
 /**
  * Format validation Rules.
- *
- * @see \CodeIgniter\Validation\FormatRulesTest
  */
 class FormatRules
 {
+    /**
+     * Possessive quantifiers prevent backtracking over long invalid digit strings.
+     *
+     * @see https://regex101.com/r/seEthe/2
+     */
+    private const NUMERIC_DECIMAL_PATTERN = '/\A[-+]?(?:\d*+\.)?+\d++\z/';
+
     /**
      * Alpha
      *
@@ -156,8 +161,7 @@ class FormatRules
             $str = (string) $str;
         }
 
-        // @see https://regex101.com/r/HULifl/2/
-        return (bool) preg_match('/\A[-+]?\d{0,}\.?\d+\z/', $str);
+        return (bool) preg_match(self::NUMERIC_DECIMAL_PATTERN, $str);
     }
 
     /**
@@ -227,8 +231,7 @@ class FormatRules
             $str = (string) $str;
         }
 
-        // @see https://regex101.com/r/bb9wtr/2
-        return (bool) preg_match('/\A[\-+]?\d*\.?\d+\z/', $str);
+        return (bool) preg_match(self::NUMERIC_DECIMAL_PATTERN, $str);
     }
 
     /**
@@ -284,7 +287,13 @@ class FormatRules
             $str = (string) $str;
         }
 
-        return base64_encode(base64_decode($str, true)) === $str;
+        $decoded = base64_decode($str, true);
+
+        if ($decoded === false) {
+            return false;
+        }
+
+        return base64_encode($decoded) === $str;
     }
 
     /**
@@ -312,6 +321,15 @@ class FormatRules
     {
         if (! is_string($str)) {
             $str = (string) $str;
+        }
+
+        // Bound IDN conversion before processing oversized Unicode input.
+        // Count characters so multibyte addresses over 254 bytes can remain valid.
+        // UTF-8 uses at most four bytes per character: 254 * 4 = 1,016.
+        $length = strlen($str);
+
+        if ($length > 254 && ($length > 1_016 || mb_strlen($str, 'UTF-8') > 254)) {
+            return false;
         }
 
         // @see https://regex101.com/r/wlJG1t/1/
@@ -416,7 +434,7 @@ class FormatRules
      */
     public function valid_url_strict($str = null, ?string $validSchemes = null): bool
     {
-        if ($str === null || $str === '' || $str === '0') {
+        if (in_array($str, [null, '', '0'], true)) {
             return false;
         }
 

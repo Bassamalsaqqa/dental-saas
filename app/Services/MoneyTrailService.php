@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ProviderPayoutModel;
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 
@@ -22,11 +23,31 @@ class MoneyTrailService
         return $this->buildTrail(
             $this->chargeLineRows($clinicId, ['ccl.patient_id' => $patientId]),
             $financeRows,
-            $this->paymentRows($clinicId, $financeIds),
+            $this->paymentRows($clinicId, $financeIds, withCreator: true),
             $this->providerPayoutRows($clinicId, ['pp.patient_id' => $patientId], $financeIds),
             $this->inventoryUsageRowsForPatient($clinicId, $patientId),
             'patient'
         );
+    }
+
+    /** Existing patient finance-tab projection, reusing already projected trail rows. */
+    public static function patientFinanceRows(array $trail): array
+    {
+        $rows = array_values(array_filter($trail['finance_rows'] ?? [], static fn (array $row): bool => ($row['expense_category'] ?? null) !== 'inventory_cogs'));
+        usort($rows, static function (array $left, array $right): int {
+            foreach (['transaction_date', 'created_at'] as $field) {
+                $a = $left[$field] ?? null;
+                $b = $right[$field] ?? null;
+                if ($a === $b) { continue; }
+                if ($a === null) { return 1; }
+                if ($b === null) { return -1; }
+                $order = strcmp((string) $b, (string) $a);
+                if ($order !== 0) { return $order; }
+            }
+            // Stable identity only resolves formerly unspecified database ties.
+            return (int) ($right['id'] ?? 0) <=> (int) ($left['id'] ?? 0);
+        });
+        return $rows;
     }
 
     public function forExamination(int $clinicId, int $examinationId): array
@@ -64,6 +85,7 @@ class MoneyTrailService
         }
 
         $chargeLineFinanceIds = [];
+        $captured = $open = [];
         foreach ($chargeLineRows as $row) {
             $financeId = (int) ($row['finance_id'] ?? 0);
             if ($financeId > 0) {
@@ -201,14 +223,18 @@ class MoneyTrailService
             ->getResultArray();
     }
 
-    private function paymentRows(int $clinicId, array $financeIds): array
+    private function paymentRows(int $clinicId, array $financeIds, bool $withCreator = false): array
     {
         if ($financeIds === []) {
             return [];
         }
 
-        return $this->db->table('finance_payments fp')
-            ->select('fp.*, f.transaction_id, f.transaction_type')
+        $payments = $this->db->table('finance_payments fp');
+        if ($withCreator) {
+            $payments->select('u.first_name AS creator_first_name, u.last_name AS creator_last_name')
+                ->join('users u', 'u.id = fp.created_by', 'left');
+        }
+        return $payments->select('fp.*, f.transaction_id, f.transaction_type')
             ->join('finances f', 'f.id = fp.finance_id AND f.clinic_id = fp.clinic_id', 'inner')
             ->where('fp.clinic_id', $clinicId)
             ->whereIn('fp.finance_id', $financeIds)
@@ -223,7 +249,7 @@ class MoneyTrailService
         $builder = $this->db->table('provider_payouts pp')
             ->select('pp.*, f.transaction_id, f.transaction_type, u.first_name AS provider_first_name, u.last_name AS provider_last_name')
             ->join('finances f', 'f.id = pp.finance_id AND f.clinic_id = pp.clinic_id', 'left')
-            ->join('users u', 'u.id = pp.provider_user_id', 'left')
+            ->join('users u', ProviderPayoutModel::CLINIC_PROVIDER_JOIN, 'left', false)
             ->where('pp.clinic_id', $clinicId);
 
         foreach ($where as $field => $value) {
@@ -315,23 +341,47 @@ class MoneyTrailService
             'inventory_cost' => 0.0,
         ];
 
+        $captured = $open = [];
         foreach ($chargeLineRows as $row) {
             $status = strtolower((string) ($row['status'] ?? 'planned'));
             if ($status !== 'voided') {
-                $summary['captured_charges'] += max(0, (float) ($row['net_production_amount'] ?? 0));
+                $captured[] = $row;
             }
-            if (!in_array($status, ['invoiced', 'voided'], true)) {
+            if (\App\Models\ClinicalChargeLineModel::isOpen($row)) {
                 $summary['open_charge_lines']++;
-                $summary['open_charge_amount'] += max(0, (float) ($row['net_production_amount'] ?? 0));
+                $open[] = $row;
             }
         }
 
+        foreach (['captured_charges' => $captured, 'open_charge_amount' => $open] as $key => $charges) {
+            $total = FinanceDocumentSummary::nativeTotals($charges);
+            $summary[$key] = $total['amount'];
+            $summary[$key . '_display'] = $total['display'];
+        }
+
+        // Display current receivables and credits without altering original charge
+        // values, payment history, or provider obligations.
+        if ($financeRows !== []) {
+            $clinicId = (int) ($financeRows[0]['clinic_id'] ?? 0);
+            $model = new \App\Models\FinanceModel($this->db);
+            $financeRows = $model->withInvoiceCorrectionBalances($financeRows, $clinicId);
+        }
+        $summary['credited'] = 0.0;
+        $summary['patient_credit'] = 0.0;
+        $summary['credit_applied_in'] = 0.0;
+        $summary['credit_applied_out'] = 0.0;
         foreach ($financeRows as $row) {
             $type = strtolower((string) ($row['transaction_type'] ?? ''));
             $amount = $this->financeTotal($row);
             if ($type === 'invoice') {
                 $summary['charged'] += $amount;
-                $summary['balance_due'] += max(0, (float) ($row['balance_due'] ?? 0));
+                $summary['credited'] += (float) ($row['correction_position']['credited_base'] ?? 0);
+                $summary['patient_credit'] += (float) ($row['correction_position']['patient_credit_base'] ?? 0);
+                $summary['credit_applied_in'] += (float) ($row['correction_position']['incoming_base'] ?? 0);
+                $summary['credit_applied_out'] += (float) ($row['correction_position']['outgoing_base'] ?? 0);
+                if (($row['payment_status'] ?? '') !== 'cancelled') {
+                    $summary['balance_due'] += max(0, (float) ($row['balance_due'] ?? 0));
+                }
             } elseif (in_array($type, ['payment', 'adjustment'], true)) {
                 $summary['paid'] += $amount;
             } elseif ($type === 'refund') {
@@ -349,11 +399,10 @@ class MoneyTrailService
             }
         }
 
-        foreach ($payoutRows as $row) {
-            $summary['provider_share'] += max(0, (float) ($row['provider_share_amount'] ?? 0));
-            $summary['provider_paid'] += max(0, (float) ($row['provider_paid_amount'] ?? 0));
-            $summary['provider_remaining'] += max(0, (float) ($row['provider_balance_due'] ?? 0));
-        }
+        $summary['net_charged'] = round($summary['charged'] - $summary['credited'], 2);
+        $providerSummary = ProviderCurrencySummary::summarize($payoutRows);
+        foreach (['provider_share', 'provider_paid', 'provider_remaining'] as $key) { $summary[$key] = $providerSummary[$key]; }
+        $summary['provider_currency_summary'] = $providerSummary;
 
         foreach ($inventoryUsageRows as $row) {
             $summary['inventory_cost'] += max(0, (float) ($row['total_cost'] ?? 0));

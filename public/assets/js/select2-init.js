@@ -3,19 +3,6 @@
  * Replaces custom searchable select with Select2 for better UX and functionality
  */
 
-function getMetaContent(name) {
-    const el = document.querySelector(`meta[name="${name}"]`);
-    return el ? el.getAttribute('content') : '';
-}
-
-const uiSearchAuth = {
-    tokenUrl: getMetaContent('api-session-token-url'),
-    clinicId: getMetaContent('active-clinic-id'),
-    token: null,
-    expiresAt: null,
-    tokenPromise: null
-};
-
 function isSameOriginUrl(url) {
     if (typeof url !== 'string' || !url) return false;
     if (!/^[a-z][a-z0-9+.-]*:/i.test(url) && !url.startsWith('//')) {
@@ -56,59 +43,6 @@ function resolveFirstPartySearchUrl(url) {
     return url;
 }
 
-function isTokenValid() {
-    if (!uiSearchAuth.token || !uiSearchAuth.expiresAt) {
-        return false;
-    }
-    const exp = Date.parse(uiSearchAuth.expiresAt);
-    if (isNaN(exp)) {
-        return true;
-    }
-    return (Date.now() + 30000) < exp;
-}
-
-function fetchUiSearchToken() {
-    if (!uiSearchAuth.tokenUrl) {
-        return Promise.resolve(null);
-    }
-    if (isTokenValid()) {
-        return Promise.resolve(uiSearchAuth.token);
-    }
-    if (uiSearchAuth.tokenPromise) {
-        return uiSearchAuth.tokenPromise;
-    }
-
-    uiSearchAuth.tokenPromise = fetch(uiSearchAuth.tokenUrl, {
-        method: 'GET',
-        credentials: 'same-origin',
-        headers: {
-            'Accept': 'application/json',
-            'Cache-Control': 'no-store',
-            'Pragma': 'no-cache'
-        }
-    })
-        .then(response => response.ok ? response.json() : null)
-        .then(data => {
-            if (data && data.token) {
-                uiSearchAuth.token = data.token;
-                uiSearchAuth.expiresAt = data.expires_at || null;
-                return uiSearchAuth.token;
-            }
-            return null;
-        })
-        .catch(() => null)
-        .finally(() => {
-            uiSearchAuth.tokenPromise = null;
-        });
-
-    return uiSearchAuth.tokenPromise;
-}
-
-function invalidateUiSearchToken() {
-    uiSearchAuth.token = null;
-    uiSearchAuth.expiresAt = null;
-}
-
 function hideRedundantSelectChevron(select) {
     if (!select || !select.parentElement) {
         return;
@@ -128,6 +62,9 @@ function getAppSelect2DropdownParent(select) {
         return undefined;
     }
 
+    const dialog = select.closest('dialog');
+    if (dialog) return window.jQuery(dialog);
+
     const drawer = select.closest('.app-drawer, .app-scale-modal');
     if (!drawer) {
         return window.jQuery(document.body);
@@ -141,39 +78,6 @@ function getAppSelect2DropdownParent(select) {
 }
 
 window.getAppSelect2DropdownParent = getAppSelect2DropdownParent;
-function applyV1SearchHeaders(headers) {
-    const finalHeaders = headers || {};
-    if (uiSearchAuth.token) {
-        finalHeaders['Authorization'] = 'Bearer ' + uiSearchAuth.token;
-    }
-    if (uiSearchAuth.clinicId) {
-        finalHeaders['X-Clinic-Id'] = uiSearchAuth.clinicId;
-    }
-    finalHeaders['Cache-Control'] = 'no-store';
-    finalHeaders['Pragma'] = 'no-cache';
-    return finalHeaders;
-}
-
-$(document).ajaxError(function(_event, jqXHR, settings) {
-    if (!settings || !isV1SearchUrl(settings.url)) {
-        return;
-    }
-    if (jqXHR.status !== 401 || settings._uiSearchRetried) {
-        return;
-    }
-
-    invalidateUiSearchToken();
-    fetchUiSearchToken().then(token => {
-        if (!token) {
-            return;
-        }
-        const retrySettings = $.extend(true, {}, settings);
-        retrySettings._uiSearchRetried = true;
-        retrySettings.headers = applyV1SearchHeaders(retrySettings.headers || {});
-        $.ajax(retrySettings);
-    });
-});
-
 document.addEventListener('DOMContentLoaded', async function() {
     console.log('Select2: Initializing...');
     const pathName = window.location.pathname || '';
@@ -195,21 +99,6 @@ document.addEventListener('DOMContentLoaded', async function() {
         .filter(select => !select.closest('.app-drawer, .app-scale-modal'));
     console.log('Select2: Found', searchableSelects.length, 'searchable select elements');
 
-    let needsBearer = false;
-    searchableSelects.forEach(select => {
-        const searchUrl = resolveFirstPartySearchUrl(select.dataset.searchUrl || '');
-        if (searchUrl.indexOf('/api/v1/search/') !== -1) {
-            needsBearer = true;
-        }
-    });
-
-    if (needsBearer) {
-        const token = await fetchUiSearchToken();
-        if (!token) {
-            console.warn('Select2: UI search token unavailable; v1 search may 401.');
-        }
-    }
-    
     searchableSelects.forEach((select, index) => {
         try {
             const searchUrl = resolveFirstPartySearchUrl(select.dataset.searchUrl);
@@ -221,7 +110,7 @@ document.addEventListener('DOMContentLoaded', async function() {
                 ? select.dataset.allowClear !== 'false'
                 : !select.required;
             const minimumInputLength = Number.isNaN(parseInt(select.dataset.minimumInputLength, 10))
-                ? 1
+                ? 0
                 : parseInt(select.dataset.minimumInputLength, 10);
             const delay = parseInt(select.dataset.delay) || 300;
             const limit = parseInt(select.dataset.limit) || null;
@@ -330,15 +219,7 @@ document.addEventListener('DOMContentLoaded', async function() {
                         }
                         return payload;
                     },
-                    transport: function (params, success, failure) {
-                        if (params && params.data && params.data.__skip) {
-                            success({ results: [], total: 0, pagination: { more: false } });
-                            return { abort: function () {} };
-                        }
-                        const request = $.ajax(params);
-                        request.then(success).fail(failure);
-                        return request;
-                    },
+                    transport: window.searchTransport(select2Options),
                     processResults: function (data, params) {
                         params.page = params.page || 1;
                         
@@ -362,28 +243,13 @@ document.addEventListener('DOMContentLoaded', async function() {
                             }
                         };
                     },
-                    beforeSend: function (xhr) {
-                        if (isV1SearchUrl(searchUrl)) {
-                            const headers = applyV1SearchHeaders();
-                            Object.keys(headers).forEach(key => xhr.setRequestHeader(key, headers[key]));
-                        }
-                    },
-                    cache: !isV1SearchUrl(searchUrl)
+                    cache: false
                 };
             }
             
             // Initialize Select2
             $(select).select2(select2Options);
             hideRedundantSelectChevron(select);
-
-            if (searchUrl && minimumInputLength === 0) {
-                $(select).on('select2:open', function() {
-                    const instance = $(this).data('select2');
-                    if (instance) {
-                        instance.trigger('query', { term: '', page: 1 });
-                    }
-                });
-            }
 
             if (dependsOnId) {
                 const depEl = document.getElementById(dependsOnId);
@@ -782,14 +648,6 @@ window.initAppSelects = async function initAppSelects(root) {
     }
 
     const drawerSearchSelects = Array.from(scope.querySelectorAll('select[data-searchable-select]'));
-    const needsBearer = drawerSearchSelects.some(select => isV1SearchUrl(resolveFirstPartySearchUrl(select.dataset.searchUrl || '')));
-
-    if (needsBearer) {
-        const token = await fetchUiSearchToken();
-        if (!token) {
-            console.warn('Select2: UI search token unavailable before drawer select initialization; v1 search may 401.');
-        }
-    }
 
     const dropdownParentFor = (select) => getAppSelect2DropdownParent(select);
 
@@ -826,7 +684,7 @@ window.initAppSelects = async function initAppSelects(root) {
             const valueField = select.dataset.valueField || 'id';
             const textField = select.dataset.textField || 'text';
             const minimumInputLength = Number.isNaN(parseInt(select.dataset.minimumInputLength, 10))
-                ? 1
+                ? 0
                 : parseInt(select.dataset.minimumInputLength, 10);
             const dependsOnId = select.dataset.dependsOn || '';
             const dependsParam = select.dataset.dependsParam || 'parent_id';
@@ -878,15 +736,7 @@ window.initAppSelects = async function initAppSelects(root) {
                     if (limit) payload.limit = limit;
                     return payload;
                 },
-                transport: function (params, success, failure) {
-                    if (params && params.data && params.data.__skip) {
-                        success({ results: [], total: 0, pagination: { more: false } });
-                        return { abort: function () {} };
-                    }
-                    const request = window.jQuery.ajax(params);
-                    request.then(success).fail(failure);
-                    return request;
-                },
+                transport: window.searchTransport(options),
                 processResults: function (data, params) {
                     params.page = params.page || 1;
                     const results = data.results || (Array.isArray(data) ? data : (data.data || []));
@@ -900,13 +750,7 @@ window.initAppSelects = async function initAppSelects(root) {
                         }
                     };
                 },
-                beforeSend: function (xhr) {
-                    if (isV1SearchUrl(searchUrl)) {
-                        const headers = applyV1SearchHeaders();
-                        Object.keys(headers).forEach(key => xhr.setRequestHeader(key, headers[key]));
-                    }
-                },
-                cache: !isV1SearchUrl(searchUrl)
+                cache: false
             };
         }
 

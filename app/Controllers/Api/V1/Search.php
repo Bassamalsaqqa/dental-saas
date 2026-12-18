@@ -58,11 +58,7 @@ class Search extends Controller
 
         $results = [];
         foreach ($patients as $patient) {
-            $results[] = [
-                'id' => $patient['id'],
-                'text' => $patient['first_name'] . ' ' . $patient['last_name'] . ' (' . ($patient['phone'] ?? 'No Phone') . ')',
-                'value' => $patient['id']
-            ];
+            $results[] = $this->patientResult($patient);
         }
 
         return $this->response->setJSON([
@@ -72,6 +68,15 @@ class Search extends Controller
                 'more' => ($offset + $limit) < $totalCount
             ]
         ]);
+    }
+
+    protected function patientResult(array $patient): array
+    {
+        return [
+            'id' => $patient['id'],
+            'text' => $patient['first_name'] . ' ' . $patient['last_name'] . ' (' . ($patient['phone'] ?? 'No Phone') . ')',
+            'value' => $patient['id']
+        ];
     }
 
     public function users()

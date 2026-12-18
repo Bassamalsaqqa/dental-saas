@@ -6,6 +6,35 @@ use CodeIgniter\Model;
 
 class PatientModel extends TenantAwareModel
 {
+    public const KIOSK_MATCH_LIMIT = 20;
+
+    /** Fetch one extra match so a large collision set is never silently truncated. */
+    public function kioskPhoneMatches(int $clinicId, string $digits, int $after = 0): array
+    {
+        if ($clinicId <= 0 || !preg_match('/^[0-9]+$/D', $digits)) {
+            throw new \DomainException('Clinic and normalized phone required.');
+        }
+
+        return $this->select('id, first_name, last_name, phone')
+            ->where('clinic_id', $clinicId)
+            ->where("REGEXP_REPLACE(phone, '[^0-9]', '') =", $digits)
+            ->where('id >', $after)
+            ->orderBy('id', 'ASC')
+            ->findAll(self::KIOSK_MATCH_LIMIT + 1);
+    }
+
+    /** Explicit clinic lookup; equality follows the database email collation. */
+    public function emailExistsInClinic(?string $email, int $clinicId, ?int $excludePatientId = null): bool
+    {
+        if ($clinicId <= 0) { throw new \DomainException('Clinic context required.'); }
+        $email = trim((string) $email);
+        if ($email === '') { return false; }
+        $query = $this->db->table($this->table)->select('id')
+            ->where('clinic_id', $clinicId)->where('email', $email);
+        if ($excludePatientId !== null) { $query->where('id !=', $excludePatientId); }
+        return $query->limit(1)->get()->getRowArray() !== null;
+    }
+
     protected $table = 'patients';
     protected $primaryKey = 'id';
     protected $useAutoIncrement = true;
@@ -128,7 +157,7 @@ class PatientModel extends TenantAwareModel
                 'monthly_patients' => $newPatients
             ];
         } catch (\Exception $e) {
-            log_message('error', 'Patient stats error: ' . $e->getMessage());
+            log_message('error', 'CLINIC_PATIENT_STATS_FAILED');
             return [
                 'total_patients' => 0,
                 'active_patients' => 0,
@@ -160,6 +189,7 @@ class PatientModel extends TenantAwareModel
         }
 
         return $builder->orderBy('first_name', 'ASC')
+                       ->orderBy('id', 'ASC')
                        ->limit($limit, $offset)
                        ->findAll();
     }

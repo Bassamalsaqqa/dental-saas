@@ -8,9 +8,9 @@ class ActivityLogger
 {
     protected $activityLogModel;
 
-    public function __construct()
+    public function __construct(?ActivityLogModel $activityLogModel = null)
     {
-        $this->activityLogModel = new ActivityLogModel();
+        $this->activityLogModel = $activityLogModel ?? new ActivityLogModel();
     }
 
     /**
@@ -41,7 +41,7 @@ class ActivityLogger
     /**
      * Log appointment activities
      */
-    public function logAppointmentActivity($action, $appointmentId, $description = '')
+    public function logAppointmentActivity($action, $appointmentId, $description = '', $metadata = null)
     {
         $userId = session()->get('user_id');
         if (!$userId) return false;
@@ -60,7 +60,8 @@ class ActivityLogger
             $action,
             'appointment',
             $appointmentId,
-            $description
+            $description,
+            $metadata
         );
     }
 
@@ -145,7 +146,7 @@ class ActivityLogger
     /**
      * Log finance activities
      */
-    public function logFinanceActivity($action, $financeId, $description = '')
+    public function logFinanceActivity($action, $financeId, $description = '', ?array $metadata = null)
     {
         $userId = session()->get('user_id');
         if (!$userId) return false;
@@ -163,7 +164,8 @@ class ActivityLogger
             $action,
             'finance',
             $financeId,
-            $description
+            $description,
+            $metadata
         );
     }
 

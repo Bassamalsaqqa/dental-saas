@@ -2,6 +2,7 @@
 
 namespace Config;
 
+use App\Libraries\SanitizingLogger;
 use CodeIgniter\Config\BaseService;
 
 /**
@@ -13,16 +14,14 @@ use CodeIgniter\Config\BaseService;
  */
 class Services extends BaseService
 {
-    /*
-     * public static function example($getShared = true)
-     * {
-     *     if ($getShared) {
-     *         return static::getSharedInstance('example');
-     *     }
-     *
-     *     return new \App\Libraries\Example();
-     * }
-     */
+    public static function logger(bool $getShared = true)
+    {
+        if ($getShared) {
+            return static::getSharedInstance('logger');
+        }
+
+        return new SanitizingLogger(config(Logger::class));
+    }
 
     /**
      * Settings Service

@@ -1,0 +1,688 @@
+<?php
+
+namespace App\Services;
+
+use CodeIgniter\Database\BaseConnection;
+
+/** Canonical treasury and external cash events for the Finance and Reports consumers. */
+final class FinanceCashReadService
+{
+    public function __construct(private BaseConnection $db)
+    {
+    }
+
+    public static function filterEvents(array $rows, string $query, string $direction): array
+    {
+        if ($query === '' && $direction === '') {
+            return $rows;
+        }
+        return array_values(array_filter($rows, static function (array $row) use ($query, $direction): bool {
+            if ($direction !== '' && ($row['external_direction'] ?? null) !== $direction) {
+                return false;
+            }
+            if ($query === '') {
+                return true;
+            }
+            $fields = array_intersect_key($row, array_flip([
+                'reference', 'patient_label', 'patient_number', 'counterparty',
+                'event_type', 'source_label', 'payment_method', 'report_date', 'currency',
+                'created_at', 'amount_original', 'signed_amount_base', 'liquidity_account',
+            ]));
+            $fields[] = lang('Finance.' . match ($row['event_type']) {
+                'expense' => 'expenseTransaction',
+                'provider_payout_payment' => 'providerPayout',
+                'transfer_in' => 'transferIn',
+                'transfer_out' => 'transferOut',
+                'vendor_refund' => 'vendorRefund',
+                default => $row['event_type'],
+            });
+            if (!empty($row['payment_method'])) {
+                $fields[] = lang('Finance.' . $row['payment_method']);
+            }
+            return mb_stripos(implode(' ', $fields), $query) !== false;
+        }));
+    }
+
+    private function supportsFinancePaymentExchangeFields(): bool
+    {
+        return $this->db->fieldExists('currency', 'finance_payments')
+            && $this->db->fieldExists('amount_original', 'finance_payments')
+            && $this->db->fieldExists('exchange_rate', 'finance_payments');
+    }
+
+    public function accountEvents(int $clinicId, string $start, string $end, string $kind, int|string $accountId): array
+    {
+        $this->validateAccount($kind, $accountId);
+        return $this->ledger($clinicId, $start, $end, [$kind, $accountId])['rows'];
+    }
+
+    private function validateAccount(string $kind, int|string $accountId): void
+    {
+        if ($kind === 'salary' ? !is_string($accountId) || trim($accountId) === ''
+            : !in_array($kind, ['patient', 'supplier', 'provider', 'employee'], true) || !is_int($accountId) || $accountId <= 0) {
+            throw new \DomainException('Invalid cash event account.');
+        }
+    }
+
+    public function hasUndatedExpenseCash(int $clinicId, ?array $account = null, string $method = ''): bool
+    {
+        return $this->undatedExpenseAccounts($clinicId, $account, $method) !== [];
+    }
+
+    private function legacyExpenses(int $clinicId): \CodeIgniter\Database\BaseBuilder
+    {
+        $payments = $this->db->escapeIdentifiers($this->db->prefixTable('finance_payments'));
+        return $this->db->table('finances f')->where('f.clinic_id', $clinicId)
+            ->where('f.transaction_type', 'expense')
+            ->where('f.amount_paid >', 0)
+            ->where("NOT (BINARY f.source_entity_type <=> BINARY 'inventory_usage')", null, false)
+            ->where("NOT EXISTS (SELECT 1 FROM {$payments} p WHERE p.clinic_id=f.clinic_id AND p.finance_id=f.id)", null, false);
+    }
+
+    /** Preserve unknown cash dates even when no dated payment falls in this window. */
+    public function legacyExpenseTotal(int $clinicId, ?string $start, ?string $end): ?float
+    {
+        if ($clinicId <= 0) {
+            throw new \DomainException('Invalid clinic.');
+        }
+        $query = $this->legacyExpenses($clinicId);
+        $query->groupStart()->where('f.paid_date', null)->orGroupStart()->where('f.paid_date IS NOT NULL', null, false);
+        if ($start) {
+            $query->where('f.paid_date >=', $start);
+        }
+        if ($end) {
+            $query->where('f.paid_date <=', $end);
+        }
+        $gross = $this->db->fieldExists('total_amount', 'finances')
+            ? 'f.total_amount' : '(f.amount - f.discount_amount + f.tax_amount)';
+        $row = $query->groupEnd()->groupEnd()
+            ->select("MAX(f.paid_date IS NULL) undated, SUM(LEAST({$gross}, f.amount_paid)) paid", false)
+            ->get()->getRowArray();
+        return $row['undated'] ? null : (float) $row['paid'];
+    }
+
+    private function undatedExpenseAccounts(int $clinicId, ?array $account, string $method): array
+    {
+        if ($clinicId <= 0 || ($account && !in_array($account[0], ['supplier', 'salary', 'employee'], true))) {
+            return [];
+        }
+        $query = $this->legacyExpenses($clinicId)->where('f.paid_date', null);
+        if ($method !== '') {
+            $query->where('f.payment_method', $method);
+        }
+        if (($account[0] ?? null) === 'supplier') {
+            $query->where('f.supplier_id', $account[1]);
+        } elseif (($account[0] ?? null) === 'salary') {
+            $query->where('f.expense_category', 'salaries')->where('f.supplier_id', null)
+                ->where('BINARY f.counterparty_name = BINARY ' . $this->db->escape($account[1]), null, false);
+        }
+        if (in_array($account[0] ?? null, ['salary', 'employee'], true)) {
+            $query->where((new FinanceEmployeePayees($this->db))->scope($clinicId, 'f.id',
+                $account[0] === 'employee' ? (int) $account[1] : null), null, false);
+        }
+        return array_column($query->distinct()->select('f.liquidity_account')->get()->getResultArray(), 'liquidity_account');
+    }
+
+    private function sources(int $clinicId, ?string $startDate, string $endDate, ?array $account = null): array
+    {
+        if ($clinicId <= 0) {
+            throw new \DomainException('Invalid cash report clinic.');
+        }
+        $provenance = new FinanceBookedCurrency($this->db);
+        $documentCurrency = $provenance->document($clinicId, 'f.id', 'f.created_at');
+        $receiptCurrency = $provenance->receipt($clinicId, 'fp');
+        $payoutCurrency = $provenance->at($clinicId, 'ppp.created_at');
+        $directReportDateExpr = 'COALESCE(f.paid_date, f.transaction_date, DATE(f.created_at))';
+        $financeAmountExpr = $this->db->fieldExists('total_amount', 'finances')
+            ? 'f.total_amount'
+            : '(f.amount - COALESCE(f.discount_amount, 0) + COALESCE(f.tax_amount, 0))';
+        [$kind, $accountId] = $account ?? [null, null];
+
+        $financeRowsBuilder = $this->db->table('finances f')
+            ->select("
+                f.id,
+                f.patient_id,
+                f.transaction_id,
+                f.transaction_type,
+                f.payment_method,
+                f.liquidity_account,
+                f.payment_status,
+                f.description,
+                f.created_at,
+                f.paid_date,
+                {$directReportDateExpr} AS report_date,
+                f.currency,
+                f.exchange_rate,
+                f.amount_original,
+                f.amount_paid,
+                {$documentCurrency} AS booked_currency,
+                f.counterparty_name,
+                f.expense_category,
+                f.source_entity_type,
+                f.amount,
+                f.discount_amount,
+                f.tax_amount,
+                (
+                    SELECT COUNT(*)
+                    FROM finance_payments fp_exists
+                    WHERE fp_exists.clinic_id = f.clinic_id
+                      AND fp_exists.finance_id = f.id
+                ) AS settlement_count,
+                {$financeAmountExpr} AS amount_base,
+                p.first_name AS patient_first_name,
+                p.last_name AS patient_last_name,
+                p.patient_id AS patient_number
+            ")
+            ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')
+            ->where('f.clinic_id', $clinicId)
+            ->whereIn('f.transaction_type', ['payment', 'refund', 'expense']);
+        if ($kind === 'salary') {
+            $financeRowsBuilder->where('f.supplier_id', null)
+                ->where('f.expense_category', 'salaries')->where('f.transaction_type', 'expense')
+                ->where('BINARY f.counterparty_name = BINARY ' . $this->db->escape($accountId), null, false);
+        } elseif ($kind === 'patient') {
+            $financeRowsBuilder->where('f.patient_id', $accountId)->whereIn('f.transaction_type', ['payment', 'refund']);
+        } elseif ($kind === 'supplier') {
+            $financeRowsBuilder->where('f.supplier_id', $accountId)->where('f.transaction_type', 'expense')
+                ->where('f.paid_date IS NOT NULL', null, false);
+        }
+        if (in_array($kind, ['salary', 'employee'], true)) {
+            $financeRowsBuilder->where('f.transaction_type', 'expense')
+                ->where((new FinanceEmployeePayees($this->db))->scope($clinicId, 'f.id', $kind === 'employee' ? $accountId : null), null, false);
+        }
+        if ($startDate !== null && $startDate !== '') {
+            $financeRowsBuilder = $financeRowsBuilder->where($directReportDateExpr . ' >= ' . $this->db->escape($startDate), null, false);
+        }
+        $financeRows = $kind === 'provider' ? null : $financeRowsBuilder
+            ->where($directReportDateExpr . ' <= ' . $this->db->escape($endDate), null, false);
+
+        $paymentFxSelect = $this->supportsFinancePaymentExchangeFields()
+            ? "
+                fp.currency AS settlement_currency,
+                fp.amount_original AS settlement_amount_original,
+                fp.exchange_rate AS settlement_exchange_rate,
+            "
+            : "
+                NULL AS settlement_currency,
+                NULL AS settlement_amount_original,
+                NULL AS settlement_exchange_rate,
+            ";
+
+        $invoicePaymentRowsBuilder = $this->db->table('finance_payments fp')
+            ->select("
+                fp.id,
+                fp.finance_id,
+                f.patient_id,
+                fp.created_at,
+                fp.type,
+                fp.payment_method,
+                fp.liquidity_account,
+                fp.payment_date,
+                fp.notes,
+                fp.amount,
+                {$receiptCurrency} AS booked_currency,
+                f.transaction_type AS finance_transaction_type,
+                f.counterparty_name,
+                {$paymentFxSelect}
+                f.transaction_id AS invoice_transaction_id,
+                p.first_name AS patient_first_name,
+                p.last_name AS patient_last_name,
+                p.patient_id AS patient_number
+            ")
+            ->join('finances f', 'f.id = fp.finance_id AND f.clinic_id = fp.clinic_id', 'inner')
+            ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')
+            ->where('fp.clinic_id', $clinicId);
+        if ($kind === 'salary') {
+            $invoicePaymentRowsBuilder->where('f.supplier_id', null)
+                ->where('f.expense_category', 'salaries')->where('f.transaction_type', 'expense')
+                ->where('BINARY f.counterparty_name = BINARY ' . $this->db->escape($accountId), null, false);
+        } elseif ($kind === 'patient') {
+            $invoicePaymentRowsBuilder->where('f.patient_id', $accountId)->where('f.transaction_type', 'invoice');
+        } elseif ($kind === 'supplier') {
+            $invoicePaymentRowsBuilder->where('f.supplier_id', $accountId)->where('f.transaction_type', 'expense');
+        }
+        if (in_array($kind, ['salary', 'employee'], true)) {
+            $invoicePaymentRowsBuilder->where('f.transaction_type', 'expense')
+                ->where((new FinanceEmployeePayees($this->db))->scope($clinicId, 'f.id', $kind === 'employee' ? $accountId : null), null, false);
+        }
+        if ($startDate !== null && $startDate !== '') {
+            $invoicePaymentRowsBuilder = $invoicePaymentRowsBuilder->where('fp.payment_date >=', $startDate);
+        }
+        $invoicePaymentRows = $kind === 'provider' ? null : $invoicePaymentRowsBuilder
+            ->where('fp.payment_date <=', $endDate)
+            ->whereIn('f.transaction_type', ['invoice', 'expense'])
+            ->whereIn('fp.type', ['payment', 'refund', 'void', 'adjustment']);
+
+        $payoutPaymentRowsBuilder = $this->db->table('provider_payout_payments ppp')
+            ->select("
+                ppp.id,
+                ppp.provider_payout_id,
+                pp.finance_id,
+                pp.patient_id,
+                ppp.created_at,
+                ppp.amount,
+                {$payoutCurrency} AS booked_currency,
+                ppp.payment_method,
+                ppp.liquidity_account,
+                ppp.paid_date,
+                ppp.notes,
+                pp.currency AS provider_currency,
+                pp.provider_user_id,
+                pp.provider_name_snapshot,
+                f.transaction_id,
+                p.first_name AS patient_first_name,
+                p.last_name AS patient_last_name,
+                p.patient_id AS patient_number,
+                u.first_name AS provider_first_name,
+                u.last_name AS provider_last_name
+            ")
+            ->join('provider_payouts pp', 'pp.id = ppp.provider_payout_id AND pp.clinic_id = ppp.clinic_id', 'inner')
+            ->join('finances f', 'f.id = pp.finance_id AND f.clinic_id = pp.clinic_id', 'left')
+            ->join('patients p', 'p.id = pp.patient_id AND p.clinic_id = pp.clinic_id', 'left')
+            ->join('users u', \App\Models\ProviderPayoutModel::CLINIC_PROVIDER_JOIN, 'left', false)
+            ->where('ppp.clinic_id', $clinicId);
+        if ($kind === 'provider') {
+            $payoutPaymentRowsBuilder->where('pp.provider_user_id', $accountId);
+        }
+        if ($startDate !== null && $startDate !== '') {
+            $payoutPaymentRowsBuilder = $payoutPaymentRowsBuilder->where('ppp.paid_date >=', $startDate);
+        }
+        $payoutPaymentRows = $account !== null && $kind !== 'provider' ? null : $payoutPaymentRowsBuilder
+            ->where('ppp.paid_date <=', $endDate);
+
+        return [$financeRows, $invoicePaymentRows, $payoutPaymentRows];
+    }
+
+    /** Same signed inflows as ledger(), before resolving the historical unit. */
+    private function positiveEvents(int $clinic, ?string $start, string $end): \CodeIgniter\Database\BaseBuilder
+    {
+        [$direct, $payments] = $this->sources($clinic, $start, $end);
+        $normalized = FinanceBookedCurrency::normalizedUnit('booked_currency');
+        $documents = $this->db->newQuery()->fromSubquery($direct, 'd')
+            ->select("id, 0 AS source_rank, report_date, created_at, patient_id, CONVERT(payment_method USING utf8mb4) AS payment_method,
+                payment_status, CONVERT(COALESCE(transaction_id, CONCAT('F-',id)) USING utf8mb4) AS transaction_id,
+                IF(transaction_type='refund',-amount_base,amount_base) AS total_amount, {$normalized} AS booked_currency", false)
+            ->whereIn('transaction_type', ['payment','refund']);
+        $settlements = $this->db->newQuery()->fromSubquery($payments, 's')
+            ->select("id, 1 AS source_rank, payment_date, created_at, patient_id, CONVERT(payment_method USING utf8mb4) AS payment_method, NULL,
+                CONVERT(CASE WHEN finance_transaction_type='expense'
+                     THEN CONCAT(COALESCE(invoice_transaction_id,'Expense'),' / EXP-',id)
+                     ELSE CONCAT(COALESCE(invoice_transaction_id,'Invoice'),' / PMT-',id) END USING utf8mb4),
+                CASE WHEN (finance_transaction_type='expense') = (type IN ('refund','void'))
+                     THEN amount ELSE -amount END, {$normalized}", false)
+            ->where('type !=', 'adjustment');
+        return $this->db->newQuery()->fromSubquery($documents->unionAll($settlements), 'receipts')
+            ->where('total_amount >', 0);
+    }
+
+    public function receiptKeys(int $clinic, ?string $start, string $end): \CodeIgniter\Database\BaseBuilder
+    {
+        $unit = ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
+        return $this->positiveEvents($clinic, $start, $end)
+            ->where('booked_currency', $unit)
+            ->where('booked_currency !=', 'UNKNOWN');
+    }
+
+    /** Like ledger()['summary']['inflow_total'], an unresolved positive event makes the comparison unknown. */
+    public function comparisonInflow(int $clinic, string $start, string $end): ?float
+    {
+        $unit = ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
+        $groups = $this->positiveEvents($clinic, $start, $end)
+            ->select('booked_currency')->selectSum('total_amount')->groupBy('booked_currency')->get()->getResultArray();
+        $total = 0.0;
+        foreach ($groups as $row) {
+            if ($unit === 'UNKNOWN' || ProviderCurrencySummary::currency($row['booked_currency']) !== $unit) {
+                return null;
+            }
+            $total += (float) $row['total_amount'];
+        }
+        return round($total, 2);
+    }
+
+    /** Same scope as ledger(), before any LIMIT. Direct transactions precede receipts on ties. */
+    public function statementKeys(int $clinic, string $start, string $end, array $account): string
+    {
+        $this->validateAccount(...$account);
+        [$direct, $receipts, $payouts] = $this->sources($clinic, $start, $end, $account);
+        if ($payouts) {
+            return "SELECT id, provider_payout_id document_id, paid_date event_date, 2 source_rank,
+                    provider_currency unit FROM ({$payouts->getCompiledSelect()}) payout";
+        }
+
+        // Legacy direct expenses count only when no receipt supersedes their dated cash.
+        return "SELECT id, id document_id, report_date event_date, 0 source_rank, CONVERT(currency USING utf8mb4) unit
+                FROM ({$direct->getCompiledSelect()}) direct_cash
+                WHERE transaction_type <> 'expense' OR (
+                    NOT (BINARY source_entity_type <=> BINARY 'inventory_usage')
+                    AND settlement_count=0 AND ROUND(amount_paid,2)>0 AND paid_date IS NOT NULL)
+                UNION ALL SELECT id, finance_id, payment_date, 1, CONVERT(settlement_currency USING utf8mb4)
+                FROM ({$receipts->getCompiledSelect()}) receipt";
+    }
+
+    public function ledger(int $clinicId, ?string $startDate, string $endDate, ?array $account = null, ?array $keys = null): array
+    {
+        $baseCurrency = ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
+        $transferCurrency = (new FinanceBookedCurrency($this->db))->at($clinicId, 'ft.created_at');
+        $rows = [];
+        $sources = $this->sources($clinicId, $startDate, $endDate, $account);
+        $ids = [];
+        foreach ($keys ?? [] as $key) {
+            $ids[$key['source_rank']][] = (int) $key['id'];
+        }
+        $read = static function (int $rank, string $column, string $date) use ($sources, $ids, $keys): array {
+            $builder = $sources[$rank];
+            if (!$builder || ($keys !== null && empty($ids[$rank]))) {
+                return [];
+            }
+            if ($keys !== null) {
+                $builder->whereIn($column, $ids[$rank]);
+            }
+            return $builder->orderBy($date, 'DESC', false)->orderBy($column, 'DESC')->get()->getResultArray();
+        };
+        $financeRows = $read(0, 'f.id', 'report_date');
+        $invoicePaymentRows = $read(1, 'fp.id', 'fp.payment_date');
+        $payoutPaymentRows = $read(2, 'ppp.id', 'ppp.paid_date');
+
+        foreach ($financeRows as $row) {
+            $amountBase = isset($row['amount_base']) ? floatval($row['amount_base']) : 0.0;
+            $type = (string) ($row['transaction_type'] ?? '');
+            if ($type === 'expense') {
+                if ($row['source_entity_type'] === 'inventory_usage') {
+                    continue;
+                }
+                $settlementCount = (int) ($row['settlement_count'] ?? 0);
+                $legacyPaidAmount = round(floatval($row['amount_paid'] ?? 0), 2);
+                if ($settlementCount > 0 || $legacyPaidAmount <= 0 || empty($row['paid_date'])) {
+                    continue;
+                }
+                $amountBase = min($amountBase, $legacyPaidAmount);
+            }
+            $signedAmount = in_array($type, ['refund', 'expense'], true) ? -$amountBase : $amountBase;
+            $patientName = trim((string) (($row['patient_first_name'] ?? '') . ' ' . ($row['patient_last_name'] ?? '')));
+            $reportDate = (string) $row['report_date'];
+
+            $rows[] = [
+                'finance_id' => (int) ($row['id'] ?? 0),
+                'provider_payout_id' => null,
+                'id' => (int) $row['id'],
+                'patient_id' => (int) ($row['patient_id'] ?? 0),
+                'event_source' => 'direct_transaction',
+                'source_label' => 'Direct transaction',
+                'event_type' => $type,
+                'event_at' => $reportDate . ' 00:00:00',
+                'report_date' => $reportDate,
+                'created_at' => (string) ($row['created_at'] ?? ''),
+                'reference' => (string) ($row['transaction_id'] ?? ('F-' . $row['id'])),
+                'patient_label' => $patientName !== '' ? $patientName : null,
+                'patient_number' => $row['patient_number'] ?? null,
+                'counterparty' => $row['counterparty_name'] ?? null,
+                'payment_method' => $row['payment_method'] ?? null,
+                'liquidity_account' => $row['liquidity_account'] ?? null,
+                'payment_status' => $row['payment_status'] ?? null,
+                'notes' => $row['description'] ?? null,
+                'category' => $row['expense_category'] ?? null,
+                'currency' => ProviderCurrencySummary::currency($row['currency']),
+                'base_currency' => ProviderCurrencySummary::currency($row['booked_currency']),
+                'exchange_rate' => isset($row['exchange_rate']) ? (float) $row['exchange_rate'] : null,
+                'amount_original' => isset($row['amount_original']) && ($type !== 'expense' || $amountBase === (float) $row['amount_base'])
+                    ? (float) $row['amount_original'] : null,
+                'amount_base' => $amountBase,
+                'signed_amount_base' => $signedAmount,
+            ];
+        }
+
+        foreach ($invoicePaymentRows as $row) {
+            $amountBase = floatval($row['amount'] ?? 0);
+            $type = (string) ($row['type'] ?? '');
+            $financeTransactionType = (string) ($row['finance_transaction_type'] ?? 'invoice');
+            $patientName = trim((string) (($row['patient_first_name'] ?? '') . ' ' . ($row['patient_last_name'] ?? '')));
+
+            if ($financeTransactionType === 'expense') {
+                if ($type === 'adjustment') {
+                    $signedAmount = 0.0;
+                    $normalizedType = 'adjustment';
+                } elseif (in_array($type, ['refund', 'void'], true)) {
+                    $signedAmount = $amountBase;
+                    $normalizedType = 'vendor_refund';
+                } else {
+                    $signedAmount = -$amountBase;
+                    $normalizedType = 'expense';
+                }
+                $eventSource = 'expense_settlement';
+                $reference = (string) (($row['invoice_transaction_id'] ?? 'Expense') . ' / EXP-' . ($row['id'] ?? ''));
+                $counterparty = $row['counterparty_name'] ?? null;
+                $patientLabel = null;
+                $patientNumber = null;
+                $sourceLabel = in_array($type, ['refund', 'void'], true) ? 'Vendor refund' : 'Expense settlement';
+            } else {
+                if ($type === 'adjustment') {
+                    $signedAmount = 0.0;
+                    $normalizedType = 'adjustment';
+                } elseif (in_array($type, ['refund', 'void'], true)) {
+                    $signedAmount = -$amountBase;
+                    $normalizedType = $type === 'void' ? 'void' : 'refund';
+                } else {
+                    $signedAmount = $amountBase;
+                    $normalizedType = 'payment';
+                }
+                $eventSource = 'invoice_settlement';
+                $reference = (string) (($row['invoice_transaction_id'] ?? 'Invoice') . ' / PMT-' . ($row['id'] ?? ''));
+                $counterparty = null;
+                $patientLabel = $patientName !== '' ? $patientName : null;
+                $patientNumber = $row['patient_number'] ?? null;
+                $sourceLabel = 'Invoice settlement';
+            }
+
+            $rows[] = [
+                'finance_id' => (int) ($row['finance_id'] ?? 0),
+                'provider_payout_id' => null,
+                'id' => (int) $row['id'],
+                'patient_id' => (int) ($row['patient_id'] ?? 0),
+                'event_source' => $eventSource,
+                'source_label' => $sourceLabel,
+                'event_type' => $normalizedType,
+                'event_at' => ((string) ($row['payment_date'] ?? '')) . ' 00:00:00',
+                'report_date' => (string) ($row['payment_date'] ?? ''),
+                'created_at' => $row['created_at'] ?? null,
+                'reference' => $reference,
+                'patient_label' => $patientLabel,
+                'patient_number' => $patientNumber,
+                'counterparty' => $counterparty,
+                'payment_method' => $row['payment_method'] ?? null,
+                'liquidity_account' => $row['liquidity_account'] ?? null,
+                'payment_status' => null,
+                'notes' => $row['notes'] ?? null,
+                'category' => null,
+                'currency' => ProviderCurrencySummary::currency($row['settlement_currency']),
+                'base_currency' => ProviderCurrencySummary::currency($row['booked_currency']),
+                'exchange_rate' => isset($row['settlement_exchange_rate']) ? (float) $row['settlement_exchange_rate'] : null,
+                'amount_original' => isset($row['settlement_amount_original']) ? floatval($row['settlement_amount_original']) : null,
+                'amount_base' => $amountBase,
+                'signed_amount_base' => $signedAmount,
+            ];
+        }
+
+        foreach ($payoutPaymentRows as $row) {
+            $providerLabel = trim((string) (($row['provider_first_name'] ?? '') . ' ' . ($row['provider_last_name'] ?? '')));
+            if ($providerLabel === '') {
+                $providerLabel = (string) ($row['provider_name_snapshot'] ?? ('Provider #' . (string) ($row['provider_user_id'] ?? '0')));
+            }
+            $patientName = trim((string) (($row['patient_first_name'] ?? '') . ' ' . ($row['patient_last_name'] ?? '')));
+            $nativeAmount = floatval($row['amount'] ?? 0);
+            $nativeCurrency = \App\Services\ProviderCurrencySummary::currency($row['provider_currency'] ?? null);
+            $bookedCurrency = ProviderCurrencySummary::currency($row['booked_currency']);
+            $amountBase = $nativeCurrency !== 'UNKNOWN' && $nativeCurrency === $bookedCurrency ? $nativeAmount : null;
+
+            $rows[] = [
+                'finance_id' => (int) ($row['finance_id'] ?? 0),
+                'provider_payout_id' => (int) ($row['provider_payout_id'] ?? 0),
+                'id' => (int) $row['id'],
+                'patient_id' => (int) ($row['patient_id'] ?? 0),
+                'event_source' => 'provider_payout_payment',
+                'source_label' => 'Provider payout',
+                'event_type' => 'provider_payout_payment',
+                'event_at' => ((string) ($row['paid_date'] ?? '')) . ' 00:00:00',
+                'report_date' => (string) ($row['paid_date'] ?? ''),
+                'created_at' => $row['created_at'] ?? null,
+                'reference' => (string) (($row['transaction_id'] ?? 'Finance') . ' / PYP-' . ($row['id'] ?? '')),
+                'patient_label' => $patientName !== '' ? $patientName : null,
+                'patient_number' => $row['patient_number'] ?? null,
+                'counterparty' => $providerLabel,
+                'payment_method' => $row['payment_method'] ?? null,
+                'liquidity_account' => $row['liquidity_account'] ?? null,
+                'payment_status' => null,
+                'notes' => $row['notes'] ?? 'Provider payout cash payment',
+                'category' => 'provider_payout_cash',
+                'currency' => $nativeCurrency,
+                'base_currency' => $bookedCurrency,
+                'exchange_rate' => $amountBase !== null ? 1.0 : null,
+                'amount_original' => $nativeAmount,
+                'amount_base' => $amountBase,
+                'signed_amount_base' => $amountBase !== null ? -$amountBase : null,
+            ];
+        }
+
+        $transferRowsBuilder = $this->db->table('finance_liquidity_transfers ft')
+            ->select("ft.*, {$transferCurrency} AS booked_currency")
+            ->where('ft.clinic_id', $clinicId);
+        if ($startDate !== null && $startDate !== '') {
+            $transferRowsBuilder = $transferRowsBuilder->where('ft.transfer_date >=', $startDate);
+        }
+        $transferRows = $account !== null || $keys !== null ? [] : $transferRowsBuilder
+            ->where('ft.transfer_date <=', $endDate)
+            ->orderBy('ft.transfer_date', 'DESC')
+            ->orderBy('ft.id', 'DESC')
+            ->get()
+            ->getResultArray();
+
+        foreach ($transferRows as $row) {
+            $amountBase = floatval($row['amount'] ?? 0);
+            $transferDate = (string) ($row['transfer_date'] ?? '');
+            $reference = 'TRF-' . (string) ($row['id'] ?? '0');
+            $routeReference = strtoupper((string) ($row['from_account'] ?? '')) . ' -> ' . strtoupper((string) ($row['to_account'] ?? ''));
+            $label = ucfirst(str_replace('_', ' ', (string) ($row['transfer_type'] ?? 'internal_transfer')));
+
+            $rows[] = [
+                'finance_id' => !empty($row['related_finance_id']) ? (int) $row['related_finance_id'] : 0,
+                'provider_payout_id' => null,
+                'event_source' => 'liquidity_transfer',
+                'source_label' => 'Liquidity transfer',
+                'event_type' => 'transfer_out',
+                'event_at' => $transferDate . ' 00:00:00',
+                'report_date' => $transferDate,
+                'created_at' => (string) ($row['created_at'] ?? ($transferDate . ' 00:00:00')),
+                'reference' => $reference,
+                'patient_label' => null,
+                'patient_number' => null,
+                'counterparty' => $routeReference,
+                'payment_method' => null,
+                'liquidity_account' => $row['from_account'] ?? null,
+                'payment_status' => null,
+                'notes' => trim($label . ' / ' . (string) ($row['notes'] ?? '')),
+                'category' => 'transfer',
+                'currency' => ProviderCurrencySummary::currency($row['booked_currency']),
+                'base_currency' => ProviderCurrencySummary::currency($row['booked_currency']),
+                'exchange_rate' => 1.0,
+                'amount_original' => $amountBase,
+                'amount_base' => $amountBase,
+                'signed_amount_base' => -$amountBase,
+            ];
+
+            $rows[] = [
+                'finance_id' => !empty($row['related_finance_id']) ? (int) $row['related_finance_id'] : 0,
+                'provider_payout_id' => null,
+                'event_source' => 'liquidity_transfer',
+                'source_label' => 'Liquidity transfer',
+                'event_type' => 'transfer_in',
+                'event_at' => $transferDate . ' 00:00:00',
+                'report_date' => $transferDate,
+                'created_at' => (string) ($row['created_at'] ?? ($transferDate . ' 00:00:00')),
+                'reference' => $reference,
+                'patient_label' => null,
+                'patient_number' => null,
+                'counterparty' => $routeReference,
+                'payment_method' => null,
+                'liquidity_account' => $row['to_account'] ?? null,
+                'payment_status' => null,
+                'notes' => trim($label . ' / ' . (string) ($row['notes'] ?? '')),
+                'category' => 'transfer',
+                'currency' => ProviderCurrencySummary::currency($row['booked_currency']),
+                'base_currency' => ProviderCurrencySummary::currency($row['booked_currency']),
+                'exchange_rate' => 1.0,
+                'amount_original' => $amountBase,
+                'amount_base' => $amountBase,
+                'signed_amount_base' => $amountBase,
+            ];
+        }
+
+        usort($rows, static function (array $a, array $b): int {
+            return strcmp((string) ($b['event_at'] ?? ''), (string) ($a['event_at'] ?? ''));
+        });
+
+        $inflow = 0.0;
+        $outflow = 0.0;
+        $net = 0.0;
+        $operatingCount = 0;
+        $unknownIn = $unknownOut = false;
+        foreach ($rows as &$row) {
+            $sign = $row['signed_amount_base'];
+            // Conversion can be unknown even when the cash movement is certain.
+            $external = $row['event_source'] !== 'liquidity_transfer' && $row['event_type'] !== 'adjustment';
+            $payout = $row['event_source'] === 'provider_payout_payment';
+            $directionSign = $payout ? ($row['amount_original'] > 0 ? -1 : 0) : $sign;
+            $row['external_direction'] = !$external || !$directionSign ? null : ($directionSign > 0 ? 'in' : 'out');
+            if ($row['base_currency'] === 'UNKNOWN' || ($account === null && $row['base_currency'] !== $baseCurrency)) {
+                $row['amount_base'] = $row['signed_amount_base'] = null;
+            }
+            if ($row['signed_amount_base'] === null
+                && $row['event_source'] !== 'liquidity_transfer' && $row['event_type'] !== 'adjustment') {
+                $unknownIn = $unknownIn || $sign > 0;
+                $unknownOut = $unknownOut || $sign < 0 || $row['event_source'] === 'provider_payout_payment';
+            }
+        }
+        unset($row);
+        if ($keys !== null) {
+            if (count($rows) !== count($keys)) {
+                throw new \RuntimeException('Statement event count changed.');
+            }
+            return ['rows' => $rows];
+        }
+        $unconverted = array_filter($rows, static fn(array $r): bool => $r['event_source'] === 'provider_payout_payment' && $r['amount_base'] === null);
+        $nativeCash = \App\Services\ProviderCurrencySummary::summarize([], array_map(static fn(array $r): array => ['currency' => $r['currency'], 'amount' => $r['amount_original']], array_values(array_filter($rows, static fn(array $r): bool => ($r['event_source'] ?? '') === 'provider_payout_payment'))));
+        foreach ($rows as $row) {
+            $eventType = (string) ($row['event_type'] ?? '');
+            $eventSource = (string) ($row['event_source'] ?? '');
+            if ($eventSource === 'liquidity_transfer' || in_array($eventType, ['transfer_in', 'transfer_out', 'adjustment'], true)) {
+                continue;
+            }
+            $operatingCount++;
+            $signed = floatval($row['signed_amount_base'] ?? 0);
+            $net += $signed;
+            if ($signed >= 0) {
+                $inflow += $signed;
+            } else {
+                $outflow += abs($signed);
+            }
+        }
+
+        $treasuryRows = array_values(array_filter($rows, static fn(array $row): bool => !empty($row['liquidity_account'])));
+
+        $undatedAccounts = $this->undatedExpenseAccounts($clinicId, $account, '');
+
+        return [
+            'rows' => $rows,
+            'treasury_rows' => $treasuryRows,
+            'summary' => [
+                'count' => $operatingCount,
+                'inflow_total' => $unknownIn ? null : $inflow,
+                'outflow_total' => $unknownOut || $undatedAccounts ? null : $outflow,
+                'booked_currency_unavailable' => $unknownIn || $unknownOut,
+                'undated_expense_cash' => $undatedAccounts !== [],
+                'undated_expense_accounts' => $undatedAccounts,
+                'provider_currency_unavailable' => (bool) $unconverted,
+                'provider_cash_currency_buckets' => $nativeCash['currency_buckets'],
+                'net_total' => $unknownIn || $unknownOut || $undatedAccounts ? null : $net,
+            ],
+        ];
+    }
+}

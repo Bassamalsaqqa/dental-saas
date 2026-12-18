@@ -210,7 +210,7 @@ class Foundation extends Controller
             }
             return $summary;
         } catch (\Throwable $e) {
-            log_message('error', 'App API permission summary failed: ' . $e->getMessage());
+            log_message('error', 'app_api_permission_summary_failed');
             return [];
         }
     }
@@ -234,7 +234,7 @@ class Foundation extends Controller
 
             return json_decode((string) ($plan['features_json'] ?? '{}'), true) ?: [];
         } catch (\Throwable $e) {
-            log_message('error', 'App API feature summary failed: ' . $e->getMessage());
+            log_message('error', 'app_api_feature_summary_failed');
             return [];
         }
     }

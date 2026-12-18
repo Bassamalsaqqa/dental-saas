@@ -1,0 +1,886 @@
+{
+  "status": "SURGICAL_CORRECTIONS_LOCALLY_VERIFIED_PENDING_INDEPENDENT_ACCEPTANCE",
+  "owner_visual_anchor": {
+    "commit": "99c9ecbc9d87311d887fcc81c138f42fc4a03af4",
+    "tree": "6f891257a86df54ac31e345fc5dab8565c04a047",
+    "gallery": "C:/Users/bassa/AppData/Local/Temp/denta-ui-v3-20261023/studio-round4/index.html",
+    "accepted_scope": "Dashboard and surrounding frame only; other V3/V4 frontend work rejected"
+  },
+  "verified_remote_release": {
+    "commit": "89352fd20e0d5166e81f631cb743bead1f596a68",
+    "tree": "71fcf67a0def31a99619437169a58ddfabc7b141",
+    "branch": "release/production-20261017",
+    "checked_at": "2026-10-25T18:26:48.048380+00:00"
+  },
+  "current_remote_feature_head": "9bf062251ae7ad0a368630313fe587f04b97361a",
+  "historical_pr21": {
+    "head": "a09a9330fc633b5e35c1cbfb8e6803ce387c930a",
+    "state": "OPEN_DRAFT",
+    "branch": "feature/warm-clinical-v3-20261023",
+    "approved_proof_present": false
+  },
+  "approved_transfer_paths": {
+    ".impeccable/design.json": {
+      "git_blob": "9b7dfd0d0b21a411e7f29a6e2edb4c8ac5ae7e5f",
+      "sha256_git_bytes": "647590bc2c98ec2abf4ec030f9f32370d2c9155074ba025ae3b9856c69d7a7c8"
+    },
+    "DESIGN.md": {
+      "git_blob": "78b48f44b20fa439ef7b3d9f35ffa110c82d1884",
+      "sha256_git_bytes": "f86501993064c880586d1a53298201fd2ef5a743007a819aaeaa8cab8a15431a"
+    },
+    "app/Language/ar/Studio.php": {
+      "git_blob": "3478889014181797c08fff2119175f32df9da63b",
+      "sha256_git_bytes": "9d86258630bf378f409e6c87f9e54b3c04562145f0f07fd3ea82429a56a5fb1f"
+    },
+    "app/Language/en/Studio.php": {
+      "git_blob": "5fd692fd794b443440e5e67633f998d28a06c5cc",
+      "sha256_git_bytes": "c962fb7f28628d1b5cbf5bdfe9131794f91c1b63f9b301c418c54eb1b8c9fc73"
+    },
+    "app/Views/dashboard/index.php": {
+      "git_blob": "b95497f87ff65e08917a2b6e022597c63a376d46",
+      "sha256_git_bytes": "0b5bbf5cf2ae51ea1b899469d3b77b6f62afc6d7cb947c3ec86265c8b320cf5d"
+    },
+    "app/Views/layouts/partials/studio_icons.php": {
+      "git_blob": "71c03803eb6697883361b17b1a61e0e6bbefc9c8",
+      "sha256_git_bytes": "a9d986067059adb27ca522d656b6f9e7e516a46c10f7020152db861bc896ad74"
+    },
+    "app/Views/layouts/studio.php": {
+      "git_blob": "f32bc3820f480386d05375bf62d65b699512f03d",
+      "sha256_git_bytes": "62945488162e7f6947be90b95f75a13f72e22b32dbc945496709837b9c955d35"
+    },
+    "public/assets/css/studio.css": {
+      "git_blob": "c642f0c73a7e566db3216db63ac496cbf563a556",
+      "sha256_git_bytes": "eeedccba72ed723aa0cca44f64a24ae793d88d4bf6cd11d65635290a10d91025"
+    },
+    "public/assets/js/studio.js": {
+      "git_blob": "98bdf2ea8569ea6db087b9d3697260274c5adf93",
+      "sha256_git_bytes": "affe62238835b8c833d19a8848df89d45eab71c4c156b3cf8c3733aa2b39287a"
+    }
+  },
+  "dependency_closure_review": [
+    "page_context.php and view_permissions.php independently verified as nonvisual presentation dependencies",
+    "V4.skip removed; Studio.skip present in EN/AR",
+    "Approved dashboard preserved after clean transfer: 41 browser checks passed"
+  ],
+  "next_step": "Independent exact-head clinical/backend correction review of draft PR21; no merge/deploy. Retain Owner visual/policy and disclosed untested gates.",
+  "feature_policy": "All optional production features remain OFF. No backend/schema/dependency/production changes.",
+  "execution_protocol": "Read docs/UI_REBUILD_EXECUTION.md and DESIGN.md; update coverage and exact source/evidence checkpoint after each internal batch.",
+  "protected_baseline_git_objects": {
+    "covered_file_count": 1006,
+    "objects": {
+      "app/Controllers": "9d69bfdcac7aa7244287faf81c9ce22868b23a1c",
+      "app/Models": "fe671e07fdd00ba152c0ed97e933f89a3c3cbacf",
+      "app/Services": "ff12a68669de7ee825e3833b311b8c53b7199a39",
+      "app/Config": "ad41341d6f2b1a11855f23fd754bf5122a5e60a3",
+      "app/Database": "8f4fefb1a81cc65d66936b8afbbbdc28930e35db",
+      "system": "d53d0fee9effa65803092c6f9868c45aef759513",
+      "app/Views/odontogram": "e238d5e08cd35b37abe430cb5b0f866530daf3bf",
+      "composer.json": "5ebbaed729992ec1e50beecde9ee08ffbcaa7f88",
+      "composer.lock": "c18c3f99df8b4bd255024b17ede07d29694f2b88",
+      "package.json": "5979c69cf196307d5e6ed1b0e8306ecaa41d38e2",
+      "package-lock.json": "81f23980ec3859a6610646ab23ea222cefcfdd17",
+      "LICENSE": "fd7fc9c62d782f1448ba097855502030db3e15aa",
+      "THIRD_PARTY_NOTICES.md": "5d2ad3d0184b04cff099647309894b3d900b0ebd"
+    },
+    "rule": "Directory tree IDs also catch additions/deletions; fail closed on any unapproved difference."
+  },
+  "governance_transfer_paths": [
+    "AGENTS.md",
+    "docs/UI_REBUILD_EXECUTION.md",
+    "docs/UI_REBUILD_COVERAGE.csv",
+    "docs/UI_REBUILD_LOCK.json"
+  ],
+  "active_branch": "feature/denta-ui-approved-system",
+  "clean_transition": {
+    "commit": "503f052f919548edbc9b6f1209edc72505bd67c0",
+    "parent": "89352fd20e0d5166e81f631cb743bead1f596a68",
+    "cleanup_checkpoint": "f555c76fe5f44a4938020d94f4fbc6b137a1d04b",
+    "evidence": "../manual-cleanup/clean-transition.json",
+    "rejected_ancestry_included": false
+  },
+  "latest_acceptance": {
+    "source_checkpoint": "Current containing commit; completed interactive-workspace pass, Owner visual acceptance pending",
+    "form_visual_checks": "../clean-foundation/registration-acceptance.json (36/36)",
+    "routed_checks": "../clean-foundation/registration-submit.json: historical 13 passes and baseline validation failure, superseded for validation only by registration-validation-fixed.json",
+    "baseline_failure_trace": "../validation-closure-paths.json",
+    "captures": "../clean-foundation",
+    "synthetic_new_patient_ids": [
+      16,
+      17
+    ],
+    "protected_source": "Run php scripts/ci/frontend_rebuild_guard.php; no production, migrations or feature activation",
+    "external_review": "Final exact-head review to be requested on published PR21; no approval claimed",
+    "validation_correction": "../clean-foundation/registration-validation-fixed.json: 15/15; existing synthetic patient query snapshots identical; no new records",
+    "registration_refinement": "../registration-refined/acceptance.json: 46/46 field-contract, responsive, compact sizing and canonical toggles; no submissions or DB mutations",
+    "registration_arrangement": "../registration-refined/arrangement-acceptance.json: 6/6; cards and each adaptive field row fill available width, EN/AR 1586/1366/900/390; source-only presentation change",
+    "patient_edit": "../patient-edit/acceptance.json: 44/44, new dedicated synthetic fixture 18 only; preexisting patients identical; generic server validation-return limitation remains",
+    "reorder": "../reorder-workspace/acceptance.json: 42/42, new synthetic reorder 1 only; inventory snapshots identical; no messages/stock receipts",
+    "patient_inventory_batch": {
+      "evidence": "../directory-item-batch/acceptance.json; extra-acceptance.json; export-acceptance.json; final-visual.json",
+      "scope": "Patient registry; inventory index/create/edit/show; new item 2 and new supplier only for successful mutation tests. All checked preexisting clinical/financial/patient/inventory rows preserved. No production access.",
+      "verification": "62 canonical list/form/stock checks; 22 validation/security/responsive checks; 8 export checks. Initial duplicate dialog IDs corrected; accepted prefix evidence reused, unfinished stock acceptance resumed on the same synthetic fixture.",
+      "visual_status": "Rendered EN/AR desktop/mobile; Codex inspected captures, Owner acceptance pending. Not whole-app completion.",
+      "limitations": [
+        "Existing patient status filter has no backend implementation; no nonfunctional filter is shown.",
+        "Table exports are explicitly current-page only; browser Print / save PDF preserves actual AR fonts without a duplicate PDF runtime.",
+        "Item receipt retains the existing ILS batch currency behavior. No new costing policy.",
+        "Existing stock history is bounded by controller to 100 movements / 50 batches; no new silent limit introduced.",
+        "Unrebuilt destinations intentionally retain baseline appearance.",
+        "Server queries remain high; only view permission memoization/asset reductions applied.",
+        "Legacy internal endpoints still hardcode dollar decoration. These rebuilt stock/usage views apply the existing clinic-base currency symbol/position only, without altering amounts; API producer cleanup remains outside presentation scope."
+      ]
+    }
+  },
+  "authorized_backend_exceptions": {
+    "app/Controllers/Patient.php": {
+      "baseline_git_blob": "457c7f0e2fa2dd87ca980ff1f593bd7c819a048b",
+      "approved_git_blob": "6046c4d0474e0ac5e83d5f53b7340b7c927cda98",
+      "authorization": "Owner authorized narrow patient registration validation-return fix in conversation on 2026-10-25.",
+      "scope": "Remove only Patient::store full Validation-object flash; preserve existing scalar errors, old input, validation rules and all mutations."
+    },
+    "app/Views/odontogram/index.php": {
+      "baseline_git_blob": "d9d44eeab34b89dfa01e3b0353a89de4c3b2403c",
+      "approved_git_blob": "945f859f2b4e2bb4584c80d43321647b34cf7ef9",
+      "authorization": "Owner 2026-10-27 explicitly authorized presentation markup only and confirmed always authorized. Native SVG, clinical chart JavaScript, algorithms, snapshots, fields and records remain protected.",
+      "scope": "Surrounding Studio presentation and localized controls; directory uses unchanged read-only tenant endpoint/full canonical registration; no clinical or backend behavior change."
+    },
+    "app/Views/odontogram/list.php": {
+      "baseline_git_blob": "afd10ae0b873cd9710917f8cfe14fd9fa7f632a0",
+      "approved_git_blob": "bc9e6697e410c100fdba7e9bdeedc43eddfce0a4",
+      "authorization": "Owner 2026-10-27 explicitly authorized presentation markup only and confirmed always authorized. Native SVG, clinical chart JavaScript, algorithms, snapshots, fields and records remain protected.",
+      "scope": "Surrounding Studio presentation and localized controls; directory uses unchanged read-only tenant endpoint/full canonical registration; no clinical or backend behavior change."
+    },
+    "app/Controllers/TreatmentContracts.php": {
+      "authorization": "Owner 2026-10-27 surgical correction A: preserve draft item identities; explicit removal, stale/incomplete submission checks under existing signing lock. No signed evidence or billing policy changes.",
+      "baseline_git_blob": "2964fe9378dbc5e1d2fb2ab745888aecc172d857",
+      "approved_git_blob": "5f6e870489f04162d9ca62fe4c2e0ab90cf6f4cb"
+    },
+    "app/Controllers/Examination.php": {
+      "authorization": "Owner 2026-10-27 surgical correction C: examination narrative/audit/snapshot atomicity, shared edit/completion/sign serialization and locked signed-delete recheck. No clinical policy, schema or evidence rewrite. Strict snapshot persistence is opt-in only for authorized examination paths.",
+      "baseline_git_blob": "dcb806b764c7cce3f9d63e163b066e0d5e094ec7",
+      "approved_git_blob": "24a842a781a6597aab53f2c850f212ff5faef6e1"
+    },
+    "app/Services/ExaminationNoteGovernanceService.php": {
+      "authorization": "Owner 2026-10-27 surgical correction C: examination narrative/audit/snapshot atomicity, shared edit/completion/sign serialization and locked signed-delete recheck. No clinical policy, schema or evidence rewrite. Strict snapshot persistence is opt-in only for authorized examination paths.",
+      "baseline_git_blob": "c16e43d1400758e31ff5eb548e0008383fe04f37",
+      "approved_git_blob": "cbb09b9b416a2fbaaa6d48031e956c87f6c6f6ca"
+    },
+    "app/Services/OdontogramSnapshotService.php": {
+      "authorization": "Owner 2026-10-27 surgical correction C: examination narrative/audit/snapshot atomicity, shared edit/completion/sign serialization and locked signed-delete recheck. No clinical policy, schema or evidence rewrite. Strict snapshot persistence is opt-in only for authorized examination paths.",
+      "baseline_git_blob": "44c27c7fd0db9f2356c6544904827528fb18241c",
+      "approved_git_blob": "6b5dd900889d274643158355dd27d884cf90fad8"
+    }
+  },
+  "owner_registration_acceptance": "2026-10-25: generally accepted with required full-workspace card width; field sizing must not constrain the containing form. Cumulative Owner notes are authoritative in DESIGN.md.",
+  "owner_accepted_workspaces": {
+    "patient_edit": "c3ff655e5b57d49258beeb12d603aca13c158621",
+    "inventory_reorder": "c3ff655e5b57d49258beeb12d603aca13c158621"
+  },
+  "agy_registry_concept": "Owner discarded the external concept. Verified the five concept/capture files absent; only baseline.json, brief.md and codex-continuation.json remain. No AGY design code integrated; no automatic delegation.",
+  "owner_twenty_page_batch": {
+    "authorization": "Owner 2026-10-25 requested 20 connected pages in one unattended pass, one combined visual review; no backend/schema/production changes.",
+    "routes": [
+      "patients",
+      "inventory",
+      "inventory/create",
+      "inventory/{id}/edit",
+      "inventory/{id}",
+      "inventory/expired",
+      "inventory/low-stock",
+      "inventory/movements",
+      "inventory/templates",
+      "inventory/usage",
+      "inventory/usage-history",
+      "inventory/suppliers/{id}",
+      "appointments (daily and all states)",
+      "appointment/create",
+      "appointment/{id}/edit",
+      "appointment/{id}",
+      "prescriptions",
+      "prescription/create",
+      "prescription/{id}/edit",
+      "prescription/{id}"
+    ],
+    "state": "IMPLEMENTED_AND_LOCALLY_VERIFIED_AWAITING_OWNER_VISUAL_REVIEW",
+    "excluded": "Calendar, native odontogram, signed/legal print templates, and unrelated application modules are preserved, not claimed rebuilt.",
+    "functional_evidence": [
+      "../directory-item-batch/connected-acceptance.json (36/36)",
+      "../directory-item-batch/connected-extra-acceptance.json (18/18)",
+      "../twenty-page-review/table-acceptance.json (19/19)",
+      "../twenty-page-review/bounded-history-acceptance.json (12/12; no deletions)"
+    ],
+    "final_corrections": "Usage history retains existing bounded endpoint; full immutable usage items in real detail dialog. Existing appointment delete capability preserved behind permission and confirmation. Known clinic-base price strings use configured currency decoration without changing digits/FX/accounting.",
+    "gallery": "C:/Users/bassa/AppData/Local/Temp/denta-ui-v3-20261023/twenty-page-review/index.html",
+    "visual_evidence": "80 EN/AR desktop/mobile actual CI4 captures; 20 release comparisons; populated synthetic dayboard date is explicitly selected; ledger arrow glyph removed; CSS/JS public asset hashes match source.",
+    "review_status": "Codex source/visual review and focused local acceptance complete for these twenty pages. Owner visual approval outstanding. No external exact-head review claimed, no GitHub PR update or production release.",
+    "asset_evidence": "../twenty-page-review/asset-acceptance.json: 24/24, 16 served assets byte-identical"
+  },
+  "management_access_batch": {
+    "base_commit": "0e805c2d8fe3964e03b70cdde8bd23f93a0d1338",
+    "state": "LOCALLY_IMPLEMENTED_AND_FOCUSED_ACCEPTANCE__OWNER_VISUAL_APPROVAL_PENDING",
+    "page_count": 20,
+    "view_count": 24,
+    "paths": [
+      "app/Views/activity_log/index.php",
+      "app/Views/auth/change_password.php",
+      "app/Views/auth/forgot_password.php",
+      "app/Views/auth/login.php",
+      "app/Views/auth/reset_password.php",
+      "app/Views/clinic/no_clinic.php",
+      "app/Views/clinic/select.php",
+      "app/Views/control_plane/entry.php",
+      "app/Views/control_plane/plan_form.php",
+      "app/Views/control_plane/plans.php",
+      "app/Views/profile/index.php",
+      "app/Views/roles/create.php",
+      "app/Views/roles/edit.php",
+      "app/Views/roles/index.php",
+      "app/Views/users/change_password.php",
+      "app/Views/users/create.php",
+      "app/Views/users/edit.php",
+      "app/Views/users/index.php",
+      "app/Views/users/show.php",
+      "app/Views/layouts/studio_access.php",
+      "app/Views/layouts/studio_control_plane.php",
+      "app/Views/roles/partials/studio_form.php",
+      "app/Views/users/partials/studio_action_dialog.php",
+      "app/Views/users/partials/studio_form.php"
+    ],
+    "gallery": "C:/Users/bassa/AppData/Local/Temp/denta-ui-v3-20261023/management-review/index.html",
+    "evidence": [
+      "../management-review/acceptance.json",
+      "../management-review/extended-acceptance.json",
+      "../management-review/fixture-acceptance.json",
+      "../management-review/fixture-preservation.json"
+    ],
+    "boundaries": "No backend, routes, schema, production, dependency or feature-switch edits. A dedicated local synthetic actor and new financial DTO fixtures were appended only on verified 3307; original rows preserved before commit. Existing users login metadata may change normally during authenticated tests. No new runtime source permission capability.",
+    "limitations": [
+      "Actual /notifications is a Settings communications/alerts redirect; standalone notification view was restored and unused new JS removed. Active settings is still pending.",
+      "Control Plane Studio shell is used only by rebuilt role/plan pages; other CP views remain explicitly unreconstructed.",
+      "Provider allocations are the existing up-to-25 projection; payment history is the existing up-to-50 projection, both now explicitly labelled. No claim of full-history query redesign.",
+      "Payout request serialization and fail-closed UI verified with intercepted responses; no payout history modified. Existing canonical finance services are unchanged.",
+      "No external review or Owner acceptance claimed. No remote update or deployment.",
+      "Actual user creation reaches the existing fixture plan quota; values/errors preserved, no quota bypass. Successful new-account creation is not claimed. Equivalent clinic-role POST passed."
+    ],
+    "next": "Rebuild actual Settings/Communications and associated forms, then continue clinical, money, calendar/kiosk and remaining CP. No interim Owner approval needed.",
+    "final_evidence": [
+      "../management-review/final-acceptance.json (101 observations, including preserved successful prefix)",
+      "../management-review/fixture-acceptance.json (45 observations; requests intercepted for payouts)",
+      "../management-review/gallery-final.json (12 checks)",
+      "../management-review/final-fixture-preservation.json (4 owned payouts unchanged; 0 unexpected accounts)"
+    ],
+    "review_portal": "C:/Users/bassa/AppData/Local/Temp/denta-ui-v3-20261023/review-all/index.html"
+  },
+  "attention_pilot": {
+    "base": "0c8c7338dc1bcb056a5296e64a3d3a581de42436",
+    "route": "inventory",
+    "target": "app/Views/inventory/index.php",
+    "scope": "Owner authorized application-wide continuation; former single-page restriction superseded. Work remains incomplete outside recorded coverage.",
+    "rework_required_after_review": [
+      "app/Views/appointment/show.php",
+      "app/Views/inventory/show.php",
+      "app/Views/prescription/show.php",
+      "app/Views/users/index.php"
+    ],
+    "evidence": "../attention-pilot/index.html; acceptance.json; confirmation.json",
+    "actual_load_failure": "Remote jQuery/DataTables scripts were blocked in the verification browser while both inventory endpoints returned valid HTTP200 JSON. Inventory now has a local vanilla client; other shared directory pages are untouched.",
+    "protected_source_changed": false,
+    "owner_review": "DIRECTION_ACCEPTED_WITH_FIXED_GRID_AND_COMPACT_COUNTS_CORRECTIONS",
+    "new_runtime_dependencies": 0,
+    "inventory_mutations_executed": 0,
+    "research": [
+      "https://www.carbondesignsystem.com/building-blocks/core/components/data-table/guidelines",
+      "https://design-system.service.gov.uk/components/task-list/",
+      "https://design-system.service.gov.uk/components/tag/"
+    ]
+  },
+  "accepted_system_rollout": {
+    "base": "e003cb2ccbf57db412fe9ab170637aaf7f1a472c",
+    "theme_source": "public/assets/css/studio-theme.css",
+    "theme_settings_implemented": false,
+    "presets_implemented": false,
+    "table_contract": "Fixed content-sized columns, uniform 96px data rows, contained RTL/LTR scrolling, full-value reader, native row controls",
+    "evidence": "../accepted-rollout/index.html",
+    "business_record_mutations": 0,
+    "production_contacted": false,
+    "backend_changes": false,
+    "remaining_scope": "Patient clinical workspace, clinical details, contracts, finance, reports, settings, calendars, kiosk and remaining Control Plane pages need source composition/review; no completion claim."
+  },
+  "settings_clinical_reporting_rollout": {
+    "base": "9d744ab23e6a93c4bbe5a84d08438c6b4b7354d3",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\settings-rebuild\\index.html",
+    "evidence": [
+      "first-pass.json",
+      "focused-acceptance.json",
+      "report-failure.json (successful observations only; export failure corrected in context interception)",
+      "transfer-export-acceptance.json",
+      "final-confirmation.json",
+      "source-size.json"
+    ],
+    "views": [
+      "app/Views/examination/partials/clinical_note_governance.php",
+      "app/Views/examination/show.php",
+      "app/Views/finance/transfers.php",
+      "app/Views/reports/content.php",
+      "app/Views/reports/index.php",
+      "app/Views/settings/index.php",
+      "app/Views/settings/partials/backup.php",
+      "app/Views/settings/partials/clinic.php",
+      "app/Views/settings/partials/communications/alerts.php",
+      "app/Views/settings/partials/communications/channels.php",
+      "app/Views/settings/partials/communications/email.php",
+      "app/Views/settings/partials/communications/sms.php",
+      "app/Views/settings/partials/communications/whatsapp.php",
+      "app/Views/settings/partials/hours.php",
+      "app/Views/settings/partials/kiosk.php",
+      "app/Views/settings/partials/provider_schedules.php",
+      "app/Views/settings/partials/subscription.php",
+      "app/Views/settings/partials/system.php",
+      "app/Views/settings/schedule_impact_preview.php",
+      "app/Views/settings/schedule_impact_report.php",
+      "app/Views/treatment/show.php",
+      "app/Views/components/studio_money_trail.php",
+      "app/Views/settings/partials/studio_impact_rows.php",
+      "app/Views/settings/partials/studio_proposed_schedule.php"
+    ],
+    "next": "Continue remaining finance/calendar, clinical workspace/contracts, kiosk and platform views. See honest coverage ledger; not complete.",
+    "boundaries": "Production, original checkout, database schema, backend, feature switches, signed/print evidence and odontogram unchanged. Synthetic browser tests only. No source push, merge or deployment."
+  },
+  "task_architecture_money_rollout": {
+    "base": "5a32c380b01effb73600843a1119f4af32a0aa1d",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\money-workspace\\index.html",
+    "views": [
+      "app/Views/finance/create.php",
+      "app/Views/finance/edit.php",
+      "app/Views/finance/expense_create.php",
+      "app/Views/finance/expense_edit.php",
+      "app/Views/finance/index.php",
+      "app/Views/finance/payables.php",
+      "app/Views/finance/payouts.php",
+      "app/Views/finance/reports.php",
+      "app/Views/finance/transfers.php",
+      "app/Views/layouts/studio.php",
+      "app/Views/providers/index.php",
+      "app/Views/reports/content.php",
+      "app/Views/components/studio_money_config.php",
+      "app/Views/components/studio_money_drawer.php",
+      "app/Views/components/studio_money_table.php",
+      "app/Views/components/studio_workflow_navigation.php",
+      "app/Views/finance/partials/studio_analysis_ledger.php",
+      "app/Views/finance/partials/studio_charge_picker.php",
+      "app/Views/finance/partials/studio_provider_allocations.php",
+      "app/Views/finance/partials/studio_transaction_form.php"
+    ],
+    "decisions": "Task architecture and old workflows are explicitly open to replacement. Money ledger, shared Analysis, Partners/provider balance context. No silent removal of accounting capabilities.",
+    "evidence": [
+      "acceptance.json",
+      "analysis-acceptance.json",
+      "interaction-acceptance.json",
+      "entry-acceptance.json",
+      "preservation-result.json",
+      "source-size.json"
+    ],
+    "remaining": "Financial record detail, calendar, patient clinical workspace/contracts, kiosk and outstanding platform surfaces still tracked. No full-application completion claim."
+  },
+  "calendar_rollout": {
+    "base": "0b6826d4258448648a30b434e3bbc81ef16ed8b3",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\calendar-workspace\\index.html",
+    "browser_checks": 22,
+    "presenter_checks": 20,
+    "captures": 7,
+    "remaining": "Finance detail, patient workspace/contracts, kiosk and outstanding platform views; campaign not complete.",
+    "boundaries": "No backend/schema/dependency/feature activation; scheduling OFF. Native signed/print/odontogram preserved."
+  },
+  "platform_task_rollout": {
+    "base": "7de03cd786c78a868a2e8b640b04e52bd9991265",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\platform-workspace\\index.html",
+    "actual_route_checks": 72,
+    "actual_captures": 22,
+    "visual_confirmations": 8,
+    "pure_request_projection_checks": 2,
+    "request_browser_fixture_checks": 21,
+    "preservation_tables": 11,
+    "known_issue": "Existing database health probe calls unavailable ClinicModel::withoutTenantScope(); displayed as inconclusive failure, not fixed or hidden.",
+    "remaining": "Platform clinic/user/detail/onboarding/billing/settings/communications plus outstanding tenant clinical/finance/kiosk surfaces. Campaign incomplete."
+  },
+  "platform_directory_rollout": {
+    "base": "3b2a467e67733cf45fceb191937040f7f6e19e3a",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\platform-directories\\index.html",
+    "initial_browser_checks": 47,
+    "scoped_confirmation_observations": 18,
+    "business_mutations": 0,
+    "remaining": "Platform detail/onboarding/billing/settings/communications and tenant clinical/financial/kiosk surfaces remain pending. No full application completion."
+  },
+  "platform_billing_rollout": {
+    "base": "803477c",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\platform-billing\\index.html",
+    "actual_checks": 28,
+    "form_confirmation_observations": 10,
+    "pure_detail_checks": 6,
+    "detail_browser_observations": 49,
+    "limitations": "Zero existing synthetic invoice detail rows: populated detail states presenter-only. Existing backend payment/deletion/numbering/mixed-currency concerns not certified or corrected.",
+    "remaining": "Platform clinic/user detail, onboarding/settings/WhatsApp, tenant clinical workspace/contracts/financial detail and kiosk remain."
+  },
+  "platform_onboarding_rollout": {
+    "base": "b9c56629b06cfef3af0dba5d9de77f6e347561a8",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\platform-onboarding\\index.html",
+    "functional_checks": 22,
+    "capture_confirmation_observations": 17,
+    "mutations": 0,
+    "remaining": "Platform settings/communication/detail views plus tenant clinical workspace/contracts/finance detail/kiosk remain."
+  },
+  "platform_account_rollout": {
+    "base": "2a473f3",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\platform-accounts\\index.html",
+    "actual_browser_observations": 28,
+    "scoped_confirmation_observations": 11,
+    "pure_state_presenter_checks": 42,
+    "preservation_tables": 11,
+    "mutations": 0,
+    "remaining": "Clinic detail, platform settings/communications and tenant clinical/finance detail/contracts/kiosk remain incomplete."
+  },
+  "platform_settings_rollout": {
+    "base": "f79df38217996594bf789232b4b272398dbcdd83",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\platform-settings\\index.html",
+    "actual_browser_observations": 67,
+    "scoped_confirmation_observations": 26,
+    "rendered_form_contracts_equal": 12,
+    "preservation_tables": 11,
+    "configuration_mutations": 0,
+    "remaining": "Clinic detail, platform WhatsApp operations and tenant clinical/finance detail/contracts/kiosk remain unfinished."
+  },
+  "email_route_reconciliation": {
+    "status": "EXISTING_REDIRECT_VERIFIED_SHARED_EDITOR_ENHANCED",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\platform-email\\index.html",
+    "actual_checks": 24,
+    "pure_presenter_checks": 12,
+    "standalone_template": "preserved unchanged; current GET route redirects to shared settings workspace",
+    "next": "Inspect full clinic detail admin/subscription/WhatsApp contracts before rebuilding; preserve all expected-admin and subscription stale-state inputs."
+  },
+  "clinic_detail_rollout": {
+    "base": "e18594fa1ec4092540a35d046a5fd7607d78217b",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\platform-clinic\\index.html",
+    "actual_checks": 40,
+    "presenter_checks": 74,
+    "equal_form_contracts": 12,
+    "preserved_tables": 11,
+    "business_posts": 0,
+    "next": "Platform WhatsApp operations; then remaining tenant clinical/finance/contracts/kiosk. All ledger states remain evidence bounded."
+  },
+  "messaging_operations_rollout": {
+    "base": "41a6f2d",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\platform-whatsapp\\index.html",
+    "actual_checks": 57,
+    "confirmation_checks": 9,
+    "pure_presenter_checks": 12,
+    "fixture_browser_checks": 17,
+    "message_sends": 0,
+    "preserved_tables": 11,
+    "next": "Kiosk and remaining clinical/finance/contract workspaces; reconcile actual reachability before touching legacy files."
+  },
+  "kiosk_rollout": {
+    "base": "ee21e1c",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\kiosk-workspace\\index.html",
+    "actual_checks": 32,
+    "confirmation_checks": 9,
+    "presenter_checks": 32,
+    "fixture_browser_checks": 37,
+    "all_baseline_forms_equal": 3,
+    "native_signing_tail_byte_identical": true,
+    "clinical_mutations": 0,
+    "preserved_tables": 11,
+    "next": "Remaining tenant clinical patient/finance detail and contract workspaces. Reconcile unused/demo/print exceptions separately, no blanket completion."
+  },
+  "contract_review_rollout": {
+    "base": "4adc9a5",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\contract-review\\index.html",
+    "actual_checks": 18,
+    "pure_presenter_checks": 40,
+    "fixture_browser_checks": 29,
+    "native_signature_script_byte_identical": true,
+    "clinical_mutations": 0,
+    "remaining": "Contract create/edit; patient clinical workspace and finance detail plus remaining reachable flows."
+  },
+  "contract_builder_rollout": {
+    "base": "e2f5a33",
+    "status": "PRESENTATION_IMPLEMENTED_WITH_EXISTING_WORKFLOW_LIMITATION",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\contract-builder\\index.html",
+    "actual_checks": 47,
+    "final_checks": 31,
+    "native_functions_byte_identical": 16,
+    "business_posts": 0,
+    "preserved_tables": 11,
+    "material_issue": "Baseline and candidate initialItems1 -> rendered_items0 during original draft initialization. Warning visible; no save or financial/clinical logic change. Not production certified.",
+    "next": "Continue patient clinical workspace and finance detail; no blanket app completion or deployment."
+  },
+  "finance_record_rollout": {
+    "base": "75d42e1",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\finance-record\\index.html",
+    "original_finance_script_byte_identical": true,
+    "original_calculation_setup_byte_identical": true,
+    "original_script_sha256": "20ee0e3e3004caf252095c8fb37bd357a8467ebe7875c9745bc664c3a0aa6c75",
+    "form_contracts_equal": 2,
+    "business_tables_unchanged": 11,
+    "intercepted_posts": 2,
+    "actual_checks": 41,
+    "presenter_checks": 60,
+    "fixture_browser_checks": 41,
+    "existing_limitations": "161 queries in one local sample; native browser confirm/prompt preserved; no DB settlement mutation or new financial-correctness claim",
+    "next": "Remaining patient clinical workspace, notification delivery ledger and reachability reconciliation. No blanket app completion."
+  },
+  "notification_ledger_rollout": {
+    "base": "f90c0c3",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\notification-ledger\\index.html",
+    "actual_checks": 27,
+    "presenter_checks": 28,
+    "fixture_browser_checks": 31,
+    "actual_notification_mutations": 0,
+    "intercepted_retry_fixture": 1,
+    "business_tables_unchanged": 11,
+    "limitations": "125 queries single sample; retry reuses saved payload, no regeneration or new idempotency policy added. Existing backend unchanged."
+  },
+  "patient_workspace_rollout": {
+    "base": "067dd6e",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\patient-workspace\\index.html",
+    "initial_checks": 55,
+    "final_checks": 61,
+    "patient_owned_forms_equal": 7,
+    "old_shell_global_forms_replaced_by_accepted_native_routes": 2,
+    "native_page_script_byte_identical": true,
+    "canonical_setup_byte_identical": true,
+    "business_tables_unchanged": 11,
+    "business_mutations": 0,
+    "performance_limit": "435 queries one local request, outside frontend scope",
+    "remaining": "Historical chart versions and remaining reachable partial/error/feature-gated surfaces; no whole-app completion."
+  },
+  "chart_history_rollout": {
+    "base": "5585cfe",
+    "status": "PRESENTATION_IMPLEMENTED_WITH_EXISTING_CLINICAL_PREVIEW_LIMITATION",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\chart-history\\index.html",
+    "actual_and_fixture_browser_checks": 30,
+    "presenter_checks": 22,
+    "native_algorithm_unchanged": true,
+    "only_runtime_change": "Previously authorized HTML-safe JSON embedding",
+    "business_tables_unchanged": 11,
+    "clinical_mutations": 0,
+    "existing_issue": "tooth1 lookup incompatible with original tooth-1 SVG identifiers. Baseline and candidate show zero condition overlays. Visible warning; no clinical preview acceptance."
+  },
+  "calendar_and_status_rollout": {
+    "base": "9ec29fc",
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "examination_calendar": {
+      "checks": 48,
+      "captures": 10,
+      "runtime": "Existing FullCalendar6.1.8",
+      "remaining_query_limit": 129
+    },
+    "status_pages": {
+      "browser_checks": 30,
+      "presenter_checks": 35,
+      "captures": 12,
+      "actual404_verified": true,
+      "api_json_unchanged": true,
+      "actual500_not_triggered": true
+    },
+    "business_table_fingerprints_unchanged": 11,
+    "production_actions": 0
+  },
+  "native_chart_presentation": {
+    "status": "IMPLEMENTED_PENDING_OWNER_VISUAL_ACCEPTANCE",
+    "invariants": {
+      "native_script_sha256": "a22442240d9a31fab0202d4f991d83fa00d0ed63ad89cda4f6e3d76337268d79",
+      "svg_loader_sha256": "c8ef2af380214b213df21f326cb9e87982e3f388a1b790c4de83fd432cb6221c",
+      "native_css_sha256": "0cb22926f3a09f7caf6120efdfd75f1252d5b49b051c3f84383d67657dc0bf02",
+      "initial_php_helpers_sha256": "53ff11c1413e7ae2f0d5ea03e4a1a58c942617809505ad5589559f53df620676",
+      "context_php_sha256": "53d3ff7e5019863e9c25e4bbfdb3c622b0c163d90210efeffa8e928595502ccc",
+      "authorization": "Owner 2026-10-27: Authorize presentation markup only; always authorized. Native SVG, JS, algorithms, snapshots and fields preserved."
+    },
+    "native_clinical_script_byte_identical": true,
+    "svg_asset_changed": false,
+    "clinical_mutations": 0,
+    "native_single_batch_field_parity": true,
+    "read_endpoint": "Existing odontogram/get-patients-data only",
+    "no_native_clinical_algorithm_changes": true
+  },
+  "consolidated_acceptance": {
+    "route_states": 62,
+    "final_read_only_browser_observations": 466,
+    "source_evidence": "../final-frontend-integration/acceptance.json",
+    "native_chart_observations": 102,
+    "curated_screenshots": "docs/ui-evidence (7 PNGs, synthetic only)",
+    "gallery": "C:\\Users\\bassa\\AppData\\Local\\Temp\\denta-ui-v3-20261023\\review-all\\index.html",
+    "protected_data": "11 synthetic business table row counts/fingerprints unchanged",
+    "owner_visual_acceptance": "PENDING",
+    "external_review": "Requested through existing PR21 after final exact-head publication; decision not claimed",
+    "production_actions": 0,
+    "feature_activations": 0,
+    "no_backend_changes_except_previously_authorized_patient_validation_return": true
+  },
+  "publication_gate": {
+    "pr": 21,
+    "remote_head": "a09a9330fc633b5e35c1cbfb8e6803ce387c930a",
+    "remote_branch": "feature/warm-clinical-v3-20261023",
+    "clean_branch": "feature/denta-ui-approved-system",
+    "head_replacement_authorized": true,
+    "source_merge_or_force_push_performed": "Owner-authorized atomic exact-lease replacement of PR feature ref only; no source merge or release/main update",
+    "reason": "Clean branch deliberately excludes rejected ancestry; existing PR cannot be updated by ordinary fast-forward.",
+    "authorization": "Owner 2026-10-27: ok, i approve; finish views/popups, commit and push for review.",
+    "status": "PUBLISHED_OWNER_AUTHORIZED_REVIEW_ONLY",
+    "first_published_commit": "e09ce2ca38e0e7a377e3f1f39a66daa397999142",
+    "first_published_tree": "c4c48d269e5d03cac8b07e71eeb8c2c6f2b7852a",
+    "archive_tag": "archive/pr21-before-approved-system-20261027",
+    "archived_commit": "a09a9330fc633b5e35c1cbfb8e6803ce387c930a",
+    "release_unchanged": "89352fd20e0d5166e81f631cb743bead1f596a68",
+    "main_unchanged": "485a19824d08e35fcd1a2a68923c63ec265867ca",
+    "final_head_identity": "Containing commit; GitHub PR21 is authoritative for subsequent review status"
+  },
+  "final_dialogs": {
+    "browser_checks": 70,
+    "captures": 4,
+    "financial_requests_and_FormData_unchanged": true,
+    "business_mutations_executed": 0,
+    "gallery": "../final-dialogs/index.html",
+    "unsupported_chart_bulk_actions": "Explicitly disabled; original native algorithms untouched"
+  },
+  "studio_craft_refinement": {
+    "source_start": "5f1f97ed89a823760324f1f2fcd7b67c8756e8ec",
+    "source_start_tree": "896390f6dc534626c16b8b356361165b577414eb",
+    "independent_review": "5664422143 COMMENTED at source_start; no approval",
+    "owner_whole_frontend_visual_acceptance": false,
+    "gallery": "docs/ui-evidence/craft/README.md",
+    "local_full_size_gallery": "../studio-craft/index.html",
+    "protected_source_guard": "failures=[]",
+    "synthetic_business_tables_unchanged": 11,
+    "skeleton_display_threshold_ms": 300,
+    "directory_timeout_ms": 12000,
+    "backend_or_feature_changes": false
+  },
+  "studio_modular_refinement": {
+    "starting_commit": "0d86f59d78395c3d417b9a63b6b8d0b2fc50f1fe",
+    "starting_tree": "285d6a653cc4bc332ea690996bcebbbf6e8d4031",
+    "independent_starting_review": "5665529605 COMMENTED with changes required; no approval of later source",
+    "current_gallery": "docs/ui-evidence/modular/README.md",
+    "component_contracts": "docs/UI_STUDIO_COMPONENTS.md",
+    "view_extraction_scope": "Presentation only, original successful field names, clinical runtime scripts and contract algorithms preserved",
+    "optional_features": "UNCHANGED_OFF",
+    "database_mutations": 0,
+    "production_access": false,
+    "source_guard_failures": [],
+    "owner_full_visual_acceptance": false,
+    "final_independent_review": "PENDING",
+    "whole_pr_acceptance": "NOT_CLAIMED: narrow corrections locally verified; independent/Owner final acceptance remains pending"
+  },
+  "final_actual_workflow_acceptance": {
+    "starting_head": "27bc01ec3865224b1cb0dd78b037b815a0fbdf3a",
+    "foundation": "ACCEPTED by review5666649981; full acceptance not approved",
+    "recommendation": "READY_FOR_INDEPENDENT_CORRECTION_REVIEW_NOT_RELEASE",
+    "receipt": "docs/ui-evidence/final-acceptance/README.md",
+    "actual_mutations": "New owned records only in denta_pr21_acceptance_20261027 on127.0.0.1:3307; separate user/writable/session",
+    "original_rows_preserved": 339,
+    "original_tables_preserved": 15,
+    "source_preview_fingerprints_unchanged": 11,
+    "protected_blockers": [],
+    "protected_fixes_implemented": true,
+    "safe_ui_changes": [
+      "Medical no-positive does not establish assessed No",
+      "Chronological numeric calendar ranges isolated LTR"
+    ],
+    "production_contact": false,
+    "migrations": 0,
+    "feature_activation": false,
+    "pending_evidence": [
+      "Independent exact-head acceptance pending; earlier review is COMMENTED with changes required",
+      "Medical Unassessed/No/Yes provenance policy remains an Owner decision; historical0 is not assessed No",
+      "Contract-signature feature stays OFF: no newly successful routed contract consent; existing unchanged M2 service evidence is reused",
+      "First-party app API over local HTTP returns426 by design; TLS App API workflow not newly certified",
+      "Physical assistive technology, native browser zoom and hardware device matrix not certified",
+      "Prior patient workspace query profile442 remains a separately scoped backend concern; no performance optimization claim",
+      "Existing numbering/FDI presentation is preserved exactly; no clinical renumbering or retrospective interpretation"
+    ],
+    "runtime_source_head": "a10b0985c3f50d90bec27cd4c9dc8f8d3dbd7ebf",
+    "protected_correction_disposition": "Three substantiated defects locally corrected/tested under explicit Owner authorization; independent acceptance pending",
+    "current_receipt": "docs/ui-evidence/final-acceptance/surgical-acceptance.json",
+    "empty_history_correction": {
+      "review": 5669868977,
+      "receipt": "docs/ui-evidence/final-acceptance/empty-history-acceptance.json",
+      "before_assertion": "FAIL reproduced",
+      "after": "PASS actual saved empty/healthy and EN/AR responsive checks",
+      "independent_acceptance": "PENDING"
+    }
+  },
+  "active_pr22_source_lock": {
+    "status": "AUTHORIZED_SOURCE_IDENTITY_ONLY_NOT_RELEASE_ACCEPTANCE",
+    "candidate_commit": null,
+    "candidate_tree": null,
+    "last_recorded_release_commit": "29dce746c0fc3be436b85a2c1a67fbbb41be3b55",
+    "last_recorded_release_tree": "188433ad669477aa0c6812acd09fcc3ecd2c67eb",
+    "production_reverified_this_session": false,
+    "protected_release_objects": {
+      "app/Controllers": "557b81fb25de5a687e632b4f5e9b76a2b54e30f1",
+      "app/Models": "fe671e07fdd00ba152c0ed97e933f89a3c3cbacf",
+      "app/Services": "e41018faaeff7df300927aac674754554a84ef76",
+      "app/Config": "ad41341d6f2b1a11855f23fd754bf5122a5e60a3",
+      "app/Database": "8f4fefb1a81cc65d66936b8afbbbdc28930e35db",
+      "system": "d53d0fee9effa65803092c6f9868c45aef759513",
+      "app/Views/odontogram": "4dd727a874f9ea5d09ea30a3eb923148c9fa08b3",
+      "composer.json": "5ebbaed729992ec1e50beecde9ee08ffbcaa7f88",
+      "composer.lock": "c18c3f99df8b4bd255024b17ede07d29694f2b88",
+      "package.json": "5979c69cf196307d5e6ed1b0e8306ecaa41d38e2",
+      "package-lock.json": "81f23980ec3859a6610646ab23ea222cefcfdd17",
+      "LICENSE": "fd7fc9c62d782f1448ba097855502030db3e15aa",
+      "THIRD_PARTY_NOTICES.md": "5d2ad3d0184b04cff099647309894b3d900b0ebd",
+      "app/Libraries": "87c3153f08d3e01281a78d29f8bfb83d2b2d642a"
+    },
+    "authorized_protected_deltas": {
+      "app/Config/Routes.php": {
+        "baseline_git_blob": "a30ef61775470d5fcdead2abcb58ef3c34a8a288",
+        "candidate_git_blob": "60e5a0aa0c2f4dcb24867161440fdbd2e4516a79",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Config/StudioThemes.php": {
+        "baseline_git_blob": null,
+        "candidate_git_blob": "df2c9a6e7b2ea41d28a243d68345637c9a9bee58",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Controllers/ControlPlane.php": {
+        "baseline_git_blob": "c20effe2e75e97df7194de72574add25f1b665aa",
+        "candidate_git_blob": "2a6bda6cab2fd3bef40dc74eb27cf676da03d922",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Controllers/ControlPlane/Clinics.php": {
+        "baseline_git_blob": "f6148b3ddb0a62fc37be2c79df1324385a980367",
+        "candidate_git_blob": "0276620518f3b4327f45925b790a74b1767afcf7",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Controllers/ControlPlane/Invoices.php": {
+        "baseline_git_blob": "1d1dcb7ee600bdf259dcb21c11536eaa4fb7de45",
+        "candidate_git_blob": "44f6f5ccaeea287bba1ebc1bdcedba878540af2c",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Controllers/ControlPlane/Plans.php": {
+        "baseline_git_blob": "42d16bce2da3aae7cd0f29b802d449fc60136cc0",
+        "candidate_git_blob": "8b52a121a16e23d1b0fd9e12d35b4292563065fe",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Controllers/Examination.php": {
+        "baseline_git_blob": "24a842a781a6597aab53f2c850f212ff5faef6e1",
+        "candidate_git_blob": "279630a5bb6e994fbeff4db3c85990deb9f0dff9",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Controllers/Finance.php": {
+        "baseline_git_blob": "87f8dc7e53e7423c5c3448c38e3a5b4f54308288",
+        "candidate_git_blob": "0fa16c8a4e21f295b5b38afef67f93daf4e2e149",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Controllers/RoleController.php": {
+        "baseline_git_blob": "7a77d6a4b7c2930155abbf5831cd5672eb9ea44d",
+        "candidate_git_blob": "7888ec29f49c9d97a6c28aae2c86655874a7fab6",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Controllers/StudioThemes.php": {
+        "baseline_git_blob": null,
+        "candidate_git_blob": "01bab9e969d356898b3e1cd429b9e204eb8285a2",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Controllers/Treatment.php": {
+        "baseline_git_blob": "4df0e1e80aa3f3fe376ab2d280866f1008d88a89",
+        "candidate_git_blob": "f3591cf7faa5cf5c6790c92376a827258488db8e",
+        "authorization": "Owner Final Historical Treatment Compatibility Correction and review5705127812: development-only preserved historical empty bytes/provenance, explicit unknown presentation/edit transport. No production DDL or classification policy."
+      },
+      "app/Controllers/Users.php": {
+        "baseline_git_blob": "0c1bd548bbb55d9e6799ffd48fc5169cc3181879",
+        "candidate_git_blob": "9966545dd232bc73123bb86b91ad52a7aeaeed5e",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Database/Migrations/2026-10-28-120000_CreateStudioThemeHistory.php": {
+        "baseline_git_blob": null,
+        "candidate_git_blob": "d1b59cd523178dbeed4e56f5046f8e7c4bdbb668",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Database/Migrations/2026-10-29-120000_WidenTreatmentTypeStorage.php": {
+        "baseline_git_blob": null,
+        "candidate_git_blob": "d3c8c33f60f41bf4885fdcd25f1705f5059e727b",
+        "authorization": "Owner completed-journal retry correction, independent review5705740851: exact completion metadata/converted schema validation; preserve later records and immutable provenance. Development/native synthetic only."
+      },
+      "app/Database/Migrations/2026-10-29-180000_CreateFinanceSettlementRequests.php": {
+        "baseline_git_blob": null,
+        "candidate_git_blob": "3f73e0be219a6f7c675213d815219e0ea4d7c672",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Services/FinanceMutationService.php": {
+        "baseline_git_blob": "c47cc49e4b9c494e81f37e2035438fe87adf814d",
+        "candidate_git_blob": "f211471f300168e8f4fc4cb875f21738c0960044",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Services/FinanceSettlementConflict.php": {
+        "baseline_git_blob": null,
+        "candidate_git_blob": "ea15671a22d0ae9eddc4475f87a023fd0a1cf4d3",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Services/FinanceSettlementRequestService.php": {
+        "baseline_git_blob": null,
+        "candidate_git_blob": "b40e13f2b60892ce867d16e9f507f119a5a916da",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Services/FinanceSettlementService.php": {
+        "baseline_git_blob": "b51d2ff7545ae7af075cb5eb25b12f4ec55dffb3",
+        "candidate_git_blob": "3fbc9c31549411ab0969cfd31b3849ccdf50fae3",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Services/StudioThemeAccess.php": {
+        "baseline_git_blob": null,
+        "candidate_git_blob": "7df5fc3aea55b0286650287dfe6a23fdb80c8d95",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Services/StudioThemeCatalog.php": {
+        "baseline_git_blob": null,
+        "candidate_git_blob": "8bda0de4b14903674f4b6330a5dfc7d995ba9193",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Services/StudioThemeContrastException.php": {
+        "baseline_git_blob": null,
+        "candidate_git_blob": "5ccb682a59a568a3abd5d6da9548ea9ea3b14465",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Services/StudioThemeStore.php": {
+        "baseline_git_blob": null,
+        "candidate_git_blob": "1267d146d8e3a564a7db5f29c1b77b7c346477fc",
+        "authorization": "Existing PR22 Owner-authorized development scope; financial correction independently accepted per Owner final-readiness instruction. This pin verifies source boundaries, not whole-app or production acceptance."
+      },
+      "app/Libraries/TreatmentCatalog.php": {
+        "baseline_git_blob": "a3cc9bc255c36eb62c2cadf313701ca36f9db859",
+        "candidate_git_blob": "74cb957bc4e098393aea5683bfe76ed7e581a5b6",
+        "authorization": "Owner Final Historical Treatment Compatibility Correction and review5705127812: development-only preserved historical empty bytes/provenance, explicit unknown presentation/edit transport. No production DDL or classification policy."
+      }
+    },
+    "financial_review": "https://github.com/Bassamalsaqqa/dental-saas/pull/22#pullrequestreview-5704555130",
+    "runtime_rule": "All unlisted protected files and all protected additions/deletions remain fail-closed. Historical PR21 pins above are retained unchanged.",
+    "release_gate": "Whole-app workflow/native/recovery acceptance remains separate. Theme migration excluded; theme switch stays OFF.",
+    "financial_review_disposition": "COMMENTED; bounded financial replay/stale-state source correction ACCEPTED; whole PR CHANGES REQUIRED; production NO-GO",
+    "production_metadata_receipt": "Final readiness read-only SSH preflight: exact29dce746/tree188433ad; PHP8.3.36/MariaDB11.8.9;67tables/77migration rows/0triggers",
+    "candidate_parent_commit": "b95d68027a186e8362a1165528d8514e02d8ad2a",
+    "candidate_identity_rule": "Publication HEAD/tree is reported externally; exact authorized file blobs below avoid a self-referential commit pin.",
+    "historical_correction_review": "https://github.com/Bassamalsaqqa/dental-saas/pull/22#pullrequestreview-5705127812",
+    "historical_correction_status": "COMPLETED_RETRY_CORRECTED_NATIVE_27_CHECKS_PENDING_EXACT_HEAD_REVIEW",
+    "completed_retry_review": "https://github.com/Bassamalsaqqa/dental-saas/pull/22#pullrequestreview-5705740851",
+    "current_native_acceptance": "docs/ui-evidence/product-ux/NATIVE_CLOSURE_ACCEPTANCE.json",
+    "latest_independent_review": "https://github.com/Bassamalsaqqa/dental-saas/pull/22#pullrequestreview-5708774230",
+    "latest_independent_disposition": "COMMENTED: completed retry fix accepted; whole PR changes required. New enabled/native evidence awaits final exact-head review."
+  }
+}

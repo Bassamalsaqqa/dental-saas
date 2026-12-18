@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\AppointmentModel;
 use App\Models\ClinicModel;
 use App\Models\ExaminationModel;
 use App\Models\FinanceModel;
@@ -15,7 +14,6 @@ class WhatsAppWorkflowService
 {
     protected NotificationService $notificationService;
     protected NotificationModel $notificationModel;
-    protected AppointmentModel $appointmentModel;
     protected ExaminationModel $examinationModel;
     protected FinanceModel $financeModel;
     protected PatientModel $patientModel;
@@ -27,12 +25,13 @@ class WhatsAppWorkflowService
     protected PlanGuard $planGuard;
     protected \CodeIgniter\Database\BaseConnection $db;
     protected array $policyCache = [];
+    protected ?\DateTimeImmutable $clock = null;
 
-    public function __construct()
+    public function __construct(?\DateTimeImmutable $clock = null)
     {
+        $this->clock = $clock;
         $this->notificationService = new NotificationService();
         $this->notificationModel = new NotificationModel();
-        $this->appointmentModel = new AppointmentModel();
         $this->examinationModel = new ExaminationModel();
         $this->financeModel = new FinanceModel();
         $this->patientModel = new PatientModel();
@@ -51,9 +50,9 @@ class WhatsAppWorkflowService
             return $this->skipped('TRIGGER_DISABLED');
         }
 
-        $appointment = $this->appointmentModel->withoutTenantScope()
+        $appointment = (new AppointmentEffectiveSchedule($this->db))->builder()
             ->where('clinic_id', $clinicId)
-            ->find($appointmentId);
+            ->where('id', $appointmentId)->get()->getRowArray();
         if (!$appointment) {
             return $this->skipped('APPOINTMENT_NOT_FOUND');
         }
@@ -69,18 +68,27 @@ class WhatsAppWorkflowService
             return $this->skipped('PATIENT_NOT_FOUND');
         }
 
-        $workflowKey = sprintf(
-            'appointment_confirmation:%d:%s:%s',
-            $appointmentId,
-            (string) ($appointment['appointment_date'] ?? ''),
-            (string) ($appointment['appointment_time'] ?? '')
-        );
+        $workflowKey = ClinicWorkflowClaimService::scheduleKey('appointment_confirmation', $appointment);
 
+        try {
+            $formatter = ClinicWorkflowFormatter::forClinic($this->db, $clinicId);
+            $instant = $formatter->instant(
+                (string) ($appointment['appointment_date'] ?? ''),
+                (string) ($appointment['appointment_time'] ?? '')
+            );
+            $now = $this->clock ?? ClinicTemporalPolicyService::now($formatter->timezone);
+            if ($instant->getTimestamp() < $now->getTimestamp()) {
+                return $this->skipped('APPOINTMENT_IN_PAST');
+            }
+            $templateVars = $formatter->appointmentVars($patient, $appointment, $this->buildClinicTemplateVars($clinicId));
+        } catch (\DomainException $e) {
+            return $this->skipped('INVALID_CLINIC_SETTINGS_OR_DATE');
+        }
         return $this->enqueueWorkflowTemplate(
             $clinicId,
             $patient,
             'appointment_confirmation',
-            $this->buildAppointmentTemplateVars($patient, $appointment),
+            $templateVars,
             $workflowKey,
             $actorUserId
         );
@@ -110,16 +118,15 @@ class WhatsAppWorkflowService
             return $this->skipped('PATIENT_NOT_FOUND');
         }
 
+        try { $templateVars = ClinicWorkflowFormatter::forClinic($this->db, $clinicId)->examinationVars($patient, $examination, $this->buildClinicTemplateVars($clinicId)); }
+        catch (\DomainException $e) { return $this->skipped('INVALID_CLINIC_SETTINGS_OR_DATE'); }
         $workflowKey = sprintf('follow_up:%d', $examinationId);
 
         return $this->enqueueWorkflowTemplate(
             $clinicId,
             $patient,
             'follow_up',
-            [
-                'patient_name' => trim((string) (($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? ''))),
-                'examination_date' => formatDate((string) ($examination['examination_date'] ?? '')),
-            ] + $this->buildClinicTemplateVars($clinicId),
+            $templateVars,
             $workflowKey,
             $actorUserId
         );
@@ -131,9 +138,9 @@ class WhatsAppWorkflowService
             return $this->skipped('TRIGGER_DISABLED');
         }
 
-        $appointment = $this->appointmentModel->withoutTenantScope()
+        $appointment = (new AppointmentEffectiveSchedule($this->db))->builder()
             ->where('clinic_id', $clinicId)
-            ->find($appointmentId);
+            ->where('id', $appointmentId)->get()->getRowArray();
         if (!$appointment) {
             return $this->skipped('APPOINTMENT_NOT_FOUND');
         }
@@ -149,13 +156,17 @@ class WhatsAppWorkflowService
             return $this->skipped('PATIENT_NOT_FOUND');
         }
 
-        $workflowKey = sprintf('no_show_follow_up:%d:%s', $appointmentId, date('Y-m-d'));
+        try { $today = ClinicWorkflowFormatter::forClinic($this->db, $clinicId)->currentDate($this->clock); }
+        catch (\DomainException $e) { return $this->skipped('INVALID_CLINIC_SETTINGS'); }
+        $workflowKey = sprintf('no_show_follow_up:%d:%s', $appointmentId, $today);
 
+        try { $templateVars = $this->buildAppointmentTemplateVars($patient, $appointment); }
+        catch (\DomainException $e) { return $this->skipped('INVALID_CLINIC_SETTINGS_OR_DATE'); }
         return $this->enqueueWorkflowTemplate(
             $clinicId,
             $patient,
             'no_show_follow_up',
-            $this->buildAppointmentTemplateVars($patient, $appointment),
+            $templateVars,
             $workflowKey,
             $actorUserId
         );
@@ -178,6 +189,21 @@ class WhatsAppWorkflowService
             return $this->skipped('FINANCE_NOT_INVOICE');
         }
 
+        // Corrections never rewrite the issued invoice or its cached settlement
+        // fields. Generate new reminders from the same current projection used
+        // by the claim validator; never rewrite an existing queued generation.
+        try {
+            $corrections = new InvoiceCorrectionService($this->db);
+            if ($corrections->supportsSchema()) {
+                $position = (new InvoiceCorrectionReadService($this->db))->positions($clinicId, [$financeId])[$financeId] ?? null;
+                if ($position !== null) { $finance['balance_due'] = $position['remaining_base']; }
+            }
+        } catch (\Throwable $e) {
+            return $this->skipped('INVOICE_BALANCE_REQUIRES_REVIEW');
+        }
+        if (($finance['payment_status'] ?? '') === 'cancelled') {
+            return $this->skipped('INVOICE_CANCELLED');
+        }
         $balanceDue = round(floatval($finance['balance_due'] ?? 0), 2);
         if ($balanceDue <= 0) {
             return $this->skipped('INVOICE_ALREADY_SETTLED');
@@ -190,11 +216,14 @@ class WhatsAppWorkflowService
             return $this->skipped('PATIENT_NOT_FOUND');
         }
 
-        $workflowKey = sprintf(
-            'payment_reminder:%d:%s',
-            $financeId,
-            $workflowSuffix ?: date('Y-m-d')
-        );
+        try {
+            $formatter = new InvoiceReminderFormatter($this->db);
+            $workflowKey = sprintf('payment_reminder:%d:%s', $financeId, $workflowSuffix ?: $formatter->currentDate($clinicId));
+            $amountFormatted = $formatter->formatAmount($clinicId, $balanceDue);
+            $dueDateFormatted = $formatter->formatDueDate($clinicId, !empty($finance['due_date']) ? (string) $finance['due_date'] : null);
+        } catch (\Throwable $e) {
+            return $this->skipped('INVALID_CLINIC_SETTINGS');
+        }
 
         return $this->enqueueWorkflowTemplate(
             $clinicId,
@@ -202,8 +231,8 @@ class WhatsAppWorkflowService
             'payment_reminder',
             [
                 'patient_name' => trim((string) (($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? ''))),
-                'amount' => $this->formatMoney($balanceDue),
-                'due_date' => !empty($finance['due_date']) ? formatDate((string) $finance['due_date']) : '',
+                'amount' => $amountFormatted,
+                'due_date' => $dueDateFormatted,
                 'invoice_number' => (string) ($finance['transaction_id'] ?? ('INV-' . $financeId)),
             ] + $this->buildClinicTemplateVars($clinicId),
             $workflowKey,
@@ -223,20 +252,26 @@ class WhatsAppWorkflowService
             }
 
             $leadMinutes = $this->resolveReminderLeadMinutes($currentClinicId);
-            $windowStart = date('Y-m-d H:i:s');
-            $windowEnd = date('Y-m-d H:i:s', time() + ($leadMinutes * 60));
+            try {
+                $formatter = ClinicWorkflowFormatter::forClinic($this->db, $currentClinicId);
+                [$windowStart, $windowEnd] = $formatter->discoveryDates($leadMinutes, $this->clock);
+            } catch (\DomainException $e) { $summary['skipped']++; continue; }
 
-            $rows = $this->db->query(
-                'SELECT id, clinic_id, patient_id, appointment_date, appointment_time, status
-                 FROM appointments
-                 WHERE clinic_id = ?
-                   AND status = ?
-                   AND TIMESTAMP(appointment_date, appointment_time) BETWEEN ? AND ?',
-                [$currentClinicId, 'scheduled', $windowStart, $windowEnd]
-            )->getResultArray();
+            $schedule = new AppointmentEffectiveSchedule($this->db);
+            $fields = 'id, clinic_id, patient_id, appointment_date, appointment_time, status';
+            if ($schedule->ready()) {
+                $fields .= ', schedule_revision';
+            }
+            $rows = $schedule->builder(clinicId: $currentClinicId, start: $windowStart, end: $windowEnd)->select($fields)
+                ->where('clinic_id', $currentClinicId)->where('status', 'scheduled')
+                ->where('appointment_date >=', $windowStart)->where('appointment_date <=', $windowEnd)
+                ->get()->getResultArray();
 
             foreach ($rows as $row) {
                 $summary['scanned']++;
+                try {
+                    if (!$formatter->reminderEligible($row, $leadMinutes, $this->clock)) { $summary['skipped']++; continue; }
+                } catch (\DomainException $e) { $summary['skipped']++; continue; }
                 $patient = $this->patientModel->withoutTenantScope()
                     ->where('clinic_id', $currentClinicId)
                     ->find((int) ($row['patient_id'] ?? 0));
@@ -245,12 +280,7 @@ class WhatsAppWorkflowService
                     continue;
                 }
 
-                $workflowKey = sprintf(
-                    'appointment_reminder:%d:%s:%s',
-                    (int) ($row['id'] ?? 0),
-                    (string) ($row['appointment_date'] ?? ''),
-                    (string) ($row['appointment_time'] ?? '')
-                );
+                $workflowKey = ClinicWorkflowClaimService::scheduleKey('appointment_reminder', $row);
 
                 $result = $this->enqueueWorkflowTemplate(
                     $currentClinicId,
@@ -276,32 +306,49 @@ class WhatsAppWorkflowService
     {
         $clinicIds = $this->resolveClinicIds($clinicId);
         $summary = ['clinics' => 0, 'scanned' => 0, 'queued' => 0, 'skipped' => 0];
-        $today = date('Y-m-d');
+        $formatter = new InvoiceReminderFormatter($this->db);
 
         foreach ($clinicIds as $currentClinicId) {
             $summary['clinics']++;
+            try { $today = $formatter->currentDate($currentClinicId); }
+            catch (\DomainException $e) { $summary['skipped']++; continue; }
 
-            $rows = $this->db->query(
-                'SELECT id
-                 FROM finances
-                 WHERE clinic_id = ?
-                   AND transaction_type = ?
-                   AND balance_due > 0
-                   AND payment_status IN (?, ?, ?)
-                   AND due_date IS NOT NULL
-                   AND due_date <= ?',
-                [$currentClinicId, 'invoice', 'pending', 'partial', 'overdue', $today]
-            )->getResultArray();
-
-            foreach ($rows as $row) {
-                $summary['scanned']++;
-                $result = $this->queueInvoicePaymentReminder($currentClinicId, (int) ($row['id'] ?? 0), $actorUserId, $today);
-                if (!empty($result['queued'])) {
-                    $summary['queued']++;
-                } else {
-                    $summary['skipped']++;
-                }
+            // Retain legacy discovery and include correction-affected invoices
+            // whose immutable cached paid/zero state can conceal reopened AR.
+            // EXISTS uses clinic-scoped indexes and returns IDs, not histories.
+            $financeTable = $this->db->escapeIdentifiers($this->db->prefixTable('finances'));
+            $affected = '';
+            if ((new InvoiceCorrectionService($this->db))->supportsSchema()) {
+                $credits = $this->db->escapeIdentifiers($this->db->prefixTable('invoice_corrections'));
+                $applications = $this->db->escapeIdentifiers($this->db->prefixTable('invoice_credit_applications'));
+                $affected = " OR EXISTS (SELECT 1 FROM {$credits} c WHERE c.clinic_id=f.clinic_id AND c.finance_id=f.id)"
+                    . " OR EXISTS (SELECT 1 FROM {$applications} a WHERE a.clinic_id=f.clinic_id AND a.source_finance_id=f.id)"
+                    . " OR EXISTS (SELECT 1 FROM {$applications} a WHERE a.clinic_id=f.clinic_id AND a.target_finance_id=f.id)";
             }
+            $lastId = 0;
+            do {
+                // Keyset batches bound discovery memory without silently capping
+                // a clinic's eligible invoices or hydrating ledger histories.
+                $rows = $this->db->query(
+                    "SELECT f.id FROM {$financeTable} f
+                     WHERE f.clinic_id = ? AND f.transaction_type = ? AND f.id > ?
+                       AND f.payment_status <> 'cancelled'
+                       AND ((f.balance_due > 0 AND f.payment_status IN (?, ?, ?)){$affected})
+                       AND f.due_date IS NOT NULL AND f.due_date <= ? ORDER BY f.id LIMIT 500",
+                    [$currentClinicId, 'invoice', $lastId, 'pending', 'partial', 'overdue', $today]
+                )->getResultArray();
+
+                foreach ($rows as $row) {
+                    $lastId = (int) $row['id'];
+                    $summary['scanned']++;
+                    $result = $this->queueInvoicePaymentReminder($currentClinicId, $lastId, $actorUserId, $today);
+                    if (!empty($result['queued'])) {
+                        $summary['queued']++;
+                    } else {
+                        $summary['skipped']++;
+                    }
+                }
+            } while (count($rows) === 500);
         }
 
         return $summary;
@@ -347,12 +394,7 @@ class WhatsAppWorkflowService
                 'result' => $result,
             ];
         } catch (\Throwable $e) {
-            log_message('warning', 'WhatsApp workflow enqueue skipped for clinic_id={clinic_id} patient_id={patient_id} trigger={trigger}: {message}', [
-                'clinic_id' => $clinicId,
-                'patient_id' => $patientId,
-                'trigger' => $triggerKey,
-                'message' => substr($e->getMessage(), 0, 255),
-            ]);
+            log_message('warning', 'WHATSAPP_WORKFLOW_ENQUEUE_FAILED');
 
             return $this->skipped('ENQUEUE_EXCEPTION');
         }
@@ -372,11 +414,8 @@ class WhatsAppWorkflowService
 
     private function buildAppointmentTemplateVars(array $patient, array $appointment): array
     {
-        return [
-            'patient_name' => trim((string) (($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? ''))),
-            'appointment_date' => formatDate((string) ($appointment['appointment_date'] ?? '')),
-            'appointment_time' => formatTime((string) ($appointment['appointment_time'] ?? '')),
-        ] + $this->buildClinicTemplateVars((int) ($appointment['clinic_id'] ?? 0));
+        $clinicId = (int) ($appointment['clinic_id'] ?? 0);
+        return ClinicWorkflowFormatter::forClinic($this->db, $clinicId)->appointmentVars($patient, $appointment, $this->buildClinicTemplateVars($clinicId));
     }
 
     private function buildClinicTemplateVars(int $clinicId): array
@@ -510,60 +549,7 @@ class WhatsAppWorkflowService
 
     private function buildTemplateComponents(array $triggerConfig, array $templateVars): array
     {
-        $components = [];
-
-        $headerParamKey = trim((string) ($triggerConfig['header_param_key'] ?? ''));
-        if ($headerParamKey !== '' && array_key_exists($headerParamKey, $templateVars)) {
-            $components[] = [
-                'type' => 'header',
-                'parameters' => [[
-                    'type' => 'text',
-                    'text' => (string) $templateVars[$headerParamKey],
-                ]],
-            ];
-        }
-
-        $bodyParamKeys = $triggerConfig['body_param_keys'] ?? [];
-        if (is_array($bodyParamKeys) && $bodyParamKeys !== []) {
-            $parameters = [];
-            foreach ($bodyParamKeys as $key) {
-                $cleanKey = trim((string) $key);
-                if ($cleanKey === '' || !array_key_exists($cleanKey, $templateVars)) {
-                    continue;
-                }
-
-                $parameters[] = [
-                    'type' => 'text',
-                    'text' => (string) $templateVars[$cleanKey],
-                ];
-            }
-
-            if ($parameters !== []) {
-                $components[] = [
-                    'type' => 'body',
-                    'parameters' => $parameters,
-                ];
-            }
-        }
-
-        $buttonParamKey = trim((string) ($triggerConfig['button_param_key'] ?? ''));
-        $buttonType = trim((string) ($triggerConfig['button_type'] ?? ''));
-        if ($buttonParamKey !== '' && $buttonType !== '' && array_key_exists($buttonParamKey, $templateVars)) {
-            $parameterType = $buttonType === 'url' ? 'text' : 'payload';
-            $parameter = [
-                'type' => $parameterType,
-            ];
-            $parameter[$parameterType === 'text' ? 'text' : 'payload'] = (string) $templateVars[$buttonParamKey];
-
-            $components[] = [
-                'type' => 'button',
-                'sub_type' => $buttonType,
-                'index' => ctype_digit((string) ($triggerConfig['button_index'] ?? '0')) ? (string) $triggerConfig['button_index'] : '0',
-                'parameters' => [$parameter],
-            ];
-        }
-
-        return $components;
+        return WorkflowTemplatePayload::components($triggerConfig, $templateVars);
     }
 
     private function formatMoney(float $amount): string

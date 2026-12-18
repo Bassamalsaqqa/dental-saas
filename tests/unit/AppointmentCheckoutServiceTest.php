@@ -72,6 +72,24 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
         $this->assertTrue($review['has_mixed_invoiceable_currencies']);
         $this->assertNull($review['invoiceable_currency']);
         $this->assertCount(2, $review['invoiceable_charge_line_ids']);
+        $this->assertNull($review['summary']['open_charge_amount']);
+        $this->assertEqualsCanonicalizing(['100.00 ILS','25.00 USD'],explode(' · ',$review['summary']['open_charge_amount_display']));
+    }
+
+    public function testUnquotableCurrencyKeepsRecordedZero(): void
+    {
+        [$clinicId, $patientId, $appointmentId] = $this->createVisitFixture();
+        $examinationId = $this->createExamination($clinicId, $patientId);
+        $this->createChargeLine($clinicId, $patientId, $appointmentId, $examinationId, null, '0.00', 'CAD');
+        $service = new AppointmentCheckoutService($this->db);
+        $review = $service->review($clinicId,$appointmentId);
+        self::assertNull($review['invoiceable_currency']);
+        self::assertSame(0.0,$review['summary']['open_charge_amount']);
+        self::assertSame('0.00 CAD',$review['summary']['open_charge_amount_display']);
+        $this->createChargeLine($clinicId, $patientId, $appointmentId, $examinationId, null, '1.00', '');
+        $review = $service->review($clinicId,$appointmentId);
+        self::assertNull($review['invoiceable_currency']);
+        self::assertNull($review['summary']['open_charge_amount']);
     }
 
     public function testExplicitAppointmentExaminationOverridesDateOnlyAssociationLabel(): void

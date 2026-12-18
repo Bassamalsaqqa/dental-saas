@@ -8,6 +8,7 @@ use App\Models\InventoryBatchModel;
 use App\Models\InventoryReorderItemModel;
 use App\Models\InventorySupplierLinkModel;
 use App\Models\InventoryStockMovementModel;
+use App\Models\InventoryUsageModel;
 use App\Models\SupplierModel;
 use App\Services\ActivityLogger;
 use App\Services\InventoryMovementService;
@@ -23,17 +24,21 @@ class Inventory extends BaseController
     protected $supplierLinkModel;
     protected $reorderItemModel;
     protected $batchModel;
+    protected InventoryUsageModel $usageModel;
+    protected InventoryUsageService $usageService;
 
     public function __construct()
     {
         $this->inventoryModel = new InventoryModel();
-        $this->activityLogger = new ActivityLogger();
         $this->storageService = new \App\Services\StorageService();
         $this->db = \Config\Database::connect();
+        $this->activityLogger = new ActivityLogger(new \App\Models\ActivityLogModel($this->db));
         $this->supplierModel = new SupplierModel();
         $this->supplierLinkModel = new InventorySupplierLinkModel();
         $this->reorderItemModel = new InventoryReorderItemModel();
         $this->batchModel = new InventoryBatchModel();
+        $this->usageModel = new InventoryUsageModel();
+        $this->usageService = new InventoryUsageService($this->db);
     }
 
     public function index()
@@ -69,33 +74,17 @@ class Inventory extends BaseController
                 $data['open_reorder_count'] = 0;
                 $data['error'] = 'Inventory table not found';
             } else {
-                // Get all inventory items (scoped)
-                $inventory = $this->inventoryModel->where('clinic_id', $clinicId)->findAll();
-                
-                // Get unique categories from existing items (scoped)
-                $availableCategories = $this->inventoryModel->select('category')
-                    ->distinct()
-                    ->where('category IS NOT NULL')
-                    ->where('clinic_id', $clinicId)
-                    ->findAll();
-                
-                $data['inventory'] = $inventory;
-                $data['available_categories'] = $availableCategories;
-                $data['total_items'] = $this->inventoryModel->where('clinic_id', $clinicId)->countAllResults();
-                $data['in_stock_items'] = $this->inventoryModel->where('clinic_id', $clinicId)->where('status', 'active')->where('quantity >', 0)->countAllResults();
-                $data['low_stock_items'] = $this->inventoryModel->where('clinic_id', $clinicId)->where('quantity <= min_quantity', null, false)->countAllResults();
-                $data['out_of_stock_items'] = $this->inventoryModel->where('clinic_id', $clinicId)->where('quantity', 0)->countAllResults();
+                // The registry is server-paginated; the view consumes no full item/category arrays.
+                $data['inventory'] = [];
+                $data['available_categories'] = [];
+                $data = array_merge($data, $this->inventoryModel->getListStatsByClinic((int) $clinicId));
                 $data['open_reorder_count'] = $this->reorderItemModel->where('clinic_id', $clinicId)->whereIn('status', ['draft', 'ordered'])->countAllResults();
             }
-
-            // Explicitly add user data to ensure it's available
-            $userData = $this->getUserDataForView();
-            $data = array_merge($data, $userData);
 
             return $this->view('inventory/index', $data);
         } catch (\Exception $e) {
             // Log the error
-            log_message('error', 'Inventory index error: ' . $e->getMessage());
+            log_message('error', 'Inventory index load failed: event=INVENTORY_INDEX_LOAD_FAILED exception={exception}', ['exception' => get_class($e)]);
             
             // Return a simplified version with user data
             $data = [
@@ -114,10 +103,6 @@ class Inventory extends BaseController
                 'loadSelect2' => true,
                 'error' => 'Unable to load inventory data. Please check the database connection.'
             ];
-
-            // Ensure user data is still available in error state
-            $userData = $this->getUserDataForView();
-            $data = array_merge($data, $userData);
 
             return $this->view('inventory/index', $data);
         }
@@ -171,7 +156,10 @@ class Inventory extends BaseController
             return redirect()->back()->with('error', 'Selected templates were not found.');
         }
 
-        $currentUserId = (int) (session()->get('user_id') ?? 0);
+        $currentUserId = $this->getCurrentUser()->id ?? 0;
+        if ($currentUserId < 1) {
+            return redirect()->back()->with('error', lang('Inventory.stockOperationFailed'));
+        }
         $imported = 0;
         $skipped = 0;
 
@@ -181,7 +169,9 @@ class Inventory extends BaseController
                 ->where('item_name', $tpl['name'])
                 ->where('category', $tpl['category'])
                 ->first();
-            if ($exists) {
+            if ($exists || !is_numeric($tpl['default_unit_price'] ?? null)
+                || !is_finite((float) $tpl['default_unit_price']) || (float) $tpl['default_unit_price'] < 0
+                || (float) $tpl['default_unit_price'] > 99999999.99) {
                 $skipped++;
                 continue;
             }
@@ -193,7 +183,7 @@ class Inventory extends BaseController
                 'description' => $tpl['description'] ?? null,
                 'quantity' => 0,
                 'min_quantity' => (int) ($tpl['default_min_quantity'] ?? 0),
-                'unit_price' => (float) ($tpl['default_unit_price'] ?? 0),
+                'unit_price' => (float) $tpl['default_unit_price'],
                 'unit' => $tpl['unit'] ?: 'pieces',
                 'supplier' => null,
                 'supplier_id' => null,
@@ -202,11 +192,11 @@ class Inventory extends BaseController
                 'location' => null,
                 'notes' => 'Imported from starter template catalog.',
                 'status' => 'active',
-                'created_by' => $currentUserId ?: null,
+                'created_by' => $currentUserId,
                 'created_at' => date('Y-m-d H:i:s'),
             ];
 
-            if ($this->inventoryModel->insert($payload)) {
+            if ($this->inventoryModel->insert($payload) && (int) $this->inventoryModel->getInsertID() > 0) {
                 $inventoryId = (int) $this->inventoryModel->getInsertID();
                 $imported++;
                 $this->activityLogger->logInventoryActivity(
@@ -271,7 +261,7 @@ class Inventory extends BaseController
         }
 
         $currentUser = $this->getCurrentUser();
-        $currentUserId = $currentUser ? (int) $currentUser->id : (session()->get('user_id') ? (int) session()->get('user_id') : null);
+        $currentUserId = $currentUser->id ?? null;
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
         [$supplierId, $supplierName] = $this->resolveSupplierSelection($clinicId);
 
@@ -294,49 +284,34 @@ class Inventory extends BaseController
             'created_by' => $currentUserId,
         ];
 
-        if ($this->inventoryModel->insert($inventoryData)) {
-            $inventoryId = $this->inventoryModel->getInsertID();
-            $this->upsertSupplierLinkFromRequest($clinicId, (int) $inventoryId, $supplierId, $currentUserId);
-            $initialQty = (int) ($inventoryData['quantity'] ?? 0);
-            if ($initialQty > 0) {
-                $this->recordStockMovementSafe(
-                    $clinicId,
-                    (int) $inventoryId,
-                    'initial_stock',
-                    $initialQty,
-                    0,
-                    $initialQty,
-                    (float) ($inventoryData['unit_price'] ?? 0),
-                    'inventory_item',
-                    (int) $inventoryId,
-                    'Initial quantity on item creation',
-                    $currentUserId
-                );
-            }
-            
-            // Log the inventory creation activity
-            $this->activityLogger->logInventoryActivity(
-                'create',
-                $inventoryId,
-                "New inventory item '{$inventoryData['item_name']}' added - Category: {$inventoryData['category']}, Quantity: {$inventoryData['quantity']}, Price: " . settings()->getCurrencySymbol() . number_format($inventoryData['unit_price'], 2)
-            );
-            
+        try {
+            $stock = new \App\Services\InventoryStockService($this->inventoryModel->db);
+            $stock->transaction($clinicId,function () use ($clinicId,$inventoryData,$supplierId,$currentUserId) {
+                \App\Services\InventoryStockService::unitCost($inventoryData['unit_price']);
+                $initialQty = \App\Services\InventoryStockService::integer($inventoryData['quantity'],true);
+                if (!$this->inventoryModel->insert($inventoryData) || $this->inventoryModel->db->affectedRows() !== 1) {
+                    $rawErrors = $this->inventoryModel->errors();
+                    $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
+                    log_message('error', 'Inventory item insert failed: event=INVENTORY_INSERT_FAILED fields={fields}', [
+                        'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
+                    ]);
+                    throw new \RuntimeException('Failed to add item.');
+                }
+                $inventoryId = \App\Services\InventoryStockService::integer($this->inventoryModel->getInsertID());
+                $this->upsertSupplierLinkFromRequest($clinicId,$inventoryId,$supplierId,$currentUserId);
+                if ($initialQty > 0) {
+                    (new InventoryMovementService($this->inventoryModel->db))->record($clinicId,$inventoryId,'initial_stock',$initialQty,0,$initialQty,(float)$inventoryData['unit_price'],'inventory_item',$inventoryId,'Initial quantity on item creation',$currentUserId);
+                }
+                $this->activityLogger->logInventoryActivity('create',$inventoryId,"New inventory item '{$inventoryData['item_name']}' added - Category: {$inventoryData['category']}, Quantity: {$initialQty}, Price: ".settings()->getCurrencySymbol().number_format((float)$inventoryData['unit_price'],2));
+            });
             $returnTo = $this->workflowReturnTo(['inventory']) ?? 'inventory';
-
-            return $this->redirectAfterWorkflow($returnTo, ['inventory'])->with('success', 'Item added successfully!');
-        } else {
-            $errors = $this->inventoryModel->errors();
-            log_message('error', 'Inventory creation failed: ' . json_encode($errors));
-            log_message('error', 'Inventory data that failed: ' . json_encode($inventoryData));
+            return $this->redirectAfterWorkflow($returnTo,['inventory'])->with('success','Item added successfully!');
+        } catch (\Throwable $e) {
+            log_message('error', 'Inventory creation failed: event=INVENTORY_CREATE_FAILED exception={exception}', ['exception' => get_class($e)]);
             if ($this->request->getPost('source_modal') === 'inventory_quick_create') {
-                $returnTo = $this->workflowReturnTo(['inventory']) ?? 'inventory';
-
-                return redirect()->to(base_url($returnTo))
-                    ->withInput()
-                    ->with('error', 'Failed to add item: ' . implode(', ', $errors));
+                return redirect()->to(base_url($this->workflowReturnTo(['inventory'])??'inventory'))->withInput()->with('error',\App\Services\InventoryStockService::failureMessage($e));
             }
-
-            return redirect()->back()->withInput()->with('error', 'Failed to add item: ' . implode(', ', $errors));
+            return redirect()->back()->withInput()->with('error',\App\Services\InventoryStockService::failureMessage($e));
         }
     }
 
@@ -358,10 +333,20 @@ class Inventory extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Item not found');
         }
 
+        $movementModel = new InventoryStockMovementModel();
+        $receiptId = $this->request->getGet('received');
+        $receipt = is_string($receiptId) && ctype_digit($receiptId)
+            ? $movementModel->findReceipt((int) $clinicId, (int) $receiptId) : null;
+        $receipt = (int) ($receipt['inventory_id'] ?? 0) === (int) $id ? $receipt : null;
+        $receiptBills = $receipt && (has_permission('finance', 'view') || has_permission('finance', 'create'))
+            ? (new \App\Models\FinanceModel($this->db))->stockReceiptBills((int) $clinicId, (int) $receipt['id'])
+            : [];
         $data = [
+            'received_stock' => $receipt,
+            'receipt_bills' => $receiptBills,
             'title' => 'Item Details',
             'item' => $item,
-            'movements' => (new InventoryStockMovementModel())->getRecentByInventory((int) $clinicId, (int) $id, 100),
+            'movements' => $movementModel->getRecentByInventory((int) $clinicId, (int) $id, 100),
             'supplier_links' => $this->supplierLinkModel->getByInventory((int) $clinicId, (int) $id),
             'supplier_directory' => $this->supplierModel->getActiveOptionsByClinic((int) $clinicId),
             'reorder_items' => $this->reorderItemModel->where('clinic_id', (int) $clinicId)->where('inventory_id', (int) $id)->orderBy('created_at', 'DESC')->findAll(),
@@ -455,142 +440,107 @@ class Inventory extends BaseController
             'updated_at' => date('Y-m-d H:i:s'),
         ];
 
-        if ($this->inventoryModel->update($id, $inventoryData)) {
-            $this->upsertSupplierLinkFromRequest((int) $clinicId, (int) $id, $supplierId, (int) (session()->get('user_id') ?? 0));
-            // Log the inventory update activity
-            $this->activityLogger->logInventoryActivity(
-                'update',
-                $id,
-                "Inventory item '{$inventoryData['item_name']}' updated - Category: {$inventoryData['category']}, Quantity: {$inventoryData['quantity']}, Status: {$inventoryData['status']}"
-            );
-            
-            return $this->redirectAfterWorkflow('inventory/' . (int) $id, ['inventory'])->with('success', 'Item updated successfully!');
-        } else {
-            return redirect()->back()->withInput()->with('error', 'Failed to update item. Please try again.');
+        try {
+            $stock = new \App\Services\InventoryStockService($this->inventoryModel->db);
+            $stock->transaction((int)$clinicId,function () use ($stock,$clinicId,$id,$inventoryData,$supplierId) {
+                \App\Services\InventoryStockService::unitCost($inventoryData['unit_price']);
+                $itemId = \App\Services\InventoryStockService::integer($id);
+                $row = $stock->lockRow((int)$clinicId,$itemId);
+                $quantity = \App\Services\InventoryStockService::integer($inventoryData['quantity'],true);
+                $expected = $this->request->getPost('expected_quantity');
+                if ($expected !== null && $expected !== '') {
+                    if (\App\Services\InventoryStockService::integer($expected,true) !== (int)$row['quantity']) {
+                        throw new \DomainException(lang('Inventory.stockChangedRefresh'));
+                    }
+                } elseif ($quantity !== (int)$row['quantity']) {
+                    throw new \DomainException(lang('Inventory.stockChangedRefresh'));
+                }
+                if (!$this->inventoryModel->where('clinic_id',(int)$clinicId)->update($itemId,$inventoryData)
+                    || ($quantity !== (int) $row['quantity'] && $this->inventoryModel->db->affectedRows() !== 1)) {
+                    throw new \RuntimeException('Failed to update inventory item.');
+                }
+                $actor = (int)(session()->get('user_id')??0);
+                $this->upsertSupplierLinkFromRequest((int)$clinicId,$itemId,$supplierId,$actor);
+                $delta = $quantity-(int)$row['quantity'];
+                if ($delta !== 0) {
+                    (new InventoryMovementService($this->inventoryModel->db))->record((int)$clinicId,$itemId,$delta>0?'manual_adjust_in':'manual_adjust_out',$delta,(int)$row['quantity'],$quantity,(float)$inventoryData['unit_price'],'inventory_item',$itemId,'Quantity correction from item edit',$actor?:null);
+                }
+                $this->activityLogger->logInventoryActivity('update',$itemId,"Inventory item '{$inventoryData['item_name']}' updated - Category: {$inventoryData['category']}, Quantity: {$quantity}, Status: {$inventoryData['status']}");
+            });
+            return $this->redirectAfterWorkflow('inventory/'.(int)$id,['inventory'])->with('success','Item updated successfully!');
+        } catch (\Throwable $e) {
+            return redirect()->back()->withInput()->with('error',\App\Services\InventoryStockService::failureMessage($e));
         }
     }
 
     public function delete($id)
     {
+        $expectsJson = $this->request->isAJAX() || stripos((string)$this->request->getHeaderLine('Accept'),'application/json') !== false;
+        $clinicId = (int)(session()->get('active_clinic_id')??0);
+        if (!$clinicId) {
+            return $expectsJson ? $this->response->setStatusCode(403)->setJSON(['error'=>'TENANT_CONTEXT_REQUIRED']) : redirect()->to(base_url('inventory'))->with('error','Clinic context is required.');
+        }
         try {
-            $acceptHeader = (string) $this->request->getHeaderLine('Accept');
-            $expectsJson = $this->request->isAJAX() || stripos($acceptHeader, 'application/json') !== false;
-            
-            $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
-                if ($expectsJson) {
-                    return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
+            $id = \App\Services\InventoryStockService::integer($id);
+            $stock = new \App\Services\InventoryStockService();
+            $stock->transaction($clinicId,function () use ($stock,$clinicId,$id) {
+                $row = $stock->lockRow($clinicId,$id);
+                if ((int)$row['quantity'] !== 0) {
+                    throw new \DomainException('This item has stock. Mark it inactive instead of deleting it.');
                 }
-
-                return redirect()->to(base_url('inventory'))->with('error', 'Clinic context is required.');
-            }
-
-            $item = $this->inventoryModel->where('clinic_id', $clinicId)->find($id);
-            
-            if (!$item) {
-                if ($expectsJson) {
-                    return $this->response->setJSON(['success' => false, 'message' => 'Item not found']);
+                // Preserve receipts, supplier/reorder links and usage/financial history.
+                foreach (['inventory_stock_movements','inventory_batches','inventory_supplier_links','inventory_reorder_items'] as $table) {
+                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
+                        throw new \DomainException('This item has history. Mark it inactive instead of deleting it.');
+                    }
                 }
-
-                return redirect()->to(base_url('inventory'))->with('error', 'Item not found.');
-            }
-
-            if ($this->inventoryModel->delete($id)) {
-                // Log the inventory deletion activity
-                $this->activityLogger->logInventoryActivity(
-                    'delete',
-                    $id,
-                    "Inventory item '{$item['item_name']}' deleted - Category: {$item['category']}, Quantity was: {$item['quantity']}"
+                $usageTable = $this->db->escapeIdentifiers($this->db->prefixTable('inventory_usage'));
+                $idListPattern = '^[[:space:]]*\\[([[:space:]]*("[1-9][0-9]*"|[1-9][0-9]*)[[:space:]]*(,[[:space:]]*("[1-9][0-9]*"|[1-9][0-9]*)[[:space:]]*)*)?\\][[:space:]]*$';
+                $history = $this->db->query(
+                    'SELECT id FROM '.$usageTable.' WHERE clinic_id = ? AND CASE '
+                    . 'WHEN items_used IS NULL OR JSON_VALID(items_used) = 0 THEN 1 '
+                    . "WHEN JSON_TYPE(items_used) <> 'ARRAY' THEN 1 "
+                    . "WHEN JSON_LENGTH(items_used) <> COALESCE(JSON_LENGTH(JSON_EXTRACT(items_used, '$[*].item_id')), 0) THEN 1 "
+                    . "WHEN COALESCE(JSON_EXTRACT(items_used, '$[*].item_id'), '[]') NOT REGEXP ? THEN 1 "
+                    . "ELSE JSON_CONTAINS(items_used, JSON_OBJECT('item_id', ?), '$') OR JSON_CONTAINS(items_used, JSON_OBJECT('item_id', CAST(? AS CHAR)), '$') END = 1 LIMIT 1",
+                    [$clinicId,$idListPattern,$id,$id]
                 );
-                
-                log_message('info', "Inventory item {$id} deleted successfully");
-
-                if ($expectsJson) {
-                    return $this->response->setJSON(['success' => true, 'message' => 'Item deleted successfully']);
+                if ($history === false || $history->getRowArray()) {
+                    throw new \DomainException('This item may have usage history. Mark it inactive instead of deleting it.');
                 }
-
-                return redirect()->to(base_url('inventory'))->with('success', 'Item deleted successfully.');
-            } else {
-                log_message('error', "Failed to delete inventory item {$id}");
-                if ($expectsJson) {
-                    return $this->response->setJSON(['success' => false, 'message' => 'Failed to delete item']);
+                if (!$this->inventoryModel->where('clinic_id',$clinicId)->delete($id)) {
+                    throw new \RuntimeException('Failed to delete item.');
                 }
-
-                return redirect()->to(base_url('inventory'))->with('error', 'Failed to delete item.');
-            }
-        } catch (\Exception $e) {
-            log_message('error', 'Inventory delete error: ' . $e->getMessage());
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'An error occurred while deleting the item']);
-            }
-
-            return redirect()->to(base_url('inventory'))->with('error', 'An error occurred while deleting the item.');
+                $this->activityLogger->logInventoryActivity('delete',$id,"Unused inventory item '{$row['item_name']}' deleted");
+            });
+            return $expectsJson ? $this->response->setJSON(['success'=>true,'message'=>'Item deleted successfully']) : redirect()->to(base_url('inventory'))->with('success','Item deleted successfully.');
+        } catch (\Throwable $e) {
+            return $expectsJson ? $this->response->setJSON(['success'=>false,'message'=>\App\Services\InventoryStockService::failureMessage($e)]) : redirect()->to(base_url('inventory'))->with('error',\App\Services\InventoryStockService::failureMessage($e));
         }
     }
 
     public function adjust($id)
     {
         $this->response->setContentType('application/json');
-        
-        $clinicId = session()->get('active_clinic_id');
+        $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
         if (!$clinicId) {
-            return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
+            return $this->response->setStatusCode(403)->setJSON(['error'=>'TENANT_CONTEXT_REQUIRED']);
         }
-
-        $item = $this->inventoryModel->where('clinic_id', $clinicId)->find($id);
-        
-        if (!$item) {
-            return $this->response->setJSON(['success' => false, 'message' => 'Item not found']);
-        }
-
-        // Get data from JSON input
-        $input = json_decode($this->request->getBody(), true);
-        $adjustment = $input['adjustment'] ?? null;
-        $reason = $input['reason'] ?? 'Manual adjustment';
-        $type = $input['type'] ?? 'add'; // 'add' or 'subtract'
-
-        if (!is_numeric($adjustment) || $adjustment <= 0) {
-            return $this->response->setJSON(['success' => false, 'message' => 'Invalid adjustment amount']);
-        }
-
-        $newQuantity = $type === 'add' 
-            ? $item['quantity'] + $adjustment 
-            : $item['quantity'] - $adjustment;
-
-        if ($newQuantity < 0) {
-            return $this->response->setJSON(['success' => false, 'message' => 'Insufficient quantity for adjustment']);
-        }
-
-        $updateData = [
-            'quantity' => $newQuantity,
-            'updated_at' => date('Y-m-d H:i:s'),
-        ];
-
-        if ($this->inventoryModel->update($id, $updateData)) {
-            // Log the adjustment
-            $this->logAdjustment($id, $adjustment, $type, $reason);
-            $quantityChange = $type === 'add' ? (int) $adjustment : (int) -$adjustment;
-            $this->recordStockMovementSafe(
-                (int) $clinicId,
-                (int) $id,
-                $type === 'add' ? 'manual_adjust_in' : 'manual_adjust_out',
-                $quantityChange,
-                (int) $item['quantity'],
-                (int) $newQuantity,
-                isset($item['unit_price']) ? (float) $item['unit_price'] : null,
-                'inventory_adjustment',
-                (int) $id,
-                $reason,
-                (int) ($this->getCurrentUser()->id ?? 0)
-            );
-            
-            return $this->response->setJSON([
-                'success' => true, 
-                'message' => 'Inventory adjusted successfully',
-                'new_quantity' => $newQuantity
-            ]);
-        } else {
-            return $this->response->setJSON(['success' => false, 'message' => 'Failed to adjust inventory']);
+        try {
+            $input = json_decode($this->request->getBody(),true,512,JSON_THROW_ON_ERROR);
+            if (!is_array($input) || !is_string($input['type']??'add')) {
+                throw new \DomainException('Invalid adjustment payload.');
+            }
+            $reason = trim((string)($input['reason']??'Manual adjustment'));
+            $stock = new \App\Services\InventoryStockService();
+            $after = $stock->transaction($clinicId,function () use ($stock,$clinicId,$id,$input,$reason) {
+                $after = $stock->adjust($clinicId,$id,$input['adjustment']??null,$input['type']??'add',$reason,(int)(session()->get('user_id')??0)?:null);
+                $this->logAdjustment($id,$input['adjustment'],$input['type']??'add',$reason);
+                return $after;
+            });
+            return $this->response->setJSON(['success'=>true,'message'=>'Inventory adjusted successfully','new_quantity'=>$after]);
+        } catch (\Throwable $e) {
+            return $this->response->setJSON(['success'=>false,'message'=>\App\Services\InventoryStockService::failureMessage($e)]);
         }
     }
 
@@ -684,23 +634,18 @@ class Inventory extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Supplier not found');
         }
 
-        $financeModel = new \App\Models\FinanceModel();
-        $paymentModel = new \App\Models\FinancePaymentModel();
+        if (!has_permission('finance', 'view')) {
+            return $this->view('inventory/supplier_show', ['title' => 'Supplier Details', 'supplier' => $supplier]);
+        }
 
-        $expenses = $financeModel
-            ->where('clinic_id', $clinicId)
-            ->where('transaction_type', 'expense')
-            ->where('supplier_id', (int) $id)
-            ->orderBy('COALESCE(transaction_date, paid_date, DATE(created_at))', 'DESC', false)
-            ->orderBy('id', 'DESC')
-            ->findAll();
-
+        $expenses = $this->supplierModel->billsForClinic($clinicId, (int) $id);
         $totalBills = 0.0;
         $totalPaid = 0.0;
         $openPayables = 0.0;
         $transactionCount = count($expenses);
-        $lastPaymentDate = null;
         $paymentRows = $this->db->table('finance_payments fp')
+            ->select('COUNT(*) OVER () AS payment_count', false)
+            ->select((new \App\Services\FinanceBookedCurrency($this->db))->receipt((int) $clinicId, 'fp') . ' AS booked_currency', false)
             ->select("
                 fp.id,
                 fp.finance_id,
@@ -720,27 +665,25 @@ class Inventory extends BaseController
             ->where('fp.type', 'payment')
             ->orderBy('fp.payment_date', 'DESC')
             ->orderBy('fp.id', 'DESC')
+            ->limit(5)
             ->get()
             ->getResultArray();
 
+        $unknownTotals = false;
+        $unknownBalance = false;
+        $candidates = array_filter($expenses, static fn(array $bill) => !$bill['unavailable'] && $bill['open_balance'] > 0);
+        $actions = (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, array_column($candidates, 'id'));
         foreach ($expenses as &$expense) {
-            $settled = $paymentModel->getNetSettledAmount($clinicId, (int) $expense['id']);
-            $expense['settled_total'] = $settled;
-            $expense['open_balance'] = max(0, round((float) ($expense['amount'] ?? 0) - $settled, 2));
-            $expense['can_record_payment'] = $expense['open_balance'] > 0.0001;
-
-            $totalBills += (float) ($expense['amount'] ?? 0);
-            $totalPaid += $settled;
-            $openPayables += $expense['open_balance'];
-
-            $lastPayment = $paymentModel
-                ->where('clinic_id', $clinicId)
-                ->where('finance_id', (int) $expense['id'])
-                ->orderBy('payment_date', 'DESC')
-                ->orderBy('id', 'DESC')
-                ->first();
-            if (!empty($lastPayment['payment_date']) && ($lastPaymentDate === null || $lastPayment['payment_date'] > $lastPaymentDate)) {
-                $lastPaymentDate = $lastPayment['payment_date'];
+            $expense['can_record_payment'] = !$expense['unavailable'] && $expense['open_balance'] > 0 && !empty($actions[$expense['id']]);
+            if ($expense['payment_status'] !== 'cancelled') {
+                $unknownTotals = $unknownTotals || $expense['unavailable'];
+                $unknownBalance = $unknownBalance || $expense['open_balance'] === null;
+                $totalBills += (float) $expense['gross'];
+                $totalPaid += (float) $expense['settled_total'];
+                $openPayables += (float) $expense['open_balance'];
+            }
+            if ($expense['unavailable']) {
+                $expense['gross'] = $expense['settled_total'] = null;
             }
         }
         unset($expense);
@@ -750,12 +693,12 @@ class Inventory extends BaseController
             'supplier' => $supplier,
             'expenses' => $expenses,
             'summary' => [
-                'total_bills' => round($totalBills, 2),
-                'total_paid' => round($totalPaid, 2),
-                'open_payables' => round($openPayables, 2),
+                'total_bills' => $unknownTotals ? null : round($totalBills, 2),
+                'total_paid' => $unknownTotals ? null : round($totalPaid, 2),
+                'open_payables' => $unknownBalance ? null : round($openPayables, 2),
                 'transaction_count' => $transactionCount,
-                'last_payment_date' => $lastPaymentDate,
-                'payment_count' => count($paymentRows),
+                'last_payment_date' => $paymentRows[0]['payment_date'] ?? null,
+                'payment_count' => (int) ($paymentRows[0]['payment_count'] ?? 0),
             ],
             'payment_rows' => $paymentRows,
             'currency_symbol' => settings()->getCurrencySymbol(),
@@ -767,7 +710,7 @@ class Inventory extends BaseController
     public function quickCreateSupplier()
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if (!$clinicId) {
+        if (!$clinicId || !$this->getCurrentUser()) {
             return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
         }
 
@@ -815,7 +758,7 @@ class Inventory extends BaseController
     public function upsertSupplierLink($inventoryId)
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if (!$clinicId) {
+        if (!$clinicId || !$this->getCurrentUser()) {
             return redirect()->back()->with('error', 'Clinic context is required.');
         }
 
@@ -862,13 +805,13 @@ class Inventory extends BaseController
             return redirect()->back()->with('error', 'Failed to save supplier mapping.');
         }
 
-        return redirect()->back()->with('success', 'Supplier mapping saved.');
+        return redirect()->back()->with('success', lang('Studio.noticeSupplierLinked'));
     }
 
     public function deleteSupplierLink($inventoryId, $linkId)
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if (!$clinicId) {
+        if (!$clinicId || !$this->getCurrentUser()) {
             return redirect()->back()->with('error', 'Clinic context is required.');
         }
 
@@ -886,7 +829,7 @@ class Inventory extends BaseController
 
         $this->supplierLinkModel->delete((int) $linkId);
 
-        return redirect()->back()->with('success', 'Supplier mapping removed.');
+        return redirect()->back()->with('success', lang('Studio.noticeSupplierUnlinked'));
     }
 
     public function reorderList()
@@ -907,7 +850,7 @@ class Inventory extends BaseController
     public function markReorderSupplierContacted($id)
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if (!$clinicId) {
+        if (!$clinicId || !$this->getCurrentUser()) {
             return redirect()->back()->with('error', 'Clinic context is required.');
         }
 
@@ -927,13 +870,13 @@ class Inventory extends BaseController
             'supplier_contacted_by' => (int) (session()->get('user_id') ?? 0) ?: null,
         ]);
 
-        return redirect()->back()->with('success', 'Supplier contact logged.');
+        return redirect()->back()->with('success', lang('Studio.noticeSupplierContactSaved'));
     }
 
     public function addToReorder()
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if (!$clinicId) {
+        if (!$clinicId || !$this->getCurrentUser()) {
             return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
         }
 
@@ -999,7 +942,7 @@ class Inventory extends BaseController
     public function updateReorderItemStatus($id)
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if (!$clinicId) {
+        if (!$clinicId || !$this->getCurrentUser()) {
             return redirect()->back()->with('error', 'Clinic context is required.');
         }
 
@@ -1028,13 +971,13 @@ class Inventory extends BaseController
         }
 
         $this->reorderItemModel->update((int) $id, $update);
-        return redirect()->back()->with('success', 'Reorder line updated.');
+        return redirect()->back()->with('success', lang('Studio.noticeReorderUpdated'));
     }
 
     public function deleteReorderItem($id)
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if (!$clinicId) {
+        if (!$clinicId || !$this->getCurrentUser()) {
             return redirect()->back()->with('error', 'Clinic context is required.');
         }
         $row = $this->reorderItemModel->where('clinic_id', $clinicId)->find((int) $id);
@@ -1042,7 +985,7 @@ class Inventory extends BaseController
             return redirect()->back()->with('error', 'Reorder item not found.');
         }
         $this->reorderItemModel->delete((int) $id);
-        return redirect()->back()->with('success', 'Reorder line removed.');
+        return redirect()->back()->with('success', lang('Studio.noticeReorderRemoved'));
     }
 
     public function movements()
@@ -1052,6 +995,12 @@ class Inventory extends BaseController
             return redirect()->to('/clinic/select');
         }
 
+        $ledger = new InventoryStockMovementModel();
+        if ($this->request->getGet('lookup') === 'items') {
+            return $this->response->setJSON($ledger->ledgerItems(
+                $clinicId, trim((string) $this->request->getGet('q')), (int) $this->request->getGet('page')
+            ));
+        }
         $filters = [
             'movement_type' => trim((string) $this->request->getGet('movement_type')),
             'inventory_id' => (int) ($this->request->getGet('inventory_id') ?? 0),
@@ -1061,13 +1010,17 @@ class Inventory extends BaseController
             'limit' => (int) ($this->request->getGet('limit') ?? 100),
         ];
 
-        $movements = (new InventoryStockMovementModel())->getLedgerByClinic($clinicId, $filters);
+        $result = $ledger->getLedgerByClinic($clinicId, $filters + ['page' => $this->request->getGet('page')]);
+        $filters['limit'] = $result['limit'];
+        $selected = $filters['inventory_id'] > 0 ? $this->inventoryModel->select('id, item_name')
+            ->where('clinic_id', $clinicId)->find($filters['inventory_id']) : null;
 
         return $this->view('inventory/movements', [
             'title' => 'Inventory Movement Ledger',
-            'movements' => $movements,
+            'movements' => $result['rows'],
+            'ledger' => $result,
             'filters' => $filters,
-            'inventory_options' => $this->inventoryModel->where('clinic_id', $clinicId)->orderBy('item_name', 'ASC')->findAll(),
+            'selected_item' => $selected,
             'movement_types' => [
                 '' => 'All Types',
                 'initial_stock' => 'Initial Stock',
@@ -1082,96 +1035,64 @@ class Inventory extends BaseController
     public function receiveStock($id)
     {
         $this->response->setContentType('application/json');
-        $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
+        $clinicId = (int)(session()->get('active_clinic_id')??0);
         if (!$clinicId) {
-            return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
+            return $this->response->setStatusCode(403)->setJSON(['success'=>false,'message'=>'TENANT_CONTEXT_REQUIRED']);
         }
-
-        $item = $this->inventoryModel->where('clinic_id', $clinicId)->find($id);
-        if (!$item) {
-            return $this->response->setJSON(['success' => false, 'message' => 'Item not found']);
-        }
-
-        $input = json_decode($this->request->getBody(), true);
-        $quantity = (int) ($input['quantity'] ?? 0);
-        $unitCost = isset($input['unit_cost']) && $input['unit_cost'] !== '' ? (float) $input['unit_cost'] : (float) ($item['unit_price'] ?? 0);
-        $reason = trim((string) ($input['reason'] ?? 'Stock received'));
-        $lotNumber = trim((string) ($input['lot_number'] ?? ''));
-        $batchExpiry = $this->normalizeDateOnly((string) ($input['batch_expiry_date'] ?? ''));
-        $batchCurrency = $this->sanitizeSupplierLinkCurrency((string) ($input['batch_currency'] ?? 'ILS'));
-
-        if ($quantity <= 0) {
-            return $this->response->setJSON(['success' => false, 'message' => 'Quantity must be greater than 0']);
-        }
-        if ($unitCost < 0) {
-            return $this->response->setJSON(['success' => false, 'message' => 'Unit cost cannot be negative']);
-        }
-        if (($input['batch_expiry_date'] ?? '') !== '' && !$batchExpiry) {
-            return $this->response->setJSON(['success' => false, 'message' => 'Invalid batch expiry date']);
-        }
-
-        $beforeQty = (int) ($item['quantity'] ?? 0);
-        $afterQty = $beforeQty + $quantity;
-        $updateData = [
-            'quantity' => $afterQty,
-            'unit_price' => $unitCost, // latest cost snapshot
-            'updated_at' => date('Y-m-d H:i:s'),
-        ];
-
-        if (!$this->inventoryModel->update($id, $updateData)) {
-            return $this->response->setJSON(['success' => false, 'message' => 'Failed to receive stock']);
-        }
-
-        $this->activityLogger->logInventoryActivity(
-            'receive_stock',
-            (int) $id,
-            "Stock received for '{$item['item_name']}' - Qty: {$quantity}, Unit Cost: " . settings()->getCurrencySymbol() . number_format($unitCost, 2) . ($reason !== '' ? ", Ref: {$reason}" : '')
-        );
-
-        $movementId = $this->recordStockMovementSafe(
-            $clinicId,
-            (int) $id,
-            'receive_stock',
-            $quantity,
-            $beforeQty,
-            $afterQty,
-            $unitCost,
-            'inventory_receive',
-            (int) $id,
-            $reason,
-            (int) (session()->get('user_id') ?? 0)
-        );
-        $movementId = (int) ($movementId ?? 0);
-
-        $batchId = null;
-        if ($lotNumber !== '' || $batchExpiry) {
-            $batchPayload = [
-                'clinic_id' => $clinicId,
-                'inventory_id' => (int) $id,
-                'lot_number' => $lotNumber !== '' ? $lotNumber : null,
-                'expiry_date' => $batchExpiry ?: null,
-                'received_qty' => $quantity,
-                'remaining_qty' => $quantity,
-                'unit_cost' => $unitCost,
-                'currency' => $batchCurrency,
-                'source_movement_id' => $movementId ?: null,
-                'notes' => $reason !== '' ? $reason : null,
-                'created_by' => (int) (session()->get('user_id') ?? 0) ?: null,
-            ];
-            if ($this->batchModel->insert($batchPayload)) {
-                $batchId = (int) $this->batchModel->getInsertID();
-                if ($movementId > 0) {
-                    (new InventoryStockMovementModel())->update($movementId, ['batch_id' => $batchId]);
-                }
+        try {
+            $input = json_decode($this->request->getBody(),true,512,JSON_THROW_ON_ERROR);
+            if (!is_array($input)) {
+                throw new \DomainException('Invalid receipt payload.');
             }
+            $id = \App\Services\InventoryStockService::integer($id);
+            $quantity = \App\Services\InventoryStockService::integer($input['quantity']??null);
+            $reason = trim((string)($input['reason']??'Stock received'));
+            $lotNumber = trim((string)($input['lot_number']??''));
+            $expiry = $this->normalizeDateOnly((string)($input['batch_expiry_date']??''));
+            if (($input['batch_expiry_date']??'') !== '' && !$expiry) {
+                throw new \DomainException('Invalid batch expiry date.');
+            }
+            $currency = $this->sanitizeSupplierLinkCurrency((string)($input['batch_currency']??'ILS'));
+            $actor = (int)(session()->get('user_id')??0)?:null;
+            $stock = new \App\Services\InventoryStockService($this->inventoryModel->db);
+            $result = $stock->transaction($clinicId,function () use ($stock,$clinicId,$id,$quantity,$reason,$lotNumber,$expiry,$currency,$actor,$input) {
+                $row = $stock->lockRow($clinicId,$id);
+                $cost = $input['unit_cost']??$row['unit_price'];
+                if ($cost === '') $cost = $row['unit_price'];
+                if (!is_scalar($cost) || is_bool($cost) || !is_numeric($cost) || !is_finite((float)$cost) || (float)$cost < 0 || (float)$cost > 99999999.99) {
+                    throw new \DomainException('Invalid unit cost.');
+                }
+                $cost = round((float)$cost,2);
+                $before = (int)$row['quantity'];
+                $after = $before+$quantity;
+                \App\Services\InventoryStockService::integer($after,true);
+                $stock->writeQuantity($clinicId,$row,$after,['unit_price'=>$cost]);
+                $movement = (new InventoryMovementService($this->inventoryModel->db))->record($clinicId,$id,'receive_stock',$quantity,$before,$after,$cost,'inventory_receive',$id,$reason,$actor);
+                $batchId = null;
+                if ($lotNumber !== '' || $expiry) {
+                    $db = $this->inventoryModel->db;
+                    if ($this->batchModel->db !== $db || !$this->batchModel->insert(['clinic_id'=>$clinicId,'inventory_id'=>$id,'lot_number'=>$lotNumber!==''?$lotNumber:null,'expiry_date'=>$expiry?:null,'received_qty'=>$quantity,'remaining_qty'=>$quantity,'unit_cost'=>$cost,'currency'=>$currency,'source_movement_id'=>$movement,'notes'=>$reason!==''?$reason:null,'created_by'=>$actor]) || $db->affectedRows() !== 1) {
+                        $rawErrors = $this->batchModel->errors();
+                        $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
+                        log_message('error', 'Inventory batch insert failed: event=INVENTORY_BATCH_INSERT_FAILED fields={fields}', [
+                            'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
+                        ]);
+                        throw new \RuntimeException('Failed to record received batch.');
+                    }
+                    $batchId = \App\Services\InventoryStockService::integer($this->batchModel->getInsertID());
+                    if (!(new InventoryStockMovementModel($db))->where(['clinic_id'=>$clinicId,'inventory_id'=>$id,
+                        'movement_type'=>'receive_stock','batch_id'=>null])->update($movement,['batch_id'=>$batchId])
+                        || $db->affectedRows() !== 1) {
+                        throw new \RuntimeException('Failed to link receipt movement to batch.');
+                    }
+                }
+                $this->activityLogger->logInventoryActivity('receive_stock',$id,"Stock received for '{$row['item_name']}' - Qty: {$quantity}, Unit Cost: ".settings()->getCurrencySymbol().number_format($cost,2).($reason!==''?", Ref: {$reason}":''));
+                return ['new_quantity'=>$after,'batch_id'=>$batchId,'movement_id'=>$movement];
+            });
+            return $this->response->setJSON(array_merge(['success'=>true,'message'=>'Stock received successfully'],$result));
+        } catch (\Throwable $e) {
+            return $this->response->setJSON(['success'=>false,'message'=>\App\Services\InventoryStockService::failureMessage($e)]);
         }
-
-        return $this->response->setJSON([
-            'success' => true,
-            'message' => 'Stock received successfully',
-            'new_quantity' => $afterQty,
-            'batch_id' => $batchId,
-        ]);
     }
 
     public function usage()
@@ -1192,7 +1113,7 @@ class Inventory extends BaseController
         $treatmentModel = new \App\Models\TreatmentModel();
         
         // Get treatments with patients (scoped)
-        $treatments = $treatmentModel->join('patients', 'patients.id = treatments.patient_id')
+        $treatments = $treatmentModel->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = treatments.clinic_id')
             ->select('treatments.*, patients.first_name, patients.last_name')
             ->where('treatments.clinic_id', $clinicId) // Scope treatments
             ->orderBy('treatments.start_date', 'DESC')
@@ -1227,39 +1148,47 @@ class Inventory extends BaseController
         }
 
         try {
-            $result = (new InventoryUsageService())->record(
+            $result = $this->usageService->record(
                 $clinicId,
                 [
-                    'treatment_id' => $this->request->getPost('treatment_id') ?: null,
+                    'treatment_id' => $this->request->getPost('treatment_id'),
                     'usage_date' => $this->request->getPost('usage_date'),
                     'notes' => $this->request->getPost('notes'),
                     'items' => $this->request->getPost('items'),
                 ],
-                (int) ($this->getCurrentUser()->id ?? 0)
+                (int) ($this->getCurrentUser()->id ?? 0),
+                audit: $this->logUsage(...)
             );
-
-            if (!$result['success']) {
-                return redirect()->back()->withInput()->with('error', (string) ($result['message'] ?? 'Failed to record inventory usage.'));
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
             }
-
-            $usageData = (array) ($result['usage_data'] ?? []);
-            $itemNames = array_column($usageData, 'item_name');
-            $itemCount = count($usageData);
-            $totalItemsUsed = array_sum(array_column($usageData, 'quantity_used'));
-            $totalCost = (float) ($result['total_cost'] ?? 0);
-
-            $description = "Inventory usage recorded - {$itemCount} item(s): " . implode(', ', $itemNames) . " (Total: {$totalItemsUsed} units, Cost: " . settings()->getCurrencySymbol() . number_format($totalCost, 2) . ")";
-            if (!empty($result['patient_name'])) {
-                $description = "Inventory usage recorded for {$result['patient_name']} - {$itemCount} item(s): " . implode(', ', $itemNames) . " (Total: {$totalItemsUsed} units, Cost: " . settings()->getCurrencySymbol() . number_format($totalCost, 2) . ")";
-            }
-
-            $this->activityLogger->logInventoryActivity('usage', (int) ($result['usage_id'] ?? 0), $description);
-        } catch (\Exception $e) {
-            log_message('error', 'Usage insert exception: ' . $e->getMessage());
-            return redirect()->back()->withInput()->with('error', 'Database error: ' . $e->getMessage());
+            log_message('error', 'Inventory usage insert failed: event=INVENTORY_USAGE_RECORD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
+            return redirect()->back()->withInput()->with('error', lang('Inventory.stockOperationFailed'));
         }
 
-        return redirect()->to(base_url('inventory/usage-history'))->with('success', 'Inventory usage recorded successfully!');
+        if (!$result['success']) {
+            return redirect()->back()->withInput()->with('error', (string) ($result['message'] ?? lang('Inventory.stockOperationFailed')));
+        }
+        return redirect()->to(base_url('inventory/usage-history'))->with('success', lang('Studio.noticeUsageSaved'));
+    }
+
+    private function logUsage(array $result): bool
+    {
+        $items = $result['usage_data'];
+        $count = count($items);
+        $units = array_sum(array_column($items, 'quantity_used'));
+        $cost = settings()->getCurrencySymbol() . number_format($result['total_cost'], 2);
+        $patient = empty($result['patient_name']) ? '' : ' for ' . $result['patient_name'];
+        $names = implode(', ', array_column($items, 'item_name'));
+        $description = "Inventory usage recorded{$patient} - {$count} item(s): {$names} (Total: {$units} units, Cost: {$cost})";
+        // Full item names remain on the linked usage when the activity field is too short.
+        if (mb_strlen($description) > 255) {
+            $description = "Inventory usage recorded - {$count} item(s) (Total: {$units} units, Cost: {$cost})";
+        }
+        return (bool) $this->activityLogger->logInventoryActivity('usage', $result['usage_id'], $description);
     }
 
     public function usageHistory()
@@ -1269,9 +1198,9 @@ class Inventory extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $usageModel = new \App\Models\InventoryUsageModel();
-        $usageHistory = $usageModel->join('treatments', 'treatments.id = inventory_usage.treatment_id', 'left')
-            ->join('patients', 'patients.id = treatments.patient_id', 'left')
+        $usageModel = $this->usageModel;
+        $usageHistory = $usageModel->join('treatments', 'treatments.id = inventory_usage.treatment_id AND treatments.clinic_id = inventory_usage.clinic_id', 'left')
+            ->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = inventory_usage.clinic_id', 'left')
             ->join('users', 'users.id = inventory_usage.recorded_by', 'left')
             ->join(
                 'finances f',
@@ -1301,23 +1230,7 @@ class Inventory extends BaseController
             return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
         }
 
-        $usageModel = new \App\Models\InventoryUsageModel();
-        $usage = $usageModel->join('treatments', 'treatments.id = inventory_usage.treatment_id', 'left')
-            ->join('patients', 'patients.id = treatments.patient_id', 'left')
-            ->join('users', 'users.id = inventory_usage.recorded_by', 'left')
-            ->join(
-                'finances f',
-                "f.clinic_id = inventory_usage.clinic_id
-                AND f.source_entity_type = 'inventory_usage'
-                AND f.source_entity_id = inventory_usage.id
-                AND f.transaction_type = 'expense'",
-                'left'
-            )
-            ->select('inventory_usage.*, treatments.treatment_name, treatments.treatment_id, patients.first_name, patients.last_name, users.first_name as recorded_by_name, f.id as finance_entry_id')
-            ->where('inventory_usage.id', $id)
-            ->where('inventory_usage.clinic_id', $clinicId)
-            ->first();
-
+        $usage = $this->usageModel->historyRecord((int) $clinicId, (int) $id, has_permission('finance', 'view'));
         if (!$usage) {
             return $this->response->setJSON([
                 'success' => false,
@@ -1331,6 +1244,8 @@ class Inventory extends BaseController
         ]);
     }
 
+    use ClinicalPrint;
+
     public function usagePrint($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -1338,55 +1253,14 @@ class Inventory extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $usageModel = new \App\Models\InventoryUsageModel();
-        $usage = $usageModel->join('treatments', 'treatments.id = inventory_usage.treatment_id', 'left')
-            ->join('patients', 'patients.id = treatments.patient_id', 'left')
-            ->join('users', 'users.id = inventory_usage.recorded_by', 'left')
-            ->join(
-                'finances f',
-                "f.clinic_id = inventory_usage.clinic_id
-                AND f.source_entity_type = 'inventory_usage'
-                AND f.source_entity_id = inventory_usage.id
-                AND f.transaction_type = 'expense'",
-                'left'
-            )
-            ->select('inventory_usage.*, treatments.treatment_name, treatments.treatment_id, patients.first_name, patients.last_name, users.first_name as recorded_by_name, f.id as finance_entry_id')
-            ->where('inventory_usage.id', $id)
-            ->where('inventory_usage.clinic_id', $clinicId)
-            ->first();
-
+        $usage = $this->usageModel->historyRecord((int) $clinicId, (int) $id, false);
         if (!$usage) {
             return redirect()->to(base_url('inventory/usage-history'))->with('error', 'Usage record not found');
         }
 
-        $data = [
-            'title' => 'Usage Record',
-            'usage' => $usage
-        ];
-
-        $html = view('inventory/usage_print', $data);
-        
-        // Persist artifact
-        $fileName = 'inventory_usage_' . $id . '.html';
-        try {
-            $this->storageService->storeExport(
-                $html,
-                $fileName,
-                'text/html',
-                $clinicId,
-                'inventory_usage',
-                $id,
-                'usage_print'
-            );
-        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
-            log_message('warning', 'Inventory usage print export blocked: ' . $e->getMessage());
-        } catch (\Exception $e) {
-            log_message('error', 'Inventory usage print export failed: ' . $e->getMessage());
-        }
-
-        return $this->response
-            ->setHeader('Content-Type', 'text/html')
-            ->setBody($html);
+        $html = view('inventory/usage_print', ['usage' => $usage, 'clinic' => settings()->getClinicInfo()]);
+        return $this->recordPrint($html, "inventory_usage_$id.html", (int) $clinicId,
+            'inventory_usage', (int) $id, 'usage_print', "inventory/usage-print/$id", $usage);
     }
 
     public function getInventoryData()
@@ -1405,7 +1279,7 @@ class Inventory extends BaseController
             // DataTables parameters with defaults - try both GET and POST
             $draw = intval($request->getPost('draw') ?? $request->getGet('draw') ?? 1);
             $start = intval($request->getPost('start') ?? $request->getGet('start') ?? 0);
-            $length = intval($request->getPost('length') ?? $request->getGet('length') ?? 10);
+            $length = max(1, min(200, (int) ($request->getPost('length') ?? $request->getGet('length') ?? 100)));
             
             // Handle search parameter - try both GET and POST
             $searchParam = $request->getPost('search') ?? $request->getGet('search');
@@ -1494,20 +1368,19 @@ class Inventory extends BaseController
                 'data' => $data
             ]);
             
-        } catch (\Exception $e) {
-            log_message('error', 'Inventory DataTables error: ' . $e->getMessage());
-            log_message('error', 'Stack trace: ' . $e->getTraceAsString());
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
+            }
+            log_message('error', 'Inventory list load failed: event=INVENTORY_LIST_LOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
                 'recordsFiltered' => 0,
                 'data' => [],
-                'error' => 'An error occurred while loading data: ' . $e->getMessage(),
-                'debug_info' => [
-                    'error_message' => $e->getMessage(),
-                    'error_file' => $e->getFile(),
-                    'error_line' => $e->getLine()
-                ]
+                'error' => lang('Inventory.errorLoadingData'),
             ]);
         }
     }
@@ -1525,7 +1398,7 @@ class Inventory extends BaseController
             // DataTables parameters with defaults
             $draw = intval($request->getPost('draw') ?? 1);
             $start = intval($request->getPost('start') ?? 0);
-            $length = intval($request->getPost('length') ?? 10);
+            $length = max(1, min(200, (int) ($request->getPost('length') ?? 100)));
             
             // Handle search parameter
             $searchParam = $request->getPost('search');
@@ -1544,31 +1417,23 @@ class Inventory extends BaseController
             }
         
         // Column mapping
-        $columns = ['inventory_usage.id', 'inventory_usage.usage_date', 'patients.first_name', 'treatments.treatment_name', 'inventory_usage.total_cost', 'users.first_name', 'inventory_usage.created_at'];
+        $columns = ['inventory_usage.id', 'inventory_usage.usage_date', 'patients.first_name', 'CASE WHEN patients.id IS NOT NULL THEN treatments.treatment_name END', 'inventory_usage.total_cost', 'users.first_name', 'inventory_usage.created_at'];
         $orderColumnName = $columns[$orderColumn] ?? 'inventory_usage.created_at';
         
-        $usageModel = new \App\Models\InventoryUsageModel();
+        $usageModel = $this->usageModel;
         
-        $baseBuilder = $usageModel->builder()
-            ->join('treatments', 'treatments.id = inventory_usage.treatment_id', 'left')
-            ->join('patients', 'patients.id = treatments.patient_id', 'left')
-            ->join('users', 'users.id = inventory_usage.recorded_by', 'left')
-            ->join(
-                'finances f',
-                "f.clinic_id = inventory_usage.clinic_id
-                AND f.source_entity_type = 'inventory_usage'
-                AND f.source_entity_id = inventory_usage.id
-                AND f.transaction_type = 'expense'",
-                'left'
-            )
-            ->select('inventory_usage.*, treatments.treatment_name, treatments.treatment_id, patients.first_name, patients.last_name, users.first_name as recorded_by_name, f.id as finance_entry_id')
-            ->where('inventory_usage.clinic_id', $clinicId);
-        
+        $baseBuilder = $usageModel->historyQuery((int) $clinicId);
+
         // Apply search filter
         if (!empty($searchValue)) {
             $baseBuilder->groupStart()
-                ->like('treatments.treatment_id', $searchValue)
-                ->orLike('treatments.treatment_name', $searchValue)
+                ->groupStart()
+                    ->where('patients.id IS NOT NULL')
+                    ->groupStart()
+                        ->like('treatments.treatment_id', $searchValue)
+                        ->orLike('treatments.treatment_name', $searchValue)
+                    ->groupEnd()
+                ->groupEnd()
                 ->orLike('patients.first_name', $searchValue)
                 ->orLike('patients.last_name', $searchValue)
                 ->orLike('users.first_name', $searchValue)
@@ -1583,40 +1448,33 @@ class Inventory extends BaseController
         $filteredRecords = $countBuilder->countAllResults();
         
         // Get data
-        $data = $baseBuilder->orderBy($orderColumnName, $orderDir)
-            ->limit($length, $start)
+        $direction = strtolower((string) $orderDir) === 'asc' ? 'ASC' : 'DESC';
+        $baseBuilder->orderBy($orderColumnName, $direction, $orderColumn !== 3);
+        if ($orderColumnName !== 'inventory_usage.id') {
+            $baseBuilder->orderBy('inventory_usage.id', $direction);
+        }
+        $data = $baseBuilder->limit($length, $start)
             ->get()
             ->getResultArray();
         
         // Format data for DataTables
         $formattedData = [];
-        foreach ($data as $usage) {
-            $items = json_decode($usage['items_used'], true);
-            $itemsText = '';
-            if (is_array($items) && !empty($items)) {
-                $itemNames = array_slice(array_column($items, 'item_name'), 0, 2);
-                $itemsText = implode(', ', $itemNames);
-                if (count($items) > 2) {
-                    $itemsText .= ' +' . (count($items) - 2) . ' more';
-                }
-            }
-            
-            $patientName = trim(($usage['first_name'] ?? '') . ' ' . ($usage['last_name'] ?? ''));
-            $patientName = $patientName !== '' ? $patientName : 'Unknown Patient';
-            $treatmentName = $usage['treatment_name'] ?? 'N/A';
-            $treatmentId = $usage['treatment_id'] ?? 'N/A';
-            $totalCost = isset($usage['total_cost']) ? (float) $usage['total_cost'] : 0;
+        foreach ($usageModel->historyEvidence((int) $clinicId, $data, has_permission('finance', 'view')) as $usage) {
+            $items = json_decode((string) $usage['items_used'], true);
+            $names = is_array($items) ? array_filter(array_column($items, 'item_name'), 'is_string') : [];
             $formattedData[] = [
-                $this->formatUsageDate($usage['usage_date'] ?? null, $usage['created_at'] ?? null),
-                $patientName,
-                $treatmentName . '<br><small class="text-gray-500">' . $treatmentId . '</small>',
-                $itemsText,
-                '<span class="font-bold text-green-600">$' . number_format($totalCost, 2) . '</span>',
-                $usage['recorded_by_name'] ?? '-',
-                $this->getUsageActionButtons($usage['id'], isset($usage['finance_entry_id']) ? (int) $usage['finance_entry_id'] : null)
+                formatDate($usage['usage_date']),
+                trim($usage['first_name'] . ' ' . $usage['last_name']) ?: '—',
+                trim($usage['treatment_name'] . ' ' . $usage['treatment_reference']),
+                $names ? implode(', ', array_slice($names, 0, 2)) . (count($names) > 2 ? ' +' . (count($names) - 2) : '')
+                    : lang('Inventory.unreadableItems'),
+                is_numeric($usage['total_cost']) ? number_format((float) $usage['total_cost'], 2) . ' '
+                    . ($usage['cost_currency'] ?? lang('Finance.providerCurrencyUnknown')) : '—',
+                $usage['recorded_by_name'] ?? '—',
+                $this->getUsageActionButtons($usage['id'], $usage['finance_entry_id'] ?? null),
             ];
         }
-        
+
         return $this->response->setJSON([
             'draw' => intval($draw),
             'recordsTotal' => $totalRecords,
@@ -1624,14 +1482,19 @@ class Inventory extends BaseController
             'data' => $formattedData
         ]);
         
-        } catch (\Exception $e) {
-            log_message('error', 'Usage History DataTables error: ' . $e->getMessage());
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
+            }
+            log_message('error', 'Inventory usage history load failed: event=INVENTORY_USAGE_LIST_LOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
                 'recordsFiltered' => 0,
                 'data' => [],
-                'error' => 'An error occurred while loading data: ' . $e->getMessage()
+                'error' => lang('Inventory.errorLoadingData'),
             ]);
         }
     }
@@ -1649,7 +1512,7 @@ class Inventory extends BaseController
             // DataTables parameters with defaults
             $draw = intval($request->getPost('draw') ?? 1);
             $start = intval($request->getPost('start') ?? 0);
-            $length = intval($request->getPost('length') ?? 10);
+            $length = max(1, min(200, (int) ($request->getPost('length') ?? 100)));
             
             // Handle search parameter
             $searchParam = $request->getPost('search');
@@ -1780,14 +1643,19 @@ class Inventory extends BaseController
                 'data' => $data
             ]);
             
-        } catch (\Exception $e) {
-            log_message('error', 'Low Stock DataTables error: ' . $e->getMessage());
+        } catch (\Throwable $e) {
+            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
+                throw $e;
+            }
+            log_message('error', 'Inventory low stock load failed: event=INVENTORY_LOW_STOCK_LOAD_FAILED exception={exception}', [
+                'exception' => get_class($e),
+            ]);
             return $this->response->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
                 'recordsFiltered' => 0,
                 'data' => [],
-                'error' => 'An error occurred while loading data: ' . $e->getMessage()
+                'error' => lang('Inventory.errorLoadingData'),
             ]);
         }
     }
@@ -1863,30 +1731,6 @@ class Inventory extends BaseController
         ';
     }
 
-    private function formatUsageDate($usageDate, $createdAt)
-    {
-        $usageLabel = 'N/A';
-        $timeLabel = '';
-        if (!empty($usageDate)) {
-            $usageLabel = date('M j, Y', strtotime($usageDate));
-        }
-        if (!empty($createdAt)) {
-            $timeLabel = date('g:i A', strtotime($createdAt));
-        }
-
-        return '
-            <div class="flex items-center">
-                <div class="w-10 h-10 bg-gradient-to-br from-green-500 to-blue-600 rounded-lg flex items-center justify-center text-white font-bold text-sm shadow-lg">
-                    <i class="fas fa-calendar-day"></i>
-                </div>
-                <div class="ml-4">
-                    <div class="text-sm font-medium text-gray-900">' . $usageLabel . '</div>
-                    <div class="text-sm text-gray-500">' . ($timeLabel ?: '—') . '</div>
-                </div>
-            </div>
-        ';
-    }
-
     private function getStockLevel($quantity, $minQuantity)
     {
         if ($quantity <= 0) {
@@ -1921,16 +1765,8 @@ class Inventory extends BaseController
 
     protected function getCurrentUser()
     {
-        // Get current user from session or authentication
-        $session = \Config\Services::session();
-        $userId = $session->get('user_id');
-        
-        if ($userId) {
-            return (object)['id' => $userId];
-        }
-        
-        // Fallback to a default user ID if no session
-        return (object)['id' => 1];
+        $id = \App\Services\ClinicSchedulingSettings::positiveInt(session()->get('user_id'));
+        return $id === null ? null : (object) ['id' => $id];
     }
 
     private function upsertSupplierLinkFromRequest(int $clinicId, int $inventoryId, ?int $supplierId, ?int $createdBy = null): void
@@ -1962,10 +1798,11 @@ class Inventory extends BaseController
 
         $this->supplierLinkModel->clearPreferredForInventory($clinicId, $inventoryId);
         $existing = $this->supplierLinkModel->findLink($clinicId, $inventoryId, $supplierId);
-        if ($existing) {
-            $this->supplierLinkModel->update((int) $existing['id'], $payload);
-        } else {
-            $this->supplierLinkModel->insert($payload);
+        $saved = $existing
+            ? $this->supplierLinkModel->update((int) $existing['id'], $payload)
+            : $this->supplierLinkModel->insert($payload);
+        if (!$saved) {
+            throw new \DomainException('Invalid supplier link details. Check SKU, pack label and notes.');
         }
     }
 
@@ -1998,38 +1835,4 @@ class Inventory extends BaseController
         return preg_match('/^[A-Z]{3,10}$/', $currency) ? $currency : 'ILS';
     }
 
-    private function recordStockMovementSafe(
-        int $clinicId,
-        int $inventoryId,
-        string $movementType,
-        int $quantityChange,
-        int $quantityBefore,
-        int $quantityAfter,
-        ?float $unitCost = null,
-        ?string $referenceType = null,
-        ?int $referenceId = null,
-        ?string $notes = null,
-        ?int $createdBy = null,
-        ?int $batchId = null
-    ): ?int {
-        try {
-            return (new InventoryMovementService())->record(
-                $clinicId,
-                $inventoryId,
-                $movementType,
-                $quantityChange,
-                $quantityBefore,
-                $quantityAfter,
-                $unitCost,
-                $referenceType,
-                $referenceId,
-                $notes,
-                $createdBy,
-                $batchId
-            );
-        } catch (\Throwable $e) {
-            log_message('error', 'Inventory movement logging failed: ' . $e->getMessage());
-            return null;
-        }
-    }
 }

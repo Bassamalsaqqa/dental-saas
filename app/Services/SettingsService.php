@@ -6,7 +6,7 @@ use App\Models\SettingsModel;
 
 class SettingsService
 {
-    protected $settingsModel;
+    private ?int $loadedClinicId = null;
     protected $settings;
     protected $currencySymbols = [
         'USD' => '$',
@@ -151,7 +151,6 @@ class SettingsService
 
     public function __construct()
     {
-        $this->settingsModel = new SettingsModel();
         $this->loadSettings();
     }
 
@@ -162,17 +161,14 @@ class SettingsService
     {
         try {
             $session = service('session');
-            $activeClinicId = $session ? $session->get('active_clinic_id') : null;
-
-            if ($activeClinicId) {
-                $this->settings = $this->settingsModel->getAllSettings();
-                return;
-            }
-
-            // No tenant context yet (e.g., auth/clinic selection). Use global settings without tenant scoping.
-            $this->settings = $this->settingsModel->withoutTenantScope()->getGlobalSettings();
+            $this->loadedClinicId = (int) ($session?->get('active_clinic_id') ?? 0);
+            // Global reads disable tenant scoping on that model instance.
+            $model = new SettingsModel();
+            $this->settings = $this->loadedClinicId > 0
+                ? $model->getAllSettings()
+                : $model->withoutTenantScope()->getGlobalSettings();
         } catch (\Exception $e) {
-            log_message('error', 'Error loading settings: ' . $e->getMessage());
+            log_message('error', 'SETTINGS_LOAD_FAILED');
             $this->settings = [];
         }
     }
@@ -182,6 +178,10 @@ class SettingsService
      */
     public function get($key, $default = null)
     {
+        if ($this->loadedClinicId !== null
+            && $this->loadedClinicId !== (int) (service('session')?->get('active_clinic_id') ?? 0)) {
+            $this->loadSettings();
+        }
         return $this->settings[$key] ?? $default;
     }
 
@@ -236,7 +236,7 @@ class SettingsService
 
             return $this->normalizeToLatinDigits($date->format($format));
         } catch (\Exception $e) {
-            log_message('error', 'Error formatting date: ' . $e->getMessage() . ' for date: ' . $date);
+            log_message('error', 'SETTINGS_DATE_FORMAT_FAILED');
             return $date; // Return original value if formatting fails
         }
     }
@@ -272,7 +272,7 @@ class SettingsService
 
             return $this->normalizeToLatinDigits($time->format($formatToUse));
         } catch (\Exception $e) {
-            log_message('error', 'Error formatting time: ' . $e->getMessage() . ' for time: ' . $time);
+            log_message('error', 'SETTINGS_TIME_FORMAT_FAILED');
             return $time; // Return original value if formatting fails
         }
     }
@@ -292,7 +292,7 @@ class SettingsService
 
             return $this->normalizeToLatinDigits($dateFormatted . ' ' . $timeFormatted);
         } catch (\Exception $e) {
-            log_message('error', 'Error formatting datetime: ' . $e->getMessage() . ' for datetime: ' . $datetime);
+            log_message('error', 'SETTINGS_DATETIME_FORMAT_FAILED');
             return $datetime; // Return original value if formatting fails
         }
     }
@@ -338,7 +338,7 @@ class SettingsService
             
             return $datetime;
         } catch (\Exception $e) {
-            log_message('error', 'Timezone conversion error: ' . $e->getMessage());
+            log_message('error', 'SETTINGS_TIMEZONE_CONVERSION_FAILED');
             return $datetime;
         }
     }
@@ -364,52 +364,6 @@ class SettingsService
     }
 
     /**
-     * Get concurrent booking doctor capacity for this clinic.
-     */
-    public function getBookingChairCount()
-    {
-        $configured = max(1, (int) $this->get('booking_chair_count', 1));
-        return min($configured, $this->getMaxBookingChairCount());
-    }
-
-    /**
-     * Get doctor labels used by the booking UI.
-     *
-     * @return string[]
-     */
-    public function getBookingChairNames()
-    {
-        $count = $this->getBookingChairCount();
-        $names = $this->get('booking_chair_names', []);
-        if (!is_array($names)) {
-            $names = [];
-        }
-
-        $normalized = [];
-        foreach ($names as $name) {
-            $clean = trim((string) $name);
-            if ($clean !== '') {
-                $normalized[] = $clean;
-            }
-        }
-
-        for ($i = count($normalized); $i < $count; $i++) {
-            $normalized[] = 'Doctor ' . ($i + 1);
-        }
-
-        return array_slice($normalized, 0, $count);
-    }
-
-    /**
-     * Get global cap for tenant booking doctors.
-     */
-    public function getMaxBookingChairCount(): int
-    {
-        $max = (int) $this->settingsModel->withoutTenantScope()->getGlobalSetting('default_booking_chair_max', 3);
-        return max(1, min(3, $max));
-    }
-
-    /**
      * Check if a day is a working day
      */
     public function isWorkingDay($day)
@@ -424,22 +378,20 @@ class SettingsService
     public function getClinicInfo()
     {
         $clinicName = $this->get('clinic_name', '');
-        if ($clinicName === '' || $clinicName === null) {
-            $clinicId = (int) (service('session')->get('active_clinic_id') ?? 0);
-            if ($clinicId > 0) {
-                $clinic = (new \App\Models\ClinicModel())->find($clinicId);
-                $clinicName = $clinic['name'] ?? '';
-            }
+        if (trim((string) $clinicName) === '') {
+            $clinicId = $this->loadedClinicId ?? 0;
+            $clinic = $clinicId > 0 ? (new \App\Models\ClinicModel())->find($clinicId) : null;
+            $clinicName = $clinic['name'] ?? '';
         }
 
         return [
-            'name' => $clinicName !== '' ? $clinicName : 'Denta+ Clinic',
-            'address' => $this->get('clinic_address', '123 Dental Street, Medical District, City 12345'),
-            'phone' => $this->get('clinic_phone', '+1 (555) 123-4567'),
-            'email' => $this->get('clinic_email', 'info@dentalclinic.com'),
-            'website' => $this->get('clinic_website', 'https://dentalclinic.com'),
+            'name' => (string) $clinicName,
+            'address' => $this->get('clinic_address', ''),
+            'phone' => $this->get('clinic_phone', ''),
+            'email' => $this->get('clinic_email', ''),
+            'website' => $this->get('clinic_website', ''),
             'logo_path' => $this->get('clinic_logo_path', ''),
-            'tagline' => $this->get('clinic_tagline', 'Professional Suite')
+            'tagline' => $this->get('clinic_tagline', '')
         ];
     }
 

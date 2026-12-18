@@ -381,7 +381,7 @@ class IonAuthModel
 		if ($user)
 		{
 			// Check the hash against the validator
-			if ($this->verifyPassword($token->validator, $user->activation_code))
+			if (isset($user->activation_code) && $this->verifyPassword($token->validator, $user->activation_code))
 			{
 				return $user;
 			}
@@ -419,7 +419,16 @@ class IonAuthModel
 			];
 
 			$this->triggerEvents('extra_where');
-			$this->db->table($this->tables['users'])->update($data, ['id' => $id]);
+			$where = ['id' => $id];
+			if ($code) {
+				// A replacement or consumed token must invalidate an in-flight confirmation.
+				$where['activation_selector'] = $user->activation_selector;
+				$where['activation_code'] = $user->activation_code;
+			}
+			$this->db->table($this->tables['users'])
+				->where('email IS NOT NULL', null, false)
+				->where('password IS NOT NULL', null, false)
+				->update($data, $where);
 
 			if ($this->db->affectedRows() === 1)
 			{
@@ -1912,29 +1921,10 @@ class IonAuthModel
 	 */
 	public function deleteUser(int $id): bool
 	{
-		$this->triggerEvents('pre_delete_user');
-
-		$this->db->transBegin();
-
-		// remove user from groups
-		$this->removeFromGroup(null, $id);
-
-		// delete user from users table should be placed after remove from group
-		$this->db->table($this->tables['users'])->delete(['id' => $id]);
-
-		if ($this->db->transStatus() === false)
-		{
-			$this->db->transRollback();
-			$this->triggerEvents(['post_delete_user', 'post_delete_user_unsuccessful']);
-			$this->setError('IonAuth.delete_unsuccessful');
-			return false;
-		}
-
-		$this->db->transCommit();
-
-		$this->triggerEvents(['post_delete_user', 'post_delete_user_successful']);
-		$this->setMessage('IonAuth.delete_successful');
-		return true;
+		// Physical deletion can cascade or orphan durable attribution. Deactivation is
+		// explicit and separate; do not run hooks, remove groups or start a transaction.
+		$this->setError('IonAuth.delete_history_protected');
+		return false;
 	}
 
 	/**

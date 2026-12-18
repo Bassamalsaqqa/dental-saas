@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace CodeIgniter\Autoloader;
 
+use Closure;
 use CodeIgniter\Exceptions\ConfigException;
 use CodeIgniter\Exceptions\InvalidArgumentException;
 use CodeIgniter\Exceptions\RuntimeException;
@@ -59,8 +60,6 @@ use Kint\Renderer\RichRenderer;
  *      // register the autoloader
  *      $loader->register();
  * ```
- *
- * @see \CodeIgniter\Autoloader\AutoloaderTest
  */
 class Autoloader
 {
@@ -92,6 +91,18 @@ class Autoloader
      * @var list<non-empty-string>
      */
     protected $helpers = ['url'];
+
+    /**
+     * Stores the closures registered with spl_autoload_register()
+     * so that unregister() can remove the exact same instances.
+     *
+     * @var list<Closure(string): void>
+     */
+    private array $registeredClosures = [];
+
+    public function __construct(private readonly string $composerPath = COMPOSER_PATH)
+    {
+    }
 
     /**
      * Reads in the configuration array (described above) and stores
@@ -127,7 +138,7 @@ class Autoloader
             $this->helpers = [...$this->helpers, ...$config->helpers];
         }
 
-        if (is_file(COMPOSER_PATH)) {
+        if (is_file($this->composerPath)) {
             $this->loadComposerAutoloader($modules);
         }
 
@@ -139,11 +150,11 @@ class Autoloader
         // The path to the vendor directory.
         // We do not want to enforce this, so set the constant if Composer was used.
         if (! defined('VENDORPATH')) {
-            define('VENDORPATH', dirname(COMPOSER_PATH) . DIRECTORY_SEPARATOR);
+            define('VENDORPATH', dirname($this->composerPath) . DIRECTORY_SEPARATOR);
         }
 
         /** @var ClassLoader $composer */
-        $composer = include COMPOSER_PATH;
+        $composer = include $this->composerPath;
 
         // Should we load through Composer's namespaces, also?
         if ($modules->discoverInComposer) {
@@ -166,8 +177,17 @@ class Autoloader
      */
     public function register()
     {
-        spl_autoload_register($this->loadClassmap(...), true);
-        spl_autoload_register($this->loadClass(...), true);
+        // Store the exact Closure instances so unregister() can remove them.
+        // First-class callable syntax (e.g. $this->loadClass(...)) creates a
+        // new Closure object on every call, so we must reuse the same instances.
+        $loadClassmap = $this->loadClassmap(...);
+        $loadClass    = $this->loadClass(...);
+
+        $this->registeredClosures[] = $loadClassmap;
+        $this->registeredClosures[] = $loadClass;
+
+        spl_autoload_register($loadClassmap, true);
+        spl_autoload_register($loadClass, true);
 
         foreach ($this->files as $file) {
             $this->includeFile($file);
@@ -179,8 +199,11 @@ class Autoloader
      */
     public function unregister(): void
     {
-        spl_autoload_unregister($this->loadClass(...));
-        spl_autoload_unregister($this->loadClassmap(...));
+        foreach ($this->registeredClosures as $closure) {
+            spl_autoload_unregister($closure);
+        }
+
+        $this->registeredClosures = [];
     }
 
     /**
@@ -381,6 +404,29 @@ class Autoloader
             }
         }
 
+        // Check config for $composerPackages.
+        $only    = $composerPackages['only'] ?? [];
+        $exclude = $composerPackages['exclude'] ?? [];
+
+        if ($only !== [] && $exclude !== []) {
+            throw new ConfigException('Cannot use "only" and "exclude" at the same time in "Config\Modules::$composerPackages".');
+        }
+
+        // When no package filtering is configured (the default), all PSR-4 prefixes
+        // from Composer can be added directly without expensive InstalledVersions scanning.
+        if ($only === [] && $exclude === []) {
+            $newPaths = [];
+
+            foreach ($namespacePaths as $namespace => $srcPaths) {
+                // Composer stores namespaces with trailing slash. We don't.
+                $newPaths[rtrim($namespace, '\\ ')] = $srcPaths;
+            }
+
+            $this->addNamespace($newPaths);
+
+            return;
+        }
+
         if (! method_exists(InstalledVersions::class, 'getAllRawData')) { // @phpstan-ignore function.alreadyNarrowedType
             throw new RuntimeException(
                 'Your Composer version is too old.'
@@ -388,6 +434,7 @@ class Autoloader
                 . ' and remove your vendor/ directory, and run `composer update`.',
             );
         }
+
         // This method requires Composer 2.0.14 or later.
         $allData     = InstalledVersions::getAllRawData();
         $packageList = [];
@@ -396,15 +443,9 @@ class Autoloader
             $packageList = array_merge($packageList, $list['versions']);
         }
 
-        // Check config for $composerPackages.
-        $only    = $composerPackages['only'] ?? [];
-        $exclude = $composerPackages['exclude'] ?? [];
-        if ($only !== [] && $exclude !== []) {
-            throw new ConfigException('Cannot use "only" and "exclude" at the same time in "Config\Modules::$composerPackages".');
-        }
-
         // Get install paths of packages to add namespace for auto-discovery.
         $installPaths = [];
+
         if ($only !== []) {
             foreach ($packageList as $packageName => $data) {
                 if (in_array($packageName, $only, true) && isset($data['install_path'])) {
@@ -451,14 +492,12 @@ class Autoloader
      */
     protected function discoverComposerNamespaces()
     {
-        if (! is_file(COMPOSER_PATH)) {
+        if (! is_file($this->composerPath)) {
             return;
         }
 
-        /**
-         * @var ClassLoader $composer
-         */
-        $composer = include COMPOSER_PATH;
+        /** @var ClassLoader $composer */
+        $composer = include $this->composerPath;
         $paths    = $composer->getPrefixesPsr4();
         $classes  = $composer->getClassMap();
 
@@ -508,7 +547,7 @@ class Autoloader
     {
         // If we have KINT_DIR it means it's already loaded via composer
         if (! defined('KINT_DIR')) {
-            spl_autoload_register(function ($class): void {
+            spl_autoload_register(static function ($class): void {
                 $class = explode('\\', $class);
 
                 if (array_shift($class) !== 'Kint') {

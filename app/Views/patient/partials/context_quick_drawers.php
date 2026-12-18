@@ -1,4 +1,9 @@
 <?php
+if (defined('APPPATH') && function_exists('session') && isset($this) && method_exists($this, 'getData')) {
+    include APPPATH . 'Views/layouts/partials/view_permissions.php';
+} elseif (!is_callable($v4Can ?? null)) {
+    $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
+}
 $patientId = (int) ($patient['id'] ?? 0);
 $returnTo = 'patient/' . $patientId;
 $isRtl = !empty($is_rtl);
@@ -15,21 +20,20 @@ $attachmentCategoryOptions = $attachment_category_options ?? [];
 $maxFileMb = $attachments_max_file_mb ?? null;
 
 $fullUrl = static function (string $path) use ($patientId, $returnTo): string {
-    return workflow_context_url($path . '?patient_id=' . $patientId, $returnTo);
+    return workflow_context_url($path . (str_contains($path, '?') ? '&' : '?') . 'patient_id=' . $patientId, $returnTo);
 };
-$buttonClass = 'patient-command-action inline-flex min-h-[2.85rem] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm transition hover:-translate-y-0.5 hover:border-slate-300 hover:bg-slate-50 hover:shadow-md focus:outline-none focus:ring-4 focus:ring-sky-500/15';
-$primaryButtonClass = 'patient-command-action patient-command-action-primary inline-flex min-h-[2.85rem] items-center justify-center gap-2 rounded-xl border border-teal-700 bg-teal-700 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-teal-800 hover:shadow-md focus:outline-none focus:ring-4 focus:ring-teal-500/20';
+$buttonClass = 'patient-command-action button secondary';
+$primaryButtonClass = 'patient-command-action button primary';
 $footer = static function (string $drawerId, string $submitLabel, string $fullPageUrl, string $formId): string {
     ob_start();
     ?>
-    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <a href="<?= esc($fullPageUrl) ?>" class="inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-bold text-sky-700 hover:bg-sky-50">
-            <i class="fas fa-up-right-from-square"></i>
+    <div>
+        <a href="<?= esc($fullPageUrl) ?>" class="button secondary" data-patient-context-link>
             <span><?= esc(lang('UI.openFullPage')) ?></span>
         </a>
-        <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <button type="button" class="inline-flex items-center justify-center rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50" data-app-drawer-close="<?= esc($drawerId) ?>"><?= esc(lang('UI.cancel')) ?></button>
-            <button type="submit" form="<?= esc($formId) ?>" class="inline-flex items-center justify-center rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800"><?= esc($submitLabel) ?></button>
+        <div>
+            <button type="button" class="button secondary" data-app-drawer-close="<?= esc($drawerId) ?>"><?= esc(lang('UI.cancel')) ?></button>
+            <button type="submit" class="button primary" form="<?= esc($formId) ?>"><?= esc($submitLabel) ?></button>
         </div>
     </div>
     <?php
@@ -38,9 +42,9 @@ $footer = static function (string $drawerId, string $submitLabel, string $fullPa
 $formWrap = static function (string $formId, string $action, string $body, ?string $returnTo = null, bool $multipart = false, string $attrs = ''): string {
     ob_start();
     ?>
-    <form id="<?= esc($formId) ?>" action="<?= esc($action) ?>" method="post" <?= $multipart ? 'enctype="multipart/form-data"' : '' ?> class="space-y-5" <?= $attrs ?>>
+    <form id="<?= esc($formId) ?>" action="<?= esc($action) ?>" method="post" <?= $multipart ? 'enctype="multipart/form-data"' : '' ?>  <?= $attrs ?>>
         <?= csrf_field() ?>
-        <?php if ($returnTo): ?><input type="hidden" name="return_to" value="<?= esc($returnTo) ?>"><?php endif; ?>
+        <?php if ($returnTo): ?><input type="hidden" name="return_to" data-patient-return value="<?= esc($returnTo) ?>"><?php endif; ?>
         <?= $body ?>
     </form>
     <?php
@@ -48,48 +52,55 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
 };
 ?>
 
-<section class="patient-command-workspace overflow-hidden rounded-2xl border border-sky-100 bg-gradient-to-br from-sky-50 via-white to-teal-50 shadow-[0_18px_40px_-32px_rgba(15,23,42,0.45)]">
-    <div class="space-y-4 px-5 py-4">
-        <div class="text-center">
-            <h2 class="text-base font-bold text-slate-950"><?= esc(lang('UI.patientCommandActions')) ?></h2>
+<section class="patient-command-workspace">
+    <div >
+        <div >
+            <h2 ><?= esc(lang('UI.patientCommandActions')) ?></h2>
         </div>
-        <div class="flex flex-wrap items-center justify-center gap-2">
-            <?php if (has_permission('examinations', 'create')): ?>
+        <div>
+            <?php if ($v4Can('examinations', 'create')): ?>
                 <button type="button" class="<?= esc($primaryButtonClass) ?>" data-app-drawer-open="patientExamDrawer">
-                    <i class="fas fa-stethoscope"></i><span><?= esc(lang('UI.addExamination')) ?></span>
+                    <span><?= esc(lang('UI.addExamination')) ?></span>
                 </button>
             <?php endif; ?>
-            <?php if (has_permission('appointments', 'create')): ?>
-                <button type="button" class="<?= esc($buttonClass) ?>" data-app-drawer-open="patientAppointmentDrawer">
-                    <i class="fas fa-calendar-plus text-emerald-600"></i><span><?= esc(lang('UI.newAppointment')) ?></span>
-                </button>
-            <?php endif; ?>
-            <?php if (has_permission('treatments', 'create')): ?>
+            <?php if ($v4Can('treatments', 'create')): ?>
                 <button type="button" class="<?= esc($buttonClass) ?>" data-app-drawer-open="patientTreatmentDrawer">
-                    <i class="fas fa-tooth text-purple-600"></i><span><?= esc(lang('UI.addTreatment')) ?></span>
+                    <span><?= esc(lang('UI.addTreatment')) ?></span>
                 </button>
             <?php endif; ?>
-            <?php if (has_permission('finance', 'create')): ?>
+            <?php if ($v4Can('appointments', 'create')): ?>
+                <button type="button" class="<?= esc($buttonClass) ?>" data-app-drawer-open="patientAppointmentDrawer">
+                    <span><?= esc(lang('UI.newAppointment')) ?></span>
+                </button>
+            <?php endif; ?>
+            <?php if (!empty($patientPaymentUrl) && $v4Can('finance', 'view') && $v4Can('finance', 'edit')): ?>
+                <a class="<?= esc($buttonClass) ?>" href="<?= esc($patientPaymentUrl, 'attr') ?>"><?= esc(lang('Finance.receiveInvoicePayment')) ?></a>
+            <?php endif ?>
+            <?php if($v4Can('finance','create')||($attachmentsEnabled&&$v4Can('patients','edit'))): ?>
+            <div class="workspace-action-menu patient-more-actions"><button type="button" class="button secondary" popovertarget="patient-more-actions-panel"><?= esc(lang('Studio.patientMoreActions')) ?></button><nav id="patient-more-actions-panel" popover="auto" data-studio-menu-panel aria-label="<?= esc(lang('Studio.patientMoreActions'),'attr') ?>">
+            <?php if ($v4Can('finance', 'create')): ?>
                 <button type="button" class="<?= esc($buttonClass) ?>" data-app-drawer-open="patientPaymentDrawer">
-                    <i class="fas fa-money-bill-wave text-green-600"></i><span><?= esc(lang('UI.recordPayment')) ?></span>
+                    <span><?= esc(lang('Finance.otherMoneyReceived')) ?></span>
                 </button>
                 <button type="button" class="<?= esc($buttonClass) ?>" data-app-drawer-open="patientChargeDrawer">
-                    <i class="fas fa-file-invoice-dollar text-amber-600"></i><span><?= esc(lang('UI.addPatientCharge')) ?></span>
+                    <span><?= esc(lang('UI.addPatientCharge')) ?></span>
                 </button>
             <?php endif; ?>
-            <?php if ($attachmentsEnabled && has_permission('patients', 'edit')): ?>
+            <?php if ($attachmentsEnabled && $v4Can('patients', 'edit')): ?>
                 <button type="button" class="<?= esc($buttonClass) ?>" data-app-drawer-open="patientDocumentDrawer">
-                    <i class="fas fa-paperclip text-cyan-600"></i><span><?= esc(lang('UI.addDocument')) ?></span>
+                    <span><?= esc(lang('UI.addDocument')) ?></span>
                 </button>
+            <?php endif; ?>
+            </nav></div>
             <?php endif; ?>
         </div>
     </div>
 </section>
 
-<?php if (has_permission('examinations', 'create')): ?>
+<?php if ($v4Can('examinations', 'create')): ?>
     <?php
     $examFormId = 'patientExamDrawerForm';
-    $body = $formWrap($examFormId, base_url('examination/store'), view('examination/partials/form_fields', [
+    $body = $formWrap($examFormId, base_url('examination/store'), view('components/treating_doctor', ['doctors'=>$treatingDoctors ?? [], 'visit'=>null, 'prefix'=>'examination_']).view('examination/partials/form_fields', [
         'contextual' => true,
         'selected_patient' => $patient,
         'validation' => session()->getFlashdata('validation'),
@@ -107,14 +118,15 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
     ]) ?>
 <?php endif; ?>
 
-<?php if (has_permission('appointments', 'create')): ?>
+<?php if ($v4Can('appointments', 'create')): ?>
     <?php
     $appointmentFormId = 'patientAppointmentDrawerForm';
     $body = $formWrap($appointmentFormId, base_url('appointment/store'), view('appointment/partials/form_fields', [
         'contextual' => true,
         'selected_patient' => $patient,
         'chair_options' => $chairOptions,
-        'requested_date' => date('Y-m-d'),
+        'clinic_today' => $clinic_today ?? null,
+        'requested_date' => $clinic_today ?? null,
         'is_rtl' => $isRtl,
     ]), $returnTo);
     ?>
@@ -129,15 +141,16 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
     ]) ?>
 <?php endif; ?>
 
-<?php if (has_permission('treatments', 'create')): ?>
+<?php if ($v4Can('treatments', 'create')): ?>
     <?php
     $treatmentFormId = 'patientTreatmentDrawerForm';
-    $body = $formWrap($treatmentFormId, base_url('treatment/store'), view('treatment/partials/form_fields', [
+    $body = $formWrap($treatmentFormId, base_url('treatment/store'), view('components/treating_doctor', ['doctors'=>$treatingDoctors ?? [], 'visit'=>null, 'prefix'=>'treatment_', 'freshCopy'=>!isset($patient_treatment_draft['treating_user_id']), 'recoveredTreatingUserId'=>$patient_treatment_draft['treating_user_id'] ?? null]).view('treatment/partials/form_fields', [
         'contextual' => true,
         'selected_patient' => $patient,
         'patients' => [$patient],
         'treatment_types' => $treatmentTypes,
         'inventory_items' => $inventoryItems,
+        'treatmentDraft' => $patient_treatment_draft ?? [],
         'clinic_providers' => $clinicProviders,
         'validation' => null,
         'is_rtl' => $isRtl,
@@ -155,14 +168,26 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
     ]) ?>
 <?php endif; ?>
 
-<?php if (has_permission('finance', 'create')): ?>
+<?php if ($v4Can('finance', 'create')): ?>
     <?php foreach ([
-        'patientPaymentDrawer' => ['payment', lang('UI.recordPayment')],
+        'patientPaymentDrawer' => ['payment', lang('Finance.otherMoneyReceived')],
         'patientChargeDrawer' => ['invoice', lang('UI.addPatientCharge')],
     ] as $drawerId => $config): ?>
         <?php
         [$type, $title] = $config;
         $financeFormId = $drawerId . 'Form';
+        $lines = $type === 'invoice' ? $clinicalChargeLines : [];
+        $drawerPicker = \App\Services\InvoicePickerState::resolve(
+            $drawerId, $patientId, $type, $lines, [], session('_ci_old_input')['post'] ?? []
+        );
+        if ($drawerPicker['blocked']): ?>
+            <p class="booking-warning" role="alert">
+                <?= esc(lang('Finance.chargeSelectionUnavailable')) ?>
+                <button type="button" class="button secondary" data-app-drawer-open="patientChargeDrawer"><?= esc(lang('Finance.billClinicalWork')) ?></button>
+                <a href="<?= esc($fullUrl('finance/create?transaction_type=invoice'), 'attr') ?>"><?= esc(lang('Finance.startManualInvoice')) ?></a>
+            </p>
+        <?php endif;
+
         $body = $formWrap($financeFormId, base_url('finance/store'), view('finance/partials/form_fields', [
             'contextual' => true,
             'id_prefix' => $drawerId,
@@ -174,7 +199,8 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
             'currency_options' => $currencyOptions,
             'liquidity_account_options' => $liquidityOptions,
             'clinic_providers' => $clinicProviders,
-            'clinical_charge_lines' => $type === 'invoice' ? $clinicalChargeLines : [],
+            'clinical_charge_lines' => $lines,
+            'drawer_picker' => $drawerPicker,
             'is_rtl' => $isRtl,
         ]), $returnTo, true, 'data-finance-calc data-provider-split data-base-currency="' . esc($baseCurrency) . '"');
         ?>
@@ -184,14 +210,15 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
             'icon' => 'fas fa-file-invoice-dollar',
             'tone' => 'bg-amber-600',
             'size' => 'wide',
-            'body' => $body,
+            'body' => ($type === 'payment' ? '<p class="form-help">' . esc(lang('Finance.otherMoneyReceivedHelp')) . '</p>' : '') . $body,
             'footer' => $footer($drawerId, lang('Finance.createTransaction'), $fullUrl('finance/create'), $financeFormId),
         ]) ?>
     <?php endforeach; ?>
-    <script src="<?= base_url('assets/js/finance-calc.js') ?>?v=<?= time() ?>"></script>
+    <script defer src="<?= base_url('assets/js/context-provider-split.js') ?>?v=<?= esc(asset_version('assets/js/context-provider-split.js')) ?>"></script>
+    <script src="<?= base_url('assets/js/finance-calc.js') ?>?v=<?= esc(asset_version('assets/js/finance-calc.js')) ?>"></script>
 <?php endif; ?>
 
-<?php if ($attachmentsEnabled && has_permission('patients', 'edit')): ?>
+<?php if ($attachmentsEnabled && $v4Can('patients', 'edit')): ?>
     <?php
     $documentFormId = 'patientDocumentDrawerForm';
     $body = $formWrap($documentFormId, base_url('patient/' . $patientId . '/attachments/upload'), view('patient/partials/attachment_form_fields', [

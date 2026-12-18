@@ -168,32 +168,28 @@ abstract class BaseController extends Controller
 
             $nav->push($label, $currentUrl);
         } catch (\Throwable $e) {
-            log_message('error', 'Navigation track error: ' . $e->getMessage());
+            log_message('error', 'Navigation track error: event=NAVIGATION_TRACK_FAILED');
         }
     }
 
     /**
-     * Check if user is logged in
-     *
-     * @return bool
+     * Supplement the global CSRF filter on confirmation forms.
      */
+    protected function isSameOriginPost(): bool
+    {
+        $origin = $this->request->getHeaderLine('Origin');
+        $site = $this->request->getHeaderLine('Sec-Fetch-Site');
+        $uri = $this->request->getUri();
+        return $this->request->is('post')
+            && ($site === '' || $site === 'same-origin')
+            && ($origin === '' || $origin === $uri->getScheme() . '://' . $uri->getAuthority());
+    }
+
     protected function isLoggedIn()
     {
         return $this->ionAuth->loggedIn();
     }
 
-
-    /**
-     * Check if user is in specific group
-     *
-     * @param string|array $group
-     * @param int|null $userId
-     * @return bool
-     */
-    protected function inGroup($group, $userId = null)
-    {
-        return $this->ionAuth->inGroup($group, $userId);
-    }
 
     /**
      * Get current user
@@ -256,7 +252,29 @@ abstract class BaseController extends Controller
             $data['clinic'] = settings()->getClinicInfo();
         }
         
-        return view($name, $data, $options);
+        $renderer = \Config\Services::renderer();
+        $previousData = method_exists($renderer, 'getData') ? $renderer->getData() : [];
+        $previousScope = $previousData['v4PermissionScope'] ?? null;
+        $previousCan = $previousData['v4Can'] ?? null;
+        $restoreScope = ($previousScope instanceof \App\Libraries\ViewPermissionScope && $previousScope->active)
+            ? $previousScope
+            : null;
+        $restoreCan = $restoreScope !== null ? $previousCan : null;
+
+        $scope = new \App\Libraries\ViewPermissionScope();
+        $scope->rendererId = spl_object_id($renderer);
+        $data['v4PermissionScope'] = $scope;
+        $data['v4Can'] = null;
+
+        try {
+            return view($name, $data, $options);
+        } finally {
+            $scope->active = false;
+            $scope->checker = null;
+            $scope->contextKey = null;
+            $renderer->setVar('v4PermissionScope', $restoreScope);
+            $renderer->setVar('v4Can', $restoreCan);
+        }
     }
 
     /**
@@ -268,35 +286,6 @@ abstract class BaseController extends Controller
     {
         if (!$this->isLoggedIn()) {
             return redirect()->to('/auth/login');
-        }
-        return null;
-    }
-
-    /**
-     * Require admin - redirect to dashboard if not admin
-     *
-     * @return \CodeIgniter\HTTP\RedirectResponse|null
-     */
-    protected function requireAdmin()
-    {
-        if (!$this->isAdmin()) {
-            $this->session->setFlashdata('error', 'You must be an administrator to access this page.');
-            return redirect()->to('/dashboard');
-        }
-        return null;
-    }
-
-    /**
-     * Require specific group membership
-     *
-     * @param string|array $group
-     * @return \CodeIgniter\HTTP\RedirectResponse|null
-     */
-    protected function requireGroup($group)
-    {
-        if (!$this->inGroup($group)) {
-            $this->session->setFlashdata('error', 'You do not have permission to access this page.');
-            return redirect()->to('/dashboard'); 
         }
         return null;
     }
@@ -469,29 +458,6 @@ abstract class BaseController extends Controller
     }
 
     /**
-     * Check if user is admin
-     *
-     * @param int|null $userId
-     * @return bool
-     */
-    protected function isAdmin($userId = null)
-    {
-        if (!$userId) {
-            $user = $this->getCurrentUser();
-            if (!$user) {
-                return false;
-            }
-            $userId = (int) $user->id;
-        }
-
-        $this->initPermissionService();
-        if (!$this->permissionService) {
-            return false;
-        }
-        return $this->permissionService->isAdmin($userId);
-    }
-
-    /**
      * Require specific permission
      *
      * @param string $module
@@ -538,6 +504,37 @@ abstract class BaseController extends Controller
     }
 
     /**
+     * Preserve only the scalar POST fields named by the form so old() can restore them.
+     */
+    protected function flashFormInput(array $fields): void
+    {
+        $input = [];
+        foreach ($fields as $field) {
+            $value = $this->request->getPost($field);
+            if (is_string($value) || is_int($value)) {
+                $input[$field] = $value;
+            }
+        }
+
+        session()->setFlashdata('_ci_old_input', ['get' => [], 'post' => $input]);
+    }
+
+    protected function validateCredentialForm(array $rules): bool
+    {
+        $messages = [
+            'required' => 'CredentialForm.required',
+            'string' => 'CredentialForm.invalid',
+            'integer' => 'CredentialForm.invalid',
+            'valid_email' => 'CredentialForm.validEmail',
+            'min_length' => 'CredentialForm.minLength',
+            'max_length' => 'CredentialForm.maxLength',
+            'matches' => 'CredentialForm.matches',
+        ];
+
+        return $this->validateData($this->request->getPost(), $rules, array_fill_keys(array_keys($rules), $messages));
+    }
+
+    /**
      * Sanitize internal return target to avoid open redirects.
      *
      * @param string|null $returnTo
@@ -558,7 +555,7 @@ abstract class BaseController extends Controller
         }
 
         if (!preg_match('#^[a-zA-Z0-9/_\\-?=&]+$#', $target)) {
-            return null;
+            return \App\Libraries\DirectoryReturn::normalize($target, $allowedPrefixes);
         }
 
         foreach ($allowedPrefixes as $prefix) {
@@ -585,7 +582,7 @@ abstract class BaseController extends Controller
         try {
             service('navigation')->completeWorkflow();
         } catch (\Throwable $e) {
-            log_message('error', 'Navigation workflow completion failed: ' . $e->getMessage());
+            log_message('error', 'Navigation workflow completion failed: event=NAVIGATION_COMPLETION_FAILED');
         }
 
         $returnTo = $returnToOverride;
@@ -619,7 +616,7 @@ abstract class BaseController extends Controller
 
             date_default_timezone_set($timezone);
         } catch (\Throwable $e) {
-            log_message('error', 'Timezone initialization failed: ' . $e->getMessage());
+            log_message('error', 'Timezone initialization failed: event=TIMEZONE_INIT_FAILED');
             date_default_timezone_set('UTC');
         }
     }
@@ -645,7 +642,7 @@ abstract class BaseController extends Controller
         $appConfig = config('App');
         $supported = $appConfig->supportedLocales ?? ['en', 'ar'];
         $defaultLocale = strtolower((string) ($appConfig->defaultLocale ?? 'en'));
-        $isControlPlane = str_starts_with($uriPath, 'controlplane');
+        $isControlPlane = str_starts_with($uriPath, 'controlplane') || str_starts_with($uriPath, 'rbac/');
 
         $settingsLocale = '';
         if (!$isControlPlane) {
@@ -665,5 +662,32 @@ abstract class BaseController extends Controller
         $this->localeResolver->apply($request, $resolved);
         $this->currentLocale = $resolved;
         $this->isRtl = $this->localeResolver->isRtl($resolved);
+    }
+
+    /**
+     * Strip database connection/raw error entries from Model::errors() before returning to clients.
+     *
+     * @param array<int|string, mixed> $errors
+     * @return array<string, string>
+     */
+    protected function filterSafeModelValidationErrors(array $errors): array
+    {
+        $safe = [];
+        foreach ($errors as $field => $message) {
+            if (!is_string($field) || $field === '') {
+                continue;
+            }
+            if (str_contains($field, '\\')
+                || (class_exists($field, false) && is_a($field, \CodeIgniter\Database\ConnectionInterface::class, true))
+                || preg_match('/^[a-zA-Z_][a-zA-Z0-9_.*]*$/', $field) !== 1) {
+                continue;
+            }
+            if (!is_string($message) || $message === '') {
+                continue;
+            }
+            $safe[$field] = $message;
+        }
+
+        return $safe;
     }
 }

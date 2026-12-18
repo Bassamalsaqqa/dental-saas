@@ -1,4 +1,24 @@
 (() => {
+  // Fresh web inputs must already fit the displayed scale.
+  const scaled = (value, places) => {
+    if (!/^(?:\d{1,15}(?:\.\d*)?|\.\d+)$/.test(String(value))) return null;
+    const [whole, fraction = ''] = String(value).split('.');
+    if (fraction.length > places || String(value).endsWith('.')) return null;
+    const digits = fraction.padEnd(places, '0');
+    return BigInt(whole + digits);
+  };
+  const money = cents => (Number(cents) / 100).toFixed(2);
+
+  const convert = (amount, rate, receipt = false) => {
+    const cents = scaled(amount, 2);
+    const hundredths = scaled(rate, 2);
+    if (!cents || !hundredths || cents > (receipt ? 999999999999999n : 999999999999n)
+        || hundredths > (receipt ? 99999999999n : 99999999n)) return '';
+    const converted = (cents * hundredths + 50n) / 100n;
+    return converted && converted <= (receipt ? 99999999999999n : 9999999999n) ? money(converted) : '';
+  };
+  window.financeReceiptPreview = (amount, rate) => convert(amount, rate, true);
+
   const initForm = (target) => {
     const form = target?.matches?.('form') ? target : target?.closest?.('form');
     if (!form || form.dataset.financeCalcBound === '1') return;
@@ -29,28 +49,61 @@
     const dueDateField = field('[data-finance-due-date-field]');
     const expenseStatusSelect = field('[data-expense-payment-status]');
 
+    const receiptSection = field('[data-initial-receipt-section]');
+    const receiptCheckbox = field('[data-initial-receipt]');
+    const receiptAmount = field('[data-initial-payment-amount]');
+
     const baseCurrency = form.getAttribute('data-base-currency') || 'ILS';
 
+    const historical = form.hasAttribute('data-historical-expense');
+    const booking = form.dataset;
+    const rates = new Map();
+    if (booking.bookedCurrency) rates.set(booking.bookedCurrency, booking.bookedRate);
+    let activeCurrency = currencySelect?.value || baseCurrency;
     const updateTotal = () => {
-      if (!totalOutput) return;
-      const converted = parseFloat(convertedOutput?.value || '0') || 0;
-      const discount = parseFloat(discountInput?.value || '0') || 0;
-      const taxPercent = parseFloat(taxInput?.value || '0') || 0;
-      const taxable = Math.max(0, converted - discount);
-      const tax = taxable * (taxPercent / 100);
-      const total = converted - discount + tax;
-      totalOutput.value = total.toFixed(2);
+      if (!totalOutput || historical) return;
+      const foreign = currencySelect?.value !== baseCurrency;
+      const sameCurrency = booking.bookedCurrency && currencySelect?.value === booking.bookedCurrency;
+      const sameRate = booking.bookedRate === '' ? rateInput?.value === ''
+        : Number(rateInput?.value) === Number(booking.bookedRate);
+      const unchanged = sameCurrency && sameRate && amountInput.value !== '' &&
+        Number(amountInput.value) === Number(booking.bookedOriginal) &&
+        Number(discountInput?.value || 0) === Number(booking.bookedDiscount) &&
+        Number(taxInput?.value || 0) === Number(booking.bookedTax);
+      if (rateInput) rateInput.required = foreign && !(unchanged && booking.bookedRate === '');
+      if (unchanged) {
+        convertedOutput.value = booking.bookedAmount;
+        totalOutput.value = booking.bookedTotal;
+        form.dispatchEvent(new CustomEvent('finance:totalsUpdated'));
+        return;
+      }
+      const amount = scaled(convertedOutput?.value, 2);
+      const discount = scaled(discountInput?.value || '0', 2);
+      const percent = scaled(taxInput?.value || '0', 2);
+      let preview = '';
+      if (amount !== null && discount !== null && discount <= amount && percent !== null
+          && Number(taxInput?.value || 0) <= 100) {
+        const taxable = amount - discount;
+        const total = taxable + (taxable * percent + 5000n) / 10000n;
+        if (total <= 9999999999n) preview = money(total);
+      }
+      totalOutput.value = preview;
       form.dispatchEvent(new CustomEvent('finance:totalsUpdated'));
     };
 
+    let invalidSelection = false;
     const updateConverted = () => {
-      const amount = parseFloat(amountInput?.value || '0') || 0;
-      const rate = parseFloat(rateInput?.value || '0') || 0;
+      if (invalidSelection) {
+        if (convertedOutput) convertedOutput.value = '';
+        if (totalOutput) totalOutput.value = '';
+        form.dispatchEvent(new CustomEvent('finance:totalsUpdated'));
+        return;
+      }
+      if (historical) return;
       const currency = currencySelect?.value || baseCurrency;
-      const effectiveRate = currency === baseCurrency ? 1 : rate;
-      const converted = amount * (effectiveRate || 0);
       if (convertedOutput) {
-        convertedOutput.value = converted.toFixed(2);
+        convertedOutput.value = amountInput?.value === '' && !amountInput.validity?.badInput
+          ? '0.00' : convert(amountInput?.value, currency === baseCurrency ? '1' : rateInput?.value);
       }
       updateTotal();
     };
@@ -70,7 +123,11 @@
       }
     };
 
+    // Keep the select successful in FormData. Only its alternatives are locked.
+    const currencyOptions = Array.from(currencySelect?.options || []).filter(option => !option.disabled);
+    let chargeCurrency = null;
     const toggleCurrencyFields = () => {
+      if (currencySelect && chargeCurrency) currencySelect.value = chargeCurrency;
       const currency = currencySelect?.value || baseCurrency;
       const requiresRate = currency !== baseCurrency;
       const rateField = field('[data-exchange-rate-field], #exchangeRateField');
@@ -81,10 +138,16 @@
       if (convertedField) {
         convertedField.style.display = requiresRate ? 'block' : 'none';
       }
-      if (rateInput) {
+      if (rateInput && !historical) {
+        if (activeCurrency !== currency) {
+          rates.set(activeCurrency, rateInput.value);
+          rateInput.value = rates.get(currency) ?? '';
+          activeCurrency = currency;
+        }
         rateInput.required = requiresRate;
-        if (!requiresRate && (!rateInput.value || parseFloat(rateInput.value) <= 0)) {
-          rateInput.value = '1';
+        if (!requiresRate) {
+          // A former foreign currency may now be the clinic default.
+          rateInput.value = booking.bookedCurrency === currency ? booking.bookedRate : '1.00';
         }
       }
     };
@@ -123,39 +186,77 @@
       optionalChevron?.classList.toggle('rotate-180', expanded);
     };
 
-    const selectedChargeLines = () => chargeCheckboxes.filter((checkbox) => checkbox.checked);
+    const selectedChargeLines = () => chargeCheckboxes.filter((checkbox) => !checkbox.disabled && checkbox.checked);
 
+    let pickerLockedAmount = false;
+    let pickerDetails = null;
     const syncClinicalChargePicker = () => {
       const transactionType = transactionTypeSelect?.value || form.querySelector('[name="transaction_type"][type="hidden"]')?.value || '';
       const isInvoice = transactionType === 'invoice';
+      const invoiceHelp = field('[data-invoice-only]');
+      if (invoiceHelp) invoiceHelp.hidden = !isInvoice;
       if (chargePicker) {
         chargePicker.classList.toggle('hidden', !isInvoice);
       }
-      if (!isInvoice) {
-        chargeCheckboxes.forEach((checkbox) => {
-          checkbox.checked = false;
-        });
+      chargeCheckboxes.forEach((checkbox) => {
+        checkbox.disabled = !isInvoice || checkbox.hasAttribute('data-unsupported-unit');
+        checkbox.setCustomValidity('');
+      });
+
+      if (receiptSection) {
+        receiptSection.hidden = !isInvoice;
+        if (!isInvoice && receiptCheckbox) receiptCheckbox.checked = false;
+        if (receiptCheckbox) receiptCheckbox.disabled = !isInvoice;
+        if (receiptAmount) {
+          receiptAmount.disabled = !isInvoice || !receiptCheckbox?.checked;
+          receiptAmount.required = isInvoice && !!receiptCheckbox?.checked;
+        }
       }
 
       const selected = selectedChargeLines();
-      const total = selected.reduce((sum, checkbox) => sum + (parseFloat(checkbox.dataset.amount || '0') || 0), 0);
-      const currencies = Array.from(new Set(selected.map((checkbox) => checkbox.dataset.currency || baseCurrency)));
+      const currencies = new Set(selected.map(checkbox => checkbox.dataset.currency));
+      const unit = selected[0]?.dataset.currency;
+      chargeCurrency = currencies.size === 1 && unit && currencyOptions.some(option => option.value === unit) ? unit : null;
+      const sum = selected.reduce((value, checkbox) => value + scaled(checkbox.dataset.amount, 2), 0n);
+      if (sum <= 0n) chargeCurrency = null;
+      if (selected.length && chargePicker && chargePicker.dataset.reselect !== '1') {
+        chargePicker.dataset.reselect = '1';
+        const source = field('[name="source_modal"]');
+        // Interrupted retries authenticate the original source. The picker still
+        // enforces selection and posts the checked lines for server revalidation.
+        const pending = field('[name="provider_recovery_pending"]');
+        if ((!pending || pending.disabled) && source && !source.value.endsWith('_reselect')) {
+          source.value += '_reselect';
+        }
+      }
+      const needsSelection = isInvoice && chargePicker?.dataset.reselect === '1' && !selected.length;
+      invalidSelection = needsSelection || (selected.length > 0 && !chargeCurrency);
+      if (invalidSelection && selected.length) selected[0].setCustomValidity(chargePicker.dataset.currencyError);
+      if (chargePicker?.dataset.reselect === '1') {
+        amountInput.setCustomValidity(needsSelection ? chargePicker.dataset.currencyError : '');
+        amountInput.required = !needsSelection;
+        const warning = field('[data-charge-warning]');
+        if (warning) warning.hidden = !needsSelection;
+        if (needsSelection) amountInput.value = '';
+      }
+      const total = chargeCurrency ? money(sum) : '';
+      currencyOptions.forEach(option => {
+        option.disabled = chargeCurrency !== null && option.value !== chargeCurrency;
+      });
       if (chargeTotal) {
-        chargeTotal.textContent = selected.length > 0 && currencies.length === 1
-          ? currencies[0] + ' ' + total.toFixed(2)
-          : total.toFixed(2);
+        chargeTotal.textContent = needsSelection ? '' : invalidSelection ? chargePicker.dataset.currencyError
+          : chargeCurrency ? chargeCurrency + ' ' + total : '0.00';
       }
 
       if (selected.length > 0) {
-        if (amountInput) {
-          amountInput.value = total.toFixed(2);
+        if (amountInput && (!amountInput.readOnly || pickerLockedAmount)) {
+          pickerLockedAmount = true;
+          amountInput.value = total;
           amountInput.readOnly = true;
         }
-        if (currencySelect && currencies.length === 1) {
-          currencySelect.value = currencies[0];
-          if (window.jQuery) {
-            window.jQuery(currencySelect).val(currencies[0]).trigger('change');
-          }
+        if (currencySelect && chargeCurrency) {
+          currencySelect.value = chargeCurrency;
+          currencySelect.dispatchEvent(new Event('change', { bubbles: true }));
         }
         if (serviceTypeSelect) {
           serviceTypeSelect.value = 'treatment';
@@ -163,11 +264,18 @@
             window.jQuery(serviceTypeSelect).val('treatment').trigger('change');
           }
         }
-        if (serviceDetailsField) {
-          serviceDetailsField.value = selected.map((checkbox) => checkbox.dataset.label || '').filter(Boolean).join('\n');
+        if (serviceDetailsField && !serviceDetailsField.readOnly) {
+          pickerDetails = selected.map((checkbox) => checkbox.dataset.label || '').filter(Boolean).join('\n');
+          serviceDetailsField.value = pickerDetails;
         }
-      } else if (amountInput && amountInput.readOnly) {
-        amountInput.readOnly = false;
+      } else {
+        if (pickerLockedAmount) {
+          amountInput.readOnly = false;
+          amountInput.value = '';
+          pickerLockedAmount = false;
+        }
+        if (pickerDetails !== null && serviceDetailsField.value === pickerDetails) serviceDetailsField.value = '';
+        pickerDetails = null;
       }
 
       updateConverted();
@@ -175,15 +283,19 @@
 
     bindLive(amountInput, updateConverted);
     bindLive(rateInput, updateConverted);
-    bindLive(discountInput, updateTotal);
-    bindLive(taxInput, updateTotal);
-    bindLive(currencySelect, updateConverted);
+    bindLive(discountInput, updateConverted);
+    bindLive(taxInput, updateConverted);
+
 
     currencySelect?.addEventListener('change', () => {
       toggleCurrencyFields();
       updateConverted();
     });
 
+    receiptCheckbox?.addEventListener('change', () => {
+      syncClinicalChargePicker();
+      toggleTransactionDates();
+    });
     methodSelect?.addEventListener('change', toggleCheck);
     transactionTypeSelect?.addEventListener('change', () => {
       syncClinicalChargePicker();
@@ -234,8 +346,16 @@
       }
     };
 
+    const notifyInitialValuesReady = () => {
+      form.dispatchEvent(new Event('studio:initial-values-ready', { bubbles: true }));
+    };
+
     recomputeAll();
-    setTimeout(recomputeAll, 0);
+    notifyInitialValuesReady();
+    setTimeout(() => {
+      recomputeAll();
+      notifyInitialValuesReady();
+    }, 0);
   };
 
   const init = (root) => {

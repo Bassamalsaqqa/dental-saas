@@ -54,7 +54,7 @@ class Users extends BaseController
 
             $draw = (int) ($request ? $request->getPost('draw') : 0);
             $start = max(0, (int) ($request ? $request->getPost('start') : 0));
-            $length = (int) ($request ? $request->getPost('length') : 10);
+            $length = max(1, min(200, (int) ($request?->getPost('length') ?? 100)));
 
             $orderPayload = $request ? $request->getPost('order') : null;
             $columnsPayload = $request ? $request->getPost('columns') : null;
@@ -89,7 +89,7 @@ class Users extends BaseController
             }
 
             $recordsFiltered = count($rows);
-            $pageRows = $length > 0 ? array_slice($rows, $start, $length) : $rows;
+            $pageRows = array_slice($rows, $start, $length);
 
             return $this->response->setJSON([
                 'draw' => $draw,
@@ -248,7 +248,25 @@ class Users extends BaseController
 
         $clinicAdminService = new ClinicAdminLifecycleService();
         $userClinicIds = array_map(static fn($m) => (int) ($m['clinic_id'] ?? 0), $memberships);
-        $clinicAdmins = $clinicAdminService->getClinicAdministrators($userClinicIds);
+        $designatedIds = (new \App\Models\SettingsModel())->withoutTenantScope()
+            ->where('setting_key', ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN)
+            ->where('setting_value', (string) $id)->findColumn('clinic_id') ?? [];
+        $clinicAdmins = $clinicAdminService->getClinicAdministrators(array_merge($userClinicIds, $designatedIds));
+        // Degraded designations allow repair only. They are not active memberships.
+        $restoreClinics = [];
+        foreach ($clinics as $clinic) {
+            $clinicId = (int) $clinic['id'];
+            $info = $clinicAdmins[$clinicId] ?? [];
+            if ((int) $user['active'] === 1 && !in_array($clinicId, $userClinicIds, true)
+                && ($info['designation_source'] ?? '') === 'designated'
+                && (int) ($info['admin_user']['id'] ?? 0) === $id
+                && $info['state'] === ClinicAdminLifecycleService::STATE_INACTIVE_MEMBERSHIP) {
+                $restoreClinics[$clinicId] = [
+                    'name' => $clinic['name'],
+                    'issue_codes' => $info['issue_codes'],
+                ];
+            }
+        }
 
         // Attach role labels and administrator status for membership table.
         foreach ($memberships as &$membership) {
@@ -282,6 +300,7 @@ class Users extends BaseController
             'title' => 'User Profile',
             'userProfile' => $user,
             'memberships' => $memberships,
+            'restoreClinics' => $restoreClinics,
             'globalRoles' => $globalRoles,
             'clinics' => $clinics,
             'assignableClinics' => $assignableClinics,
@@ -336,35 +355,13 @@ class Users extends BaseController
         $reason = $reason !== '' ? $reason : 'Designated via user profile UI';
 
         $lifecycleService = new ClinicAdminLifecycleService();
-        $currentAdmin = $lifecycleService->getClinicAdministrator($clinicId);
-
-        // Case 1: User is already explicitly designated for this clinic
-        if (!empty($currentAdmin['is_designated']) && (int) ($currentAdmin['admin_user']['id'] ?? 0) === $id) {
-            if (!$currentAdmin['is_healthy']) {
-                // Explicit restore intent is strictly required (Delta Finding 1)
-                return redirect()->to(base_url('controlplane/users/' . $id))
-                    ->with('error', lang('UI.clinicAdminAlreadyDesignatedDegraded'));
-            }
-            return redirect()->to(base_url('controlplane/users/' . $id))->with('info', lang('UI.userAlreadyPrimaryAdmin'));
-        }
-
-        // Case 2: User is the unconfirmed legacy fallback candidate -> explicitly assign without replacing
-        if (!empty($currentAdmin['is_fallback']) && (int) ($currentAdmin['admin_user']['id'] ?? 0) === $id) {
-            $result = $lifecycleService->assignAdministrator($clinicId, $id, $operatorId, reason: $reason);
-            $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinic['name'] ?? '']);
-            if ($result['success']) {
-                return redirect()->to(base_url('controlplane/users/' . $id))->with('success', $msg);
-            }
-            return redirect()->back()->with('error', $msg);
-        }
-
-        // Case 3: Clinic currently has another administrator (designated or fallback candidate) -> invoke replacement
-        if ($currentAdmin['has_admin'] && !empty($currentAdmin['admin_user']['id'])) {
-            $expectedAdminIdRaw = $this->request->getPost('expected_admin_id');
-            if ($expectedAdminIdRaw === null || !is_numeric($expectedAdminIdRaw) || (int) $expectedAdminIdRaw <= 0) {
+        // A reviewed replacement stays a replacement even if the incumbent has since disappeared.
+        $expectedAdminIdRaw = $this->request->getPost('expected_admin_id');
+        if ($expectedAdminIdRaw !== null && $expectedAdminIdRaw !== '') {
+            $expectedAdminUserId = filter_var($expectedAdminIdRaw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($expectedAdminUserId === false) {
                 return redirect()->back()->with('error', lang('UI.clinicAdminErrorExpectedAdminRequired'));
             }
-            $expectedAdminUserId = (int) $expectedAdminIdRaw;
 
             $previousAdminAction = (string) $this->request->getPost('previous_admin_action');
             if (!in_array($previousAdminAction, ['demote_to_staff', 'keep_role', 'deactivate_membership'], true)) {
@@ -377,7 +374,8 @@ class Users extends BaseController
                 $operatorId,
                 $previousAdminAction,
                 reason: $reason,
-                expectedCurrentAdminUserId: $expectedAdminUserId
+                expectedCurrentAdminUserId: $expectedAdminUserId,
+                fromUserProfile: true
             );
 
             $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinic['name'] ?? '']);
@@ -387,8 +385,24 @@ class Users extends BaseController
             return redirect()->back()->with('error', $msg);
         }
 
-        // Case 4: Clinic is truly unassigned -> assign administrator
-        $result = $lifecycleService->assignAdministrator($clinicId, $id, $operatorId, reason: $reason);
+        $currentAdmin = $lifecycleService->getClinicAdministrator($clinicId);
+
+        // User is already explicitly designated for this clinic
+        if (!empty($currentAdmin['is_designated']) && (int) ($currentAdmin['admin_user']['id'] ?? 0) === $id) {
+            if (!$currentAdmin['is_healthy']) {
+                // Explicit restore intent is strictly required (Delta Finding 1)
+                return redirect()->to(base_url('controlplane/users/' . $id))
+                    ->with('error', lang('UI.clinicAdminAlreadyDesignatedDegraded'));
+            }
+            return redirect()->to(base_url('controlplane/users/' . $id))->with('info', lang('UI.userAlreadyPrimaryAdmin'));
+        }
+
+        if ($currentAdmin['has_admin'] && (int) ($currentAdmin['admin_user']['id'] ?? 0) !== $id) {
+            return redirect()->back()->with('error', lang('UI.clinicAdminErrorExpectedAdminRequired'));
+        }
+
+        // Assignment also confirms this user's own legacy fallback.
+        $result = $lifecycleService->assignAdministrator($clinicId, $id, $operatorId, reason: $reason, fromUserProfile: true);
         $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinic['name'] ?? '']);
         if ($result['success']) {
             return redirect()->to(base_url('controlplane/users/' . $id))->with('success', $msg);
@@ -440,8 +454,12 @@ class Users extends BaseController
             $id,
             $operatorId,
             reason: $reason,
-            expectedDesignatedAdminUserId: $expectedDesignatedAdminUserId
+            expectedDesignatedAdminUserId: $expectedDesignatedAdminUserId,
+            fromUserProfile: true
         );
+        if (in_array($result['code'], ['subscription_inactive', 'plan_quota_exceeded'], true)) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
 
         $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinicId]);
         if ($result['success']) {
@@ -638,20 +656,8 @@ class Users extends BaseController
 
         $newStatus = $user['active'] == 1 ? 0 : 1;
         
-        // Use IonAuth for safe status update
-        $updateData = ['active' => $newStatus];
-        
-        if ($this->ionAuth->update($id, $updateData)) {
-            $statusLabel = $newStatus ? 'activated' : 'deactivated';
-            $this->auditService->logEvent('user_status_toggle', [
-                'route' => '/controlplane/users/' . $id . '/toggle-status',
-                'method' => 'POST',
-                'metadata' => [
-                    'target_user_id' => $id,
-                    'new_status' => $statusLabel
-                ],
-            ]);
-            
+        $statusLabel = $newStatus ? 'activated' : 'deactivated';
+        if ($this->changeLoginStatus($id, $newStatus, $statusLabel)) {
             if ($this->request->isAJAX()) {
                 return $this->response->setJSON(['success' => true, 'message' => "User {$statusLabel}."]);
             }
@@ -662,6 +668,33 @@ class Users extends BaseController
             }
             return redirect()->back()->with('error', 'Failed to update user status.');
         }
+    }
+
+    // Local suspension provenance depends on every platform override being recorded atomically.
+    private function changeLoginStatus(int $id, int $active, string $label): bool
+    {
+        $db = $this->auditService->getAuditModel()->db;
+        if ($db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
+            return false;
+        }
+        try {
+            if ((new UserModel($db))->builder()->where(['id'=>$id, 'active'=>1 - $active])->update(['active'=>$active])
+                && $db->affectedRows() === 1
+                && $this->auditService->logEvent('user_status_toggle', [
+                    'route' => '/controlplane/users/' . $id . '/toggle-status',
+                    'method' => 'POST',
+                    'metadata' => ['target_user_id'=>$id, 'new_status'=>$label],
+                ], true)
+                && $db->transStatus() && $db->transCommit()) {
+                return true;
+            }
+        } catch (\Throwable $e) {
+            log_message('error', 'Platform user status change failed.');
+        }
+        if ($db->transDepth > 0) {
+            $db->transRollback();
+        }
+        return false;
     }
 
     /**
@@ -694,25 +727,11 @@ class Users extends BaseController
             return redirect()->back()->with('error', 'Cannot delete the primary Super Admin.');
         }
 
-        if ($this->ionAuth->deleteUser($id)) {
-            $this->auditService->logEvent('user_delete', [
-                'route' => '/controlplane/users/' . $id . '/delete',
-                'method' => 'POST',
-                'metadata' => [
-                    'target_user_id' => $id,
-                    'target_email' => $user['email']
-                ],
-            ]);
-            
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => true, 'message' => 'User deleted successfully.']);
-            }
-            return redirect()->to('/controlplane/users')->with('success', 'User deleted successfully.');
-        } else {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Failed to delete user.']);
-            }
-            return redirect()->back()->with('error', 'Failed to delete user.');
+        // Preserve durable attribution even where production has no enforcing FKs.
+        // Physical account purge requires a separate reviewed retention contract.
+        if ($this->request->isAJAX()) {
+            return $this->response->setStatusCode(409)->setJSON(['success' => false, 'message' => lang('IonAuth.delete_history_protected')]);
         }
+        return redirect()->back()->with('error', lang('IonAuth.delete_history_protected'));
     }
 }

@@ -8,8 +8,12 @@ use CodeIgniter\HTTP\ResponseInterface;
 
 class WhatsAppClient
 {
+    // Only the driver can explicitly identify an external recipient with null.
+    // Omitted context must never silently skip the patient limit.
+    private const MISSING_PATIENT_SCOPE = 0;
+
     protected PlatformSecretModel $platformSecretModel;
-    protected CURLRequest $http;
+    protected ?CURLRequest $http;
     protected string $baseUrl;
     protected string $defaultApiVersion;
     protected int $defaultRetryDelaySeconds;
@@ -17,7 +21,7 @@ class WhatsAppClient
     public function __construct(?CURLRequest $http = null)
     {
         $this->platformSecretModel = new PlatformSecretModel();
-        $this->http = $http ?: \Config\Services::curlrequest();
+        $this->http = $http;
         $this->baseUrl = rtrim((string) (env('wa.graph_base_url') ?: 'https://graph.facebook.com'), '/');
         $this->defaultApiVersion = (string) (env('wa.graph_api_version') ?: 'v22.0');
         $this->defaultRetryDelaySeconds = 30;
@@ -30,7 +34,7 @@ class WhatsAppClient
      * - Uses platform secret `wa_access_token` for outbound sends (Phase 3)
      * - `wa_app_secret` is a separate secret for webhook signature verification (Phase 4)
      */
-    public function sendText(int $clinicId, array $channelConfig, array $recipient, string $messageBody): array
+    public function sendText(int $clinicId, array $channelConfig, array $recipient, string $messageBody, ?int $patientId = self::MISSING_PATIENT_SCOPE): array
     {
         $requestBody = $this->buildRecipientRequestBody($recipient);
         if (($requestBody['error'] ?? null) !== null) {
@@ -47,10 +51,10 @@ class WhatsAppClient
             ],
         ]);
 
-        return $this->sendRequest($clinicId, $channelConfig, $requestBody);
+        return $this->sendRequest($clinicId, $channelConfig, $requestBody, $patientId);
     }
 
-    public function sendTemplate(int $clinicId, array $channelConfig, array $recipient, string $templateName, string $languageCode = 'en_US', array $components = []): array
+    public function sendTemplate(int $clinicId, array $channelConfig, array $recipient, string $templateName, string $languageCode = 'en_US', array $components = [], ?int $patientId = self::MISSING_PATIENT_SCOPE): array
     {
         $templateName = trim($templateName);
         if ($templateName === '') {
@@ -80,7 +84,7 @@ class WhatsAppClient
             $requestBody['template']['components'] = $components;
         }
 
-        return $this->sendRequest($clinicId, $channelConfig, $requestBody);
+        return $this->sendRequest($clinicId, $channelConfig, $requestBody, $patientId);
     }
 
     private function buildRecipientRequestBody(array $recipient): array
@@ -168,13 +172,18 @@ class WhatsAppClient
         ];
     }
 
-    private function sendRequest(int $clinicId, array $channelConfig, array $requestBody): array
+    public static function clinicSenderId(array $channelConfig): string
     {
-        $configuredPhoneNumberId = trim((string) ($this->firstNonEmpty($channelConfig, [
+        return self::firstNonEmpty($channelConfig, [
             'phone_number_id',
             'wa_phone_number_id',
             'whatsapp_phone_number_id',
-        ]) ?? ''));
+        ]) ?? '';
+    }
+
+    private function sendRequest(int $clinicId, array $channelConfig, array $requestBody, ?int $patientId): array
+    {
+        $configuredPhoneNumberId = self::clinicSenderId($channelConfig);
         $secretPhoneNumberId = trim((string) ($this->platformSecretModel->getSecret('wa_phone_number_id') ?? ''));
         $phoneNumberId = $configuredPhoneNumberId !== '' ? $configuredPhoneNumberId : $secretPhoneNumberId;
 
@@ -193,20 +202,35 @@ class WhatsAppClient
             ]);
         }
 
-        $apiVersion = trim((string) ($this->firstNonEmpty($channelConfig, ['graph_api_version', 'api_version']) ?? $this->defaultApiVersion));
+        $apiVersion = trim((string) (self::firstNonEmpty($channelConfig, ['graph_api_version', 'api_version']) ?? $this->defaultApiVersion));
         $timeout = max(3, min((int) ($channelConfig['timeout_seconds'] ?? 15), 60));
-        $sendWithPhoneNumberId = function (string $targetPhoneNumberId) use ($apiVersion, $accessToken, $timeout, $requestBody) {
+        $body = json_encode($requestBody);
+        if ($body === false) {
+            return $this->terminalFailure('WA_INVALID_PAYLOAD', 'WhatsApp payload could not be encoded.');
+        }
+        $sendWithPhoneNumberId = function (string $targetPhoneNumberId) use ($apiVersion, $accessToken, $timeout, $body, $clinicId, $patientId) {
             $endpoint = $this->baseUrl . '/' . $apiVersion . '/' . rawurlencode($targetPhoneNumberId) . '/messages';
 
-            return $this->http->request('POST', $endpoint, [
+            // Failed CI clients retain request options; never reuse a default client.
+            $http = $this->http ?? \Config\Services::curlrequest([], null, null, false);
+
+            $options = [
+                'allow_redirects' => false,
                 'http_errors' => false,
                 'timeout' => $timeout,
                 'headers' => [
                     'Authorization' => 'Bearer ' . $accessToken,
                     'Content-Type' => 'application/json',
+                    'Content-Length' => (string) strlen($body),
                 ],
-                'json' => $requestBody,
-            ]);
+                'body' => $body,
+            ];
+            $refusal = (new WhatsAppCallQuota())->admit($clinicId, $patientId);
+            if ($refusal !== null) {
+                return ['local_refusal' => $refusal] + $this->terminalFailure($refusal, 'WhatsApp call not admitted.');
+            }
+
+            return $http->request('POST', $endpoint, $options);
         };
 
         try {
@@ -220,6 +244,9 @@ class WhatsAppClient
             );
         }
 
+        if (is_array($response)) {
+            return $response;
+        }
         $classified = $this->classifyResponse($response);
 
         // Guardrail fallback: if clinic config points to an invalid/unauthorized phone number ID,
@@ -231,6 +258,9 @@ class WhatsAppClient
         ) {
             try {
                 $retryResponse = $sendWithPhoneNumberId($secretPhoneNumberId);
+                if (is_array($retryResponse)) {
+                    return $retryResponse;
+                }
                 $retryClassified = $this->classifyResponse($retryResponse);
                 if (!empty($retryClassified['provider_message_id']) || (string) ($retryClassified['attempt_status'] ?? '') === 'sent') {
                     return $retryClassified;
@@ -275,7 +305,7 @@ class WhatsAppClient
         return (string) $message;
     }
 
-    private function firstNonEmpty(array $config, array $keys): ?string
+    private static function firstNonEmpty(array $config, array $keys): ?string
     {
         foreach ($keys as $key) {
             if (!array_key_exists($key, $config)) {

@@ -43,7 +43,17 @@ final class ClinicalOdontogramWorkflowTest extends CIUnitTestCase
         $baselineCrownId = $this->insertTooth($clinicId, $patientId, null, 7, 'crown');
         $visitOverrideId = $this->insertTooth($clinicId, $patientId, $examinationId, 5, 'cavity');
 
+        $this->db->table('patients')->insert([
+            'clinic_id' => $clinicId, 'patient_id' => 'FOREIGN' . $patientId, 'first_name' => 'Other',
+            'last_name' => 'Patient', 'gender' => 'other', 'status' => 'active',
+        ]);
+        $other = (int) $this->db->insertID();
+        $this->ids['patients'][] = $other;
+        $this->insertTooth($clinicId, $other, $examinationId, 7, 'implant');
+        $this->insertTooth($clinicId, $other, $examinationId, 8, 'implant');
+
         $model = new OdontogramModel();
+        self::assertSame([], $model->getEffectiveOdontogramForExamination($other, $examinationId));
         $effective = $model->getEffectiveOdontogramForExamination($patientId, $examinationId);
         $byTooth = [];
         foreach ($effective as $row) {

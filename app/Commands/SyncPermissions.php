@@ -19,42 +19,35 @@ class SyncPermissions extends BaseCommand
         $syncService = new PermissionSyncService();
         
         try {
-            // Get sync status before
-            $statusBefore = $syncService->getSyncStatus();
-            
-            CLI::write("📊 Status before sync:", 'blue');
-            CLI::write("  - Config permissions: {$statusBefore['config_permissions']}");
-            CLI::write("  - DB permissions: {$statusBefore['db_permissions']}");
-            CLI::write("  - Config roles: {$statusBefore['config_roles']}");
-            CLI::write("  - DB roles: {$statusBefore['db_roles']}");
-            
-            // Run full sync
+            $this->showStatus('Before sync', $syncService->getSyncStatus());
             $result = $syncService->fullSync();
-            
-            CLI::write("✅ Synchronization completed!", 'green');
-            CLI::write("  - Permissions synced: {$result['permissions_synced']}");
-            CLI::write("  - Roles synced: {$result['roles_synced']}");
-            
-            // Get sync status after
-            $statusAfter = $syncService->getSyncStatus();
-            
-            CLI::write("📊 Status after sync:", 'blue');
-            CLI::write("  - Config permissions: {$statusAfter['config_permissions']}");
-            CLI::write("  - DB permissions: {$statusAfter['db_permissions']}");
-            CLI::write("  - Config roles: {$statusAfter['config_roles']}");
-            CLI::write("  - DB roles: {$statusAfter['db_roles']}");
-            
-            if ($statusAfter['permissions_synced'] && $statusAfter['roles_synced']) {
-                CLI::write("🎉 All permissions and roles are now synchronized!", 'green');
-            } else {
-                CLI::write("⚠️  Some items may not be synchronized. Check the logs.", 'yellow');
-            }
-            
+            CLI::write("New permissions: {$result['permissions_synced']}");
+            CLI::write("New roles: {$result['roles_synced']}");
+            CLI::write("Missing defaults on existing roles left unassigned: {$result['missing_defaults']}");
+            $this->showStatus('After sync', $syncService->getSyncStatus());
         } catch (\Exception $e) {
             CLI::write("❌ Error during synchronization: " . $e->getMessage(), 'red');
             return EXIT_ERROR;
         }
         
         return EXIT_SUCCESS;
+    }
+
+    private function showStatus(string $title, array $status): void
+    {
+        CLI::write($title . ' (system permission keys and global system role slugs only)', 'blue');
+        foreach (['permissions', 'roles'] as $type) {
+            $configured = $status['config_' . $type];
+            $stored = $status['db_' . $type];
+            $comparison = $status[$type . '_synced'] ? 'match' : 'differ';
+            CLI::write("  {$type}: {$configured} configured, {$stored} stored, identifiers {$comparison}");
+            foreach (['missing', 'extra'] as $difference) {
+                $keys = $status[$difference . '_' . $type];
+                if ($keys) {
+                    CLI::write("    {$difference}: " . json_encode($keys), 'yellow');
+                }
+            }
+        }
+        CLI::write('Role settings and effective access are not checked.');
     }
 }

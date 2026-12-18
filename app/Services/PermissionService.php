@@ -66,39 +66,29 @@ class PermissionService
             return null;
         }
 
-        $user = $this->userModel->find($userId);
-        if (!$user || (int) ($user['active'] ?? 0) !== 1) {
+        // Read all tenant authority together, on the caller's connection. Do not
+        // memoize: membership, account and role revocations (including writes in
+        // an open transaction) must be visible on the very next check.
+        $authority = $this->db->table('clinic_users cu')
+            ->select('cu.role_id, u.active AS user_active, c.status AS clinic_status, r.id AS validated_role_id, r.is_active AS role_active, r.slug AS role_slug, r.clinic_id AS role_clinic_id')
+            ->join('users u', 'u.id = cu.user_id', 'left')
+            ->join('clinics c', 'c.id = cu.clinic_id', 'left')
+            ->join('roles r', 'r.id = cu.role_id', 'left')
+            ->where('cu.user_id', $userId)
+            ->where('cu.clinic_id', $clinicId)
+            ->where('cu.status', 'active')
+            ->get(1)->getRowArray();
+
+        if (!$authority || (int) ($authority['user_active'] ?? 0) !== 1
+            || ($authority['clinic_status'] ?? '') !== 'active'
+            || empty($authority['role_id']) || empty($authority['validated_role_id'])
+            || (int) ($authority['role_active'] ?? 0) !== 1
+            || ($authority['role_slug'] ?? '') === 'super_admin') {
             return null;
         }
 
-        $clinicModel = new \App\Models\ClinicModel($this->db);
-        $clinic = $clinicModel->find($clinicId);
-        if (!$clinic || ($clinic['status'] ?? '') !== 'active') {
-            return null;
-        }
-
-        $membership = (new \App\Models\ClinicUserModel($this->db))->withoutTenantScope()
-            ->where('user_id', $userId)
-            ->where('clinic_id', $clinicId)
-            ->where('status', 'active')
-            ->first();
-
-        if (!$membership || empty($membership['role_id'])) {
-            return null;
-        }
-
-        $roleId = (int) $membership['role_id'];
-        $role = $this->roleModel->find($roleId);
-        if (!$role || (int) ($role['is_active'] ?? 0) !== 1) {
-            return null;
-        }
-
-        // Exclude super_admin membership spoofing
-        if (($role['slug'] ?? '') === 'super_admin') {
-            return null;
-        }
-
-        $roleClinicId = $role['clinic_id'] !== null ? (int) $role['clinic_id'] : null;
+        $roleId = (int) $authority['role_id'];
+        $roleClinicId = $authority['role_clinic_id'] !== null ? (int) $authority['role_clinic_id'] : null;
         if ($roleClinicId !== null && $roleClinicId !== $clinicId) {
             return null;
         }
@@ -265,6 +255,79 @@ class PermissionService
         }
 
         return $permissions;
+    }
+
+    /**
+     * Build a presentation-only checker closure from one fresh canonical snapshot.
+     * Reuses existing isSuperAdmin(), isActiveClinic(), getUserPermissions(), and
+     * getActionCandidates() without caching across renders or requests.
+     * Never use for route filters, controllers, API enforcement, or mutations.
+     */
+    public function createPresentationChecker(int $userId): \Closure
+    {
+        $deny = static fn (string $module, string $action): bool => false;
+        if ($userId <= 0) {
+            return $deny;
+        }
+
+        try {
+            $isApi = (\App\Libraries\ApiRuntimeContext::getUserId() !== null || \App\Libraries\ApiRuntimeContext::getClinicId() !== null);
+            if (!$isApi) {
+                $session = service('session');
+                $isGlobal = $session && $session->get('global_mode') === true;
+                $clinicId = $session ? (int) ($session->get('active_clinic_id') ?? 0) : 0;
+                $isImpersonating = $session && $session->get('is_impersonating') === true;
+                $impersonatedClinicId = $session ? (int) ($session->get('impersonated_clinic_id') ?? 0) : 0;
+
+                if ($isGlobal) {
+                    $allowed = $this->isSuperAdmin($userId);
+                    return static fn (string $module, string $action): bool => $allowed;
+                }
+
+                if ($clinicId > 0 && $isImpersonating && $impersonatedClinicId === $clinicId) {
+                    if (!$this->isActiveClinic($clinicId)) {
+                        return $deny;
+                    }
+                    if ($this->isSuperAdmin($userId)) {
+                        return static fn (string $module, string $action): bool => true;
+                    }
+                }
+            }
+
+            $granted = [];
+            foreach ($this->getUserPermissions($userId) as $module => $actions) {
+                foreach ($actions as $action => $_permission) {
+                    $granted[$module][$action] = true;
+                }
+            }
+
+            if ($granted === []) {
+                return $deny;
+            }
+
+            $results = [];
+            return function (string $module, string $action) use ($granted, &$results): bool {
+                $key = $module . "\0" . $action;
+                if (array_key_exists($key, $results)) {
+                    return $results[$key];
+                }
+                if (!isset($granted[$module])) {
+                    return $results[$key] = false;
+                }
+                foreach ($this->getActionCandidates($action) as $candidate) {
+                    if (!empty($granted[$module][$candidate])) {
+                        return $results[$key] = true;
+                    }
+                }
+                return $results[$key] = false;
+            };
+        } catch (\Throwable $e) {
+            log_message('error', 'RBAC presentation checker failed: event=RBAC_PRESENTATION_CHECKER_FAILED user_id={user_id} exception={exception}', [
+                'user_id' => $userId,
+                'exception' => get_class($e),
+            ]);
+            return $deny;
+        }
     }
 
     /**

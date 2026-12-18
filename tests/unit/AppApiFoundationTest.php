@@ -101,34 +101,17 @@ final class AppApiFoundationTest extends CIUnitTestCase
 
     public function testAppApiHttpsFilterReturnsJsonWhenEnforcementApplies(): void
     {
-        $originalHttps = $_SERVER['HTTPS'] ?? null;
-        $originalForwardedProto = $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? null;
-        $originalFrontEndHttps = $_SERVER['HTTP_FRONT_END_HTTPS'] ?? null;
-
-        $_SERVER['HTTPS'] = 'off';
-        unset($_SERVER['HTTP_X_FORWARDED_PROTO'], $_SERVER['HTTP_FRONT_END_HTTPS']);
-
+        $globals = service('superglobals');
+        $original = $globals->getServerArray();
         try {
-            $request = service('request', null, false);
+            $globals->setServerArray(['HTTPS' => 'off', 'REMOTE_ADDR' => '192.0.2.1']);
+            $request = new \CodeIgniter\HTTP\IncomingRequest(
+                config('App'), new \CodeIgniter\HTTP\URI('http://localhost/'), null, new \CodeIgniter\HTTP\UserAgent()
+            );
+            $this->assertFalse($request->isSecure());
             $response = (new AppApiHttps())->before($request, ['force']);
         } finally {
-            if ($originalHttps === null) {
-                unset($_SERVER['HTTPS']);
-            } else {
-                $_SERVER['HTTPS'] = $originalHttps;
-            }
-
-            if ($originalForwardedProto === null) {
-                unset($_SERVER['HTTP_X_FORWARDED_PROTO']);
-            } else {
-                $_SERVER['HTTP_X_FORWARDED_PROTO'] = $originalForwardedProto;
-            }
-
-            if ($originalFrontEndHttps === null) {
-                unset($_SERVER['HTTP_FRONT_END_HTTPS']);
-            } else {
-                $_SERVER['HTTP_FRONT_END_HTTPS'] = $originalFrontEndHttps;
-            }
+            $globals->setServerArray($original);
         }
 
         $this->assertInstanceOf(ResponseInterface::class, $response);

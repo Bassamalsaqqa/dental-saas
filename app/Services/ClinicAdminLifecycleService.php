@@ -3,12 +3,14 @@
 namespace App\Services;
 
 use App\Models\ClinicModel;
+use App\Models\ClinicSubscriptionModel;
 use App\Models\ClinicUserModel;
 use App\Models\RoleModel;
 use App\Models\SettingsModel;
 use App\Models\UserModel;
 use App\Services\ControlPlaneAuditService;
 use App\Services\PermissionService;
+use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 
 class ClinicAdminLifecycleService
@@ -52,11 +54,44 @@ class ClinicAdminLifecycleService
             $key = 'UI.clinicAdminCode_' . $code;
             $localized = lang($key, $params);
             if ($localized !== $key && $localized !== '') {
+                if ($code === 'commit_uncertain' && isset($result['clinic_id'])) {
+                    $id = (int) $result['clinic_id'];
+                    return lang('Studio.platformClinic') . " \u{2066}#$id\u{2069} · " . $localized;
+                }
                 return $localized;
             }
         }
 
         return (string) ($result['message'] ?? '');
+    }
+
+    private const ADMIN_SLUGS = ['practice_manager', 'clinic_admin'];
+    private const STAFF_SLUGS = ['read_only', 'receptionist'];
+
+    private function lockRoleCandidates(BaseConnection $db, array $slugs): array
+    {
+        $rows = $db->query('SELECT id, slug, is_active FROM roles
+            WHERE clinic_id IS NULL AND slug IN (?, ?) ORDER BY id FOR UPDATE', $slugs);
+        if (!$rows) {
+            throw new \RuntimeException('Role lock failed');
+        }
+        return $rows->getResultArray();
+    }
+
+    // Use the same preference as the read-only resolvers. A disabled primary
+    // must not silently change the selected role to a different fallback.
+    private function selectLockedRole(array $roles, array $slugs): array
+    {
+        foreach ($slugs as $slug) {
+            $matches = array_values(array_filter($roles, static fn(array $role) => $role['slug'] === $slug));
+            if ($matches) {
+                if (count($matches) !== 1 || (int) $matches[0]['is_active'] !== 1) {
+                    throw new \RuntimeException('Selected role unavailable');
+                }
+                return $matches[0];
+            }
+        }
+        throw new \RuntimeException('Required role missing');
     }
 
     /**
@@ -65,9 +100,9 @@ class ClinicAdminLifecycleService
      */
     public function resolveAdminRole(): array
     {
-        $role = $this->roleModel->getBySlug('practice_manager');
+        $role = $this->roleModel->getBySlug(self::ADMIN_SLUGS[0]);
         if (!$role) {
-            $role = $this->roleModel->getBySlug('clinic_admin');
+            $role = $this->roleModel->getBySlug(self::ADMIN_SLUGS[1]);
         }
         if (!$role) {
             throw new \RuntimeException('No clinic administrator role found in the system.');
@@ -108,9 +143,9 @@ class ClinicAdminLifecycleService
      */
     public function resolveStaffRole(): array
     {
-        $role = $this->roleModel->getBySlug('read_only');
+        $role = $this->roleModel->getBySlug(self::STAFF_SLUGS[0]);
         if (!$role) {
-            $role = $this->roleModel->getBySlug('receptionist');
+            $role = $this->roleModel->getBySlug(self::STAFF_SLUGS[1]);
         }
         if (!$role) {
             throw new \RuntimeException('No staff role found for demotion.');
@@ -546,55 +581,172 @@ class ClinicAdminLifecycleService
         return null;
     }
 
+    private function canStartMutation(BaseConnection $db): bool
+    {
+        foreach ([$this->clinicModel, $this->clinicUserModel, $this->settingsModel, $this->roleModel,
+            $this->userModel, $this->auditService->getAuditModel()] as $model) {
+            if ($model->db !== $db) {
+                return false;
+            }
+        }
+        return $db->transDepth === 0 && $db->transStatus();
+    }
+
+    private function lockDesignation(BaseConnection $db, int $clinicId): ?array
+    {
+        $clinic = $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId]);
+        if (!$clinic || !$clinic->getRowArray()) {
+            throw new \RuntimeException('Clinic lock unavailable.');
+        }
+        $settings = $db->query(
+            'SELECT * FROM settings WHERE clinic_id = ? AND setting_key = ? FOR UPDATE',
+            [$clinicId, self::SETTING_KEY_DESIGNATED_ADMIN]
+        );
+        if (!$settings) {
+            throw new \RuntimeException('Designation lock unavailable.');
+        }
+        return $settings->getRowArray();
+    }
+
+    private function lockAccounts(BaseConnection $db, int $actor, int $target): array
+    {
+        $rows = $db->query(
+            'SELECT id, active, email FROM users WHERE id IN (?, ?) ORDER BY id FOR UPDATE',
+            [$actor, $target]
+        );
+        if (!$rows) {
+            throw new \RuntimeException('Account lock failed');
+        }
+        return array_column($rows->getResultArray(), null, 'id');
+    }
+
+    private const ASSIGNMENT_FROM = ' FROM user_roles ur STRAIGHT_JOIN roles r ON r.id = ur.role_id
+                  WHERE ur.user_id IN (?, ?)';
+
+    // An ordinary read can establish a snapshot before a concurrent change and
+    // cause MariaDB 11.8 to reject a later locking read (1020). Lock candidates
+    // before roster reads, but preserve the order of business denials.
+    private function lockEligibility(BaseConnection $db, int $actor, int $target, bool $demote = false): array
+    {
+        $admin = $this->lockRoleCandidates($db, self::ADMIN_SLUGS);
+        $staff = $demote ? $this->lockRoleCandidates($db, self::STAFF_SLUGS) : [];
+        if (!$db->query('SELECT ur.id' . self::ASSIGNMENT_FROM . ' FOR UPDATE', [$actor, $target])) {
+            throw new \RuntimeException('Assignment lock failed');
+        }
+        return [$admin, $staff];
+    }
+
+    private function authorityDenial(BaseConnection $db, array $accounts, int $actor, int $target): ?array
+    {
+        // NOW() is fixed at statement start. Lock even inactive/expired assignments
+        // and their roles first, then evaluate both grants in a fresh current read.
+        $rows = $db->query("SELECT ur.user_id" . self::ASSIGNMENT_FROM . "
+            AND ur.is_active = 1 AND r.slug = 'super_admin'
+            AND r.clinic_id IS NULL AND r.is_active = 1
+            AND (ur.expires_at IS NULL OR ur.expires_at > NOW()) FOR UPDATE", [$actor, $target]);
+        if (!$rows) {
+            throw new \RuntimeException('Platform authority check failed');
+        }
+        $grants = array_column($rows->getResultArray(), null, 'user_id');
+        if ((int) ($accounts[$actor]['active'] ?? 0) !== 1 || !isset($grants[$actor])) {
+            return ['success' => false, 'code' => 'operator_forbidden'];
+        }
+        if (isset($grants[$target])) {
+            return ['success' => false, 'code' => 'superadmin_forbidden'];
+        }
+        return null;
+    }
+
+    private function beginMutation(BaseConnection $db, bool &$owned): void
+    {
+        if (!$this->canStartMutation($db) || !$db->transBegin()) {
+            throw new \RuntimeException('Administrator change requires its own transaction.');
+        }
+        $owned = true;
+        if ($db->transDepth !== 1) {
+            throw new \RuntimeException('Administrator transaction unavailable.');
+        }
+    }
+
+    private function commitMutation(BaseConnection $db, bool $audited, bool &$committing): void
+    {
+        if (!$audited || !$db->transStatus() || $db->transDepth !== 1) {
+            throw new \RuntimeException('Administrator transaction failed.');
+        }
+        // A lost acknowledgement may follow a durable commit. Never replay this write.
+        $committing = true;
+        if (!$db->transCommit() || $db->transDepth !== 0 || !$db->transStatus()) {
+            throw new \RuntimeException('Administrator commit unconfirmed.');
+        }
+    }
+
+    private function rollbackMutation(BaseConnection $db): void
+    {
+        try {
+            if ($db->transRollback() && $db->transDepth === 0) {
+                return;
+            }
+        } catch (\Throwable) {
+            // Retire the socket below without masking the original outcome.
+        }
+        log_message('error', 'CLINIC_ADMIN_ROLLBACK_FAILED');
+        try {
+            $db->close();
+            if ($db->transDepth > 0) {
+                // CI close retains depth. Reconnect abandons the lost transaction.
+                $db->reconnect();
+            }
+        } catch (\Throwable) {
+            log_message('error', 'CLINIC_ADMIN_CONNECTION_RETIREMENT_FAILED');
+        }
+    }
+
     /**
      * Assign a user as designated clinic administrator for an unassigned clinic.
      * Assign is for unassigned clinics ONLY; it must not double as replace (Finding 3).
      * Rejects cross-clinic candidates and inactive memberships (Finding 2).
      * Enforces row-level concurrency lock on clinic and membership rows (Fix 1 & 3).
      */
-    public function assignAdministrator(int $clinicId, int $userId, int $actorUserId, ?string $reason = null): array
+    public function assignAdministrator(int $clinicId, int $userId, int $actorUserId, ?string $reason = null, bool $fromUserProfile = false): array
     {
         if ($actorUserId <= 0) {
             throw new \InvalidArgumentException('A valid authenticated actor user ID is required.');
         }
 
+        $db = Database::connect();
+        if (!$this->canStartMutation($db)) {
+            return ['success' => false, 'code' => 'system_error'];
+        }
         $clinic = $this->clinicModel->find($clinicId);
         if (!$clinic) {
             return ['success' => false, 'code' => 'clinic_not_found', 'message' => 'Clinic not found.'];
         }
 
-        $targetUser = $this->userModel->find($userId);
-        if (!$targetUser) {
-            return ['success' => false, 'code' => 'user_not_found', 'message' => 'Selected user not found.'];
-        }
-
-        if ((int) ($targetUser['active'] ?? 0) !== 1) {
-            return ['success' => false, 'code' => 'user_inactive', 'message' => 'Cannot assign a deactivated user. Activate the user account first.'];
-        }
-
-        // Cross-plane security: Super Admin accounts must not be assigned as clinic admins
-        if ($this->permissionService->isSuperAdmin($userId)) {
-            return ['success' => false, 'code' => 'superadmin_forbidden', 'message' => 'Super Admin accounts cannot be assigned as clinic administrators.'];
-        }
-
-        $adminRole = $this->resolveAdminRole();
-        $db = Database::connect();
-        $db->transBegin();
-
+        $owned = $committing = false;
         try {
-            // Row-level lock on the clinic record to serialize administrative mutations (Finding 3)
-            $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId]);
+            $this->beginMutation($db, $owned);
+            $this->lockDesignation($db, $clinicId);
+            $accounts = $this->lockAccounts($db, $actorUserId, $userId);
+            $targetUser = $accounts[$userId] ?? null;
+            if (!$targetUser) {
+                return ['success' => false, 'code' => 'user_not_found', 'message' => 'Selected user not found.'];
+            }
 
-            // Lock and re-read settings row (Fix 3)
-            $db->query('SELECT id FROM settings WHERE clinic_id = ? AND setting_key = ? FOR UPDATE', [
-                $clinicId,
-                self::SETTING_KEY_DESIGNATED_ADMIN,
-            ]);
+            if ((int) ($targetUser['active'] ?? 0) !== 1) {
+                return ['success' => false, 'code' => 'user_inactive', 'message' => 'Cannot assign a deactivated user. Activate the user account first.'];
+            }
+
+            // Lock and re-read target membership row inside transaction (Fix 3)
+            $targetMembership = $db->query(
+                'SELECT * FROM clinic_users WHERE clinic_id = ? AND user_id = ? FOR UPDATE',
+                [$clinicId, $userId]
+            )->getRowArray();
+
+            [$adminCandidates] = $this->lockEligibility($db, $actorUserId, $userId);
 
             // Check if an explicit primary administrator is already assigned to this clinic
             $designatedAdminId = $this->getDesignatedAdminUserId($clinicId);
             if ($designatedAdminId > 0) {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'already_assigned',
@@ -609,7 +761,6 @@ class ClinicAdminLifecycleService
                 if ($userId !== $fallbackUserId) {
                     // A different user is being assigned while an unconfirmed legacy fallback exists.
                     // Must use Replace Administrator to specify previous manager handling.
-                    $db->transRollback();
                     return [
                         'success' => false,
                         'code' => 'fallback_conflict',
@@ -619,14 +770,7 @@ class ClinicAdminLifecycleService
                 // When $userId === $fallbackUserId, this explicitly confirms the fallback candidate as primary administrator!
             }
 
-            // Lock and re-read target membership row inside transaction (Fix 3)
-            $targetMembership = $db->query(
-                'SELECT * FROM clinic_users WHERE clinic_id = ? AND user_id = ? FOR UPDATE',
-                [$clinicId, $userId]
-            )->getRowArray();
-
             if (!$targetMembership) {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'cross_clinic_forbidden',
@@ -636,12 +780,16 @@ class ClinicAdminLifecycleService
 
             // Revalidate active status on locked row inside transaction (Fix 3)
             if (($targetMembership['status'] ?? '') !== 'active') {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'inactive_membership_forbidden',
                     'message' => 'The selected user has an inactive or revoked membership in this clinic. Inactive memberships cannot be assigned as administrator.',
                 ];
+            }
+
+            $adminRole = $this->selectLockedRole($adminCandidates, self::ADMIN_SLUGS);
+            if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $userId)) {
+                return $denial;
             }
 
             // Promote target user membership to administrator role (do not alter membership status)
@@ -657,9 +805,11 @@ class ClinicAdminLifecycleService
             $this->setDesignatedAdminUserId($clinicId, $userId);
 
             // Audit with explicit actor and transactional fail-closed enforcement (Finding 3)
-            $this->auditService->logEvent('clinic_admin_assigned', [
+            $audited = $this->auditService->logEvent('clinic_admin_assigned', [
                 'actor_user_id' => $actorUserId,
-                'route' => "/controlplane/clinics/{$clinicId}/admin/assign",
+                'route' => $fromUserProfile
+                    ? "/controlplane/users/{$userId}/admin/designate"
+                    : "/controlplane/clinics/{$clinicId}/admin/assign",
                 'method' => 'POST',
                 'metadata' => [
                     'clinic_id' => $clinicId,
@@ -672,21 +822,22 @@ class ClinicAdminLifecycleService
                 ],
             ], failClosed: true);
 
-            $db->transCommit();
+            $this->commitMutation($db, $audited, $committing);
 
             return [
                 'success' => true,
                 'code' => 'admin_assigned',
                 'message' => "Administrator successfully assigned to {$clinic['name']}.",
             ];
-        } catch (\Throwable $e) {
-            $db->transRollback();
-            log_message('error', "Failed to assign clinic admin for clinic {$clinicId}: " . $e->getMessage(), ['exception' => $e]);
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'message' => 'An unexpected error occurred while assigning the clinic administrator. Please try again.',
-            ];
+        } catch (\Throwable) {
+            log_message('error', $committing ? 'CLINIC_ADMIN_ASSIGN_COMMIT_UNCERTAIN' : 'CLINIC_ADMIN_ASSIGN_FAILED');
+            return $committing
+                ? ['success' => false, 'code' => 'commit_uncertain', 'clinic_id' => $clinicId]
+                : ['success' => false, 'code' => 'system_error'];
+        } finally {
+            if ($owned && $db->transDepth > 0) {
+                $this->rollbackMutation($db);
+            }
         }
     }
 
@@ -701,12 +852,17 @@ class ClinicAdminLifecycleService
         int $actorUserId,
         string|bool $previousAdminAction = 'demote_to_staff',
         ?string $reason = null,
-        ?int $expectedCurrentAdminUserId = null
+        ?int $expectedCurrentAdminUserId = null,
+        bool $fromUserProfile = false
     ): array {
         if ($actorUserId <= 0) {
             throw new \InvalidArgumentException('A valid authenticated actor user ID is required.');
         }
 
+        $db = Database::connect();
+        if (!$this->canStartMutation($db)) {
+            return ['success' => false, 'code' => 'system_error'];
+        }
         $clinic = $this->clinicModel->find($clinicId);
         if (!$clinic) {
             return ['success' => false, 'code' => 'clinic_not_found', 'message' => 'Clinic not found.'];
@@ -730,34 +886,20 @@ class ClinicAdminLifecycleService
             ];
         }
 
-        $newUser = $this->userModel->find($newUserId);
-        if (!$newUser) {
-            return ['success' => false, 'code' => 'user_not_found', 'message' => 'Replacement user not found.'];
-        }
 
-        if ((int) ($newUser['active'] ?? 0) !== 1) {
-            return ['success' => false, 'code' => 'user_inactive', 'message' => 'Replacement user account is deactivated.'];
-        }
-
-        if ($this->permissionService->isSuperAdmin($newUserId)) {
-            return ['success' => false, 'code' => 'superadmin_forbidden', 'message' => 'Super Admin accounts cannot be assigned as clinic administrators.'];
-        }
-
-        $adminRole = $this->resolveAdminRole();
-        $staffRole = $this->resolveStaffRole();
-
-        $db = Database::connect();
-        $db->transBegin();
-
+        $owned = $committing = false;
         try {
-            // Row-level lock on the clinic record to serialize administrative mutations (Finding 3 & 4)
-            $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId]);
+            $this->beginMutation($db, $owned);
+            $this->lockDesignation($db, $clinicId);
+            $accounts = $this->lockAccounts($db, $actorUserId, $newUserId);
+            $newUser = $accounts[$newUserId] ?? null;
+            if (!$newUser) {
+                return ['success' => false, 'code' => 'user_not_found', 'message' => 'Replacement user not found.'];
+            }
 
-            // Lock and re-read settings row (Fix 3)
-            $db->query('SELECT id FROM settings WHERE clinic_id = ? AND setting_key = ? FOR UPDATE', [
-                $clinicId,
-                self::SETTING_KEY_DESIGNATED_ADMIN,
-            ]);
+            if ((int) ($newUser['active'] ?? 0) !== 1) {
+                return ['success' => false, 'code' => 'user_inactive', 'message' => 'Replacement user account is deactivated.'];
+            }
 
             // Lock and re-read replacement user membership row inside transaction (Fix 3)
             $targetMembership = $db->query(
@@ -766,7 +908,6 @@ class ClinicAdminLifecycleService
             )->getRowArray();
 
             if (!$targetMembership) {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'cross_clinic_forbidden',
@@ -776,13 +917,22 @@ class ClinicAdminLifecycleService
 
             // Revalidate active status on locked row inside transaction (Fix 3)
             if (($targetMembership['status'] ?? '') !== 'active') {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'inactive_membership_forbidden',
                     'message' => 'The selected replacement user has an inactive or revoked membership in this clinic. Inactive memberships cannot be appointed as administrator.',
                 ];
             }
+
+            // Only the expected predecessor can pass the stale-state check below.
+            $prevMembership = $db->query(
+                'SELECT * FROM clinic_users WHERE clinic_id = ? AND user_id = ? FOR UPDATE',
+                [$clinicId, $expectedCurrentAdminUserId]
+            )->getRowArray();
+
+            [$adminCandidates, $staffCandidates] = $this->lockEligibility(
+                $db, $actorUserId, $newUserId, $prevMembership && $previousAdminAction === 'demote_to_staff'
+            );
 
             $currentAdmin = $this->getClinicAdministrator($clinicId);
             $previousUserId = $currentAdmin['has_admin'] && $currentAdmin['user'] ? (int) $currentAdmin['user']['id'] : null;
@@ -792,7 +942,6 @@ class ClinicAdminLifecycleService
                 $expectedId = (int) $expectedCurrentAdminUserId;
                 $actualId = $previousUserId !== null ? (int) $previousUserId : 0;
                 if ($expectedId !== $actualId) {
-                    $db->transRollback();
                     return [
                         'success' => false,
                         'code' => 'stale_state',
@@ -802,40 +951,40 @@ class ClinicAdminLifecycleService
             }
 
             if ($previousUserId === $newUserId) {
-                $db->transRollback();
                 return ['success' => false, 'code' => 'already_admin', 'message' => 'The selected user is already the administrator of this clinic.'];
             }
 
-            // Handle previous administrator
-            if ($previousUserId) {
-                // Lock and re-read previous administrator membership row (Fix 3)
-                $prevMembership = $db->query(
-                    'SELECT * FROM clinic_users WHERE clinic_id = ? AND user_id = ? FOR UPDATE',
-                    [$clinicId, $previousUserId]
-                )->getRowArray();
+            $adminRole = $this->selectLockedRole($adminCandidates, self::ADMIN_SLUGS);
+            if ($prevMembership && $previousAdminAction === 'demote_to_staff') {
+                $staffRole = $this->selectLockedRole($staffCandidates, self::STAFF_SLUGS);
+            }
+            if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $newUserId)) {
+                return $denial;
+            }
 
-                if ($prevMembership) {
-                    if ($previousAdminAction === 'deactivate_membership') {
-                        $updatedPrev = $this->clinicUserModel->update($prevMembership['id'], [
-                            'status' => 'inactive',
-                        ]);
-                        if ($updatedPrev === false) {
-                            $errors = $this->clinicUserModel->errors();
-                            throw new \RuntimeException('Failed to deactivate previous admin membership: ' . json_encode($errors));
-                        }
-                    } elseif ($previousAdminAction === 'keep_role') {
-                        // Keep current role and preserve existing membership status
-                    } elseif ($previousAdminAction === 'demote_to_staff') {
-                        // Demote to staff role while preserving existing membership status (Delta Finding 2)
-                        $updatedPrev = $this->clinicUserModel->update($prevMembership['id'], [
-                            'role_id' => $staffRole['id'],
-                        ]);
-                        if ($updatedPrev === false) {
-                            $errors = $this->clinicUserModel->errors();
-                            throw new \RuntimeException('Failed to demote previous admin membership: ' . json_encode($errors));
-                        }
-                    }
+            if (!$prevMembership && $previousAdminAction !== 'keep_role') {
+                return ['success' => false, 'code' => 'previous_membership_missing'];
+            }
+
+            $changes = [];
+            $outcome = $prevMembership ? 'unchanged' : 'absent';
+            if ($previousAdminAction === 'deactivate_membership') {
+                if ($prevMembership['status'] === 'inactive') {
+                    $outcome = 'already_inactive';
+                } else {
+                    $changes['status'] = 'inactive';
+                    $outcome = 'deactivated';
                 }
+            } elseif ($previousAdminAction === 'demote_to_staff') {
+                if ((int) $prevMembership['role_id'] === (int) $staffRole['id']) {
+                    $outcome = 'already_staff';
+                } else {
+                    $changes['role_id'] = $staffRole['id'];
+                    $outcome = 'demoted_to_staff';
+                }
+            }
+            if ($changes && !$this->clinicUserModel->update($prevMembership['id'], $changes)) {
+                throw new \RuntimeException('Failed to update previous administrator membership');
             }
 
             // Promote new administrator membership to administrator role (preserve active status)
@@ -850,9 +999,11 @@ class ClinicAdminLifecycleService
             $this->setDesignatedAdminUserId($clinicId, $newUserId);
 
             // Audit with explicit actor and transactional fail-closed enforcement (Finding 3)
-            $this->auditService->logEvent('clinic_admin_replaced', [
+            $audited = $this->auditService->logEvent('clinic_admin_replaced', [
                 'actor_user_id' => $actorUserId,
-                'route' => "/controlplane/clinics/{$clinicId}/admin/replace",
+                'route' => $fromUserProfile
+                    ? "/controlplane/users/{$newUserId}/admin/designate"
+                    : "/controlplane/clinics/{$clinicId}/admin/replace",
                 'method' => 'POST',
                 'metadata' => [
                     'clinic_id' => $clinicId,
@@ -861,26 +1012,28 @@ class ClinicAdminLifecycleService
                     'new_email' => $newUser['email'] ?? '',
                     'previous_user_id' => $previousUserId,
                     'previous_admin_action' => $previousAdminAction,
+                    'previous_admin_outcome' => $outcome,
                     'role_id' => $adminRole['id'],
                     'reason' => $reason ?? 'Replaced by control-plane operator',
                 ],
             ], failClosed: true);
 
-            $db->transCommit();
+            $this->commitMutation($db, $audited, $committing);
 
             return [
                 'success' => true,
                 'code' => 'admin_replaced',
                 'message' => "Administrator successfully replaced for {$clinic['name']}.",
             ];
-        } catch (\Throwable $e) {
-            $db->transRollback();
-            log_message('error', "Failed to replace clinic admin for clinic {$clinicId}: " . $e->getMessage(), ['exception' => $e]);
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'message' => 'An unexpected error occurred while replacing the clinic administrator. Please try again.',
-            ];
+        } catch (\Throwable) {
+            log_message('error', $committing ? 'CLINIC_ADMIN_REPLACE_COMMIT_UNCERTAIN' : 'CLINIC_ADMIN_REPLACE_FAILED');
+            return $committing
+                ? ['success' => false, 'code' => 'commit_uncertain', 'clinic_id' => $clinicId]
+                : ['success' => false, 'code' => 'system_error'];
+        } finally {
+            if ($owned && $db->transDepth > 0) {
+                $this->rollbackMutation($db);
+            }
         }
     }
 
@@ -896,12 +1049,17 @@ class ClinicAdminLifecycleService
         int $userId,
         int $actorUserId,
         ?string $reason = null,
-        ?int $expectedDesignatedAdminUserId = null
+        ?int $expectedDesignatedAdminUserId = null,
+        bool $fromUserProfile = false
     ): array {
         if ($actorUserId <= 0) {
             throw new \InvalidArgumentException('A valid authenticated actor user ID is required.');
         }
 
+        $db = Database::connect();
+        if (!$this->canStartMutation($db)) {
+            return ['success' => false, 'code' => 'system_error'];
+        }
         $clinic = $this->clinicModel->find($clinicId);
         if (!$clinic) {
             return ['success' => false, 'code' => 'clinic_not_found', 'message' => 'Clinic not found.'];
@@ -916,23 +1074,16 @@ class ClinicAdminLifecycleService
             ];
         }
 
-        $adminRole = $this->resolveAdminRole();
-        $db = Database::connect();
-        $db->transBegin();
-
+        $owned = $committing = false;
         try {
-            // Row-level lock on the clinic record to serialize administrative mutations (Finding 3 & 4)
-            $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId]);
-
-            // Lock and re-read settings row (Fix 3)
-            $settingRow = $db->query(
-                'SELECT * FROM settings WHERE clinic_id = ? AND setting_key = ? FOR UPDATE',
-                [$clinicId, self::SETTING_KEY_DESIGNATED_ADMIN]
-            )->getRowArray();
+            // Select only a lock candidate before opening a repeatable-read snapshot.
+            // PlanGuard rechecks both IDs under lock before allowing a new seat.
+            $candidate = (new ClinicSubscriptionModel($db))->withoutTenantScope()->getCurrentSubscription($clinicId);
+            $this->beginMutation($db, $owned);
+            $settingRow = $this->lockDesignation($db, $clinicId);
 
             $designatedUserId = $settingRow ? (int) ($settingRow['setting_value'] ?? 0) : 0;
             if ($designatedUserId <= 0) {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'no_designated_admin',
@@ -942,7 +1093,6 @@ class ClinicAdminLifecycleService
 
             // Restore must repair ONLY the designated administrator (Finding 4)
             if ($designatedUserId !== $userId) {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'target_mismatch',
@@ -952,7 +1102,6 @@ class ClinicAdminLifecycleService
 
             // Concurrency / Stale Designated Admin Check (Finding 4)
             if ($expectedDesignatedAdminUserId !== null && (int) $expectedDesignatedAdminUserId !== $designatedUserId) {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'stale_state',
@@ -961,15 +1110,14 @@ class ClinicAdminLifecycleService
             }
 
             // Lock and re-read user account status inside transaction (Fix 3)
-            $userRow = $db->query('SELECT * FROM users WHERE id = ? FOR UPDATE', [$userId])->getRowArray();
+            $accounts = $this->lockAccounts($db, $actorUserId, $userId);
+            $userRow = $accounts[$userId] ?? null;
             if (!$userRow) {
-                $db->transRollback();
                 return ['success' => false, 'code' => 'user_not_found', 'message' => 'User not found.'];
             }
 
             // Global Account Activation Decoupling (Finding 1)
             if ((int) ($userRow['active'] ?? 0) !== 1) {
-                $db->transRollback();
                 return [
                     'success' => false,
                     'code' => 'account_disabled',
@@ -977,16 +1125,25 @@ class ClinicAdminLifecycleService
                 ];
             }
 
-            if ($this->permissionService->isSuperAdmin($userId)) {
-                $db->transRollback();
-                return ['success' => false, 'code' => 'superadmin_forbidden', 'message' => 'Super Admin cannot be assigned as clinic administrator.'];
-            }
-
             // Lock and re-read membership row inside transaction (Fix 3)
             $membership = $db->query(
                 'SELECT * FROM clinic_users WHERE clinic_id = ? AND user_id = ? FOR UPDATE',
                 [$clinicId, $userId]
             )->getRowArray();
+
+            // A role-only repair already occupies a seat. Check new seats under the clinic lock.
+            if (($membership['status'] ?? null) !== 'active') {
+                $denial = (new PlanGuard($db))->administratorSeatDenial($clinicId, $candidate ?? []);
+                if ($denial !== null) {
+                    return ['success' => false, 'code' => $denial];
+                }
+            }
+
+            [$adminCandidates] = $this->lockEligibility($db, $actorUserId, $userId);
+            $adminRole = $this->selectLockedRole($adminCandidates, self::ADMIN_SLUGS);
+            if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $userId)) {
+                return $denial;
+            }
 
             if ($membership) {
                 $updatedMem = $this->clinicUserModel->update($membership['id'], [
@@ -1015,9 +1172,11 @@ class ClinicAdminLifecycleService
             $this->setDesignatedAdminUserId($clinicId, $userId);
 
             // Audit with explicit actor and transactional fail-closed enforcement (Finding 3)
-            $this->auditService->logEvent('clinic_admin_restored', [
+            $audited = $this->auditService->logEvent('clinic_admin_restored', [
                 'actor_user_id' => $actorUserId,
-                'route' => "/controlplane/clinics/{$clinicId}/admin/restore",
+                'route' => $fromUserProfile
+                    ? "/controlplane/users/{$userId}/admin/restore"
+                    : "/controlplane/clinics/{$clinicId}/admin/restore",
                 'method' => 'POST',
                 'metadata' => [
                     'clinic_id' => $clinicId,
@@ -1029,21 +1188,22 @@ class ClinicAdminLifecycleService
                 ],
             ], failClosed: true);
 
-            $db->transCommit();
+            $this->commitMutation($db, $audited, $committing);
 
             return [
                 'success' => true,
                 'code' => 'admin_restored',
                 'message' => "Administrator successfully restored for {$clinic['name']}.",
             ];
-        } catch (\Throwable $e) {
-            $db->transRollback();
-            log_message('error', "Failed to restore clinic admin for clinic {$clinicId}: " . $e->getMessage(), ['exception' => $e]);
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'message' => 'An unexpected error occurred while restoring the clinic administrator. Please try again.',
-            ];
+        } catch (\Throwable) {
+            log_message('error', $committing ? 'CLINIC_ADMIN_RESTORE_COMMIT_UNCERTAIN' : 'CLINIC_ADMIN_RESTORE_FAILED');
+            return $committing
+                ? ['success' => false, 'code' => 'commit_uncertain', 'clinic_id' => $clinicId]
+                : ['success' => false, 'code' => 'system_error'];
+        } finally {
+            if ($owned && $db->transDepth > 0) {
+                $this->rollbackMutation($db);
+            }
         }
     }
 

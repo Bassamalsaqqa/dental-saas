@@ -1,3 +1,4 @@
-# Allowlist for existing `in_group`/`is_admin` usages outside of the helper definitions.
-# Remove entries as group-based checks are refactored away.
-# ALL CLEARED - Phase 1 S1-02
+# Exact legacy observations, never tenant authorization exceptions.
+# DebugController is not routed; its CLI-test-only public actions require global_mode and canonical isSuperAdmin.
+# This value only reports IonAuth identity for debugging and grants no authority.
+app/Controllers/DebugController.php:94:                $info['ionauth_admin'] = $this->ionAuth->isAdmin();

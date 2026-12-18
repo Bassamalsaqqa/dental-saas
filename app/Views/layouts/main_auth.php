@@ -1,5 +1,7 @@
 <!DOCTYPE html>
 <?php
+    helper('asset');
+    include APPPATH.'Views/layouts/partials/studio_platform_context.php';
     $rawPageTitle = $pageTitle ?? $title ?? ($clinic['name'] ?? 'Denta+');
     $uri = service('uri');
     $segments = $uri->getSegments();
@@ -59,6 +61,13 @@
         'profile' => lang('UI.profileMenu'),
     ];
 
+    $layoutQuickCreateUri = trim(uri_string(), '/');
+    $layoutRendersQuickCreateModals = (
+        (has_permission('patients', 'create') && !in_array($layoutQuickCreateUri, ['patient', 'patients', 'patient/create', 'patients/create'], true) && !preg_match('#^patients?/\d+/edit$#', $layoutQuickCreateUri))
+        || (has_permission('appointments', 'create') && !in_array($layoutQuickCreateUri, ['appointment', 'appointments', 'appointment/create', 'appointments/create'], true) && !preg_match('#^examinations?/\d+$#', $layoutQuickCreateUri))
+        || (has_permission('examinations', 'create') && !in_array($layoutQuickCreateUri, ['examination', 'examinations', 'examination/create', 'examinations/create'], true))
+    );
+    $layoutUsesSelect2 = !empty($loadSelect2) || $layoutRendersQuickCreateModals;
     $resolvedPageTitle = $explicitTitleMap[$rawPageTitle] ?? ($routeTitleMap[$segment1] ?? $rawPageTitle);
 ?>
 <html lang="<?= esc($locale ?? 'en') ?>" dir="<?= !empty($is_rtl) ? 'rtl' : 'ltr' ?>" translate="no">
@@ -70,36 +79,20 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Arabic:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="<?= base_url('assets/css/tailwind.css') ?>?v=<?= time() ?>">
-    <link rel="stylesheet" href="<?= base_url('assets/css/app-drawer.css') ?>?v=<?= time() ?>">
-    <link rel="stylesheet" href="<?= base_url('assets/vendor/fontawesome/css/all.min.css') ?>?v=<?= time() ?>">
+    <link rel="stylesheet" href="<?= base_url('assets/css/tailwind.css') ?>?v=<?= esc(asset_version('assets/css/tailwind.css')) ?>">
+    <link rel="stylesheet" href="<?= base_url('assets/css/app-drawer.css') ?>?v=<?= esc(asset_version('assets/css/app-drawer.css')) ?>">
+    <link rel="stylesheet" href="<?= base_url('assets/vendor/fontawesome/css/all.min.css') ?>?v=<?= esc(asset_version('assets/vendor/fontawesome/css/all.min.css')) ?>">
+    <?php if ($layoutUsesSelect2): ?>
     <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
-    <!-- DataTables Buttons CSS - Only load for pages that need DataTables -->
-    <?php if (!isset($disableDataTables) || !$disableDataTables): ?>
-    <link rel="stylesheet" href="https://cdn.datatables.net/buttons/2.4.2/css/buttons.dataTables.min.css">
-    <?php endif; ?>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.8/index.global.min.js"></script>
     <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
-    <!-- DataTables Core - Only load for pages that need DataTables -->
-    <?php if (!isset($disableDataTables) || !$disableDataTables): ?>
-    <link rel="stylesheet" href="https://cdn.datatables.net/1.13.7/css/jquery.dataTables.min.css">
-    <script src="https://cdn.datatables.net/1.13.7/js/jquery.dataTables.min.js"></script>
-    <script src="https://cdn.datatables.net/buttons/2.4.2/js/dataTables.buttons.min.js"></script>
-    <script src="https://cdn.datatables.net/buttons/2.4.2/js/buttons.html5.min.js"></script>
-    <script src="https://cdn.datatables.net/buttons/2.4.2/js/buttons.print.min.js"></script>
     <?php endif; ?>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/pdfmake.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <meta name="description" content="Professional dental management system with comprehensive patient care, examination tracking, and appointment scheduling.">
     <meta name="theme-color" content="#0284c7">
     <meta name="csrf-name" content="<?= csrf_token() ?>">
     <meta name="csrf-token" content="<?= csrf_hash() ?>">
     <meta name="csrf-header" content="<?= csrf_header() ?>">
     <meta name="active-clinic-id" content="<?= (int)session('active_clinic_id') ?>">
-    <meta name="api-session-token-url" content="<?= base_url('api/session-token') ?>">
     <meta name="google" content="notranslate">
 
     <style>
@@ -789,6 +782,7 @@
             }
         }
     </style>
+<link rel="stylesheet" href="<?= base_url('assets/css/studio-security.css') ?>?v=<?= esc(asset_version('assets/css/studio-security.css')) ?>">
 </head>
 <body class="bg-gray-50 min-h-screen overflow-x-hidden">
     <!-- Toast Notification System -->
@@ -1049,6 +1043,7 @@
         
         <!-- Smart Top Navigation Bar -->
         <header class="tenant-app-header sticky top-0 px-4 sm:px-5 py-3 transition-all duration-300 relative z-30 backdrop-blur-xl" id="main-header">
+            <?= view('components/studio_impersonation_banner', ['studioImpersonating'=>$studioImpersonating, 'clinic'=>$clinic ?? []]) ?>
             <!-- Animated Background Elements -->
             <div class="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-blue-200 to-transparent pointer-events-none"></div>
             
@@ -1104,17 +1099,8 @@
                             <span class="tenant-language-option !min-h-7 !px-2"><?= $activeLocale === 'ar' ? 'EN' : esc(lang('UI.settingsLanguageAr')) ?></span>
                         </a>
                     </div>
-                    <?php if (session()->get('is_impersonating')): ?>
-                    <form action="<?= base_url('controlplane/impersonation/exit') ?>" method="post" class="hidden sm:flex items-center space-x-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5">
-                        <?= csrf_field() ?>
-                        <span class="text-xs font-semibold text-rose-600">Impersonating</span>
-                        <button type="submit" class="text-xs font-semibold text-rose-700 hover:text-rose-800">
-                            Exit
-                        </button>
-                    </form>
-                    <?php endif; ?>
                     <!-- Clinic Switcher (Moved here) -->
-                    <?php if (isset($user_memberships) && count($user_memberships) > 1): ?>
+                    <?php if (session('is_impersonating') !== true && isset($user_memberships) && count($user_memberships) > 1): ?>
                     <div class="relative group mobile-hide-compact" id="clinic-switcher">
                         <button onclick="toggleClinicSwitcher()" class="tenant-header-button">
                             <i class="fas fa-hospital text-sm"></i>
@@ -1133,7 +1119,7 @@
                             </div>
                             <div class="p-2 max-h-64 overflow-y-auto">
                                 <?php foreach ($user_memberships as $m): ?>
-                                    <a href="<?= base_url('clinic/switch/' . $m['clinic_id']) ?>" class="tenant-menu-row justify-between mb-1 <?= ($m['clinic_id'] == session()->get('active_clinic_id')) ? '!bg-blue-50 !text-blue-700' : '' ?>">
+                                    <form method="post" action="<?= base_url('clinic/switch') ?>"><?= csrf_field() ?><button type="submit" name="clinic_id" value="<?= (int) $m['clinic_id'] ?>" class="tenant-menu-row w-full text-start justify-between mb-1 <?= ($m['clinic_id'] == session()->get('active_clinic_id')) ? '!bg-blue-50 !text-blue-700' : '' ?>">
                                         <span class="flex min-w-0 items-center gap-3">
                                             <span class="tenant-menu-row__icon <?= ($m['clinic_id'] == session()->get('active_clinic_id')) ? '!bg-gradient-to-br !from-blue-500 !to-cyan-600 !text-white shadow-sm shadow-blue-500/20' : '' ?>">
                                                 <i class="fas fa-hospital text-sm"></i>
@@ -1148,7 +1134,7 @@
                                                 <i class="fas fa-check text-white text-[8px]"></i>
                                             </span>
                                         <?php endif; ?>
-                                    </a>
+                                    </button></form>
                                 <?php endforeach; ?>
                             </div>
                             <div class="tenant-header-dropdown__footer p-3 text-center">
@@ -1269,31 +1255,26 @@
                                     <span><?= lang('UI.switchClinic') ?></span>
                                 </a>
                                 
-                                <?php if (!empty($is_super_admin) && empty($global_mode)): ?>
-                                    <div class="border-t border-gray-100 my-2"></div>
-                                    <form action="<?= base_url('controlplane/enter') ?>" method="post">
-                                        <?= csrf_field() ?>
-                                        <button type="submit" class="tenant-menu-row w-full text-start !text-indigo-700 hover:!bg-indigo-50">
-                                            <span class="tenant-menu-row__icon !text-indigo-600 !bg-indigo-50"><i class="fas fa-rocket text-sm"></i></span>
-                                            <span><?= lang('UI.enterControlPlane') ?></span>
-                                        </button>
-                                    </form>
+                                <?php if ($studioPlatformAdmin && !$studioImpersonating): ?>
+                                    <a href="<?= base_url('controlplane') ?>" class="tenant-menu-row" data-studio-platform-entry>
+                                        <span><?= esc(lang('Studio.openControlPlane')) ?></span>
+                                    </a>
                                 <?php endif; ?>
 
                                 <div class="border-t border-gray-100 my-2"></div>
-                                <a href="<?= base_url('auth/logout') ?>" class="tenant-menu-row tenant-menu-row--danger">
+                                <form method="post" action="<?= base_url('auth/logout') ?>"><?= csrf_field() ?><button type="submit" class="tenant-menu-row w-full text-start tenant-menu-row--danger">
                                     <span class="tenant-menu-row__icon"><i class="fas fa-sign-out-alt text-sm"></i></span>
                                     <span><?= lang('UI.signOut') ?></span>
-                                </a>
+                                </button></form>
                             </div>
                         </div>
                     </div>
                     
                     <!-- Logout Button -->
                     <div class="relative group mobile-hide-compact">
-                        <a href="<?= base_url('auth/logout') ?>" class="tenant-header-button hover:!text-red-600">
+                        <form method="post" action="<?= base_url('auth/logout') ?>"><?= csrf_field() ?><button type="submit" aria-label="<?= esc(lang('UI.logout'),'attr') ?>" class="tenant-header-button hover:!text-red-600">
                             <i class="fas fa-sign-out-alt text-sm"></i>
-                        </a>
+                        </button></form>
                         <div class="absolute top-full mt-2 left-1/2 transform -translate-x-1/2 bg-gray-900 text-white text-xs font-medium px-2 py-1 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity duration-200 whitespace-nowrap pointer-events-none z-50">
                             <?= lang('UI.logout') ?>
                             <div class="absolute -top-1 left-1/2 transform -translate-x-1/2 w-2 h-2 bg-gray-900 rotate-45"></div>
@@ -1345,14 +1326,6 @@
         </main>
     </div>
 
-    <?php
-    $layoutQuickCreateUri = trim(uri_string(), '/');
-    $layoutRendersQuickCreateModals = (
-        (has_permission('patients', 'create') && !in_array($layoutQuickCreateUri, ['patient', 'patients', 'patient/create', 'patients/create'], true) && !preg_match('#^patients?/\d+/edit$#', $layoutQuickCreateUri))
-        || (has_permission('appointments', 'create') && !in_array($layoutQuickCreateUri, ['appointment', 'appointments', 'appointment/create', 'appointments/create'], true) && !preg_match('#^examinations?/\d+$#', $layoutQuickCreateUri))
-        || (has_permission('examinations', 'create') && !in_array($layoutQuickCreateUri, ['examination', 'examinations', 'examination/create', 'examinations/create'], true))
-    );
-    ?>
     <?php if ($layoutRendersQuickCreateModals): ?>
         <?= view('components/global_quick_create_modals', ['is_rtl' => !empty($is_rtl)]) ?>
     <?php endif; ?>
@@ -2563,10 +2536,13 @@
         // Handle URL search parameters
         handleUrlSearchParams();
         
-        // Refresh notifications every 30 seconds
+        // Hidden tabs do not poll; returning to the clinic workspace refreshes immediately.
         setInterval(() => {
-            loadNotifications();
+            if (!document.hidden) { loadNotifications(); }
         }, 30000);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) { loadNotifications(); }
+        });
 
         const requiredObserver = new MutationObserver((mutations) => {
             if (isSyncingRequiredFieldMarkers) {
@@ -2656,7 +2632,7 @@
         while (walker.nextNode()) {
             const node = walker.currentNode;
             const original = node.nodeValue || '';
-            const updated = original.replace(/\s*(Required|مطلوب)\s*$/u, '');
+            const updated = original.replace(/\s*(Required|Ù…Ø·Ù„ÙˆØ¨)\s*$/u, '');
             if (updated !== original) {
                 replacements.push([node, updated]);
             }
@@ -2802,13 +2778,14 @@
 </script>
 
 <!-- Select2 Initialization - Only load on pages that need it -->
-<?php if ((isset($loadSelect2) && $loadSelect2) || !empty($layoutRendersQuickCreateModals)): ?>
-<script src="<?= base_url('assets/js/select2-init.js') ?>?v=<?= time() ?>"></script>
+<?php if ($layoutUsesSelect2): ?>
+<script src="<?= base_url('assets/js/search-recovery.js') ?>?v=<?= esc(asset_version('assets/js/search-recovery.js')) ?>"></script>
+<script src="<?= base_url('assets/js/select2-init.js') ?>?v=<?= esc(asset_version('assets/js/select2-init.js')) ?>"></script>
 <?php endif; ?>
-<script src="<?= base_url('assets/js/app-modal.js') ?>?v=<?= time() ?>"></script>
-<script src="<?= base_url('assets/js/navigation-context.js') ?>?v=<?= time() ?>"></script>
-<script src="<?= base_url('assets/js/app-drawer.js') ?>?v=<?= time() ?>"></script>
-<script src="<?= base_url('assets/js/contextual-workspace.js') ?>?v=<?= time() ?>"></script>
+<script src="<?= base_url('assets/js/app-modal.js') ?>?v=<?= esc(asset_version('assets/js/app-modal.js')) ?>"></script>
+<script src="<?= base_url('assets/js/navigation-context.js') ?>?v=<?= esc(asset_version('assets/js/navigation-context.js')) ?>"></script>
+<script src="<?= base_url('assets/js/app-drawer.js') ?>?v=<?= esc(asset_version('assets/js/app-drawer.js')) ?>"></script>
+<script src="<?= base_url('assets/js/contextual-workspace.js') ?>?v=<?= esc(asset_version('assets/js/contextual-workspace.js')) ?>"></script>
 
 </body>
 </html>

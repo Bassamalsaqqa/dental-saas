@@ -4,19 +4,16 @@ namespace App\Controllers;
 
 use App\Models\ProviderPayoutModel;
 use App\Models\SupplierModel;
-use App\Models\UserModel;
 
 class Providers extends BaseController
 {
     protected SupplierModel $supplierModel;
     protected ProviderPayoutModel $providerPayoutModel;
-    protected UserModel $userModel;
 
     public function __construct()
     {
         $this->supplierModel = new SupplierModel();
         $this->providerPayoutModel = new ProviderPayoutModel();
-        $this->userModel = new UserModel();
     }
 
     private function checkAccess(): bool
@@ -38,7 +35,9 @@ class Providers extends BaseController
 
     public function getData(): \CodeIgniter\HTTP\Response
     {
-        if (! $this->checkAccess()) {
+        $canViewInventory = has_permission('inventory', 'view');
+        $canViewFinance = has_permission('finance', 'view');
+        if (!$canViewInventory && !$canViewFinance) {
             return $this->response->setStatusCode(403)->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
@@ -60,132 +59,141 @@ class Providers extends BaseController
 
             $draw = (int) $this->request->getPost('draw');
             $start = (int) $this->request->getPost('start');
-            $length = (int) $this->request->getPost('length');
+            $length = (int) ($this->request->getPost('length') ?? 100);
             $searchParam = $this->request->getPost('search');
             $search = is_array($searchParam) ? trim((string) ($searchParam['value'] ?? '')) : '';
             $typeFilter = trim((string) $this->request->getPost('type'));
 
             $length = max(1, min($length, 200));
 
-            $allSupplierRows = $this->supplierModel->getDirectoryDataByClinic($clinicId);
-            $allProviderRows = $this->providerPayoutModel->getDirectoryProvidersByClinic($clinicId);
-            $supplierRows = $search === '' ? $allSupplierRows : $this->supplierModel->getDirectoryDataByClinic($clinicId, $search);
-            $providerRows = $search === '' ? $allProviderRows : $this->providerPayoutModel->getDirectoryProvidersByClinic($clinicId, $search);
-
-            $allMerged = $this->buildDirectoryRows($allSupplierRows, $allProviderRows);
-            $merged = $search === '' ? $allMerged : $this->buildDirectoryRows($supplierRows, $providerRows);
-
-            $totalByPermission = $this->filterRowsByTypePermission($allMerged, '');
-            if ($typeFilter !== '' && in_array($typeFilter, ['supplier', 'clinical_provider'], true)) {
-                $merged = array_values(array_filter($merged, fn($row) => $row['type'] === $typeFilter));
-                $totalByPermission = array_values(array_filter($totalByPermission, fn($row) => $row['type'] === $typeFilter));
+            // Scope both totals and details before loading any directory records.
+            $suppliers = $canViewInventory && $typeFilter !== 'clinical_provider';
+            $providers = $canViewFinance && $typeFilter !== 'supplier';
+            $supplierRows = $suppliers ? $this->supplierModel->getDirectoryDataByClinic($clinicId, $search, $canViewFinance) : [];
+            $groups = $providers ? $this->providerPayoutModel->getDirectoryAllocationGroups($clinicId) : [];
+            $supplierTotal = $suppliers && $search !== ''
+                ? $this->supplierModel->where('clinic_id', $clinicId)->countAllResults()
+                : count($supplierRows);
+            $total = $supplierTotal + count($groups);
+            // Integer supplier offsets and prefixed clinical keys cannot collide.
+            // Stable sorting retains supplier-first ties and the original source order.
+            $names = [];
+            if (in_array($typeFilter, ['', 'supplier', 'clinical_provider'], true)) {
+                foreach ($supplierRows as $offset => $supplier) {
+                    $names[$offset] = (string) ($supplier['name'] ?? '');
+                }
+                foreach ($groups as $key => $allocations) {
+                    if (ProviderPayoutModel::matchesDirectorySearch($allocations[0], $search)) {
+                        $names[$key] = $this->providerName($allocations[0]);
+                    }
+                }
             }
-
-            $merged = $this->filterRowsByTypePermission($merged, $typeFilter);
-            usort($merged, fn($a, $b) => strcasecmp($a['name'], $b['name']));
-            usort($totalByPermission, fn($a, $b) => strcasecmp($a['name'], $b['name']));
-
-            $recordsFiltered = count($merged);
-            $pageData = array_slice($merged, $start, $length);
+            uasort($names, 'strcasecmp');
+            $recordsFiltered = count($names);
+            $pageData = [];
+            $page = array_slice($names, $start, $length, true);
+            $staff = [];
+            foreach ($page as $key => $name) {
+                if (is_string($key) && str_starts_with($key, 'user:')) {
+                    $staff[] = (int) $groups[$key][0]['provider_user_id'];
+                }
+            }
+            // Match Users::show / findByClinic without filtering historical payouts.
+            $profiles = [];
+            if ($staff && has_permission('users', 'view')) {
+                $profiles = array_fill_keys((new \App\Models\UserModel())
+                    ->join('clinic_users', 'clinic_users.user_id = users.id')
+                    ->where('clinic_users.clinic_id', $clinicId)
+                    ->whereIn('users.id', $staff)->findColumn('user_id') ?? [], true);
+            }
+            foreach ($page as $key => $name) {
+                $pageData[] = is_int($key)
+                    ? $this->supplierRow($supplierRows[$key])
+                    : $this->providerRow(ProviderPayoutModel::summarizeDirectoryGroup($key, $groups[$key]), $name, $profiles);
+            }
 
             return $this->response->setJSON([
                 'draw' => $draw,
-                'recordsTotal' => count($totalByPermission),
+                'recordsTotal' => $total,
                 'recordsFiltered' => $recordsFiltered,
                 'data' => $pageData,
             ]);
         } catch (\Throwable $e) {
-            log_message('error', 'Providers::getData error: ' . $e->getMessage());
+            log_message('error', 'PROVIDER_LIST_FAILED');
 
-            return $this->response->setJSON([
-                'draw' => (int) $this->request->getPost('draw'),
-                'recordsTotal' => 0,
-                'recordsFiltered' => 0,
-                'data' => [],
+            return $this->response->setStatusCode(500)->setJSON([
+                'success' => false,
+                'error' => lang('Studio.listFailed'),
             ]);
         }
     }
 
-    private function buildDirectoryRows(array $supplierRows, array $providerRows): array
+    private function supplierRow(array $s): array
     {
-        $merged = [];
+        $contact = $this->bestContact($s['whatsapp'] ?? '', $s['phone'] ?? '', $s['email'] ?? '');
+        $itemCount = (int) ($s['item_count'] ?? 0);
+        $billCount = (int) ($s['bill_count'] ?? 0);
+        $openBalance = isset($s['open_balance']) ? (float) $s['open_balance'] : null;
 
-        foreach ($supplierRows as $s) {
-            $contact = $this->bestContact($s['whatsapp'] ?? '', $s['phone'] ?? '', $s['email'] ?? '');
-            $itemCount = (int) ($s['item_count'] ?? 0);
-            $billCount = (int) ($s['bill_count'] ?? 0);
-            $openBalance = (float) ($s['open_balance'] ?? 0);
-
-            $merged[] = [
-                'id' => (int) $s['id'],
-                'type' => 'supplier',
-                'type_label' => lang('Provider.typeSupplier'),
-                'name' => (string) ($s['name'] ?? ''),
-                'contact' => $contact,
-                'activity_count' => $itemCount + $billCount,
-                'activity_label' => lang('Provider.supplierActivity', ['items' => $itemCount, 'bills' => $billCount]),
-                'outstanding' => $openBalance,
-                'outstanding_label' => number_format($openBalance, 2),
-                'status' => (int) ($s['is_active'] ?? 1) === 1 ? 'active' : 'inactive',
-                'status_label' => (int) ($s['is_active'] ?? 1) === 1 ? lang('Provider.statusActive') : lang('Provider.statusInactive'),
-                'last_activity' => $s['last_activity'] ?: ($s['created_at'] ?? ''),
-                'link' => base_url('inventory/suppliers/' . (int) $s['id']),
-                'link_label' => lang('Provider.viewSupplier'),
-                'show_link' => has_permission('inventory', 'view'),
-            ];
-        }
-
-        foreach ($providerRows as $p) {
-            $userId = (int) ($p['provider_user_id'] ?? 0);
-            $providerType = (string) ($p['provider_type'] ?? 'guest');
-            $resolvedName = trim((string) ($p['first_name'] ?? '') . ' ' . (string) ($p['last_name'] ?? ''));
-            $snapshot = trim((string) ($p['provider_name_snapshot'] ?? ''));
-            if ($resolvedName === '') {
-                $resolvedName = $snapshot !== '' ? $snapshot : ($userId > 0 ? 'User #' . $userId : lang('Provider.guestProvider'));
-            }
-
-            $outstanding = (float) ($p['provider_balance_total'] ?? 0);
-            $isUserProvider = $userId > 0 && $providerType === 'user';
-
-            $merged[] = [
-                'id' => $userId > 0 ? $userId : 0,
-                'type' => 'clinical_provider',
-                'type_label' => $isUserProvider ? lang('Provider.typeClinicalProvider') : lang('Provider.typeGuestProvider'),
-                'name' => $resolvedName,
-                'contact' => $this->bestContact($p['phone'] ?? '', '', $p['email'] ?? ''),
-                'activity_count' => (int) ($p['payout_count'] ?? 0),
-                'activity_label' => lang('Provider.providerActivity', ['cases' => (int) ($p['payout_count'] ?? 0)]),
-                'outstanding' => $outstanding,
-                'outstanding_label' => number_format($outstanding, 2),
-                'status' => $outstanding > 0 ? 'balance_due' : 'settled',
-                'status_label' => $outstanding > 0 ? lang('Provider.statusDue') : lang('Provider.statusSettled'),
-                'last_activity' => $p['latest_payout_date'] ?? '',
-                'link' => $isUserProvider ? base_url('users/' . $userId) : base_url('finance/payouts'),
-                'link_label' => $isUserProvider ? lang('Provider.viewProvider') : lang('Provider.viewPayouts'),
-                'show_link' => has_permission('finance', 'view'),
-            ];
-        }
-
-        return $merged;
+        return [
+            'id' => (int) $s['id'],
+            'type' => 'supplier',
+            'type_label' => lang('Provider.typeSupplier'),
+            'name' => (string) ($s['name'] ?? ''),
+            'contact' => $contact,
+            'activity_count' => $itemCount + $billCount,
+            'activity_label' => array_key_exists('bill_count', $s)
+                ? lang('Provider.supplierActivity', ['items' => $itemCount, 'bills' => $billCount])
+                : lang('Provider.itemActivity', ['items' => $itemCount]),
+            'outstanding' => $openBalance,
+            'outstanding_label' => !array_key_exists('open_balance', $s) ? '—'
+                : ($openBalance === null ? lang('Finance.historicalBalanceUnavailable') : number_format($openBalance, 2)),
+            'status' => (int) ($s['is_active'] ?? 1) === 1 ? 'active' : 'inactive',
+            'status_label' => (int) ($s['is_active'] ?? 1) === 1 ? lang('Provider.statusActive') : lang('Provider.statusInactive'),
+            'last_activity' => ($s['last_activity'] ?? null) ?: ($s['created_at'] ?? ''),
+            'link' => base_url('inventory/suppliers/' . (int) $s['id']),
+            'link_label' => lang('Provider.viewSupplier'),
+            'show_link' => true,
+        ];
     }
 
-    private function filterRowsByTypePermission(array $rows, string $typeFilter): array
+    private function providerName(array $p): string
     {
-        return array_values(array_filter($rows, static function (array $row) use ($typeFilter): bool {
-            if ($typeFilter !== '' && ($row['type'] ?? '') !== $typeFilter) {
-                return false;
-            }
+        $userId = (int) ($p['provider_user_id'] ?? 0);
+        $resolvedName = trim((string) ($p['first_name'] ?? '') . ' ' . (string) ($p['last_name'] ?? ''));
+        $snapshot = trim((string) ($p['provider_name_snapshot'] ?? ''));
+        if ($resolvedName === '') {
+            $resolvedName = $snapshot !== '' ? $snapshot : ($userId > 0 ? 'User #' . $userId : lang('Provider.guestProvider'));
+        }
+        return $resolvedName;
+    }
 
-            if (($row['type'] ?? '') === 'supplier') {
-                return has_permission('inventory', 'view');
-            }
+    private function providerRow(array $p, string $resolvedName, array $profiles): array
+    {
+        $userId = (int) ($p['provider_user_id'] ?? 0);
+        $providerType = (string) ($p['provider_type'] ?? 'guest');
+        $outstanding = $p['provider_balance_total'];
+        $hasDue = (bool) array_filter($p['currency_buckets'], static fn(array $b): bool => $b['provider_balance_total'] > 0);
+        $isUserProvider = $userId > 0 && $providerType === 'user';
+        $canOpenProfile = isset($profiles[$userId]);
 
-            if (($row['type'] ?? '') === 'clinical_provider') {
-                return has_permission('finance', 'view');
-            }
-
-            return false;
-        }));
+        return [
+            'id' => $userId > 0 ? $userId : 0,
+            'type' => 'clinical_provider',
+            'type_label' => $isUserProvider ? lang('Provider.typeClinicalProvider') : lang('Provider.typeGuestProvider'),
+            'name' => $resolvedName,
+            'contact' => $this->bestContact($p['phone'] ?? '', '', $p['email'] ?? ''),
+            'activity_count' => (int) ($p['payout_count'] ?? 0),
+            'activity_label' => lang('Provider.providerActivity', ['cases' => (int) ($p['payout_count'] ?? 0)]),
+            'outstanding' => $outstanding,
+            'outstanding_label' => \App\Services\ProviderCurrencySummary::format($p, 'provider_balance_total'),
+            'status' => $hasDue ? 'balance_due' : 'settled',
+            'status_label' => $hasDue ? lang('Provider.statusDue') : lang('Provider.statusSettled'),
+            'last_activity' => $p['latest_payout_date'] ?? '',
+            'link' => $isUserProvider ? ($canOpenProfile ? base_url('users/' . $userId) : null) : base_url('finance/payouts'),
+            'link_label' => $isUserProvider ? lang('Provider.viewProvider') : lang('Provider.viewPayouts'),
+            'show_link' => !$isUserProvider || $canOpenProfile,
+        ];
     }
 
     private function bestContact(?string $whatsapp, ?string $phone, ?string $email): string
@@ -207,7 +215,9 @@ class Providers extends BaseController
 
     public function getStatistics(): \CodeIgniter\HTTP\Response
     {
-        if (! $this->checkAccess()) {
+        $canViewInventory = has_permission('inventory', 'view');
+        $canViewFinance = has_permission('finance', 'view');
+        if (!$canViewInventory && !$canViewFinance) {
             return $this->response->setStatusCode(403)->setJSON([]);
         }
 
@@ -217,27 +227,24 @@ class Providers extends BaseController
                 return $this->response->setJSON([]);
             }
 
-            $supplierStats = $this->supplierModel->getDirectoryStatsByClinic($clinicId);
-            $providerStats = $this->providerPayoutModel->getDirectoryProviderStats($clinicId);
-            $canViewInventory = has_permission('inventory', 'view');
-            $canViewFinance = has_permission('finance', 'view');
+            $supplierStats = $canViewInventory ? $this->supplierModel->getDirectoryStatsByClinic($clinicId) : [];
+            $providerStats = $canViewFinance ? $this->providerPayoutModel->getDirectoryProviderStats($clinicId) : [];
 
             return $this->response->setJSON([
                 'total_suppliers' => $canViewInventory ? $supplierStats['total'] : 0,
                 'active_suppliers' => $canViewInventory ? $supplierStats['active'] : 0,
                 'total_providers' => $canViewFinance ? $providerStats['total'] : 0,
                 'outstanding_balance' => $canViewFinance ? $providerStats['outstanding_balance'] : 0,
+                'outstanding_label' => $canViewFinance ? \App\Services\ProviderCurrencySummary::format($providerStats, 'outstanding_balance') : '',
+                'currency_buckets' => $canViewFinance ? $providerStats['currency_buckets'] : [],
                 'total_combined' => ($canViewInventory ? $supplierStats['total'] : 0) + ($canViewFinance ? $providerStats['total'] : 0),
             ]);
         } catch (\Throwable $e) {
-            log_message('error', 'Providers::getStatistics error: ' . $e->getMessage());
+            log_message('error', 'PROVIDER_STATS_FAILED');
 
-            return $this->response->setJSON([
-                'total_suppliers' => 0,
-                'active_suppliers' => 0,
-                'total_providers' => 0,
-                'outstanding_balance' => 0,
-                'total_combined' => 0,
+            return $this->response->setStatusCode(500)->setJSON([
+                'success' => false,
+                'error' => lang('Studio.partnerStatsFailed'),
             ]);
         }
     }

@@ -144,6 +144,31 @@ class Patients extends Controller
         ]);
     }
 
+    /** Read one module history without hydrating the entire patient workspace. */
+    public function history($id, string $section): ResponseInterface
+    {
+        $this->response->noCache();
+        if ((int)$id <= 0) { return $this->notFound(); }
+        $clinicId = $this->activeClinicId();
+        if ($clinicId <= 0) { return $this->error('tenant_context_missing', 'Select a clinic before continuing.', 422); }
+        if (!isset(\App\Services\PatientHistoryReadService::SECTIONS[$section])) { return $this->notFound(); }
+        $actor = $this->currentUserId();
+        if ($actor <= 0 || !(new \App\Services\PermissionService())->hasPermission($actor, $section, 'view')) {
+            return $this->error('forbidden', 'You do not have permission to access this resource.', 403);
+        }
+        $pageSize = $this->request->getGet('per_page') ?? '25';
+        $before = $this->request->getGet('before_id');
+        if (!is_string($pageSize) || !preg_match('/^[1-9][0-9]{0,2}$/D', $pageSize) || (int)$pageSize > 100
+            || ($before !== null && (!is_string($before) || !preg_match('/^[1-9][0-9]{0,9}$/D', $before) || (int)$before > 2147483647))) {
+            return $this->error('validation_failed', 'Invalid history pagination.', 422);
+        }
+        try {
+            $page = (new \App\Services\PatientHistoryReadService())->page($clinicId, (int)$id, $section, (int)$pageSize, $before === null ? null : (int)$before);
+        } catch (\DomainException $e) { return $this->notFound(); }
+        $this->response->noCache();
+        return $this->ok(['section'=>$section, 'items'=>$page['items']], ['pagination'=>$page['pagination']]);
+    }
+
     public function store(): ResponseInterface
     {
         $clinicId = $this->activeClinicId();
@@ -172,7 +197,7 @@ class Patients extends Controller
 
         $id = $model->insert($payload);
         if (! $id) {
-            log_message('error', 'App API patient create failed: ' . json_encode($model->errors()));
+            log_message('error', 'APP_API_PATIENT_CREATE_FAILED');
             return $this->error('server_error', 'Unable to create patient.', 500);
         }
 
@@ -224,7 +249,7 @@ class Patients extends Controller
         $model->skipValidation(true);
 
         if (! $model->withoutTenantScope()->where('clinic_id', $clinicId)->where('id', $patientId)->set($payload)->update()) {
-            log_message('error', 'App API patient update failed: ' . json_encode($model->errors()));
+            log_message('error', 'APP_API_PATIENT_UPDATE_FAILED');
             return $this->error('server_error', 'Unable to update patient.', 500);
         }
 
@@ -671,16 +696,7 @@ class Patients extends Controller
 
     private function emailExistsInClinic(string $email, int $clinicId, ?int $patientId): bool
     {
-        $builder = (new PatientModel())
-            ->withoutTenantScope()
-            ->where('clinic_id', $clinicId)
-            ->where('email', $email);
-
-        if ($patientId !== null) {
-            $builder->where('id !=', $patientId);
-        }
-
-        return (bool) $builder->first();
+        return (new PatientModel())->emailExistsInClinic($email, $clinicId, $patientId);
     }
 
     private function findPatient(int $clinicId, int $patientId): ?array
@@ -722,7 +738,7 @@ class Patients extends Controller
         try {
             $this->activityLogger->logPatientActivity($action, $patientId, $description);
         } catch (\Throwable $e) {
-            log_message('error', 'App API patient activity logging failed: ' . $e->getMessage());
+            log_message('error', 'APP_API_PATIENT_ACTIVITY_FAILED');
         }
     }
 

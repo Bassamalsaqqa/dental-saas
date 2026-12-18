@@ -38,7 +38,7 @@ class NotificationLedger extends BaseController
 
         $data = [
             'title' => 'Notification Ledger',
-            'notifications' => $query->orderBy('created_at', 'DESC')->paginate(20),
+            'notifications' => $query->orderBy('created_at', 'DESC')->orderBy('id', 'DESC')->paginate(100),
             'pager' => $this->notificationModel->pager,
             'filters' => ['status' => $status, 'channel' => $channel]
         ];

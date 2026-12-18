@@ -30,19 +30,8 @@ class ClinicSchedulingConfigurationService
             $settings = $db->table('settings')->where('clinic_id', $clinicId)->get()->getResultArray();
             $values = [];
             foreach ($settings as $row) $values[$row['setting_key']] = $row;
-            $wasEnabled = in_array($values['dynamic_doctor_scheduling_enabled']['setting_value'] ?? '0', ['1', 'true'], true);
-
-            // Shared DTO validation and normalization
             unset($input[config('Security')->tokenName]);
             $data = $impactService->validateProposedHoursDto($input, $clinicId);
-            $enabled = ($data['dynamic_doctor_scheduling_enabled'] === '1');
-
-            $schemaReady = $db->tableExists('clinic_provider_profiles') && $db->fieldExists('provider_user_id', 'appointments');
-            if ($enabled && !$schemaReady) throw new \DomainException('schemaMissing');
-            if (!$enabled && $schemaReady && $db->table('appointments')->where('clinic_id', $clinicId)->where('provider_user_id IS NOT NULL', null, false)->countAllResults() > 0) {
-                throw new \DomainException('cannotDisable');
-            }
-
             // Schedule Impact Verification Hook under the clinic lock (forUpdate=false to avoid redundant lockState call)
             $report = $impactService->generateReport($db, $clinicId, 'clinic_hours', $data, null, false);
 
@@ -86,12 +75,7 @@ class ClinicSchedulingConfigurationService
                 'working_hours_end' => $values['working_hours_end']['setting_value'] ?? '17:00',
                 'appointment_duration' => $values['appointment_duration']['setting_value'] ?? '30',
                 'working_days' => isset($values['working_days']) ? json_decode((string) $values['working_days']['setting_value'], true) : ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
-                'dynamic_doctor_scheduling_enabled' => $wasEnabled ? '1' : '0',
             ];
-            if (!$wasEnabled) {
-                $beforeConfig['booking_chair_count'] = $values['booking_chair_count']['setting_value'] ?? '1';
-                $beforeConfig['booking_chair_names'] = isset($values['booking_chair_names']) ? json_decode((string) $values['booking_chair_names']['setting_value'], true) : ['Chair 1'];
-            }
 
             $impactService->recordAuditEvidence(
                 $db,
@@ -105,9 +89,7 @@ class ClinicSchedulingConfigurationService
                 $dispositions
             );
 
-            $audit = new \App\Services\ControlPlaneAuditService(new \App\Models\ControlPlaneAuditModel($db));
-            if (!$audit->logEvent('doctor_scheduling_settings_update', ['actor_user_id' => $actorId, 'route' => '/settings/updateWorkingHours', 'method' => 'POST',
-                'metadata' => ['clinic_id' => $clinicId, 'dynamic_enabled' => $enabled]], true)) throw new \RuntimeException('Audit failed');
+            $this->auditHours($clinicId, $actorId, true);
             if ($db->transDepth !== 1 || !$db->transStatus() || !$db->transCommit()) throw new \RuntimeException('Commit failed');
 
             // Consume proof ONLY AFTER checked transCommit succeeds
@@ -122,7 +104,14 @@ class ClinicSchedulingConfigurationService
         }
     }
 
-    private function canEditScheduling(\CodeIgniter\Database\BaseConnection $db, int $clinicId, int $actorId): bool
+    protected function auditHours(int $clinicId, int $actorId, bool $enabled): void
+    {
+        $audit = new ControlPlaneAuditService(new \App\Models\ControlPlaneAuditModel($this->db));
+        if (!$audit->logEvent('doctor_scheduling_settings_update', ['actor_user_id' => $actorId, 'route' => '/settings/updateWorkingHours', 'method' => 'POST',
+            'metadata' => ['clinic_id' => $clinicId, 'dynamic_enabled' => $enabled]], true)) throw new \RuntimeException('Audit failed');
+    }
+
+    protected function canEditScheduling(\CodeIgniter\Database\BaseConnection $db, int $clinicId, int $actorId): bool
     {
         $auth = new \App\Libraries\IonAuth();
         if ($clinicId <= 0 || $clinicId !== (int) session()->get('active_clinic_id') || $actorId <= 0 || !$auth->loggedIn() || (int) $auth->getUserId() !== $actorId
@@ -134,12 +123,6 @@ class ClinicSchedulingConfigurationService
         if(!$membership || $membership['status']!=='active' || (int)$membership['is_active']!==1 || $membership['slug']==='super_admin'
             || ($membership['role_clinic_id']!==null && (int)$membership['role_clinic_id']!==$clinicId))return false;
         return $db->query("SELECT rp.permission_id FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=? AND rp.granted=1 AND p.module='settings' AND p.action IN ('edit','update') FOR UPDATE",[(int)$membership['role_id']])->getRowArray() !== null;
-    }
-
-    public function legacyChairMax(): int
-    {
-        $row=$this->db->table('settings')->where('clinic_id',null)->where('setting_key','default_booking_chair_max')->get()->getRowArray();
-        return max(1,min(3,(int)($row['setting_value']??3)));
     }
 
     public function configureSystem(int $clinicId, array $data, int $actorId): array
@@ -167,6 +150,9 @@ class ClinicSchedulingConfigurationService
             foreach ($data as $key=>$value) {
                 if (!is_scalar($value)) throw new \DomainException('invalidInput');
                 $existing=$db->table('settings')->where(['clinic_id'=>$clinicId,'setting_key'=>$key])->get()->getRowArray();
+                if ($key === 'currency' && $existing && $existing['setting_value'] === $value) {
+                    continue;
+                }
                 $payload=['clinic_id'=>$clinicId,'setting_key'=>$key,'setting_value'=>(string)$value,'setting_type'=>'string','updated_at'=>date('Y-m-d H:i:s')];
                 if($existing) $saved=$db->table('settings')->where('id',$existing['id'])->where('clinic_id',$clinicId)->update($payload);
                 else { $payload['created_at']=$payload['updated_at']; $saved=$db->table('settings')->insert($payload); }

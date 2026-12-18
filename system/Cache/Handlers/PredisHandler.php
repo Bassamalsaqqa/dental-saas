@@ -19,15 +19,39 @@ use Config\Cache;
 use Exception;
 use Predis\Client;
 use Predis\Collection\Iterator\Keyspace;
+use Predis\Response\ServerException;
 use Predis\Response\Status;
 
 /**
  * Predis cache handler
- *
- * @see \CodeIgniter\Cache\Handlers\PredisHandlerTest
  */
 class PredisHandler extends BaseHandler
 {
+    /**
+     * Lua script to execute HMSET and EXPIREAT in a single round trip.
+     *
+     * Both commands run through pcall and their error reply is returned as-is,
+     * so an HMSET error (e.g. WRONGTYPE) stops the script before EXPIREAT and
+     * every error keeps its original type and message. Predis raises
+     * ServerException for such a reply, which save() only swallows when it is
+     * about EVAL itself, so an ACL denial is never retried sequentially.
+     *
+     * If HMSET succeeds and EXPIREAT is rejected, the hash is stored without a
+     * TTL, exactly as with the previous sequential implementation (Redis does
+     * not roll back script effects).
+     */
+    private const SAVE_SCRIPT = <<<'LUA'
+        local res = redis.pcall('HMSET', KEYS[1], '__ci_type', ARGV[2], '__ci_value', ARGV[3])
+        if type(res) == 'table' and res.err then
+            return res
+        end
+        local exp = redis.pcall('EXPIREAT', KEYS[1], ARGV[1])
+        if type(exp) == 'table' and exp.err then
+            return exp
+        end
+        return 1
+        LUA;
+
     /**
      * Default config
      *
@@ -36,15 +60,19 @@ class PredisHandler extends BaseHandler
      *   host: string,
      *   password: string|null,
      *   port: int,
+     *   async: bool,
+     *   persistent: bool,
      *   timeout: int
      * }
      */
     protected $config = [
-        'scheme'   => 'tcp',
-        'host'     => '127.0.0.1',
-        'password' => null,
-        'port'     => 6379,
-        'timeout'  => 0,
+        'scheme'     => 'tcp',
+        'host'       => '127.0.0.1',
+        'password'   => null,
+        'port'       => 6379,
+        'async'      => false,
+        'persistent' => false,
+        'timeout'    => 0,
     ];
 
     /**
@@ -61,28 +89,20 @@ class PredisHandler extends BaseHandler
     {
         $this->prefix = $config->prefix;
 
-        if (isset($config->redis)) {
-            $this->config = array_merge($this->config, $config->redis);
-        }
+        $this->config = array_merge($this->config, $config->redis);
     }
 
-    /**
-     * {@inheritDoc}
-     */
-    public function initialize()
+    public function initialize(): void
     {
         try {
             $this->redis = new Client($this->config, ['prefix' => $this->prefix]);
             $this->redis->time();
         } catch (Exception $e) {
-            throw new CriticalError('Cache: Predis connection refused (' . $e->getMessage() . ').');
+            throw new CriticalError('Cache: Predis connection refused (' . $e->getMessage() . ').', $e->getCode(), $e);
         }
     }
 
-    /**
-     * {@inheritDoc}
-     */
-    public function get(string $key)
+    public function get(string $key): mixed
     {
         $key = static::validateKey($key);
 
@@ -96,17 +116,13 @@ class PredisHandler extends BaseHandler
         }
 
         return match ($data['__ci_type']) {
-            'array', 'object' => unserialize($data['__ci_value']),
-            // Yes, 'double' is returned and NOT 'float'
+            'array', 'object'                                => unserialize($data['__ci_value']),
             'boolean', 'integer', 'double', 'string', 'NULL' => settype($data['__ci_value'], $data['__ci_type']) ? $data['__ci_value'] : null,
-            default => null,
+            default                                          => null,
         };
     }
 
-    /**
-     * {@inheritDoc}
-     */
-    public function save(string $key, $value, int $ttl = 60)
+    public function save(string $key, mixed $value, int $ttl = 60): bool
     {
         $key = static::validateKey($key);
 
@@ -118,7 +134,7 @@ class PredisHandler extends BaseHandler
 
             case 'boolean':
             case 'integer':
-            case 'double': // Yes, 'double' is returned and NOT 'float'
+            case 'double':
             case 'string':
             case 'NULL':
                 break;
@@ -128,33 +144,59 @@ class PredisHandler extends BaseHandler
                 return false;
         }
 
-        if (! $this->redis->hmset($key, ['__ci_type' => $dataType, '__ci_value' => $value]) instanceof Status) {
+        $fields = ['__ci_type' => $dataType, '__ci_value' => $value];
+
+        if ($ttl === 0) {
+            return $this->redis->hmset($key, $fields) instanceof Status;
+        }
+
+        $expiresAt = Time::now()->getTimestamp() + $ttl;
+
+        try {
+            return (bool) $this->redis->eval(
+                self::SAVE_SCRIPT,
+                1,
+                $key,
+                (string) $expiresAt,
+                $dataType,
+                (string) $value,
+            );
+        } catch (ServerException $e) {
+            if (! self::isEvalUnavailable($e->getMessage())) {
+                throw $e;
+            }
+        }
+
+        // EVAL is unavailable (renamed command or ACL denial): run both commands sequentially.
+        if (! $this->redis->hmset($key, $fields) instanceof Status) {
             return false;
         }
 
-        if ($ttl !== 0) {
-            $this->redis->expireat($key, Time::now()->getTimestamp() + $ttl);
-        }
+        $this->redis->expireat($key, $expiresAt);
 
         return true;
     }
 
     /**
-     * {@inheritDoc}
+     * Checks whether the exception only means that the EVAL command itself is not
+     * available to this client, either because it was renamed or because ACL denies it.
+     *
+     * Keep the patterns in sync with RedisHandler::isEvalUnavailable().
      */
-    public function delete(string $key)
+    private static function isEvalUnavailable(string $message): bool
+    {
+        return preg_match("/unknown command [`']?eval\\b/i", $message) === 1
+            || preg_match("/no permissions to run the [`']eval[`'] command/i", $message) === 1;
+    }
+
+    public function delete(string $key): bool
     {
         $key = static::validateKey($key);
 
         return $this->redis->del($key) === 1;
     }
 
-    /**
-     * {@inheritDoc}
-     *
-     * @return int
-     */
-    public function deleteMatching(string $pattern)
+    public function deleteMatching(string $pattern): int
     {
         $matchedKeys = [];
 
@@ -162,49 +204,38 @@ class PredisHandler extends BaseHandler
             $matchedKeys[] = $key;
         }
 
+        if ($matchedKeys === []) {
+            return 0;
+        }
+
         return $this->redis->del($matchedKeys);
     }
 
-    /**
-     * {@inheritDoc}
-     */
-    public function increment(string $key, int $offset = 1)
+    public function increment(string $key, int $offset = 1): int
     {
         $key = static::validateKey($key);
 
-        return $this->redis->hincrby($key, 'data', $offset);
+        return $this->redis->hincrby($key, '__ci_value', $offset);
     }
 
-    /**
-     * {@inheritDoc}
-     */
-    public function decrement(string $key, int $offset = 1)
+    public function decrement(string $key, int $offset = 1): int
     {
         $key = static::validateKey($key);
 
-        return $this->redis->hincrby($key, 'data', -$offset);
+        return $this->redis->hincrby($key, '__ci_value', -$offset);
     }
 
-    /**
-     * {@inheritDoc}
-     */
-    public function clean()
+    public function clean(): bool
     {
         return $this->redis->flushdb()->getPayload() === 'OK';
     }
 
-    /**
-     * {@inheritDoc}
-     */
-    public function getCacheInfo()
+    public function getCacheInfo(): array
     {
         return $this->redis->info();
     }
 
-    /**
-     * {@inheritDoc}
-     */
-    public function getMetaData(string $key)
+    public function getMetaData(string $key): ?array
     {
         $key = static::validateKey($key);
 
@@ -224,11 +255,42 @@ class PredisHandler extends BaseHandler
         return null;
     }
 
-    /**
-     * {@inheritDoc}
-     */
     public function isSupported(): bool
     {
         return class_exists(Client::class);
+    }
+
+    public function ping(): bool
+    {
+        try {
+            $result = $this->redis->ping();
+
+            if (is_object($result)) {
+                return $result->getPayload() === 'PONG';
+            }
+
+            return $result === 'PONG';
+        } catch (Exception) {
+            return false;
+        }
+    }
+
+    public function reconnect(): bool
+    {
+        try {
+            $this->redis->disconnect();
+        } catch (Exception) {
+            // Connection already dead, that's fine
+        }
+
+        try {
+            $this->initialize();
+
+            return true;
+        } catch (CriticalError $e) {
+            log_message('error', 'Cache: Predis reconnection failed: ' . $e->getMessage());
+
+            return false;
+        }
     }
 }

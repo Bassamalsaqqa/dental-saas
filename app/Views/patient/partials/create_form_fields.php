@@ -1,5 +1,10 @@
 <?php
 $validation = $validation ?? null;
+$fieldErrors = is_array($errors ?? null) ? $errors : (function_exists('session') && is_array(session('errors')) ? session('errors') : []);
+if ($validation instanceof \CodeIgniter\Validation\ValidationInterface) {
+    $fieldErrors = array_merge($fieldErrors, $validation->getErrors());
+}
+$fieldError = static fn(string $field): string => (isset($fieldErrors[$field]) && is_string($fieldErrors[$field])) ? $fieldErrors[$field] : '';
 $optionalFieldKeys = [
     'email',
     'city',
@@ -48,17 +53,17 @@ $plainInputClass = $plainInputClass ?? 'w-full px-4 py-3 bg-white border border-
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div>
             <label for="first_name" class="block text-sm font-bold text-gray-700 mb-2"><?= esc(lang('UI.patientFirstName')) ?> *</label>
-            <input id="first_name" name="first_name" type="text" required value="<?= old('first_name') ?>" class="<?= esc($inputClass) ?> <?= ($validation && $validation->hasError('first_name')) ? 'border-red-500' : 'border-gray-300' ?>">
-            <?php if ($validation && $validation->hasError('first_name')): ?>
-                <p class="text-red-500 text-sm mt-2"><?= esc($validation->getError('first_name')) ?></p>
+            <input id="first_name" name="first_name" type="text" required value="<?= old('first_name') ?>" aria-invalid="<?= $fieldError('first_name') !== '' ? 'true' : 'false' ?>" class="<?= esc($inputClass) ?> <?= $fieldError('first_name') !== '' ? 'border-red-500' : 'border-gray-300' ?>">
+            <?php if ($fieldError('first_name') !== ''): ?>
+                <p class="text-red-500 text-sm mt-2"><?= esc($fieldError('first_name')) ?></p>
             <?php endif; ?>
         </div>
 
         <div>
             <label for="last_name" class="block text-sm font-bold text-gray-700 mb-2"><?= esc(lang('UI.patientLastName')) ?> *</label>
-            <input id="last_name" name="last_name" type="text" required value="<?= old('last_name') ?>" class="<?= esc($inputClass) ?> <?= ($validation && $validation->hasError('last_name')) ? 'border-red-500' : 'border-gray-300' ?>">
-            <?php if ($validation && $validation->hasError('last_name')): ?>
-                <p class="text-red-500 text-sm mt-2"><?= esc($validation->getError('last_name')) ?></p>
+            <input id="last_name" name="last_name" type="text" required value="<?= old('last_name') ?>" aria-invalid="<?= $fieldError('last_name') !== '' ? 'true' : 'false' ?>" class="<?= esc($inputClass) ?> <?= $fieldError('last_name') !== '' ? 'border-red-500' : 'border-gray-300' ?>">
+            <?php if ($fieldError('last_name') !== ''): ?>
+                <p class="text-red-500 text-sm mt-2"><?= esc($fieldError('last_name')) ?></p>
             <?php endif; ?>
         </div>
     </div>
@@ -76,31 +81,30 @@ $plainInputClass = $plainInputClass ?? 'w-full px-4 py-3 bg-white border border-
                 inputmode="numeric"
                 pattern="\d{9,15}"
                 value="<?= old('phone') ?>"
-                class="<?= esc($inputClass) ?> <?= ($validation && $validation->hasError('phone')) ? 'border-red-500' : 'border-gray-300' ?>"
+                aria-invalid="<?= $fieldError('phone') !== '' ? 'true' : 'false' ?>"
+                class="<?= esc($inputClass) ?> <?= $fieldError('phone') !== '' ? 'border-red-500' : 'border-gray-300' ?>"
             >
-            <?php if ($validation && $validation->hasError('phone')): ?>
-                <p class="text-red-500 text-sm mt-2"><?= esc($validation->getError('phone')) ?></p>
+            <?php if ($fieldError('phone') !== ''): ?>
+                <p class="text-red-500 text-sm mt-2"><?= esc($fieldError('phone')) ?></p>
             <?php endif; ?>
         </div>
 
         <div>
             <label for="date_of_birth" class="block text-sm font-bold text-gray-700 mb-2"><?= esc(lang('UI.patientDateOfBirth')) ?> *</label>
-            <input id="date_of_birth" name="date_of_birth" type="text" data-clinic-date="1" required value="<?= old('date_of_birth') ?>" class="<?= esc($inputClass) ?> <?= ($validation && $validation->hasError('date_of_birth')) ? 'border-red-500' : 'border-gray-300' ?>">
-            <?php if ($validation && $validation->hasError('date_of_birth')): ?>
-                <p class="text-red-500 text-sm mt-2"><?= esc($validation->getError('date_of_birth')) ?></p>
+            <input id="date_of_birth" name="date_of_birth" type="text" data-clinic-date="1" required value="<?= old('date_of_birth') ?>" aria-invalid="<?= $fieldError('date_of_birth') !== '' ? 'true' : 'false' ?>" class="<?= esc($inputClass) ?> <?= $fieldError('date_of_birth') !== '' ? 'border-red-500' : 'border-gray-300' ?>">
+            <?php if ($fieldError('date_of_birth') !== ''): ?>
+                <p class="text-red-500 text-sm mt-2"><?= esc($fieldError('date_of_birth')) ?></p>
             <?php endif; ?>
         </div>
 
         <div data-select2-dropdown-parent>
             <label for="gender" class="block text-sm font-bold text-gray-700 mb-2"><?= esc(lang('UI.patientGender')) ?> *</label>
-            <select id="gender" name="gender" data-force-select2 required class="<?= esc($inputClass) ?> <?= ($validation && $validation->hasError('gender')) ? 'border-red-500' : 'border-gray-300' ?>">
+            <select id="gender" name="gender" data-force-select2 required aria-invalid="<?= $fieldError('gender') !== '' ? 'true' : 'false' ?>" class="<?= esc($inputClass) ?> <?= $fieldError('gender') !== '' ? 'border-red-500' : 'border-gray-300' ?>">
                 <option value=""><?= esc(lang('UI.patientSelect')) ?></option>
-                <option value="male" <?= old('gender') === 'male' ? 'selected' : '' ?>><?= esc(lang('UI.patientMale')) ?></option>
-                <option value="female" <?= old('gender') === 'female' ? 'selected' : '' ?>><?= esc(lang('UI.patientFemale')) ?></option>
-                <option value="other" <?= old('gender') === 'other' ? 'selected' : '' ?>><?= esc(lang('UI.patientOther')) ?></option>
+                <?php foreach(['male'=>'patientMale','female'=>'patientFemale','other'=>'patientOther'] as $value=>$label): ?><option value="<?= $value ?>" <?= old('gender') === $value ? 'selected' : '' ?>><?= esc(lang('UI.'.$label)) ?></option><?php endforeach; ?>
             </select>
-            <?php if ($validation && $validation->hasError('gender')): ?>
-                <p class="text-red-500 text-sm mt-2"><?= esc($validation->getError('gender')) ?></p>
+            <?php if ($fieldError('gender') !== ''): ?>
+                <p class="text-red-500 text-sm mt-2"><?= esc($fieldError('gender')) ?></p>
             <?php endif; ?>
         </div>
     </div>
@@ -132,9 +136,9 @@ $plainInputClass = $plainInputClass ?? 'w-full px-4 py-3 bg-white border border-
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                     <label for="email" class="block text-sm font-medium text-gray-700 mb-2"><?= esc(lang('UI.patientEmail')) ?></label>
-                    <input id="email" name="email" type="email" value="<?= old('email') ?>" class="<?= esc($plainInputClass) ?>">
-                    <?php if ($validation && $validation->hasError('email')): ?>
-                        <p class="text-red-500 text-sm mt-2"><?= esc($validation->getError('email')) ?></p>
+                    <input id="email" name="email" type="email" value="<?= old('email') ?>" aria-invalid="<?= $fieldError('email') !== '' ? 'true' : 'false' ?>" class="<?= esc($plainInputClass) ?> <?= $fieldError('email') !== '' ? 'border-red-500' : '' ?>">
+                    <?php if ($fieldError('email') !== ''): ?>
+                        <p class="text-red-500 text-sm mt-2"><?= esc($fieldError('email')) ?></p>
                     <?php endif; ?>
                 </div>
                 <div>

@@ -1,87 +1,85 @@
-<?= $this->extend('layouts/main_auth') ?>
-
+<?php helper('asset'); ?>
+<?= $this->extend('layouts/studio') ?>
 <?php
-// Function to convert Universal numbering to FDI numbering
-function getFDINumber($universalNumber) {
-    $fdiMap = [
-        // Upper Right (1-8) -> FDI 11-18
-        1 => '11', 2 => '12', 3 => '13', 4 => '14', 5 => '15', 6 => '16', 7 => '17', 8 => '18',
-        // Upper Left (9-16) -> FDI 21-28  
-        9 => '21', 10 => '22', 11 => '23', 12 => '24', 13 => '25', 14 => '26', 15 => '27', 16 => '28',
-        // Lower Left (17-24) -> FDI 31-38
-        17 => '31', 18 => '32', 19 => '33', 20 => '34', 21 => '35', 22 => '36', 23 => '37', 24 => '38',
-        // Lower Right (25-32) -> FDI 41-48
-        25 => '41', 26 => '42', 27 => '43', 28 => '44', 29 => '45', 30 => '46', 31 => '47', 32 => '48'
-    ];
-    
-    return $fdiMap[$universalNumber] ?? $universalNumber;
-}
-
-// Function to get condition styling classes
-function getConditionClass($condition) {
-    switch($condition) {
-        case 'healthy':
-            return 'bg-green-100 text-green-800';
-        case 'cavity':
-            return 'bg-yellow-100 text-yellow-800';
-        case 'filling':
-            return 'bg-blue-100 text-blue-800';
-        case 'crown':
-            return 'bg-purple-100 text-purple-800';
-        case 'root_canal':
-            return 'bg-pink-100 text-pink-800';
-        case 'extracted':
-            return 'bg-red-100 text-red-800';
-        case 'implant':
-            return 'bg-indigo-100 text-indigo-800';
-        case 'bridge':
-            return 'bg-teal-100 text-teal-800';
-        case 'partial_denture':
-            return 'bg-orange-100 text-orange-800';
-        case 'full_denture':
-            return 'bg-amber-100 text-amber-800';
-        case 'other':
-            return 'bg-gray-100 text-gray-800';
-        default:
-            return 'bg-green-100 text-green-800';
-    }
-}
-
-// Function to get status styling classes
-function getStatusClass($status) {
-    switch($status) {
-        case 'pending':
-            return 'bg-yellow-100 text-yellow-800';
-        case 'in_progress':
-            return 'bg-orange-100 text-orange-800';
-        case 'completed':
-            return 'bg-green-100 text-green-800';
-        case 'needs_attention':
-            return 'bg-red-100 text-red-800';
-        default:
-            return 'bg-green-100 text-green-800';
-    }
-}
-
-// Function to get status display text
-function getStatusText($status) {
-    switch($status) {
-        case "pending":
-            return "Pending";
-        case "in_progress":
-            return "In Progress";
-        case "completed":
-            return "Completed";
-        case "needs_attention":
-            return "Needs Attention";
-        default:
-            return "Completed";
-    }
-}
+use App\Services\ChartEvidence;
 ?>
 
+<?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-chart.css') ?>?v=<?= esc(asset_version('assets/css/studio-chart.css')) ?>"><?php // Original native SVG/outline styles remain unchanged. ?><style>
+#odontogramSvgWrapper svg {
+    width: 100%;
+    height: auto;
+}
+
+#odontogramSvgWrapper text {
+    pointer-events: none;
+    font-family: inherit;
+}
+
+#odontogramSvgWrapper .tooth-hit {
+    outline: none;
+}
+
+#odontogramSvgWrapper .tooth-outline {
+    stroke: #3b82f6;
+    opacity: 0;
+}
+
+#odontogramSvgWrapper .tooth-overlay {
+    pointer-events: none;
+    mix-blend-mode: multiply;
+}
+
+#odontogramSvgWrapper .tooth-group {
+    cursor: pointer;
+}
+
+#odontogramSvgWrapper .tooth-group.is-hover .tooth-outline {
+    opacity: 0.9;
+}
+
+#odontogramSvgWrapper .tooth-group.is-selected .tooth-outline {
+    opacity: 1;
+    stroke: #f97316;
+    stroke-width: 2;
+}
+
+#odontogramSvgWrapper .tooth-group.is-batch-selected .tooth-outline {
+    opacity: 1;
+    stroke: #f59e0b;
+    stroke-width: 2;
+}
+
+/* Animation classes for tooth updates */
+.updating {
+    animation: pulse 1s infinite;
+    opacity: 0.7;
+}
+
+.success {
+    animation: bounce 0.6s ease-in-out;
+    background: linear-gradient(135deg, #10b981, #34d399) !important;
+    border-color: #059669 !important;
+}
+
+@keyframes bounce {
+    0%, 20%, 53%, 80%, 100% {
+        transform: translate3d(0,0,0);
+    }
+    40%, 43% {
+        transform: translate3d(0, -8px, 0);
+    }
+    70% {
+        transform: translate3d(0, -4px, 0);
+    }
+    90% {
+        transform: translate3d(0, -2px, 0);
+    }
+}
+</style><?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <?php
+$chartQuery = $examination_id ? '?examination_id=' . (int) $examination_id : '';
+$chartDataUrl = base_url('odontogram/' . (int) $patient['id'] . '/data' . $chartQuery);
 $isExaminationChart = !empty($examination_id);
 $chartTitle = $isExaminationChart ? lang('Examination.visit_chart') : lang('Examination.patient_chart');
 $chartHelp = $isExaminationChart ? lang('Examination.visit_chart_help') : lang('Examination.patient_chart_help');
@@ -101,709 +99,183 @@ $contractCreateUrl = $isExaminationChart
     )
     : workflow_context_url('contracts/create/' . (int) $patient['id'], $chartReturnTo);
 ?>
-<div class="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50">
-    <!-- Enhanced Page Header with Glassmorphism -->
-    <div class="backdrop-blur-md bg-white/80 border-b border-white/20 shadow-sm">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div class="flex flex-col lg:flex-row lg:justify-between lg:items-center py-6 space-y-4 lg:space-y-0">
-                <div class="flex items-center space-x-4">
-                    <div class="w-12 h-12 bg-gradient-to-br from-blue-600 to-indigo-600 rounded-xl flex items-center justify-center shadow-lg">
-                        <i class="fas fa-tooth text-white text-xl"></i>
-                    </div>
-                    <div>
-                        <h1 class="text-3xl font-bold bg-gradient-to-r from-gray-800 to-gray-600 bg-clip-text text-transparent">
-                            <?= esc($chartTitle) ?>
-                        </h1>
-                        <p class="text-gray-600 mt-1 flex items-center">
-                            <i class="fas fa-user-circle mr-2 text-blue-500"></i>
-                            <?= $patient['first_name'] . ' ' . $patient['last_name'] ?> 
-                            <span class="ml-2 px-2 py-1 bg-blue-100 text-blue-800 text-xs font-medium rounded-full">
-                                <?= $patient['patient_id'] ?>
-                            </span>
-                        </p>
-                        <p class="mt-2 max-w-2xl text-sm font-semibold text-slate-600">
-                            <?= esc($chartHelp) ?>
-                            <?php if ($isExaminationChart): ?>
-                                <span class="ms-1 font-black text-blue-700" dir="ltr"><?= esc($examination['examination_id'] ?? ('EX-' . $examination_id)) ?></span>
-                            <?php endif; ?>
-                        </p>
-                    </div>
-                </div>
-                <div class="flex flex-wrap gap-3">
-                    <?php if (has_permission('treatments', 'create')): ?>
-                        <a href="<?= esc($treatmentCreateUrl, 'attr') ?>" class="group relative inline-flex items-center px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-bold shadow-lg hover:shadow-xl transition-all duration-200">
-                            <i class="fas fa-plus me-2"></i><?= esc(lang('Examination.add_treatment')) ?>
-                        </a>
-                    <?php endif; ?>
-                    <?php if (has_permission('patients', 'edit')): ?>
-                        <a href="<?= esc($contractCreateUrl, 'attr') ?>" class="group relative inline-flex items-center px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded-lg text-sm font-bold shadow-lg hover:shadow-xl transition-all duration-200">
-                            <i class="fas fa-file-signature me-2"></i><?= esc(lang('Examination.create_treatment_plan')) ?>
-                        </a>
-                    <?php endif; ?>
-                    <button onclick="printOdontogram()" class="group relative inline-flex items-center px-4 py-2 bg-white/70 hover:bg-white border border-gray-200 rounded-lg text-sm font-medium text-gray-700 hover:text-gray-900 shadow-sm hover:shadow-md transition-all duration-200">
-                        <i class="fas fa-print mr-2 group-hover:animate-pulse"></i>Print
-                    </button>
-                    <a href="<?= workflow_back('patient/' . $patient['id'], $return_to ?? null) ?>" class="group relative inline-flex items-center px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-lg text-sm font-medium shadow-lg hover:shadow-xl transition-all duration-200 transform hover:scale-105">
-                        <i class="fas fa-arrow-left mr-2 group-hover:-translate-x-1 transition-transform"></i>Back
-                    </a>
-                </div>
-            </div>
-        </div>
-    </div>
-
-
-    <!-- Enhanced Interactive Odontogram with Chat-Style Interface -->
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-8">
-        <div class="bg-white/70 backdrop-blur-sm rounded-2xl shadow-xl border border-white/20 overflow-hidden">
-            <!-- Enhanced Header with Chat-Style Design -->
-            <div class="bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 text-white p-6 relative overflow-hidden">
-                <div class="absolute inset-0 bg-black/10"></div>
-                <div class="relative z-10">
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center space-x-4">
-                            <div class="w-12 h-12 bg-white/20 rounded-xl flex items-center justify-center backdrop-blur-sm">
-                                <i class="fas fa-tooth text-white text-xl"></i>
-                            </div>
-                            <div>
-                                <h3 class="text-2xl font-bold mb-1">Interactive Dental Chart</h3>
-                                <p class="text-blue-100 flex items-center">
-                                    <i class="fas fa-mouse-pointer mr-2"></i>
-                                    Click on any tooth to view or update its condition
-                                </p>
-                            </div>
-                        </div>
-                        <div class="flex flex-col items-end gap-3">
-                            <div class="hidden md:flex items-center space-x-2 text-blue-100">
-                                <div class="w-2 h-2 bg-green-400 rounded-full animate-pulse"></div>
-                                <span class="text-sm font-medium">Live Updates</span>
-                            </div>
-                            <div class="flex items-center gap-2">
-                                <button type="button"
-                                        id="legendToggleBtn"
-                                        class="inline-flex items-center px-3 py-2 bg-white/20 hover:bg-white/30 text-white text-xs font-semibold rounded-lg border border-white/30 shadow-sm transition-all duration-200">
-                                    <i id="legendToggleIcon" class="fas fa-chevron-down mr-2"></i>
-                                    <span id="legendToggleText">Show Legend</span>
-                                </button>
-                                <button id="batchModeToggleBtn"
-                                        onclick="toggleBatchMode()"
-                                        class="inline-flex items-center px-3 py-2 bg-white/20 hover:bg-white/30 text-white text-xs font-semibold rounded-lg border border-white/30 shadow-sm transition-all duration-200">
-                                    <i class="fas fa-object-group mr-2"></i>
-                                    <span id="batchModeToggleText">Batch Select</span>
-                                </button>
-                                <div id="batchTopControls" class="hidden items-center gap-2">
-                                    <span id="batchTopCount" class="inline-flex items-center px-2.5 py-1 bg-amber-400/90 text-amber-950 rounded-full text-xs font-bold">
-                                        0 selected
-                                    </span>
-                                    <button type="button" id="batchApplyBtn" onclick="openBatchModal()"
-                                            class="inline-flex items-center px-3 py-2 text-xs font-semibold rounded-lg border transition-all duration-200 disabled:cursor-not-allowed"
-                                            disabled>
-                                        <i class="fas fa-layer-group mr-1.5"></i>Apply
-                                    </button>
-                                    <button type="button" id="batchClearBtn" onclick="clearBatchSelection()"
-                                            class="inline-flex items-center px-3 py-2 bg-white/20 hover:bg-white/30 text-white text-xs font-semibold rounded-lg border border-white/30 shadow-sm transition-all duration-200">
-                                        Clear
-                                    </button>
-                                    <button type="button" id="batchExitBtn" onclick="toggleBatchMode(false)"
-                                            class="inline-flex items-center px-3 py-2 bg-white/20 hover:bg-white/30 text-white text-xs font-semibold rounded-lg border border-white/30 shadow-sm transition-all duration-200">
-                                        Exit
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                <!-- Decorative Elements --> 
-                <div class="absolute top-0 right-0 w-32 h-32 bg-white/5 rounded-full -translate-y-16 translate-x-16"></div>
-                <div class="absolute bottom-0 left-0 w-24 h-24 bg-white/5 rounded-full translate-y-12 -translate-x-12"></div>
-            </div>
-        
-            <!-- Enhanced Interactive Legend -->
-            <div class="p-6 bg-gradient-to-r from-gray-50 to-blue-50/30 border-b border-gray-200/50">
-                <div class="flex items-center justify-between">
-                    <h4 class="text-lg font-bold text-gray-800 flex items-center">
-                        <i class="fas fa-palette mr-3 text-blue-600"></i>
-                        Condition Legend
-                    </h4>
-                </div>
-                <div id="legendContent" class="hidden mt-6">
-                <div class="grid grid-cols-6 gap-4">
-                    <!-- Healthy -->
-                    <div class="group flex items-center space-x-3 p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 cursor-pointer border border-white/50 hover:border-green-200/50">
-                        <div class="w-8 h-8 bg-gradient-to-br from-green-100 to-green-200 border-2 border-green-400 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
-                            <i class="fas fa-check text-green-600 text-sm"></i>
-                        </div>
-                        <div>
-                            <span class="text-sm font-semibold text-gray-800">Healthy</span>
-                            <div class="text-xs text-gray-500">No issues</div>
-                        </div>
-                    </div>
-                    
-                    <!-- Cavity -->
-                    <div class="group flex items-center space-x-3 p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 cursor-pointer border border-white/50 hover:border-yellow-200/50">
-                        <div class="w-8 h-8 bg-gradient-to-br from-yellow-100 to-yellow-200 border-2 border-yellow-400 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
-                            <i class="fas fa-exclamation text-yellow-600 text-sm"></i>
-                        </div>
-                        <div>
-                            <span class="text-sm font-semibold text-gray-800">Cavity</span>
-                            <div class="text-xs text-gray-500">Needs filling</div>
-                        </div>
-                    </div>
-                    
-                    <!-- Filling -->
-                    <div class="group flex items-center space-x-3 p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 cursor-pointer border border-white/50 hover:border-blue-200/50">
-                        <div class="w-8 h-8 bg-gradient-to-br from-blue-100 to-blue-200 border-2 border-blue-400 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
-                            <i class="fas fa-tools text-blue-600 text-sm"></i>
-                        </div>
-                        <div>
-                            <span class="text-sm font-semibold text-gray-800">Filling</span>
-                            <div class="text-xs text-gray-500">Restored</div>
-                        </div>
-                    </div>
-                    
-                    <!-- Crown -->
-                    <div class="group flex items-center space-x-3 p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 cursor-pointer border border-white/50 hover:border-purple-200/50">
-                        <div class="w-8 h-8 bg-gradient-to-br from-purple-100 to-purple-200 border-2 border-purple-400 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
-                            <i class="fas fa-crown text-purple-600 text-sm"></i>
-                        </div>
-                        <div>
-                            <span class="text-sm font-semibold text-gray-800">Crown</span>
-                            <div class="text-xs text-gray-500">Capped</div>
-                        </div>
-                    </div>
-                    
-                    <!-- Root Canal -->
-                    <div class="group flex items-center space-x-3 p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 cursor-pointer border border-white/50 hover:border-pink-200/50">
-                        <div class="w-8 h-8 bg-gradient-to-br from-pink-100 to-pink-200 border-2 border-pink-400 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
-                            <i class="fas fa-tooth text-pink-600 text-sm"></i>
-                        </div>
-                        <div>
-                            <span class="text-sm font-semibold text-gray-800">Root Canal</span>
-                            <div class="text-xs text-gray-500">Endodontic</div>
-                        </div>
-                    </div>
-                    
-                    <!-- Extracted -->
-                    <div class="group flex items-center space-x-3 p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 cursor-pointer border border-white/50 hover:border-red-200/50">
-                        <div class="w-8 h-8 bg-gradient-to-br from-red-100 to-red-200 border-2 border-red-400 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
-                            <i class="fas fa-times text-red-600 text-sm"></i>
-                        </div>
-                        <div>
-                            <span class="text-sm font-semibold text-gray-800">Extracted</span>
-                            <div class="text-xs text-gray-500">Removed</div>
-                        </div>
-                    </div>
-                    
-                    <!-- Implant -->
-                    <div class="group flex items-center space-x-3 p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 cursor-pointer border border-white/50 hover:border-indigo-200/50">
-                        <div class="w-8 h-8 bg-gradient-to-br from-indigo-100 to-indigo-200 border-2 border-indigo-400 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
-                            <i class="fas fa-screwdriver text-indigo-600 text-sm"></i>
-                        </div>
-                        <div>
-                            <span class="text-sm font-semibold text-gray-800">Implant</span>
-                            <div class="text-xs text-gray-500">Titanium</div>
-                        </div>
-                    </div>
-                    
-                    <!-- Bridge -->
-                    <div class="group flex items-center space-x-3 p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 cursor-pointer border border-white/50 hover:border-teal-200/50">
-                        <div class="w-8 h-8 bg-gradient-to-br from-teal-100 to-teal-200 border-2 border-teal-400 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
-                            <i class="fas fa-link text-teal-600 text-sm"></i>
-                        </div>
-                        <div>
-                            <span class="text-sm font-semibold text-gray-800">Bridge</span>
-                            <div class="text-xs text-gray-500">Connected</div>
-                        </div>
-                    </div>
-                    
-                    <!-- Partial Denture -->
-                    <div class="group flex items-center space-x-3 p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 cursor-pointer border border-white/50 hover:border-orange-200/50">
-                        <div class="w-8 h-8 bg-gradient-to-br from-orange-100 to-orange-200 border-2 border-orange-400 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
-                            <i class="fas fa-teeth text-orange-600 text-sm"></i>
-                        </div>
-                        <div>
-                            <span class="text-sm font-semibold text-gray-800">Partial Denture</span>
-                            <div class="text-xs text-gray-500">Removable</div>
-                        </div>
-                    </div>
-                    
-                    <!-- Full Denture -->
-                    <div class="group flex items-center space-x-3 p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 cursor-pointer border border-white/50 hover:border-amber-200/50">
-                        <div class="w-8 h-8 bg-gradient-to-br from-amber-100 to-amber-200 border-2 border-amber-400 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
-                            <i class="fas fa-teeth-open text-amber-600 text-sm"></i>
-                        </div>
-                        <div>
-                            <span class="text-sm font-semibold text-gray-800">Full Denture</span>
-                            <div class="text-xs text-gray-500">Complete</div>
-                        </div>
-                    </div>
-                    
-                    <!-- Other -->
-                    <div class="group flex items-center space-x-3 p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 cursor-pointer border border-white/50 hover:border-gray-200/50">
-                        <div class="w-8 h-8 bg-gradient-to-br from-gray-100 to-gray-200 border-2 border-gray-400 rounded-full flex items-center justify-center group-hover:scale-110 transition-transform">
-                            <i class="fas fa-question text-gray-600 text-sm"></i>
-                        </div>
-                        <div>
-                            <span class="text-sm font-semibold text-gray-800">Other</span>
-                            <div class="text-xs text-gray-500">Special</div>
-                        </div>
-                    </div>
-                </div>
-                </div>
-            </div>
-
-            <!-- Realistic Jaw Interface -->
-            <div class="p-8 bg-gradient-to-br from-gray-50 via-white to-blue-50/30">
-                <div class="max-w-6xl mx-auto">
-                    <!-- Jaw Interface Container -->
-                    <div class="relative bg-gradient-to-br from-white to-gray-50/50 backdrop-blur-sm rounded-3xl p-8 shadow-2xl border border-white/30 overflow-hidden">
-                        <div class="absolute inset-0 bg-gradient-to-br from-pink-50/30 via-white to-blue-50/20 rounded-3xl"></div>
-                        <div id="odontogramSvgWrapper" class="relative z-10 min-h-[320px] flex items-center justify-center">
-                            <?php
-                            $svgPath = APPPATH . 'Views/odontogram/odontogram.svg';
-                            $odontogramSvg = '';
-                            if (is_file($svgPath)) {
-                                $odontogramSvg = preg_replace('/<\?xml.*?\?>/i', '', file_get_contents($svgPath), 1);
-                            }
-                            ?>
-                            <?= $odontogramSvg ?>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-    <!-- Teeth Condition Table -->
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-8 mt-16">
-        <div class="bg-white/70 backdrop-blur-sm rounded-2xl shadow-xl border border-white/20 overflow-hidden">
-            <!-- Table Header -->
-            <div class="bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 text-white p-6">
-                <div class="flex items-center justify-between">
-                    <div class="flex items-center space-x-4">
-                        <div class="w-12 h-12 bg-white/20 rounded-xl flex items-center justify-center backdrop-blur-sm">
-                            <i class="fas fa-table text-white text-xl"></i>
-                        </div>
-                        <div>
-                            <h3 class="text-xl font-bold">Teeth with Conditions</h3>
-                            <p class="text-blue-100 text-sm">
-                                <?php 
-                                $conditionsCount = 0;
-                                foreach ($odontogram as $tooth) {
-                                    if ($tooth['condition_type'] !== 'healthy') {
-                                        $conditionsCount++;
-                                    }
-                                }
-                                ?>
-                                Showing <?= $conditionsCount ?> teeth with conditions (out of 32 total)
-                            </p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Table Content -->
-            <div class="p-6">
-                <div class="overflow-x-auto">
-                    <table class="w-full text-sm">
+<div class="chart-workspace">
+<header class="chart-heading"><div><h1><?= esc($chartTitle) ?></h1><p><?= esc($chartHelp) ?> <?php if($isExaminationChart): ?><bdi><?= esc($examination['examination_id']??('EX-'.$examination_id)) ?></bdi><?php endif; ?></p></div><a class="button secondary" href="<?= esc(workflow_back('patient/'.$patient['id'],$return_to??null),'attr') ?>"><?= esc(lang('Studio.back')) ?></a></header>
+<section class="chart-context"><div><span><?= esc(lang('UI.currentPatient')) ?></span><strong><?= esc(trim($patient['first_name'].' '.$patient['last_name'])) ?></strong><bdi><?= esc($patient['patient_id']) ?></bdi></div><nav aria-label="<?= esc(lang('Studio.chartActions'),'attr') ?>"><?php if(has_permission('treatments','create')): ?><a class="button secondary" href="<?= esc($treatmentCreateUrl,'attr') ?>"><?= esc(lang('Examination.add_treatment')) ?></a><?php endif; ?><?php if(has_permission('patients','edit')): ?><a class="button secondary" href="<?= esc($contractCreateUrl,'attr') ?>"><?= esc(lang('Examination.create_treatment_plan')) ?></a><?php endif; ?><?= view('odontogram/action', ['action' => 'print', 'patient' => $patient, 'examination_id' => $examination_id]) ?></nav></section>
+<p><?= esc(lang('Studio.chartCurrent')) ?></p>
+<div class="chart-layout"><section class="chart-canvas-panel"><header><div><h2><?= esc(lang('Studio.chartInteractive')) ?></h2><p><?= esc(lang('Studio.chartInstruction')) ?></p></div><div class="chart-toolbar"><button type="button" id="legendToggleBtn" aria-controls="legendContent" aria-expanded="false"><span id="legendToggleIcon" hidden></span><span id="legendToggleText"><?= esc(lang('Studio.chartShowLegend')) ?></span></button><button type="button" id="batchModeToggleBtn" onclick="toggleBatchMode()"><span id="batchModeToggleText"><?= esc(lang('Studio.chartBatchSelect')) ?></span></button></div></header>
+<div id="batchTopControls" class="hidden chart-batch-tools"><span id="batchTopCount">0 <?= esc(lang('Studio.chartSelected')) ?></span><button type="button" id="batchApplyBtn" onclick="openBatchModal()" disabled><?= esc(lang('Studio.chartApply')) ?></button><button type="button" id="batchClearBtn" onclick="clearBatchSelection()"><?= esc(lang('Studio.stockClearSearch')) ?></button><button type="button" id="batchExitBtn" onclick="toggleBatchMode(false)"><?= esc(lang('Studio.chartExitBatch')) ?></button></div>
+<div id="legendContent" class="hidden chart-legend"><?php foreach(['healthy','cavity','filling','crown','root_canal','extracted','implant','bridge','partial_denture','full_denture','other'] as $condition): ?><div><span class="chart-condition-swatch chart-swatch-<?= esc($condition,'attr') ?>" aria-hidden="true"></span><span><?= esc(lang('UI.patientCondition'.str_replace(' ','',ucwords(str_replace('_',' ',$condition))))) ?></span></div><?php endforeach; ?></div>
+<div class="chart-svg-scroll" role="region" tabindex="0" aria-label="<?= esc(lang('Studio.chartInteractive'),'attr') ?>"><div id="odontogramSvgWrapper" dir="ltr">
+<?php $nativeSvg = ChartEvidence::template(); ?>
+<?php if ($nativeSvg): ?><?= $nativeSvg ?><?php else: ?>
+<p><?= esc(lang('UI.patientNoOdontogramPreview')) ?></p>
+<?php for ($n = 1; $n <= 32; ++$n): ?>
+<button type="button" onclick="openToothModal(<?= $n ?>)"><?= $n ?> (FDI <?= ChartEvidence::secondary($n) ?>)</button>
+<?php endfor; endif ?>
+</div></div>
+</section><aside class="chart-summary"><section><h2><?= esc(lang('Studio.chartRecordedState')) ?></h2><dl><?php foreach(['totalConditions'=>['total_conditions','chartRecordedEntries'],'healthyCount'=>['healthy_count','chartHealthy'],'cavitiesCount'=>['cavities','chartCavities'],'fillingsCount'=>['fillings','chartFillings'],'crownsCount'=>['crowns','chartCrowns'],'extractedCount'=>['extracted','chartExtracted'],'needsTreatmentCount'=>['needs_attention','chartNeedsAttention']] as $id=>[$key,$label]): ?><div><dt><?= esc(lang('Studio.'.$label)) ?></dt><dd id="<?= $id ?>"><?= $id==='totalConditions'?count($odontogram):esc($stats[$key]??0) ?></dd></div><?php endforeach; ?></dl></section><section><h2><?= esc(lang('Studio.chartRecordActions')) ?></h2><div class="chart-record-actions"><button type="button" onclick="exportData(this)"><?= esc(lang('Studio.chartExport')) ?> (JSON)</button>
+<a class="button secondary" href="<?= esc(base_url('odontogram/' . (int) $patient['id'] . '/export' . $chartQuery), 'attr') ?>"><?= esc(lang('Studio.chartArchiveHtml')) ?></a><section><h3 class="section-heading"><?= esc(lang('Studio.chartBulkActions')) ?></h3><p id="chart-bulk-unavailable"><?= esc(lang('Studio.chartBulkUnavailable')) ?></p><button type="button" disabled aria-describedby="chart-bulk-unavailable"><?= esc(lang('Studio.chartResetAll')) ?></button><button type="button" disabled aria-describedby="chart-bulk-unavailable"><?= esc(lang('Studio.chartMarkHealthy')) ?></button></section></div></section></aside></div>
+<section class="chart-condition-records"><header><h2><?= esc(lang('Studio.chartConditionRecords')) ?></h2><p><?= esc(lang('Studio.chartRecordedConditionsHelp')) ?></p></header><div class="chart-table-scroll" role="region" tabindex="0" aria-label="<?= esc(lang('Studio.chartConditionRecords'),'attr') ?>">                    <table class="studio-grid chart-condition-table" data-grid-widths="7,7,14,13,20,17,12,10">
                         <thead>
-                            <tr class="border-b border-gray-200">
-                                <th class="text-left py-3 px-4 font-semibold text-gray-700">Tooth #</th>
-                                <th class="text-left py-3 px-4 font-semibold text-gray-700">FDI #</th>
-                                <th class="text-left py-3 px-4 font-semibold text-gray-700">Position</th>
-                                <th class="text-left py-3 px-4 font-semibold text-gray-700">Condition</th>
-                                <th class="text-left py-3 px-4 font-semibold text-gray-700">Description</th>
-                                <th class="text-left py-3 px-4 font-semibold text-gray-700">Treatment</th>
-                                <th class="text-left py-3 px-4 font-semibold text-gray-700">Status</th>
-                                <th class="text-left py-3 px-4 font-semibold text-gray-700">Actions</th>
+                            <tr >
+                                <th ><?= esc(lang('Studio.chartTooth')) ?></th>
+                                <th ><?= esc(lang('Studio.chartFdi')) ?></th>
+                                <th ><?= esc(lang('Studio.chartPosition')) ?></th>
+                                <th ><?= esc(lang('Studio.chartCondition')) ?></th>
+                                <th ><?= esc(lang('Studio.chartDescription')) ?></th>
+                                <th ><?= esc(lang('Studio.chartTreatmentNotes')) ?></th>
+                                <th ><?= esc(lang('Studio.chartTreatmentStatus')) ?></th>
+                                <th ><?= esc(lang('Studio.actions')) ?></th>
                             </tr>
                         </thead>
                         <tbody id="teethTableBody">
-                            <?php 
-                            $teethWithConditions = [];
-                            for ($i = 1; $i <= 32; $i++) {
-                                $toothData = null;
-                                foreach ($odontogram as $tooth) {
-                                    if ($tooth['tooth_number'] == $i) {
-                                        $toothData = $tooth;
-                                        break;
-                                    }
-                                }
-                                
-                                $condition = $toothData ? $toothData['condition_type'] : 'healthy';
-                                
-                                // Only include teeth with conditions other than healthy
-                                if ($condition !== 'healthy') {
-                                    $teethWithConditions[] = [
-                                        'tooth_number' => $i,
-                                        'tooth_data' => $toothData,
-                                        'condition' => $condition
-                                    ];
-                                }
-                            }
-                            
-                            if (empty($teethWithConditions)): ?>
-                                <tr>
-                                    <td colspan="8" class="py-12 text-center text-gray-500">
-                                        <div class="flex flex-col items-center space-y-3">
-                                            <i class="fas fa-smile text-4xl text-green-400"></i>
-                                            <div class="text-lg font-medium">All teeth are healthy!</div>
-                                            <div class="text-sm">No conditions found for this patient.</div>
-                                        </div>
-                                    </td>
-                                </tr>
+                            <?php
+                            if (!$odontogram): ?>
+                                <tr><td colspan="8"><?= esc(lang('Studio.chartNoRecordedConditions')) ?></td></tr>
                             <?php else: ?>
-                                <?php foreach ($teethWithConditions as $toothInfo): 
-                                    $i = $toothInfo['tooth_number'];
-                                    $toothData = $toothInfo['tooth_data'];
-                                    $condition = $toothInfo['condition'];
-                                    
-                                    // Determine tooth position
-                                    $position = '';
-                                    if ($i >= 1 && $i <= 8) {
-                                        $position = 'Upper Right';
-                                    } elseif ($i >= 9 && $i <= 16) {
-                                        $position = 'Upper Left';
-                                    } elseif ($i >= 17 && $i <= 24) {
-                                        $position = 'Lower Left';
-                                    } elseif ($i >= 25 && $i <= 32) {
-                                        $position = 'Lower Right';
-                                    }
-                                    
-                                    $description = $toothData ? $toothData['condition_description'] : '';
-                                    $treatment = $toothData ? $toothData['treatment_notes'] : '';
-                                    $status = $toothData ? $toothData['treatment_status'] : 'completed';
+                                <?php foreach ($odontogram as $toothData):
+                                    $i = (int) $toothData['tooth_number'];
+                                    $position = ['UpperRight','UpperLeft','LowerLeft','LowerRight'][intdiv($i - 1, 8)];
+                                    $condition = $toothData['condition_type'];
                                 ?>
-                                <tr class="border-b border-gray-100 hover:bg-gray-50/50 transition-colors duration-200" data-tooth="<?= $i ?>">
-                                    <td class="py-3 px-4 font-semibold text-blue-600"><?= $i ?></td>
-                                    <td class="py-3 px-4 text-gray-600"><?= getFDINumber($i) ?></td>
-                                    <td class="py-3 px-4 text-gray-600"><?= $position ?></td>
-                                    <td class="py-3 px-4">
-                                        <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium <?= getConditionClass($condition) ?>">
-                                            <?= ucfirst(str_replace('_', ' ', $condition)) ?>
+                                <tr  data-tooth="<?= $i ?>">
+                                    <td><?= $i ?><?php if ($isExaminationChart): ?><br><?= esc(lang($toothData['inherited_from_baseline'] ? 'Examination.patient_chart' : 'Examination.visit_chart')) ?><?php endif ?></td>
+                                    <td ><?= ChartEvidence::secondary($i) ?></td>
+                                    <td ><?= esc(lang('Studio.chartPosition'.str_replace(' ','',$position))) ?></td>
+                                    <td >
+                                        <span >
+                                            <?= esc(lang('UI.patientCondition'.str_replace(' ','',ucwords(str_replace('_',' ',$condition))))) ?>
                                         </span>
                                     </td>
-                                    <td class="py-3 px-4 text-gray-600 max-w-xs truncate" title="<?= htmlspecialchars($description) ?>">
-                                        <?= $description ? htmlspecialchars($description) : '-' ?>
-                                    </td>
-                                    <td class="py-3 px-4 text-gray-600 max-w-xs truncate" title="<?= htmlspecialchars($treatment) ?>">
-                                        <?= $treatment ? htmlspecialchars($treatment) : '-' ?>
-                                    </td>
-                                    <td class="py-3 px-4">
-                                        <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium <?= getStatusClass($status) ?>">
-                                            <?= getStatusText($status) ?>
-                                        </span>
-                                    </td>
-                                    <td class="py-3 px-4">
-                                        <button onclick="openToothModal(<?= $i ?>)" class="text-blue-600 hover:text-blue-800 font-medium text-xs transition-colors duration-200">
-                                            <i class="fas fa-edit mr-1"></i>Edit
+                                    <td style="white-space:pre-wrap" dir="auto"><?= esc($toothData['condition_description'] ?? '') ?></td>
+                                    <td style="white-space:pre-wrap" dir="auto"><?= esc($toothData['treatment_notes'] ?? '') ?></td>
+                                    <td><span><?= esc(ChartEvidence::attention($toothData['treatment_status'])) ?></span></td>
+                                    <td >
+                                        <button onclick="openToothModal(<?= $i ?>)"
+                                            aria-label="<?= esc(lang('Studio.editRecord') . ' ' . lang('Studio.chartTooth'), 'attr') ?> <?= $i ?> (FDI <?= ChartEvidence::secondary($i) ?>)">
+                                            <?= esc(lang('Studio.editRecord')) ?>
                                         </button>
                                     </td>
                                 </tr>
                                 <?php endforeach; ?>
                             <?php endif; ?>
                         </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-    </div>
-
-            </div>
-        </div>
-    </div>
-
-    <!-- Patient Info and Analytics Section - Moved to Bottom -->
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-8">
-        <div class="grid grid-cols-1 lg:grid-cols-4 gap-6">
-            <!-- Enhanced Patient Info Card -->
-            <div class="group relative bg-white/70 backdrop-blur-sm rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 border border-white/20 hover:border-blue-200/50">
-                <div class="absolute inset-0 bg-gradient-to-br from-blue-50/50 to-indigo-50/50 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
-                <div class="relative z-10">
-                    <div class="flex items-center mb-4">
-                        <div class="w-10 h-10 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center mr-3">
-                            <i class="fas fa-user text-white text-sm"></i>
-                        </div>
-                        <h3 class="text-lg font-bold text-gray-800">Patient Information</h3>
-                    </div>
-                    <div class="space-y-3">
-                        <div class="flex justify-between items-center py-2 px-3 bg-white/50 rounded-lg">
-                            <span class="text-sm text-gray-600 font-medium">Name:</span>
-                            <span class="font-semibold text-gray-800"><?= $patient['first_name'] . ' ' . $patient['last_name'] ?></span>
-                        </div>
-                        <div class="flex justify-between items-center py-2 px-3 bg-white/50 rounded-lg">
-                            <span class="text-sm text-gray-600 font-medium">Patient ID:</span>
-                            <span class="font-semibold text-blue-600"><?= $patient['patient_id'] ?></span>
-                        </div>
-                        <div class="flex justify-between items-center py-2 px-3 bg-white/50 rounded-lg">
-                            <span class="text-sm text-gray-600 font-medium">Age:</span>
-                            <span class="font-semibold text-gray-800">
-                                <?php
-                                $dob = new DateTime($patient['date_of_birth']);
-                                $now = new DateTime();
-                                echo $now->diff($dob)->y;
-                                ?> years
-                            </span>
-                        </div>
-                        <div class="flex justify-between items-center py-2 px-3 bg-white/50 rounded-lg">
-                            <span class="text-sm text-gray-600 font-medium">Gender:</span>
-                            <span class="font-semibold text-gray-800"><?= ucfirst($patient['gender']) ?></span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <!-- Enhanced Tooth Statistics Card -->
-            <div class="group relative bg-white/70 backdrop-blur-sm rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 border border-white/20 hover:border-green-200/50">
-                <div class="absolute inset-0 bg-gradient-to-br from-green-50/50 to-emerald-50/50 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
-                <div class="relative z-10">
-                    <div class="flex items-center mb-4">
-                        <div class="w-10 h-10 bg-gradient-to-br from-green-500 to-emerald-600 rounded-xl flex items-center justify-center mr-3">
-                            <i class="fas fa-chart-pie text-white text-sm"></i>
-                        </div>
-                        <h3 class="text-lg font-bold text-gray-800">Tooth Statistics</h3>
-                    </div>
-                    <div class="space-y-3">
-                        <div class="flex justify-between items-center py-2 px-3 bg-white/50 rounded-lg">
-                            <span class="text-sm text-gray-600 font-medium">Total Teeth:</span>
-                            <span id="totalConditions" class="font-bold text-xl text-gray-800"><?= $stats['total_teeth'] ?? 0 ?></span>
-                        </div>
-                        <div class="flex justify-between items-center py-2 px-3 bg-green-50/70 rounded-lg">
-                            <span class="text-sm text-gray-600 font-medium">Healthy:</span>
-                            <span id="healthyCount" class="font-bold text-lg text-green-600"><?= $stats['healthy_teeth'] ?? 0 ?></span>
-                        </div>
-                        <div class="flex justify-between items-center py-2 px-3 bg-yellow-50/70 rounded-lg">
-                            <span class="text-sm text-gray-600 font-medium">Cavities:</span>
-                            <span id="cavitiesCount" class="font-bold text-lg text-yellow-600"><?= $stats['cavities'] ?? 0 ?></span>
-                        </div>
-                        <div class="flex justify-between items-center py-2 px-3 bg-blue-50/70 rounded-lg">
-                            <span class="text-sm text-gray-600 font-medium">Fillings:</span>
-                            <span id="fillingsCount" class="font-bold text-lg text-blue-600"><?= $stats['fillings'] ?? 0 ?></span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Enhanced Treatment Status Card -->
-            <div class="group relative bg-white/70 backdrop-blur-sm rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 border border-white/20 hover:border-purple-200/50">
-                <div class="absolute inset-0 bg-gradient-to-br from-purple-50/50 to-pink-50/50 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
-                <div class="relative z-10">
-                    <div class="flex items-center mb-4">
-                        <div class="w-10 h-10 bg-gradient-to-br from-purple-500 to-pink-600 rounded-xl flex items-center justify-center mr-3">
-                            <i class="fas fa-tools text-white text-sm"></i>
-                        </div>
-                        <h3 class="text-lg font-bold text-gray-800">Treatment Status</h3>
-                    </div>
-                    <div class="space-y-3">
-                        <div class="flex justify-between items-center py-2 px-3 bg-purple-50/70 rounded-lg">
-                            <span class="text-sm text-gray-600 font-medium">Crowns:</span>
-                            <span id="crownsCount" class="font-bold text-lg text-purple-600"><?= $stats['crowns'] ?? 0 ?></span>
-                        </div>
-                        <div class="flex justify-between items-center py-2 px-3 bg-red-50/70 rounded-lg">
-                            <span class="text-sm text-gray-600 font-medium">Extracted:</span>
-                            <span id="extractedCount" class="font-bold text-lg text-red-600"><?= $stats['extracted'] ?? 0 ?></span>
-                        </div>
-                        <div class="flex justify-between items-center py-2 px-3 bg-orange-50/70 rounded-lg">
-                            <span class="text-sm text-gray-600 font-medium">Needs Attention:</span>
-                            <span id="needsTreatmentCount" class="font-bold text-lg text-orange-600"><?= $stats['needs_attention'] ?? 0 ?></span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Enhanced Quick Actions Card -->
-            <div class="group relative bg-white/70 backdrop-blur-sm rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 border border-white/20 hover:border-indigo-200/50">
-                <div class="absolute inset-0 bg-gradient-to-br from-indigo-50/50 to-blue-50/50 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
-                <div class="relative z-10">
-                    <div class="flex items-center mb-4">
-                        <div class="w-10 h-10 bg-gradient-to-br from-indigo-500 to-blue-600 rounded-xl flex items-center justify-center mr-3">
-                            <i class="fas fa-bolt text-white text-sm"></i>
-                        </div>
-                        <h3 class="text-lg font-bold text-gray-800">Quick Actions</h3>
-                    </div>
-                    <div class="space-y-3">
-                        <button onclick="resetAllTeeth()" class="group/btn w-full flex items-center justify-center px-4 py-2 bg-white/70 hover:bg-white border border-gray-200 rounded-lg text-sm font-medium text-gray-700 hover:text-gray-900 shadow-sm hover:shadow-md transition-all duration-200">
-                            <i class="fas fa-undo mr-2 group-hover/btn:animate-spin"></i>Reset All
-                        </button>
-                        <button onclick="markAllHealthy()" class="group/btn w-full flex items-center justify-center px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white rounded-lg text-sm font-medium shadow-lg hover:shadow-xl transition-all duration-200 transform hover:scale-105">
-                            <i class="fas fa-check mr-2 group-hover/btn:animate-pulse"></i>Mark All Healthy
-                        </button>
-                        <button onclick="exportData()" class="group/btn w-full flex items-center justify-center px-4 py-2 bg-white/70 hover:bg-white border border-gray-200 rounded-lg text-sm font-medium text-gray-700 hover:text-gray-900 shadow-sm hover:shadow-md transition-all duration-200">
-                            <i class="fas fa-file-export mr-2 group-hover/btn:animate-bounce"></i>Export Data
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
+                    </table></div></section>
 </div>
-
-<div id="toothModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm hidden z-50 transition-opacity duration-300">
-    <div class="flex items-center justify-center min-h-screen p-4">
-        <div class="bg-white/95 backdrop-blur-md rounded-2xl shadow-2xl max-w-xl w-full transform transition-all duration-300 scale-95 opacity-0" id="modalContent">
-            <div class="bg-gradient-to-r from-amber-500 via-orange-500 to-red-500 text-white p-4 rounded-t-2xl relative overflow-hidden">
-                <div class="absolute inset-0 bg-black/10"></div>
-                <div class="relative z-10 flex items-center justify-between">
-                    <div class="flex items-center space-x-3">
-                        <div class="w-10 h-10 bg-white/20 rounded-lg flex items-center justify-center backdrop-blur-sm">
-                            <i class="fas fa-layer-group text-white text-lg"></i>
-                        </div>
-                        <div>
-                            <h3 class="text-lg font-bold leading-tight">Tooth <span id="modalToothNumber"></span></h3>
-                            <p class="text-orange-100 text-xs">Apply condition details</p>
-                        </div>
-                    </div>
-                    <button type="button" onclick="closeToothModal()" class="w-8 h-8 bg-white/20 hover:bg-white/30 rounded-lg flex items-center justify-center transition-colors duration-200">
-                        <i class="fas fa-times text-white"></i>
-                    </button>
-                </div>
-            </div>
-            <div class="p-4">
-                <form id="toothForm" class="space-y-3.5">
+<div id="toothModal" class="chart-modal hidden" role="dialog" aria-modal="true" aria-labelledby="chart-tooth-title"><div class="chart-modal-panel" id="modalContent"><header><h2 id="chart-tooth-title"><?= esc(lang('Studio.chartTooth')) ?> <bdi id="modalToothNumber"></bdi></h2><button type="button" onclick="closeToothModal()"><?= esc(lang('Studio.close')) ?></button></header><div class="chart-modal-body"><form id="toothForm" >
                     <?= csrf_field() ?>
                     <input type="hidden" id="toothNumber" name="tooth_number">
                     <input type="hidden" name="patient_id" value="<?= $patient['id'] ?>">
                     <input type="hidden" name="examination_id" value="<?= esc($examination_id ?? '') ?>">
 
                     <div>
-                        <label for="condition_type" class="block text-sm font-semibold text-gray-700 mb-1.5">Condition Type</label>
-                        <select id="condition_type" name="condition_type" class="w-full px-3 py-2.5 border border-gray-300 rounded-xl bg-white/70" required>
-                            <option value="">Select a condition type</option>
+                        <label for="condition_type" ><?= esc(lang('Studio.chartCondition')) ?></label>
+                        <select id="condition_type" name="condition_type"  required>
+                            <option value=""><?= esc(lang('Studio.chartSelectCondition')) ?></option>
                             <?php foreach ($condition_types as $key => $label): ?>
-                                <option value="<?= $key ?>"><?= $label ?></option>
+                                <option value="<?= $key ?>"><?php $conditionLabel=lang('UI.patientCondition'.str_replace(' ','',ucwords(str_replace('_',' ',$key)))); ?><?= esc(str_starts_with($conditionLabel,'UI.')?$label:$conditionLabel) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
 
                     <div>
-                        <label for="condition_description" class="block text-sm font-semibold text-gray-700 mb-1.5">Description</label>
-                        <textarea id="condition_description" name="condition_description" rows="2" class="w-full px-3 py-2.5 border border-gray-300 rounded-xl bg-white/70 resize-none" placeholder="Optional description..."></textarea>
+                        <label for="condition_description" ><?= esc(lang('Studio.chartDescription')) ?></label>
+                        <textarea id="condition_description" name="condition_description" rows="2"  placeholder="<?= esc(lang('Studio.chartDescriptionHint'),'attr') ?>"></textarea>
                     </div>
 
                     <div>
-                        <label for="treatment_notes" class="block text-sm font-semibold text-gray-700 mb-1.5"><?= esc(lang('Examination.follow_up_note')) ?></label>
-                        <textarea id="treatment_notes" name="treatment_notes" rows="2" class="w-full px-3 py-2.5 border border-gray-300 rounded-xl bg-white/70 resize-none" placeholder="<?= esc(lang('Examination.follow_up_note_placeholder')) ?>"></textarea>
+                        <label for="treatment_notes" ><?= esc(lang('Examination.follow_up_note')) ?></label>
+                        <textarea id="treatment_notes" name="treatment_notes" rows="2"  placeholder="<?= esc(lang('Examination.follow_up_note_placeholder')) ?>"></textarea>
                     </div>
 
                     <div>
-                        <label for="treatment_status" class="block text-sm font-semibold text-gray-700 mb-1.5"><?= esc(lang('Examination.tooth_attention_status')) ?></label>
-                        <select id="treatment_status" name="treatment_status" class="w-full px-3 py-2.5 border border-gray-300 rounded-xl bg-white/70">
-                            <option value="pending">Pending</option>
-                            <option value="in_progress">In Progress</option>
-                            <option value="completed">Completed</option>
-                            <option value="needs_attention">Needs Attention</option>
+                        <label for="treatment_status" ><?= esc(lang('Examination.tooth_attention_status')) ?></label>
+                        <select id="treatment_status" name="treatment_status" >
+                            <option value=""><?= esc(lang('Studio.chartUnknown')) ?></option>
+                            <option value="pending"><?= esc(lang('Studio.chartPending')) ?></option>
+                            <option value="in_progress"><?= esc(lang('Studio.chartInProgress')) ?></option>
+                            <option value="completed"><?= esc(lang('Studio.chartCompleted')) ?></option>
+                            <option value="needs_attention"><?= esc(lang('Studio.chartNeedsAttention')) ?></option>
                         </select>
                     </div>
 
-                    <div class="rounded-xl border border-blue-200 bg-blue-50 p-3 text-xs font-semibold text-blue-900">
+                    <div >
                         <?= esc(lang('Examination.odontogram_record_boundary')) ?>
                     </div>
 
-                    <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-200">
-                        <div class="flex items-center gap-3">
-                            <button type="button" onclick="closeToothModal()" class="inline-flex items-center justify-center h-10 px-3 bg-gray-100 hover:bg-gray-200 border border-gray-300 rounded-xl text-sm font-medium text-gray-700 whitespace-nowrap">
-                                Cancel
+                    <div >
+                        <div >
+                            <button type="button" onclick="closeToothModal()" >
+                                <?= esc(lang('Studio.cancel')) ?>
                             </button>
-                            <button type="button" onclick="resetTooth()" class="inline-flex items-center justify-center px-4 py-2.5 bg-red-100 hover:bg-red-200 border border-red-300 rounded-xl text-sm font-medium text-red-700 whitespace-nowrap">
-                                Remove Status
+                            <button type="button" onclick="resetTooth()" >
+                                <?= esc(lang('Studio.chartRemoveStatus')) ?>
                             </button>
                             <?php if (has_permission('treatments', 'create')): ?>
-                                <a id="createTreatmentForToothLink" href="<?= esc($treatmentCreateUrl, 'attr') ?>" class="inline-flex h-10 items-center justify-center rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-sm font-bold text-emerald-800 hover:bg-emerald-100">
-                                    <i class="fas fa-plus me-2"></i><?= esc(lang('Examination.add_treatment')) ?>
+                                <a id="createTreatmentForToothLink" href="<?= esc($treatmentCreateUrl, 'attr') ?>" >
+                                    <?= esc(lang('Examination.add_treatment')) ?>
                                 </a>
                             <?php endif; ?>
                         </div>
-                        <button type="submit" class="inline-flex items-center justify-center h-10 px-4 min-w-[160px] bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 text-white rounded-xl text-sm font-medium shadow-lg whitespace-nowrap">
-                            <i class="fas fa-save mr-2"></i>Apply Changes
+                        <button type="submit" >
+                            <?= esc(lang('Studio.chartApply')) ?>
                         </button>
                     </div>
-                </form>
-            </div>
-        </div>
-    </div>
-</div>
-
-<div id="batchModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm hidden z-50 transition-opacity duration-300">
-    <div class="flex items-center justify-center min-h-screen p-4">
-        <div class="bg-white/95 backdrop-blur-md rounded-2xl shadow-2xl max-w-xl w-full transform transition-all duration-300 scale-95 opacity-0" id="batchModalContent">
-            <div class="bg-gradient-to-r from-amber-500 via-orange-500 to-red-500 text-white p-4 rounded-t-2xl relative overflow-hidden">
-                <div class="absolute inset-0 bg-black/10"></div>
-                <div class="relative z-10 flex items-center justify-between">
-                    <div class="flex items-center space-x-3">
-                        <div class="w-10 h-10 bg-white/20 rounded-lg flex items-center justify-center backdrop-blur-sm">
-                            <i class="fas fa-layer-group text-white text-lg"></i>
-                        </div>
-                        <div>
-                            <h3 class="text-lg font-bold leading-tight">Apply to Selected Teeth</h3>
-                            <p class="text-orange-100 text-xs">Selected: <span id="batchModalCount">0</span> teeth</p>
-                        </div>
-                    </div>
-                    <button type="button" onclick="closeBatchModal()" class="w-8 h-8 bg-white/20 hover:bg-white/30 rounded-lg flex items-center justify-center transition-colors duration-200">
-                        <i class="fas fa-times text-white"></i>
-                    </button>
-                </div>
-            </div>
-            <div class="p-4">
-                <form id="batchForm" class="space-y-3.5">
+                </form></div></div></div>
+<div id="batchModal" class="chart-modal hidden" role="dialog" aria-modal="true" aria-labelledby="chart-batch-title"><div class="chart-modal-panel" id="batchModalContent"><header><div><h2 id="chart-batch-title"><?= esc(lang('Studio.chartApplySelected')) ?></h2><p><?= esc(lang('Studio.chartSelected')) ?>: <bdi id="batchModalCount">0</bdi></p></div><button type="button" onclick="closeBatchModal()"><?= esc(lang('Studio.close')) ?></button></header><div class="chart-modal-body"><form id="batchForm" >
                     <div>
-                        <label for="batch_condition_type" class="block text-sm font-semibold text-gray-700 mb-1.5">Condition Type</label>
-                        <select id="batch_condition_type" name="condition_type" class="w-full px-3 py-2.5 border border-gray-300 rounded-xl bg-white/70" required>
-                            <option value="">Select a condition type</option>
+                        <label for="batch_condition_type" ><?= esc(lang('Studio.chartCondition')) ?></label>
+                        <select id="batch_condition_type" name="condition_type"  required>
+                            <option value=""><?= esc(lang('Studio.chartSelectCondition')) ?></option>
                             <?php foreach ($condition_types as $key => $label): ?>
-                                <option value="<?= $key ?>"><?= $label ?></option>
+                                <option value="<?= $key ?>"><?php $conditionLabel=lang('UI.patientCondition'.str_replace(' ','',ucwords(str_replace('_',' ',$key)))); ?><?= esc(str_starts_with($conditionLabel,'UI.')?$label:$conditionLabel) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
                     <div>
-                        <label for="batch_condition_description" class="block text-sm font-semibold text-gray-700 mb-1.5">Description</label>
-                        <textarea id="batch_condition_description" name="condition_description" rows="2" class="w-full px-3 py-2.5 border border-gray-300 rounded-xl bg-white/70 resize-none" placeholder="Optional shared description..."></textarea>
+                        <label for="batch_condition_description" ><?= esc(lang('Studio.chartDescription')) ?></label>
+                        <textarea id="batch_condition_description" name="condition_description" rows="2"  placeholder="<?= esc(lang('Studio.chartSharedDescriptionHint'),'attr') ?>"></textarea>
                     </div>
                     <div>
-                        <label for="batch_treatment_notes" class="block text-sm font-semibold text-gray-700 mb-1.5">Treatment Notes</label>
-                        <textarea id="batch_treatment_notes" name="treatment_notes" rows="2" class="w-full px-3 py-2.5 border border-gray-300 rounded-xl bg-white/70 resize-none" placeholder="Optional shared treatment notes..."></textarea>
+                        <label for="batch_treatment_notes" ><?= esc(lang('Studio.chartTreatmentNotes')) ?></label>
+                        <textarea id="batch_treatment_notes" name="treatment_notes" rows="2"  placeholder="<?= esc(lang('Studio.chartSharedNotesHint'),'attr') ?>"></textarea>
                     </div>
                     <div>
-                        <label for="batch_treatment_status" class="block text-sm font-semibold text-gray-700 mb-1.5">Treatment Status</label>
-                        <select id="batch_treatment_status" name="treatment_status" class="w-full px-3 py-2.5 border border-gray-300 rounded-xl bg-white/70">
-                            <option value="pending">Pending</option>
-                            <option value="in_progress">In Progress</option>
-                            <option value="completed">Completed</option>
-                            <option value="needs_attention">Needs Attention</option>
+                        <label for="batch_treatment_status" ><?= esc(lang('Studio.chartTreatmentStatus')) ?></label>
+                        <select id="batch_treatment_status" name="treatment_status" >
+                            <option value=""><?= esc(lang('Studio.chartUnknown')) ?></option>
+                            <option value="pending"><?= esc(lang('Studio.chartPending')) ?></option>
+                            <option value="in_progress"><?= esc(lang('Studio.chartInProgress')) ?></option>
+                            <option value="completed"><?= esc(lang('Studio.chartCompleted')) ?></option>
+                            <option value="needs_attention"><?= esc(lang('Studio.chartNeedsAttention')) ?></option>
                         </select>
                     </div>
-                    <div class="flex items-center justify-between gap-4 pt-3 border-t border-gray-200">
-                        <div class="flex items-center gap-3">
-                            <button type="button" onclick="closeBatchModal()" class="inline-flex items-center justify-center h-10 px-3 bg-gray-100 hover:bg-gray-200 border border-gray-300 rounded-xl text-sm font-medium text-gray-700 whitespace-nowrap">
-                                Cancel
+                    <div >
+                        <div >
+                            <button type="button" onclick="closeBatchModal()" >
+                                <?= esc(lang('Studio.cancel')) ?>
                             </button>
-                            <button type="button" onclick="batchResetSelected()" class="inline-flex items-center justify-center px-4 py-2.5 bg-red-100 hover:bg-red-200 border border-red-300 rounded-xl text-sm font-medium text-red-700 whitespace-nowrap">
-                                Remove Status
+                            <button type="button" onclick="batchResetSelected()" >
+                                <?= esc(lang('Studio.chartRemoveStatus')) ?>
                             </button>
                         </div>
-                        <button type="submit" id="batchSubmitBtn" class="inline-flex items-center justify-center h-10 px-4 min-w-[160px] bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 text-white rounded-xl text-sm font-medium shadow-lg whitespace-nowrap">
-                            <i class="fas fa-save mr-2"></i>Apply Changes
+                        <button type="submit" id="batchSubmitBtn" >
+                            <?= esc(lang('Studio.chartApply')) ?>
                         </button>
                     </div>
-                </form>
-            </div>
-        </div>
-    </div>
-</div>
-
+                </form></div></div></div>
+<?= $this->endSection() ?>
+<?= $this->section('scripts') ?>
+<script>window.csrfConfig={name:document.querySelector('meta[name="csrf-name"]').content,header:document.querySelector('meta[name="csrf-header"]').content};window.csrfHash=document.querySelector('meta[name="csrf-token"]').content;window.getCsrfToken=()=>window.csrfHash;window.refreshCsrfToken=token=>{if(token){window.csrfHash=token;document.querySelector('meta[name="csrf-token"]').content=token;for(const field of document.querySelectorAll('input[type=hidden]'))if(field.name===window.csrfConfig.name)field.value=token;}return window.csrfHash;};</script>
 <script>
 const patientId = <?= $patient['id'] ?>;
 const examinationId = <?= isset($examination_id) && $examination_id ? (int)$examination_id : 'null' ?>;
-const odontogramData = <?= json_encode($odontogram) ?>;
-const conditionTypes = <?= json_encode($condition_types) ?>;
+const odontogramData = <?= json_encode($odontogram, JSON_HEX_TAG) ?>;
+const conditionTypes = <?= json_encode($condition_types, JSON_HEX_TAG) ?>;
 const svgNS = 'http://www.w3.org/2000/svg';
-const conditionColors = {
-    cavity: '#fbbf24',
-    filling: '#3b82f6',
-    crown: '#a855f7',
-    root_canal: '#ec4899',
-    extracted: '#ef4444',
-    implant: '#6366f1',
-    bridge: '#0ea5e9',
-    partial_denture: '#f97316',
-    full_denture: '#f59e0b',
-    other: '#6b7280'
-};
+const conditionColors = <?= json_encode(ChartEvidence::COLORS) ?>;
+const nativeShapes = <?= json_encode(ChartEvidence::SHAPES) ?>;
 
 const toothGroups = new Map();
 const toothOverlays = new Map();
@@ -966,14 +438,18 @@ function createTooltip() {
     return el;
 }
 
+function toothIdentity(toothNumber) {
+    return <?= json_encode(lang('Studio.chartTooth'), JSON_HEX_TAG) ?> + ' ' + toothNumber + ' (FDI ' + getFdiNumber(toothNumber) + ')';
+}
+
 function showTooltip(event, toothNumber) {
     if (!tooltipEl) {
         tooltipEl = createTooltip();
     }
 
     const condition = getConditionForTooth(toothNumber);
-    const conditionLabel = conditionTypes?.[condition] || 'Healthy';
-    tooltipEl.textContent = `Tooth ${toothNumber} (FDI ${getFdiNumber(toothNumber)}) - ${conditionLabel}`;
+    const conditionLabel = conditionTypes?.[condition] || <?= json_encode(lang('Studio.chartUnknown'), JSON_HEX_TAG) ?>;
+    tooltipEl.textContent = `${toothIdentity(toothNumber)} - ${conditionLabel}`;
     tooltipEl.style.left = `${event.clientX + 12}px`;
     tooltipEl.style.top = `${event.clientY + 12}px`;
     tooltipEl.style.opacity = '1';
@@ -1010,81 +486,15 @@ function parseToothNumber(element) {
     return null;
 }
 
-function getLargestShape(group) {
-    const shapes = Array.from(group.querySelectorAll('path, polygon, rect, circle, ellipse'))
-        .filter(el =>
-            !el.classList.contains('tooth-hit') &&
-            !el.classList.contains('tooth-overlay') &&
-            !el.classList.contains('tooth-outline')
-        );
-
-    const getOpacity = (el) => {
-        const attr = el.getAttribute('opacity');
-        if (attr !== null && attr !== '') {
-            const value = Number(attr);
-            return Number.isFinite(value) ? value : 1;
-        }
-        const styleValue = el.style && el.style.opacity ? Number(el.style.opacity) : NaN;
-        return Number.isFinite(styleValue) ? styleValue : 1;
-    };
-
-    const inMultiplyGroup = (el) => {
-        let node = el;
-        while (node && node !== group) {
-            if (node.getAttribute && (node.getAttribute('mix-blend-mode') || '').toLowerCase() === 'multiply') {
-                return true;
-            }
-            node = node.parentNode;
-        }
-        return false;
-    };
-
-    const isVisibleFill = (el) => {
-        const fill = (el.getAttribute('fill') || '').trim().toLowerCase();
-        if (!fill || fill === 'none' || fill === 'transparent') {
-            return false;
-        }
-        return true;
-    };
-
-    const filled = shapes.filter(isVisibleFill);
-    const candidates = filled.length ? filled : shapes;
-    let best = null;
-    let bestScore = -1;
-
-    candidates.forEach(shape => {
-        let bbox;
-        try {
-            bbox = shape.getBBox();
-        } catch (e) {
-            return;
-        }
-        const area = bbox.width * bbox.height;
-        if (!area || area <= 0) {
-            return;
-        }
-
-        const opacity = Math.max(0, Math.min(1, getOpacity(shape)));
-        const multiplyPenalty = inMultiplyGroup(shape) ? 0.15 : 1;
-        const score = area * (0.25 + 0.75 * opacity) * multiplyPenalty;
-
-        if (score > bestScore) {
-            bestScore = score;
-            best = shape;
-        }
-    });
-
-    return best;
-}
-
 function ensureToothControls(group, toothNumber) {
     group.querySelectorAll('.tooth-overlay, .tooth-outline, .tooth-hit').forEach(el => el.remove());
     let overlay = null;
     let outline = null;
     let hit = null;
-    const base = getLargestShape(group);
+    const shapes = group.querySelectorAll('path, polygon, rect, circle, ellipse');
+    const base = shapes[nativeShapes[(toothNumber - 1) % 8]];
     if (base) {
-        group.querySelectorAll('path, polygon, rect, circle, ellipse').forEach(shape => {
+        shapes.forEach(shape => {
             if (!shape.classList.contains('tooth-hit') && !shape.classList.contains('tooth-overlay') && !shape.classList.contains('tooth-outline')) {
                 shape.style.pointerEvents = 'none';
             }
@@ -1125,7 +535,7 @@ function ensureToothControls(group, toothNumber) {
         hit.style.cursor = 'pointer';
         hit.setAttribute('tabindex', '0');
         hit.setAttribute('role', 'button');
-        hit.setAttribute('aria-label', `Tooth ${toothNumber} (FDI ${getFdiNumber(toothNumber)})`);
+        hit.setAttribute('aria-label', toothIdentity(toothNumber));
     }
 
     if (overlay) {
@@ -1288,7 +698,7 @@ function initializeOdontogram() {
 
 function getConditionForTooth(toothNumber) {
     const record = odontogramData.find(t => parseInt(t.tooth_number, 10) === parseInt(toothNumber, 10));
-    return record ? record.condition_type : 'healthy';
+    return record ? record.condition_type : null;
 }
 
 function applyToothVisual(toothNumber) {
@@ -1298,6 +708,9 @@ function applyToothVisual(toothNumber) {
     }
 
     const condition = getConditionForTooth(toothNumber);
+    const label = conditionTypes[condition] || <?= json_encode(lang('Studio.chartUnknown'), JSON_HEX_TAG) ?>;
+    toothHits.get(Number(toothNumber))?.setAttribute('aria-label',
+        toothIdentity(toothNumber) + ' · ' + label);
     if (!condition || condition === 'healthy') {
         overlay.setAttribute('opacity', '0');
         overlay.setAttribute('fill', 'transparent');
@@ -1319,7 +732,7 @@ function updateStats() {
     const stats = {
         total_conditions: odontogramData.length,
         healthy_count: odontogramData.filter(t => t.condition_type === 'healthy').length,
-        needs_treatment_count: odontogramData.filter(t => ['cavity', 'extracted'].includes(t.condition_type)).length,
+        needs_attention: odontogramData.filter(t => t.treatment_status === 'needs_attention').length,
         cavities: odontogramData.filter(t => t.condition_type === 'cavity').length,
         fillings: odontogramData.filter(t => t.condition_type === 'filling').length,
         crowns: odontogramData.filter(t => t.condition_type === 'crown').length,
@@ -1333,7 +746,7 @@ function updateStats() {
     if (healthyEl) healthyEl.textContent = stats.healthy_count;
 
     const needsTreatmentEl = document.getElementById('needsTreatmentCount');
-    if (needsTreatmentEl) needsTreatmentEl.textContent = stats.needs_treatment_count;
+    if (needsTreatmentEl) needsTreatmentEl.textContent = stats.needs_attention;
 
     const cavitiesEl = document.getElementById('cavitiesCount');
     if (cavitiesEl) cavitiesEl.textContent = stats.cavities;
@@ -1407,14 +820,15 @@ function openToothModal(toothNumber) {
     const existingTooth = odontogramData.find(t => parseInt(t.tooth_number, 10) === parseInt(toothNumber, 10));
 
     if (existingTooth) {
-        conditionTypeEl.value = existingTooth.condition_type || 'healthy';
+        conditionTypeEl.value = existingTooth.condition_type;
         descriptionEl.value = existingTooth.condition_description || '';
         notesEl.value = existingTooth.treatment_notes || '';
-        statusEl.value = existingTooth.treatment_status || 'pending';
+        statusEl.value = existingTooth.treatment_status || '';
     } else {
-        document.getElementById('toothForm').reset();
-        conditionTypeEl.value = 'healthy';
-        statusEl.value = 'pending';
+        descriptionEl.value = '';
+        notesEl.value = '';
+        conditionTypeEl.value = '';
+        statusEl.value = '';
     }
 
     modal.classList.remove('hidden');
@@ -1484,23 +898,66 @@ function closeBatchModal() {
     }, 250);
 }
 
-function upsertToothData(toothNumber, values) {
-    const tooth = parseInt(toothNumber, 10);
-    const existingIndex = odontogramData.findIndex(t => parseInt(t.tooth_number, 10) === tooth);
-    const updated = {
-        tooth_number: tooth,
-        condition_type: values.condition_type,
-        condition_description: values.condition_description || '',
-        treatment_notes: values.treatment_notes || '',
-        treatment_status: values.treatment_status || 'pending',
-        treatment_date: new Date().toISOString().split('T')[0],
-        created_by: <?= (int) ($user->id ?? 0) ?>,
-        examination_id: examinationId || null
-    };
-    if (existingIndex !== -1) {
-        odontogramData[existingIndex] = updated;
-    } else {
-        odontogramData.push(updated);
+async function fetchChart() {
+    const response = await fetch(<?= json_encode($chartDataUrl, JSON_HEX_TAG) ?>, {cache:'no-store'});
+    if (!response.ok) throw new Error(<?= json_encode(lang('Studio.chartOutputError'), JSON_HEX_TAG) ?>);
+    const {clinic_id, patient, examination_id, scope, odontogram, stats} = await response.json();
+    if (patient?.id !== patientId || examination_id !== examinationId || !Array.isArray(odontogram)) {
+        throw new Error(<?= json_encode(lang('Studio.chartOutputError'), JSON_HEX_TAG) ?>);
+    }
+    return {clinic_id, patient, examination_id, scope, odontogram, stats};
+}
+
+async function exportData(button) {
+    button.disabled = true;
+    try {
+        const data = await fetchChart();
+        const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = 'odontogram_' + patientId + (examinationId ? '_visit_' + examinationId : '') + '.json';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    } catch (error) {
+        showNotification(error.message, 'error');
+    } finally {
+        button.disabled = false;
+    }
+}
+
+async function refreshChart() {
+    const data = await fetchChart();
+    odontogramData.splice(0, odontogramData.length, ...data.odontogram);
+    initializeOdontogram();
+    const body = document.getElementById('teethTableBody');
+    body.replaceChildren();
+    const positions = <?= json_encode(array_map(fn($p) => lang('Studio.chartPosition'.$p), ['UpperRight','UpperLeft','LowerLeft','LowerRight']), JSON_HEX_TAG) ?>;
+    if (!odontogramData.length) {
+        const cell = body.insertRow().insertCell();
+        cell.colSpan = 8;
+        cell.textContent = <?= json_encode(lang('Studio.chartNoRecordedConditions'), JSON_HEX_TAG) ?>;
+    }
+    for (const row of odontogramData) {
+        const key = Number(row.tooth_number);
+        const tr = body.insertRow();
+        tr.dataset.tooth = key;
+        const source = !examinationId ? '' : row.inherited_from_baseline
+            ? <?= json_encode(lang('Examination.patient_chart'), JSON_HEX_TAG) ?> : <?= json_encode(lang('Examination.visit_chart'), JSON_HEX_TAG) ?>;
+        const status = Array.from(document.getElementById('treatment_status').options)
+            .find(option => option.value && option.value === row.treatment_status)?.textContent || '—';
+        for (const value of [key + ' ' + source, getFdiNumber(key), positions[Math.floor((key-1)/8)],
+            conditionTypes[row.condition_type], row.condition_description, row.treatment_notes, status]) {
+            const cell = tr.insertCell();
+            cell.dir = 'auto';
+            cell.style.whiteSpace = 'pre-wrap';
+            cell.textContent = value ?? '';
+        }
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = <?= json_encode(lang('Studio.editRecord'), JSON_HEX_TAG) ?>;
+        button.setAttribute('aria-label', button.textContent + ' ' + toothIdentity(key));
+        button.addEventListener('click', () => openToothModal(key));
+        tr.insertCell().appendChild(button);
     }
 }
 
@@ -1513,7 +970,7 @@ async function submitToothUpdate(toothNumber, values) {
     payload.set('condition_type', values.condition_type);
     payload.set('condition_description', values.condition_description || '');
     payload.set('treatment_notes', values.treatment_notes || '');
-    payload.set('treatment_status', values.treatment_status || 'pending');
+    payload.set('treatment_status', values.treatment_status || '');
 
     const response = await fetch('<?= base_url('odontogram/update-tooth') ?>', {
         method: 'POST',
@@ -1613,31 +1070,13 @@ function attachFormHandler() {
                 }
                 return response.json();
             })
-            .then(data => {
+            .then(async data => {
                 if (data.csrf_token) {
                     window.refreshCsrfToken(data.csrf_token);
                 }
 
                 if (data.success) {
-                    const condition = formData.get('condition_type');
-                    const existingIndex = odontogramData.findIndex(t => parseInt(t.tooth_number, 10) === toothNumber);
-                    const updatedToothData = {
-                        tooth_number: toothNumber,
-                        condition_type: condition,
-                        condition_description: formData.get('condition_description'),
-                        treatment_notes: formData.get('treatment_notes'),
-                        treatment_status: formData.get('treatment_status'),
-                        treatment_date: new Date().toISOString().split('T')[0],
-                        created_by: <?= (int) ($user->id ?? 0) ?>,
-                        examination_id: examinationId || null
-                    };
-
-                    if (existingIndex !== -1) {
-                        odontogramData[existingIndex] = updatedToothData;
-                    } else {
-                        odontogramData.push(updatedToothData);
-                    }
-
+                    await refreshChart();
                     if (toothElement) {
                         toothElement.classList.remove('updating');
                         toothElement.classList.add('success');
@@ -1679,6 +1118,7 @@ function attachFormHandler() {
         }
         const willShow = legendContent.classList.contains('hidden');
         legendContent.classList.toggle('hidden', !willShow);
+        legendToggleBtn.setAttribute('aria-expanded', String(willShow));
         if (legendToggleIcon) {
             legendToggleIcon.classList.toggle('fa-chevron-down', !willShow);
             legendToggleIcon.classList.toggle('fa-chevron-up', willShow);
@@ -1729,15 +1169,13 @@ function attachBatchHandler() {
         for (const toothNumber of selectedTeeth) {
             try {
                 await submitToothUpdate(toothNumber, values);
-                upsertToothData(toothNumber, values);
-                applyToothVisual(toothNumber);
                 successCount++;
             } catch (error) {
                 failedTeeth.push(toothNumber);
             }
         }
 
-        updateStats();
+        await refreshChart().catch(error => showNotification(error.message, 'error'));
         clearBatchSelection();
         closeBatchModal();
 
@@ -1760,28 +1198,22 @@ async function batchResetSelected() {
         return;
     }
 
-    const resetValues = {
-        condition_type: 'healthy',
-        condition_description: '',
-        treatment_notes: '',
-        treatment_status: 'completed'
-    };
-
     let successCount = 0;
     const failedTeeth = [];
 
     for (const toothNumber of selectedTeeth) {
         try {
-            await submitToothUpdate(toothNumber, resetValues);
-            upsertToothData(toothNumber, resetValues);
-            applyToothVisual(toothNumber);
+            const payload = new FormData(document.getElementById('toothForm'));
+            payload.set('tooth_number', String(toothNumber));
+            const result = await fetch('<?= base_url('odontogram/reset-tooth') ?>', {method: 'POST', body: payload});
+            if (!result.ok || !(await result.json()).success) throw new Error();
             successCount++;
         } catch (error) {
             failedTeeth.push(toothNumber);
         }
     }
 
-    updateStats();
+    await refreshChart().catch(error => showNotification(error.message, 'error'));
     clearBatchSelection();
     closeBatchModal();
 
@@ -1823,7 +1255,7 @@ function resetTooth() {
             }
             return response.json();
         })
-        .then(data => {
+        .then(async data => {
             if (data.csrf_token) {
                 window.refreshCsrfToken(data.csrf_token);
             }
@@ -1837,23 +1269,7 @@ function resetTooth() {
                     }, 600);
                 }
 
-                const existingIndex = odontogramData.findIndex(t => parseInt(t.tooth_number, 10) === parseInt(toothNumber, 10));
-                const healthyEntry = {
-                    tooth_number: toothNumber,
-                    condition_type: 'healthy',
-                    condition_description: '',
-                    treatment_notes: '',
-                    treatment_status: 'completed'
-                };
-
-                if (existingIndex !== -1) {
-                    odontogramData[existingIndex] = healthyEntry;
-                } else {
-                    odontogramData.push(healthyEntry);
-                }
-
-                applyToothVisual(toothNumber);
-                updateStats();
+                await refreshChart();
                 showNotification('Tooth condition removed successfully!', 'success');
                 closeToothModal();
             } else {
@@ -1933,104 +1349,9 @@ function markAllHealthy() {
     }
 }
 
-function printOdontogram() {
-    window.open('<?= base_url('odontogram/' . $patient['id'] . '/print') ?>', '_blank');
-}
-
-function exportData() {
-    const data = {
-        patient: {
-            id: patientId,
-            name: '<?= $patient['first_name'] . ' ' . $patient['last_name'] ?>',
-            patient_id: '<?= $patient['patient_id'] ?>'
-        },
-        odontogram: odontogramData,
-        stats: <?= json_encode($stats) ?>
-    };
-
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `odontogram_${patientId}_${new Date().toISOString().split('T')[0]}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-}
 </script>
-
-
-
-<style>
-#odontogramSvgWrapper svg {
-    width: 100%;
-    height: auto;
-}
-
-#odontogramSvgWrapper text {
-    pointer-events: none;
-    font-family: inherit;
-}
-
-#odontogramSvgWrapper .tooth-hit {
-    outline: none;
-}
-
-#odontogramSvgWrapper .tooth-outline {
-    stroke: #3b82f6;
-    opacity: 0;
-}
-
-#odontogramSvgWrapper .tooth-overlay {
-    pointer-events: none;
-    mix-blend-mode: multiply;
-}
-
-#odontogramSvgWrapper .tooth-group {
-    cursor: pointer;
-}
-
-#odontogramSvgWrapper .tooth-group.is-hover .tooth-outline {
-    opacity: 0.9;
-}
-
-#odontogramSvgWrapper .tooth-group.is-selected .tooth-outline {
-    opacity: 1;
-    stroke: #f97316;
-    stroke-width: 2;
-}
-
-#odontogramSvgWrapper .tooth-group.is-batch-selected .tooth-outline {
-    opacity: 1;
-    stroke: #f59e0b;
-    stroke-width: 2;
-}
-
-/* Animation classes for tooth updates */
-.updating {
-    animation: pulse 1s infinite;
-    opacity: 0.7;
-}
-
-.success {
-    animation: bounce 0.6s ease-in-out;
-    background: linear-gradient(135deg, #10b981, #34d399) !important;
-    border-color: #059669 !important;
-}
-
-@keyframes bounce {
-    0%, 20%, 53%, 80%, 100% {
-        transform: translate3d(0,0,0);
-    }
-    40%, 43% {
-        transform: translate3d(0, -8px, 0);
-    }
-    70% {
-        transform: translate3d(0, -4px, 0);
-    }
-    90% {
-        transform: translate3d(0, -2px, 0);
-    }
-}
-</style>
-
+<?php $chartConditionLabels=[];foreach(array_keys($condition_types) as $key){$chartConditionLabels[$key]=lang('UI.patientCondition'.str_replace(' ','',ucwords(str_replace('_',' ',$key))));} ?>
+<script type="application/json" id="chart-condition-labels"><?= json_encode($chartConditionLabels,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?></script>
+<script type="application/json" id="chart-presentation-labels"><?= json_encode(array_combine(['chartCondition', 'chartSelectCondition', 'chartDescription', 'chartDescriptionHint', 'chartSharedDescriptionHint', 'chartSharedNotesHint', 'chartTreatmentNotes', 'chartTreatmentStatus', 'chartPending', 'chartInProgress', 'chartCompleted', 'chartNeedsAttention', 'chartRemoveStatus', 'chartApply', 'chartTooth', 'chartFdi', 'chartPosition', 'chartNoRecordedConditions', 'chartNoConditionsHelp', 'chartPositionUpperRight', 'chartPositionUpperLeft', 'chartPositionLowerLeft', 'chartPositionLowerRight', 'chartActions', 'chartInteractive', 'chartInstruction', 'chartShowLegend', 'chartHideLegend', 'chartBatchSelect', 'chartBatchOn', 'chartSelected', 'chartExitBatch', 'chartRecordedState', 'chartTotalTeeth', 'chartHealthy', 'chartCavities', 'chartFillings', 'chartCrowns', 'chartExtracted', 'chartRecordActions', 'chartExport', 'chartBulkActions', 'chartResetAll', 'chartMarkHealthy', 'chartConditionRecords', 'chartRecordedConditionsHelp', 'chartApplySelected', 'chartSaving'], array_map(static fn($key)=>lang('Studio.'.$key), ['chartCondition', 'chartSelectCondition', 'chartDescription', 'chartDescriptionHint', 'chartSharedDescriptionHint', 'chartSharedNotesHint', 'chartTreatmentNotes', 'chartTreatmentStatus', 'chartPending', 'chartInProgress', 'chartCompleted', 'chartNeedsAttention', 'chartRemoveStatus', 'chartApply', 'chartTooth', 'chartFdi', 'chartPosition', 'chartNoRecordedConditions', 'chartNoConditionsHelp', 'chartPositionUpperRight', 'chartPositionUpperLeft', 'chartPositionLowerLeft', 'chartPositionLowerRight', 'chartActions', 'chartInteractive', 'chartInstruction', 'chartShowLegend', 'chartHideLegend', 'chartBatchSelect', 'chartBatchOn', 'chartSelected', 'chartExitBatch', 'chartRecordedState', 'chartTotalTeeth', 'chartHealthy', 'chartCavities', 'chartFillings', 'chartCrowns', 'chartExtracted', 'chartRecordActions', 'chartExport', 'chartBulkActions', 'chartResetAll', 'chartMarkHealthy', 'chartConditionRecords', 'chartRecordedConditionsHelp', 'chartApplySelected', 'chartSaving'])),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?></script>
+<script src="<?= base_url('assets/js/studio-chart.js') ?>?v=<?= esc(asset_version('assets/js/studio-chart.js')) ?>" defer></script>
 <?= $this->endSection() ?>

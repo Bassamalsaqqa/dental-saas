@@ -5,6 +5,11 @@ $modalSelectedExaminationId = $examination_id ?? null;
 $modalClinicalProcedureId = $clinical_procedure_id ?? null;
 $modalContextual = !empty($contextual);
 $modalShouldOpen = old('source_modal') === 'appointment_quick_create';
+$modalErrors = is_array(session('errors')) ? session('errors') : [];
+$modalValidation = session('validation');
+if ($modalValidation instanceof \CodeIgniter\Validation\ValidationInterface) {
+    $modalErrors = array_merge($modalErrors, $modalValidation->getErrors());
+}
 $modalFullPageQuery = ['return_to' => $modalReturnTo];
 if (!empty($modalSelectedPatient['id'])) {
     $modalFullPageQuery['patient_id'] = (int) $modalSelectedPatient['id'];
@@ -115,9 +120,18 @@ $modalFullPageHref = base_url('appointment/create?' . http_build_query($modalFul
                 </div>
 
                 <div class="min-h-0 flex-1 space-y-5 overflow-y-auto bg-slate-50/70 p-5">
-                    <?php if (session('error') && $modalShouldOpen): ?>
-                        <div class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                            <?= esc(session('error')) ?>
+                    <?php if ($modalShouldOpen && (session('error') || $modalErrors)): ?>
+                        <div class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700" role="alert">
+                            <?php if (session('error')): ?>
+                                <p class="font-semibold"><?= esc(session('error')) ?></p>
+                            <?php endif; ?>
+                            <?php if ($modalErrors): ?>
+                                <ul class="mt-1 list-disc space-y-1 ps-5">
+                                    <?php foreach ($modalErrors as $message): ?>
+                                        <li><?= esc($message) ?></li>
+                                    <?php endforeach; ?>
+                                </ul>
+                            <?php endif; ?>
                         </div>
                     <?php endif; ?>
 
@@ -130,6 +144,7 @@ $modalFullPageHref = base_url('appointment/create?' . http_build_query($modalFul
                             'provider_id_prefill' => $provider_id_prefill ?? null,
                             'requested_date' => old('appointment_date', $requested_date ?? date('Y-m-d')),
                             'appointment_type_prefill' => old('appointment_type', $appointment_type_prefill ?? ''),
+                            'errors' => $modalShouldOpen ? $modalErrors : [],
                             'field_id_prefix' => 'quick_modal_',
                         ]) ?>
                     </div>

@@ -65,11 +65,55 @@ class FinancePaymentModel extends TenantAwareModel
         return $this->getNetSettledAmount((int) $clinicId, (int) $financeId);
     }
 
+    public function getNetCashPaidTotal(int $clinicId, int $financeId): float
+    {
+        $row = $this->select("SUM(CASE WHEN type = 'payment' THEN amount WHEN type IN ('refund','void') THEN -amount ELSE 0 END) AS total_amount", false)
+            ->where('clinic_id', $clinicId)
+            ->where('finance_id', $financeId)
+            ->get()
+            ->getRow();
+
+        return $row ? max(0.0, floatval($row->total_amount ?? 0)) : 0.0;
+    }
+
     public function hasSettlementEntries(int $clinicId, int $financeId): bool
     {
         return $this->where('clinic_id', $clinicId)
             ->where('finance_id', $financeId)
             ->countAllResults() > 0;
+    }
+
+    public static function receiptRemaining(float $paid, float $reversed): float
+    {
+        // Both inputs are posted two-decimal amounts. Subtract whole cents before comparing caps.
+        return max(0, (int) round($paid * 100) - (int) round($reversed * 100)) / 100;
+    }
+
+    /** Preview from the scoped ledger. The writer rechecks both caps under lock. */
+    public static function reversibleReceipts(array $entries, float $cash): array
+    {
+        if ($cash <= 0) {
+            return [];
+        }
+        $adjustments = [];
+        foreach ($entries as $entry) {
+            if (in_array($entry['type'], ['refund', 'void'], true) && !empty($entry['related_payment_id'])) {
+                $id = (int) $entry['related_payment_id'];
+                $adjustments[$id] = ($adjustments[$id] ?? 0) + (int) round($entry['amount'] * 100);
+            }
+        }
+        $receipts = [];
+        foreach ($entries as $entry) {
+            if ($entry['type'] !== 'payment') {
+                continue;
+            }
+            $id = (int) $entry['id'];
+            $amount = min($cash, self::receiptRemaining((float) $entry['amount'], ($adjustments[$id] ?? 0) / 100));
+            if ($amount > 0) {
+                $receipts[$id] = ['amount' => number_format($amount, 2, '.', ''), 'date' => $entry['payment_date']];
+            }
+        }
+        return $receipts;
     }
 
     public function getRelatedAdjustmentsTotal(int $clinicId, int $paymentId): float

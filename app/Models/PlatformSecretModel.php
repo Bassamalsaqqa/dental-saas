@@ -62,19 +62,44 @@ class PlatformSecretModel extends Model
      */
     public function getSecret(string $secretKey): ?string
     {
+        return $this->readSecret($secretKey, false);
+    }
+
+    /** Null means absent. A configured but unreadable sender cannot establish ownership. */
+    public function webhookSenderId(): ?string
+    {
+        return $this->readSecret('wa_phone_number_id', true);
+    }
+
+    private function readSecret(string $secretKey, bool $strict): ?string
+    {
         $row = $this->where('secret_key', $secretKey)->first();
-        if (!$row || empty($row['secret_encrypted'])) {
+        if ($row === null) {
+            return null;
+        }
+        if (empty($row['secret_encrypted'])) {
+            if ($strict) {
+                throw new \RuntimeException('PLATFORM_SENDER_UNREADABLE');
+            }
             return null;
         }
 
         try {
             $encrypter = \Config\Services::encrypter();
-            return (string) $encrypter->decrypt(base64_decode($row['secret_encrypted']));
+            $ciphertext = base64_decode($row['secret_encrypted'], $strict);
+            if ($strict && $ciphertext === false) {
+                throw new \RuntimeException('PLATFORM_SENDER_UNREADABLE');
+            }
+            $value = (string) $encrypter->decrypt($ciphertext);
+            if ($strict && trim($value) === '') {
+                throw new \RuntimeException('PLATFORM_SENDER_UNREADABLE');
+            }
+            return $value;
         } catch (\Throwable $e) {
-            log_message('error', 'Failed to decrypt platform secret {key}: {message}', [
-                'key' => $secretKey,
-                'message' => $e->getMessage(),
-            ]);
+            log_message('error', 'PLATFORM_SECRET_DECRYPT_FAILED');
+            if ($strict) {
+                throw new \RuntimeException('PLATFORM_SENDER_UNREADABLE');
+            }
             return null;
         }
     }

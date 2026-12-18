@@ -1,6 +1,8 @@
 # Clinical Current State
 
-Last updated: 2026-08-02
+## Treating doctor (2026-12-13)
+
+New examinations, treatments and prescriptions require a clinic doctor even without an appointment or charge. Keep the creator, signer, booked doctor and financial allocation separate. Revalidate visit evidence and clinician eligibility under lock. Audit authorized changes on unlocked, unbilled work and keep procedure attribution in sync. Never infer missing historical attribution.
 
 ## Working Model
 
@@ -46,3 +48,9 @@ New appointment-context Examinations, procedures, and charge lines preserve expl
 5. Broader clinical-document signature coverage beyond Examinations.
 
 Contracts and scenarios are in `refactor/PATIENT_CLINICAL_WORKFLOW_PLAN.md` and `refactor/PRODUCT_WORKFLOW_OPTIMIZATION_ROADMAP.md`.
+
+## Treatment catalog storage correction (deployed in PR22)
+
+The pre-PR22 eight-key ENUM could not store 41 of 43 offered catalog keys. A dedicated forward-only migration `2026-10-29-120000_WidenTreatmentTypeStorage.php` widens only that column to VARCHAR100 while retaining strict catalog validation and historical string bytes. No remapping, autocharge, classification or retrospective write is introduced. The production-schema synthetic clone includes all67 tables/26 foreign keys and actual indexes; zero triggers exist in the inspected production schema. [Exact fail-before/pass-after and43 routed create/edit/read/filter results](ui-evidence/product-ux/treatment-storage.json).
+
+The migration requires standalone DDL, reviewed exact existing metadata, known historical keys and supported indexes. It takes an explicit treatment-table WRITE lock across preservation snapshots and COPY ALTER; reads/writes pause. Local/Hostinger timings are rehearsal measurements, not a downtime promise. Automatic down refuses ENUM narrowing. Prior compatible source may run against the wider string column; preserve it on source rollback. This exact migration was deployed on 2026-10-30; see PROJECT_STATE.md. The evidence above describes its isolated acceptance. Do not rerun it or infer authorization for other schema changes.

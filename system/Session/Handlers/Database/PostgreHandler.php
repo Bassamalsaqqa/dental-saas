@@ -15,12 +15,9 @@ namespace CodeIgniter\Session\Handlers\Database;
 
 use CodeIgniter\Database\BaseBuilder;
 use CodeIgniter\Session\Handlers\DatabaseHandler;
-use ReturnTypeWillChange;
 
 /**
  * Session handler for Postgre
- *
- * @see \CodeIgniter\Session\Handlers\Database\PostgreHandlerTest
  */
 class PostgreHandler extends DatabaseHandler
 {
@@ -59,11 +56,8 @@ class PostgreHandler extends DatabaseHandler
      *
      * @param int $max_lifetime Sessions that have not updated
      *                          for the last max_lifetime seconds will be removed.
-     *
-     * @return false|int Returns the number of deleted sessions on success, or false on failure.
      */
-    #[ReturnTypeWillChange]
-    public function gc($max_lifetime)
+    public function gc($max_lifetime): false|int
     {
         $separator = '\'';
         $interval  = implode($separator, ['', "{$max_lifetime} second", '']);
@@ -76,7 +70,9 @@ class PostgreHandler extends DatabaseHandler
      */
     protected function lockSession(string $sessionID): bool
     {
-        $arg = "hashtext('{$sessionID}')" . ($this->matchIP ? ", hashtext('{$this->ipAddress}')" : '');
+        $arg = 'hashtext(' . $this->db->escape($sessionID) . ')'
+            . ($this->matchIP ? ', hashtext(' . $this->db->escape($this->ipAddress) . ')' : '');
+
         if ($this->db->simpleQuery("SELECT pg_advisory_lock({$arg})") !== false) {
             $this->lock = $arg;
 

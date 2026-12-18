@@ -81,6 +81,8 @@ $routes->group('controlplane', function ($routes) {
         $routes->get('whatsapp', 'ControlPlane\WhatsApp::index');
         $routes->post('whatsapp/send-test', 'ControlPlane\WhatsApp::sendTest');
         $routes->get('settings', 'ControlPlane\Settings::index'); // P5-19
+        $routes->get('settings/appearance', 'StudioThemes::platform');
+        $routes->post('settings/appearance', 'StudioThemes::savePlatform');
         $routes->get('email-templates', static function () {
             return redirect()->to(base_url('controlplane/settings?tab=communications&subtab=email-templates'), 301);
         }); // CP-UX-25-MODULAR
@@ -120,7 +122,6 @@ $routes->group('auth', function ($routes) {
     $routes->get('login', 'Auth::login');
     $routes->post('login', 'Auth::login');
     $routes->get('language/(:segment)', 'Auth::switchLanguage/$1');
-    $routes->get('logout', 'Auth::logout');
     $routes->post('logout', 'Auth::logout');
     $routes->get('forgot-password', 'Auth::forgot_password');
     $routes->post('forgot-password', 'Auth::forgot_password');
@@ -128,8 +129,8 @@ $routes->group('auth', function ($routes) {
     $routes->post('reset-password/(:any)', 'Auth::reset_password/$1');
     $routes->get('change-password', 'Auth::change_password');
     $routes->post('change-password', 'Auth::change_password');
-    $routes->get('activate/(:num)/(:any)', 'Auth::activate/$1/$2');
-    $routes->get('activate/(:num)', 'Auth::activate/$1');
+    $routes->match(['get', 'post'], 'activate/(:num)/(:segment)', 'Auth::activate/$1/$2');
+    $routes->match(['get', 'post'], 'activate/(:num)', 'Auth::activate/$1');
     $routes->get('deactivate/(:num)', 'Auth::deactivate/$1');
     $routes->post('deactivate/(:num)', 'Auth::deactivate/$1');
     $routes->get('create-user', 'Auth::create_user');
@@ -143,7 +144,6 @@ $routes->group('auth', function ($routes) {
 });
 
 // Logout route (outside auth group for easy access)
-$routes->get('logout', 'Auth::logout');
 $routes->post('logout', 'Auth::logout');
 
 // Root entrypoint (auth-aware redirect)
@@ -165,6 +165,7 @@ $routes->group('kiosk', function ($routes) {
     $routes->get('(:segment)/check-in/reset', 'Kiosk::reset/$1');
     $routes->post('(:segment)/unlock', 'Kiosk::unlock/$1');
     $routes->post('(:segment)/lookup', 'Kiosk::lookup/$1');
+    $routes->post('(:segment)/activity', 'Kiosk::activity/$1');
     $routes->post('(:segment)/confirm', 'Kiosk::confirm/$1');
     $routes->post('(:segment)/update-details', 'Kiosk::updateDetails/$1');
     $routes->post('(:segment)/sign-contract', 'Kiosk::signContract/$1');
@@ -178,7 +179,7 @@ $routes->group('clinic', ['filter' => 'auth'], function($routes) {
     $routes->post('select', 'ClinicSelector::processSelect');
     $routes->get('no-clinic', 'ClinicSelector::noClinic');
     $routes->post('switch', 'ClinicSelector::switchClinic');
-    $routes->get('switch/(:num)', 'ClinicSelector::switch/$1');
+    $routes->post('switch/(:num)', 'ClinicSelector::switchClinic/$1');
 });
 
 // --------------------------------------------------------------------
@@ -201,6 +202,9 @@ $routes->group('app-api/v1', ['filter' => 'apphttps'], function ($routes) {
     $routes->group('', ['filter' => ['appauth', 'apptenant', 'appsubscription']], function ($routes) {
         $routes->get('patients', 'AppApi\V1\Patients::index', ['filter' => 'apppermission:patients,view']);
         $routes->get('patients/(:num)', 'AppApi\V1\Patients::show/$1', ['filter' => 'apppermission:patients,view']);
+        foreach (['appointments', 'examinations', 'treatments'] as $section) {
+            $routes->get('patients/(:num)/history/' . $section, 'AppApi\V1\Patients::history/$1/' . $section, ['filter' => 'apppermission:patients,view']);
+        }
     });
 });
 
@@ -288,8 +292,8 @@ $routes->group('examination', ['filter' => ['auth', 'tenant', 'subscription']], 
     $routes->post('(:num)/complete', 'Examination::complete/$1', ['filter' => 'permission:examinations,edit']);
     $routes->post('(:num)/clinical-note/sign', 'Examination::signClinicalNote/$1', ['filter' => 'permission:examinations,edit']);
     $routes->post('(:num)/clinical-note/addendum', 'Examination::addClinicalNoteAddendum/$1', ['filter' => 'permission:examinations,edit']);
-    $routes->get('(:num)/print', 'Examination::print/$1', ['filter' => 'permission:examinations,view']);
-    $routes->get('(:num)/duplicate', 'Examination::duplicate/$1', ['filter' => 'permission:examinations,create']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Examination::print/$1', ['filter' => 'permission:examinations,view']);
+    $routes->match(['get', 'post'], '(:num)/duplicate', 'Examination::duplicate/$1', ['filter' => 'permission:examinations,create']);
     $routes->delete('(:num)/delete', 'Examination::delete/$1', ['filter' => 'permission:examinations,delete']);
     $routes->post('update-tooth-condition', 'Examination::updateToothCondition', ['filter' => 'permission:examinations,edit']);
     $routes->get('(:num)/data', 'Examination::getExaminationData/$1', ['filter' => 'permission:examinations,view']);
@@ -312,8 +316,8 @@ $routes->group('examinations', ['filter' => ['auth', 'tenant', 'subscription']],
     $routes->post('(:num)/complete', 'Examination::complete/$1', ['filter' => 'permission:examinations,edit']);
     $routes->post('(:num)/clinical-note/sign', 'Examination::signClinicalNote/$1', ['filter' => 'permission:examinations,edit']);
     $routes->post('(:num)/clinical-note/addendum', 'Examination::addClinicalNoteAddendum/$1', ['filter' => 'permission:examinations,edit']);
-    $routes->get('(:num)/print', 'Examination::print/$1', ['filter' => 'permission:examinations,view']);
-    $routes->get('(:num)/duplicate', 'Examination::duplicate/$1', ['filter' => 'permission:examinations,create']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Examination::print/$1', ['filter' => 'permission:examinations,view']);
+    $routes->match(['get', 'post'], '(:num)/duplicate', 'Examination::duplicate/$1', ['filter' => 'permission:examinations,create']);
     $routes->delete('(:num)/delete', 'Examination::delete/$1', ['filter' => 'permission:examinations,delete']);
     $routes->post('update-tooth-condition', 'Examination::updateToothCondition', ['filter' => 'permission:examinations,edit']);
     $routes->get('(:num)/data', 'Examination::getExaminationData/$1', ['filter' => 'permission:examinations,view']);
@@ -333,10 +337,10 @@ $routes->group('odontogram', ['filter' => ['auth', 'tenant', 'subscription']], f
     $routes->get('(:num)/data', 'Odontogram::getOdontogramData/$1', ['filter' => 'permission:patients,view']);
     $routes->get('(:num)/preview-svg', 'Odontogram::previewSvg/$1', ['filter' => 'permission:patients,view']);
     $routes->post('reset-tooth', 'Odontogram::resetTooth', ['filter' => 'permission:patients,edit']);
-    $routes->get('(:num)/export', 'Odontogram::export/$1', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)/print', 'Odontogram::print/$1', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)/pdf', 'Odontogram::pdf/$1', ['filter' => 'permission:patients,view']);
-    $routes->get('(:num)/download-pdf', 'Odontogram::downloadPdf/$1', ['filter' => 'permission:patients,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/export', 'Odontogram::export/$1', ['filter' => 'permission:patients,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Odontogram::print/$1', ['filter' => 'permission:patients,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/pdf', 'Odontogram::pdf/$1', ['filter' => 'permission:patients,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/download-pdf', 'Odontogram::downloadPdf/$1', ['filter' => 'permission:patients,view']);
 });
 
 // Finance routes
@@ -347,15 +351,32 @@ $routes->group('finance', ['filter' => ['auth', 'tenant', 'subscription']], func
     $routes->post('store', 'Finance::store', ['filter' => 'permission:finance,create']);
     $routes->get('expenses/create', 'Finance::createExpense', ['filter' => 'permission:finance,create']);
     $routes->post('expenses/store', 'Finance::storeExpense', ['filter' => 'permission:finance,create']);
+    $routes->get('employees', 'Finance::employees', ['filter' => 'permission:finance,edit']);
+    $routes->post('employees', 'Finance::createEmployee', ['filter' => 'permission:finance,edit']);
+    $routes->post('employees/(:num)/status', 'Finance::setEmployeeStatus/$1', ['filter' => 'permission:finance,edit']);
     $routes->get('reports', 'Finance::reports', ['filter' => 'permission:finance,reports']);
     $routes->get('transfers', 'Finance::transfers', ['filter' => 'permission:finance,view']);
     $routes->post('transfers/store', 'Finance::storeTransfer', ['filter' => 'permission:finance,create']);
+    $routes->get('statements', 'Finance::statements', ['filter' => 'permission:finance,view']);
+    $routes->get('statements/print', 'Finance::printStatement', ['filter' => 'permission:finance,view']);
+    $routes->get('statements/export', 'Finance::exportStatement', ['filter' => 'permission:finance,export']);
     $routes->get('payables', 'Finance::payables', ['filter' => 'permission:finance,view']);
-    $routes->get('(:num)/invoice', 'Finance::generateInvoice/$1', ['filter' => 'permission:finance,view']);
+    // Operational corrections are also fail-closed behind InvoiceCorrections::enabled.
+    $routes->get('(:num)/corrections', 'InvoiceCorrections::index/$1', ['filter' => 'permission:finance,view']);
+    $routes->post('(:num)/corrections/preview', 'InvoiceCorrections::preview/$1', ['filter' => 'permission:finance,edit']);
+    $routes->post('(:num)/corrections/approve', 'InvoiceCorrections::approve/$1', ['filter' => 'permission:finance,approve_corrections']);
+    $routes->post('(:num)/corrections/issue', 'InvoiceCorrections::issue/$1', ['filter' => 'permission:finance,edit']);
+    $routes->post('(:num)/corrections/link-replacement', 'InvoiceCorrections::linkReplacement/$1', ['filter' => 'permission:finance,edit']);
+    $routes->get('corrections/(:num)', 'InvoiceCorrections::show/$1', ['filter' => 'permission:finance,view']);
+    $routes->post('corrections/(:num)/allocate', 'InvoiceCorrections::allocate/$1', ['filter' => 'permission:finance,edit']);
+    $routes->post('corrections/(:num)/applications/(:num)/return', 'InvoiceCorrections::returnApplication/$1/$2', ['filter' => 'permission:finance,edit']);
+    $routes->post('(:num)/invoice/print', 'Finance::generateInvoice/$1', ['filter' => 'permission:finance,view']);
+    $routes->match(['GET', 'HEAD'], '(:num)/invoice', 'Finance::generateInvoice/$1', ['filter' => 'permission:finance,view']);
     $routes->get('(:num)', 'Finance::show/$1', ['filter' => 'permission:finance,view']);
     $routes->get('(:num)/edit', 'Finance::edit/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/update', 'Finance::update/$1', ['filter' => 'permission:finance,edit']);
     $routes->delete('(:num)', 'Finance::delete/$1', ['filter' => 'permission:finance,delete']);
+    $routes->get('settlement-context', 'Finance::settlementContext', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/mark-paid', 'Finance::markAsPaid/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/payments', 'Finance::addInvoicePayment/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('(:num)/payments/refund', 'Finance::refundInvoicePayment/$1', ['filter' => 'permission:finance,edit']);
@@ -366,10 +387,14 @@ $routes->group('finance', ['filter' => ['auth', 'tenant', 'subscription']], func
     $routes->get('payouts', 'Finance::providerPayouts', ['filter' => 'permission:finance,view']);
     $routes->post('payouts/data', 'Finance::getProviderPayoutsData', ['filter' => 'permission:finance,view']);
     $routes->post('payouts/(:num)/payments', 'Finance::addProviderPayoutPayment/$1', ['filter' => 'permission:finance,edit']);
+    $routes->post('payouts/review-scope', 'Finance::validatePayoutReviewScope', ['filter' => 'permission:finance,view']);
+    $routes->post('payouts/(:num)/prepare', 'Finance::payoutReview/$1/prepare', ['filter' => 'permission:finance,edit']);
+    $routes->post('payouts/(:num)/verify', 'Finance::payoutReview/$1/verify', ['filter' => 'permission:finance,edit']);
+    $routes->post('payouts/(:num)/reviewed', 'Finance::payoutReview/$1/reviewed', ['filter' => 'permission:finance,edit']);
     $routes->post('payouts/(:num)/mark-paid', 'Finance::markProviderPayoutPaid/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('getFinancesData', 'Finance::getFinancesData', ['filter' => 'permission:finance,view']);
     $routes->get('getFinancesData', 'Finance::getFinancesData', ['filter' => 'permission:finance,view']);
-    $routes->get('export', 'Finance::export', ['filter' => 'permission:finance,export']);
+    $routes->post('export', 'Finance::export', ['filter' => 'permission:finance,export']);
     $routes->post('bulk-mark-paid', 'Finance::bulkMarkAsPaid', ['filter' => 'permission:finance,edit']);
     $routes->post('bulk-delete', 'Finance::bulkDelete', ['filter' => 'permission:finance,delete']);
 });
@@ -380,7 +405,7 @@ $routes->group('appointment', ['filter' => ['auth', 'tenant', 'subscription']], 
     $routes->get('create', 'Appointment::create', ['filter' => 'permission:appointments,create']);
     $routes->post('store', 'Appointment::store', ['filter' => 'permission:appointments,create']);
     $routes->get('calendar', 'Appointment::calendar', ['filter' => 'permission:appointments,calendar']);
-    $routes->get('(:num)/print', 'Appointment::print/$1', ['filter' => 'permission:appointments,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Appointment::print/$1', ['filter' => 'permission:appointments,view']);
     $routes->get('(:num)', 'Appointment::show/$1', ['filter' => 'permission:appointments,view']);
     $routes->get('(:num)/edit', 'Appointment::edit/$1', ['filter' => 'permission:appointments,edit']);
     $routes->post('(:num)/update', 'Appointment::update/$1', ['filter' => 'permission:appointments,edit']);
@@ -389,6 +414,7 @@ $routes->group('appointment', ['filter' => ['auth', 'tenant', 'subscription']], 
     $routes->post('(:num)/complete', 'Appointment::complete/$1', ['filter' => 'permission:appointments,edit']);
     $routes->post('(:num)/cancel', 'Appointment::cancel/$1', ['filter' => 'permission:appointments,edit']);
     $routes->post('(:num)/transition', 'Appointment::transition/$1', ['filter' => 'permission:appointments,edit']);
+    $routes->post('(:num)/contact-attempt', 'Appointment::contactAttempt/$1', ['filter' => 'permission:appointments,edit']);
     $routes->get('available-time-slots', 'Appointment::getAvailableTimeSlots', ['filter' => 'permission:appointments,view']);
     $routes->get('calendar-events', 'Appointment::getCalendarEvents', ['filter' => 'permission:appointments,view']);
     $routes->get('loadMoreAppointments', 'Appointment::loadMoreAppointments', ['filter' => 'permission:appointments,view']);
@@ -400,7 +426,7 @@ $routes->group('appointments', ['filter' => ['auth', 'tenant', 'subscription']],
     $routes->get('create', 'Appointment::create', ['filter' => 'permission:appointments,create']);
     $routes->post('store', 'Appointment::store', ['filter' => 'permission:appointments,create']);
     $routes->get('calendar', 'Appointment::calendar', ['filter' => 'permission:appointments,calendar']);
-    $routes->get('(:num)/print', 'Appointment::print/$1', ['filter' => 'permission:appointments,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Appointment::print/$1', ['filter' => 'permission:appointments,view']);
     $routes->get('(:num)', 'Appointment::show/$1', ['filter' => 'permission:appointments,view']);
     $routes->get('(:num)/edit', 'Appointment::edit/$1', ['filter' => 'permission:appointments,edit']);
     $routes->post('(:num)/update', 'Appointment::update/$1', ['filter' => 'permission:appointments,edit']);
@@ -409,6 +435,7 @@ $routes->group('appointments', ['filter' => ['auth', 'tenant', 'subscription']],
     $routes->post('(:num)/complete', 'Appointment::complete/$1', ['filter' => 'permission:appointments,edit']);
     $routes->post('(:num)/cancel', 'Appointment::cancel/$1', ['filter' => 'permission:appointments,edit']);
     $routes->post('(:num)/transition', 'Appointment::transition/$1', ['filter' => 'permission:appointments,edit']);
+    $routes->post('(:num)/contact-attempt', 'Appointment::contactAttempt/$1', ['filter' => 'permission:appointments,edit']);
     $routes->get('available-time-slots', 'Appointment::getAvailableTimeSlots', ['filter' => 'permission:appointments,view']);
     $routes->get('calendar-events', 'Appointment::getCalendarEvents', ['filter' => 'permission:appointments,view']);
     $routes->get('loadMoreAppointments', 'Appointment::loadMoreAppointments', ['filter' => 'permission:appointments,view']);
@@ -419,7 +446,7 @@ $routes->group('treatment', ['filter' => ['auth', 'tenant', 'subscription']], fu
     $routes->get('/', 'Treatment::index', ['filter' => 'permission:treatments,view']);
     $routes->get('create', 'Treatment::create', ['filter' => 'permission:treatments,create']);
     $routes->post('store', 'Treatment::store', ['filter' => 'permission:treatments,create']);
-    $routes->get('(:num)/print', 'Treatment::print/$1', ['filter' => 'permission:treatments,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Treatment::print/$1', ['filter' => 'permission:treatments,view']);
     $routes->get('(:num)', 'Treatment::show/$1', ['filter' => 'permission:treatments,view']);
     $routes->get('(:num)/edit', 'Treatment::edit/$1', ['filter' => 'permission:treatments,edit']);
     $routes->post('(:num)/update', 'Treatment::update/$1', ['filter' => 'permission:treatments,edit']);
@@ -438,7 +465,7 @@ $routes->group('treatments', ['filter' => ['auth', 'tenant', 'subscription']], f
     $routes->get('/', 'Treatment::index', ['filter' => 'permission:treatments,view']);
     $routes->get('create', 'Treatment::create', ['filter' => 'permission:treatments,create']);
     $routes->post('store', 'Treatment::store', ['filter' => 'permission:treatments,create']);
-    $routes->get('(:num)/print', 'Treatment::print/$1', ['filter' => 'permission:treatments,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Treatment::print/$1', ['filter' => 'permission:treatments,view']);
     $routes->get('(:num)', 'Treatment::show/$1', ['filter' => 'permission:treatments,view']);
     $routes->get('(:num)/edit', 'Treatment::edit/$1', ['filter' => 'permission:treatments,edit']);
     $routes->post('(:num)/update', 'Treatment::update/$1', ['filter' => 'permission:treatments,edit']);
@@ -461,7 +488,7 @@ $routes->group('prescription', ['filter' => ['auth', 'tenant', 'subscription']],
     $routes->get('get-prescriptions', 'Prescription::getPrescriptionsData', ['filter' => 'permission:prescriptions,view']);
     $routes->post('get-prescriptions', 'Prescription::getPrescriptionsData', ['filter' => 'permission:prescriptions,view']);
     $routes->post('remove/(:num)', 'Prescription::delete/$1', ['filter' => 'permission:prescriptions,delete']);
-    $routes->get('(:num)/print', 'Prescription::print/$1', ['filter' => 'permission:prescriptions,print']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Prescription::print/$1', ['filter' => 'permission:prescriptions,print']);
     $routes->get('(:num)/edit', 'Prescription::edit/$1', ['filter' => 'permission:prescriptions,edit']);
     $routes->post('(:num)/update', 'Prescription::update/$1', ['filter' => 'permission:prescriptions,edit']);
     $routes->delete('(:num)', 'Prescription::delete/$1', ['filter' => 'permission:prescriptions,delete']);
@@ -475,7 +502,7 @@ $routes->group('prescriptions', ['filter' => ['auth', 'tenant', 'subscription']]
     $routes->get('/', 'Prescription::index', ['filter' => 'permission:prescriptions,view']);
     $routes->get('create', 'Prescription::create', ['filter' => 'permission:prescriptions,create']);
     $routes->post('store', 'Prescription::store', ['filter' => 'permission:prescriptions,create']);
-    $routes->get('(:num)/print', 'Prescription::print/$1', ['filter' => 'permission:prescriptions,print']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Prescription::print/$1', ['filter' => 'permission:prescriptions,print']);
     $routes->get('(:num)', 'Prescription::show/$1', ['filter' => 'permission:prescriptions,view']);
     $routes->get('(:num)/edit', 'Prescription::edit/$1', ['filter' => 'permission:prescriptions,edit']);
     $routes->post('(:num)/update', 'Prescription::update/$1', ['filter' => 'permission:prescriptions,edit']);
@@ -511,7 +538,7 @@ $routes->group('inventory', ['filter' => ['auth', 'tenant', 'subscription']], fu
     $routes->post('suppliers/quick-create', 'Inventory::quickCreateSupplier', ['filter' => 'permission:inventory,edit']);
     $routes->get('usage-history', 'Inventory::usageHistory', ['filter' => 'permission:inventory,view']);
     $routes->get('usage-details/(:num)', 'Inventory::usageDetails/$1', ['filter' => 'permission:inventory,view']);
-    $routes->get('usage-print/(:num)', 'Inventory::usagePrint/$1', ['filter' => 'permission:inventory,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], 'usage-print/(:num)', 'Inventory::usagePrint/$1', ['filter' => 'permission:inventory,view']);
 
     // Server-side processing routes
     $routes->post('getInventoryData', 'Inventory::getInventoryData', ['filter' => 'permission:inventory,view']);
@@ -550,6 +577,8 @@ $routes->group('users', ['filter' => ['auth', 'tenant', 'subscription']], functi
     $routes->get('stats', 'Users::getUserStats', ['filter' => 'permission:users,view']);
     $routes->get('(:num)', 'Users::show/$1', ['filter' => 'permission:users,view']);
     $routes->get('(:num)/edit', 'Users::edit/$1', ['filter' => 'permission:users,edit']);
+    $routes->post('(:num)/doctor', 'Users::manageDoctor/$1', ['filter' => 'permission:users,edit']);
+    $routes->post('(:num)/employee', 'Users::linkEmployee/$1', ['filter' => 'permission:users,edit']);
     $routes->post('(:num)/update', 'Users::update/$1', ['filter' => 'permission:users,edit']);
     $routes->post('(:num)/inline-update', 'Users::inlineUpdate/$1', ['filter' => 'permission:users,edit']);
     $routes->post('(:num)/inline-update-role', 'Users::inlineUpdateRole/$1', ['filter' => 'permission:users,edit']);
@@ -572,7 +601,6 @@ $routes->group('roles', ['filter' => ['auth', 'tenant', 'subscription']], functi
     $routes->get('create', 'RoleController::create', ['filter' => 'permission:users,create']);
     $routes->post('store', 'RoleController::store', ['filter' => 'permission:users,create']);
     $routes->get('stats', 'RoleController::stats', ['filter' => 'permission:users,view']);
-    $routes->get('sync', 'RoleController::sync', ['filter' => 'permission:users,edit']);
     $routes->get('(:num)', 'RoleController::show/$1', ['filter' => 'permission:users,view']);
     $routes->get('(:num)/edit', 'RoleController::edit/$1', ['filter' => 'permission:users,edit']);
     $routes->post('(:num)/update', 'RoleController::update/$1', ['filter' => 'permission:users,edit']);
@@ -586,7 +614,7 @@ $routes->group('controlplane/roles', ['filter' => ['auth', 'controlplane']], fun
     $routes->get('create', 'RoleController::create');
     $routes->post('store', 'RoleController::store');
     $routes->get('stats', 'RoleController::stats');
-    $routes->get('sync', 'RoleController::sync');
+    $routes->post('sync', 'SyncController::sync');
     $routes->get('(:num)', 'RoleController::show/$1');
     $routes->get('(:num)/edit', 'RoleController::edit/$1');
     $routes->post('(:num)/update', 'RoleController::update/$1');
@@ -622,6 +650,7 @@ $routes->group('', ['filter' => ['auth', 'tenant', 'subscription']], function ($
 
 // File routes (Tenant Plane)
 $routes->group('file', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
+    $routes->get('preview/(:num)/(thumbnail|preview)', 'FileController::preview/$1/$2');
     $routes->get('download/(:num)', 'FileController::download/$1');
     $routes->get('inline/(:num)', 'FileController::inline/$1');
 });
@@ -636,12 +665,17 @@ $routes->group('profile', ['filter' => ['auth', 'tenant', 'subscription']], func
 
 // Settings routes (Tenant Plane)
 $routes->group('settings', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
+    $routes->get('appearance', 'StudioThemes::tenant', ['filter'=>'permission:settings,view']);
+    $routes->post('appearance', 'StudioThemes::saveTenant', ['filter'=>'permission:settings,edit']);
     $routes->get('/', 'Settings::index', ['filter' => 'permission:settings,view']);
     $routes->post('update', 'Settings::update', ['filter' => 'permission:settings,edit']);
     $routes->post('updateClinic', 'Settings::updateClinic', ['filter' => 'permission:settings,edit']);
     $routes->post('updateSystem', 'Settings::updateSystem', ['filter' => 'permission:settings,edit']);
     $routes->post('updateWorkingHours', 'Settings::updateWorkingHours', ['filter' => 'permission:settings,edit']);
+    $routes->post('rooms', 'Settings::updateRoom', ['filter' => 'permission:settings,edit']);
     $routes->post('update-provider-schedule', 'Settings::updateProviderSchedule', ['filter' => 'permission:settings,edit']);
+    $routes->get('preview-schedule-impact', 'Settings::scheduleImpactEntry', ['filter' => 'permission:settings,edit']);
+    $routes->post('save-schedule', 'Settings::saveSchedule', ['filter' => 'permission:settings,edit']);
     $routes->post('preview-schedule-impact', 'Settings::previewScheduleImpact', ['filter' => 'permission:settings,edit']);
     $routes->post('apply-schedule-impact', 'Settings::applyScheduleImpact', ['filter' => 'permission:settings,edit']);
     $routes->get('schedule-impact-recheck', 'Settings::scheduleImpactReport', ['filter' => 'permission:settings,view']);
@@ -686,18 +720,16 @@ $routes->post('language/switch', 'Settings::switchLanguage', ['filter' => ['auth
 
 // RBAC Sync routes (Control Plane)
 $routes->group('rbac', ['filter' => 'controlplane'], function ($routes) {
-    $routes->get('sync', 'SyncController::sync');
+    $routes->post('sync', 'SyncController::sync');
     $routes->get('status', 'SyncController::status');
-    $routes->get('init', 'SyncController::init');
-    $routes->get('setup', function () {
-        return view('rbac/setup');
-    });
+    $routes->post('init', 'SyncController::init');
+    $routes->get('setup', 'SyncController::setup');
 });
 
 
 // API routes (Tenant Plane)
 $routes->group('api', function ($routes) {
-    $routes->get('session-token', 'Api\\Auth::sessionToken', ['filter' => ['auth', 'tenant', 'subscription']]);
+    $routes->match(['get', 'head', 'post'], 'session-token', 'Api\\Auth::sessionToken');
 
     // First-party session search (web Select2 controls)
     $routes->group('search', ['filter' => ['appauth', 'sessionsearch', 'appsubscription']], static function ($routes) {

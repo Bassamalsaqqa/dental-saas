@@ -4,6 +4,14 @@ namespace App\Models;
 
 class ClinicalChargeLineModel extends TenantAwareModel
 {
+    public const OPEN_STATUSES = ['planned', 'accepted', 'completed'];
+
+    public static function isOpen(array $line): bool
+    {
+        return in_array($line['status'] ?? null, self::OPEN_STATUSES, true)
+            && array_key_exists('finance_id', $line) && $line['finance_id'] === null;
+    }
+
     protected $table = 'clinical_charge_lines';
     protected $primaryKey = 'id';
     protected $useAutoIncrement = true;
@@ -129,7 +137,7 @@ class ClinicalChargeLineModel extends TenantAwareModel
             if (array_key_exists($status, $summary)) {
                 $summary[$status] += $amount;
             }
-            if (!in_array($status, ['invoiced', 'voided'], true)) {
+            if (self::isOpen($row)) {
                 $summary['open_net_production'] += $amount;
             }
         }
@@ -137,13 +145,8 @@ class ClinicalChargeLineModel extends TenantAwareModel
         return $summary;
     }
 
-    protected function normalizeChargeLine(array $data): array
+    public static function pricing(array $row): array
     {
-        if (!isset($data['data']) || !is_array($data['data'])) {
-            return $data;
-        }
-
-        $row = &$data['data'];
         $quantity = max(0.01, (float) ($row['quantity'] ?? 1));
         $unitPrice = max(0, (float) ($row['unit_price'] ?? 0));
         $gross = array_key_exists('gross_amount', $row)
@@ -154,13 +157,25 @@ class ClinicalChargeLineModel extends TenantAwareModel
         $tax = max(0, (float) ($row['tax_amount'] ?? 0));
         $net = max(0, $gross - $discount - $adjustment + $tax);
 
-        $row['quantity'] = number_format($quantity, 2, '.', '');
-        $row['unit_price'] = number_format($unitPrice, 2, '.', '');
-        $row['gross_amount'] = number_format($gross, 2, '.', '');
-        $row['discount_amount'] = number_format($discount, 2, '.', '');
-        $row['adjustment_amount'] = number_format($adjustment, 2, '.', '');
-        $row['tax_amount'] = number_format($tax, 2, '.', '');
-        $row['net_production_amount'] = number_format($net, 2, '.', '');
+        $pricing['quantity'] = number_format($quantity, 2, '.', '');
+        $pricing['unit_price'] = number_format($unitPrice, 2, '.', '');
+        $pricing['gross_amount'] = number_format($gross, 2, '.', '');
+        $pricing['discount_amount'] = number_format($discount, 2, '.', '');
+        $pricing['adjustment_amount'] = number_format($adjustment, 2, '.', '');
+        $pricing['tax_amount'] = number_format($tax, 2, '.', '');
+        $pricing['net_production_amount'] = number_format($net, 2, '.', '');
+
+        return $pricing;
+    }
+
+    protected function normalizeChargeLine(array $data): array
+    {
+        if (!isset($data['data']) || !is_array($data['data'])) {
+            return $data;
+        }
+
+        $row = &$data['data'];
+        $row = self::pricing($row) + $row;
 
         if (empty($row['charge_date'])) {
             $row['charge_date'] = date('Y-m-d');

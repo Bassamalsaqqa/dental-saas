@@ -26,81 +26,119 @@ class NotificationService
         $this->planGuard = new PlanGuard();
     }
 
-        /**
-         * Retry a failed/blocked notification (Governance Layer)
-         * 
-         * @param int $notificationId
-         * @param int $actorUserId
-         * @param int $clinicId Context check
-         * @return array Result of enqueue
-         * @throws \RuntimeException
-         */
-        public function retryNotification(int $notificationId, int $actorUserId, int $clinicId): array
-        {
-            $original = $this->notificationModel->find($notificationId);
-    
-            if (!$original) {
-                throw new \RuntimeException("Notification not found.");
+    public function retryNotification(int $notificationId, int $actorUserId, int $clinicId): array
+    {
+        $original = $this->notificationModel->find($notificationId);
+        if (!$original || (int) $original['clinic_id'] !== $clinicId) {
+            throw new \RuntimeException('Notification not found.');
+        }
+        if ($original['channel_type'] !== 'whatsapp') {
+            $this->assertRetryStatus($original);
+            return $this->enqueue(...$this->retryArguments($original, $actorUserId));
+        }
+
+        // Serialize retries of this parent. A later failure is retried from its own ledger row.
+        $db = \Config\Database::connect();
+        if ($db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
+            throw new \RuntimeException('Cannot start notification retry.');
+        }
+        try {
+            $table = $db->escapeIdentifiers($db->prefixTable('notifications'));
+            $original = $db->query("SELECT * FROM $table WHERE clinic_id = ? AND id = ? AND channel_type = 'whatsapp' FOR UPDATE",
+                [$clinicId, $notificationId])->getRowArray();
+            if (!$original || $db->table('notifications')->where([
+                'clinic_id' => $clinicId, 'parent_notification_id' => $notificationId,
+            ])->countAllResults()) {
+                throw new \RuntimeException('Notification unavailable or already retried.');
             }
-    
-            // Tenant Context Check
-            if ($original['clinic_id'] != $clinicId) {
-                throw new \RuntimeException("Access Denied: Cross-clinic retry attempt.");
+            $attempt = $db->table('notification_attempts')->where([
+                'clinic_id' => $clinicId, 'notification_id' => $notificationId, 'channel_type' => 'whatsapp',
+            ])->orderBy('id', 'DESC')->get(1)->getRowArray();
+            if ($attempt && $attempt['next_retry_at'] !== null && $attempt['next_retry_at'] > date('Y-m-d H:i:s')) {
+                throw new \RuntimeException('Retry is not due yet.');
             }
-    
-            // Status Check (Allowed: failed, blocked)
-            if (!in_array($original['status'], ['failed', 'blocked'])) {
-                throw new \RuntimeException("Cannot retry notification with status: " . $original['status']);
+            $this->assertRetryStatus($original);
+            try {
+                $this->reserve($clinicId, 'whatsapp', 1);
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $denial) {
+                // PlanGuard records standing, feature and quota denials before any charge or insert.
+                if ($db->transStatus() && $db->transCommit()) {
+                    throw $denial;
+                }
+                throw new \RuntimeException('Unable to persist notification denial.', 0, $denial);
             }
-    
-            // Prepare Recipients
-            $recipients = [[
+            $result = $this->recordRecipients(...$this->retryArguments($original, $actorUserId));
+            if (count($result['notification_ids']) !== 1 || !$db->transStatus() || !$db->transCommit()) {
+                throw new \RuntimeException('Unable to record notification retry.');
+            }
+            return $result;
+        } catch (\Throwable $error) {
+            if ($db->transDepth > 0) {
+                $db->transRollback();
+            }
+            throw $error;
+        }
+    }
+
+    private function assertRetryStatus(array $original): void
+    {
+        if (!in_array($original['status'], ['failed', 'blocked'], true)) {
+            throw new \RuntimeException('Cannot retry notification with status: ' . $original['status']);
+        }
+    }
+
+    private function retryArguments(array $original, int $actorUserId): array
+    {
+        return [
+            (int) $original['clinic_id'],
+            $original['channel_type'],
+            [[
                 'type' => $original['recipient_type'],
                 'id' => $original['recipient_id'],
-                'address' => $original['recipient_address']
-            ]];
-    
-            // Prepare Payload
-            $payload = json_decode($original['payload_json'], true);
-    
-            // Enqueue (This will create new row, validate again, and set status)
-            // We need to pass parent_notification_id. 
-            // I need to modify enqueue to accept parent_notification_id first?
-            // Or I can update the row after insert?
-            // Enqueue is strict. Let's update enqueue signature to accept optional parentId.
-            
-            return $this->enqueue(
-                $clinicId,
-                $original['channel_type'],
-                $recipients,
-                $payload,
-                $actorUserId,
-                null, // jobAuditId
-                $notificationId // parentNotificationId
-            );
+                'address' => $original['recipient_address'],
+            ]],
+            json_decode($original['payload_json'], true, flags: JSON_THROW_ON_ERROR),
+            $actorUserId,
+            null,
+            (int) $original['id'],
+        ];
+    }
+
+    private function reserve(int $clinicId, string $channelType, int $count): void
+    {
+        if ($clinicId <= 0) {
+            throw new \InvalidArgumentException('NotificationService: clinicId is required.');
         }
-    
-        /**
-         * Enqueue a notification (Governance Layer - No Sending)
-         * 
-         * @param int $clinicId
-         * @param string $channelType 'email'|'sms'|'whatsapp'
-         * @param array $recipients Array of ['type' => 'user|patient|external', 'id' => int, 'address' => string]
-         * @param array $payload Content payload
-         * @param int|null $initiatedByUserId
-         * @param int|null $jobAuditId
-         * @param int|null $parentNotificationId
-         * @return array Summary of operations
-         */
-        public function enqueue(
-            int $clinicId,
-            string $channelType,
-            array $recipients,
-            array $payload,
-            ?int $initiatedByUserId = null,
-            ?int $jobAuditId = null,
-            ?int $parentNotificationId = null
-        ): array {        $result = [
+        $this->planGuard->assertFeature($clinicId, "notifications.{$channelType}.enabled");
+        // Monthly usage is charged once per recipient when enqueued, including manual retries.
+        $this->planGuard->assertQuota($clinicId, "notifications_{$channelType}", $count);
+    }
+
+    public function enqueue(
+        int $clinicId,
+        string $channelType,
+        array $recipients,
+        array $payload,
+        ?int $initiatedByUserId = null,
+        ?int $jobAuditId = null,
+        ?int $parentNotificationId = null
+    ): array {
+        $this->reserve($clinicId, $channelType, count($recipients));
+        return $this->recordRecipients(
+            $clinicId, $channelType, $recipients, $payload, $initiatedByUserId, $jobAuditId, $parentNotificationId
+        );
+    }
+
+    private function recordRecipients(
+        int $clinicId,
+        string $channelType,
+        array $recipients,
+        array $payload,
+        ?int $initiatedByUserId,
+        ?int $jobAuditId,
+        ?int $parentNotificationId
+    ): array {
+        $result = [
             'total' => 0,
             'pending' => 0,
             'blocked' => 0,
@@ -108,26 +146,8 @@ class NotificationService
             'notification_ids' => []
         ];
 
-        // 1. Fail Closed / Basic Validation
-        if (!$clinicId) {
-            throw new \InvalidArgumentException("NotificationService: clinicId is required.");
-        }
-
-        // Plan Enforcement (Feature)
-        $this->planGuard->assertFeature($clinicId, "notifications.{$channelType}.enabled");
-        
-        // Plan Enforcement (Quota)
-        // We verify quota here but increment only? Or increment here?
-        // "optional quota: assertQuota($clinicId,'notifications_email', count(recipients))"
-        // If we increment here, we count "attempts". If we increment at dispatch, we count "sends".
-        // Usually, SaaS charges for *attempts* or *enqueued* items if they consume storage/resources.
-        // Let's increment here for simplicity and immediate feedback.
-        // Note: assertQuota increments.
-        $metricKey = "notifications_{$channelType}";
-        $this->planGuard->assertQuota($clinicId, $metricKey, count($recipients));
-
         // 2. Load Channel Registry
-        $channel = $this->channelModel->where('clinic_id', $clinicId)
+        $channel = $this->channelModel->withoutTenantScope()->where('clinic_id', $clinicId)
                                       ->where('channel_type', $channelType)
                                       ->first();
 
@@ -167,7 +187,8 @@ class NotificationService
                     }
                 } elseif ($type === 'patient') {
                     // Check if patient belongs to clinic
-                    $patient = $this->patientModel->findByClinic($clinicId, $id);
+                    $patient = (is_int($id) || is_string($id)) && preg_match('/^[1-9][0-9]*$/D', (string) $id)
+                        ? $this->patientModel->withoutTenantScope()->where('clinic_id', $clinicId)->find($id) : null;
                     if (!$patient) {
                         $status = 'blocked';
                         $reason = 'RECIPIENT_PATIENT_NOT_FOUND';
@@ -203,7 +224,7 @@ class NotificationService
                 $result[$status]++;
             } else {
                 $result['failed']++;
-                log_message('error', 'Failed to write notification ledger: ' . json_encode($this->notificationModel->errors()));
+                log_message('error', 'NOTIFICATION_LEDGER_INSERT_FAILED');
             }
         }
 

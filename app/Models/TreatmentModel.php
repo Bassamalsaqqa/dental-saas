@@ -32,6 +32,7 @@ class TreatmentModel extends TenantAwareModel
         'completion_date',
         'end_date',
         'created_by',
+        'treating_user_id', 'treating_name_snapshot', 'source_schedule_revision',
         'created_at',
         'updated_at',
         'deleted_at'
@@ -108,46 +109,34 @@ class TreatmentModel extends TenantAwareModel
 
     public function countTreatmentsByClinic($clinicId, $searchValue = null, $status = null, $type = null)
     {
-        $builder = $this->join('patients', 'patients.id = treatments.patient_id', 'left')
-                        ->where('treatments.clinic_id', $clinicId);
-
-        if (!empty($searchValue)) {
-            $builder->groupStart()
-                ->like('patients.first_name', $searchValue)
-                ->orLike('patients.last_name', $searchValue)
-                ->orLike('patients.phone', $searchValue)
-                ->orLike('treatments.treatment_type', $searchValue)
-                ->orLike('treatments.status', $searchValue)
-                ->orLike('treatments.treatment_description', $searchValue)
-                ->groupEnd();
-        }
-
-        if ($status) {
-            $builder->where('treatments.status', $status);
-        }
-
-        if ($type) {
-            $builder->where('treatments.treatment_type', $type);
-        }
-
-        return $builder->countAllResults();
+        return $this->filteredTreatments($clinicId, $searchValue, $status, $type)->countAllResults();
     }
 
-    public function getTreatmentsByClinic($clinicId, $limit = 10, $offset = 0, $searchValue = null, $status = null, $type = null, $orderColumn = 'treatments.start_date', $orderDir = 'desc')
+    private function filteredTreatments($clinicId, $searchValue, $status, $type)
     {
-        $builder = $this->select('treatments.*, patients.first_name, patients.last_name, patients.phone, patients.gender, patients.patient_id as patient_number')
-                        ->join('patients', 'patients.id = treatments.patient_id', 'left')
+        $builder = $this->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = treatments.clinic_id')
+                        ->where('patients.deleted_at', null)
+                        ->where('treatments.deleted_at', null)
                         ->where('treatments.clinic_id', $clinicId);
 
-        if (!empty($searchValue)) {
+        $searchValue = trim((string) $searchValue);
+        if ($searchValue !== '') {
+            $types = array_filter(array_keys(TreatmentCatalog::all()), static fn($key) =>
+                mb_stripos(TreatmentCatalog::displayName($key), $searchValue) !== false);
+            $fullName = $this->db->DBDriver === 'SQLite3'
+                ? "TRIM(COALESCE(patients.first_name, '') || ' ' || COALESCE(patients.last_name, ''))"
+                : "TRIM(CONCAT_WS(' ', patients.first_name, patients.last_name))";
             $builder->groupStart()
-                ->like('patients.first_name', $searchValue)
-                ->orLike('patients.last_name', $searchValue)
+                ->like(new \CodeIgniter\Database\RawSql($fullName), $searchValue)
+                ->orLike('patients.patient_id', $searchValue)
                 ->orLike('patients.phone', $searchValue)
                 ->orLike('treatments.treatment_type', $searchValue)
                 ->orLike('treatments.status', $searchValue)
-                ->orLike('treatments.treatment_description', $searchValue)
-                ->groupEnd();
+                ->orLike('treatments.treatment_description', $searchValue);
+            if ($types) {
+                $builder->orWhereIn('treatments.treatment_type', array_values($types));
+            }
+            $builder->groupEnd();
         }
 
         if ($status) {
@@ -158,6 +147,13 @@ class TreatmentModel extends TenantAwareModel
             $builder->where('treatments.treatment_type', $type);
         }
 
+        return $builder;
+    }
+
+    public function getTreatmentsByClinic($clinicId, $limit = 100, $offset = 0, $searchValue = null, $status = null, $type = null, $orderColumn = 'treatments.start_date', $orderDir = 'desc')
+    {
+        $builder = $this->filteredTreatments($clinicId, $searchValue, $status, $type)
+            ->select('treatments.*, patients.patient_id as patient_number, patients.first_name, patients.last_name, patients.phone, patients.gender, patients.patient_id as patient_number');
         return $builder->orderBy($orderColumn, $orderDir)
             ->limit($limit, $offset)
             ->findAll();
@@ -166,24 +162,20 @@ class TreatmentModel extends TenantAwareModel
     public function getTreatmentStatsByClinic($clinicId)
     {
         try {
-            $base = $this->db->table('treatments')
-                ->where('clinic_id', $clinicId);
-
-            $monthStart = date('Y-m-01');
-            $monthEnd = date('Y-m-t');
-
-            return [
-                'total' => (clone $base)->countAllResults(),
-                'active' => (clone $base)->where('status', 'active')->countAllResults(),
-                'completed' => (clone $base)->where('status', 'completed')->countAllResults(),
-                'cancelled' => (clone $base)->where('status', 'cancelled')->countAllResults(),
-                'on_hold' => (clone $base)->where('status', 'on_hold')->countAllResults(),
-                'monthly_treatments' => (clone $base)->where('start_date >=', $monthStart)->where('start_date <=', $monthEnd)->countAllResults(),
-                'active_treatments' => (clone $base)->where('status', 'active')->countAllResults(),
-                'completed_treatments' => (clone $base)->where('status', 'completed')->countAllResults(),
-            ];
+            if ((int)$clinicId <= 0) { throw new \DomainException('Active clinic required.'); }
+            $row = $this->db->table($this->table)->select("COUNT(*) AS total,
+                COALESCE(SUM(status='active'),0) AS active,
+                COALESCE(SUM(status='completed'),0) AS completed,
+                COALESCE(SUM(status='cancelled'),0) AS cancelled,
+                COALESCE(SUM(status='on_hold'),0) AS on_hold,
+                COALESCE(SUM(start_date >= " . $this->db->escape(date('Y-m-01')) . " AND start_date <= " . $this->db->escape(date('Y-m-t')) . "),0) AS monthly_treatments", false)
+                ->where('clinic_id', (int)$clinicId)->get()->getRowArray();
+            $stats = array_map('intval', $row);
+            $stats['active_treatments'] = $stats['active'];
+            $stats['completed_treatments'] = $stats['completed'];
+            return $stats;
         } catch (\Exception $e) {
-            log_message('error', 'Treatment stats error: ' . $e->getMessage());
+            log_message('error', 'CLINIC_TREATMENT_STATS_FAILED');
             return [
                 'total' => 0,
                 'active' => 0,
@@ -207,7 +199,7 @@ class TreatmentModel extends TenantAwareModel
 
     public function getTreatmentsWithPatientInfo()
     {
-        return $this->select('treatments.*, patients.first_name, patients.last_name, patients.phone, patients.email')
+        return $this->select('treatments.*, patients.patient_id as patient_number, patients.first_name, patients.last_name, patients.phone, patients.email')
                     ->join('patients', 'patients.id = treatments.patient_id')
                     ->where('patients.clinic_id = treatments.clinic_id') // Join guard
                     ->orderBy('treatments.created_at', 'DESC')
@@ -216,8 +208,8 @@ class TreatmentModel extends TenantAwareModel
 
     public function getTreatmentWithPatientInfo($id)
     {
-        return $this->select('treatments.*, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as doctor_first_name, users.last_name as doctor_last_name')
-                    ->join('patients', 'patients.id = treatments.patient_id')
+        return $this->select('treatments.*, patients.patient_id as patient_number, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as creator_first_name, users.last_name as creator_last_name')
+                    ->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = treatments.clinic_id')
                     ->join('users', 'users.id = treatments.created_by', 'left')
                     ->where('treatments.id', $id)
                     ->first();
@@ -225,11 +217,13 @@ class TreatmentModel extends TenantAwareModel
 
     public function getTreatmentWithPatientInfoByClinic($clinicId, $id)
     {
-        return $this->select('treatments.*, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as doctor_first_name, users.last_name as doctor_last_name')
+        return $this->select('treatments.*, patients.patient_id as patient_number, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as creator_first_name, users.last_name as creator_last_name')
                     ->join('patients', 'patients.id = treatments.patient_id')
                     ->join('users', 'users.id = treatments.created_by', 'left')
                     ->where('treatments.clinic_id', $clinicId)
                     ->where('patients.clinic_id', $clinicId)
+                    ->where('treatments.deleted_at', null)
+                    ->where('patients.deleted_at', null)
                     ->where('treatments.id', $id)
                     ->first();
     }
@@ -276,7 +270,7 @@ class TreatmentModel extends TenantAwareModel
                 'completed_treatments' => $this->where('status', 'completed')->countAllResults(),
             ];
         } catch (\Exception $e) {
-            log_message('error', 'Treatment stats error: ' . $e->getMessage());
+            log_message('error', 'TREATMENT_STATS_FAILED');
             return [
                 'total' => 0,
                 'active' => 0,
@@ -344,7 +338,7 @@ class TreatmentModel extends TenantAwareModel
     public function searchTreatments($searchTerm)
     {
         return $this->select('treatments.*, patients.first_name, patients.last_name')
-                    ->join('patients', 'patients.id = treatments.patient_id')
+                    ->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = treatments.clinic_id')
                     ->groupStart()
                         ->like('treatments.treatment_description', $searchTerm)
                         ->orLike('treatments.treatment_type', $searchTerm)

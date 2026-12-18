@@ -1,28 +1,6 @@
-<?= $this->extend('layouts/main_auth') ?>
-
+<?= $this->extend('layouts/studio') ?>
 <?php
-function getFDINumber($universalNumber) {
-    $fdiMap = [
-        1 => '11', 2 => '12', 3 => '13', 4 => '14', 5 => '15', 6 => '16', 7 => '17', 8 => '18',
-        9 => '21', 10 => '22', 11 => '23', 12 => '24', 13 => '25', 14 => '26', 15 => '27', 16 => '28',
-        17 => '31', 18 => '32', 19 => '33', 20 => '34', 21 => '35', 22 => '36', 23 => '37', 24 => '38',
-        25 => '41', 26 => '42', 27 => '43', 28 => '44', 29 => '45', 30 => '46', 31 => '47', 32 => '48'
-    ];
-
-    return $fdiMap[$universalNumber] ?? $universalNumber;
-}
-
-function loadInlinePatientHistoryOdontogramSvg(): string
-{
-    $svgPath = APPPATH . 'Views/odontogram/odontogram.svg';
-    if (!is_file($svgPath)) {
-        return '';
-    }
-
-    $svgContent = preg_replace('/<\?xml.*?\?>/i', '', (string) file_get_contents($svgPath), 1);
-    return $svgContent === '' ? '' : $svgContent;
-}
-
+use App\Services\ChartEvidence;
 $isRtl = !empty($is_rtl);
 $fullName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? ''));
 $patientHeroThemeClass = 'patient-hero-card-neutral';
@@ -35,355 +13,96 @@ if ($patientGenderValue === 'female') {
     $patientHeroThemeClass = 'patient-hero-card-male';
     $patientAvatarIconClass = 'fas fa-person';
 }
-$selectedSnapshotRows = array_values($selected_snapshot['snapshot_rows'] ?? []);
-$selectedAffectedRows = array_values($selected_snapshot['affected_rows'] ?? []);
-$historySvg = loadInlinePatientHistoryOdontogramSvg();
+// A malformed saved document must not become an apparently healthy empty preview.
+$historyPreviewRows = ChartEvidence::history((string) ($selected_snapshot['snapshot_json'] ?? ''));
+$explicitHealthyTeeth = [];
+$selectedAffectedRows = [];
+foreach ($historyPreviewRows ?? [] as $fact) {
+    if ($fact['condition_type'] === 'healthy') {
+        $explicitHealthyTeeth[] = (int) $fact['tooth_number'];
+    } else {
+        $selectedAffectedRows[] = $fact;
+    }
+}
+$historySvg = $historyPreviewRows ? ChartEvidence::template() : '';
 $sourceLabelMap = [
     'examination' => lang('UI.patientSnapshotSourceExamination'),
     'contract' => lang('UI.patientSnapshotSourceContract'),
     'manual' => lang('UI.patientSnapshotSourceManual'),
 ];
-$conditionLabelMap = [
-    'healthy' => lang('UI.patientHealthy'),
-    'cavity' => 'Cavity',
-    'filling' => 'Filling',
-    'crown' => 'Crown',
-    'root_canal' => 'Root Canal',
-    'extracted' => 'Extracted',
-    'implant' => 'Implant',
-    'bridge' => 'Bridge',
-    'partial_denture' => 'Partial Denture',
-    'full_denture' => 'Full Denture',
-];
-?>
-
+$conditionLabelMap = ChartEvidence::labels();
+helper('asset'); ?>
+<?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-chart-history.css') ?>?v=<?= esc(asset_version('assets/css/studio-chart-history.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
-<div class="mx-auto w-full max-w-none px-2 py-6 sm:px-3 sm:py-8 xl:px-4 2xl:px-5">
-    <div class="space-y-6">
-        <section class="patient-hero-card <?= esc($patientHeroThemeClass) ?> rounded-[28px] border border-slate-200 text-white">
-            <div class="flex flex-col gap-5 p-6 sm:p-8 xl:flex-row xl:items-center xl:justify-between">
-                <div class="space-y-3">
-                    <div class="flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-blue-100/85">
-                        <span><?= esc(lang('UI.patientDetailsTitle')) ?></span>
-                        <span class="h-1 w-1 rounded-full bg-blue-200/70"></span>
-                        <span><?= esc(lang('UI.patientChartHistoryPageTitle')) ?></span>
-                    </div>
-                    <div class="space-y-2">
-                        <h1 class="text-3xl font-extrabold tracking-tight text-white sm:text-4xl"><?= esc($fullName) ?></h1>
-                        <p class="max-w-3xl text-sm leading-7 text-blue-100/90"><?= esc(lang('UI.patientChartHistoryPageHelp')) ?></p>
-                    </div>
-                </div>
-                <div class="flex flex-wrap gap-3">
-                    <a href="<?= workflow_back('patient/' . $patient['id']) ?>" class="inline-flex items-center gap-2 rounded-xl bg-white/12 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/18">
-                        <i class="<?= esc($patientAvatarIconClass) ?>"></i>
-                        <span><?= esc(lang('UI.backToPatient')) ?></span>
-                    </a>
-                    <a href="<?= base_url('odontogram/' . $patient['id'] . '') ?>" class="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 transition hover:bg-slate-100">
-                        <i class="fas fa-tooth text-cyan-700"></i>
-                        <span><?= esc(lang('UI.patientOpenFullChart')) ?></span>
-                    </a>
-                </div>
-            </div>
-        </section>
-
-        <div class="grid gap-6 xl:grid-cols-[minmax(320px,0.9fr)_minmax(0,1.4fr)]">
-            <aside class="rounded-3xl border border-slate-200 bg-white shadow-[0_22px_55px_-42px_rgba(15,23,42,0.30)]">
-                <div class="border-b border-slate-200 bg-gradient-to-r from-slate-50 to-cyan-50/70 px-5 py-4">
-                    <h2 class="text-lg font-bold text-slate-900"><?= esc(lang('UI.patientChartHistoryListTitle')) ?></h2>
-                    <p class="mt-1 text-sm text-slate-500"><?= esc(lang('UI.patientChartHistoryListHelp')) ?></p>
-                </div>
-                <div class="max-h-[calc(100vh-18rem)] space-y-3 overflow-y-auto p-4">
-                    <?php if (!empty($odontogram_snapshots)): ?>
-                        <?php foreach ($odontogram_snapshots as $snapshot): ?>
-                            <?php
-                            $isSelected = !empty($selected_snapshot) && (int) ($selected_snapshot['id'] ?? 0) === (int) ($snapshot['id'] ?? 0);
-                            $sourceLabel = $sourceLabelMap[$snapshot['source_type'] ?? ''] ?? lang('UI.patientSnapshotSourceUnknown');
-                            ?>
-                            <a href="<?= base_url('patient/' . $patient['id'] . '/odontogram-versions/' . $snapshot['id']) ?>"
-                               class="block rounded-2xl border px-4 py-4 transition <?= $isSelected ? 'border-cyan-300 bg-cyan-50 shadow-[0_18px_35px_-28px_rgba(8,145,178,0.35)]' : 'border-slate-200 bg-white hover:border-cyan-200 hover:bg-slate-50' ?>">
-                                <div class="flex items-start justify-between gap-3">
-                                    <span class="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-600"><?= esc($sourceLabel) ?></span>
-                                    <span class="text-[11px] font-semibold text-slate-400"><?= esc(!empty($snapshot['created_at']) ? formatDateTime($snapshot['created_at']) : '--') ?></span>
-                                </div>
-                                <?php if (!empty($snapshot['label'])): ?>
-                                    <p class="mt-3 text-sm font-semibold text-slate-900"><?= esc($snapshot['label']) ?></p>
-                                <?php endif; ?>
-                                <p class="mt-2 text-sm text-slate-600"><?= esc(lang('UI.patientSnapshotTeethAffected', ['count' => (int) ($snapshot['affected_count'] ?? 0)])) ?></p>
-                                <?php if (!empty($snapshot['creator_name'])): ?>
-                                    <p class="mt-1 text-xs text-slate-400"><?= esc(lang('UI.patientSnapshotCapturedBy', ['name' => $snapshot['creator_name']])) ?></p>
-                                <?php endif; ?>
-                            </a>
-                        <?php endforeach; ?>
-                    <?php else: ?>
-                        <div class="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-5 py-8 text-center">
-                            <i class="fas fa-clock-rotate-left text-2xl text-slate-300"></i>
-                            <p class="mt-3 text-sm text-slate-500"><?= esc(lang('UI.patientNoChartSnapshots')) ?></p>
-                        </div>
-                    <?php endif; ?>
-                </div>
-            </aside>
-
-            <section class="space-y-5">
-                <div class="rounded-3xl border border-slate-200 bg-white shadow-[0_22px_55px_-42px_rgba(15,23,42,0.30)]">
-                    <div class="border-b border-slate-200 bg-gradient-to-r from-slate-50 to-blue-50/70 px-5 py-4">
-                        <div class="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                            <div>
-                                <h2 class="text-lg font-bold text-slate-900"><?= esc(lang('UI.patientChartHistoryDetailTitle')) ?></h2>
-                                <p class="mt-1 text-sm text-slate-500"><?= esc(lang('UI.patientChartHistoryDetailHelp')) ?></p>
-                            </div>
-                            <?php if (!empty($selected_snapshot['source_url'])): ?>
-                                <a href="<?= esc($selected_snapshot['source_url']) ?>" class="inline-flex items-center gap-2 rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-200">
-                                    <i class="fas fa-arrow-up-right-from-square"></i>
-                                    <span><?= esc(lang('UI.patientChartHistoryOpenSource')) ?></span>
-                                </a>
-                            <?php endif; ?>
-                        </div>
-                    </div>
-
-                    <?php if (!empty($selected_snapshot)): ?>
-                        <?php $selectedSourceLabel = $sourceLabelMap[$selected_snapshot['source_type'] ?? ''] ?? lang('UI.patientSnapshotSourceUnknown'); ?>
-                        <div class="space-y-5 p-5">
-                            <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                                <div class="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
-                                    <p class="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400"><?= esc(lang('UI.patientSnapshotReferenceLabel')) ?></p>
-                                    <p class="mt-2 text-sm font-semibold text-slate-900"><?= esc($selected_snapshot['label'] ?? ('#' . (int) $selected_snapshot['id'])) ?></p>
-                                </div>
-                                <div class="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
-                                    <p class="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400"><?= esc(lang('UI.patientStatus')) ?></p>
-                                    <p class="mt-2 text-sm font-semibold text-slate-900"><?= esc($selectedSourceLabel) ?></p>
-                                </div>
-                                <div class="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
-                                    <p class="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400"><?= esc(lang('UI.patientChartHistoryTitle')) ?></p>
-                                    <p class="mt-2 text-sm font-semibold text-slate-900"><?= esc(lang('UI.patientSnapshotTeethAffected', ['count' => (int) ($selected_snapshot['affected_count'] ?? 0)])) ?></p>
-                                </div>
-                                <div class="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
-                                    <p class="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400"><?= esc(lang('UI.patientCreatedBy')) ?></p>
-                                    <p class="mt-2 text-sm font-semibold text-slate-900"><?= esc($selected_snapshot['creator_name'] ?? lang('UI.patientUnknownDoctor')) ?></p>
-                                </div>
-                            </div>
-
-                            <div class="rounded-[28px] border border-slate-200 bg-gradient-to-b from-white to-slate-50 px-5 py-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]">
-                                <div class="flex items-center justify-between gap-4">
-                                    <div>
-                                        <h3 class="text-base font-bold text-slate-900"><?= esc(lang('UI.patientCurrentOdontogramTitle')) ?></h3>
-                                        <p class="mt-1 text-sm text-slate-500"><?= esc(lang('UI.patientSnapshotCapturedOn', ['date' => !empty($selected_snapshot['created_at']) ? formatDateTime($selected_snapshot['created_at']) : '--'])) ?></p>
-                                    </div>
-                                    <a href="<?= base_url('patient/' . $patient['id'] . '/odontogram-versions/' . $selected_snapshot['id']) ?>" class="inline-flex items-center gap-2 rounded-xl bg-cyan-50 px-4 py-2 text-sm font-semibold text-cyan-700 transition hover:bg-cyan-100">
-                                        <i class="fas fa-eye"></i>
-                                        <span><?= esc(lang('UI.patientChartHistoryOpenSelected')) ?></span>
-                                    </a>
-                                </div>
-                                <div class="patient-history-preview-shell mt-5">
-                                    <?php if (!empty($historySvg)): ?>
-                                        <div id="patientHistoryOdontogramPreview" class="patient-history-odontogram-svg"><?= $historySvg ?></div>
-                                    <?php else: ?>
-                                        <div class="patient-history-preview-empty">
-                                            <i class="fas fa-tooth"></i>
-                                            <p><?= esc(lang('UI.patientNoOdontogramPreview')) ?></p>
-                                        </div>
-                                    <?php endif; ?>
-                                </div>
-                            </div>
-
-                            <div class="rounded-3xl border border-slate-200 bg-white">
-                                <div class="border-b border-slate-200 px-5 py-4">
-                                    <h3 class="text-base font-bold text-slate-900"><?= esc(lang('UI.patientSnapshotAffectedTeethTitle')) ?></h3>
-                                    <p class="mt-1 text-sm text-slate-500"><?= esc(lang('UI.patientSnapshotAffectedTeethHelp')) ?></p>
-                                </div>
-                                <?php if (!empty($selectedAffectedRows)): ?>
-                                    <div class="overflow-x-auto">
-                                        <table class="min-w-full divide-y divide-slate-200 text-sm">
-                                            <thead class="bg-slate-50">
-                                                <tr>
-                                                    <th class="px-5 py-3 text-start font-semibold text-slate-500">#</th>
-                                                    <th class="px-5 py-3 text-start font-semibold text-slate-500">FDI</th>
-                                                    <th class="px-5 py-3 text-start font-semibold text-slate-500"><?= esc(lang('UI.patientSnapshotConditionLabel')) ?></th>
-                                                    <th class="px-5 py-3 text-start font-semibold text-slate-500"><?= esc(lang('UI.patientNotesTitle')) ?></th>
-                                                </tr>
-                                            </thead>
-                                            <tbody class="divide-y divide-slate-100 bg-white">
-                                                <?php foreach ($selectedAffectedRows as $affectedRow): ?>
-                                                    <?php
-                                                    $conditionType = (string) ($affectedRow['condition_type'] ?? 'healthy');
-                                                    $conditionLabel = $conditionLabelMap[$conditionType] ?? ucwords(str_replace('_', ' ', $conditionType));
-                                                    $conditionDescription = trim((string) ($affectedRow['condition_description'] ?? ''));
-                                                    $statusText = trim((string) ($affectedRow['treatment_status'] ?? ''));
-                                                    $detailText = $conditionDescription !== '' ? $conditionDescription : ($statusText !== '' ? ucwords(str_replace('_', ' ', $statusText)) : '—');
-                                                    ?>
-                                                    <tr>
-                                                        <td class="px-5 py-3 font-semibold text-slate-900"><?= esc((string) ($affectedRow['tooth_number'] ?? '--')) ?></td>
-                                                        <td class="px-5 py-3 text-slate-600"><?= esc((string) getFDINumber((int) ($affectedRow['tooth_number'] ?? 0))) ?></td>
-                                                        <td class="px-5 py-3 text-slate-700"><?= esc($conditionLabel) ?></td>
-                                                        <td class="px-5 py-3 text-slate-500"><?= esc($detailText) ?></td>
-                                                    </tr>
-                                                <?php endforeach; ?>
-                                            </tbody>
-                                        </table>
-                                    </div>
-                                <?php else: ?>
-                                    <div class="px-5 py-8 text-center text-sm text-slate-500">
-                                        <?= esc(lang('UI.patientSnapshotNoAffectedTeeth')) ?>
-                                    </div>
-                                <?php endif; ?>
-                            </div>
-                        </div>
-                    <?php else: ?>
-                        <div class="px-5 py-10 text-center">
-                            <i class="fas fa-clock-rotate-left text-3xl text-slate-300"></i>
-                            <p class="mt-3 text-sm text-slate-500"><?= esc(lang('UI.patientChartHistoryNoSelection')) ?></p>
-                        </div>
-                    <?php endif; ?>
-                </div>
-            </section>
-        </div>
-    </div>
-</div>
-
-<style>
-    .patient-hero-card {
-        position: relative;
-        --hero-angle: 135deg;
-        --hero-start: #0f3f90;
-        --hero-mid: #1656c1;
-        --hero-end: #0f7cc1;
-        background: linear-gradient(var(--hero-angle), var(--hero-start) 0%, var(--hero-mid) 58%, var(--hero-end) 100%);
-        box-shadow: 0 28px 70px -44px rgba(15, 23, 42, 0.75);
-    }
-
-    .patient-hero-card-male {
-        --hero-start: #0f3f90;
-        --hero-mid: #1656c1;
-        --hero-end: #0f7cc1;
-    }
-
-    .patient-hero-card-female {
-        --hero-start: #8a245a;
-        --hero-mid: #c03579;
-        --hero-end: #7c3aed;
-    }
-
-    .patient-hero-card-neutral {
-        --hero-start: #334155;
-        --hero-mid: #2563eb;
-        --hero-end: #0f766e;
-    }
-
-    .patient-history-preview-shell {
-        border: 1px solid #dbe4ef;
-        border-radius: 1.5rem;
-        background: linear-gradient(180deg, #ffffff, #f8fbff);
-        padding: 1.25rem;
-        min-height: 340px;
-    }
-
-    .patient-history-odontogram-svg {
-        width: 100%;
-        overflow: hidden;
-    }
-
-    .patient-history-odontogram-svg svg {
-        width: 100%;
-        height: auto;
-        display: block;
-    }
-
-    .patient-history-odontogram-svg .tooth-overlay {
-        mix-blend-mode: multiply;
-        pointer-events: none;
-    }
-
-    .patient-history-preview-empty {
-        display: flex;
-        min-height: 280px;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 0.75rem;
-        border: 1px dashed #cbd5e1;
-        border-radius: 1rem;
-        color: #64748b;
-        background: #f8fafc;
-    }
-</style>
-
+<div class="chart-history"><header class="chart-history-heading"><div><h1><?= esc(lang('UI.patientChartHistoryPageTitle')) ?></h1><p><?= esc($fullName) ?> · <?= esc($patient['patient_id']??'') ?></p></div><nav><a class="button secondary" href="<?= workflow_back('patient/'.$patient['id']) ?>"><?= esc(lang('UI.backToPatient')) ?></a><a class="button primary" href="<?= base_url('odontogram/'.$patient['id']) ?>"><?= esc(lang('UI.patientOpenFullChart')) ?></a></nav></header><p class="chart-history-help"><?= esc(lang('UI.patientChartHistoryPageHelp')) ?></p>
+<div class="chart-history-layout"><aside class="chart-history-list"><header><h2><?= esc(lang('UI.patientChartHistoryListTitle')) ?></h2><p><?= esc(lang('UI.patientChartHistoryListHelp')) ?></p></header><nav aria-label="<?= esc(lang('UI.patientChartHistoryListTitle'),'attr') ?>">
+<?php if(!empty($odontogram_snapshots)): ?><?php foreach($odontogram_snapshots as $snapshot):$isSelected=!empty($selected_snapshot)&&(int)($selected_snapshot['id']??0)===(int)($snapshot['id']??0);$sourceLabel=$sourceLabelMap[$snapshot['source_type']??'']??lang('UI.patientSnapshotSourceUnknown'); ?>
+<a href="<?= base_url('patient/'.$patient['id'].'/odontogram-versions/'.$snapshot['id']) ?>" <?= $isSelected?'aria-current="page"':'' ?>><div><strong><?= esc($sourceLabel) ?></strong><time><?= esc(!empty($snapshot['created_at'])?formatDateTime($snapshot['created_at']):'--') ?></time></div><?php if(!empty($snapshot['label'])): ?><h3><?= esc($snapshot['label']) ?></h3><?php endif; ?><p><?= esc(!empty($snapshot['chart_invalid']) ? lang('Studio.historyPreviewWarning') : lang('UI.patientSnapshotTeethAffected',['count'=>(int)($snapshot['affected_count']??0)])) ?></p><?php if(!empty($snapshot['creator_name'])): ?><small><?= esc(lang('UI.patientSnapshotCapturedBy',['name'=>$snapshot['creator_name']])) ?></small><?php endif; ?></a>
+<?php endforeach; ?><?php else: ?><p class="chart-history-empty"><?= esc(lang('UI.patientNoChartSnapshots')) ?></p><?php endif; ?></nav></aside>
+<section class="chart-history-detail"><header><div><h2><?= esc(lang('UI.patientChartHistoryDetailTitle')) ?></h2><p><?= esc(lang('UI.patientChartHistoryDetailHelp')) ?></p></div><?php if(!empty($selected_snapshot['source_url'])): ?><a class="button secondary" href="<?= esc($selected_snapshot['source_url']) ?>"><?= esc(lang('UI.patientChartHistoryOpenSource')) ?></a><?php endif; ?></header>
+<?php if(!empty($selected_snapshot)):$selectedSourceLabel=$sourceLabelMap[$selected_snapshot['source_type']??'']??lang('UI.patientSnapshotSourceUnknown'); ?>
+<dl class="chart-history-context"><div><dt><?= esc(lang('UI.patientSnapshotReferenceLabel')) ?></dt><dd><?= esc($selected_snapshot['label']??('#'.(int)$selected_snapshot['id'])) ?></dd></div><div><dt><?= esc(lang('UI.patientStatus')) ?></dt><dd><?= esc($selectedSourceLabel) ?></dd></div><div><dt><?= esc(lang('UI.patientChartHistoryTitle')) ?></dt><dd><?= esc($historyPreviewRows === null ? lang('Studio.historyPreviewWarning') : lang('UI.patientSnapshotTeethAffected', ['count'=>count($selectedAffectedRows)])) ?></dd></div><div><dt><?= esc(lang('UI.patientCreatedBy')) ?></dt><dd><?= esc($selected_snapshot['creator_name']??lang('UI.patientUnknownDoctor')) ?></dd></div></dl>
+<section class="chart-history-preview"><header><div><h3><?= esc(lang('Studio.historyChartTitle')) ?></h3><p><?= esc(lang('UI.patientSnapshotCapturedOn',['date'=>!empty($selected_snapshot['created_at'])?formatDateTime($selected_snapshot['created_at']):'--'])) ?></p></div><a class="button secondary" href="<?= base_url('patient/'.$patient['id'].'/odontogram-versions/'.$selected_snapshot['id']) ?>"><?= esc(lang('UI.patientChartHistoryOpenSelected')) ?></a></header><p id="patientHistoryPreviewUnavailable" class="chart-history-warning" role="status"><?= esc(lang($historyPreviewRows === [] ? 'Studio.historyNoRecordedTeeth' : 'Studio.historyPreviewWarning')) ?></p><p id="patientHistoryRecordedScope" class="chart-history-help" hidden><?= esc(lang('Studio.historyRecordedScope')) ?></p><div class="patient-history-preview-shell"><?php if(!empty($historySvg)): ?><div id="patientHistoryOdontogramPreview" hidden dir="ltr" class="patient-history-odontogram-svg"><?= $historySvg ?></div><?php else: ?><p class="chart-history-empty"><?= esc(lang('UI.patientNoOdontogramPreview')) ?></p><?php endif; ?></div></section>
+<?php if ($explicitHealthyTeeth !== []): ?><section id="patientHistoryHealthyFindings" class="chart-history-help"><h3><?= esc(lang('Studio.historyRecordedHealthyTeeth')) ?></h3><p><?php foreach ($explicitHealthyTeeth as $index => $tooth): ?><?= $index ? ' · ' : '' ?><?= esc((string) $tooth) ?> (FDI <?= esc((string) ChartEvidence::secondary($tooth)) ?>)<?php endforeach; ?></p></section><?php endif; ?>
+<section class="chart-history-affected"><h3><?= esc(lang('UI.patientSnapshotAffectedTeethTitle')) ?></h3><p><?= esc(lang('UI.patientSnapshotAffectedTeethHelp')) ?></p>
+<?php if(!empty($selectedAffectedRows)): ?><table class="studio-grid chart-history-table" data-grid-widths="10,12,28,50" aria-label="<?= esc(lang('UI.patientSnapshotAffectedTeethTitle'),'attr') ?>"><thead><tr><th scope="col">#</th><th scope="col">FDI</th><th scope="col"><?= esc(lang('UI.patientSnapshotConditionLabel')) ?></th><th scope="col"><?= esc(lang('UI.patientNotesTitle')) ?></th></tr></thead><tbody>
+<?php foreach($selectedAffectedRows as $affectedRow):$conditionType=(string)($affectedRow['condition_type']??'');$conditionLabel=$conditionLabelMap[$conditionType]??ucwords(str_replace('_',' ',$conditionType));$conditionDescription=trim((string)($affectedRow['condition_description']??''));$statusText=trim((string)($affectedRow['treatment_status']??''));$detailText=$conditionDescription!==''?$conditionDescription:($statusText!==''?ucwords(str_replace('_',' ',$statusText)):'—'); ?><tr><td><?= esc((string)($affectedRow['tooth_number']??'--')) ?></td><td><?= esc((string)ChartEvidence::secondary((int)($affectedRow['tooth_number']??0))) ?></td><td><?= esc($conditionLabel) ?></td><td><?= nl2br(esc($detailText)) ?><br><?= nl2br(esc($affectedRow['treatment_notes'] ?? '')) ?></td></tr><?php endforeach; ?></tbody></table><?php else: ?><p class="chart-history-empty"><?= esc(lang($historyPreviewRows === null ? 'Studio.historyPreviewWarning' : 'UI.patientSnapshotNoAffectedTeeth')) ?></p><?php endif; ?></section>
+<?php else: ?><p class="chart-history-empty"><?= esc(lang('UI.patientChartHistoryNoSelection')) ?></p><?php endif; ?></section></div></div>
+<?= $this->endSection() ?>
+<?= $this->section('scripts') ?>
 <script>
-    const patientHistorySnapshotData = <?= json_encode($selectedSnapshotRows, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
+    const patientHistorySnapshotData = <?= json_encode($historyPreviewRows, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 
     document.addEventListener('DOMContentLoaded', () => {
         const container = document.getElementById('patientHistoryOdontogramPreview');
+        const unavailable = document.getElementById('patientHistoryPreviewUnavailable');
         if (!container || !Array.isArray(patientHistorySnapshotData) || patientHistorySnapshotData.length === 0) {
             return;
         }
 
-        const conditionColors = {
-            cavity: '#facc15',
-            filling: '#3b82f6',
-            crown: '#8b5cf6',
-            root_canal: '#ec4899',
-            extracted: '#ef4444',
-            implant: '#6366f1',
-            bridge: '#14b8a6',
-            partial_denture: '#f97316',
-            full_denture: '#f59e0b',
-            other: '#64748b'
-        };
+        const conditionColors = <?= json_encode(ChartEvidence::COLORS) ?>;
+        const nativeShapes = <?= json_encode(ChartEvidence::SHAPES) ?>;
 
-        const getLargestShape = (group) => {
-            const shapes = Array.from(group.querySelectorAll('path, polygon, rect, ellipse, circle'))
-                .filter(el =>
-                    !el.classList.contains('tooth-overlay') &&
-                    !el.classList.contains('tooth-outline') &&
-                    !el.classList.contains('tooth-hit')
-                );
-
-            if (!shapes.length) {
-                return null;
-            }
-
-            let best = null;
-            let bestArea = -1;
-            shapes.forEach(shape => {
-                try {
-                    const bbox = shape.getBBox();
-                    const area = bbox.width * bbox.height;
-                    if (area > bestArea) {
-                        best = shape;
-                        bestArea = area;
-                    }
-                } catch (error) {}
-            });
-
-            return best || shapes[0];
-        };
-
-        const applyToothCondition = (toothNumber, conditionType) => {
-            const group = container.querySelector('#tooth' + toothNumber);
-            if (!group) {
-                return;
-            }
-
+        // Validate the complete overlay before painting anything. Never guess a tooth.
+        const reject = () => { container.hidden = true; };
+        const overlays = [];
+        const seen = new Set();
+        for (const record of patientHistorySnapshotData) {
+            const raw = record?.tooth_number;
+            if (!['string', 'number'].includes(typeof raw) || !/^[1-9][0-9]?$/.test(String(raw)) || String(Number(raw)) !== String(raw)) return reject();
+            const number = Number(raw);
+            if (!Number.isSafeInteger(number) || number > 32 || seen.has(number)) return reject();
+            seen.add(number);
+            const condition = record.condition_type;
+            if (typeof condition !== 'string' || (condition !== 'healthy' && !Object.hasOwn(conditionColors, condition))) return reject();
+            // The canonical native ID contains a hyphen. A legacy exact ID is safe only
+            // when it is the single matching element; both formats together are ambiguous.
+            const matches = container.querySelectorAll(`[id="tooth-${number}"], [id="tooth${number}"]`);
+            if (matches.length !== 1) return reject();
+            const group = matches[0];
+            const base = group.querySelectorAll('path, polygon, rect, circle, ellipse')[nativeShapes[(number - 1) % 8]];
+            if (!base) return reject();
+            overlays.push({group, base, condition});
+        }
+        for (const {group, base, condition} of overlays) {
             group.querySelectorAll('.tooth-overlay, .tooth-outline, .tooth-hit').forEach(el => el.remove());
-            const base = getLargestShape(group);
-            if (!base) {
-                return;
-            }
-
-            if (conditionType !== 'healthy' && conditionColors[conditionType]) {
+            if (condition !== 'healthy') {
                 const overlay = base.cloneNode(true);
+                overlay.removeAttribute('id');
                 overlay.setAttribute('class', 'tooth-overlay');
-                overlay.setAttribute('fill', conditionColors[conditionType]);
+                overlay.setAttribute('fill', conditionColors[condition]);
                 overlay.setAttribute('fill-opacity', '0.38');
+                // Native SVG hit/base shapes can be intentionally transparent. The
+                // new read-only condition overlay must not inherit that invisibility.
+                overlay.setAttribute('opacity', '1');
                 overlay.setAttribute('stroke', 'none');
                 group.appendChild(overlay);
             }
-        };
-
-        patientHistorySnapshotData.forEach(record => {
-            if (!record || typeof record.tooth_number === 'undefined') {
-                return;
-            }
-            applyToothCondition(record.tooth_number, record.condition_type || 'healthy');
-        });
+        }
+        container.hidden = false;
+        if (unavailable) unavailable.hidden = true;
+        const recordedScope = document.getElementById('patientHistoryRecordedScope');
+        if (recordedScope) recordedScope.hidden = false;
     });
 </script>
 <?= $this->endSection() ?>

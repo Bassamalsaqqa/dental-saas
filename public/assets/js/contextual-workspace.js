@@ -1,7 +1,7 @@
 (function () {
-    function setOptions(select, options) {
+    function setOptions(select, options, disabled = false) {
         if (!select) return;
-        select.disabled = false;
+        select.disabled = Boolean(disabled);
         select.replaceChildren();
         options.forEach((item) => {
             const option = document.createElement('option');
@@ -17,9 +17,8 @@
 
     function normalizeAppointmentTime(value) {
         const raw = String(value || '').trim();
-        const match = raw.match(/^(\d{1,2}):(\d{2})/);
-        if (!match) return raw;
-        return `${match[1].padStart(2, '0')}:${match[2]}`;
+        const match = raw.match(/^((?:[01]\d|2[0-3]):[0-5]\d)(?::00)?$/);
+        return match ? match[1] : '';
     }
 
     function applyPendingAppointmentTime(wrap, timeSelect) {
@@ -40,10 +39,29 @@
         }
     }
 
-    function normalizeSlotsPayload(payload) {
-        if (payload && payload.csrf_token && window.refreshCsrfToken) {
+    function refreshCsrfFromPayload(payload) {
+        if (!payload || typeof payload.csrf_token !== 'string' || !payload.csrf_token) {
+            return;
+        }
+        if (window.refreshCsrfToken) {
             window.refreshCsrfToken(payload.csrf_token);
         }
+        const name = document.querySelector?.('meta[name=csrf-name]')?.content;
+        const meta = document.querySelector?.('meta[name=csrf-token]');
+        if (meta) {
+            meta.content = payload.csrf_token;
+        }
+        if (name && document.querySelectorAll) {
+            document.querySelectorAll('input[type=hidden]').forEach((input) => {
+                if (input.name === name) {
+                    input.value = payload.csrf_token;
+                }
+            });
+        }
+    }
+
+    function normalizeSlotsPayload(payload) {
+        refreshCsrfFromPayload(payload);
 
         if (Array.isArray(payload)) {
             return payload;
@@ -85,9 +103,9 @@
             const dateInput = wrap.querySelector('[data-appointment-date]');
             const timeSelect = wrap.querySelector('[data-appointment-time]');
             const durationSelect = wrap.querySelector('[data-appointment-duration]');
-            const chairSelect = wrap.querySelector('[data-appointment-chair]');
             const providerSelect = wrap.querySelector('[data-appointment-provider]');
-            const isDynamic = Boolean(providerSelect);
+            const roomSelect = wrap.querySelector('[data-appointment-room]');
+            const pastHintEl = wrap.querySelector('[data-past-date-hint-output]');
             const slotsUrl = wrap.dataset.slotsUrl || '';
             const labels = {
                 validDateFirst: document.documentElement.dir === 'rtl' ? 'أدخل تاريخًا صحيحًا أولًا' : 'Enter a valid date first',
@@ -130,28 +148,38 @@
             }
 
             let currentSlotRequestId = 0;
+            let currentSlotAbort = null;
+
+            function getClinicalProcedureId() {
+                if (typeof wrap.closest !== 'function') return '';
+                const val = String(wrap.closest('form')?.querySelector?.('input[name="clinical_procedure_id"]')?.value || '').trim();
+                return /^[1-9]\d*$/.test(val) ? val : '';
+            }
+
+            function syncPastDateHint(isoDate) {
+                if (!pastHintEl) return;
+                const excludeId = String(wrap.dataset.excludeId || '').trim();
+                const clinicToday = String(wrap.dataset.clinicToday || '').trim();
+                const hintText = String(wrap.dataset.pastDateHint || '');
+                const show = !excludeId && getClinicalProcedureId() === '' && clinicToday !== '' && /^\d{4}-\d{2}-\d{2}$/.test(isoDate) && isoDate < clinicToday && hintText !== '';
+                pastHintEl.textContent = show ? hintText : '';
+                pastHintEl.hidden = !show;
+            }
 
             function loadSlots() {
                 const requestId = ++currentSlotRequestId;
+                currentSlotAbort?.abort();
+                currentSlotAbort = typeof AbortController === 'function' ? new AbortController() : null;
                 const date = normalizeDate((dateInput?.value || '').trim());
+                syncPastDateHint(date);
                 const duration = durationSelect?.value || '';
                 const providerUserId = providerSelect ? (providerSelect.value || '').trim() : '';
-                const chairName = chairSelect ? (chairSelect.value || '').trim() : '';
-
                 clearSlotError();
 
-                if (isDynamic) {
-                    if (!date || !duration || !providerUserId) {
-                        setOptions(timeSelect, [{ value: '', label: labels.prerequisites }]);
-                        applyPendingAppointmentTime(wrap, timeSelect);
-                        return;
-                    }
-                } else {
-                    if (!date || !duration || !chairName) {
-                        setOptions(timeSelect, [{ value: '', label: labels.prerequisites }]);
-                        applyPendingAppointmentTime(wrap, timeSelect);
-                        return;
-                    }
+                if (!date || !duration || !providerUserId || !roomSelect?.value || roomSelect.disabled) {
+                    setOptions(timeSelect, [{ value: '', label: labels.prerequisites }]);
+                    applyPendingAppointmentTime(wrap, timeSelect);
+                    return;
                 }
 
                 if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
@@ -160,8 +188,7 @@
                     return;
                 }
 
-                setOptions(timeSelect, [{ value: '', label: labels.loading, disabled: true }]);
-                timeSelect.disabled = true;
+                setOptions(timeSelect, [{ value: '', label: labels.loading, disabled: true }], true);
 
                 let targetUrl;
                 try {
@@ -172,59 +199,96 @@
 
                 targetUrl.searchParams.set('date', date);
                 targetUrl.searchParams.set('duration', duration);
-                if (wrap.dataset.excludeId) {
-                    targetUrl.searchParams.set('exclude_id', wrap.dataset.excludeId);
+                const excludeId = String(wrap.dataset.excludeId || '').trim();
+                const editContext = String(wrap.dataset.editContext || '').trim();
+                const procId = getClinicalProcedureId();
+                if (wrap.dataset.intent === 'edit' || (/^[1-9]\d*$/.test(excludeId) && /^[a-f0-9]{64}$/.test(editContext))) {
+                    targetUrl.searchParams.set('intent', 'edit');
+                } else if (procId !== '') {
+                    targetUrl.searchParams.set('intent', 'upcoming');
+                    targetUrl.searchParams.set('clinical_procedure_id', procId);
+                }
+                if (/^[1-9]\d*$/.test(excludeId) && /^[a-f0-9]{64}$/.test(editContext)) {
+                    targetUrl.searchParams.set('exclude_id', excludeId);
+                    targetUrl.searchParams.set('edit_context', editContext);
                 }
 
-                if (isDynamic) {
-                    targetUrl.searchParams.set('provider_user_id', providerUserId);
-                    targetUrl.searchParams.delete('chair_name');
-                } else {
-                    targetUrl.searchParams.set('chair_name', chairName);
-                    targetUrl.searchParams.delete('provider_user_id');
+                targetUrl.searchParams.set('provider_user_id', providerUserId);
+                targetUrl.searchParams.set('room_id', roomSelect.value);
+
+                const fetchOptions = {
+                    credentials: 'same-origin',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                };
+                if (currentSlotAbort) {
+                    fetchOptions.signal = currentSlotAbort.signal;
                 }
 
-                fetch(targetUrl.toString(), {
-                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
-                })
-                    .then((response) => {
-                        if (!response.ok) {
-                            throw new Error(`HTTP ${response.status}`);
+                fetch(targetUrl.toString(), fetchOptions)
+                    .then(async (response) => {
+                        if (requestId !== currentSlotRequestId) {
+                            return null;
                         }
-                        return response.json();
+                        let payload = null;
+                        try {
+                            payload = await response.json();
+                        } catch (_) {
+                            payload = null;
+                        }
+                        if (requestId !== currentSlotRequestId) {
+                            return null;
+                        }
+                        if (payload === null || typeof payload !== 'object') {
+                            throw new Error(labels.failed);
+                        }
+                        if (!response.ok) {
+                            refreshCsrfFromPayload(payload);
+                            const errMsg = (payload && typeof payload.error === 'string' && payload.error) ? payload.error : labels.failed;
+                            const err = new Error(errMsg);
+                            err.serverMessage = (payload && typeof payload.error === 'string' && payload.error) ? payload.error : '';
+                            throw err;
+                        }
+                        return payload;
                     })
                     .then((payload) => {
                         if (requestId !== currentSlotRequestId) {
                             return;
                         }
-                        timeSelect.disabled = false;
+                        if (payload && typeof payload.error === 'string' && payload.error !== '') {
+                            refreshCsrfFromPayload(payload);
+                            setOptions(timeSelect, [{ value: '', label: payload.error }], true);
+                            showSlotError(payload.error);
+                            return;
+                        }
                         const rawSlots = normalizeSlotsPayload(payload);
                         if (!rawSlots.length) {
-                            const errorMsg = (payload && typeof payload.error === 'string') ? payload.error : labels.none;
-                            setOptions(timeSelect, [{ value: '', label: errorMsg }]);
+                            setOptions(timeSelect, [{ value: '', label: labels.none }], false);
                             applyPendingAppointmentTime(wrap, timeSelect);
                             return;
                         }
-                        setOptions(timeSelect, [{ value: '', label: labels.selectTime }].concat(rawSlots.map((slot) => ({
-                            value: slot.value || slot.time || slot,
-                            label: slot.display || slot.label || slot.time || slot.value || slot,
-                        }))));
+                        setOptions(timeSelect, [{ value: '', label: labels.selectTime }].concat(rawSlots.map((slot) => {
+                            const rawVal = slot.value || slot.time || slot;
+                            const normVal = normalizeAppointmentTime(rawVal) || rawVal;
+                            return {
+                                value: normVal,
+                                label: slot.display || slot.label || slot.time || normVal,
+                            };
+                        })), false);
                         applyPendingAppointmentTime(wrap, timeSelect);
                     })
-                    .catch(() => {
-                        if (requestId !== currentSlotRequestId) {
+                    .catch((error) => {
+                        if (error?.name === 'AbortError' || requestId !== currentSlotRequestId) {
                             return;
                         }
-                        timeSelect.disabled = false;
-                        setOptions(timeSelect, [{ value: '', label: labels.none }]);
-                        showSlotError(labels.failed);
-                        applyPendingAppointmentTime(wrap, timeSelect);
+                        const msg = error?.serverMessage || labels.failed;
+                        setOptions(timeSelect, [{ value: '', label: msg }], true);
+                        showSlotError(msg);
                     });
             }
 
             wrap.__loadAppointmentSlots = loadSlots;
 
-            [dateInput, durationSelect, chairSelect, providerSelect].filter(Boolean).forEach((element) => {
+            [dateInput, durationSelect, providerSelect, roomSelect].filter(Boolean).forEach((element) => {
                 element.addEventListener('change', loadSlots);
                 element.addEventListener('input', loadSlots);
                 if (window.jQuery) {
@@ -245,89 +309,13 @@
                 return;
             }
             wrap.dataset.treatmentBound = '1';
-            const toggle = wrap.querySelector('[data-usage-toggle]');
-            const section = wrap.querySelector('[data-usage-section]');
-            const container = wrap.querySelector('[data-usage-items-container]');
-            const addButton = wrap.querySelector('[data-add-usage-item]');
-            const totalEl = wrap.querySelector('[data-usage-grand-total]');
-            let rowCount = container ? container.querySelectorAll('.usage-item').length : 1;
+            const form = wrap.closest('form');
+            window.initTreatmentStock(form);
             const chargeToggle = wrap.querySelector('[data-charge-toggle]');
             const chargeBody = wrap.querySelector('[data-charge-body]');
             const providerType = wrap.querySelector('[data-charge-provider-type]');
             const providerUserWrap = wrap.querySelector('[data-provider-user-wrap]');
             const providerGuestWrap = wrap.querySelector('[data-provider-guest-wrap]');
-
-            const formatCurrency = (amount) => {
-                const value = Number.isFinite(amount) ? amount : 0;
-                return value.toFixed(2);
-            };
-            const calculateTotal = () => {
-                let total = 0;
-                container?.querySelectorAll('.total-cost').forEach((field) => {
-                    total += parseFloat(field.dataset.value || '0') || 0;
-                });
-                if (totalEl) totalEl.textContent = formatCurrency(total);
-            };
-            const bindRow = (row) => {
-                if (row.dataset.usageRowBound === '1') return;
-                row.dataset.usageRowBound = '1';
-                const select = row.querySelector('.item-select');
-                const qty = row.querySelector('.quantity-input');
-                const unit = row.querySelector('.unit-cost');
-                const total = row.querySelector('.total-cost');
-                const remove = row.querySelector('[data-remove-usage-item]');
-                const update = () => {
-                    const option = select?.options?.[select.selectedIndex];
-                    const price = parseFloat(option?.getAttribute('data-price') || '0') || 0;
-                    const quantity = parseFloat(qty?.value || '0') || 0;
-                    const rowTotal = price * quantity;
-                    if (unit) unit.value = price ? formatCurrency(price) : '';
-                    if (total) {
-                        total.value = rowTotal ? formatCurrency(rowTotal) : '';
-                        total.dataset.value = String(rowTotal || 0);
-                    }
-                    calculateTotal();
-                };
-                select?.addEventListener('change', update);
-                qty?.addEventListener('input', update);
-                remove?.addEventListener('click', () => {
-                    const rows = container?.querySelectorAll('.usage-item') || [];
-                    if (rows.length <= 1) {
-                        row.querySelectorAll('select, input').forEach((field) => {
-                            field.value = '';
-                            if (field.classList.contains('total-cost')) field.dataset.value = '0';
-                        });
-                    } else {
-                        row.remove();
-                    }
-                    calculateTotal();
-                });
-            };
-
-            toggle?.addEventListener('change', () => section?.classList.toggle('hidden', !toggle.checked));
-            container?.querySelectorAll('.usage-item').forEach(bindRow);
-            addButton?.addEventListener('click', () => {
-                const baseRow = container?.querySelector('.usage-item');
-                if (!baseRow || !container) return;
-                const newRow = baseRow.cloneNode(true);
-                newRow.dataset.usageRowBound = '';
-                newRow.querySelectorAll('.select2-container').forEach((element) => element.remove());
-                newRow.querySelectorAll('select, input').forEach((field) => {
-                    if (field.matches('select')) {
-                        field.classList.remove('select2-hidden-accessible');
-                        field.removeAttribute('data-select2-id');
-                        field.removeAttribute('aria-hidden');
-                        field.removeAttribute('tabindex');
-                    }
-                    if (field.name) field.name = field.name.replace(/\[\d+\]/, '[' + rowCount + ']');
-                    field.value = '';
-                    if (field.classList.contains('total-cost')) field.dataset.value = '0';
-                });
-                container.appendChild(newRow);
-                rowCount++;
-                if (typeof window.initAppSelects === 'function') window.initAppSelects(newRow);
-                bindRow(newRow);
-            });
 
             const syncChargeToggle = () => {
                 if (!chargeToggle || !chargeBody) return;
@@ -359,11 +347,10 @@
                 window.jQuery(providerType).on('select2:select select2:clear change', syncProviderFields);
             }
             wrap.__syncTreatmentForm = function () {
-                section?.classList.toggle('hidden', !toggle?.checked);
-                calculateTotal();
                 syncChargeToggle();
                 syncProviderFields();
             };
+            form.addEventListener('reset', () => queueMicrotask(wrap.__syncTreatmentForm));
             wrap.__syncTreatmentForm();
         });
     };

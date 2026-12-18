@@ -18,12 +18,16 @@ class ClinicSelector extends BaseController
 
     /**
      * GET /clinic/select
-     * Show clinic selection screen or auto-redirect
+     * Show clinic selection without changing context
      */
     public function select()
     {
         if (!$this->ionAuth->loggedIn()) {
             return redirect()->to('/auth/login');
+        }
+
+        if (session('is_impersonating') === true) {
+            return redirect()->to('/dashboard');
         }
 
         $userId = $this->ionAuth->getUserId();
@@ -35,13 +39,6 @@ class ClinicSelector extends BaseController
 
         if ($count === 0) {
             return redirect()->to('/clinic/no-clinic');
-        }
-
-        if ($count === 1) {
-            // Auto-select
-            $this->clinicService->setContext($memberships[0]);
-            session_write_close();
-            return redirect()->to('/dashboard');
         }
 
         // Render selection view
@@ -63,10 +60,13 @@ class ClinicSelector extends BaseController
             return redirect()->to('/auth/login');
         }
 
+        if (!$this->isSameOriginPost() || session('is_impersonating') === true) {
+            return $this->response->setStatusCode(403);
+        }
         $clinicId = $this->request->getPost('clinic_id');
         $userId = $this->ionAuth->getUserId();
 
-        if (!$clinicId) {
+        if (!is_string($clinicId) || !ctype_digit($clinicId)) {
             return redirect()->back()->with('error', 'Please select a clinic.');
         }
 
@@ -77,6 +77,7 @@ class ClinicSelector extends BaseController
             return redirect()->back()->with('error', 'Invalid clinic selection.');
         }
 
+        session()->remove('user_permissions');
         $this->clinicService->setContext($membership);
         session_write_close();
 
@@ -84,64 +85,27 @@ class ClinicSelector extends BaseController
     }
 
     /**
-     * GET /clinic/switch/(:num)
-     * Secure clinic switch
-     */
-    public function switch($clinicId)
-    {
-        if (!$this->ionAuth->loggedIn()) {
-            return redirect()->to('/auth/login');
-        }
-
-        $userId = $this->ionAuth->getUserId();
-
-        // Validate membership
-        $membership = $this->clinicService->getMembership($userId, $clinicId);
-
-        if (!$membership) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Clinic membership not found.');
-        }
-
-        // Clear existing permissions cache from session if any
-        session()->remove('user_permissions');
-
-        $this->clinicService->setContext($membership);
-        session_write_close();
-
-        return redirect()->to('/dashboard')->with('success', "Switched to {$membership['clinic_name']}");
-    }
-
-    /**
      * POST /clinic/switch
      * Switch active clinic
      */
-    public function switchClinic()
+    public function switchClinic(?string $routeId = null)
     {
         if (!$this->ionAuth->loggedIn()) {
             return redirect()->to('/auth/login');
         }
 
-        $clinicId = $this->request->getPost('clinic_id');
-        $userId = $this->ionAuth->getUserId();
-
-        if (!$clinicId) {
-            return redirect()->back();
+        if (!$this->isSameOriginPost() || session('is_impersonating') === true) {
+            return $this->response->setStatusCode(403);
+        }
+        $clinicId = $routeId ?? $this->request->getPost('clinic_id');
+        if (!is_string($clinicId) || !ctype_digit($clinicId)
+            || !($membership = $this->clinicService->getMembership($this->ionAuth->getUserId(), $clinicId))) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException();
         }
 
-        // Validate membership
-        $membership = $this->clinicService->getMembership($userId, $clinicId);
-
-        if (!$membership) {
-            // Invalid switch attempt
-            $this->clinicService->clearContext();
-            session_write_close();
-            return redirect()->to('/clinic/select')->with('error', 'Invalid clinic switch attempt.');
-        }
-
+        session()->remove('user_permissions');
         $this->clinicService->setContext($membership);
-        session_write_close();
-
-        return redirect()->to('/dashboard')->with('success', 'Switched to new clinic.');
+        return redirect()->to('/dashboard')->with('success', lang('Studio.noticeClinicSwitched'));
     }
 
     /**

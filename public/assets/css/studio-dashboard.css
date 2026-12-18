@@ -1,0 +1,1150 @@
+/* Dashboard Reinvention Scoped Stylesheet - Denta+ Clinic Work
+ * Modern calm component-based operational layout.
+ * Desktop compact aligned work rows (~84-100px) -> Mobile flat cards (~120-140px).
+ * 0 horizontal hunt on mobile. High contrast, legible typography.
+ * Strictly scoped under .dashboard-workspace to avoid modal or global page interference.
+ */
+
+/* Hidden elements safeguard against grid/flex display overrides */
+.dashboard-workspace [hidden],
+.dashboard-workspace .visit-entry[hidden],
+.dashboard-workspace .filter-empty[hidden] {
+  display: none !important;
+}
+
+/* Layout Container */
+.dashboard-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+/* Page Header: Reset legacy studio-contour and page-title-row decorations */
+.dashboard-workspace .dashboard-header.page-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 0 0 12px 0;
+  margin: 0 0 8px 0;
+  border-bottom: 1px solid rgba(21, 63, 54, 0.1);
+  background: transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  isolation: auto !important;
+  overflow: visible !important;
+}
+
+.dashboard-workspace .dashboard-header.page-title-row::before {
+  display: none !important;
+}
+
+.dashboard-workspace .dashboard-title-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.dashboard-workspace .dashboard-title-group h1 {
+  font-size: var(--studio-font-24, 24px);
+  font-weight: 750;
+  color: var(--color-ink);
+  line-height: 1.2;
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+
+.dashboard-workspace .dashboard-date-chip.date-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  background: var(--color-control);
+  color: var(--color-frame);
+  font-size: var(--studio-font-13, 13px);
+  font-weight: 600;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+}
+
+.dashboard-workspace .dashboard-date-chip .si {
+  width: 15px;
+  height: 15px;
+  color: var(--color-ink-muted);
+}
+
+.dashboard-workspace .dashboard-actions-group.heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  width: auto;
+  justify-content: flex-end;
+}
+
+.dashboard-workspace .dashboard-btn-secondary {
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: 1px solid rgba(21, 63, 54, 0.22);
+  background: #ffffff;
+  color: var(--color-frame);
+  font-weight: 650;
+  font-size: var(--studio-font-14, 14px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.dashboard-workspace .dashboard-btn-secondary:hover {
+  background: var(--color-surface);
+  border-color: rgba(21, 63, 54, 0.35);
+}
+
+.dashboard-workspace .dashboard-btn-secondary:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.dashboard-workspace .dashboard-btn-primary {
+  min-height: 44px;
+  padding: 8px 18px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--color-frame);
+  color: #ffffff;
+  font-weight: 650;
+  font-size: var(--studio-font-14, 14px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+  cursor: pointer;
+  box-sizing: border-box;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  transition: background-color 0.15s;
+}
+
+.dashboard-workspace .dashboard-btn-primary:hover {
+  background: var(--color-action);
+}
+
+.dashboard-workspace .dashboard-btn-primary:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* 2-Column Responsive Workspace Grid */
+.dashboard-workspace .dashboard-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 1024px) {
+  .dashboard-workspace .dashboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Appointment Desk Main Column */
+.dashboard-workspace .appointment-desk {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+}
+
+/* Toolbar: Tabs & Filter Bar */
+.dashboard-workspace .dashboard-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.dashboard-workspace .dashboard-tabs {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  background: var(--color-control);
+  border-radius: 8px;
+  gap: 3px;
+}
+
+.dashboard-workspace .dashboard-tab-btn {
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--color-ink-muted);
+  font-size: var(--studio-font-13, 13px);
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.dashboard-workspace .dashboard-tab-btn[aria-selected="true"] {
+  background: #ffffff;
+  color: var(--color-frame);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.07);
+}
+
+.dashboard-workspace .dashboard-tab-btn:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.dashboard-workspace .dashboard-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--color-canvas);
+  color: var(--color-frame);
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-workspace .dashboard-tab-btn[aria-selected="true"] .dashboard-tab-badge {
+  background: var(--color-surface);
+  color: var(--color-frame);
+}
+
+/* Filter Controls */
+.dashboard-workspace .visit-filters-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dashboard-workspace .filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dashboard-workspace .filter-btn {
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(21, 63, 54, 0.18);
+  background: #ffffff;
+  color: var(--color-ink-muted);
+  font-size: var(--studio-font-13, 13px);
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.dashboard-workspace .filter-btn:hover {
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+
+.dashboard-workspace .filter-btn.active,
+.dashboard-workspace .filter-btn[aria-checked="true"] {
+  background: var(--color-frame);
+  color: #ffffff;
+  border-color: var(--color-frame);
+}
+
+.dashboard-workspace .filter-btn:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.dashboard-workspace .filter-count {
+  display: inline-flex;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--color-control);
+  color: var(--color-frame);
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-workspace .filter-btn.active .filter-count,
+.dashboard-workspace .filter-btn[aria-checked="true"] .filter-count {
+  background: var(--color-action);
+  color: #ffffff;
+}
+
+/* Main Visit Deck */
+.dashboard-workspace .visit-deck {
+  background: #ffffff;
+  border: 1px solid rgba(21, 63, 54, 0.12);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.dashboard-workspace .visit-deck:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* Visit List */
+.dashboard-workspace .visit-list {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ==========================================================================
+ * Desktop & Tablet (>=769px): Compact Table Rows (~84px min-height)
+ * ========================================================================== */
+@media (min-width: 769px) {
+  .dashboard-workspace .visit-header-row {
+    display: grid !important;
+    grid-template-columns: minmax(110px, 1fr) minmax(140px, 1.8fr) minmax(75px, 0.8fr) minmax(95px, 0.9fr) minmax(160px, 1.5fr);
+    gap: 12px;
+    align-items: center;
+    padding: 10px 18px;
+    background: #f3f7ef;
+    border-bottom: 1px solid rgba(21, 63, 54, 0.1);
+    font-size: var(--studio-font-13, 13px);
+    font-weight: 700;
+    color: var(--color-ink-muted);
+    user-select: none;
+  }
+
+  .dashboard-workspace .visit-header-row .visit-action-head {
+    text-align: end;
+  }
+
+  .dashboard-workspace .visit-entry {
+    position: relative;
+    display: grid !important;
+    grid-template-columns: minmax(110px, 1fr) minmax(140px, 1.8fr) minmax(75px, 0.8fr) minmax(95px, 0.9fr) minmax(160px, 1.5fr);
+    gap: 12px;
+    align-items: center;
+    padding: 12px 18px;
+    min-height: 84px;
+    border-bottom: 1px solid rgba(21, 63, 54, 0.08);
+    background: #ffffff;
+    transition: background-color 0.12s ease;
+  }
+
+  .dashboard-workspace .visit-entry:last-child {
+    border-bottom: 0;
+  }
+
+  .dashboard-workspace .visit-entry:hover {
+    background: rgba(243, 247, 239, 0.55);
+  }
+
+  .dashboard-workspace .visit-entry:focus-within {
+    background: rgba(243, 247, 239, 0.7);
+  }
+
+  /* Desktop contents: children participate directly in outer 5-column grid */
+  .dashboard-workspace .visit-card-meta {
+    display: contents !important;
+  }
+
+  .dashboard-workspace .attention-rail {
+    display: block !important;
+  }
+
+  .dashboard-workspace .attention-disclosure {
+    display: none !important;
+  }
+}
+
+/* Stretched Link: whole row navigable */
+.dashboard-workspace .visit-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
+.dashboard-workspace .visit-time-combined {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: var(--studio-font-13, 13px);
+  color: var(--color-frame);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dashboard-workspace .visit-time-val {
+  font-size: var(--studio-font-15, 15px);
+  font-weight: 750;
+  color: var(--color-ink);
+}
+
+.dashboard-workspace .visit-duration-val {
+  font-size: var(--studio-font-12, 12px);
+  color: var(--color-ink-muted);
+}
+
+.dashboard-workspace .visit-date-val {
+  display: block;
+  font-size: var(--studio-font-11, 11px);
+  color: var(--color-ink-muted);
+  margin-top: 2px;
+}
+
+/* Patient Identity Column */
+.dashboard-workspace .visit-person {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: inherit;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dashboard-workspace .patient-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--studio-font-13, 13px);
+  font-weight: 700;
+  flex: none;
+  background: var(--color-control);
+  color: var(--color-frame);
+}
+
+.dashboard-workspace .avatar-tone-0 { background: #d1fae5; color: #065f46; }
+.dashboard-workspace .avatar-tone-1 { background: #e0f2fe; color: #0369a1; }
+.dashboard-workspace .avatar-tone-2 { background: #fef3c7; color: #92400e; }
+.dashboard-workspace .avatar-tone-3 { background: #ede9fe; color: #5b21b6; }
+
+.dashboard-workspace .patient-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.dashboard-workspace .patient-name {
+  font-size: var(--studio-font-16, 16px);
+  font-weight: 700;
+  color: var(--color-ink);
+  line-height: 1.35;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+.dashboard-workspace .patient-code {
+  font-size: var(--studio-font-12, 12px);
+  color: var(--color-ink-muted);
+  line-height: 1.3;
+}
+
+.dashboard-workspace .patient-phone {
+  font-size: var(--studio-font-12, 12px);
+  color: var(--color-frame-hover);
+  font-weight: 550;
+  line-height: 1.3;
+}
+
+/* Resource Column */
+.dashboard-workspace .visit-col-resource {
+  font-size: var(--studio-font-13, 13px);
+  color: var(--color-ink-muted);
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.dashboard-workspace .resource-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Stage Badge */
+.dashboard-workspace .visit-col-status {
+  white-space: nowrap;
+}
+
+.dashboard-workspace .status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  font-size: var(--studio-font-12, 12px);
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.dashboard-workspace .status-badge > span:first-child {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.dashboard-workspace .status-badge > .status-badge-text {
+  width: auto !important;
+  height: auto !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: inherit !important;
+  display: inline !important;
+}
+
+.dashboard-workspace .status-scheduled,
+.dashboard-workspace .status-confirmed {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.dashboard-workspace .status-arrived {
+  background: #cce8d6;
+  color: #153f36;
+}
+
+.dashboard-workspace .status-ready {
+  background: #d1fae5;
+  color: #065f46;
+}
+
+.dashboard-workspace .status-in_chair {
+  background: #a9eecd;
+  color: #002115;
+  font-weight: 750;
+}
+
+.dashboard-workspace .status-checkout {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.dashboard-workspace .status-completed {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.dashboard-workspace .status-cancelled,
+.dashboard-workspace .status-no_show {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+/* Actions Column */
+.dashboard-workspace .visit-action {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.dashboard-workspace .visit-action-group {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dashboard-workspace .inline-transition-form {
+  display: inline-flex;
+  margin: 0;
+  padding: 0;
+}
+
+.dashboard-workspace .visit-action .button,
+.dashboard-workspace .visit-action button {
+  min-height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: var(--studio-font-13, 13px);
+  font-weight: 650;
+  line-height: 1.4;
+  cursor: pointer;
+  text-decoration: none;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  transition: background-color 0.15s, opacity 0.15s;
+}
+
+.dashboard-workspace .visit-action .button.primary,
+.dashboard-workspace .visit-action button.primary {
+  background: var(--color-frame);
+  color: #ffffff;
+}
+
+.dashboard-workspace .visit-action .button.primary:hover,
+.dashboard-workspace .visit-action button.primary:hover {
+  background: var(--color-action);
+}
+
+.dashboard-workspace .visit-action .button[aria-busy="true"],
+.dashboard-workspace .visit-action .button:disabled,
+.dashboard-workspace .visit-action button[aria-busy="true"],
+.dashboard-workspace .visit-action button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.dashboard-workspace .visit-stale-notice {
+  display: block;
+  width: 100%;
+  color: var(--color-danger);
+  font-size: var(--studio-font-12, 12px);
+  font-weight: 600;
+  margin-top: 4px;
+}
+
+/* ==========================================================================
+ * Mobile Flat Card Transformation (<=768px, tested down to 320px)
+ * ========================================================================== */
+@media (max-width: 768px) {
+  .dashboard-workspace {
+    gap: 12px;
+  }
+
+  .dashboard-workspace .dashboard-header.page-title-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding-bottom: 10px;
+    margin-bottom: 4px;
+  }
+
+  .dashboard-workspace .dashboard-title-group {
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .dashboard-workspace .dashboard-title-group h1 {
+    font-size: var(--studio-font-20, 20px);
+  }
+
+  .dashboard-workspace .dashboard-actions-group.heading-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .dashboard-workspace .dashboard-btn-secondary,
+  .dashboard-workspace .dashboard-btn-primary {
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 10px;
+    font-size: var(--studio-font-13, 13px);
+    justify-content: center;
+  }
+
+  .dashboard-workspace .dashboard-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .dashboard-workspace .dashboard-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+  }
+
+  .dashboard-workspace .dashboard-tab-btn {
+    justify-content: center;
+    min-height: 44px;
+  }
+
+  .dashboard-workspace .visit-filters-bar {
+    width: 100%;
+  }
+
+  .dashboard-workspace .filter-group {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .dashboard-workspace .filter-btn {
+    justify-content: center;
+    padding: 6px 8px;
+    min-height: 44px;
+    font-size: var(--studio-font-13, 13px);
+  }
+
+  /* Desktop Header Row hidden on mobile */
+  .dashboard-workspace .visit-header-row {
+    display: none !important;
+  }
+
+  /* Flat Card Layout for Mobile */
+  .dashboard-workspace .visit-entry {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+    padding: 10px 12px !important;
+    min-height: 110px;
+    border-bottom: 1px solid rgba(21, 63, 54, 0.08);
+  }
+
+  .dashboard-workspace .visit-card-meta {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    row-gap: 6px !important;
+    column-gap: 8px !important;
+    width: 100% !important;
+  }
+
+  /* Row 1 on mobile: Identity on start side, Status badge on end side */
+  .dashboard-workspace .visit-col-identity {
+    order: 1 !important;
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    max-width: calc(100% - 90px) !important;
+  }
+
+  .dashboard-workspace .visit-col-status {
+    order: 2 !important;
+    flex: none !important;
+    margin-inline-start: auto !important;
+  }
+
+  /* Row 2 on mobile: Resource on start side, Time on end side */
+  .dashboard-workspace .visit-col-resource {
+    order: 3 !important;
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    max-width: calc(100% - 130px) !important;
+    font-size: var(--studio-font-12, 12px);
+  }
+
+  .dashboard-workspace .visit-col-time {
+    order: 4 !important;
+    flex: none !important;
+    margin-inline-start: auto !important;
+  }
+
+  .dashboard-workspace .visit-card-time {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--color-frame);
+    background: var(--color-surface);
+    padding: 2px 7px;
+    border-radius: 4px;
+    border: 1px solid rgba(21, 63, 54, 0.1);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* Mobile Actions: direct visible full-width or 2-column buttons */
+  .dashboard-workspace .visit-action {
+    width: 100% !important;
+    padding-top: 2px !important;
+    justify-content: stretch !important;
+  }
+
+  .dashboard-workspace .visit-action-group {
+    width: 100% !important;
+    display: grid !important;
+    grid-template-columns: 1fr !important;
+    gap: 8px !important;
+  }
+
+  .dashboard-workspace .visit-action-group:has(> :nth-child(2)) {
+    grid-template-columns: 1fr 1fr !important;
+  }
+
+  .dashboard-workspace .visit-action .inline-transition-form {
+    width: 100% !important;
+    display: flex !important;
+  }
+
+  .dashboard-workspace .visit-action .button,
+  .dashboard-workspace .visit-action button {
+    width: 100% !important;
+    min-height: 44px !important;
+    font-size: var(--studio-font-14, 14px) !important;
+    justify-content: center !important;
+  }
+
+  .dashboard-workspace .attention-rail {
+    display: none !important;
+  }
+
+  .dashboard-workspace .attention-disclosure {
+    display: block !important;
+  }
+}
+
+/* Compact Mobile (<=480px, tested down to 320px) */
+@media (max-width: 480px) {
+  .dashboard-workspace {
+    gap: 8px;
+  }
+
+  .dashboard-workspace .dashboard-header.page-title-row {
+    padding-bottom: 6px;
+    margin-bottom: 2px;
+    gap: 6px;
+  }
+
+  .dashboard-workspace .dashboard-title-group h1 {
+    font-size: var(--studio-font-18, 18px);
+  }
+
+  .dashboard-workspace .dashboard-btn-secondary,
+  .dashboard-workspace .dashboard-btn-primary {
+    min-height: 44px;
+    font-size: var(--studio-font-12, 12px);
+    padding: 6px 8px;
+  }
+
+  .dashboard-workspace .dashboard-toolbar {
+    margin-bottom: 6px;
+    gap: 6px;
+    padding: 0 !important;
+  }
+
+  .dashboard-workspace .dashboard-tab-btn {
+    min-height: 44px;
+    font-size: var(--studio-font-12, 12px);
+    padding: 4px 8px;
+  }
+
+  .dashboard-workspace .filter-group {
+    gap: 4px;
+  }
+
+  .dashboard-workspace .filter-btn {
+    min-height: 44px;
+    font-size: var(--studio-font-12, 12px);
+    padding: 4px 6px;
+  }
+
+  .dashboard-workspace .patient-avatar {
+    width: 30px;
+    height: 30px;
+    font-size: 11px;
+  }
+
+  .dashboard-workspace .patient-name {
+    font-size: var(--studio-font-14, 14px);
+  }
+
+  .dashboard-workspace .visit-entry {
+    padding: 8px 10px !important;
+    gap: 6px !important;
+  }
+}
+
+/* ==========================================================================
+ * Attention Rail & Recent Patients (Sidebar Rail)
+ * ========================================================================== */
+.dashboard-workspace .dashboard-rail-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+.dashboard-workspace .attention-rail {
+  background: #ffffff;
+  border: 1px solid rgba(21, 63, 54, 0.15);
+  border-radius: 12px;
+  padding: 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.dashboard-workspace .attention-rail-heading {
+  font-size: var(--studio-font-14, 14px);
+  font-weight: 750;
+  color: var(--color-ink);
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(21, 63, 54, 0.1);
+  margin: 0 0 10px 0;
+}
+
+.dashboard-workspace .attention-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dashboard-workspace .attention-queue-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  text-decoration: none;
+  color: var(--color-ink);
+  font-size: var(--studio-font-13, 13px);
+  font-weight: 600;
+  transition: background-color 0.15s;
+  border: 1px solid transparent;
+}
+
+.dashboard-workspace .attention-queue-link:hover {
+  background: var(--color-surface);
+}
+
+.dashboard-workspace .attention-queue-link:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.dashboard-workspace .attention-queue-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dashboard-workspace .attention-queue-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.dashboard-workspace .attention-queue-count {
+  min-width: 24px;
+  height: 24px;
+  padding-inline: 6px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 750;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-workspace .attention-queue-link--notes .attention-queue-dot { background: var(--color-danger); }
+.dashboard-workspace .attention-queue-link--notes .attention-queue-count { background: var(--color-danger-soft); color: var(--color-danger); }
+
+.dashboard-workspace .attention-queue-link--recover .attention-queue-dot { background: var(--color-warning); }
+.dashboard-workspace .attention-queue-link--recover .attention-queue-count { background: var(--color-warning-soft); color: var(--color-warning); }
+
+.dashboard-workspace .attention-queue-link--accepted .attention-queue-dot { background: var(--color-success); }
+.dashboard-workspace .attention-queue-link--accepted .attention-queue-count { background: var(--color-success-soft); color: var(--color-success); }
+
+/* Mobile Attention Disclosure */
+.dashboard-workspace .attention-disclosure {
+  background: var(--color-surface);
+  border: 1px solid rgba(21, 63, 54, 0.12);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.dashboard-workspace .attention-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  cursor: pointer;
+  user-select: none;
+  font-size: var(--studio-font-14, 14px);
+  font-weight: 700;
+  color: var(--color-ink);
+  list-style: none;
+}
+
+.dashboard-workspace .attention-summary::-webkit-details-marker {
+  display: none;
+}
+
+.dashboard-workspace .attention-summary .si {
+  width: 18px;
+  height: 18px;
+  color: var(--color-frame);
+}
+
+.dashboard-workspace .attention-disclosure-body {
+  padding: 8px 12px 12px;
+  border-top: 1px solid rgba(21, 63, 54, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dashboard-workspace .attention-disclosure-body .attention-queue-link {
+  background: #ffffff;
+  border-color: rgba(21, 63, 54, 0.08);
+}
+
+/* Recent Patients Card */
+.dashboard-workspace .recent-patients-card {
+  background: #ffffff;
+  border: 1px solid rgba(21, 63, 54, 0.15);
+  border-radius: 12px;
+  padding: 16px;
+  margin-top: 0;
+}
+
+.dashboard-workspace .recent-patients-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(21, 63, 54, 0.1);
+  margin-bottom: 10px;
+}
+
+.dashboard-workspace .recent-patients-title {
+  font-size: var(--studio-font-14, 14px);
+  font-weight: 750;
+  color: var(--color-ink);
+  margin: 0;
+}
+
+.dashboard-workspace .recent-patients-link {
+  font-size: var(--studio-font-13, 13px);
+  font-weight: 600;
+  color: var(--color-action);
+  text-decoration: none;
+}
+
+.dashboard-workspace .recent-patients-link:hover {
+  text-decoration: underline;
+}
+
+.dashboard-workspace .recent-patients-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dashboard-workspace .recent-patient-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 8px;
+  text-decoration: none;
+  color: inherit;
+  transition: background-color 0.15s;
+  width: 100%;
+}
+
+.dashboard-workspace .recent-patient-item:hover {
+  background: var(--color-surface);
+}
+
+.dashboard-workspace .recent-patient-item .patient-name {
+  font-size: var(--studio-font-14, 14px);
+  font-weight: 650;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+/* Empty States & Desk Footer */
+.dashboard-workspace .empty-agenda {
+  padding: 36px 20px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.dashboard-workspace .empty-calendar-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: var(--color-control);
+  color: var(--color-frame);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dashboard-workspace .empty-calendar-icon .si {
+  width: 22px;
+  height: 22px;
+}
+
+.dashboard-workspace .empty-agenda h3 {
+  font-size: var(--studio-font-18, 18px);
+  font-weight: 700;
+  color: var(--color-ink);
+  margin: 0;
+}
+
+.dashboard-workspace .empty-agenda p {
+  font-size: var(--studio-font-14, 14px);
+  color: var(--color-ink-muted);
+  max-width: 360px;
+  margin: 0;
+  line-height: 1.5;
+}
+
+.dashboard-workspace .filter-empty {
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--color-ink-muted);
+  font-size: var(--studio-font-14, 14px);
+  margin: 0;
+}
+
+.dashboard-workspace .desk-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  font-size: var(--studio-font-13, 13px);
+  color: var(--color-ink-muted);
+  border-top: 1px solid rgba(21, 63, 54, 0.08);
+}
+
+/* Keep the recorded treatment room readable within the existing fixed visit tracks. */
+.dashboard-workspace .resource-room {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--studio-font-14, 14px);
+  color: var(--color-ink-muted);
+}

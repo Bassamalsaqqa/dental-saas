@@ -1,0 +1,16 @@
+# Bundled CodeIgniter maintenance
+
+See [installed state](PROJECT_STATE.md) for release authority. Composer does not install the runtime under `system/`.
+
+## December 17 · Local 4.7.7 candidate
+
+Official [tag v4.7.7](https://github.com/codeigniter4/CodeIgniter4/releases/tag/v4.7.7) at `3077a9679cfc4505caaf16cd81e15b2b6edacd0e`. Codeload ZIP SHA-256 `1fa1e864330e8756f3b4c7847d1238162301f794a2489907715557c754cfecaa`. Checked the archive commit against the remote tag. The previous 653 upstream files matched the October pin after newline normalization. The new distribution changes 200 paths and adds two Kint classes. Of 655 source files, 654 match exactly after newline normalization. The sole local change in `HTTP/IncomingRequest.php` rejects an empty or zero HTTPS server indicator, consistent with the application scheme resolver. The original request regression failed against both unmodified versions.
+
+- [4.7.6 notes](https://github.com/codeigniter4/CodeIgniter4/blob/v4.7.6/user_guide_src/source/changelogs/v4.7.6.rst) cover named SQL bindings, filename filtering, file cache deletion and model replacement. [4.7.7 notes](https://github.com/codeigniter4/CodeIgniter4/blob/v4.7.7/docs/changelogs/v4.7.7.md) cover positional and batch SQL, method filtering, sessions, request parsing, proxies, SMTP, validation and rendering. The application uses positional bindings, web CSRF, file sessions and validation. Auto-routing stays disabled. No direct application usage found for deleteMatching, deleteBatch or model replace. Keep the separate WhatsApp transport mitigation.
+- PHP 8.2+, intl and mbstring are required. Locked production Escaper 2.18.0 and PSR Log 3.0.2 meet upstream requirements. No lock, dependency install, worker activation or hosting configuration changes. Preserve license files. The inactive worker configuration now resets routes as upstream recommends.
+- Removed the invalid, incomplete `Boot_temp.php` shim after checking application, script, test, loader and public references, the upstream tree and PHP lint. Both entry points load `Boot.php`. The optional preload sample now loads the bundled path. Running the sample directly verifies includes only. It does not enable preloading.
+- Run `php scripts/verify_framework.php`, `php scripts/verify_is_secure_backport.php`, `php tests/regression/AppBaseUrlProxyStandalone.php` and `php scripts/verify_whatsapp_transport.php`. The first two use local framework boot with private temporary storage and refuse a checkout with an active .env. The renamed version-specific probe now checks 4.7.7. Confirm the exact host PHP, locked libraries, route parity, protected overlays, deletion manifest and rollback before release.
+
+## October 18 · 4.7.5 provenance
+
+The bundled `system/` runtime was upgraded from 4.6.3 to the official CodeIgniter 4.7.5 distribution. Provenance: tag `v4.7.5`, commit `36256090764badf4f9862378c55fcfa850405fe1`; official codeload ZIP SHA256 `ed6bbad62cb166d2f721171e3a84db0091b84e16d99708735ade4bb3c89820eb`. All 653 upstream system files match after CRLF/LF normalization. Files with only line-ending differences retain baseline bytes. The unused baseline `system/Boot_temp.php` was retained, unchanged, as a documented legacy exception; application boot uses `system/Boot.php`. Protected `.htaccess` files retain baseline bytes.

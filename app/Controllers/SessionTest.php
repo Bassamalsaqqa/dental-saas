@@ -8,6 +8,8 @@ class SessionTest extends Controller
 {
     public function index()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         $session = \Config\Services::session();
         
         // Test session data
@@ -51,6 +53,8 @@ class SessionTest extends Controller
     
     public function check()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         $session = \Config\Services::session();
         
         echo "<h1>Session Check</h1>";

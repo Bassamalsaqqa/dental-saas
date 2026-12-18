@@ -72,7 +72,7 @@ class Clinics extends BaseController
 
             $draw = (int) ($request ? $request->getPost('draw') : 0);
             $start = max(0, (int) ($request ? $request->getPost('start') : 0));
-            $length = (int) ($request ? $request->getPost('length') : 10);
+            $length = max(1, min(200, (int) ($request?->getPost('length') ?? 100)));
 
             $orderPayload = $request ? $request->getPost('order') : null;
             $columnsPayload = $request ? $request->getPost('columns') : null;
@@ -106,7 +106,7 @@ class Clinics extends BaseController
             }
 
             $recordsFiltered = count($rows);
-            $pageRows = $length > 0 ? array_slice($rows, $start, $length) : $rows;
+            $pageRows = array_slice($rows, $start, $length);
 
             return $this->response->setJSON([
                 'draw' => $draw,
@@ -260,7 +260,7 @@ class Clinics extends BaseController
             'metadata' => ['clinic_id' => $clinicId],
         ]);
 
-        return redirect()->to('/dashboard')->with('success', 'Impersonation active for ' . ($clinic['name'] ?? 'clinic') . '.');
+        return redirect()->to('/dashboard')->with('success', lang('Studio.impersonationStarted', ['clinic' => (string) ($clinic['name'] ?? lang('TenantMisc.clinic'))]));
     }
 
     /**
@@ -331,7 +331,7 @@ class Clinics extends BaseController
             $invoiceStats['revenue_month'] = round($invoiceStats['revenue_month'], 2);
         } catch (\Throwable $e) {
             $invoiceDataAvailable = false;
-            log_message('error', sprintf('ControlPlane Clinics::show failed to load invoices for clinic %d [%s]: %s', $id, get_class($e), $e->getMessage()));
+            log_message('error', 'CONTROL_PLANE_CLINIC_INVOICES_FAILED');
         }
 
         $settingsModel = new SettingsModel();
@@ -431,7 +431,8 @@ class Clinics extends BaseController
             $actorUserId,
             $expectedEndAt !== null ? (string) $expectedEndAt : null,
             $expectedUpdatedAt !== null ? (string) $expectedUpdatedAt : null,
-            '/controlplane/clinics/' . $id . '/subscription/extend'
+            '/controlplane/clinics/' . $id . '/subscription/extend',
+            ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
         );
 
         if (!$result['success']) {
@@ -455,7 +456,8 @@ class Clinics extends BaseController
             $actorUserId,
             (string) $reason,
             $expectedUpdatedAt !== null ? (string) $expectedUpdatedAt : null,
-            '/controlplane/clinics/' . $id . '/subscription/cancel'
+            '/controlplane/clinics/' . $id . '/subscription/cancel',
+            ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
         );
 
         if (!$result['success']) {
@@ -495,7 +497,8 @@ class Clinics extends BaseController
             $expectedStartAt !== null ? (string) $expectedStartAt : null,
             $expectedEndAt !== null ? (string) $expectedEndAt : null,
             $expectedUpdatedAt !== null ? (string) $expectedUpdatedAt : null,
-            '/controlplane/clinics/' . $id . '/subscription/update-dates'
+            '/controlplane/clinics/' . $id . '/subscription/update-dates',
+            ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
         );
 
         if (!$result['success']) {
@@ -527,25 +530,14 @@ class Clinics extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found');
         }
 
-        $subscriptionModel = (new ClinicSubscriptionModel())->withoutTenantScope();
-        $subscription = $subscriptionModel->getNormalizedSubscription($id);
-        if ($subscription && in_array(($subscription['status'] ?? ''), ['active', 'paused'], true)) {
-            $now = date('Y-m-d H:i:s');
-            $subscriptionModel->update($subscription['id'], [
-                'status' => 'canceled',
-                'canceled_at' => $now,
-                'end_at' => $now,
-                'canceled_reason' => 'clinic_terminated',
-            ]);
+        $result = $this->subscriptionService->terminateClinic($id, (int) session()->get('user_id'));
+        if (!$result['success']) {
+            $message = $this->formatLocalizedMessage($result['code'], 'Clinic termination could not be confirmed.');
+            if ($this->request->isAJAX()) {
+                return $this->response->setJSON(['success' => false, 'message' => $message]);
+            }
+            return redirect()->back()->with('error', $message);
         }
-
-        $clinicModel->update($id, ['status' => 'inactive']);
-
-        $this->auditService->logEvent('clinic_terminate', [
-            'route' => '/controlplane/clinics/' . $id . '/terminate',
-            'method' => 'POST',
-            'metadata' => ['clinic_id' => $id, 'reason' => 'clinic_terminated'],
-        ]);
 
         if ($this->request->isAJAX()) {
             return $this->response->setJSON(['success' => true, 'message' => 'Clinic terminated successfully.']);
@@ -558,76 +550,35 @@ class Clinics extends BaseController
      */
     public function suspend(int $id)
     {
-        $clinicModel = new ClinicModel();
-        $clinic = $clinicModel->find($id);
-        if (!$clinic) {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Clinic not found.']);
-            }
-            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found');
-        }
-
-        $subscriptionModel = (new ClinicSubscriptionModel())->withoutTenantScope();
-        $subscription = $subscriptionModel->getNormalizedSubscription($id);
-        if ($subscription && ($subscription['status'] ?? '') === 'active') {
-            $now = date('Y-m-d H:i:s');
-            $subscriptionModel->update($subscription['id'], [
-                'status' => 'paused',
-                'paused_at' => $now,
-                'paused_reason' => 'clinic_suspended',
-            ]);
-        }
-
-        $clinicModel->update($id, ['status' => 'suspended']);
-
-        $this->auditService->logEvent('clinic_suspend', [
-            'route' => '/controlplane/clinics/' . $id . '/suspend',
-            'method' => 'POST',
-            'metadata' => ['clinic_id' => $id, 'reason' => 'clinic_suspended'],
-        ]);
-
-        if ($this->request->isAJAX()) {
-            return $this->response->setJSON(['success' => true, 'message' => 'Clinic suspended.']);
-        }
-        return redirect()->to(base_url('controlplane/clinics/' . $id))->with('success', 'Clinic suspended.');
+        return $this->changeSuspension($id, true);
     }
 
-    /**
-     * POST /controlplane/clinics/{id}/reactivate
-     */
     public function reactivate(int $id)
     {
-        $clinicModel = new ClinicModel();
-        $clinic = $clinicModel->find($id);
-        if (!$clinic) {
+        return $this->changeSuspension($id, false);
+    }
+
+    private function changeSuspension(int $id, bool $suspend)
+    {
+        $actor = (int) session()->get('user_id');
+        $result = $suspend
+            ? $this->subscriptionService->suspendClinic($id, $actor)
+            : $this->subscriptionService->reactivateClinic($id, $actor);
+        if ($result['code'] === 'not_found') {
             if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Clinic not found.']);
+                return $this->response->setJSON(['success' => false, 'message' => lang('UI.clinicNotFound')]);
             }
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found');
         }
-
-        $subscriptionModel = (new ClinicSubscriptionModel())->withoutTenantScope();
-        $subscription = $subscriptionModel->getNormalizedSubscription($id);
-        if ($subscription && ($subscription['status'] ?? '') === 'paused') {
-            $subscriptionModel->update($subscription['id'], [
-                'status' => 'active',
-                'paused_at' => null,
-                'paused_reason' => null,
-            ]);
-        }
-
-        $clinicModel->update($id, ['status' => 'active']);
-
-        $this->auditService->logEvent('clinic_reactivate', [
-            'route' => '/controlplane/clinics/' . $id . '/reactivate',
-            'method' => 'POST',
-            'metadata' => ['clinic_id' => $id],
-        ]);
-
+        $message = $result['success']
+            ? lang($suspend ? 'UI.clinicSuspended' : 'UI.clinicReactivated')
+            : $this->formatLocalizedMessage($result['code'], lang('UI.subscriptionCode_system_error'));
         if ($this->request->isAJAX()) {
-            return $this->response->setJSON(['success' => true, 'message' => 'Clinic reactivated.']);
+            return $this->response->setJSON(['success' => $result['success'], 'message' => $message]);
         }
-        return redirect()->to(base_url('controlplane/clinics/' . $id))->with('success', 'Clinic reactivated.');
+        return $result['success']
+            ? redirect()->to(base_url('controlplane/clinics/' . $id))->with('success', $message)
+            : redirect()->back()->with('error', $message);
     }
 
     /**
@@ -644,35 +595,11 @@ class Clinics extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found');
         }
 
-        // Hard Delete Logic
-        try {
-            // 1. Delete Subscriptions
-            $subscriptionModel = (new ClinicSubscriptionModel())->withoutTenantScope();
-            $subscriptionModel->where('clinic_id', $id)->delete();
-
-            // 2. Delete Memberships (Users remain, but clinic association is gone)
-            $clinicUserModel = (new ClinicUserModel())->withoutTenantScope();
-            $clinicUserModel->where('clinic_id', $id)->delete();
-
-            // 3. Delete Clinic
-            $clinicModel->delete($id);
-        } catch (\Exception $e) {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Could not delete clinic. Database constraints may be preventing hard deletion.']);
-            }
-            return redirect()->back()->with('error', 'Could not delete clinic. Database constraints may be preventing hard deletion.');
-        }
-
-        $this->auditService->logEvent('clinic_delete', [
-            'route' => '/controlplane/clinics/' . $id . '/delete',
-            'method' => 'POST',
-            'metadata' => ['clinic_id' => $id, 'name' => $clinic['name'] ?? 'Unknown'],
-        ]);
-
+        // Source-only containment: do not remove memberships, subscriptions or history.
         if ($this->request->isAJAX()) {
-            return $this->response->setJSON(['success' => true, 'message' => 'Clinic deleted successfully.']);
+            return $this->response->setStatusCode(409)->setJSON(['success' => false, 'message' => lang('IonAuth.clinic_delete_history_protected')]);
         }
-        return redirect()->to(base_url('controlplane/clinics'))->with('success', 'Clinic and associated data deleted.');
+        return redirect()->back()->with('error', lang('IonAuth.clinic_delete_history_protected'));
     }
 
     /**
@@ -841,6 +768,9 @@ class Clinics extends BaseController
             reason: 'Restored via control plane UI',
             expectedDesignatedAdminUserId: $expectedDesignatedAdminUserId
         );
+        if (in_array($result['code'], ['subscription_inactive', 'plan_quota_exceeded'], true)) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
 
         $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinic['name'] ?? '']);
         if ($result['success']) {

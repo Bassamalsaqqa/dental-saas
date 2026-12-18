@@ -1,6 +1,19 @@
 <?php
 
 return [
+    'digest_actor' => 'معرّف المستخدم المشمول بالبصمة',
+    'signed_name' => 'اسم الموقّع المسجّل (خارج البصمة)',
+    'added_name' => 'اسم كاتب الملحق المسجّل (خارج البصمة)',
+    'print_confirm' => 'احفظ نسخة في أرشيف العيادة وافتح نافذة الطباعة.',
+    'print_unavailable' => 'تعذر التحقق من التقرير المؤرشف. راجع السجل قبل طلب طباعة أخرى.',
+    'supplementary' => 'معلومات إضافية خارج الملاحظة السريرية',
+    'added_by' => 'أضافه',
+    'creator_id' => 'معرّف حساب المنشئ',
+    'tooth' => 'السن',
+    'digest' => 'SHA-256',
+    'print_context' => 'بيانات العيادة والمريض',
+    'create_failed' => 'تعذّر إنشاء الفحص. يرجى مراجعة البيانات والمحاولة مرة أخرى.',
+    'update_not_confirmed' => 'تعذّر تأكيد الحفظ. تم الاحتفاظ بالبيانات التي أدخلتها. أعد تحميل الفحص وتحقق من حالته الحالية قبل المحاولة مجددًا.',
     'calendar_title' => 'تقويم الفحوصات',
     'calendar_subtitle' => 'عرض وإدارة مواعيد الفحوصات',
     'back_to_examinations' => 'العودة إلى الفحوصات',
@@ -126,7 +139,7 @@ return [
     'datatable_no_examinations_found' => 'لم يتم العثور على فحوصات',
     'datatable_info' => 'عرض _START_ إلى _END_ من أصل _TOTAL_ فحص',
     'datatable_info_empty' => 'لا توجد فحوصات متاحة',
-    'datatable_info_filtered' => '(مصفاة من أصل _MAX_ فحص)',
+    'datatable_info_filtered' => '(بعد الفلترة من أصل _MAX_ فحص)',
     'datatable_search_placeholder' => 'ابحث في الفحوصات...',
     'first' => 'الأول',
     'last' => 'الأخير',

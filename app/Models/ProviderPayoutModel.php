@@ -2,8 +2,15 @@
 
 namespace App\Models;
 
+use App\Services\ProviderCurrencySummary;
+
 class ProviderPayoutModel extends TenantAwareModel
 {
+    // Historical allocations survive membership loss. Only enrich from a related user.
+    public const CLINIC_PROVIDER_JOIN = 'u.id = pp.provider_user_id AND EXISTS (
+        SELECT 1 FROM clinic_users cu WHERE cu.clinic_id = pp.clinic_id AND cu.user_id = u.id
+    )';
+
     protected $table = 'provider_payouts';
     protected $primaryKey = 'id';
     protected $useAutoIncrement = true;
@@ -72,6 +79,18 @@ class ProviderPayoutModel extends TenantAwareModel
             ->findAll();
     }
 
+    public function getFinanceDetailRows(int $clinicId, int $financeId): array
+    {
+        // Keep TenantAwareModel's independent beforeFind scope on the unaliased table.
+        $join = str_replace('pp.', 'provider_payouts.', self::CLINIC_PROVIDER_JOIN);
+        return $this->select('provider_payouts.*, u.first_name AS provider_first_name, u.last_name AS provider_last_name')
+            ->join('users u', $join, 'left', false)
+            ->where('provider_payouts.clinic_id', $clinicId)
+            ->where('provider_payouts.finance_id', $financeId)
+            ->orderBy('provider_payouts.id', 'ASC')
+            ->findAll();
+    }
+
     public function getStatsByClinic(int $clinicId, ?string $startDate = null, ?string $endDate = null): array
     {
         $accrualBuilder = $this->db->table('provider_payouts pp')
@@ -85,28 +104,17 @@ class ProviderPayoutModel extends TenantAwareModel
             $accrualBuilder->where($this->financeDocumentDateExpr('f') . ' <= ' . $this->db->escape($endDate), null, false);
         }
 
-        $row = (clone $accrualBuilder)
-            ->select('
-                SUM(pp.provider_share_amount) AS total_provider_share,
-                SUM(pp.provider_paid_amount) AS total_provider_paid,
-                SUM(pp.provider_balance_due) AS total_provider_balance
-            ')
-            ->get()
-            ->getRowArray();
-
-        $financeLevelSubquery = (clone $accrualBuilder)
-            ->select('pp.finance_id, MAX(pp.gross_amount) AS gross_amount, MAX(pp.gross_amount) - SUM(pp.provider_share_amount) AS clinic_share_amount', false)
-            ->groupBy('pp.finance_id')
-            ->getCompiledSelect();
-
-        $financeLevelTotals = $this->db->table("({$financeLevelSubquery}) finance_provider_rollup")
-            ->select('SUM(gross_amount) AS total_gross_amount, SUM(clinic_share_amount) AS total_clinic_share')
-            ->get()
-            ->getRowArray();
+        $allocationRows = (clone $accrualBuilder)->select("pp.finance_id, pp.currency,
+            MAX(pp.gross_amount) AS gross_amount, COUNT(DISTINCT pp.gross_amount) AS gross_variant_count,
+            SUM(pp.provider_share_amount) AS provider_share_amount,
+            SUM(pp.provider_paid_amount) AS provider_paid_amount,
+            SUM(CASE WHEN pp.status='void' THEN 0 ELSE pp.provider_balance_due END) AS provider_balance_due,
+            COUNT(*) AS allocation_count, 'partial' AS status", false)
+            ->groupBy('pp.finance_id, pp.currency')->get()->getResultArray();
 
         // Cash view: filter by payout payment date.
         $paidCashBuilder = $this->db->table('provider_payout_payments ppp')
-            ->join('provider_payouts pp', 'pp.id = ppp.provider_payout_id', 'inner')
+            ->join('provider_payouts pp', 'pp.id = ppp.provider_payout_id AND pp.clinic_id = ppp.clinic_id', 'inner')
             ->where('pp.clinic_id', $clinicId);
 
         if (!empty($startDate)) {
@@ -116,19 +124,98 @@ class ProviderPayoutModel extends TenantAwareModel
             $paidCashBuilder->where('ppp.paid_date <=', $endDate);
         }
 
-        $paidCash = $paidCashBuilder
-            ->selectSum('ppp.amount', 'total_paid_cash')
-            ->get()
-            ->getRowArray();
+        $cashRows = $paidCashBuilder->select('SUM(ppp.amount) AS amount, pp.currency')->groupBy('pp.currency')->get()->getResultArray();
+        return ProviderCurrencySummary::summarize($allocationRows, $cashRows);
+    }
 
-        return [
-            'total_provider_share' => floatval($row['total_provider_share'] ?? 0),
-            'total_provider_paid' => floatval($row['total_provider_paid'] ?? 0),
-            'total_provider_paid_cash' => floatval($paidCash['total_paid_cash'] ?? 0),
-            'total_provider_balance' => floatval($row['total_provider_balance'] ?? 0),
-            'total_clinic_share' => floatval($financeLevelTotals['total_clinic_share'] ?? 0),
-            'total_gross_amount' => floatval($financeLevelTotals['total_gross_amount'] ?? 0),
-        ];
+    public function datedBalanceProjection(int $clinicId, string $asOf, ?int $providerId = null): string
+    {
+        $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $asOf);
+        if ($clinicId <= 0 || !$day || $day->format('Y-m-d') !== $asOf) {
+            throw new \DomainException('Invalid provider balance scope.');
+        }
+        $date = $this->db->escape($asOf);
+        $cutoff = $this->db->escape($asOf . ' 23:59:59');
+        $payments = $this->db->escapeIdentifiers($this->db->prefixTable('provider_payout_payments'));
+        $finances = $this->db->escapeIdentifiers($this->db->prefixTable('finances'));
+        $payouts = $this->db->escapeIdentifiers($this->db->prefixTable('provider_payouts'));
+        $providerScope = $providerId === null ? '' : ' AND pp.provider_user_id=' . $providerId;
+        $legacyDate = $this->financeDocumentDateExpr('f');
+        $documentDate = "CASE WHEN f.transaction_type='invoice' THEN COALESCE(f.transaction_date,DATE(f.created_at)) ELSE {$legacyDate} END";
+        return "SELECT pp.id, pp.finance_id, f.transaction_id, {$documentDate} document_date, pp.currency, GREATEST(0, pp.provider_share_amount-COALESCE(p.settled,0)) remaining,
+                    CASE WHEN pp.status='void' THEN pp.updated_at IS NULL OR pp.updated_at>{$cutoff}
+                         ELSE (COALESCE(pp.provider_paid_amount,0)<>COALESCE(p.all_paid,0)
+                            OR COALESCE(p.invalid,0)>0 OR pp.provider_share_amount IS NULL
+                            OR COALESCE(p.settled,0)<0 OR COALESCE(p.all_paid,0)>pp.provider_share_amount
+                            OR pp.provider_share_amount<0
+                            OR (pp.created_at>{$cutoff} AND pp.created_at>f.created_at)
+                            OR (pp.updated_at>{$cutoff}
+                                AND NOT EXISTS (SELECT 1 FROM {$payments} event
+                                    WHERE event.clinic_id=pp.clinic_id AND event.provider_payout_id=pp.id
+                                        AND event.created_at BETWEEN pp.updated_at - INTERVAL 1 SECOND AND pp.updated_at))) END unknown
+                FROM {$payouts} pp
+                JOIN {$finances} f ON f.clinic_id=pp.clinic_id AND f.id=pp.finance_id
+                LEFT JOIN (SELECT provider_payout_id, SUM(amount) all_paid,
+                    SUM(CASE WHEN paid_date<={$date} THEN amount ELSE 0 END) settled,
+                    SUM(paid_date IS NULL OR amount IS NULL OR amount<0) invalid
+                    FROM {$payments} WHERE clinic_id={$clinicId} GROUP BY provider_payout_id
+                ) p ON p.provider_payout_id=pp.id
+                WHERE pp.clinic_id={$clinicId}{$providerScope} AND {$documentDate}<={$date}
+                    AND (COALESCE(pp.status,'')<>'void' OR pp.updated_at IS NULL OR pp.updated_at>{$cutoff})";
+    }
+
+    public function countPossibleHistoricalAllocationEdits(int $clinicId, string $asOf, ?int $providerId = null): int
+    {
+        $cutoff = $this->db->escape($asOf . ' 23:59:59');
+        $date = $this->db->escape($asOf);
+        $finances = $this->db->escapeIdentifiers($this->db->prefixTable('finances'));
+        $audit = $this->db->escapeIdentifiers($this->db->prefixTable('activity_logs'));
+        $payouts = $this->db->escapeIdentifiers($this->db->prefixTable('provider_payouts'));
+        $legacyDate = $this->financeDocumentDateExpr('f');
+        $documentDate = "CASE WHEN f.transaction_type='invoice' THEN COALESCE(f.transaction_date,DATE(f.created_at)) ELSE {$legacyDate} END";
+        $evidence = \App\Services\FinanceHistoryAudit::class;
+        $oldDate = $evidence::value('a', 'before', 'transaction_date');
+        $hasBefore = $evidence::hasSnapshot('a', 'before');
+        $hasAfter = $evidence::hasSnapshot('a', 'after');
+        $changed = $evidence::receivableChanged('a');
+        // Legacy edit messages do not identify removed allocations. Audited API
+        // updates retain the document terms and never change allocation identities.
+        $scope = $providerId === null ? '' : "AND (NOT {$hasBefore} OR NOT {$hasAfter} OR EXISTS (
+            SELECT 1 FROM {$payouts} pp WHERE pp.clinic_id=f.clinic_id AND pp.finance_id=f.id
+                AND pp.provider_user_id={$providerId}
+        ))";
+        return (int) $this->db->query("SELECT COUNT(DISTINCT f.id) n FROM {$audit} a
+            JOIN {$finances} f ON f.clinic_id=a.clinic_id AND f.id=a.entity_id
+            WHERE a.clinic_id={$clinicId} AND a.entity_type='finance' AND a.action='update'
+                AND a.created_at>{$cutoff} AND ({$documentDate}<={$date} OR {$oldDate}<={$date} OR NOT {$hasBefore})
+                AND ({$changed}) {$scope} AND f.transaction_type IN ('invoice','payment')")->getRow('n');
+    }
+
+    public function getClosingBalancesByClinic(int $clinicId, string $asOf): array
+    {
+        $projection = $this->datedBalanceProjection($clinicId, $asOf);
+        $rows = $this->db->query("SELECT currency, SUM(remaining) balance, SUM(unknown) unknown_count
+            FROM ({$projection}) balances GROUP BY currency")->getResultArray();
+        $edited = $this->countPossibleHistoricalAllocationEdits($clinicId, $asOf);
+
+        $summary = ProviderCurrencySummary::summarize([]);
+        $unknown = $edited;
+        foreach ($rows as $row) {
+            $currency = ProviderCurrencySummary::currency($row['currency']);
+            $unknown += (int) $row['unknown_count'] + (int) ($currency === 'UNKNOWN');
+            $summary['currency_buckets'][$currency]['total_provider_balance'] = (float) $row['balance'];
+        }
+        $summary['unknown_count'] = $unknown;
+        $summary['total_provider_balance'] = $unknown || count($rows) > 1
+            ? null
+            : (float) ($rows[0]['balance'] ?? 0);
+        if ($unknown) {
+            foreach ($summary['currency_buckets'] as &$bucket) {
+                $bucket['total_provider_balance'] = null;
+            }
+            unset($bucket);
+        }
+        return $summary;
     }
 
     public function getDataTableByClinic(int $clinicId, int $start, int $length, string $search = '', string $statusFilter = ''): array
@@ -147,9 +234,9 @@ class ProviderPayoutModel extends TenantAwareModel
                 u.first_name AS provider_first_name,
                 u.last_name AS provider_last_name
             ')
-            ->join('finances f', 'f.id = pp.finance_id', 'left')
-            ->join('patients p', 'p.id = pp.patient_id', 'left')
-            ->join('users u', 'u.id = pp.provider_user_id', 'left')
+            ->join('finances f', 'f.id = pp.finance_id AND f.clinic_id = pp.clinic_id', 'left')
+            ->join('patients p', 'p.id = pp.patient_id AND p.clinic_id = pp.clinic_id', 'left')
+            ->join('users u', self::CLINIC_PROVIDER_JOIN, 'left', false)
             ->where('pp.clinic_id', $clinicId);
 
         if ($statusFilter !== '' && in_array($statusFilter, ['unpaid', 'partial', 'paid', 'void'], true)) {
@@ -197,14 +284,15 @@ class ProviderPayoutModel extends TenantAwareModel
         }
 
         $rows = $builder
-            ->select('pp.status, COUNT(*) AS payout_count, SUM(pp.provider_share_amount) AS provider_share_total, SUM(pp.provider_balance_due) AS balance_due_total')
-            ->groupBy('pp.status')
+            ->select('pp.currency, pp.status, COUNT(*) AS payout_count, SUM(pp.provider_share_amount) AS provider_share_total, SUM(CASE WHEN pp.status = \'void\' THEN 0 ELSE pp.provider_balance_due END) AS balance_due_total')
+            ->groupBy('pp.status, pp.currency')
             ->get()
             ->getResultArray();
 
         return array_map(static function (array $row): array {
             return [
                 'status' => (string) ($row['status'] ?? 'unknown'),
+                'currency' => ProviderCurrencySummary::currency($row['currency'] ?? null),
                 'payout_count' => (int) ($row['payout_count'] ?? 0),
                 'provider_share_total' => (float) ($row['provider_share_total'] ?? 0),
                 'balance_due_total' => (float) ($row['balance_due_total'] ?? 0),
@@ -218,7 +306,7 @@ class ProviderPayoutModel extends TenantAwareModel
 
         $builder = $this->db->table('provider_payouts pp')
             ->join('finances f', 'f.id = pp.finance_id AND f.clinic_id = pp.clinic_id', 'left')
-            ->join('users u', 'u.id = pp.provider_user_id', 'left')
+            ->join('users u', self::CLINIC_PROVIDER_JOIN, 'left', false)
             ->where('pp.clinic_id', $clinicId);
 
         if (!empty($startDate)) {
@@ -235,13 +323,14 @@ class ProviderPayoutModel extends TenantAwareModel
                     NULLIF(pp.provider_name_snapshot, ''),
                     CONCAT('User #', COALESCE(pp.provider_user_id, 0))
                 ) AS provider_label,
+                pp.currency,
                 COUNT(*) AS payout_count,
                 SUM(pp.gross_amount) AS gross_amount_total,
                 SUM(pp.provider_share_amount) AS provider_share_total,
                 SUM(pp.provider_paid_amount) AS provider_paid_total,
-                SUM(pp.provider_balance_due) AS provider_balance_total
+                SUM(CASE WHEN pp.status = 'void' THEN 0 ELSE pp.provider_balance_due END) AS provider_balance_total
             ", false)
-            ->groupBy('pp.provider_name_snapshot, pp.provider_user_id')
+            ->groupBy('pp.provider_name_snapshot, pp.provider_user_id, pp.currency')
             ->orderBy('provider_share_total', 'DESC')
             ->limit($limit)
             ->get()
@@ -253,10 +342,10 @@ class ProviderPayoutModel extends TenantAwareModel
         $limit = max(1, min($limit, 1000));
 
         $builder = $this->db->table('provider_payouts pp')
-            ->select('pp.id, pp.status, pp.provider_type, pp.provider_user_id, pp.provider_name_snapshot, pp.gross_amount, pp.provider_share_amount, pp.provider_paid_amount, pp.provider_balance_due, pp.created_at, f.transaction_id, p.patient_id AS patient_number, p.first_name AS patient_first_name, p.last_name AS patient_last_name, u.first_name AS provider_first_name, u.last_name AS provider_last_name')
+            ->select('pp.currency, pp.id, pp.status, pp.provider_type, pp.provider_user_id, pp.provider_name_snapshot, pp.gross_amount, pp.provider_share_amount, pp.provider_paid_amount, pp.provider_balance_due, pp.created_at, f.transaction_id, p.patient_id AS patient_number, p.first_name AS patient_first_name, p.last_name AS patient_last_name, u.first_name AS provider_first_name, u.last_name AS provider_last_name')
             ->join('finances f', 'f.id = pp.finance_id AND f.clinic_id = pp.clinic_id', 'left')
             ->join('patients p', 'p.id = pp.patient_id AND p.clinic_id = pp.clinic_id', 'left')
-            ->join('users u', 'u.id = pp.provider_user_id', 'left')
+            ->join('users u', self::CLINIC_PROVIDER_JOIN, 'left', false)
             ->where('pp.clinic_id', $clinicId);
 
         if (!empty($startDate)) {
@@ -288,21 +377,12 @@ class ProviderPayoutModel extends TenantAwareModel
 
     public function getSummaryByProviderUserId(int $clinicId, int $userId): array
     {
-        $row = $this->db->table('provider_payouts')
-            ->select('COUNT(*) AS payout_count, SUM(gross_amount) AS gross_amount_total, SUM(provider_share_amount) AS provider_share_total, SUM(provider_paid_amount) AS provider_paid_total, SUM(provider_balance_due) AS provider_balance_total')
-            ->where('clinic_id', $clinicId)
-            ->where('provider_type', 'user')
-            ->where('provider_user_id', $userId)
-            ->get()
-            ->getRowArray();
-
-        return [
-            'payout_count' => (int) ($row['payout_count'] ?? 0),
-            'gross_amount_total' => (float) ($row['gross_amount_total'] ?? 0),
-            'provider_share_total' => (float) ($row['provider_share_total'] ?? 0),
-            'provider_paid_total' => (float) ($row['provider_paid_total'] ?? 0),
-            'provider_balance_total' => (float) ($row['provider_balance_total'] ?? 0),
-        ];
+        $rows = $this->db->table('provider_payouts')->select("finance_id, currency, SUM(gross_amount) AS gross_amount,
+            SUM(provider_share_amount) AS provider_share_amount, SUM(provider_paid_amount) AS provider_paid_amount,
+            SUM(CASE WHEN status='void' THEN 0 ELSE provider_balance_due END) AS provider_balance_due,
+            COUNT(*) AS allocation_count, 'partial' AS status", false)->where('clinic_id', $clinicId)
+            ->where('provider_type', 'user')->where('provider_user_id', $userId)->groupBy('finance_id, currency')->get()->getResultArray();
+        return ProviderCurrencySummary::summarize($rows);
     }
 
     public function getRowsByProviderUserId(int $clinicId, int $userId, int $limit = 25): array
@@ -318,6 +398,7 @@ class ProviderPayoutModel extends TenantAwareModel
         $rows = $this->db->table('provider_payouts pp')
             ->select("
                 pp.id,
+                pp.currency,
                 pp.finance_id,
                 pp.status,
                 pp.gross_amount,
@@ -393,45 +474,51 @@ class ProviderPayoutModel extends TenantAwareModel
         return $rows;
     }
 
+    public static function matchesDirectorySearch(array $identity, string $search): bool
+    {
+        return $search === '' || stripos(implode(' ', [$identity['provider_name_snapshot'], $identity['first_name'], $identity['last_name'], $identity['phone'], $identity['email']]), $search) !== false;
+    }
+
     public function getDirectoryProvidersByClinic(int $clinicId, string $search = ''): array
     {
-        $providerKey = "CASE
-            WHEN pp.provider_type = 'user' AND pp.provider_user_id IS NOT NULL THEN CONCAT('user:', pp.provider_user_id)
-            ELSE CONCAT('guest:', LOWER(TRIM(COALESCE(NULLIF(pp.provider_name_snapshot, ''), 'Guest Provider'))))
-        END";
-
-        $builder = $this->db->table('provider_payouts pp')
-            ->select("
-                {$providerKey} AS directory_key,
-                pp.provider_type,
-                MAX(pp.provider_user_id) AS provider_user_id,
-                MAX(pp.provider_name_snapshot) AS provider_name_snapshot,
-                COUNT(*) AS payout_count,
-                SUM(pp.gross_amount) AS gross_amount_total,
-                SUM(pp.provider_share_amount) AS provider_share_total,
-                SUM(pp.provider_paid_amount) AS provider_paid_total,
-                SUM(pp.provider_balance_due) AS provider_balance_total,
-                MAX(pp.created_at) AS latest_payout_date,
-                MAX(u.first_name) AS first_name,
-                MAX(u.last_name) AS last_name,
-                MAX(u.phone) AS phone,
-                MAX(u.email) AS email
-            ", false)
-            ->join('users u', 'u.id = pp.provider_user_id', 'left')
-            ->where('pp.clinic_id', $clinicId)
-            ->groupBy($providerKey, false)
-            ->groupBy('pp.provider_type');
-
-        if ($search !== '') {
-            $builder->groupStart()
-                ->like('pp.provider_name_snapshot', $search)
-                ->orLike("CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, ''))", $search)
-                ->orLike('u.phone', $search)
-                ->orLike('u.email', $search)
-                ->groupEnd();
+        $result = [];
+        foreach ($this->getDirectoryAllocationGroups($clinicId) as $key => $allocations) {
+            if (self::matchesDirectorySearch($allocations[0], $search)) {
+                $result[] = self::summarizeDirectoryGroup($key, $allocations);
+            }
         }
+        return $result;
+    }
 
-        return $builder->orderBy('provider_share_total', 'DESC')->get()->getResultArray();
+    public static function summarizeDirectoryGroup(string $key, array $allocations): array
+    {
+        return ProviderCurrencySummary::summarize($allocations) + [
+            'directory_key' => $key,
+            'latest_payout_date' => max(array_column($allocations, 'created_at')),
+        ] + $allocations[0];
+    }
+
+    /** Keep the first allocation as the identity for both search and display. */
+    public function getDirectoryAllocationGroups(int $clinicId): array
+    {
+        $providerKey = "CASE WHEN pp.provider_type='user' AND pp.provider_user_id IS NOT NULL THEN CONCAT('user:', pp.provider_user_id) ELSE CONCAT('guest:', LOWER(TRIM(COALESCE(NULLIF(pp.provider_name_snapshot,''),'Guest Provider')))) END";
+        $query = $this->db->table('provider_payouts pp')->select("pp.finance_id, pp.currency, pp.provider_type,
+            MAX(pp.provider_user_id) AS provider_user_id, MAX(pp.provider_name_snapshot) AS provider_name_snapshot,
+            SUM(pp.gross_amount) AS gross_amount, SUM(pp.provider_share_amount) AS provider_share_amount,
+            SUM(pp.provider_paid_amount) AS provider_paid_amount,
+            SUM(CASE WHEN pp.status='void' THEN 0 ELSE pp.provider_balance_due END) AS provider_balance_due,
+            COUNT(*) AS allocation_count, 'partial' AS status, MAX(pp.created_at) AS created_at,
+            MAX(u.first_name) AS first_name, MAX(u.last_name) AS last_name, MAX(u.phone) AS phone, MAX(u.email) AS email", false)
+            ->join('users u', self::CLINIC_PROVIDER_JOIN, 'left', false)->where('pp.clinic_id', $clinicId)
+            ->groupBy($providerKey, false)->groupBy('pp.provider_type, pp.finance_id, pp.currency')->get();
+        $groups = [];
+        while ($row = $query->getUnbufferedRow('array')) {
+            $key = $row['provider_type'] === 'user' && $row['provider_user_id']
+                ? 'user:' . $row['provider_user_id'] : 'guest:' . strtolower(trim($row['provider_name_snapshot'] ?: 'Guest Provider'));
+            $groups[$key][] = $row;
+        }
+        $query->freeResult();
+        return $groups;
     }
 
     public function getDirectoryProviderCount(int $clinicId): int
@@ -452,20 +539,6 @@ class ProviderPayoutModel extends TenantAwareModel
 
     public function getDirectoryProviderStats(int $clinicId): array
     {
-        $providerKey = "CASE
-            WHEN provider_type = 'user' AND provider_user_id IS NOT NULL THEN CONCAT('user:', provider_user_id)
-            ELSE CONCAT('guest:', LOWER(TRIM(COALESCE(NULLIF(provider_name_snapshot, ''), 'Guest Provider'))))
-        END";
-
-        $row = $this->db->table('provider_payouts')
-            ->select("COUNT(DISTINCT {$providerKey}) AS total, SUM(provider_balance_due) AS outstanding", false)
-            ->where('clinic_id', $clinicId)
-            ->get()
-            ->getRowArray();
-
-        return [
-            'total' => (int) ($row['total'] ?? 0),
-            'outstanding_balance' => (float) ($row['outstanding'] ?? 0),
-        ];
+        return $this->getStatsByClinic($clinicId) + ['total' => $this->getDirectoryProviderCount($clinicId)];
     }
 }

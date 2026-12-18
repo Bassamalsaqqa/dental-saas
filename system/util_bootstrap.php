@@ -23,14 +23,17 @@ ini_set('display_startup_errors', '1');
  * DEFINE ENVIRONMENT
  * ---------------------------------------------------------------
  *
- * As this bootstrap file is primarily used by internal scripts
- * across the framework and other CodeIgniter projects, we need
- * to make sure it recognizes that we're in development.
+ * The environment defaults to development. A caller may set
+ * $_SERVER['CI_ENVIRONMENT'] before including this file to override it.
  */
 
-$_SERVER['CI_ENVIRONMENT'] = 'development';
-define('ENVIRONMENT', 'development');
-defined('CI_DEBUG') || define('CI_DEBUG', true);
+$_SERVER['CI_ENVIRONMENT'] ??= 'development';
+if (! defined('ENVIRONMENT')) {
+    define('ENVIRONMENT', $_SERVER['CI_ENVIRONMENT']);
+}
+if (! defined('CI_DEBUG')) {
+    define('CI_DEBUG', true);
+}
 
 /*
  * ---------------------------------------------------------------
@@ -42,7 +45,9 @@ defined('CI_DEBUG') || define('CI_DEBUG', true);
  * so they are available in the config files that are loaded.
  */
 
-defined('HOMEPATH') || define('HOMEPATH', realpath(rtrim(getcwd(), '\\/ ')) . DIRECTORY_SEPARATOR);
+if (! defined('HOMEPATH')) {
+    define('HOMEPATH', realpath(rtrim(getcwd(), '\\/ ')) . DIRECTORY_SEPARATOR);
+}
 
 $source = match (true) {
     is_dir(HOMEPATH . 'app/')                   => HOMEPATH,
@@ -51,20 +56,26 @@ $source = match (true) {
     default                                     => throw new RuntimeException('Unable to determine the source directory.'),
 };
 
-defined('CONFIGPATH') || define('CONFIGPATH', realpath($source . 'app/Config') . DIRECTORY_SEPARATOR);
-defined('PUBLICPATH') || define('PUBLICPATH', realpath($source . 'public') . DIRECTORY_SEPARATOR);
+if (! defined('CONFIGPATH')) {
+    define('CONFIGPATH', realpath($source . 'app/Config') . DIRECTORY_SEPARATOR);
+}
+if (! defined('PUBLICPATH')) {
+    define('PUBLICPATH', realpath($source . 'public') . DIRECTORY_SEPARATOR);
+}
 unset($source);
 
 require CONFIGPATH . 'Paths.php';
 $paths = new Paths();
 
-defined('CIPATH') || define('CIPATH', realpath($paths->systemDirectory . '/../') . DIRECTORY_SEPARATOR);
-defined('FCPATH') || define('FCPATH', PUBLICPATH);
-
+if (! defined('CIPATH')) {
+    define('CIPATH', realpath($paths->systemDirectory . '/../') . DIRECTORY_SEPARATOR);
+}
+if (! defined('FCPATH')) {
+    define('FCPATH', PUBLICPATH);
+}
 if (is_dir($paths->testsDirectory . '/_support/') && ! defined('SUPPORTPATH')) {
     define('SUPPORTPATH', realpath($paths->testsDirectory . '/_support/') . DIRECTORY_SEPARATOR);
 }
-
 if (is_dir(HOMEPATH . 'vendor/')) {
     define('VENDORPATH', realpath(HOMEPATH . 'vendor/') . DIRECTORY_SEPARATOR);
     define('COMPOSER_PATH', (string) realpath(HOMEPATH . 'vendor/autoload.php'));

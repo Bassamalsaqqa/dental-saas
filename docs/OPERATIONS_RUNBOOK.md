@@ -1,6 +1,16 @@
 # Operations Runbook
 
+Check [installed production and recovery](PROJECT_STATE.md) first. Do not repeat completed migrations. Earlier release helpers and pre-expansion source are unsafe for the expanded database.
+
+## Diagnostic containment
+
+Keep PHP display_errors and display_startup_errors off at the host, including before PHP can parse either front controller. Confirm production environment, CI_DEBUG off, toolbar absent, auto-routing off and private writable/logs available. Both entry paths suppress early display. CI4 development boot deliberately re-enables it. An incompatible runtime should return generic 503. Never downgrade a live host to probe this.
+
+For release verification use an owned synthetic copy and the test preflight below. Check 404 on legacy diagnostic names, denied app source paths and guarded dashboard access. Verify the effective host overlay separately under release authorization. Do not expose diagnostic routes or submit sample creation or messaging. Inject synthetic failures only in a private harness. Expect FRAMEWORK_EXCEPTION_FAILED with cause flag and bounded class, FRAMEWORK_DB_* or SENSITIVE_DIAGNOSTIC_SUPPRESSED. Correlate by event and time. Keep raw exceptions, URLs, request bodies and traces out of support tickets. Check server/access logs and retention separately. Application filtering cannot protect upstream logs or arbitrary free text.
+
 ## Database
+
+The migration commands below are ONLY for explicitly authorized isolated disposable environments. At the 2026-11-05 checkpoint, local business MySQL was stopped and earlier synthetic environments retired; recheck readiness. Do not migrate production or the local business database as routine verification. The dump command requires separate authorization for its named business source; it is not a synthetic test command. This runbook does not authorize any of these actions.
 
 ```powershell
 php spark migrate
@@ -13,14 +23,15 @@ Canonical UTF-8 dump without `CREATE DATABASE`:
 cmd /c "\"C:\xampp\mysql\bin\mysqldump.exe\" -h 127.0.0.1 -P 3306 -u root --default-character-set=utf8mb4 --routines --triggers --events --single-transaction --skip-lock-tables --set-charset --no-create-db democa_dental_saas > democa_dental_saas_schema_superadmin.sql"
 ```
 
-The dump must stay untracked. Regenerate after schema/bootstrap-data changes.
+The dump must stay untracked. Its filename is not proof of release compatibility; the retained local dump predates this release. Regenerate only after separately authorized changes to its named business source. Synthetic test-fixture changes do not require exporting business data.
 
 ## Build and Verification
 
 ```powershell
 php spark routes
-vendor\bin\phpunit --no-coverage --no-logging --do-not-cache-result
-npm.cmd run build
+# Run only an inspected database-free file until an isolated SQL target is verified:
+php vendor/phpunit/phpunit/phpunit --no-coverage --no-logging --do-not-cache-result <file>
+# Do not rebuild the pinned Tailwind release artifact during setup; see README.md.
 bash scripts/ci/saas_guardrails.sh
 ```
 
@@ -33,6 +44,8 @@ php spark routes | findstr /I "controlplane app-api api/v1 api/search"
 
 ## WhatsApp
 
+Queue/dispatch commands can create records or send real messages. Use them only for an explicitly authorized operational task against the verified target, never as routine readiness checks.
+
 ```powershell
 php spark whatsapp:ops-check
 php spark whatsapp:queue-product-flows
@@ -41,10 +54,14 @@ php spark notifications:dispatch --channel whatsapp
 
 Queue product workflows before dispatch.
 
+## Continuing on another machine
+
+Follow the current [README setup](../README.md#local-setup-and-continuing-on-another-machine). Clone the default release branch, install exact locked dependencies and configure a new private local environment. Databases, uploads, encryption keys, recovery archives and owner-only reference assets are transferred separately when needed. Do not infer that Git clone provisions a compatible database or licenses automatic migrations.
+
 ## Local Runtime
 
 - Path: `C:\xampp\htdocs\dental-saas`
-- Database: `democa_dental_saas` at `127.0.0.1:3306`, user `root`, blank password
+- Database: resolve connection settings privately from the local environment. The historical business schema `democa_dental_saas` on port 3306 is not a disposable development/test baseline; do not assume root or a blank password. Keep that business service stopped during isolated verification.
 - Session cookie: `ci_session_saas`
 - Tenant login: `https://localhost/dental-saas/auth/login`
 - Control plane: `https://localhost/dental-saas/controlplane`
@@ -54,40 +71,29 @@ Use `.env` as runtime truth.
 ## Hostinger Deployment
 
 ### Connection & Environment
-- **SSH Endpoint**: `ssh -p 65002 u556956644@89.116.192.222` (or via configured SSH alias `hostinger-dalel`)
+- **SSH** Use the verified operator alias `hostinger-accounting` on the original operator machine. On another machine verify host identity, user and destination independently.
 - **Remote Repository Path**: `~/domains/palsync.net/public_html/denta`
-- **Branch**: `main`
+- **Branch**: `release/production-20261017` (exact approved SHA/tree; `main` is not deployment authority)
+- **Live checkout** Historical `main` tracks `origin/main`. Never pull, rename or reconfigure it. Verify the exact installed SHA, tree and protected overlay before any operation.
 - **Framework**: CodeIgniter 4 (use `php spark`, **never** `php artisan`)
 - **Credentials Policy**: Never store passwords, private keys, or API secrets in repository files, logs, or commits.
 
-### Standard Deployment Workflow
-1. Verify clean working tree on production:
-   ```bash
-   ssh hostinger-dalel "cd ~/domains/palsync.net/public_html/denta && git status -sb"
-   ```
-2. Fast-forward pull reviewed commits from origin:
-   ```bash
-   ssh hostinger-dalel "cd ~/domains/palsync.net/public_html/denta && git pull --ff-only"
-   ```
-3. Run pending migrations:
-   ```bash
-   ssh hostinger-dalel "cd ~/domains/palsync.net/public_html/denta && php spark migrate"
-   ```
-4. Verify migration status:
-   ```bash
-   ssh hostinger-dalel "cd ~/domains/palsync.net/public_html/denta && php spark migrate:status"
-   ```
-5. Deploy reviewed assets if UI changed: deploy `public/assets/css/tailwind.css` (or run `npm run release:hostinger` locally).
-6. Verify Apache rewrite: `RewriteBase /` is required on Hostinger (not `/dental-saas/`).
-7. Post-deploy verification & log inspection:
-   - Check `writable/logs/log-YYYY-MM-DD.log` for any errors.
-   - Smoke test key routes (`/controlplane/clinics/19`, `/controlplane/clinics/21`, `/auth/login`).
+### Controlled Production Release
+
+Owner authorizes source integration and production deployment separately. Do not execute a release from this runbook alone.
+
+1. Reconcile exact live SHA/tree with the approved release ref. Inspect hooks and deployment triggers read-only; do not assume a push is harmless.
+2. Confirm explicit Hostinger PHP runtime `/opt/alt/php83/usr/bin/php`, installed table and migration inventory from PROJECT_STATE, current ENV flags and exact installed schema/history. The two staged evidence migrations are already applied; do not rerun them. Clinic managers supply missing doctors and rooms before their first new booking. Do not infer resources or switch flags. No blanket `spark migrate`, dependency installation or GitHub Actions.
+3. Adapt a private generator copy and regression suite for the actual base, approved candidate, compatible recovery tree and current guards. Verify ref, manifest, checksums, source hashes, native PHP lint, ownership and destination preflight. Require a fresh candidate-bound off-host checkpoint (at most 24 hours old) and a verified socket-only restore including plaintext teardown. SQL and file streams are sequential. Keep preimages in private 0700 directories with 0600 files.
+4. Preserve `.env`, both rewrite files, writable storage, uploads, data and quarantine. Only the known root `.htaccess` overlay is expected. The PR24 quarantine deletions are already committed. Never reuse their former deletion allowance. Authenticate privately. Verify public 503 and admitted requests, check visible workers and capture the current baseline under maintenance. Pass an absolute private stage path for capture and verification because the acceptance helper changes its working directory to the application root.
+5. Execute only the reviewed exact-SHA helper with release-specific authorization. Use umask 0022 for source checkout and restore 0077 for private work. No archive overwrite, Git reset, protected-file replacement, broad chmod or local SQL import. Verify HEAD, tree, source bytes and 0644 web assets.
+6. For an authorized expansion, verify original data and source before DDL. Apply only the reviewed migration versions under the gate, verify their schema and history, compare every previous row and definition excluding only intended schema changes, and verify again after authenticated checks. A source recovery helper pinned to the old schema is ineligible after DDL. Keep maintenance active on failure and reconcile partial state before continuing.
+7. On source-only releases compare all rows, definitions, migration history, settings and protected files before and after authenticated EN/AR checks. Require verified postflight before releasing maintenance. Check HTTP 200 and served JS/CSS hashes including `select2-init.js` and `contextual-workspace.js`. Compare origin and served bytes before a scoped CDN purge and recheck.
+8. Confirm normal operation, gate revocation and API denial semantics. Require physical absence of `_debug_diff.txt`, `index_public.php` and `redirect.php` plus public 403/404 after reopening. A 503 during maintenance proves only the gate. Retire disposable cookies and retain evidence.
 
 ### Rollback Guidance
-- Identify the previous stable commit: `git log --oneline -5`.
-- Application fixes should use code commit reversion (`git revert`) and standard deployment.
-- **Do not run generic `php spark migrate:rollback` on production.** Reconciliation migrations and financial tables are non-destructive and cannot be safely rolled back automatically. Schema rollback requires a reviewed, migration-specific rollback plan and an explicit pre-rollback database backup.
-- Do not use destructive git operations (`git reset --hard`, force-push) on production.
+
+Future packets must pin the installed commit and tree in [PROJECT_STATE](PROJECT_STATE.md), actual installed fingerprints and the current ENV SHA-256 `63c03dab2bf6ca9e231e35392681337c6188419fbed15c04e355e31a9985dd24` (0600). The December 13 source-only release used `~/.denta-release-next-f475a10b/` and `~/.denta-release-f475a10b/`. Its verified recovery ref `refs/recovery/f475a10b` points to compatible tree `f85fd2ce`. The older pre-expansion recovery tree `0ddaf268` remains ineligible. During isolated restore, compare named foreign keys by exact definition if MariaDB prints them in a different order. Adapt the base and recovery pins to the actual installed tree before generating another packet. These are exact-release tools, not permission to reuse stale attestations. Preserve compatible readers and all evidence; prefer fix forward. Never restore an older business database over subsequent activity. Keep protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable. Bounded observations cannot establish global inactivity.
 
 ## Troubleshooting
 
@@ -96,8 +102,8 @@ Use `.env` as runtime truth.
 - Tenant 404: confirm session has valid `active_clinic_id`, `global_mode` is false, plan is active, and route permissions match.
 - Control-plane 404: confirm `global_mode=true`, no active tenant, and superadmin authorization.
 - Hostinger `/auth/login` 404: verify Apache rewrite support and `RewriteBase /`.
-- Missing styles: rebuild Tailwind and deploy `public/assets/css/tailwind.css`.
-- Bash `E_ACCESSDENIED` on Windows: run guardrails in CI or a working WSL/Bash environment; do not report it as a passing check.
+- Missing styles: check asset URLs, deployed file identity and the preserved prebuilt artifact. Do not rebuild Tailwind as a repair shortcut; follow README asset preservation.
+- Bash `E_ACCESSDENIED` on Windows: run guardrails in a working local Git Bash/WSL environment (GitHub Actions are prohibited); do not report it as a passing check.
 
 ## Documentation QA
 
@@ -112,3 +118,13 @@ $active | ForEach-Object {
 ```
 
 Expected: no stale-path or replacement-character output. Active count is informational; `START_HERE.md` is the authoritative map.
+
+## Treatment-type migration recovery constraints (already deployed in PR22)
+
+The exact treatment migration shipped on 2026-10-30; see PROJECT_STATE.md. The following describes its historical controlled procedure and recovery constraints, not an instruction to rerun it. For a separately authorized new target, review/apply only `2026-10-29-120000_WidenTreatmentTypeStorage` using a pinned single-migration runner after explicit production authorization; never blanket `spark migrate` with other pending migrations. Preflight must verify exact source/schema/history, no unrecognized or empty historical keys, unchanged attributes/constraints/indexes, required DDL/LOCK TABLES privileges, disk headroom and certified fresh encrypted off-host recovery. Inspect long transactions/metadata-lock waiters and choose a low-activity window. The explicit WRITE lock blocks treatment-table reads/writes while COPY DDL and before/after checks run; lock wait is bounded at5seconds, original SQL mode/wait restored. Measured native44-row copy took2.35seconds, not a production SLA or proof of zero interruption.
+
+After authorized DDL verify VARCHAR100, same charset/collation/null/default/index/FK definitions, exact preserved historical records and single migration-history entry. Run only essential authorized synthetic rehearsal writes/read-only live checks. Source rollback leaves the widened column and every new key intact; `down()` intentionally refuses destructive narrowing. Never restore an older DB over subsequent activity or rewrite stored keys. Theme/scheduling/WhatsApp/corrections/checkout/contacts/derivatives stayOFF. See [scoped treatment evidence](ui-evidence/product-ux/treatment-storage.json).
+
+## December 10 staged evidence rollout (completed)
+
+Both exact reviewed additive stages completed under maintenance, including parent/range indexes and native CHECK/FK/column/history validation. The December 10 rollout reached 73/84, with the original customer rows/history preserved. The first native parent-nullability guard stopped before DDL; the subsequent metadata slowdown was resolved by the reviewed equivalent-query source fix. Both feature flags then passed separate fresh-process preservation/read/timing checks before normal release. Do not repeat these stages. Historical controls and receipts are in `/home/t3dev/.denta-release-f3849e74-phase73_84/`; historical attempts remain evidence only. No broader schema change, unrelated feature activation, guessed historical identity or destructive recovery is authorized by this runbook.

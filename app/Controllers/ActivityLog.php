@@ -40,7 +40,7 @@ class ActivityLog extends BaseController
         $data = [
             'title' => 'Activity Log',
             'pageTitle' => 'Activity Log',
-            'activities' => $this->getActivities(50, 0, null, null, null, $clinicId),
+            'activities' => $this->getActivities(50, 0, clinicId: $clinicId),
             'filters' => $this->getFilters($clinicId)
         ];
 
@@ -160,10 +160,10 @@ class ActivityLog extends BaseController
             'Description',
             'IP Address',
             'User Agent'
-        ]);
+        ], ',', '"', '');
 
         foreach ($rows as $row) {
-            $userName = trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''));
+            $userName = $this->activityActorName($row);
             fputcsv($handle, [
                 $row['id'],
                 $row['created_at'],
@@ -175,7 +175,7 @@ class ActivityLog extends BaseController
                 $row['description'],
                 $row['ip_address'],
                 $row['user_agent']
-            ]);
+            ], ',', '"', '');
         }
 
         rewind($handle);
@@ -231,7 +231,7 @@ class ActivityLog extends BaseController
             // Format activities for display
             return array_map([$this, 'formatActivity'], $activities);
         } catch (\Exception $e) {
-            log_message('error', 'Failed to fetch activities: ' . $e->getMessage());
+            log_message('error', 'Failed to fetch activities: event=ACTIVITY_FETCH_FAILED');
             return [];
         }
     }
@@ -266,7 +266,7 @@ class ActivityLog extends BaseController
 
             return $builder->countAllResults();
         } catch (\Exception $e) {
-            log_message('error', 'Failed to count activities: ' . $e->getMessage());
+            log_message('error', 'Failed to count activities: event=ACTIVITY_COUNT_FAILED');
             return 0;
         }
     }
@@ -277,7 +277,7 @@ class ActivityLog extends BaseController
         
         return [
             'id' => $activity['id'],
-            'user_name' => $activity['first_name'] . ' ' . $activity['last_name'],
+            'user_name' => $this->activityActorName($activity),
             'user_email' => $activity['email'],
             'action' => $activity['action'],
             'entity_type' => $activity['entity_type'],
@@ -292,6 +292,19 @@ class ActivityLog extends BaseController
             'created_at' => $activity['created_at'],
             'formatted_time' => $this->formatTime($activity['created_at'])
         ];
+    }
+
+    private function activityActorName(array $activity): string
+    {
+        $meta = json_decode((string) ($activity['metadata'] ?? ''), true);
+        if (array_key_exists('user_id', $activity) && $activity['user_id'] === null
+            && ($activity['action'] ?? '') === 'contract_sign'
+            && ($activity['entity_type'] ?? '') === 'patient'
+            && is_array($meta) && ($meta['actor_type'] ?? '') === 'kiosk'
+            && array_key_exists('staff_user_id', $meta) && $meta['staff_user_id'] === null) {
+            return lang('ActivityLog.patientKiosk');
+        }
+        return trim(($activity['first_name'] ?? '') . ' ' . ($activity['last_name'] ?? ''));
     }
 
     private function getActionConfig($action, $entityType)
@@ -391,7 +404,7 @@ class ActivityLog extends BaseController
 
             return $this->activityLogModel->getFiltersByClinic($clinicId);
         } catch (\Exception $e) {
-            log_message('error', 'Failed to fetch filters: ' . $e->getMessage());
+            log_message('error', 'Failed to fetch filters: event=ACTIVITY_FILTERS_FAILED');
             return [
                 'entity_types' => [],
                 'actions' => []

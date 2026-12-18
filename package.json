@@ -1,9 +1,7 @@
 {
-  "private": true,
   "name": "dental",
   "version": "1.0.0",
-  "description": "CodeIgniter is a PHP full-stack web framework that is light, fast, flexible and secure. More information can be found at the [official site](https://codeigniter.com).",
-  "main": "index.js",
+  "description": "Denta+ multi-tenant dental clinic application with native CodeIgniter PHP and Studio interfaces.",
   "directories": {
     "test": "tests"
   },
@@ -13,20 +11,23 @@
     "build-css": "tailwindcss -i ./src/input.css -o ./public/assets/css/tailwind.css",
     "build-css-prod": "tailwindcss -i ./src/input.css -o ./public/assets/css/tailwind.css --minify",
     "release:hostinger": "powershell -ExecutionPolicy Bypass -File ./scripts/release-hostinger.ps1",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "npm run test:unit && npm run test:js",
+    "test:unit": "php vendor/phpunit/phpunit/phpunit --no-coverage --no-logging --do-not-cache-result tests/unit/FinanceArabicIntegrityTest.php tests/unit/BookingResourcePresenterTest.php tests/unit/FinanceSalaryProviderAccountingTest.php tests/unit/FinanceSettlementProviderCurrencyTest.php tests/unit/FinanceSettlementServiceTest.php tests/unit/FinanceSettlementInputGuardTest.php tests/unit/FinanceTreasuryServiceTest.php tests/unit/SafeTestConnectionBootstrapTest.php tests/unit/HostingerContainmentHelperTest.php tests/unit/PatientWorkflowBoundaryTest.php tests/unit/PatientNavigationHarnessSecurityTest.php tests/unit/DeveloperSandboxPreflightTest.php tests/unit/DeveloperSandboxTrialControllerTest.php tests/unit/AppointmentTransitionTest.php tests/unit/DashboardTodayTableTemplateTest.php tests/unit/ClinicalEncounterActionResolverTest.php tests/unit/ExaminationReturnToSanitizerTest.php tests/unit/B09DiagnosticPrivacyTest.php tests/unit/SanitizingFileHandlerTest.php tests/unit/B03B04B05BookingAndValidationTest.php tests/unit/AppointmentCheckoutInvoiceContextTest.php tests/unit/FinanceStorePostCommitNavigationTest.php tests/unit/Batch1UnusedHydrationAndMiniSvgTest.php tests/unit/Batch2ViewPermissionMemoizationTest.php tests/unit/Batch3ViewPermissionScopeParityTest.php tests/unit/MetadataV2PreflightAndBookingContextTest.php tests/unit/StagedEvidenceParentCompatibilityTest.php tests/unit/StagedEvidenceForeignMetadataTest.php",
+    "test:js": "node tests/js/DashboardTodayTransitionsTest.cjs && node tests/js/PhaseBEditSlotPreservationTest.cjs && node tests/js/PhaseBSlotTransportTest.cjs && node tests/js/StudioDoctorPickerTest.cjs && node tests/js/StudioContextualPickerAndFinanceCalcTest.cjs",
+    "test:finance:http": "php scripts/safe_test_runner.php --no-coverage --no-logging --do-not-cache-result tests/unit/FinanceSalaryWorkflowHttpTest.php"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/codeigniter4/framework.git"
+    "url": "git+https://github.com/Bassamalsaqqa/dental-saas.git"
   },
   "keywords": [],
   "author": "",
   "license": "UNLICENSED",
   "type": "commonjs",
   "bugs": {
-    "url": "https://github.com/codeigniter4/framework/issues"
+    "url": "https://github.com/Bassamalsaqqa/dental-saas/issues"
   },
-  "homepage": "https://github.com/codeigniter4/framework#readme",
+  "homepage": "https://github.com/Bassamalsaqqa/dental-saas#readme",
   "devDependencies": {
     "@tailwindcss/forms": "^0.5.7",
     "@tailwindcss/typography": "^0.5.10",
@@ -38,5 +39,9 @@
   "dependencies": {
     "clsx": "^2.0.0",
     "tailwind-merge": "^2.0.0"
+  },
+  "private": true,
+  "overrides": {
+    "postcss-selector-parser": "7.1.6"
   }
 }

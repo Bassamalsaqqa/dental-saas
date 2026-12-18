@@ -88,7 +88,7 @@ class FinanceTreasuryService
         return $this->defaultLiquidityAccount($paymentMethod, $direction, $transactionType);
     }
 
-    public function summarizeMovement(array $rows): array
+    public function summarizeMovement(array $rows, array $undatedExpenseAccounts = []): array
     {
         $summary = [];
         foreach (self::ACCOUNTS as $account) {
@@ -138,11 +138,17 @@ class FinanceTreasuryService
             'out' => round($externalOut, 2),
             'net' => round($externalIn - $externalOut, 2),
         ];
+        if ($undatedExpenseAccounts) {
+            foreach ($this->affectedAccounts($undatedExpenseAccounts) as $account) {
+                $summary[$account]['out'] = $summary[$account]['net'] = null;
+            }
+            $summary['totals']['out'] = $summary['totals']['net'] = null;
+        }
 
         return $summary;
     }
 
-    public function summarizeClosingBalances(array $rows): array
+    public function summarizeClosingBalances(array $rows, array $undatedExpenseAccounts = []): array
     {
         $balances = [
             'safe_cash' => 0.0,
@@ -163,7 +169,18 @@ class FinanceTreasuryService
             $balances[$account] = round($balances[$account], 2);
         }
         $balances['total_liquid_funds'] = round($balances['safe_cash'] + $balances['bank'] + $balances['undeposited_checks'], 2);
+        if ($undatedExpenseAccounts) {
+            foreach ($this->affectedAccounts($undatedExpenseAccounts) as $account) {
+                $balances[$account] = null;
+            }
+            $balances['total_liquid_funds'] = null;
+        }
 
         return $balances;
+    }
+
+    private function affectedAccounts(array $accounts): array
+    {
+        return array_diff($accounts, self::ACCOUNTS) ? self::ACCOUNTS : $accounts;
     }
 }

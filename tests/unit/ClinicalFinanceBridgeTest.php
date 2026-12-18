@@ -42,6 +42,53 @@ final class ClinicalFinanceBridgeTest extends CIUnitTestCase
         parent::tearDown();
     }
 
+    public function testInvoiceQuoteLeavesSignedHistoryIntact(): void
+    {
+        $positive = ['currency'=>'USD', 'net_production_amount'=>100];
+        $negative = ['currency'=>'USD', 'net_production_amount'=>-5];
+        $rows = [$positive, $negative];
+        self::assertSame(['currency'=>'USD','total'=>100.0], ClinicalChargeLineService::invoiceQuote($rows));
+        self::assertSame(95, array_sum(array_column($rows, 'net_production_amount')));
+        foreach ([[], [$negative], [['net_production_amount'=>0]+$positive], [['currency'=>'CAD']+$positive],
+            [$positive, ['currency'=>'ILS']+$negative]] as $invalid) {
+            self::assertNull(ClinicalChargeLineService::invoiceQuote($invalid));
+        }
+    }
+
+    public function testChargeUnitsAreExplicitAndCurrencyAloneDoesNotReprice(): void
+    {
+        [$clinicId, , $treatmentId] = $this->createTreatmentFixture();
+        $service = new ClinicalChargeLineService();
+        $treatment = $this->treatment($treatmentId);
+        $payload = ['charge_enabled'=>'1','charge_quantity'=>'1','charge_unit_price'=>'50'];
+        $probe = Database::connect('tests', false);
+        $read = fn() => $probe->table('clinical_charge_lines')->where([
+            'clinic_id'=>$clinicId, 'treatment_id'=>$treatmentId,
+        ])->get()->getRowArray();
+        foreach ([[],['charge_currency'=>null],['charge_currency'=>''],['charge_currency'=>'CAD']] as $fields) {
+            self::assertFalse($service->syncTreatmentChargeLine($clinicId,$treatment,$fields + $payload,321)['success']);
+            self::assertNull($read());
+        }
+        $line = $this->captureTreatmentCharge($service,$clinicId,$treatmentId,50);
+        $this->db->table('clinical_charge_lines')->where('id',$line['id'])->update([
+            'discount_amount'=>3,'tax_amount'=>8,'gross_amount'=>77,'net_production_amount'=>42,'adjustment_amount'=>7,'charge_date'=>'2024-02-29',
+        ]);
+        $treatment['start_date'] = '2026-12-01';
+        foreach ([[],['charge_currency'=>'USD']+$payload] as $fields) {
+            self::assertTrue($service->syncTreatmentChargeLine($clinicId,$treatment,$fields,321)['success']);
+            $saved = $read();
+            self::assertSame($fields['charge_currency'] ?? 'ILS',$saved['currency']);
+            self::assertSame('3.00',$saved['discount_amount']);
+            self::assertSame('8.00',$saved['tax_amount']);
+            self::assertSame('77.00',$saved['gross_amount']);
+            self::assertSame('42.00',$saved['net_production_amount']);
+            self::assertSame('7.00',$saved['adjustment_amount']);
+            self::assertSame('2024-02-29',$saved['charge_date']);
+            self::assertSame('2026-12-01',$saved['service_date']);
+        }
+        $probe->close();
+    }
+
     public function testTreatmentChargeCaptureCreatesNormalizedTenantScopedLine(): void
     {
         [$clinicId, $patientId, $treatmentId] = $this->createTreatmentFixture();
@@ -97,10 +144,15 @@ final class ClinicalFinanceBridgeTest extends CIUnitTestCase
         $voided = $this->db->table('clinical_charge_lines')->where('id', $line['id'])->get()->getRowArray();
         $this->assertSame('voided', $voided['status']);
         $this->assertSame(654, (int) $voided['voided_by']);
+        foreach (['quantity','unit_price','net_production_amount','provider_type','source_entity_type','charge_date'] as $field) {
+            self::assertSame($line[$field], $voided[$field]);
+        }
 
         $secondLine = $this->captureTreatmentCharge($service, $clinicId, $treatmentId, 175.00);
         $financeId = $this->createInvoice($clinicId, (int) $secondLine['patient_id'], 175.00);
+        $this->assertTrue($this->db->transBegin());
         $this->assertTrue($service->markInvoiced($clinicId, [(int) $secondLine['id']], $financeId));
+        $this->assertTrue($this->db->transCommit());
 
         $blocked = $service->syncTreatmentChargeLine($clinicId, $this->treatment($treatmentId), [
             'charge_enabled' => '1',
@@ -136,14 +188,16 @@ final class ClinicalFinanceBridgeTest extends CIUnitTestCase
 
         $crossPatient = $service->prepareInvoiceSelection($clinicId, $patientId, [(int) $lineA['id'], (int) $otherPatientLine['id']]);
         $this->assertFalse($crossPatient['success']);
-        $this->assertStringContainsString('no longer available', $crossPatient['message']);
+        $this->assertSame(lang('Finance.chargeSelectionUnavailable'), $crossPatient['message']);
 
         $financeId = $this->createInvoice($clinicId, $patientId, 100.00);
+        $this->assertTrue($this->db->transBegin());
         $this->assertTrue($service->markInvoiced($clinicId, [(int) $lineA['id']], $financeId));
+        $this->assertTrue($this->db->transCommit());
 
         $alreadyInvoiced = $service->prepareInvoiceSelection($clinicId, $patientId, [(int) $lineA['id']]);
         $this->assertFalse($alreadyInvoiced['success']);
-        $this->assertStringContainsString('no longer available', $alreadyInvoiced['message']);
+        $this->assertSame(lang('Finance.chargeSelectionUnavailable'), $alreadyInvoiced['message']);
 
         $this->assertSame($otherPatientId, (int) $this->db->table('clinical_charge_lines')->where('id', $otherPatientLine['id'])->get()->getRowArray()['patient_id']);
     }
@@ -157,7 +211,9 @@ final class ClinicalFinanceBridgeTest extends CIUnitTestCase
         $this->createPayment($clinicId, $financeId, 100.00);
         $this->createProviderPayout($clinicId, $financeId, $patientId, 80.00, 30.00);
 
+        $this->assertTrue($this->db->transBegin());
         $this->assertTrue($service->markInvoiced($clinicId, [(int) $line['id']], $financeId));
+        $this->assertTrue($this->db->transCommit());
 
         $billedRows = $service->getRowsForFinance($clinicId, $financeId);
         $this->assertCount(1, $billedRows);

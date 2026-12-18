@@ -2,6 +2,10 @@
 $isRtl = !empty($is_rtl);
 $modalReturnTo = (string) ($return_to ?? 'patients');
 $validation = $validation ?? session()->getFlashdata('validation');
+$modalErrors = is_array($errors ?? null) ? $errors : (is_array(session('errors')) ? session('errors') : []);
+if ($validation instanceof \CodeIgniter\Validation\ValidationInterface) {
+    $modalErrors = array_merge($modalErrors, $validation->getErrors());
+}
 $shouldOpenPatientCreateModal = old('source_modal') === 'patient_quick_create';
 ?>
 <?php if (has_permission('patients', 'create')): ?>
@@ -99,6 +103,7 @@ $shouldOpenPatientCreateModal = old('source_modal') === 'patient_quick_create';
 
                     <?= view('patient/partials/create_form_fields', [
                         'validation' => $validation,
+                        'errors' => $modalErrors,
                         'is_rtl' => $isRtl,
                         'sectionClass' => 'rounded-2xl border border-slate-200 bg-white p-5 md:p-6 shadow-sm',
                     ]) ?>

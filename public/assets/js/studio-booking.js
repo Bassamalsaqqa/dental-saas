@@ -1,0 +1,56 @@
+/* Availability is advisory. Existing locked server mutations remain authoritative. */
+(() => {
+const node=document.getElementById('booking-config');if(!node)return;
+const config=JSON.parse(node.textContent),date=document.getElementById('appointmentDate'),duration=document.getElementById('duration'),resource=document.querySelector('[data-appointment-provider]'),room=document.querySelector('[data-appointment-room]'),time=document.getElementById('appointmentTime'),feedback=document.getElementById('booking-slot-feedback'),retry=document.getElementById('booking-slot-retry'),pastHint=document.getElementById('booking-past-date-hint');
+let request=0,abort,initialized=false;
+const normalizeValidTime=value=>{const raw=String(value??'').trim();const match=raw.match(/^((?:[01]\d|2[0-3]):[0-5]\d)(?::00)?$/);return match?match[1]:'';};
+const originalTime=normalizeValidTime(config.originalTime);
+const initialSelectedTime=normalizeValidTime(config.selectedTime)||String(config.selectedTime||'');
+const markReady=()=>{if(!initialized){initialized=true;time.form?.dispatchEvent(new Event('studio:initial-values-ready'));}};
+const hasClinicalProcedure=()=>{if(config.requiresUpcoming||Number(config.clinicalProcedureId)>0)return true;const procInput=(time.form||date?.form)?.querySelector?.('input[name="clinical_procedure_id"]');return /^[1-9]\d*$/.test(String(procInput?.value??'').trim());};
+function refreshCsrf(data){if(!data||typeof data.csrf_token!=='string'||!data.csrf_token)return;if(typeof window.refreshCsrfToken==='function')window.refreshCsrfToken(data.csrf_token);const name=document.querySelector('meta[name=csrf-name]')?.content,meta=document.querySelector('meta[name=csrf-token]');if(meta)meta.content=data.csrf_token;if(name)document.querySelectorAll('input[type=hidden]').forEach(input=>{if(input.name===name)input.value=data.csrf_token;});}
+function extractSlots(data){if(Array.isArray(data))return data;if(data&&Array.isArray(data.slots))return data.slots;if(data&&typeof data==='object')return Object.values(data).filter(row=>row&&typeof row==='object'&&'value'in row&&('display'in row||'label'in row));return [];}
+function options(rows,selected=''){const normSelected=normalizeValidTime(selected)||String(selected||'');time.replaceChildren(...rows.map(row=>new Option(row.label||row.display||'',row.value||'',false,String(row.value)===normSelected)));}
+function syncPastDateHint(){if(!pastHint)return;const isPast=Boolean(!config.editing&&date?.value&&config.today&&date.value<config.today);if(!isPast){pastHint.textContent='';pastHint.hidden=true;return;}const msg=hasClinicalProcedure()?String(config.labels?.procedureRequiresUpcoming||''):String(config.labels?.pastHint||'');pastHint.textContent=msg;pastHint.hidden=msg==='';}
+async function load(){
+ const owner=node.closest('dialog');if(owner&&!owner.open)return;
+ syncPastDateHint();
+ if(config.editing&&config.reschedulable===false&&time.disabled){markReady();return;}
+ const desiredTime=initialized?(normalizeValidTime(time.value)||initialSelectedTime):initialSelectedTime;
+ const version=++request;abort?.abort();abort=new AbortController();feedback.hidden=true;retry.hidden=true;
+ const unchangedContext=Boolean(config.editing&&config.reschedulable===true&&originalTime!==''&&date.value===config.originalDate&&Number(duration.value)===Number(config.originalDuration)&&String(resource?.value??'')===String(config.originalResource??'')&&(!room||String(room.value)===String(config.originalRoom??'')));
+ const currentSlot={value:originalTime,display:originalTime+' ('+config.labels.current+')'};
+ function showAvailabilityError(message,resourceUnavailable=false){
+  const preserveSavedTime=unchangedContext&&resourceUnavailable;
+  options(preserveSavedTime?[currentSlot]:[{value:'',label:message}],preserveSavedTime?originalTime:'');
+  time.disabled=!preserveSavedTime;feedback.textContent=message;feedback.hidden=false;retry.hidden=false;
+  if(preserveSavedTime)markReady();
+ }
+ if(!date.value||!duration.value||!resource?.value||resource.disabled||!room?.value||room.disabled){
+  if(unchangedContext){options([{value:'',label:config.labels.select},currentSlot],desiredTime||originalTime);time.disabled=false;markReady();return;}
+  options([{value:'',label:config.labels.prerequisites}]);time.disabled=true;return;
+ }
+ options([{value:'',label:config.labels.loading}]);time.disabled=true;
+ try{
+  const url=new URL(config.url,location.origin);url.searchParams.set('date',date.value);url.searchParams.set('duration',duration.value);url.searchParams.set('provider_user_id',resource.value);
+  url.searchParams.set('room_id',room.value);
+  if(config.editing)url.searchParams.set('intent','edit');
+  else if(hasClinicalProcedure()){url.searchParams.set('intent','upcoming');const procInput=(time.form||date?.form)?.querySelector?.('input[name="clinical_procedure_id"]');const procVal=String(procInput?.value??config.clinicalProcedureId??'').trim();if(/^[1-9]\d*$/.test(procVal))url.searchParams.set('clinical_procedure_id',procVal);}
+  if(config.editing&&Number(config.id)>0&&typeof config.slotEditContext==='string'&&/^[a-f0-9]{64}$/.test(config.slotEditContext)){url.searchParams.set('exclude_id',String(config.id));url.searchParams.set('edit_context',config.slotEditContext);}
+  const response=await fetch(url,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'},signal:abort.signal});
+  let data=null;try{data=await response.json();}catch(_){data=null;}
+  if(version!==request)return;
+  if(data===null||typeof data!=='object')throw new Error('Invalid availability response');
+  refreshCsrf(data);
+  if(!response.ok||(data&&typeof data.error==='string'&&data.error!=='')){const msg=(data&&typeof data.error==='string'&&data.error)?data.error:config.labels.failed;showAvailabilityError(msg,data.code==='RESOURCE_UNAVAILABLE');return;}
+  const slots=extractSlots(data).map(row=>{const norm=normalizeValidTime(row.value);return norm?{...row,value:norm}:row;});
+  if(unchangedContext&&!slots.some(row=>normalizeValidTime(row.value)===originalTime))slots.push(currentSlot);
+  options([{value:'',label:slots.length?config.labels.select:config.labels.empty},...slots],desiredTime);time.disabled=false;markReady();
+ }catch(error){
+  if(error.name==='AbortError'||version!==request)return;
+  showAvailabilityError(config.labels.failed);
+ }
+}
+node.closest('dialog')?.addEventListener('studio:create-open',load);document.addEventListener('studio:appointment-created',()=>{const notice=document.getElementById('booking-created-refresh');if(notice)notice.hidden=false;});
+[date,duration,resource,room].forEach(element=>element?.addEventListener('change',load));retry.addEventListener('click',load);load();
+})();

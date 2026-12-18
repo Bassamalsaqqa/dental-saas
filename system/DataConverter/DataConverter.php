@@ -21,15 +21,20 @@ use CodeIgniter\Entity\Entity;
  * PHP data <==> DataSource data converter
  *
  * @template TEntity of object
- *
- * @see \CodeIgniter\DataConverter\DataConverterTest
  */
-final class DataConverter
+final readonly class DataConverter
 {
     /**
      * The data caster.
      */
-    private readonly DataCaster $dataCaster;
+    private DataCaster $dataCaster;
+
+    /**
+     * List of field names defined in $types.
+     *
+     * @var list<string>
+     */
+    private array $typeFields;
 
     /**
      * @param array<string, class-string> $castHandlers Custom convert handlers
@@ -42,28 +47,29 @@ final class DataConverter
          *
          * @var array<string, string> [column => type]
          */
-        private readonly array $types,
+        private array $types,
         array $castHandlers = [],
         /**
          * Helper object.
          */
-        private readonly ?object $helper = null,
+        private ?object $helper = null,
         /**
          * Static reconstruct method name or closure to reconstruct an object.
          * Used by reconstruct().
          *
          * @var (Closure(array<string, mixed>): TEntity)|string|null
          */
-        private readonly Closure|string|null $reconstructor = 'reconstruct',
+        private Closure|string|null $reconstructor = 'reconstruct',
         /**
          * Extract method name or closure to extract data from an object.
          * Used by extract().
          *
          * @var (Closure(TEntity, bool, bool): array<string, mixed>)|string|null
          */
-        private readonly Closure|string|null $extractor = null,
+        private Closure|string|null $extractor = null,
     ) {
         $this->dataCaster = new DataCaster($castHandlers, $types, $this->helper);
+        $this->typeFields = array_keys($types);
     }
 
     /**
@@ -71,11 +77,13 @@ final class DataConverter
      *
      * @param array<string, mixed> $data DataSource data
      *
+     * @return array<string, mixed>
+     *
      * @internal
      */
     public function fromDataSource(array $data): array
     {
-        foreach (array_keys($this->types) as $field) {
+        foreach ($this->typeFields as $field) {
             if (array_key_exists($field, $data)) {
                 $data[$field] = $this->dataCaster->castAs($data[$field], $field, 'get');
             }
@@ -89,11 +97,13 @@ final class DataConverter
      *
      * @param array<string, mixed> $phpData PHP data
      *
+     * @return array<string, mixed>
+     *
      * @internal
      */
     public function toDataSource(array $phpData): array
     {
-        foreach (array_keys($this->types) as $field) {
+        foreach ($this->typeFields as $field) {
             if (array_key_exists($field, $phpData)) {
                 $phpData[$field] = $this->dataCaster->castAs($phpData[$field], $field, 'set');
             }
@@ -139,13 +149,13 @@ final class DataConverter
             return $classObj;
         }
 
-        $classSet = Closure::bind(function ($key, $value): void {
-            $this->{$key} = $value;
+        $classSet = Closure::bind(function (array $data): void {
+            foreach ($data as $key => $value) {
+                $this->{$key} = $value;
+            }
         }, $classObj, $classname);
 
-        foreach ($phpData as $key => $value) {
-            $classSet($key, $value);
-        }
+        $classSet($phpData);
 
         return $classObj;
     }

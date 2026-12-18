@@ -372,8 +372,9 @@ final class AppApiPatientsTest extends CIUnitTestCase
     {
         [$user, $clinic] = $this->createTenantFixture(['view', 'edit']);
         $otherClinic = $this->createClinic('active');
+        $code = 'PT' . bin2hex(random_bytes(4));
         $patientId = $this->createPatient($clinic, 'Before', 'Patient', [
-            'patient_id' => 'PATSAFE001',
+            'patient_id' => $code,
             'created_by' => 321,
         ]);
 
@@ -381,6 +382,8 @@ final class AppApiPatientsTest extends CIUnitTestCase
             ->withLoggedInSession($user, ['active_clinic_id' => $clinic])
             ->patchWithCsrf('/app-api/v1/patients/' . $patientId, [
                 'first_name' => 'After',
+                'medical_history' => 'App history',
+                'allergies' => 'App allergy',
                 'city' => 'Hebron',
                 'clinic_id' => $otherClinic,
                 'patient_id' => 'CLIENT-SHOULD-NOT-WIN',
@@ -396,9 +399,11 @@ final class AppApiPatientsTest extends CIUnitTestCase
 
         $row = $this->db->table('patients')->where('id', $patientId)->get()->getRowArray();
         $this->assertSame($clinic, (int) $row['clinic_id']);
-        $this->assertSame('PATSAFE001', $row['patient_id']);
+        $this->assertSame($code, $row['patient_id']);
         $this->assertSame(321, (int) $row['created_by']);
         $this->assertSame('After', $row['first_name']);
+        $this->assertSame('App history', $row['medical_history']);
+        $this->assertSame('App allergy', $row['allergies']);
     }
 
     public function testPatientPatchCrossTenantReturns404(): void

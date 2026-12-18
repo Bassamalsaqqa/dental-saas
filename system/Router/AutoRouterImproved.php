@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace CodeIgniter\Router;
 
+use Closure;
 use CodeIgniter\Exceptions\PageNotFoundException;
 use CodeIgniter\Router\Exceptions\MethodNotFoundException;
 use Config\Routing;
@@ -21,8 +22,6 @@ use ReflectionException;
 
 /**
  * New Secure Router for Auto-Routing
- *
- * @see \CodeIgniter\Router\AutoRouterImprovedTest
  */
 final class AutoRouterImproved implements AutoRouterInterface
 {
@@ -63,12 +62,11 @@ final class AutoRouterImproved implements AutoRouterInterface
      * Map of URI segments and namespaces.
      *
      * The key is the first URI segment. The value is the controller namespace.
-     * E.g.,
-     *   [
-     *       'blog' => 'Acme\Blog\Controllers',
-     *   ]
+     * ```
+     *   ['blog' => 'Acme\Blog\Controllers']
+     * ```
      *
-     * @var array [ uri_segment => namespace ]
+     * @var array<string, string>
      */
     private array $moduleRoutes;
 
@@ -103,14 +101,15 @@ final class AutoRouterImproved implements AutoRouterInterface
     private ?string $uri = null;
 
     /**
-     * @param list<class-string> $protectedControllers
-     * @param string             $defaultController    Short classname
+     * @param (Closure(): list<string>)|list<class-string> $protectedControllers
+     * @param string                                       $defaultController    Short classname
      */
     public function __construct(
         /**
          * List of controllers in Defined Routes that should not be accessed via this Auto-Routing.
+         * A Closure is resolved only when a controller is found.
          */
-        private readonly array $protectedControllers,
+        private readonly array|Closure $protectedControllers,
         string $namespace,
         private readonly string $defaultController,
         /**
@@ -133,6 +132,9 @@ final class AutoRouterImproved implements AutoRouterInterface
         $this->controller = $this->defaultController;
     }
 
+    /**
+     * @return list<string>
+     */
     private function createSegments(string $uri): array
     {
         $segments = explode('/', $uri);
@@ -209,7 +211,7 @@ final class AutoRouterImproved implements AutoRouterInterface
             }
 
             $namespaces = array_map(
-                fn ($segment): string => $this->translateURI($segment),
+                $this->translateURI(...),
                 $segments,
             );
 
@@ -250,13 +252,6 @@ final class AutoRouterImproved implements AutoRouterInterface
         return false;
     }
 
-    /**
-     * Finds controller, method and params from the URI.
-     *
-     * @param string $httpVerb HTTP verb like `GET`,`POST`
-     *
-     * @return array [directory_name, controller_name, controller_method, params]
-     */
     public function getRoute(string $uri, string $httpVerb): array
     {
         $this->uri = $uri;
@@ -410,15 +405,32 @@ final class AutoRouterImproved implements AutoRouterInterface
 
     private function protectDefinedRoutes(): void
     {
-        $controller = strtolower($this->controller);
+        $protectedControllers = $this->protectedControllers instanceof Closure
+            ? ($this->protectedControllers)()
+            : $this->protectedControllers;
 
-        foreach ($this->protectedControllers as $controllerInRoutes) {
-            $routeLowerCase = strtolower($controllerInRoutes);
+        $controller = strtolower(ltrim($this->controller, '\\'));
+        $className  = null;
 
-            if ($routeLowerCase === $controller) {
+        foreach ($protectedControllers as $controllerInRoutes) {
+            $name = ltrim($controllerInRoutes, '\\');
+
+            if (strtolower($name) === $controller) {
                 throw new PageNotFoundException(
                     'Cannot access the controller in Defined Routes. Controller: ' . $controllerInRoutes,
                 );
+            }
+
+            // A class alias is the same controller under another name.
+            // Controllers that are not loaded yet must not be autoloaded here.
+            if (class_exists($name, false)) {
+                $className ??= strtolower((new ReflectionClass($this->controller))->getName());
+
+                if (strtolower((new ReflectionClass($name))->getName()) === $className) {
+                    throw new PageNotFoundException(
+                        'Cannot access the controller in Defined Routes. Controller: ' . $controllerInRoutes,
+                    );
+                }
             }
         }
     }

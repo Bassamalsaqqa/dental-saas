@@ -41,7 +41,7 @@ class Entry extends BaseController
         }
 
         // 3. Global Mode Redirect
-        if (session()->get('global_mode')) {
+        if (session()->get('global_mode') === true) {
             $this->auditService->logEvent('surface_get', [
                 'route' => '/controlplane'
             ]);

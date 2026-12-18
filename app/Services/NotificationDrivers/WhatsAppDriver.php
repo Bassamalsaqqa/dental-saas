@@ -51,13 +51,18 @@ class WhatsAppDriver
             ];
         }
 
-        if ($this->isOptedOut($clinicId, $recipient['wa_number'], $recipient['bsuid'], $recipient['parent_bsuid'] ?? null)) {
+        $patientId = $notification['recipient_type'] === 'patient' ? (int) $notification['recipient_id'] : null;
+        if ($this->optoutModel->blocksRecipient($clinicId, $patientId, $recipient)) {
             return $this->blocked('WHATSAPP_RECIPIENT_OPTOUT', 'Recipient has opted out of WhatsApp messaging.');
         }
 
         $payload = json_decode((string) ($notification['payload_json'] ?? '{}'), true) ?? [];
         $payload = $this->preparePayload($payload, $channelConfig);
-        $transport = $this->sendPayload($clinicId, $channelConfig, $recipient, $payload);
+        $transport = $this->sendPayload($clinicId, $channelConfig, $recipient, $payload, $patientId);
+
+        if (isset($transport['local_refusal'])) {
+            return $this->blocked($transport['local_refusal'], $transport['error_message']);
+        }
 
         $attemptStatus = (string) ($transport['attempt_status'] ?? 'failed_permanent');
         $notificationStatus = !empty($transport['retryable']) ? 'failed' : ($attemptStatus === 'sent' ? 'sent' : 'failed');
@@ -158,13 +163,13 @@ class WhatsAppDriver
         return strtr($template, $replacePairs);
     }
 
-    private function sendPayload(int $clinicId, array $channelConfig, array $recipient, array $payload): array
+    private function sendPayload(int $clinicId, array $channelConfig, array $recipient, array $payload, ?int $patientId): array
     {
         $templateName = trim((string) ($payload['template_name'] ?? ''));
         if ($templateName !== '') {
             $languageCode = trim((string) ($payload['template_language'] ?? 'en_US'));
             $components = is_array($payload['template_components'] ?? null) ? $payload['template_components'] : [];
-            return $this->client->sendTemplate($clinicId, $channelConfig, $recipient, $templateName, $languageCode, $components);
+            return $this->client->sendTemplate($clinicId, $channelConfig, $recipient, $templateName, $languageCode, $components, $patientId);
         }
 
         $messageBody = trim((string) ($payload['message'] ?? $payload['body'] ?? ''));
@@ -172,7 +177,7 @@ class WhatsAppDriver
             return $this->failedPermanent('WA_MESSAGE_BODY_MISSING', 'WhatsApp payload requires message/body text or template_name.');
         }
 
-        return $this->client->sendText($clinicId, $channelConfig, $recipient, $messageBody);
+        return $this->client->sendText($clinicId, $channelConfig, $recipient, $messageBody, $patientId);
     }
 
     private function resolveRecipient(array $notification, int $clinicId): array
@@ -272,41 +277,6 @@ class WhatsAppDriver
             'error_code' => 'WA_USER_NOT_CONFIGURED',
             'error_message' => 'WhatsApp user recipient resolution is not implemented yet.',
         ];
-    }
-
-    private function isOptedOut(int $clinicId, ?string $waNumber, ?string $bsuid, ?string $parentBsuid = null): bool
-    {
-        $builder = $this->optoutModel->where('clinic_id', $clinicId);
-
-        $hasLookup = false;
-        $builder->groupStart();
-        if (!empty($waNumber)) {
-            $builder->where('wa_number', $waNumber);
-            $hasLookup = true;
-        }
-        if (!empty($bsuid)) {
-            if ($hasLookup) {
-                $builder->orWhere('bsuid', $bsuid);
-            } else {
-                $builder->where('bsuid', $bsuid);
-                $hasLookup = true;
-            }
-        }
-        if (!empty($parentBsuid)) {
-            if ($hasLookup) {
-                $builder->orWhere('parent_bsuid', $parentBsuid);
-            } else {
-                $builder->where('parent_bsuid', $parentBsuid);
-                $hasLookup = true;
-            }
-        }
-        $builder->groupEnd();
-
-        if (!$hasLookup) {
-            return false;
-        }
-
-        return $builder->first() !== null;
     }
 
     private function normalizeWhatsAppAddress(string $value): ?array

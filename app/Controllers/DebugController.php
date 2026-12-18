@@ -18,6 +18,8 @@ class DebugController extends BaseController
 
     public function __construct()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         $this->ionAuth = new IonAuth();
         $this->permissionModel = new PermissionModel();
         $this->roleModel = new RoleModel();
@@ -30,6 +32,8 @@ class DebugController extends BaseController
      */
     public function rbac()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         // Check if user is admin using IonAuth
         if (!$this->ionAuth->loggedIn() || session()->get('global_mode') !== true
             || !$this->permissionService->isSuperAdmin((int) $this->ionAuth->getUserId())) {
@@ -49,6 +53,8 @@ class DebugController extends BaseController
      */
     public function rolePermissions()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         // Check if user is admin using IonAuth
         if (!$this->ionAuth->loggedIn() || session()->get('global_mode') !== true
             || !$this->permissionService->isSuperAdmin((int) $this->ionAuth->getUserId())) {

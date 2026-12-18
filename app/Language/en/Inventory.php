@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'unlinkedTreatment' => 'No treatment linked',
+    'unavailableTreatment' => 'Linked treatment unavailable',
+    'unreadableItems' => 'Some item details could not be read. The recorded total is shown separately.',
     // Page titles and navigation
     'inventoryManagement' => 'Inventory Management',
     'inventoryManagementSubtitle' => 'Keep clinic items organized.',
@@ -350,4 +353,7 @@ return [
     'lowStockStatus' => 'Low Stock',
     'records' => 'records',
     'items' => 'items',
+    'stockChangedRefresh' => 'Stock changed since this form was opened. Refresh the page and retry your correction.',
+    'saveUnconfirmed' => 'Save could not be confirmed. Check the patient record, stock movements and expenses before trying again.',
+    'stockOperationFailed' => 'Inventory operation could not be completed. Refresh and retry.',
 ];

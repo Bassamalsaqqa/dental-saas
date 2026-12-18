@@ -100,7 +100,7 @@ class ActivityLog extends BaseController
             'Route',
             'IP Address',
             'User Agent'
-        ]);
+        ], ',', '"', '');
 
         foreach ($rows as $row) {
             $userName = trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''));
@@ -114,7 +114,7 @@ class ActivityLog extends BaseController
                 $row['route'] ?? '',
                 $row['ip'] ?? '',
                 $row['user_agent'] ?? ''
-            ]);
+            ], ',', '"', '');
         }
 
         rewind($handle);
@@ -159,7 +159,7 @@ class ActivityLog extends BaseController
 
             return array_map([$this, 'formatActivity'], $activities);
         } catch (\Exception $e) {
-            log_message('error', 'Failed to fetch CP activities: ' . $e->getMessage());
+            log_message('error', 'Failed to fetch CP activities: event=CP_ACTIVITY_FETCH_FAILED');
             return [];
         }
     }

@@ -6,6 +6,8 @@ class UsersTest extends BaseController
 {
     public function index()
     {
+        \App\Libraries\DiagnosticAccess::requireTestProcess();
+
         $data = [
             'title' => 'User Management - Test',
             'users' => [],

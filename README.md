@@ -3,7 +3,6 @@
 <!-- proprietary-license-notice: Bassamalsaqqa -->
 > **License:** Proprietary. Copyright (c) 2026 Bassamalsaqqa. All rights reserved for the original application code. Third-party components retain their own licenses. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-
 Multi-tenant dental clinic management built with CodeIgniter 4, PHP views, Tailwind CSS, jQuery/Select2, and MySQL.
 
 ## Product Surface
@@ -26,58 +25,65 @@ Multi-tenant dental clinic management built with CodeIgniter 4, PHP views, Tailw
 
 Binding contracts are indexed in [docs/START_HERE.md](docs/START_HERE.md).
 
-## Local Setup
+## Local setup and continuing on another machine
 
-Requirements: PHP 8.2+ (`intl`, `mbstring`, `json`, `mysqli`, `xml`, `curl`, `gd`), Composer, Node/npm, MySQL/MariaDB, and Apache/XAMPP on Windows.
+For the complete incoming engineer onboarding guide, architecture boundaries, and synthetic test tiers, read [docs/DEVELOPER_ONBOARDING.md](docs/DEVELOPER_ONBOARDING.md).
+
+Use the GitHub default branch `release/production-20261017`. Check [installed source and activation](docs/PROJECT_STATE.md) and [open work](docs/WORK_PROGRAM.md) before starting. Historical `main` is preserved.
+
+Local prerequisites include PHP 8.2+ with the extensions required by `composer.lock` (including `intl`, `mysqli` and XML), Composer, Node/npm, MySQL/MariaDB and a web server. See [runtime versions](docs/PROJECT_STATE.md). Docker is optional. There is no authoritative Docker/Compose stack.
 
 ```powershell
-composer install
-npm.cmd install
-Copy-Item env .env
-php spark key:generate
-php spark migrate
-npm.cmd run build
+git clone --branch release/production-20261017 https://github.com/Bassamalsaqqa/dental-saas.git
+Set-Location dental-saas
+composer install --no-interaction --no-scripts --no-plugins
+npm.cmd ci --ignore-scripts --no-fund
+Copy-Item .env.example .env
 ```
 
-Local defaults:
+Copy `.env.example` only in a new checkout where `.env` does not already exist. Configure that file privately for a new, isolated local database, development URLs and a fresh development-only encryption key. The example defaults are not ready-to-run development settings. Keep email/WhatsApp dispatch and optional features OFF. Never connect development to production or reuse production integration credentials.
 
-- Repository: `C:\xampp\htdocs\dental-saas`
-- Database: `democa_dental_saas`
-- Host: `127.0.0.1:3306`
-- User: `root`, blank password
-- Session cookie: `ci_session_saas`
+GitHub contains source and locked dependencies, not a ready-made business database, customer uploads, encryption secrets, sessions or recovery keys. Transfer any needed synthetic fixture/approved schema separately and securely. Do not restore a customer backup merely to obtain development fixtures. Do not run blanket migrations or seeders against an existing database; migration inventory and bootstrap compatibility require explicit review for the chosen disposable target. The canonical local dump filename is not proof that its schema matches the current release.
 
-Use `.env` as the authoritative connection configuration. Tailwind builds `src/input.css` to `public/assets/css/tailwind.css`; reviewed React assets build under `/app` to `public/app`.
+Existing local business data remains at `democa_dental_saas`, `127.0.0.1:3306`; `.env` is authoritative. Its MySQL service was stopped during cleanup, so database-backed local workflow readiness has not been certified. Do not overwrite it to make a new setup pass. After a compatible isolated database is prepared, use a web document root at `public/` or a local-only development server; never expose a disposable fixture server publicly.
 
-Prefer an Apache/Nginx document root at `public/`. If the repository root is served, web-server rules must block dotfiles, `app`, `system`, `tests`, `writable`, `scripts`, `docs`, `vendor`, `node_modules`, source/config files, dumps, logs, and browser-accessible maintenance scripts.
+### Asset preservation
 
-## Common Verification
+The committed `public/assets/css/tailwind.css` is a verified prebuilt artifact, SHA256 `3a51d2fffb54ae89fbb4188e3b1ddfc2bce09c7e81148adba78ce750b7fd801a`. Keep it unchanged during setup. A routine `npm run build` produces different scanner-derived output and must not overwrite this reviewed asset. For a future authorized CSS change, build to a temporary output, verify all runtime/print consumers, and review the resulting artifact separately. No dependency update is implied by installation from the existing locks.
+
+Prefer an Apache/Nginx document root at `public/`. If the repository root is served, web-server rules must block dotfiles, `app`, `system`, `tests`, `writable`, `scripts`, `docs`, `vendor`, `node_modules`, source/config files, dumps, logs and browser-accessible maintenance scripts.
+
+## Common verification
 
 ```powershell
+composer validate --no-check-publish
+composer check-platform-reqs
 php spark routes
-vendor\bin\phpunit --no-coverage --no-logging --do-not-cache-result
-npm.cmd run build
 bash scripts/ci/saas_guardrails.sh
+git status -sb
 ```
 
-Known local baseline test issues are tracked in `docs/PROJECT_STATE.md`; do not hide new failures behind them.
+These commands check source/platform/routes; they do not certify successful clinical or financial persistence. Run SQL/browser mutation suites only after proving the target is isolated and synthetic. Keep GitHub Actions OFF. See [current state](docs/PROJECT_STATE.md) for measured evidence and genuine remaining limitations.
 
 ## Deployment
 
-1. Pull the reviewed commit.
-2. Configure production `.env`.
-3. Run `php spark migrate` when migrations changed.
-4. Run/build assets when source CSS or frontend assets changed.
-5. On Hostinger, use `RewriteBase /` and import the UTF-8 SQL dump without `CREATE DATABASE` when a dump is required.
+Production is pinned to `release/production-20261017`, not `main`. See [current state](docs/PROJECT_STATE.md) and obtain separate Owner release authorization.
+
+1. Verify the exact installed SHA/tree and approved candidate, independent review and recoverable checkpoint.
+2. Compare against [installed migrations](docs/PROJECT_STATE.md). Apply only authorized versions. Never run blanket migrations or infer clinic resources.
+3. Preserve production `.env`, both rewrite files, writable storage and uploads. Never import a local dump over customer data.
+4. Verify source, protected hashes, essential HTTP assets and data integrity. Keep maintenance active on failure and fix forward with compatible source. Pre-expansion source recovery is unsafe.
 
 Operational commands and the canonical dump command are in [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md).
 
 ## Documentation
 
-- Start with [docs/START_HERE.md](docs/START_HERE.md).
-- Current implementation: `docs/PROJECT_STATE.md` plus module current-state files.
-- Durable decisions: `docs/DECISIONS.md`.
-- Recent changes: `docs/CHANGELOG.md`.
-- Removed historical material: Git history.
+- Start with [docs/START_HERE.md](docs/START_HERE.md) and [docs/DEVELOPER_ONBOARDING.md](docs/DEVELOPER_ONBOARDING.md).
+- Current implementation: docs/PROJECT_STATE.md plus module current-state files.
+- Durable decisions: docs/DECISIONS.md.
+- Component & journey contracts: [docs/UI_STUDIO_COMPONENTS.md](docs/UI_STUDIO_COMPONENTS.md).
+- Operations & runbook: [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md).
+- Recent changes: docs/CHANGELOG.md.
+- Historical modernization & acceptance pointers: [docs/refactor/README.md](docs/refactor/README.md) and Git history.
 
 Do not treat removed historical plans from Git history as current requirements.

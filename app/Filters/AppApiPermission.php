@@ -35,7 +35,7 @@ class AppApiPermission implements FilterInterface
                 return null;
             }
         } catch (\Throwable $e) {
-            log_message('error', 'AppApiPermission failed: ' . $e->getMessage());
+            log_message('error', 'app_api_permission_check_failed');
         }
 
         return $this->forbidden();

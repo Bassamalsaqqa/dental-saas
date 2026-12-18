@@ -75,12 +75,12 @@ final class PhaseBSettingsTest extends CIUnitTestCase
         parent::tearDown();
     }
 
-    public function testLegacyDefaultRemainsOffAndHoursAreTenantScoped(): void
+    public function testSchedulingFlagsAreNotWrittenAndHoursAreTenantScoped(): void
     {
         $this->setting($this->foreignClinic,'working_hours_start','07:00');
         $result = $this->save($this->hours());
         $this->assertTrue($result['success']);
-        $this->assertSame('0',$this->value('dynamic_doctor_scheduling_enabled'));
+        $this->assertNull($this->value('dynamic_doctor_scheduling_enabled'));
         $this->assertSame('09:00',$this->value('working_hours_start'));
         $this->assertSame('07:00',$this->db->table('settings')->where('clinic_id',$this->foreignClinic)->where('setting_key','working_hours_start')->get()->getRowArray()['setting_value']);
         $this->assertSame(0,$this->db->transDepth);
@@ -88,13 +88,11 @@ final class PhaseBSettingsTest extends CIUnitTestCase
         $this->assertNotNull((new \App\Services\ScheduleImpactService($this->db))->getLatestAuditRecord($this->clinic));
     }
 
-    public function testDynamicModeIgnoresLegacyCapacityAndRefusesUnsafeDisable(): void
+    public function testHistoricalLabelsArePreservedAndModeChangesAreRejected(): void
     {
         $this->setting($this->clinic,'booking_chair_count','2');
         $this->setting($this->clinic,'booking_chair_names','["Historical A","Historical B"]','json');
         $input = $this->hours();
-        unset($input['booking_chair_count'],$input['booking_chair_names']);
-        $input['dynamic_doctor_scheduling_enabled']='1';
         $this->assertTrue($this->save($input)['success']);
         $this->assertSame('2',$this->value('booking_chair_count'));
         $this->assertSame('["Historical A","Historical B"]',$this->value('booking_chair_names'));
@@ -103,7 +101,7 @@ final class PhaseBSettingsTest extends CIUnitTestCase
             'appointment_type'=>'consultation','chair_name'=>'Historical label','status'=>'scheduled','created_by'=>$this->actor]);
         $before=$this->db->table('appointments')->where('clinic_id',$this->clinic)->get()->getResultArray();
         $this->assertFalse($this->save(array_replace($this->hours(),['dynamic_doctor_scheduling_enabled'=>'0']))['success']);
-        $this->assertSame('1',$this->value('dynamic_doctor_scheduling_enabled'));
+        $this->assertNull($this->value('dynamic_doctor_scheduling_enabled'));
         $this->assertSame($before,$this->db->table('appointments')->where('clinic_id',$this->clinic)->get()->getResultArray());
     }
 
@@ -130,20 +128,6 @@ final class PhaseBSettingsTest extends CIUnitTestCase
         $this->assertNull($this->value('working_hours_start'));
     }
 
-    public function testStructuredLunchAndLeaveInputsPreserveClearMeaning(): void
-    {
-        $method=new \ReflectionMethod(Settings::class,'providerScheduleInput');
-        $dto=$method->invoke(new Settings(),['is_bookable'=>'1','is_clinician'=>'1','weekly_override'=>'1',
-            'weekly'=>['monday'=>[['start'=>'09:00','end'=>'12:00'],['start'=>'13:00','end'=>'17:00']]],
-            'exceptions'=>[['date'=>'2030-01-08','leave'=>'1'],['date'=>'','windows'=>[]]]]);
-        $this->assertTrue($dto['is_bookable']);$this->assertTrue($dto['is_clinician']);
-        $this->assertSame([['start'=>'09:00','end'=>'12:00'],['start'=>'13:00','end'=>'17:00']],$dto['weekly_hours']['monday']);
-        $this->assertSame([],$dto['weekly_hours']['tuesday']);
-        $this->assertSame(['2030-01-08'=>[]],$dto['exceptions']);
-        $this->expectException(\DomainException::class);
-        $method->invoke(new Settings(),['weekly_override'=>'1','weekly'=>['monday'=>[['start'=>'09:00','end'=>'13:00'],['start'=>'12:00','end'=>'17:00']]]]);
-    }
-
     public function testRealHoursRouteKeepsArabicSuccessAndEnforcesPermission(): void
     {
         session()->set('ui_locale','ar');
@@ -154,75 +138,6 @@ final class PhaseBSettingsTest extends CIUnitTestCase
         $result=$this->post('/settings/updateWorkingHours',array_replace($this->hours(),['working_hours_start'=>'08:00']));
         $result->assertStatus(302);
         $this->assertSame($before,$this->db->table('settings')->where('clinic_id',$this->clinic)->get()->getResultArray());
-    }
-
-    public function testSettingsCandidatesAreCanonicalAndBilingualFormsUseStructuredWindows(): void
-    {
-        $method=new \ReflectionMethod(Settings::class,'providerSettingsContext');
-        $context=$method->invoke(new Settings(),$this->clinic);
-        $this->assertSame([$this->actor],array_map('intval',array_column($context['members'],'user_id')));
-        $this->db->table('roles')->where('id',$this->role)->update(['clinic_id'=>$this->foreignClinic]);
-        $this->assertSame([],$method->invoke(new Settings(),$this->clinic)['members']);
-        $members=[];
-        for($id=1;$id<=4;$id++) $members[]=['user_id'=>$id,'name'=>'Same name','role_slug'=>'custom','profile'=>[
-            'weekly_hours_json'=>'{"monday":[{"start":"09:00","end":"12:00"},{"start":"13:00","end":"17:00"}]}',
-            'exceptions_json'=>'{"2030-01-08":[]}','is_clinician'=>1,'is_bookable'=>1]];
-        foreach(['en','ar'] as $locale){
-            service('language')->setLocale($locale);
-            $html=view('settings/partials/provider_schedules',['provider_settings'=>['schema_ready'=>true,'members'=>$members]]);
-            $this->assertStringContainsString(lang('DoctorScheduleSettings.providers',[],$locale),$html);
-            $this->assertStringContainsString('weekly[monday][1][start]',$html);
-            $this->assertStringContainsString('exceptions[0][leave]',$html);
-            $this->assertStringNotContainsString('<textarea',$html);
-            for($id=1;$id<=4;$id++)$this->assertStringContainsString('data-provider-settings-id="'.$id.'"',$html);
-        }
-        service('language')->setLocale('en');
-    }
-
-    public function testProfileWritesRequireExactSessionAuthorityAndCanonicalTarget(): void
-    {
-        $service=new \App\Services\ProviderScheduleService($this->db);
-        $dto=['is_bookable'=>true,'is_clinician'=>true,'weekly_hours'=>null,'exceptions'=>[]];
-        $result=$service->configureProfile($this->clinic,$this->actor,$dto,$this->actor);
-        $this->assertTrue($result['success']);
-        $this->assertTrue($result['profile']['is_clinician']);
-        $before=$this->db->table('clinic_provider_profiles')->where('clinic_id',$this->clinic)->get()->getResultArray();
-        foreach(['forged','foreign','impersonation','bearer','inactive'] as $kind){
-            $this->login();ApiRuntimeContext::clear();
-            $actor=$this->actor;
-            if($kind==='forged')$actor++;
-            if($kind==='foreign')session()->set('active_clinic_id',$this->foreignClinic);
-            if($kind==='impersonation')session()->set(['is_impersonating'=>true,'impersonated_clinic_id'=>$this->clinic]);
-            if($kind==='bearer'){ApiRuntimeContext::setUserId($this->actor);ApiRuntimeContext::setClinicId($this->clinic);}
-            if($kind==='inactive')$this->db->table('roles')->where('id',$this->role)->update(['is_active'=>0]);
-            try{$service->configureProfile($this->clinic,$this->actor,$dto,$actor);$this->fail('Profile mutation must deny '.$kind);}
-            catch(\DomainException $e){$this->assertNotEmpty($e->getMessage());}
-            $this->assertSame($before,$this->db->table('clinic_provider_profiles')->where('clinic_id',$this->clinic)->get()->getResultArray());
-            $this->assertSame(0,$this->db->transDepth);
-        }
-        ApiRuntimeContext::clear();
-    }
-
-    public function testProfileWindowsIntersectExplicitClinicHoursAndDatesFailClosed(): void
-    {
-        $this->save($this->hours());
-        $service=new \App\Services\ProviderScheduleService($this->db);
-        $service->configureProfile($this->clinic,$this->actor,['is_clinician'=>true,'weekly_hours'=>['monday'=>[
-            ['start'=>'08:00','end'=>'12:00'],['start'=>'13:00','end'=>'19:00']]],'exceptions'=>['2030-01-14'=>[]]],$this->actor);
-        session()->set('active_clinic_id',$this->foreignClinic);
-        $this->assertSame([['start'=>'09:00','end'=>'12:00'],['start'=>'13:00','end'=>'17:00']],$service->getEffectiveSchedule($this->clinic,$this->actor,'2030-01-07'));
-        $this->assertSame([],$service->getEffectiveSchedule($this->clinic,$this->actor,'2030-01-08'));
-        $this->assertSame([],$service->getEffectiveSchedule($this->clinic,$this->actor,'2030-01-14'));
-        $this->assertSame([],$service->getEffectiveSchedule($this->clinic,$this->actor,'2030-02-30'));
-        $this->login();
-        foreach([['weekly_hours'=>['monday'=>[['start'=>'25:00','end'=>'26:00']]]],['exceptions'=>['2030-02-30'=>[]]],['is_clinician'=>['1']]] as $dto){
-            try{$service->configureProfile($this->clinic,$this->actor,$dto,$this->actor);$this->fail('Invalid profile must fail');}
-            catch(\DomainException $e){$this->assertSame(lang('DoctorScheduleSettings.invalidInput'),$e->getMessage());}
-        }
-        $this->db->transBegin();
-        try{$service->configureProfile($this->clinic,$this->actor,[],$this->actor);$this->fail('Nested profile transaction must fail');}
-        catch(\DomainException $e){$this->assertSame(1,$this->db->transDepth);}
-        $this->db->transRollback();
     }
 
     public function testTimezoneCannotReinterpretExistingVisitsButOtherSystemPreferencesStillSave(): void
@@ -239,18 +154,6 @@ final class PhaseBSettingsTest extends CIUnitTestCase
         $this->assertSame('ar',$this->value('ui_language'));
     }
 
-    public function testMalformedStoredProfileCannotFallBackToOpenClinicHours(): void
-    {
-        $this->save($this->hours());
-        $service=new \App\Services\ProviderScheduleService($this->db);
-        $service->configureProfile($this->clinic,$this->actor,['is_clinician'=>true],$this->actor);
-        foreach(['{broken','null','"not-windows"','{"monday":[{"start":"25:00","end":"26:00"}]}'] as $json){
-            $this->db->table('clinic_provider_profiles')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->actor])->update(['weekly_hours_json'=>$json]);
-            try{$service->getEffectiveSchedule($this->clinic,$this->actor,'2030-01-07');$this->fail('Corrupt schedule must not inherit open hours');}
-            catch(\DomainException $e){$this->assertSame(lang('DoctorScheduleSettings.invalidInput'),$e->getMessage());}
-        }
-    }
-
     private function post(string $path,array $data)
     {
         $security=service('security');$config=config('Security');$hash=$security->getHash();
@@ -260,6 +163,6 @@ final class PhaseBSettingsTest extends CIUnitTestCase
     private function save(array $input):array {return (new \ReflectionMethod(Settings::class,'persistSchedulingSettings'))->invoke(new Settings(),$input);}
     private function value(string $key):?string {return $this->db->table('settings')->where('clinic_id',$this->clinic)->where('setting_key',$key)->get()->getRowArray()['setting_value']??null;}
     private function setting(int $clinic,string $key,string $value,string $type='string'):void {$this->db->table('settings')->insert(['clinic_id'=>$clinic,'setting_key'=>$key,'setting_value'=>$value,'setting_type'=>$type]);}
-    private function hours():array {return ['working_hours_start'=>'09:00','working_hours_end'=>'17:00','working_days'=>['monday','tuesday','wednesday','thursday','friday'],'appointment_duration'=>'30','booking_chair_count'=>'1','booking_chair_names'=>['Legacy doctor']];}
+    private function hours():array {return ['working_hours_start'=>'09:00','working_hours_end'=>'17:00','working_days'=>['monday','tuesday','wednesday','thursday','friday'],'appointment_duration'=>'30'];}
     private function login():void {session()->remove(['is_impersonating','impersonated_clinic_id','active_clinic_role_id']);session()->set(['identity'=>$this->prefix.'@example.test','user_id'=>$this->actor,'last_check'=>time(),'global_mode'=>false,'active_clinic_id'=>$this->clinic]);}
 }

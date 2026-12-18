@@ -41,7 +41,7 @@ use UnitEnum;
 
 class ClassStaticsPlugin extends AbstractPlugin implements PluginCompleteInterface
 {
-    /** @psalm-var array<class-string, array<1|0, array<AbstractValue>>> */
+    /** @psalm-var array<class-string, array<0|1, array<AbstractValue>>> */
     private array $cache = [];
 
     public function getTypes(): array
@@ -136,7 +136,9 @@ class ClassStaticsPlugin extends AbstractPlugin implements PluginCompleteInterfa
             $context->access_path = '\\'.$context->owner_class.'::$'.$context->name;
         }
 
-        $pr->setAccessible(true);
+        if (KINT_PHP81 === false) {
+            $pr->setAccessible(true); // @codeCoverageIgnore
+        }
 
         /**
          * @psalm-suppress TooFewArguments

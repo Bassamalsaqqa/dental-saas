@@ -11,6 +11,69 @@ class ClinicUserModel extends TenantAwareModel
     protected $allowedFields = ['clinic_id', 'user_id', 'role_id', 'status', 'created_at', 'updated_at'];
     protected $useTimestamps = true;
 
+    public const ALERT_DEFAULTS = [
+        'email_notifications' => 1,
+        'sms_notifications' => 0,
+        'appointment_created' => 1,
+        'low_stock_alerts' => 1,
+    ];
+
+    public function activeAlerts(int $user, int $clinic, bool $requireStored = false): ?array
+    {
+        if ($user <= 0 || $clinic <= 0) {
+            return null;
+        }
+        $row = $this->getMembership($user, $clinic);
+        if (!$row || !array_key_exists('preferences', $row)) {
+            return null;
+        }
+        $stored = $row['preferences'] === null ? new \stdClass() : json_decode($row['preferences']);
+        if (!is_object($stored)) {
+            return null;
+        }
+        $values = self::ALERT_DEFAULTS;
+        foreach ($values as $key => $default) {
+            if (!property_exists($stored, $key)) {
+                if ($requireStored) {
+                    return null;
+                }
+                continue;
+            }
+            if (!in_array($stored->$key, [0, 1, '0', '1', false, true], true)) {
+                return null;
+            }
+            $values[$key] = (int) $stored->$key;
+        }
+        return ['id' => (int) $row['id'], 'values' => $values];
+    }
+
+    public function saveActiveAlerts(int $user, int $clinic, int $membership, array $values): bool
+    {
+        if ($user <= 0 || $clinic <= 0 || $membership <= 0 || count($values) !== count(self::ALERT_DEFAULTS)) {
+            return false;
+        }
+        // Patch only these paths atomically. Only fixed keys and integer bits enter the expression.
+        $paths = [];
+        foreach (self::ALERT_DEFAULTS as $key => $default) {
+            if (!in_array($values[$key] ?? null, [0, 1], true)) {
+                return false;
+            }
+            $paths[] = "'$." . $key . "', " . $values[$key];
+        }
+        $expression = 'JSON_SET(COALESCE(preferences, JSON_OBJECT()), ' . implode(', ', $paths) . ')';
+        $ok = $this->builder()
+            ->where('id', $membership)->where('user_id', $user)->where('clinic_id', $clinic)
+            ->where('status', 'active')
+            ->where("EXISTS (SELECT 1 FROM clinics WHERE clinics.id = clinic_users.clinic_id AND clinics.status = 'active')", null, false)
+            ->where("(preferences IS NULL OR JSON_TYPE(preferences) = 'OBJECT')", null, false)
+            ->set('preferences', $expression, false)->update();
+        if (!$ok) {
+            return false;
+        }
+        $saved = $this->activeAlerts($user, $clinic, true);
+        return $saved && $saved['id'] === $membership && $saved['values'] === $values;
+    }
+
     /**
      * Get active memberships for a user
      */
@@ -54,12 +117,15 @@ class ClinicUserModel extends TenantAwareModel
     /**
      * Count active users for a clinic.
      */
-    public function countActiveByClinic(int $clinicId): int
+    public function countActiveByClinic(int $clinicId, bool $forUpdate = false): int
     {
-        return (int) $this->withoutTenantScope()
-                          ->where('clinic_id', $clinicId)
-                          ->where('status', 'active')
-                          ->countAllResults();
+        $query = $this->withoutTenantScope()->where('clinic_id', $clinicId)->where('status', 'active');
+        if ($forUpdate) {
+            // Read current seats even if an earlier ordinary read established a snapshot.
+            $sql = $query->builder()->selectCount('id', 'seats')->getCompiledSelect();
+            return (int) $this->db->query($sql . ' FOR UPDATE')->getRowArray()['seats'];
+        }
+        return (int) $query->countAllResults();
     }
 
     public function findActiveMembershipByClinicAndUser(int $clinicId, int $userId): ?array
@@ -86,9 +152,9 @@ class ClinicUserModel extends TenantAwareModel
 
     public function getActiveUserDirectoryByClinic(int $clinicId): array
     {
-        // Use an explicit query builder path to avoid any tenant callback ambiguity when
-        // this method is used from mixed contexts (tenant pages and control-plane code).
-        return $this->db->table('clinic_users')
+        // Payee options include active staff and qualified doctors without login access.
+        $doctors = array_column((new \App\Services\ProviderDirectoryService($this->db))->listForClinic($clinicId), 'user_id');
+        $query = $this->db->table('clinic_users')
             ->distinct()
             ->select('users.id, users.first_name, users.last_name, users.email')
             ->join('users', 'users.id = clinic_users.user_id', 'inner')
@@ -96,8 +162,9 @@ class ClinicUserModel extends TenantAwareModel
             ->where('clinic_users.status', 'active')
             ->groupStart()
                 ->where('users.active', 1)
-                ->orWhere('users.active IS NULL', null, false)
-            ->groupEnd()
+                ->orWhere('users.active IS NULL', null, false);
+        if ($doctors) $query->orWhereIn('users.id', $doctors);
+        return $query->groupEnd()
             ->orderBy('users.first_name', 'ASC')
             ->orderBy('users.last_name', 'ASC')
             ->get()

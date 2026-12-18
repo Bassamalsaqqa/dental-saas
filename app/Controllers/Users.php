@@ -95,94 +95,46 @@ class Users extends BaseController
                 return redirect()->to('/clinic/select');
             }
 
-            // Get users scoped to clinic
-            $userModel = new \App\Models\UserModel();
-            $usersArray = $userModel->getUsersByClinic($clinicId);
-            
-            // Convert to objects to match existing view expectation (if view expects objects)
-            // or modify view. IonAuth returns objects. findAll returns arrays.
-            // Let's cast to objects to be safe with existing view logic
-            $users = array_map(function($user) {
-                return (object)$user;
-            }, $usersArray);
-            
-            // Get RBAC roles for each user strictly from clinic membership (no IonAuth fallback)
-            foreach ($users as $user) {
+            $query = $this->request->getGet();
+            $status = $query['status'] ?? '';
+            $filters = [
+                'search' => is_string($query['search'] ?? null) ? trim($query['search']) : '',
+                'role' => max(0, (int) filter_var($query['role'] ?? null, FILTER_VALIDATE_INT)),
+                'status' => in_array($status, ['active', 'inactive'], true) ? $status : '',
+            ];
+            $data = (new \App\Models\UserModel())->staffPage(
+                (int) $clinicId, $filters, (int) filter_var($query['page'] ?? null, FILTER_VALIDATE_INT)
+            );
+            $bookable = [];
+            if (has_permission('appointments', 'create')) {
                 try {
-                    $userRoles = $this->getUserRoles($user->id);
-                    $user->roles = $userRoles;
-                    $user->permissions = $this->getUserPermissions($user->id);
-                    $user->display_roles = $userRoles;
-                } catch (\Exception $e) {
-                    $user->roles = [];
-                    $user->permissions = [];
-                    $user->display_roles = [];
+                    $bookable = (new \App\Services\ProviderDirectoryService())->bookableStaffIds(
+                        (int) $clinicId, array_column($data['users'], 'id')
+                    );
+                } catch (\Throwable $e) {
+                    log_message('warning', 'Staff availability unavailable: {exceptionClass}', ['exceptionClass' => get_class($e)]);
                 }
             }
-
-            // Get all available groups for the filter
-            $availableGroups = $this->ionAuthModel->groups()->result();
-            
-            // Get RBAC data if system is ready
-            $roles = [];
-            $permissions = [];
-            $diagnostics = [
-                'rbac_ready' => false,
-                'total_permissions' => 0,
-                'total_roles' => 0,
-                'total_user_roles' => 0
-            ];
-            
-            try {
-                $clinicId = session()->get('active_clinic_id');
-                $roles = $this->roleModel->getAssignableRolesForClinic($clinicId, true);
-                $permissions = $this->permissionModel->getGroupedByModule();
-                
-                // Clinic-scoped counts for UI diagnostics (avoid leaking global directory totals)
-                $diagnostics['total_permissions'] = count($permissions);
-                $diagnostics['total_roles'] = count($roles);
-                $diagnostics['total_user_roles'] = count(array_filter($users, function($u) {
-                    return !empty($u->roles);
-                }));
-                $diagnostics['rbac_ready'] = !empty($roles);
-            } catch (\Exception $e) {
-                // RBAC not ready yet
-                log_message('debug', 'RBAC not ready in Users index: ' . $e->getMessage());
+            foreach ($data['users'] as $user) {
+                $user->role_name = $this->displayRole(['name' => $user->role_name, 'slug' => $user->slug])['name'];
             }
-
-            $totalClinicMembers = count($users);
-            $activeMembershipUsers = count(array_filter($users, function($user) {
-                return ($user->membership_status ?? '') === 'active';
-            }));
-            $inactiveMembershipUsers = $totalClinicMembers - $activeMembershipUsers;
-            $globallyActiveUsers = count(array_filter($users, function($user) {
-                return (int) ($user->active ?? 0) === 1;
-            }));
-            $globallyDisabledUsers = $totalClinicMembers - $globallyActiveUsers;
-
-            $data = array_merge([
+            $roles = $this->roleModel->getAssignableRolesForClinic($clinicId, true);
+            $data += [
                 'title' => 'User Management',
-                'users' => $users,
-                'available_groups' => $availableGroups,
-                'roles' => $roles,
-                'permissions' => $permissions,
-                'diagnostics' => $diagnostics,
-                'total_users' => $totalClinicMembers,
-                'active_users' => $activeMembershipUsers,
-                'inactive_users' => $inactiveMembershipUsers,
-                'globally_active_users' => $globallyActiveUsers,
-                'globally_disabled_users' => $globallyDisabledUsers,
+                'bookable' => array_fill_keys($bookable, true),
+                'roles' => array_map([$this, 'displayRole'], $roles),
+                'departments' => $this->getDepartments(),
                 'current_user' => $this->getCurrentUser(),
                 'loadSelect2' => true,
-            ], $this->getUserDataForView());
+            ];
 
             return $this->view('users/index', $data);
         } catch (\Exception $e) {
             // Log the error
-            log_message('error', 'Users index error: ' . $e->getMessage());
+            log_message('error', 'USER_INDEX_FAILED');
             
             // Return a simplified version
-            $data = array_merge([
+            $data = [
                 'title' => 'User Management',
                 'users' => [],
                 'available_groups' => [],
@@ -191,7 +143,7 @@ class Users extends BaseController
                 'inactive_users' => 0,
                 'loadSelect2' => true,
                 'error' => 'Unable to load user data. Please check the database connection.'
-            ], $this->getUserDataForView());
+            ];
 
             return $this->view('users/index', $data);
         }
@@ -204,19 +156,32 @@ class Users extends BaseController
         $roleModel = new \App\Models\RoleModel();
         $rolesData = $roleModel->getAssignableRolesForClinic($clinicId, true);
         
-        // Convert roles to format for the view
+        $fromHours = $this->request->getGet('from') === 'hours' && has_permission('settings', 'view');
+        $doctorOnly = $fromHours || $this->request->getGet('from') === 'doctors';
+        $defaultRole = null;
+        if ($doctorOnly) {
+            $rolesData = array_filter($rolesData, static fn(array $role): bool =>
+                \App\Services\ProviderDirectoryService::isDoctorRole((string) $role['slug'], (int) ($role['is_doctor'] ?? 0)));
+            $standard = array_filter($rolesData, static fn(array $role): bool => $role['slug'] === 'doctor');
+            if (count($standard) === 1) {
+                $defaultRole = reset($standard)['id'];
+            }
+        }
         $roles = [];
         foreach ($rolesData as $role) {
-            $roles[$role['id']] = $role['name'];
+            $roles[$role['id']] = $this->displayRole($role)['name'];
         }
         
-        $data = array_merge([
-            'title' => 'Create New User',
+        $data = [
+            'doctorOnly' => $doctorOnly,
+            'title' => lang($doctorOnly ? 'DoctorScheduleSettings.addDoctor' : 'UserRole.createNewUser'),
+            'fromHours' => $fromHours,
+            'defaultRole' => $defaultRole,
             'roles' => $roles,
             'departments' => $this->getDepartments(),
             'loadSelect2' => true,
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['users']),
-        ], $this->getUserDataForView());
+        ];
 
         return $this->view('users/create', $data);
     }
@@ -230,27 +195,35 @@ class Users extends BaseController
 
         $currentUser = $this->getCurrentUser();
         if (!$currentUser || !$this->permissionService->hasPermission($currentUser->id, 'users', 'create')) {
-            return redirect()->back()->withInput()->with('error', 'You do not have permission to create users.');
+            return redirect()->back()->with('error', lang('UserRole.membershipOperationDenied'));
         }
 
         $rules = [
-            'first_name' => 'required|min_length[2]|max_length[50]',
-            'last_name' => 'required|min_length[2]|max_length[50]',
-            'email' => 'required|valid_email',
-            'password' => 'required|min_length[8]|max_length[255]',
-            'password_confirm' => 'required|matches[password]',
-            'role' => 'required|integer',
-            'phone' => 'permit_empty|min_length[10]|max_length[20]',
-            'department' => 'permit_empty|max_length[100]',
-            'hire_date' => 'permit_empty',
+            'first_name' => ['label' => 'UserRole.firstName', 'rules' => 'required|min_length[2]|max_length[50]'],
+            'last_name' => ['label' => 'UserRole.lastName', 'rules' => 'required|min_length[2]|max_length[50]'],
+            'email' => ['label' => 'UserRole.email', 'rules' => 'required|valid_email'],
+            'password' => ['label' => 'UserRole.password', 'rules' => 'required|string|min_length[8]|max_length[255]'],
+            'password_confirm' => ['label' => 'UserRole.confirmPassword', 'rules' => 'required|string|matches[password]'],
+            'role' => ['label' => 'UserRole.role', 'rules' => 'required|integer'],
+            'phone' => ['label' => 'UserRole.phone', 'rules' => 'permit_empty|min_length[10]|max_length[20]'],
+            'department' => ['label' => 'UserRole.department', 'rules' => 'permit_empty|max_length[100]'],
+            'hire_date' => ['label' => 'UserRole.hireDateRequired', 'rules' => 'permit_empty|string'],
         ];
 
-        if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+        $returnToHours = $this->request->getPost('from') === 'hours' && has_permission('settings', 'view');
+        $doctorOnly = $returnToHours || $this->request->getPost('from') === 'doctors';
+        $withoutLogin = $doctorOnly && $this->request->getPost('with_login') !== '1';
+        if ($withoutLogin) {
+            unset($rules['email'], $rules['password'], $rules['password_confirm']);
+        }
+        if (!$this->validateCredentialForm($rules)) {
+            $this->flashCreateInput();
+            return redirect()->back()->with('errors', $this->validator->getErrors());
         }
 
         $roleId = (int) $this->request->getPost('role');
         $userData = [
+            'doctor_only' => $doctorOnly,
             'first_name' => (string) $this->request->getPost('first_name'),
             'last_name' => (string) $this->request->getPost('last_name'),
             'email' => (string) $this->request->getPost('email'),
@@ -261,14 +234,27 @@ class Users extends BaseController
         ];
 
         $membershipService = new \App\Services\ClinicMembershipService();
-        $result = $membershipService->createMemberWithIdentity($clinicId, $userData, $roleId, (int) $currentUser->id);
+        $result = $membershipService->createMemberWithIdentity($clinicId, $userData, $roleId, (int) $currentUser->id, $withoutLogin);
 
         if (!$result['success']) {
-            return redirect()->back()->withInput()->with('error', $result['message']);
+            $this->flashCreateInput();
+            return redirect()->back()->with('error', $result['message']);
         }
 
+        if ($returnToHours) {
+            return $this->redirectAfterWorkflow('settings?tab=hours', [], null, false)
+                ->with('success', $result['message']);
+        }
+        if ($doctorOnly && has_permission('users', 'view')) {
+            return redirect()->to(site_url('users/'.(int) $result['user_id'].'?tab=profile'))->with('success', $result['message']);
+        }
         $returnTo = $this->workflowReturnTo(['users']) ?? 'users';
         return $this->redirectAfterWorkflow($returnTo, ['users'])->with('success', $result['message']);
+    }
+
+    private function flashCreateInput(): void
+    {
+        $this->flashFormInput(['first_name', 'last_name', 'email', 'phone', 'department', 'hire_date', 'role', 'with_login']);
     }
 
     public function show($id)
@@ -296,9 +282,9 @@ class Users extends BaseController
         $membershipStatus = $membership['status'] ?? ($user->membership_status ?? 'inactive');
         $user->membership_status = $membershipStatus;
         $user->is_globally_disabled = (int) ($user->active ?? 0) !== 1;
-        $currentRoleId = !empty($membership['role_id']) ? (int) $membership['role_id'] : 0;
-        $userRole = $currentRoleId > 0 ? $this->roleModel->find($currentRoleId) : null;
-        $user->display_roles = $userRole ? [$userRole] : [];
+        $userRole = $this->membershipRole($membership, (int) $clinicId);
+        $currentRoleId = (int) ($userRole['id'] ?? 0);
+        $user->display_roles = $userRole ? [$this->displayRole($userRole)] : [];
 
         $assignableRoles = $this->roleModel->getAssignableRolesForClinic($clinicId, true);
 
@@ -306,7 +292,36 @@ class Users extends BaseController
         $currentLoggedInUser = $currentUserData['user'] ?? null;
         $isSelf = (int) $id === (int) ($currentLoggedInUser->id ?? 0);
 
+        $canViewFinance = has_permission('finance', 'view');
+        $scheduleProvider = null;
+        if ($membershipStatus === 'active') {
+            try {
+                $directory = new \App\Services\ProviderDirectoryService();
+                $scheduleProvider = $directory->listForClinic((int) $clinicId, false, (int) $id)[0] ?? null;
+            } catch (\Throwable $e) {
+                log_message('warning', 'Staff availability unavailable: {exceptionClass}', ['exceptionClass' => get_class($e)]);
+            }
+        }
+        $workspace = null;
+        if ($scheduleProvider || ($userRole && \App\Services\ProviderDirectoryService::isDoctorRole($userRole['slug'], (int) $userRole['is_doctor']))) {
+            $workspace = (new \App\Services\DoctorWorkspace(\Config\Database::connect()))->read(
+                (int) $clinicId, (int) $id, (string) $this->request->getGet('tab'), (int) $this->request->getGet('page')
+            );
+            $canViewFinance = $workspace['tab'] === 'finance';
+        }
+        $localDoctor = $manageLogin = false;
+        if ($scheduleProvider && !$isSelf && $workspace['tab'] === 'profile' && has_permission('users', 'edit')
+            && !session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')) {
+            $members = new \App\Services\ClinicMembershipService();
+            $localDoctor = $members->localDoctor((int) $clinicId, (int) $id);
+            $manageLogin = $localDoctor && has_permission('users','create')
+                && (!$user->email || $user->active || $members->disabledHere((int) $clinicId, (int) $id));
+        }
         $data = [
+            'localDoctor' => $localDoctor,
+            'manageLogin' => $manageLogin,
+            'workspace' => $workspace,
+            'schedule_provider' => $scheduleProvider,
             'title' => 'User Details',
             'viewed_user' => $user,
             'viewed_user_roles' => $user->display_roles,
@@ -315,10 +330,13 @@ class Users extends BaseController
             'current_role_id' => $currentRoleId,
             'is_self' => $isSelf,
             'membership_status' => $membershipStatus,
+            'rosterReturn' => $membershipStatus === 'inactive' && $user->email && !$user->active
+                && !session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')
+                && (new \App\Services\ClinicMembershipService())->canReturnWithoutLogin((int) $clinicId, (int) $id),
             'is_globally_disabled' => $user->is_globally_disabled,
-            'provider_finance_summary' => $this->providerPayoutModel->getSummaryByProviderUserId((int) $clinicId, (int) $id),
-            'provider_payout_rows' => $this->providerPayoutModel->getRowsByProviderUserId((int) $clinicId, (int) $id),
-            'provider_payment_rows' => $this->providerPayoutPaymentModel->getRowsByProviderUserId((int) $clinicId, (int) $id),
+            'provider_finance_summary' => $canViewFinance ? $this->providerPayoutModel->getSummaryByProviderUserId((int) $clinicId, (int) $id) : [],
+            'provider_payout_rows' => $canViewFinance ? $this->providerPayoutModel->getRowsByProviderUserId((int) $clinicId, (int) $id) : [],
+            'provider_payment_rows' => $canViewFinance ? $this->providerPayoutPaymentModel->getRowsByProviderUserId((int) $clinicId, (int) $id) : [],
             'loadSelect2' => true,
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['users', 'finance']),
         ];
@@ -328,6 +346,39 @@ class Users extends BaseController
         $data['user_groups'] = $currentUserData['user_groups'];
 
         return $this->view('users/show', $data);
+    }
+
+    public function manageDoctor(int $id)
+    {
+        $action = $this->request->getPost('doctor_action');
+        $rules = match ($action) {
+            'details' => ['first_name'=>'required|string|min_length[2]|max_length[50]',
+                'last_name'=>'required|string|min_length[2]|max_length[50]', 'phone'=>'permit_empty|string|min_length[10]|max_length[20]'],
+            'grant' => ['email'=>'required|string|valid_email|max_length[254]', 'password'=>'required|string|min_length[8]|max_length[255]',
+                'password_confirm'=>'required|string|matches[password]'],
+            default => [],
+        };
+        $back = site_url("users/$id?tab=profile");
+        if ($rules && !$this->validateCredentialForm($rules)) {
+            $this->flashCreateInput();
+            return redirect()->to($back)->with('error', implode(' ', $this->validator->getErrors()));
+        }
+        $result = (new \App\Services\ClinicMembershipService())->manageDoctor(
+            (int) session('active_clinic_id'), $id, (int) $this->ionAuth->getUserId(),
+            is_string($action) ? $action : '', $this->request->getPost()
+        );
+        return redirect()->to($back)->with($result['success'] ? 'success' : 'error', $result['message']);
+    }
+
+    public function linkEmployee(int $id)
+    {
+        $employee = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getPost('employee_id'), PHP_INT_MAX);
+        $workspace = new \App\Services\DoctorWorkspace(\Config\Database::connect());
+        $create = $this->request->getPost('create_employee') === '1' && $this->request->getPost('employee_id') === null;
+        if ((!$employee && !$create) || !$workspace->linkEmployee((int) session('active_clinic_id'), $id, $employee, (int) $this->ionAuth->getUserId())) {
+            return redirect()->back()->with('error', lang('Finance.employeeSelectionUnavailable'));
+        }
+        return redirect()->to(site_url("users/$id?tab=finance"))->with('success', lang('Finance.employeeSaved'));
     }
 
     public function edit($id)
@@ -344,6 +395,10 @@ class Users extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('User not found');
         }
         
+        $currentUser = $this->getCurrentUser();
+        if ((int) $id === (int) ($currentUser->id ?? 0)) {
+            return redirect()->to('profile');
+        }
         $user = (object)$userArray;
 
         // Get user role strictly from clinic_users
@@ -354,8 +409,8 @@ class Users extends BaseController
         $membershipStatus = $membership['status'] ?? ($user->membership_status ?? 'inactive');
         $user->membership_status = $membershipStatus;
         $user->is_globally_disabled = (int) ($user->active ?? 0) !== 1;
-        $currentRoleId = !empty($membership['role_id']) ? (int) $membership['role_id'] : 0;
-        $userRole = $currentRoleId > 0 ? $this->roleModel->find($currentRoleId) : null;
+        $userRole = $this->membershipRole($membership, (int) $clinicId);
+        $currentRoleId = (int) ($userRole['id'] ?? 0);
         $user->roles = $userRole ? [['role_id' => $currentRoleId, 'role_name' => $userRole['name'], 'role_slug' => $userRole['slug']]] : [];
         $user->current_role_id = $currentRoleId;
         
@@ -367,20 +422,22 @@ class Users extends BaseController
         // Convert roles to format for the view
         $roles = [];
         foreach ($rolesData as $role) {
-            $roles[$role['id']] = $role['name'];
+            $roles[$role['id']] = $this->displayRole($role)['name'];
         }
-
-        $currentUser = $this->getCurrentUser();
-        $isSelf = (int) $id === (int) ($currentUser->id ?? 0);
 
         // Prepare data for the view
         $data = [
             'title' => 'Edit User',
-            'user' => $user, // The user being edited
+            'credentiallessDoctor' => $user->email === null && $userRole
+                && \App\Services\ProviderDirectoryService::isDoctorRole($userRole['slug'], (int) $userRole['is_doctor']),
+            'edited_user' => $user, // Keep the target separate from the layout actor.
             'roles' => $roles,
             'departments' => $this->getDepartments(),
-            'is_self' => $isSelf,
+            'is_self' => false,
             'membership_status' => $membershipStatus,
+            'rosterReturn' => $membershipStatus === 'inactive' && $user->email && !$user->active
+                && !session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')
+                && (new \App\Services\ClinicMembershipService())->canReturnWithoutLogin((int) $clinicId, (int) $id),
             'is_globally_disabled' => $user->is_globally_disabled,
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['users']),
         ];
@@ -389,7 +446,7 @@ class Users extends BaseController
         $data['current_user'] = $currentUser;
         $data['user_groups'] = $this->getUserGroups();
 
-        return view('users/edit', $data);
+        return $this->view('users/edit', $data);
     }
 
     public function update($id)
@@ -405,14 +462,23 @@ class Users extends BaseController
             }
         }
         if (!$this->validate(['role' => 'required|is_natural_no_zero'])) {
-            return redirect()->back()->withInput()->with('validation', $this->validator);
+            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
         $membershipService = new \App\Services\ClinicMembershipService();
         $result = $membershipService->replaceRole(
             $clinicId, (int) $id, (int) $this->request->getPost('role'), (int) ($this->getCurrentUser()->id ?? 0)
         );
         if (!$result['success']) {
-            return redirect()->back()->with('error', $result['message']);
+            $redirect = redirect()->back()->withInput()->with('error', $result['message']);
+            if (($result['code'] ?? '') === 'invalid_role') {
+                $redirect->with('errors', ['role' => $result['message']]);
+            }
+            return $redirect;
+        }
+        // The detail and list routes require a separate view grant.
+        if (!has_permission('users', 'view')) {
+            return $this->redirectAfterWorkflow('users/' . (int) $id . '/edit', [], null, false)
+                ->with('success', $result['message']);
         }
         return $this->redirectAfterWorkflow('users/' . (int) $id, ['users'])->with('success', $result['message']);
     }
@@ -467,11 +533,11 @@ class Users extends BaseController
         
         $user = (object) $userArray;
 
-        $data = array_merge([
+        $data = [
             'title' => 'Change Password',
             'user' => $user,
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['users']),
-        ], $this->getUserDataForView());
+        ];
 
         return $this->view('users/change_password', $data);
     }
@@ -489,21 +555,19 @@ class Users extends BaseController
         }
 
         $rules = [
-            'current_password' => 'required',
-            'new_password' => 'required|min_length[8]|max_length[255]',
-            'confirm_password' => 'required|matches[new_password]',
+            'current_password' => ['label' => 'UserRole.currentPasswordRequired', 'rules' => 'required|string'],
+            'new_password' => ['label' => 'UserRole.newPassword', 'rules' => 'required|string|min_length[8]|max_length[255]'],
+            'confirm_password' => ['label' => 'UserRole.confirmPassword', 'rules' => 'required|string|matches[new_password]'],
         ];
 
-        if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+        if (!$this->validateCredentialForm($rules)) {
+            return redirect()->back()->with('errors', $this->validator->getErrors());
         }
 
         if ($this->ionAuth->changePassword((string) $this->getCurrentUser()->email, $this->request->getPost('current_password'), $this->request->getPost('new_password'))) {
-            return $this->redirectAfterWorkflow('users/' . (int) $id, ['users'])->with('success', 'Password updated successfully!');
+            return $this->redirectAfterWorkflow('users/' . (int) $id, ['users'])->with('success', lang('Studio.noticePasswordSaved'));
         } else {
-            $errors = $this->ionAuth->errors();
-            $errorMessage = is_array($errors) ? implode(', ', $errors) : ($errors ?: 'Failed to update password. Please try again.');
-            return redirect()->back()->withInput()->with('error', $errorMessage);
+            return redirect()->back()->with('error', lang('IonAuth.password_change_unsuccessful'));
         }
     }
 
@@ -523,8 +587,14 @@ class Users extends BaseController
             return $this->response->setStatusCode(404)->setJSON(['success' => false, 'code' => 'membership_not_found', 'message' => lang('UserRole.membershipOperationDenied')]);
         }
 
-        $currentStatus = $membership['status'] ?? 'inactive';
-        $newStatus = ($currentStatus === 'active') ? 'inactive' : 'active';
+        // A repeated confirmation must keep the intent of the rendered control.
+        $status = json_decode((string) $this->request->getBody(), true)['status'] ?? null;
+        if (!in_array($status, [0, 1], true)) {
+            return $this->response->setStatusCode(422)->setJSON([
+                'success' => false, 'message' => lang('UserRole.membershipOperationDenied'),
+            ]);
+        }
+        $newStatus = $status === 1 ? 'active' : 'inactive';
 
         $currentUserId = (int) ($this->getCurrentUser()->id ?? 0);
         $membershipService = new \App\Services\ClinicMembershipService();
@@ -575,9 +645,11 @@ class Users extends BaseController
             ]);
         }
 
+        // The inline form reloads the profile, where Studio announces this status.
+        session()->setFlashdata('success', $result['message']);
         return $this->response->setJSON([
             'success' => true,
-            'message' => 'Role updated successfully',
+            'message' => $result['message'],
         ]);
     }
 
@@ -631,6 +703,21 @@ class Users extends BaseController
     /**
      * Get user roles strictly scoped to active clinic membership
      */
+    private function displayRole($role)
+    {
+        $row = (array) $role;
+        if (($row['slug'] ?? '') === 'doctor' && ($row['name'] ?? '') === 'Doctor') {
+            $row['name'] = lang('UserRole.doctor');
+        }
+        return $row;
+    }
+
+    private function membershipRole(?array $membership, int $clinicId): ?array
+    {
+        $roleId = (int) ($membership['role_id'] ?? 0);
+        return $roleId > 0 ? $this->roleModel->findReadableRole($roleId, $clinicId) : null;
+    }
+
     public function getUserRoles($userId)
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
@@ -648,7 +735,7 @@ class Users extends BaseController
                 return [];
             }
 
-            $role = $this->roleModel->find((int) $membership['role_id']);
+            $role = $this->membershipRole($membership, $clinicId);
             return $role ? [$role] : [];
         } catch (\Exception $e) {
             return [];

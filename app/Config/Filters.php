@@ -92,7 +92,7 @@ class Filters extends BaseFilters
         'after' => [
             'toolbar' => ['except' => ['api/*', 'api/v1/*', 'app-api/*']],
             'secureheaders',
-            'csrfjson' => ['except' => ['api/v1/*', 'app-api/*', 'webhooks/*']],
+            'csrfjson' => ['except' => ['api/session-token', 'api/v1/*', 'app-api/*', 'webhooks/*']],
             // 'honeypot',
         ],
     ];

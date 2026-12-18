@@ -5,6 +5,7 @@ namespace App\Services;
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 use DomainException;
+use RuntimeException;
 
 final class TreatmentProcedureIntegrationService
 {
@@ -45,7 +46,7 @@ final class TreatmentProcedureIntegrationService
             throw new DomainException('This treatment is already linked to a procedure.');
         }
 
-        $providerType = (string) ($chargeLine['provider_type'] ?? 'none');
+        $providerType = empty($treatment['treating_user_id']) ? 'none' : 'user';
         $procedure = $this->lifecycle->create($clinicId, [
             'patient_id' => (int) ($treatment['patient_id'] ?? 0),
             'appointment_id' => $appointmentId,
@@ -53,12 +54,18 @@ final class TreatmentProcedureIntegrationService
             'treatment_id' => (int) ($treatment['id'] ?? 0),
             'clinical_charge_line_id' => !empty($chargeLine['id']) ? (int) $chargeLine['id'] : null,
             'provider_type' => $providerType,
-            'provider_user_id' => !empty($chargeLine['provider_user_id']) ? (int) $chargeLine['provider_user_id'] : null,
-            'provider_name_snapshot' => (string) ($chargeLine['provider_name_snapshot'] ?? ''),
+            'provider_user_id' => $treatment['treating_user_id'] ?? null,
+            'provider_name_snapshot' => $treatment['treating_name_snapshot'] ?? null,
             'procedure_code' => (string) ($chargeLine['procedure_code'] ?? ''),
             'procedure_name' => (string) ($treatment['treatment_name'] ?? $chargeLine['procedure_name'] ?? 'Treatment'),
             'tooth_numbers' => (string) ($treatment['tooth_numbers'] ?? $treatment['tooth_number'] ?? ''),
         ], $actorId);
+
+        if ((int) $procedure['treatment_id'] !== (int) $treatment['id']
+            || (int) $procedure['patient_id'] !== (int) $treatment['patient_id']
+            || (int) $procedure['clinical_charge_line_id'] !== (int) ($chargeLine['id'] ?? 0)) {
+            throw new RuntimeException('Procedure linkage could not be verified.');
+        }
 
         if ($intent === 'start_now') {
             $procedure = $this->lifecycle->transition($clinicId, (int) $procedure['id'], 'accepted', $actorId);
@@ -96,21 +103,25 @@ final class TreatmentProcedureIntegrationService
         }
 
         if ($currentChargeId === 0) {
-            $this->db->table('clinical_procedures')
+            $changes = [
+                'clinical_charge_line_id' => $chargeLineId,
+                'updated_by' => $actorId,
+                'updated_at' => date('Y-m-d H:i:s'),
+            ];
+            $ok = $this->db->table('clinical_procedures')
                 ->where('clinic_id', $clinicId)
                 ->where('id', (int) $procedure['id'])
                 ->where('treatment_id', $treatmentId)
-                ->update([
-                    'clinical_charge_line_id' => $chargeLineId,
-                    'provider_type' => (string) ($chargeLine['provider_type'] ?? 'none'),
-                    'provider_user_id' => !empty($chargeLine['provider_user_id']) ? (int) $chargeLine['provider_user_id'] : null,
-                    'provider_name_snapshot' => !empty($chargeLine['provider_name_snapshot']) ? (string) $chargeLine['provider_name_snapshot'] : null,
-                    'updated_by' => $actorId,
-                    'updated_at' => date('Y-m-d H:i:s'),
-                ]);
+                ->where('clinical_charge_line_id', null)
+                ->update($changes);
+            if (!$ok) {
+                throw new RuntimeException('Procedure update failed.');
+            }
+        } else {
+            $changes = ['clinical_charge_line_id' => $chargeLineId];
         }
 
-        return $this->getForTreatment($clinicId, $treatmentId);
+        return $this->verifyChanges($clinicId, $procedure, $changes);
     }
 
     public function syncTreatment(int $clinicId, array $treatment, int $actorId): ?array
@@ -127,28 +138,62 @@ final class TreatmentProcedureIntegrationService
             throw new DomainException('A linked treatment procedure cannot be moved to another patient or clinic.');
         }
 
-        $this->db->table('clinical_procedures')
+        $changes = [
+            'examination_id' => !empty($treatment['examination_id']) ? (int) $treatment['examination_id'] : null,
+            'procedure_name' => (string) ($treatment['treatment_name'] ?? $procedure['procedure_name']),
+            'tooth_numbers' => !empty($treatment['tooth_number']) ? (string) $treatment['tooth_number'] : null,
+            'updated_by' => $actorId,
+            'updated_at' => date('Y-m-d H:i:s'),
+        ];
+        $ok = $this->db->table('clinical_procedures')
             ->where('clinic_id', $clinicId)
             ->where('id', (int) $procedure['id'])
             ->where('treatment_id', $treatmentId)
-            ->update([
-                'examination_id' => !empty($treatment['examination_id']) ? (int) $treatment['examination_id'] : null,
-                'procedure_name' => (string) ($treatment['treatment_name'] ?? $procedure['procedure_name']),
-                'tooth_numbers' => !empty($treatment['tooth_number']) ? (string) $treatment['tooth_number'] : null,
-                'updated_by' => $actorId,
-                'updated_at' => date('Y-m-d H:i:s'),
-            ]);
+            ->update($changes);
+        if (!$ok) {
+            throw new RuntimeException('Procedure update failed.');
+        }
 
-        return $this->getForTreatment($clinicId, $treatmentId);
+        return $this->verifyChanges($clinicId, $procedure, $changes);
     }
 
-    public function completeForTreatment(int $clinicId, int $treatmentId, int $actorId): ?array
+    private function verifyChanges(int $clinicId, array $procedure, array $changes): array
+    {
+        $saved = $this->getForTreatment($clinicId, (int) $procedure['treatment_id']);
+        foreach ($changes + array_intersect_key($procedure, array_flip(['id', 'patient_id', 'clinical_charge_line_id'])) as $field => $value) {
+            if (!$saved || !array_key_exists($field, $saved) || (string) $saved[$field] !== (string) $value) {
+                throw new RuntimeException('Procedure update could not be verified.');
+            }
+        }
+        return $saved;
+    }
+
+    public function completeForTreatment(int $clinicId, int $treatmentId, int $actorId, bool $verifyOnly = false): ?array
     {
         if ($clinicId <= 0 || $treatmentId <= 0 || $actorId <= 0) {
             throw new DomainException('Clinic, treatment, and actor are required.');
         }
 
-        $procedure = $this->getForTreatment($clinicId, $treatmentId);
+        return ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $treatmentId, $actorId, $verifyOnly) {
+            $table = $this->db->escapeIdentifiers($this->db->prefixTable('clinical_procedures'));
+            $rows = $this->db->query("SELECT * FROM $table WHERE clinic_id=? AND treatment_id=? LIMIT 2 FOR UPDATE NOWAIT",
+                [$clinicId, $treatmentId])->getResultArray();
+            if (count($rows) > 1) {
+                throw new DomainException('Ambiguous treatment procedure.');
+            }
+            if ($verifyOnly) {
+                // A legacy treatment may have no procedure. Never advance one on a repeated completion.
+                if ($rows && $rows[0]['status'] !== 'completed') {
+                    throw new DomainException('Treatment completion conflicts with its procedure.');
+                }
+                return $rows[0] ?? null;
+            }
+            return $this->completeLockedProcedure($clinicId, $actorId, $rows[0] ?? null);
+        });
+    }
+
+    private function completeLockedProcedure(int $clinicId, int $actorId, ?array $procedure): ?array
+    {
         if (!$procedure) {
             return null;
         }
@@ -210,7 +255,7 @@ final class TreatmentProcedureIntegrationService
             throw new DomainException('This treatment work already has a scheduled appointment.');
         }
 
-        $appointment = $this->db->table('appointments')
+        $appointment = (new AppointmentEffectiveSchedule($this->db))->builder()
             ->where('clinic_id', $clinicId)
             ->where('id', $appointmentId)
             ->where('patient_id', $patientId)
@@ -218,6 +263,16 @@ final class TreatmentProcedureIntegrationService
             ->getRowArray();
         if (!$appointment) {
             throw new DomainException('Scheduled appointment was not found for this patient.');
+        }
+
+        $tz = (new ClinicSchedulingSettings($this->db))->timezone($clinicId);
+        if (!ClinicTemporalPolicyService::isUpcoming(
+            (string) ($appointment['appointment_date'] ?? ''),
+            (string) ($appointment['appointment_time'] ?? ''),
+            max(1, (int) ($appointment['duration'] ?? 30)),
+            $tz
+        )) {
+            throw new DomainException('Accepted treatment work can only be scheduled for an upcoming appointment.');
         }
 
         $this->db->table('clinical_procedures')
