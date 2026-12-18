@@ -8,7 +8,7 @@
 <?php
 $userEditing = true;
 $canViewUsers = has_permission('users', 'view');
-$backUrl = $canViewUsers ? workflow_back('users', $return_to ?? null) : workflow_back('profile');
+$backUrl = $canViewUsers ? workflow_back('users', $return_to ?? null) : base_url('profile');
 $loginDisabled = !empty($is_globally_disabled) && empty($credentiallessDoctor);
 ?>
 <header class="page-title-row">

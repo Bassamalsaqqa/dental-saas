@@ -990,13 +990,19 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         foreach (['create','delete','view'] as $action) {
             self::assertFalse((new PermissionService())->hasPermission($this->actor, 'users', $action));
         }
-        session()->remove('nav_trail');
-        $form = $this->roleEditForm($path, $locale, [], $role);
-        foreach (['page-title-row', 'form-actions'] as $section) {
-            $href = $form->evaluate('string(//main//*[@class="'.$section.'"]/a/@href)');
-            self::assertSame(base_url('profile'), $href);
+        foreach ([null, '/users', $path] as $previous) {
+            session()->remove('nav_trail');
+            if ($previous !== null) {
+                (new \App\Services\NavigationService())->push('Users', base_url($previous));
+                $this->withSession()->withHeaders([])->get($previous)->assertRedirectTo(site_url('/'));
+            }
+            $form = $this->roleEditForm($path, $locale, [], $role);
+            foreach (['page-title-row', 'form-actions'] as $section) {
+                $href = $form->evaluate('string(//main//*[@class="'.$section.'"]/a/@href)');
+                self::assertSame(base_url('profile'), $href);
+            }
+            $this->page('/profile');
         }
-        $this->page('/profile');
         $response = $this->submit(...$this->submission($form, '//form[.//select[@name="role"]]', $path.'/update', ['role'=>(string)$role]));
         self::assertSame($role, (int)$this->membership($this->clinicA, $this->target)['role_id']);
         $saved = $this->confirmation($response, $locale);
