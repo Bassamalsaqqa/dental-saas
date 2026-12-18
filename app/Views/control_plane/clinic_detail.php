@@ -554,8 +554,8 @@ $clinicEnd=static function($label,$disabled=false){echo '<footer>
 <?= esc(lang('UI.clinicAdminGoToUsers')) ?>
 </a>
 <?php endif; ?>
-<p>
-<?= esc($admin_info['admin_name']??($admin_info['admin_user']['email']??'')) ?>
+<p data-review-admin="<?= esc(lang('UI.clinicAdminRestoreBtn'), 'attr') ?>">
+<?= esc(clinic_review_label((int) ($admin_info['admin_user']['id'] ?? 0), $admin_info['admin_name'] ?? $admin_info['admin_user']['email'] ?? '')) ?>
 </p>
 <?php $clinicEnd(esc(lang('UI.clinicAdminConfirmRestore')),!($admin_info['account_active']??true)); ?>
 </dialog>

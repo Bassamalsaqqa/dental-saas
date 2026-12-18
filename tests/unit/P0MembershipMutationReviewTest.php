@@ -408,7 +408,9 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 try {
                     foreach (['en' => 'audit history', 'ar' => 'سجل التدقيق'] as $locale => $recovery) {
                         $language->setLocale($locale);
-                        self::assertStringContainsString($recovery, $service->formatLocalizedMessage($result));
+                        $message = $service->formatLocalizedMessage($result);
+                        self::assertStringContainsString($recovery, $message);
+                        self::assertStringContainsString("\u{2066}#$this->clinicA\u{2069}", $message);
                     }
                 } finally {
                     $language->setLocale($originalLocale);
@@ -1336,6 +1338,32 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $route = base_url("/controlplane/clinics/$id/admin/restore");
             self::assertSame($label, $clinic->evaluate("string(//form[@action='$route']/h3)"));
             self::assertSame((string) $this->target, $clinic->evaluate("string(//form[@action='$route']/input[@name='user_id']/@value)"));
+            $admin = "//form[@action='$route']/*[@data-review-admin]";
+            self::assertSame(lang('UI.clinicAdminRestoreBtn', [], $locale),
+                $clinic->evaluate("string($admin/@data-review-admin)"));
+            self::assertSame("\u{2066}#$this->target\u{2069} · \u{2068}Synthetic Fixture\u{2069}",
+                trim($clinic->evaluate("string($admin)")));
+        }
+
+        // Render recovery after a durable repair removed the affected clinic's launcher.
+        $service = new ClinicAdminLifecycleService();
+        self::assertTrue($service->restoreAdministrator($this->clinicA, $this->target, $operator,
+            expectedDesignatedAdminUserId: $this->target)['success']);
+        $language = service('language');
+        $previous = $language->getLocale();
+        try {
+            $language->setLocale($locale);
+            $message = $service->formatLocalizedMessage(['code' => 'commit_uncertain', 'clinic_id' => $this->clinicA]);
+        } finally {
+            $language->setLocale($previous);
+        }
+        foreach ([$path, "/controlplane/clinics/$this->clinicA"] as $surface) {
+            $page = $this->adminSurface(['error' => $message] + $session, $surface);
+            $alert = trim($page->evaluate("string(//*[@role='alert' and contains(@class,'form-notice--error')])"));
+            self::assertSame(lang('Studio.platformClinic', [], $locale) . " \u{2066}#$this->clinicA\u{2069} · "
+                . lang('UI.clinicAdminCode_commit_uncertain', [], $locale), $alert);
+            self::assertSame(0, $page->query("//button[@data-dialog='clinic-admin-restore']")->length);
+            self::assertSame(0, $page->query("//form[@action='$action' and input[@name='clinic_id' and @value='$this->clinicA']]")->length);
         }
     }
 

@@ -53,6 +53,10 @@ class ClinicAdminLifecycleService
             $key = 'UI.clinicAdminCode_' . $code;
             $localized = lang($key, $params);
             if ($localized !== $key && $localized !== '') {
+                if ($code === 'commit_uncertain' && isset($result['clinic_id'])) {
+                    $id = (int) $result['clinic_id'];
+                    return lang('Studio.platformClinic') . " \u{2066}#$id\u{2069} · " . $localized;
+                }
                 return $localized;
             }
         }
@@ -728,7 +732,9 @@ class ClinicAdminLifecycleService
             ];
         } catch (\Throwable) {
             log_message('error', $committing ? 'CLINIC_ADMIN_ASSIGN_COMMIT_UNCERTAIN' : 'CLINIC_ADMIN_ASSIGN_FAILED');
-            return ['success' => false, 'code' => $committing ? 'commit_uncertain' : 'system_error'];
+            return $committing
+                ? ['success' => false, 'code' => 'commit_uncertain', 'clinic_id' => $clinicId]
+                : ['success' => false, 'code' => 'system_error'];
         } finally {
             if ($owned && $db->transDepth > 0) {
                 $this->rollbackMutation($db);
@@ -917,7 +923,9 @@ class ClinicAdminLifecycleService
             ];
         } catch (\Throwable) {
             log_message('error', $committing ? 'CLINIC_ADMIN_REPLACE_COMMIT_UNCERTAIN' : 'CLINIC_ADMIN_REPLACE_FAILED');
-            return ['success' => false, 'code' => $committing ? 'commit_uncertain' : 'system_error'];
+            return $committing
+                ? ['success' => false, 'code' => 'commit_uncertain', 'clinic_id' => $clinicId]
+                : ['success' => false, 'code' => 'system_error'];
         } finally {
             if ($owned && $db->transDepth > 0) {
                 $this->rollbackMutation($db);
@@ -1084,7 +1092,9 @@ class ClinicAdminLifecycleService
             ];
         } catch (\Throwable) {
             log_message('error', $committing ? 'CLINIC_ADMIN_RESTORE_COMMIT_UNCERTAIN' : 'CLINIC_ADMIN_RESTORE_FAILED');
-            return ['success' => false, 'code' => $committing ? 'commit_uncertain' : 'system_error'];
+            return $committing
+                ? ['success' => false, 'code' => 'commit_uncertain', 'clinic_id' => $clinicId]
+                : ['success' => false, 'code' => 'system_error'];
         } finally {
             if ($owned && $db->transDepth > 0) {
                 $this->rollbackMutation($db);
