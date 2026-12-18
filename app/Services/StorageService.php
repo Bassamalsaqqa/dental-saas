@@ -54,20 +54,13 @@ class StorageService
         ]);
 
         $tenantPath = 'clinic_' . $clinicId;
-        $uploadPath = $this->basePath . DIRECTORY_SEPARATOR . $tenantPath;
-
-        if (!is_dir($uploadPath)) {
-            mkdir($uploadPath, 0755, true);
-        }
+        $uploadPath = $this->exportDirectory((int) $clinicId, true);
 
         $mimeType = (string) $file->getMimeType();
         $fileSize = (int) $file->getSize();
         $originalName = $options['display_name'] ?? $file->getClientName();
 
         $newName = $file->getRandomName();
-        if (isset($options['onMoved'])) {
-            $uploadPath = $this->exportDirectory((int) $clinicId, true);
-        }
         if (!$file->move($uploadPath, $newName)) {
             throw new \RuntimeException('Upload move failed.');
         }

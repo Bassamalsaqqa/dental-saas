@@ -590,7 +590,8 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             }
         };
         $request = $this->createMock(\CodeIgniter\HTTP\IncomingRequest::class);
-        $request->method('getFileMultiple')->willReturn([$file]);
+        $second = clone $file;
+        $request->method('getFileMultiple')->willReturn([$file], [$file,$second], [$file]);
         $request->method('isAJAX')->willReturn(true);
         $request->method('getPost')->willReturnCallback(fn($field) => $field === 'category' ? 'Consent or External Record' : '');
         $controller = new \App\Controllers\Patient();
@@ -606,15 +607,65 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             $prior = $dir.'/'.$file->name;
             self::assertSame('Consent or External Record', $rows()->get()->getRow('category'));
             $failure = $this->createMock(\App\Services\ActivityLogger::class);
-            $failure->expects(self::once())->method('logPatientActivity')->willReturn(false);
+            $failure->expects(self::exactly(2))->method('logPatientActivity')->willReturnCallback(
+                static function (...$arguments) use ($real,$second) {
+                    return !$second->moves && $real->logPatientActivity(...$arguments);
+                }
+            );
             $logger->setValue($controller, $failure);
             self::assertSame(400, $controller->uploadAttachment($this->patient)->getStatusCode());
             self::assertSame(2, $file->moves);
+            self::assertSame(1, $second->moves);
+            self::assertFileDoesNotExist($dir.'/'.$second->name);
             self::assertFileDoesNotExist($dir.'/'.$file->name);
             self::assertSame('%PDF', file_get_contents($prior));
             self::assertSame(1, $rows()->countAllResults());
             self::assertSame(1, $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
                 'action'=>'attachment_upload'])->countAllResults());
+
+            $storage = new \App\Services\StorageService();
+            $outside = WRITEPATH.bin2hex(random_bytes(8));
+            mkdir($outside,0700);
+            $link = $outside.'-link';
+            symlink($outside,$link);
+            try {
+                (new \ReflectionProperty($storage,'basePath'))->setValue($storage,$link);
+                $storage->store($file,$this->clinic,'patient',$this->patient,'attachment');
+                self::fail('Symlink accepted');
+            } catch (\RuntimeException $e) {
+                self::assertSame('Export directory unavailable.', $e->getMessage());
+                self::assertSame(['.','..'],scandir($outside));
+            } finally {
+                unlink($link);
+                rmdir($outside);
+            }
+
+            // Real database commit followed by loss of acknowledgement at the transaction boundary.
+            $logger->setValue($controller,$real);
+            $db = $this->db;
+            $proxy = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+            $proxy->method('__get')->willReturnCallback(fn($name) => $db->$name);
+            foreach (['transBegin','transStatus','query'] as $method) {
+                $proxy->method($method)->willReturnCallback(fn(...$args) => $db->$method(...$args));
+            }
+            $proxy->expects(self::once())->method('transCommit')->willReturnCallback(static function () use ($db) {
+                self::assertTrue($db->transCommit());
+                throw new \RuntimeException('Lost acknowledgement');
+            });
+            $model = (new \ReflectionProperty($controller,'patientModel'))->getValue($controller);
+            $connection = new \ReflectionProperty($model,'db');
+            $connection->setValue($model,$proxy);
+            try {
+                $response = $controller->uploadAttachment($this->patient);
+                self::assertSame(409,$response->getStatusCode());
+                $message = json_decode($response->getJSON(),true)['message'];
+                self::assertMatchesRegularExpression('/[a-f0-9]{24}/',$message);
+                self::assertStringNotContainsString($file->name,$message);
+                self::assertSame(2,$rows()->countAllResults());
+                self::assertSame('%PDF',file_get_contents($dir.'/'.$file->name));
+            } finally {
+                $connection->setValue($model,$db);
+            }
         } finally {
             $logger->setValue($controller, $real);
             foreach ($rows()->get()->getResultArray() as $row) {

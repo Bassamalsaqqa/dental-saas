@@ -1246,9 +1246,10 @@ class Patient extends BaseController
         $notes = trim((string) $this->request->getPost('notes'));
 
         $owned = [];
+        $attachmentIds = [];
         try {
             $count = \App\Services\PatientWriteLock::run($this->patientModel->db, (int) $clinicId, (int) $patientId,
-                function () use ($files, $patient, $clinicId, $patientId, $category, $notes, &$owned) {
+                function () use ($files, $patient, $clinicId, $patientId, $category, $notes, &$owned, &$attachmentIds) {
                     foreach ($files as $file) {
                         $archiveName = $this->generateAttachmentArchiveName($patient, (int) $clinicId, $category ?: null, $file);
                         $attachment = $this->storageService->store($file, $clinicId, 'patient', $patientId, 'attachment', [
@@ -1257,6 +1258,7 @@ class Patient extends BaseController
                                 $owned[$path] = lstat($path);
                             },
                         ]);
+                        $attachmentIds[] = (int) $attachment['id'];
                         if (($category !== '' || $notes !== '') && !$this->attachmentModel->where('clinic_id', $clinicId)
                             ->update($attachment['id'], ['category' => $category ?: null, 'notes' => $notes ?: null])) {
                             return false;
@@ -1283,6 +1285,12 @@ class Patient extends BaseController
             $message = $count === 1 ? 'Attachment uploaded successfully.' : "{$count} attachments uploaded successfully.";
 
             return $this->handleAttachmentSuccess($message);
+        } catch (\App\Services\PatientWriteUnconfirmed $e) {
+            $reference = bin2hex(random_bytes(12));
+            log_message('error', 'PATIENT_UPLOAD_UNCONFIRMED reference={reference} attachments={attachments}', [
+                'reference' => $reference, 'attachments' => implode(',', $attachmentIds),
+            ]);
+            return $this->failAttachmentUpload(lang('UI.patientUploadUnconfirmed', [$reference]), 409);
         } catch (\Throwable $e) {
             if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
                 throw $e;
@@ -1291,7 +1299,7 @@ class Patient extends BaseController
             log_message('error', 'Patient attachment upload failed: event=PATIENT_ATTACHMENT_UPLOAD_FAILED exception={exception}', [
                 'exception' => get_class($e),
             ]);
-            return $this->failAttachmentUpload('Upload failed. Please try again.');
+            return $this->failAttachmentUpload(lang('UI.patientUploadFailed'));
         }
     }
 
@@ -1388,10 +1396,10 @@ class Patient extends BaseController
             ->with('attachments_flash', '1');
     }
 
-    private function failAttachmentUpload(string $message)
+    private function failAttachmentUpload(string $message, int $status = 400)
     {
         if ($this->request->isAJAX()) {
-            return $this->response->setStatusCode(400)->setJSON(['success' => false, 'message' => $message]);
+            return $this->response->setStatusCode($status)->setJSON(['success' => false, 'message' => $message]);
         }
 
         return redirect()->back()

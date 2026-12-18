@@ -42,7 +42,15 @@ final class PatientWriteLock
             }
             return $result;
         } catch (\Throwable $e) {
-            if ($db->transDepth && $db->transRollback() && !$committing && $onRollback) {
+            try {
+                $rolledBack = $db->transDepth && $db->transRollback();
+            } catch (\Throwable) {
+                $rolledBack = false;
+            }
+            if ($committing || !$rolledBack) {
+                throw new PatientWriteUnconfirmed('Patient transaction outcome unknown.', 0, $e);
+            }
+            if ($onRollback) {
                 $onRollback();
             }
             throw $e;
