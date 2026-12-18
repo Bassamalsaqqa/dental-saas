@@ -1,20 +1,20 @@
 # Project state
 
-Verified December 13, 2026. This file owns the installed baseline. [PRODUCT.md](../PRODUCT.md) owns product decisions, [WORK_PROGRAM](WORK_PROGRAM.md) owns remaining work and [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md) owns release procedures.
+Verified December 18, 2026. This file owns the installed baseline. [PRODUCT.md](../PRODUCT.md) owns product decisions, [WORK_PROGRAM](WORK_PROGRAM.md) owns remaining work and [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md) owns release procedures.
 
 ## GitHub and production
 
 | Item | Verified state |
 | --- | --- |
-| GitHub | [Bassamalsaqqa/dental-saas](https://github.com/Bassamalsaqqa/dental-saas), default and release branch `release/production-20261017`. |
-| Installed source | [f475a10bf87c461e03b7adb96f3140215dd9136e](https://github.com/Bassamalsaqqa/dental-saas/commit/f475a10bf87c461e03b7adb96f3140215dd9136e), tree `111e13a212e947cdd0961ffb36b9ca89fa699c78`. The release record is a separate documentation commit. |
-| [Hostinger](https://denta.palsync.net) | `NORMAL_OPERATION`, original front controller, maintenance off, protected hashes intact. Live Git is named `main` and tracks historical `origin/main`. Only the expected root `.htaccess` overlay is modified. Never pull, reset, rename or reconfigure this checkout. |
-| Runtime | PHP 8.3.37 and MariaDB 12.3.4 at release. 74 tables / 87 migration records. Source-only update with unchanged schema, history, settings and environment. |
+| GitHub | [Bassamalsaqqa/dental-saas](https://github.com/Bassamalsaqqa/dental-saas), default branch `main`. |
+| Installed source | [0935a8ced4a2f866e395730d65c851f49a89223c](https://github.com/Bassamalsaqqa/dental-saas/commit/0935a8ced4a2f866e395730d65c851f49a89223c), tree `dc9799531b4d77dcc9b04422844af07403e768c8`. The release record is a separate documentation commit. |
+| [Hostinger](https://denta.palsync.net) | `NORMAL_OPERATION`, reviewed front controller, maintenance off, protected hashes intact. Live Git is named `main` and tracks historical `origin/main`. Only the expected root `.htaccess` overlay is modified. Never pull, reset, rename or reconfigure this checkout. |
+| Runtime | PHP CLI 8.3.38 and MariaDB 12.3.4 at release. 74 tables / 87 migration records. Source-only update with unchanged schema, history, settings and environment. |
 | Feature state | `linkedScheduleAmendments` and `employeeSalaryPayees` enabled. `manualAppointmentContacts` disabled. All clinics use clinic hours, qualified doctors and named rooms. Theme persistence, invoice corrections and outbound messaging have no new authorization. |
 
-Historical GitHub `main` at `485a1982` has its own rights and license commit. Preserve both branches, the four archive tags and the production tag. Compare changes with the **installed commit**, even when the release branch has advanced.
+[PR 30](https://github.com/Bassamalsaqqa/dental-saas/pull/30) preserved both histories, including the historical rights and license commit. Merge `a931d48c` has the installed tree. Preserve archive and production tags. Compare future releases with the **installed commit**.
 
-## Installed implementation at f475a10b
+## Installed implementation at 0935a8ce
 
 - **Clinic workflows.** Native CI4 Studio views use shared controls, localized icons, list defaults of 100, single-layer Settings and patient navigation, filled secondary actions and searchable patient and statement account selection. The patient registry no longer depends on the remote DataTables scripts. [Studio component guide](UI_STUDIO_COMPONENTS.md).
 - **Scheduling.** Hours links directly to doctor and room setup and shows booking readiness. Active qualified clinic members use clinic hours even without login access. Managers complete missing setup before new bookings. Routine conflict-free saves use the existing locked writers. Changes affecting visits retain review. Ordinary creation and authorized schedule corrections support past, ongoing and future visits. Linked changes require a reason and preserve original evidence. Completed visits stay completed without reserving a future slot. Procedure scheduling retains upcoming-only rules. A confirmed save survives a failed refresh. An uncertain result must be reconciled on the submitted date before retry. [Scheduling contract](SaaS/DOCTOR_SCHEDULING_CONTRACT.md).
@@ -25,8 +25,8 @@ Historical GitHub `main` at `485a1982` has its own rights and license commit. Pr
 
 ## Recovery and evidence
 
-The 43-path source-only release preserved all 10,258 rows, schema definitions, migration history and protected files before and after authenticated checks. The three migrations installed with `3518093f` remain in place.
+The December 18 source release changed 884 manifest paths and separately replaced the protected front controller after rehearsal. The isolated checkpoint restore verified 74 tables, 87 migration records, 10,333 rows and 218 stored entries. The temporary restore was retired. All 10,333 rows and schema definitions matched before and after authenticated checks under maintenance.
 
-- Checkpoint `denta-checkpoint-20261213T204139Z` restored 74 tables, 87 migrations, 10,258 rows and 147 durable entries on a private socket. Only the display order of two named prescription foreign keys differed. Exact definitions matched after normalizing that order. Sequential SQL and file streams, verified plaintext teardown.
-- Six authenticated routes passed in both languages under maintenance. After reopening, 13 authenticated pages, API denial (401 JSON), public containment and gate revocation passed. The Denta+ CDN served an older unversioned contextual workspace script. After a CDN-only purge all seven checked assets matched at plain and versioned URLs. Disposable cookies retired.
-- Preserve `~/.denta-release-f475a10b/`, `~/.denta-restore-verify-f475a10b/`, `~/recovery-backup-dental-f475a10b/`, the separate key, Hostinger stage and vault. Recovery ref `refs/recovery/f475a10b` points to compatible tree `f85fd2ce`. Future releases require fresh authorization and checkpoint verification. See [operations](OPERATIONS_RUNBOOK.md#controlled-production-release).
+- Each language passed 17 authenticated HTTP page checks including calendar, booking, providers, settings, statements and clinical lists. These checks covered rendered markup only. Maintenance ended and the gate was revoked.
+- After reopening, 13 authenticated pages, private-path containment and unauthenticated API denial (401 JSON) passed. Initial external reads found stale unversioned JavaScript. After a site-only CDN purge all 44 tested assets matched at plain and content-hashed URLs.
+- Retain the private release packet, encrypted backup, separate key, restore proof, Hostinger stage and vault. Verified recovery ref `refs/recovery/0935a8ce` has tree `111e13a212e947cdd0961ffb36b9ca89fa699c78` from `f475a10b`. Keep prior recovery evidence. Obtain new authorization and a fresh verified checkpoint for any future release. See [operations](OPERATIONS_RUNBOOK.md#controlled-production-release).

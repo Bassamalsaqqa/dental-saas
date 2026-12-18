@@ -47,7 +47,7 @@ Use [PROJECT_STATE](PROJECT_STATE.md) for GitHub and Hostinger identities and [W
 ### Setup Commands (Linux / macOS / Git Bash)
 ```bash
 # 1. Clone repository on authoritative branch (if starting clean)
-git clone --branch release/production-20261017 https://github.com/Bassamalsaqqa/dental-saas.git
+git clone --branch main https://github.com/Bassamalsaqqa/dental-saas.git
 cd dental-saas
 
 # 2. Install locked PHP dependencies (when authorized for local development)
