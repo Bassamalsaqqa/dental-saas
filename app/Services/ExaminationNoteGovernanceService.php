@@ -44,6 +44,66 @@ class ExaminationNoteGovernanceService
         return ['signed' => $signature !== null, 'signature' => $signature, 'addenda' => $addenda];
     }
 
+    /** The v1 digest covers the original JSON bytes, including nulls and field order. */
+    public function printableNote(int $clinic, array $exam): array
+    {
+        $id = (int) $exam['id'];
+        $scope = ['clinic_id' => $clinic, 'examination_id' => $id];
+        $signature = $this->db->table('examination_note_signatures')->where($scope)->get()->getRowArray();
+        $entries = $this->db->table('examination_note_addenda')->where($scope)
+            ->orderBy('created_at')->orderBy('id')->get()->getResultArray();
+        if (!$signature && !$entries) {
+            return [$exam, null, []];
+        }
+        $invalid = new DomainException('Inconsistent examination evidence.');
+        if (!$signature || $signature['attestation_version'] !== 'v1'
+            || (int) $signature['patient_id'] !== (int) $exam['patient_id']) {
+            throw $invalid;
+        }
+        $raw = $signature['snapshot_json'];
+        $hash = hash('sha256', implode('|', [$clinic, $id, $signature['signed_by_user_id'], $signature['signed_at'], $raw]));
+        if (!hash_equals($hash, $signature['content_hash'])) {
+            throw $invalid;
+        }
+        $note = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
+        $legacy = array_values(array_diff(self::SNAPSHOT_FIELDS, [
+            'treating_user_id', 'treating_name_snapshot', 'source_schedule_revision',
+        ]));
+        if (!is_array($note) || !in_array(array_keys($note), [self::SNAPSHOT_FIELDS, $legacy], true)
+            || $note['status'] !== 'completed' || !in_array($note['patient_id'], [(int) $exam['patient_id'], (string) $exam['patient_id']], true)
+            || !is_string($note['examination_id']) || trim($note['examination_id']) === '') {
+            throw $invalid;
+        }
+        $numeric = ['patient_id', 'appointment_id', 'created_by', 'treating_user_id', 'source_schedule_revision'];
+        foreach ($note as $field => $value) {
+            if ($value === null) {
+                continue;
+            }
+            if (in_array($field, $numeric, true)) {
+                $valid = (is_int($value) || is_string($value)) && ctype_digit((string) $value);
+            } elseif (str_starts_with($field, 'health_update_') && $field !== 'health_update_details') {
+                $valid = in_array($value, ['0', '1', 0, 1], true);
+            } else {
+                $valid = is_string($value);
+            }
+            if (!$valid) {
+                throw $invalid;
+            }
+        }
+        foreach ($entries as $entry) {
+            if ($entry['created_at'] < $signature['signed_at'] || (int) $entry['signature_id'] !== (int) $signature['id']
+                || !hash_equals($hash, $entry['previous_hash'])) {
+                throw $invalid;
+            }
+            $hash = hash('sha256', implode('|', [$hash, $clinic, $id, $entry['added_by_user_id'],
+                $entry['created_at'], $entry['reason'], $entry['body']]));
+            if (!hash_equals($hash, $entry['content_hash'])) {
+                throw $invalid;
+            }
+        }
+        return [$note, $signature, $entries];
+    }
+
     public function isSigned(int $clinicId, int $examinationId): bool
     {
         return $this->db->table('examination_note_signatures')

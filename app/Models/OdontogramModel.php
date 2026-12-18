@@ -102,7 +102,12 @@ class OdontogramModel extends TenantAwareModel
             $effective[(int) $row['tooth_number']] = $row;
         }
 
-        foreach ($this->getOdontogramByExamination($examinationId) as $row) {
+        // Scope before overlay so an inconsistent visit row cannot mask a valid baseline.
+        $visit = $this->where('patient_id', $patientId)
+            ->where('EXISTS (SELECT 1 FROM examinations e WHERE e.id = odontograms.examination_id
+                AND e.clinic_id = odontograms.clinic_id AND e.patient_id = odontograms.patient_id)', null, false)
+            ->getOdontogramByExamination($examinationId);
+        foreach ($visit as $row) {
             $row['inherited_from_baseline'] = false;
             $effective[(int) $row['tooth_number']] = $row;
         }

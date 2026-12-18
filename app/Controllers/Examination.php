@@ -1013,60 +1013,56 @@ class Examination extends BaseController
 
     public function print($id)
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-            return redirect()->to('/clinic/select')->with('error', 'Please select a clinic.');
+        $clinic = (int) session('active_clinic_id');
+        $actor = (int) session('user_id');
+        $id = (int) $id;
+        $response = $this->response->noCache()->setContentType('text/html');
+        if (!$clinic || !$actor || !$this->hasPermission('examinations', 'view')) {
+            return $response->setStatusCode(403);
         }
-
-        $examination = $this->examinationModel->select('examinations.*, patients.first_name, patients.last_name, patients.patient_id as patient_number, users.first_name as creator_first_name, users.last_name as creator_last_name')
+        $exam = $this->examinationModel->select('examinations.*, patients.first_name, patients.last_name,
+                patients.patient_id as patient_number, users.first_name as creator_first_name, users.last_name as creator_last_name')
             ->join('patients', 'patients.id = examinations.patient_id')
             ->join('users', 'users.id = examinations.created_by', 'left')
-            ->where('examinations.clinic_id', $clinicId)
-            ->where('patients.clinic_id', $clinicId)
-            ->where('examinations.id', $id)
-            ->first();
-        
-        if (!$examination) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Examination not found');
+            ->where('examinations.clinic_id', $clinic)->where('examinations.id', $id)
+            ->where('patients.clinic_id', $clinic)->where('patients.deleted_at', null)->where('examinations.deleted_at', null)->first();
+        if (!$exam) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
+        if (!$this->request->is('post')) {
+            return $response->setBody(view('examination/confirm_print', ['printPath' => "examination/$id"]));
+        }
+        $key = $this->request->getPost('print_request');
+        if (!is_string($key) || !preg_match('/^[a-f0-9]{32}$/D', $key)) {
+            return $response->setStatusCode(400);
+        }
+        try {
+            (new PlanGuard())->assertFeature($clinic, 'exports.enabled');
+            $archive = new \App\Services\ExaminationPrintArchive($this->storageService);
+            $html = $archive->deliver($key, $clinic, $actor, $exam, fn() => $this->renderReport($clinic, $exam));
+        } catch (\Throwable $error) {
+            log_message('warning', 'Examination print unavailable for record {id}', ['id' => $id]);
+            return $response->setStatusCode(409)->setBody(esc(lang('Examination.print_unavailable')));
+        }
+        return $response->setBody(str_replace('</body>', '<script>window.print()</script></body>', $html));
+    }
 
-        $latestContract = $this->contractModel
-            ->where('clinic_id', $clinicId)
-            ->where('patient_id', $examination['patient_id'])
-            ->where('examination_id', $examination['id'])
-            ->orderBy('created_at', 'DESC')
-            ->first();
-
-        $data = [
-            'title' => 'Examination Report - ' . ($examination['examination_id'] ?? $examination['id']),
-            'examination' => $examination,
-            'latest_contract' => $latestContract,
-            'odontogram' => $this->odontogramModel
-                ->where('clinic_id', $clinicId)
-                ->getEffectiveOdontogramForExamination((int) $examination['patient_id'], (int) $examination['id']),
-            'treatments' => $this->treatmentModel->where('clinic_id', $clinicId)->getTreatmentsByExamination($id),
+    private function renderReport(int $clinic, array $exam): string
+    {
+        [$note, $signature, $entries] = $this->noteGovernanceService->printableNote($clinic, $exam);
+        $patient = (int) $exam['patient_id'];
+        $id = (int) $exam['id'];
+        $scope = ['clinic_id' => $clinic, 'patient_id' => $patient, 'examination_id' => $id];
+        return view('examination/print', [
+            'note' => $note, 'signature' => $signature, 'entries' => $entries,
+            'patientName' => trim($exam['first_name'] . ' ' . $exam['last_name']),
+            'patientNumber' => $exam['patient_number'],
+            'contract' => $this->contractModel->where($scope)->orderBy('created_at', 'DESC')->orderBy('id', 'DESC')->first(),
+            'chart' => $this->odontogramModel->where('clinic_id', $clinic)
+                ->getEffectiveOdontogramForExamination($patient, $id),
+            'treatments' => $this->treatmentModel->where($scope)->where('deleted_at', null)->orderBy('start_date')->findAll(),
             'clinic' => settings()->getClinicInfo(),
-            'clinical_note_state' => $this->noteGovernanceService->state((int) $clinicId, (int) $id),
-        ];
-
-        $html = view('examination/print', $data);
-        
-        // Persist artifact
-        $fileName = 'exam_' . ($examination['examination_id'] ?? $examination['id']) . '.html';
-        $this->storageService->storeExport(
-            $html, 
-            $fileName, 
-            'text/html', 
-            $clinicId, 
-            'examination', 
-            $id, 
-            'exam_print'
-        );
-
-        return $this->response
-            ->setHeader('Content-Type', 'text/html')
-            ->setHeader('Content-Disposition', 'inline; filename="' . $fileName . '"')
-            ->setBody($html);
+        ]);
     }
 
     public function duplicate($id)

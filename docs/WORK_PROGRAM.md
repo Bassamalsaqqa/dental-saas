@@ -1,6 +1,13 @@
 # Work program
 
 ## Revision B · December 17
+### Clinical / SEC-02 · Verified examination print · December 18
+
+- From 910e9cef. Both aliases use View and confirmation-only GET/HEAD. Native CSRF POST delivers after scoped active archive and SHA-256 verification. Same-session claims retain identity and metadata only. Failed or ambiguous writes stay blocked. Replay requires current authority and original active bytes. Session loss and concurrent independent sessions are outside this guarantee. No change to existing quota charge timing, retention rules or best-effort consumers.
+- Signed reports use the scoped raw v1 digest, original 24 or 27 fields and ordered verified addenda. Unsigned reports retain live data. Patient context, branding and supplementary information are separate. Effective chart overlays now require matching patient and visit ownership before replacing inherited teeth. No evidence repair or standalone chart route change.
+- Combined 17 tests / 216 assertions on the checked private copy including governance and chart, both print aliases, CSRF, altered records, historic and invalid evidence, lost acknowledgement, quota, independent new prints, retained bytes, protected downloads, deleted records, switched clinic, permission loss and shared appointment print. PHP and JS syntax, guardrails and diff checks passed.
+- Offline sandboxed Chromium checked routed EN/AR archives at 320, 768 and 1280 pixels without horizontal overflow and generated A4 PDFs. Enter on rendered detail, row and drawer produced new-tab POST with distinct keys using local scripts, simulated registry data and intercepted submit. No live browser-to-server journey, physical print or external design service. Initial MariaDB startup hit host thread pressure. Fresh donor copy verified, clean shutdown, PIDs gone, ports closed and owned scratch removed. No DDL, activation, production or publication. Next verify full browser submission and page breaks on an isolated target.
+
 ### Clinical · Addendum serialization · December 18
 - Review follow-up to 1d809267. Reject times before the signature too. Governance 9 tests / 65 assertions, deterministic earlier and equal seconds, independent signature digest, unchanged prior rows and NOWAIT error 1205 between live SQL observations.
 

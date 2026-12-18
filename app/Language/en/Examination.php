@@ -1,6 +1,14 @@
 <?php
 
 return [
+    'print_confirm' => 'Save a copy in the clinic archive and open the print dialog.',
+    'print_unavailable' => 'The archived report could not be verified. Check the record before requesting another print.',
+    'supplementary' => 'Supplementary information outside the clinical note',
+    'added_by' => 'Added by',
+    'creator_id' => 'Creator account ID',
+    'tooth' => 'Tooth',
+    'digest' => 'SHA-256',
+    'print_context' => 'Clinic and patient information',
     'create_failed' => 'Failed to create examination. Please check your input and try again.',
     'update_not_confirmed' => 'The save could not be confirmed. Your entered information is retained. Reload the examination and check its current status before retrying.',
     'calendar_title' => 'Examination Calendar',
