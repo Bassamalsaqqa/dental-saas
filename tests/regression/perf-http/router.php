@@ -2,15 +2,20 @@
 $started = hrtime(true);
 $dir = getenv('DENTA_LIVE');
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+$clinical = getenv('PERF_WORKLOAD') === 'administrator' && getenv('CLINICAL_HTTP') === '1';
 if (PHP_SAPI !== 'cli-server' || !$dir || $_SERVER['REMOTE_ADDR'] !== '127.0.0.1'
     || $_SERVER['HTTP_HOST'] !== '127.0.0.1:57591'
     || !getenv('PERF_KEY') || !hash_equals(getenv('PERF_KEY'), $_SERVER['HTTP_X_PERF'] ?? '')
-    || !match ($_SERVER['REQUEST_METHOD']) {
+    || !($clinical ? match ($_SERVER['REQUEST_METHOD']) {
+        'GET' => $path === '/auth/login' || preg_match('#^/file/download/[1-9][0-9]*$#D', $path),
+        'POST' => $path === '/auth/login' || preg_match('#^/patient/[1-9][0-9]*/attachments/upload$#D', $path),
+        default => false,
+    } : match ($_SERVER['REQUEST_METHOD']) {
         'GET' => in_array($path, ['/auth/login', '/providers', '/snapshot'], true)
             || preg_match('#^/patient/[1-9][0-9]*$#D', $path),
         'POST' => in_array($path, ['/auth/login', '/providers/data', '/fixture'], true),
         default => false,
-    }) {
+    })) {
     http_response_code(403);
     exit;
 }
@@ -35,7 +40,7 @@ class PerfBoot extends \CodeIgniter\Boot
     protected static function initializeCodeIgniter(): \CodeIgniter\CodeIgniter
     {
         verifyProviderCopy();
-        global $dir, $path, $started;
+        global $dir, $path, $started, $clinical;
         if ((int)file_get_contents($dir.'/m.pid') !== (int)getenv('PERF_PID')
             || !is_dir('/proc/'.getenv('PERF_PID'))
             || realpath(config('Session')->savePath) !== $dir.'/runtime/session') {
@@ -44,6 +49,14 @@ class PerfBoot extends \CodeIgniter\Boot
         if (in_array($path, ['/fixture','/snapshot'], true)) {
             require __DIR__.'/fixture.php';
             exit;
+        }
+        if ($clinical) {
+            if (config('MediaDerivatives')->enabled) {
+                throw new RuntimeException('Derivatives must remain disabled');
+            }
+            if (str_ends_with($path, '/attachments/upload') && isset($_SERVER['HTTP_X_UPLOAD_OUTCOME'])) {
+                require __DIR__ . '/../administrator/upload-outcome.php';
+            }
         }
         $count = $errors = $seconds = 0;
         \CodeIgniter\Events\Events::on('DBQuery', static function ($query) use (&$count, &$errors, &$seconds) {

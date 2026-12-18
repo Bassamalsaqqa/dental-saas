@@ -33,6 +33,9 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                '--filter', 'testProfileDesignation|testAdministrator(Contention|TransactionBoundary|AuditRollback)|testControlPlaneAdministrator(Handoff|Restore|DisabledRestore)',
                'tests/unit/P0MembershipMutationReviewTest.php']
     if sys.argv[1:] == ['--clinical-files']:
+        env['CLINICAL_HTTP'] = '1'
+        isolate.web(env)
+        isolate.identity(isolate.web_port)
         command = command[:command.index('--filter')] + ['tests/unit/ClinicalFileAuthorizationTest.php']
     # Keep descendants inside the run's own process group, including on a PHPUnit timeout.
     with subprocess.Popen(command, cwd=isolate.repo, env=env, start_new_session=True) as suite:
@@ -48,4 +51,4 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                 raise RuntimeError('Administrator worker group did not exit cleanly')
     isolate.identity(isolate.db_port)
     isolate.checkpoint()
-assert not work.exists() and not isolate.listeners(3307)
+assert not work.exists() and not isolate.listeners(3307) and not isolate.listeners(57591)

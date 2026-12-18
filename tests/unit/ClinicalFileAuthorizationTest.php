@@ -250,6 +250,120 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
         ])->post($route, [$config->tokenName => $hash, 'notes' => 'Synthetic']);
     }
 
+    public function testMultipartUploadCommitRecovery(): void
+    {
+        if (!function_exists('verifyProviderCopy') || getenv('CLINICAL_HTTP') !== '1') {
+            self::markTestSkipped('Requires administrator/run.py --clinical-files');
+        }
+        \verifyProviderCopy();
+        self::assertFalse(config('MediaDerivatives')->enabled);
+        [$user, $clinic] = $this->createTenantUserWithPermissions(['patients' => ['view', 'edit']]);
+        $patient = $this->createPatient($clinic, $user['id']);
+        $password = getenv('PERF_PASSWORD');
+        $this->db->table('users')->where('id', $user['id'])->update(['password' => password_hash($password, PASSWORD_BCRYPT)]);
+        $png = self::SYNTHETIC_PNG_BYTES;
+        $pdf = self::SYNTHETIC_PDF_BYTES;
+        // Distinct payloads so the next case never replays an uncertain upload.
+        $unconfirmed = $pdf . "\n";
+        $committed = $pdf . "\n\n";
+        $limit = strlen($png . $committed);
+        $this->db->table('plans')->insert([
+            'name' => 'Multipart ' . bin2hex(random_bytes(4)), 'status' => 'active',
+            'features_json' => '{"attachments":{"enabled":true}}',
+            'limits_json' => json_encode(['attachments_max_file_mb' => 1, 'storage_gb' => $limit / 1073741824]),
+            'created_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $plan = $this->createdPlans[] = (int) $this->db->insertID();
+        $this->db->table('clinic_subscriptions')->where('clinic_id', $clinic)->update(['plan_id' => $plan]);
+
+        $client = curl_init();
+        curl_setopt_array($client, [CURLOPT_COOKIEFILE => '', CURLOPT_PROXY => '', CURLOPT_TIMEOUT => 10,
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false]);
+        $request = static function (string $path, int $status, ?array $fields = null, string $fault = '') use ($client) {
+            $headers = ['X-Perf: ' . getenv('PERF_KEY')];
+            if ($path !== '/auth/login') {
+                $headers[] = 'X-Requested-With: XMLHttpRequest';
+            }
+            if ($fault !== '') {
+                $headers[] = 'X-Upload-Outcome: ' . $fault;
+            }
+            curl_setopt($client, CURLOPT_URL, 'http://127.0.0.1:57591' . $path);
+            curl_setopt($client, CURLOPT_HTTPHEADER, $headers);
+            if ($fields === null) {
+                curl_setopt($client, CURLOPT_HTTPGET, true);
+            } else {
+                curl_setopt($client, CURLOPT_POSTFIELDS, $fields);
+            }
+            $body = curl_exec($client);
+            self::assertSame($status, curl_getinfo($client, CURLINFO_RESPONSE_CODE), "$path $fault");
+            return $body;
+        };
+        $login = $request('/auth/login', 200);
+        self::assertSame(1, preg_match('/name="csrf_test_name"\s+value="([^"]+)"/', $login, $token));
+        $csrf = ['csrf_test_name' => $token[1]];
+        $request('/auth/login', 303, $csrf + ['identity' => $user['email'], 'password' => $password]);
+        $upload = fn(string $bytes, int $status, string $fault = '') => $request(
+            "/patient/$patient/attachments/upload", $status, $csrf + [
+                'notes' => 'Synthetic',
+                'attachment[]' => new \CURLStringFile($bytes, $bytes === $png ? 'image.png' : 'scan.pdf'),
+            ], $fault
+        );
+        $dir = WRITEPATH . "uploads/clinic_$clinic";
+        $rows = fn() => $this->db->table('file_attachments')->where('clinic_id', $clinic)->orderBy('id')->get()->getResultArray();
+        $audit = fn() => $this->db->table('activity_logs')->where([
+            'clinic_id' => $clinic, 'entity_type' => 'patient', 'entity_id' => $patient,
+            'user_id' => $user['id'], 'action' => 'attachment_upload',
+        ])->countAllResults();
+        $storage = new \App\Models\FileAttachmentModel($this->db);
+        self::assertTrue(json_decode($upload($png, 200), true)['success']);
+        [$prior] = $rows();
+        $before = scandir($dir);
+        self::assertFalse(json_decode($upload($pdf, 400, 'precommit'), true)['success']);
+        self::assertSame($before, scandir($dir));
+        self::assertSame('audit inserted', file_get_contents(WRITEPATH . 'precommit'));
+        foreach (['unconfirmed' => $unconfirmed, 'lost' => $committed] as $fault => $payload) {
+            self::assertSame([$prior], $rows());
+            self::assertSame(1, $audit());
+            self::assertSame(strlen($png), $storage->getTotalSizeByClinic($clinic));
+            $response = json_decode($upload($payload, 409, $fault), true);
+            self::assertFalse($response['success']);
+            self::assertSame(1, preg_match('/\b[a-f0-9]{24}\b/', $response['message'], $reference));
+            $logs = implode('', array_map('file_get_contents', glob(WRITEPATH . 'logs/log-*')));
+            self::assertSame(1, preg_match_all('/PATIENT_UPLOAD_UNCONFIRMED reference=' . $reference[0] . ' attachments=(\d+)/', $logs, $matches));
+            $id = (int) $matches[1][0];
+            $after = scandir($dir);
+            $new = array_values(array_diff($after, $before));
+            self::assertCount(1, $new);
+            self::assertSame($payload, file_get_contents("$dir/$new[0]"));
+            if ($fault === 'unconfirmed') {
+                self::assertNull($this->db->table('file_attachments')->where('id', $id)->get()->getRow());
+                $orphan = $new[0];
+            } else {
+                self::assertSame($id, (int) $rows()[1]['id']);
+                self::assertSame($new[0], $rows()[1]['file_name']);
+            }
+            $before = $after;
+        }
+        $upload($png, 404);
+        self::assertSame(1, $this->db->table('plan_audits')->where([
+            'clinic_id' => $clinic, 'reason_code' => 'PLAN_QUOTA_EXCEEDED',
+        ])->countAllResults());
+        self::assertSame($before, scandir($dir));
+        self::assertSame($unconfirmed, file_get_contents("$dir/$orphan"));
+        self::assertSame(2, $audit());
+        self::assertSame($limit, $storage->getTotalSizeByClinic($clinic));
+        self::assertCount(2, $rows());
+        self::assertSame($prior, $rows()[0]);
+        foreach ($rows() as $index => $row) {
+            self::assertSame($patient, (int) $row['entity_id']);
+            self::assertSame('Synthetic', $row['notes']);
+            self::assertSame('patient', $row['entity_type']);
+            self::assertSame('attachment', $row['purpose']);
+            self::assertSame($user['id'], (int) $row['created_by']);
+            self::assertSame($index ? $committed : $png, $request('/file/download/' . $row['id'], 200));
+        }
+    }
+
     public function testPatientUploadAdmissionRollbackRetryAndRetention(): void
     {
         if (!function_exists('verifyProviderCopy')) {
