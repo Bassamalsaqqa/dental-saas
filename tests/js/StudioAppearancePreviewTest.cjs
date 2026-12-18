@@ -14,7 +14,7 @@ function element() {
   };
 }
 
-async function canceledPreview(dir, labels, outcome) {
+async function interruptedPreview(dir, labels, outcome, action) {
   const ids = Object.fromEntries(['appearance-form', 'appearance-config', 'theme-preview-style',
     'theme-status', 'theme-preview', 'theme-contrast-errors', 'theme-confirm', 'theme-confirm-cancel',
     'theme-confirm-go'].map(id => [id, element()]));
@@ -42,7 +42,14 @@ async function canceledPreview(dir, labels, outcome) {
       contrast: [{ roles: ['primary'], message: labels.invalid }] }) });
   const pending = preview.listeners.click();
   assert.equal(preview.disabled, true);
-  form.listeners.reset({ preventDefault() {} });
+  if (action === 'cancel') {
+    form.listeners.reset({ preventDefault() {} });
+  } else {
+    const density = form.elements.namedItem('density');
+    density.value = 'compact';
+    form.listeners.change({ target: { matches: selector => selector === '[name=density]' } });
+    assert.equal(density.value, 'compact');
+  }
   if (outcome === 'network') reject(new Error('offline'));
   else respond(outcome === 'success');
   await pending;
@@ -50,7 +57,7 @@ async function canceledPreview(dir, labels, outcome) {
   assert.equal(status.textContent, labels.unchanged);
   assert.equal(errors.hidden, true);
   assert.equal(errors.children.length, 0);
-  assert.equal(form.elements.namedItem('reason').value, '');
+  assert.equal(form.elements.namedItem('reason').value, action === 'cancel' ? '' : 'draft');
   assert.equal(preview.disabled, false);
   const expected = outcome === 'network' ? 'old' : 'fresh';
   assert.deepEqual([token.value, sibling.value, meta.content], [expected, expected, expected]);
@@ -66,7 +73,9 @@ async function canceledPreview(dir, labels, outcome) {
     ['ltr', { unchanged: 'No changes saved', ready: 'Preview updated.', invalid: 'Invalid appearance' }],
     ['rtl', { unchanged: 'لم تُحفظ تغييرات', ready: 'تم تحديث المعاينة', invalid: 'هذا المظهر غير صالح' }]
   ]) {
-    for (const outcome of ['success', 'contrast', 'network']) await canceledPreview(dir, labels, outcome);
+    for (const action of ['cancel', 'edit']) {
+      for (const outcome of ['success', 'contrast', 'network']) await interruptedPreview(dir, labels, outcome, action);
+    }
   }
-  console.log('Appearance preview cancellation passed in EN and AR.');
+  console.log('Appearance preview cancellation and draft changes passed in EN and AR.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

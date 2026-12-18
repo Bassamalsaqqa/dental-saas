@@ -1,4 +1,89 @@
 ﻿/* Existing charge/stock field visibility and advisory estimates. Persistence stays server-owned. */
+window.initTreatmentStock = function (form, config) {
+'use strict';
+config ??= {symbol:''};
+const usage = form.querySelector('#usageEnabled,[data-usage-toggle]');
+const section = form.querySelector('#usageSection,[data-usage-section]');
+const container = form.querySelector('#usageItemsContainer,[data-usage-items-container]');
+const add = form.querySelector('#addUsageItem,[data-add-usage-item]');
+const grandTotal = form.querySelector('#usageGrandTotal,[data-usage-grand-total]');
+let serial = container.children.length;
+function money(n) {
+    const value = Number.isFinite(n) ? n.toFixed(2) : '0.00';
+    return config.position === 'after' ? value + ' ' + config.symbol : config.symbol + value;
+}
+function total() {
+    let sum = 0;
+    container.querySelectorAll('.total-cost').forEach(field => sum += Number(field.dataset.value) || 0);
+    grandTotal.textContent = money(sum);
+}
+// Capture plain controls before Studio adds search fields, labels and result panels.
+const template = container.firstElementChild.cloneNode(true);
+template.querySelector('.item-select').options.length = 1;
+template.querySelector('[data-stock-unavailable]')?.remove();
+template.querySelector('.quantity-input').defaultValue = '';
+
+function bind(row) {
+    const select = row.querySelector('.item-select');
+    const quantity = row.querySelector('.quantity-input');
+    const warning = row.querySelector('[data-stock-unavailable]');
+    function update() {
+        if (warning) {
+            warning.hidden = !!select.value || !quantity.value;
+            const picker = row.querySelector('[role="combobox"]');
+            if (warning.hidden) picker.removeAttribute('aria-describedby');
+            else picker.setAttribute('aria-describedby', warning.id);
+        }
+        const price = Number(select.selectedOptions[0]?.dataset.price) || 0;
+        const amount = price * (Number(quantity.value) || 0);
+        row.querySelector('.unit-cost').value = price ? money(price) : '';
+        row.querySelector('.total-cost').value = amount ? money(amount) : '';
+        row.querySelector('.total-cost').dataset.value = String(amount);
+        total();
+    }
+    select.addEventListener('change', update);
+    quantity.addEventListener('input', update);
+    row.querySelector('[data-remove-usage]').addEventListener('click', () => {
+        if (container.children.length === 1) {
+            quantity.value = '';
+            select.value = '';
+            select.dispatchEvent(new Event('change', {bubbles:true}));
+        } else {
+            row.remove();
+            total();
+        }
+        add.focus();
+    });
+    select.dataset.studioRemotePicker = '';
+    window.initStudioPatientPickers(row);
+    update();
+}
+const initialRows = Array.from(container.children);
+initialRows.forEach(bind);
+usage.addEventListener('change', () => section.hidden = !usage.checked);
+add.addEventListener('click', () => {
+    const row = template.cloneNode(true);
+    const index = serial++;
+    row.querySelectorAll('input,select').forEach(input => {
+        const label = row.querySelector('label[for="' + input.id + '"]');
+        input.name = input.name.replace(/usage_items\[\d+\]/, 'usage_items[' + index + ']');
+        input.id = input.id.replace(/-\d+$/, '-' + index);
+        if (label) label.htmlFor = input.id;
+    });
+    container.append(row);
+    bind(row);
+    row.querySelector('[role="combobox"]').focus();
+});
+form.addEventListener('reset', () => {
+    container.replaceChildren(...initialRows);
+    queueMicrotask(() => {
+        section.hidden = !usage.checked;
+        for (const row of initialRows) row.querySelector('.quantity-input').dispatchEvent(new Event('input'));
+    });
+});
+};
 (()=>{'use strict';const form=document.getElementById('treatment-form');if(!form)return;const toggle=form.querySelector('[data-charge-toggle]'),body=form.querySelector('[data-charge-body]'),provider=form.querySelector('[data-charge-provider-type]'),user=form.querySelector('[data-provider-user-wrap]'),guest=form.querySelector('[data-provider-guest-wrap]');function charge(){body.classList.toggle('hidden',!toggle.checked);}function providers(){for(const[wrap,type]of[[user,'user'],[guest,'guest']]){const on=provider.value===type;wrap.classList.toggle('hidden',!on);wrap.querySelectorAll('input,select,textarea').forEach(input=>{input.disabled=!on;if(!on)input.value='';});}}if(toggle&&body){toggle.addEventListener('change',charge);charge();}
 if(provider&&user&&guest){provider.addEventListener('change',providers);providers();}
-const usage=document.getElementById('usageEnabled'),section=document.getElementById('usageSection'),container=document.getElementById('usageItemsContainer'),add=document.getElementById('addUsageItem'),config=JSON.parse(document.getElementById('treatment-form-config').textContent);let serial=container.children.length;const money=n=>{const v=Number.isFinite(n)?n.toFixed(2):'0.00';return config.position==='after'?v+' '+config.symbol:config.symbol+v;};function total(){let sum=0;container.querySelectorAll('.total-cost').forEach(e=>sum+=Number(e.dataset.value)||0);document.getElementById('usageGrandTotal').textContent=money(sum);}function bind(row){const select=row.querySelector('.item-select'),quantity=row.querySelector('.quantity-input');function update(){const price=Number(select.selectedOptions[0]?.dataset.price)||0,amount=price*(Number(quantity.value)||0);row.querySelector('.unit-cost').value=price?money(price):'';row.querySelector('.total-cost').value=amount?money(amount):'';row.querySelector('.total-cost').dataset.value=String(amount);total();}select.addEventListener('change',update);quantity.addEventListener('input',update);row.querySelector('[data-remove-usage]').addEventListener('click',()=>{if(container.children.length===1){row.querySelectorAll('input,select').forEach(e=>e.value='');update();}else{row.remove();total();}add.focus();});update();}for(const row of container.children)bind(row);usage.addEventListener('change',()=>section.hidden=!usage.checked);add.addEventListener('click',()=>{const row=container.firstElementChild.cloneNode(true),index=serial++;row.querySelectorAll('input,select').forEach(input=>{const original=input.id;input.name=input.name.replace(/usage_items\[\d+\]/,'usage_items['+index+']');input.id=input.id.replace(/-\d+$/,'-'+index);row.querySelector('label[for="'+original+'"]')?.setAttribute('for',input.id);input.value='';if(input.dataset.value)input.dataset.value='0';});container.append(row);bind(row);row.querySelector('select').focus();});})();
+const config = JSON.parse(document.getElementById('treatment-form-config').textContent);
+window.initTreatmentStock(form, config);
+})();

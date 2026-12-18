@@ -352,7 +352,7 @@ return [
     'settingsTest' => 'Test',
     'settingsSave' => 'Save',
     'settingsPersonalAlerts' => 'Personal Alerts',
-    'settingsPersonalAlertsDesc' => 'Your notification preferences',
+    'settingsPersonalAlertsDesc' => 'These choices are saved for your account at this clinic. They don’t turn message delivery on or off.',
     'settingsSystemAlerts' => 'System Alerts',
     'settingsSavePreferences' => 'Save Preferences',
     'confirmAreYouSure' => 'Are you sure?',

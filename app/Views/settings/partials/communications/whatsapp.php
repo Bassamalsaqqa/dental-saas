@@ -1,5 +1,63 @@
-<?php $waManaged=!empty($wa_config['managed_by_control_plane']);$triggerCatalog=is_array($wa_trigger_catalog??null)?$wa_trigger_catalog:[];$triggerTemplates=is_array($wa_config['trigger_templates']??null)?$wa_config['trigger_templates']:[];$globalTriggerToggles=is_array($wa_config['global_trigger_toggles']??null)?$wa_config['global_trigger_toggles']:[];$triggerToggles=is_array($wa_policy['trigger_toggles_json']??null)?$wa_policy['trigger_toggles_json']:[]; ?>
-<section class="form-section"><header class="settings-panel-heading"><h2><?= esc(lang('UI.settingsWhatsApp')) ?></h2><button type="button" class="button secondary" data-settings-test <?= $settingsEdit?'':'disabled' ?>><?= esc(lang('UI.settingsTest')) ?></button></header><div class="settings-information"><h3><?= esc(lang('Studio.whatsAppManaged')) ?></h3><p><?= esc(lang('Studio.whatsAppManagedHelp')) ?></p><a class="button secondary" href="<?= base_url('settings?tab=clinic') ?>"><?= esc(lang('UI.settingsClinicProfile')) ?></a></div><dl class="settings-summary"><div><dt><?= esc(lang('Studio.senderPhoneId')) ?></dt><dd dir="ltr"><?= esc($wa_config['phone_number_id']??'—') ?></dd></div><div><dt><?= esc(lang('Studio.roleScope')) ?></dt><dd><?= esc(lang($waManaged?'Studio.platformManaged':'Studio.needsReview')) ?></dd></div></dl><p class="settings-feedback" data-test-feedback role="status"></p></section>
-<section class="form-section"><header><h2><?= esc(lang('Studio.workflowSwitches')) ?></h2><p><?= esc(lang('Studio.workflowSwitchesHelp')) ?></p></header><form method="post" action="<?= base_url('settings/updateWhatsAppAutomationSettings') ?>" data-settings-form><?= csrf_field() ?><div class="settings-workflows"><?php foreach($triggerCatalog as $triggerKey=>$triggerMeta):$triggerConfig=is_array($triggerTemplates[$triggerKey]??null)?$triggerTemplates[$triggerKey]:[];$bodyKeys=is_array($triggerConfig['body_param_keys']??null)?$triggerConfig['body_param_keys']:[];$platformEnabled=(int)($globalTriggerToggles[$triggerKey]??($triggerMeta['default_enabled']??1))===1;$triggerEnabled=(int)($triggerToggles[$triggerKey]??($triggerMeta['default_enabled']??1))===1;$suggestedTemplateName=(string)($triggerMeta['suggested_template_name']??($triggerKey.'_ar_v1'));$displayTemplateName=trim((string)($triggerConfig['name']??''))!==''?(string)$triggerConfig['name']:$suggestedTemplateName; ?>
-<article class="settings-workflow"><label class="settings-switch"><span><strong><?= esc(lang('Studio.workflow_'.$triggerKey)!=='Studio.workflow_'.$triggerKey?lang('Studio.workflow_'.$triggerKey):($triggerMeta['label']??$triggerKey)) ?></strong><small><?= esc(lang('Studio.workflow_help_'.$triggerKey)!=='Studio.workflow_help_'.$triggerKey?lang('Studio.workflow_help_'.$triggerKey):($triggerMeta['description']??'')) ?></small><?php if(!$platformEnabled): ?><small class="settings-danger"><?= esc(lang('Studio.disabledByPlatform')) ?></small><?php endif; ?></span><input type="checkbox" role="switch" class="studio-switch-input" name="trigger_toggles[<?= esc($triggerKey,'attr') ?>]" value="1" <?= $triggerEnabled?'checked':'' ?> <?= !$platformEnabled||!$settingsEdit?'disabled':'' ?>></label><?php if(!$platformEnabled&&$triggerEnabled): ?><input type="hidden" name="trigger_toggles[<?= esc($triggerKey,'attr') ?>]" value="1"><?php endif; ?>
-<section class="settings-template-details"><h3 class="section-heading"><?= esc(lang('Studio.templateDetails')) ?></h3><dl class="settings-summary"><div><dt><?= esc(lang('Studio.templateName')) ?></dt><dd dir="ltr"><?= esc($displayTemplateName) ?><?php if(trim((string)($triggerConfig['name']??''))===''): ?> · <?= esc(lang('Studio.starterDefault')) ?><?php endif; ?></dd></div><div><dt><?= esc(lang('UI.settingsLanguage')) ?></dt><dd><?= esc($triggerConfig['language']??'ar') ?></dd></div><div><dt><?= esc(lang('Studio.templateHeader')) ?></dt><dd><?= esc($triggerConfig['header_param_key']??lang('Studio.none')) ?></dd></div><div><dt><?= esc(lang('Studio.templateBody')) ?></dt><dd><?= esc($bodyKeys?implode(', ',$bodyKeys):lang('Studio.none')) ?></dd></div></dl></section></article><?php endforeach; ?></div><footer class="settings-save"><button type="submit" class="button primary" <?= $settingsEdit?'':'disabled' ?>><?= esc(lang('UI.settingsSaveChanges')) ?></button></footer></form></section>
+<?php
+$canSave = $settingsEdit && (in_array(true, array_column($wa['workflows'], 'available'), true)
+    || in_array(true, array_column($wa['workflows'], 'selected'), true));
+?>
+<section class="form-section">
+    <header class="settings-panel-heading">
+        <h2><?= esc(lang('UI.settingsWhatsApp')) ?></h2>
+        <?php if ($settingsEdit): ?>
+            <button type="button" class="button secondary" data-settings-test data-clinic-id="<?= (int) $renderedClinicId ?>"><?= esc(lang('Studio.wa_check')) ?></button>
+        <?php endif ?>
+    </header>
+    <div class="settings-information">
+        <h3><?= esc(lang(!$settingsEdit && $wa['state'] === 'off' ? 'Studio.wa_viewOnly' : 'Studio.wa_' . $wa['state'])) ?></h3>
+        <p><?= esc(lang('Studio.wa_local')) ?></p>
+    </div>
+    <dl class="settings-summary">
+        <div><dt><?= esc(lang('Studio.wa_sender')) ?></dt><dd><?= esc(lang('Studio.wa_' . $wa['sender'])) ?></dd></div>
+        <div><dt><?= esc(lang('Studio.wa_config')) ?></dt><dd><?= esc(lang($wa['configured'] ? 'Studio.wa_complete' : 'Studio.wa_pending')) ?></dd></div>
+        <div><dt><?= esc(lang('Studio.wa_validationLabel')) ?></dt><dd><?= esc(lang($wa['validated'] ? 'Studio.wa_recorded' : 'Studio.wa_pending')) ?></dd></div>
+        <div><dt><?= esc(lang('Studio.wa_attempt')) ?></dt><dd data-wa-attempt><?= esc(lang('Studio.wa_attempt_' . $wa['attempt'])) ?></dd></div>
+        <div><dt><?= esc(lang('Studio.wa_testLabel')) ?></dt><dd data-wa-test><?= esc(lang($wa['test'] === 'none' ? 'Studio.wa_testNone' : 'Studio.wa_attempt_' . $wa['test'])) ?></dd></div>
+    </dl>
+    <p><?= esc(lang('Studio.wa_testHistory')) ?></p>
+    <p class="settings-feedback" data-test-feedback role="status"></p>
+</section>
+<section class="form-section">
+    <header>
+        <h2><?= esc(lang('Studio.workflowSwitches')) ?></h2>
+        <p><?= esc(lang($settingsEdit ? 'Studio.workflowSwitchesHelp' : 'Studio.wa_viewHelp')) ?></p>
+    </header>
+    <form method="post" action="<?= base_url('settings/updateWhatsAppAutomationSettings') ?>" data-settings-form>
+        <?= csrf_field() ?>
+        <input type="hidden" name="rendered_clinic_id" value="<?= (int) $renderedClinicId ?>">
+        <input type="hidden" name="workflow_revision" value="<?= esc($wa['revision'], 'attr') ?>">
+        <div class="settings-workflows">
+            <?php foreach ($wa['workflows'] as $key => $workflow):
+                $editable = $settingsEdit && ($workflow['available'] || $workflow['selected']);
+                $name = 'trigger_toggles[' . $key . ']';
+            ?>
+                <article class="settings-workflow">
+                    <?php if ($editable): ?>
+                        <input type="hidden" name="<?= esc($name, 'attr') ?>" value="0">
+                    <?php endif ?>
+                    <label class="settings-switch">
+                        <span>
+                            <strong><?= esc(lang('Studio.workflow_' . $key)) ?></strong>
+                            <small><?= esc(lang('Studio.workflow_help_' . $key)) ?></small>
+                            <?php if (!$workflow['available']): ?>
+                                <small class="settings-danger"><?= esc(lang('Studio.wa_unavailable')) ?></small>
+                            <?php endif ?>
+                        </span>
+                        <input type="checkbox" role="switch" class="studio-switch-input"
+                               name="<?= esc($name, 'attr') ?>" value="1"
+                               <?= $workflow['selected'] ? 'checked' : '' ?> <?= $editable ? '' : 'disabled' ?>>
+                    </label>
+                </article>
+            <?php endforeach ?>
+        </div>
+        <?php if ($canSave): ?>
+            <footer class="settings-save"><button type="submit" class="button primary"><?= esc(lang('UI.settingsSaveChanges')) ?></button></footer>
+        <?php endif ?>
+    </form>
+</section>

@@ -13,8 +13,8 @@ import isolate
 
 traces = {'--trace-role': 'assign admin role disabled', '--trace-grant': 'assign grant'}
 trace = traces.get(sys.argv[1]) if len(sys.argv) == 2 else None
-if not trace and sys.argv[1:] not in ([], ['--dispatch'], ['--clinical-files'], ['--clinical-browser']):
-    raise SystemExit('Usage: run.py [--dispatch|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
+if not trace and sys.argv[1:] not in ([], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--dispatch|--whatsapp|--finance-csv|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
@@ -45,6 +45,17 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         env['ADMIN_WAIT_TRACE'] = '1'
         command[command.index('--filter') + 1] = f'/::testAdministratorContention with data set "{trace}"$/'
         command.insert(2, '--fail-on-empty-test-suite')
+    elif sys.argv[1:] == ['--finance-csv']:
+        # Other methods in this suite include DDL. Keep this selection exact.
+        command[1] = 'scripts/safe_test_runner.php'
+        command[command.index('--filter') + 1] = (
+            '/::(?:testFinanceDocumentCsvBatchesAndCleanup|testFinanceCsvNativeDenialReplay|'
+            'testFinanceCsvRoutesMatchEveryAnalysisPageAndReplay)$/')
+        command[-1] = 'tests/unit/FinanceSalaryWorkflowHttpTest.php'
+        command.insert(2, '--fail-on-empty-test-suite')
+    elif sys.argv[1:] == ['--whatsapp']:
+        env['OFFLINE_WHATSAPP'] = '1'
+        command = command[:command.index('--filter')] + [here/'OfflineWhatsAppSql.php']
     elif sys.argv[1:] == ['--dispatch']:
         env['OFFLINE_DISPATCH'] = '1'
         command = command[:command.index('--filter')] + [here/'OfflineDispatchSql.php']

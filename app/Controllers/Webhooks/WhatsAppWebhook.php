@@ -3,6 +3,7 @@
 namespace App\Controllers\Webhooks;
 
 use App\Controllers\BaseController;
+use App\Services\WhatsAppOptOutText;
 use App\Models\ClinicNotificationChannelModel;
 use App\Models\NotificationAttemptModel;
 use App\Models\NotificationModel;
@@ -10,6 +11,7 @@ use App\Models\PatientWhatsAppModel;
 use App\Models\PlatformSecretModel;
 use App\Models\WhatsAppDeliveryEventModel;
 use App\Models\WhatsAppOptoutModel;
+use App\Services\WhatsAppClient;
 
 class WhatsAppWebhook extends BaseController
 {
@@ -470,7 +472,7 @@ class WhatsAppWebhook extends BaseController
             return false;
         }
 
-        $textBody = strtolower(trim((string) ($message['text']['body'] ?? '')));
+        $textBody = $message['text']['body'] ?? null;
         $metadata = $event['payload']['metadata'] ?? [];
         $clinicId = $this->resolveClinicIdByWebhookMetadata($metadata);
         if ($clinicId <= 0) {
@@ -481,7 +483,8 @@ class WhatsAppWebhook extends BaseController
         $identity = $this->extractIdentitySnapshot($event['payload']);
         $patientRow = $this->upsertPatientIdentityFromWebhookPayload($clinicId, $identity);
 
-        if (!in_array($textBody, ['stop', 'unsubscribe'], true)) {
+        if (!in_array($event['event_type'] ?? 'message:inbound', WhatsAppOptOutText::EVENT_TYPES, true)
+            || !WhatsAppOptOutText::matches($textBody)) {
             return false;
         }
 
@@ -573,15 +576,28 @@ class WhatsAppWebhook extends BaseController
         $message = is_array($payload['message'] ?? null) ? $payload['message'] : [];
         $status = is_array($payload['status'] ?? null) ? $payload['status'] : [];
         $contacts = is_array($payload['contacts'] ?? null) ? $payload['contacts'] : [];
-        $contact = is_array($contacts[0] ?? null) ? $contacts[0] : [];
-
-        $waNumber = preg_replace('/\D+/', '', (string) (
-            $message['from']
-            ?? $status['recipient_id']
-            ?? $contact['wa_id']
-            ?? ''
-        ));
-        $waNumber = is_string($waNumber) ? $waNumber : '';
+        $address = $message['from'] ?? $status['recipient_id'] ?? null;
+        // Retain the contact-only fallback for a single inbound message.
+        $change = $payload['change']['value'] ?? [];
+        if ($address === null && $message && count($contacts) === 1
+            && is_array($change['messages'] ?? null) && count($change['messages']) === 1
+            && empty($change['statuses'])) {
+            $address = $contacts[0]['wa_id'] ?? null;
+        }
+        $waNumber = is_scalar($address) ? preg_replace('/\D+/', '', (string) $address) : '';
+        // Contacts belong to the whole change. Only enrich a uniquely matched sender.
+        $contact = [];
+        foreach ($contacts as $candidate) {
+            $id = $candidate['wa_id'] ?? null;
+            if ($waNumber === '' || !is_scalar($id) || preg_replace('/\D+/', '', (string) $id) !== $waNumber) {
+                continue;
+            }
+            if ($contact) {
+                $contact = [];
+                break;
+            }
+            $contact = $candidate;
+        }
 
         $username = trim((string) (
             $message['username']
@@ -668,24 +684,45 @@ class WhatsAppWebhook extends BaseController
             return 0;
         }
 
+        try {
+            $platform = trim((string) $this->platformSecretModel->webhookSenderId());
+        } catch (\Throwable) {
+            return 0;
+        }
+        $isPlatform = hash_equals($platform, $phoneNumberId);
         $rows = $this->channelModel
             ->withoutTenantScope()
             ->where('channel_type', 'whatsapp')
             ->findAll();
 
         $owner = 0;
+        $platformCandidate = 0;
         foreach ($rows as $row) {
             $clinicId = (int) ($row['clinic_id'] ?? 0);
             if ($clinicId <= 0) {
                 continue;
             }
 
-            $config = $this->channelModel->getConfig($clinicId, 'whatsapp');
-            if (!is_array($config)) {
+            $encoded = $row['config_encrypted'] ?? null;
+            if ($encoded === null || $encoded === '') {
                 continue;
             }
 
-            $configured = trim((string) ($config['phone_number_id'] ?? $config['wa_phone_number_id'] ?? $config['whatsapp_phone_number_id'] ?? ''));
+            // An unreadable channel could be a second owner of this sender.
+            $config = $this->channelModel->decodeConfigRow($row);
+            if ($config === null) {
+                return 0;
+            }
+
+            // Missing sender and error-100 retries can both use the platform sender.
+            // A potential fallback is a veto only, never evidence of ownership.
+            if ($isPlatform && $config !== []) {
+                if ($platformCandidate !== 0 && $platformCandidate !== $clinicId) {
+                    return 0;
+                }
+                $platformCandidate = $clinicId;
+            }
+            $configured = WhatsAppClient::clinicSenderId($config);
             if ($configured !== '' && hash_equals($configured, $phoneNumberId)) {
                 if ($owner !== 0 && $owner !== $clinicId) {
                     return 0;

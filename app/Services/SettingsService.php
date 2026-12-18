@@ -6,7 +6,7 @@ use App\Models\SettingsModel;
 
 class SettingsService
 {
-    protected $settingsModel;
+    private ?int $loadedClinicId = null;
     protected $settings;
     protected $currencySymbols = [
         'USD' => '$',
@@ -151,7 +151,6 @@ class SettingsService
 
     public function __construct()
     {
-        $this->settingsModel = new SettingsModel();
         $this->loadSettings();
     }
 
@@ -162,15 +161,12 @@ class SettingsService
     {
         try {
             $session = service('session');
-            $activeClinicId = $session ? $session->get('active_clinic_id') : null;
-
-            if ($activeClinicId) {
-                $this->settings = $this->settingsModel->getAllSettings();
-                return;
-            }
-
-            // No tenant context yet (e.g., auth/clinic selection). Use global settings without tenant scoping.
-            $this->settings = $this->settingsModel->withoutTenantScope()->getGlobalSettings();
+            $this->loadedClinicId = (int) ($session?->get('active_clinic_id') ?? 0);
+            // Global reads disable tenant scoping on that model instance.
+            $model = new SettingsModel();
+            $this->settings = $this->loadedClinicId > 0
+                ? $model->getAllSettings()
+                : $model->withoutTenantScope()->getGlobalSettings();
         } catch (\Exception $e) {
             log_message('error', 'SETTINGS_LOAD_FAILED');
             $this->settings = [];
@@ -182,6 +178,10 @@ class SettingsService
      */
     public function get($key, $default = null)
     {
+        if ($this->loadedClinicId !== null
+            && $this->loadedClinicId !== (int) (service('session')?->get('active_clinic_id') ?? 0)) {
+            $this->loadSettings();
+        }
         return $this->settings[$key] ?? $default;
     }
 
@@ -378,12 +378,10 @@ class SettingsService
     public function getClinicInfo()
     {
         $clinicName = $this->get('clinic_name', '');
-        if ($clinicName === '' || $clinicName === null) {
-            $clinicId = (int) (service('session')->get('active_clinic_id') ?? 0);
-            if ($clinicId > 0) {
-                $clinic = (new \App\Models\ClinicModel())->find($clinicId);
-                $clinicName = $clinic['name'] ?? '';
-            }
+        if (trim((string) $clinicName) === '') {
+            $clinicId = $this->loadedClinicId ?? 0;
+            $clinic = $clinicId > 0 ? (new \App\Models\ClinicModel())->find($clinicId) : null;
+            $clinicName = $clinic['name'] ?? '';
         }
 
         return [

@@ -19,7 +19,13 @@ dd{margin:0;color:#111;white-space:pre-wrap}dt{font-weight:600}
 <body>
 <header>
 <strong><?= esc($clinic['name']) ?></strong>
-<p><?= esc(implode(' · ', array_filter([$clinic['address'] ?? '', $clinic['phone'] ?? '', $clinic['email'] ?? '', $clinic['website'] ?? '']))) ?></p>
+<?php
+$contacts = array_filter(array_map('trim', [
+    (string) ($clinic['address'] ?? ''), (string) ($clinic['phone'] ?? ''),
+    (string) ($clinic['email'] ?? ''), (string) ($clinic['website'] ?? ''),
+]), 'strlen');
+?>
+<?php if ($contacts): ?><p><?= esc(implode(' · ', $contacts)) ?></p><?php endif ?>
 <h1><?= esc($heading) ?> <bdi><?= esc($reference) ?></bdi></h1>
 </header>
 <?php foreach ($sections as [$title, $fields]): ?>

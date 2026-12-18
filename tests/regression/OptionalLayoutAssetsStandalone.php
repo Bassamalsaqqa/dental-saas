@@ -33,6 +33,27 @@ foreach (['main_auth', 'main_control_plane', 'studio', 'studio_control_plane'] a
     }
 }
 
+foreach (['debug/rbac', 'debug/role_permissions', 'dashboard/simple', 'notifications/index',
+          'finance/corrections/document', 'control_plane/email_templates', 'components/toast',
+          'components/studio_impersonation_banner'] as $view) {
+    check(!preg_match('~jquery|select2|\$(?:\(|\.)~i', source($view)), "$view needs a vendor audit");
+}
+$tenant = source('layouts/main_auth');
+check(str_contains($tenant, 'if (window.jQuery && $.ajaxPrefilter)')
+    && str_contains($tenant, '$(document).ajaxComplete')
+    && strpos($tenant, 'jquery-3.7.1') < strpos($tenant, '$.ajaxPrefilter'), 'tenant AJAX CSRF integration');
+foreach (['patient', 'appointment', 'examination'] as $module) {
+    check(str_contains(source('components/global_quick_create_modals'), $module . '/partials/quick_create_modal')
+        && str_contains(source($module . '/partials/quick_create_modal'), 'data-select2-dropdown-parent'),
+        "$module quick-create dependency");
+}
+foreach (['appointment', 'inventory', 'prescription'] as $module) {
+    $form = source($module . '/studio_form_page');
+    check(str_contains($form, 'select2@4.1.0-rc.0/dist/css/select2.min.css')
+        && preg_match('~jquery-3\.7\.1\.min\.js.*select2@4\.1\.0-rc\.0/dist/js/select2.min.js.*studio-(?:patient-picker|items)\.js~s', $form),
+        "$module picker vendor order");
+}
+
 foreach (['patient/show', 'appointment/studio_form_page', 'dashboard/index', 'reports/index',
           'finance/reports', 'finance/index', 'appointment/calendar', 'examination/calendar'] as $view) {
     $html = source($view);

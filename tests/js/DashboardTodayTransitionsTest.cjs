@@ -116,6 +116,13 @@ function createElement(tagName, attributes = {}) {
       return name in attrs;
     },
 
+    cloneNode() {
+      const copy = createElement(this.tagName, {className: this.className, textContent: this.textContent});
+      copy.href = this.href;
+      copy.setAttribute('aria-label', this.getAttribute('aria-label'));
+      return copy;
+    },
+
     appendChild(child) {
       child.parentNode = el;
       children.push(child);
@@ -286,6 +293,7 @@ function setupHarness(fetchHandler, options = {}) {
 
   const configEl = createElement('DIV', {
     dataset: {
+      visitStarted: 'Visit started', visitDetails: 'Appointment details',
       actionArrival: 'Arrival',
       actionReady: 'Ready',
       actionStartVisit: 'Start visit',
@@ -353,6 +361,8 @@ function setupHarness(fetchHandler, options = {}) {
   const tbody = createElement('TBODY');
   table.appendChild(tbody);
   tableScroll.appendChild(table);
+  const handoff = createElement('DIV');
+  panelToday.appendChild(handoff);
   panelToday.appendChild(tableScroll);
 
   const filterEmpty = createElement('P', { className: 'filter-empty', textContent: 'No matching records.' });
@@ -474,6 +484,7 @@ function setupHarness(fetchHandler, options = {}) {
     getElementById(id) {
       if (id === 'today-transitions-config') return configEl;
       if (id === 'visit-filter') return visitFilter;
+      if (id === 'visit-handoff') return handoff;
       if (id === 'panel-today') return panelToday;
       return null;
     },
@@ -549,7 +560,7 @@ function setupHarness(fetchHandler, options = {}) {
     btnWait,
     btnInChair,
     btnOther,
-    panelToday,
+    handoff, panelToday,
     filterEmpty,
     context,
     getRefreshedToken: () => refreshedToken,
@@ -722,6 +733,59 @@ async function runTests() {
     const hiddenBtn = harness.actionCell.querySelector('button, a');
     assert.equal(hiddenBtn._focused, false, 'Hidden button must not receive focus');
     assert.equal(harness.secondBtn._focused, true, 'Focus must move to next visible row action');
+  }
+
+  for (const status of [200, 409, 500]) {
+    for (const encounterType of ['view', 'fallback']) {
+      const harness = setupHarness(async () => ({
+        ok: status === 200, status, json: async () => ({success: status === 200, status: 'in_chair', current_status: 'in_chair'})
+      }), {initialStage: 'ready', initialTargetStatus: 'in_chair', filterValue: 'waiting', encounterType, patientName: '<Test>'});
+      harness.submitForm();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      assert.equal(harness.visitFilter.value, 'waiting');
+      if (status === 200) {
+        assert.equal(harness.row.hidden, true);
+        assert.equal(harness.handoff.children[0].textContent, 'Visit started - <Test>');
+        const link = harness.handoff.querySelector('a');
+        assert.equal(link.href, encounterType === 'view' ? '/examination/801?return_to=dashboard' : '/appointment/42?return_to=dashboard');
+        assert.equal(link._focused, true);
+        harness.btnAll.click();
+      }
+      assert.equal(harness.handoff.hidden, true);
+      assert.equal(harness.handoff.children.length, 0);
+    }
+  }
+
+  // A late success must not move focus back after a deliberate filter change.
+  {
+    let finish;
+    const harness = setupHarness(() => new Promise(resolve => { finish = resolve; }),
+      {initialStage: 'ready', initialTargetStatus: 'in_chair', filterValue: 'waiting'});
+    harness.submitForm();
+    harness.btnAll.click();
+    finish({ok: true, status: 200, json: async () => ({success: true, status: 'in_chair'})});
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(harness.row.dataset.stage, 'in_chair');
+    assert.equal(harness.handoff.children.length, 0);
+    assert.equal(harness.actionCell.querySelector('a')._focused, false);
+  }
+
+  // Recovery and validation remain available without pulling focus from the new filter.
+  for (const status of [409, 422, 503, 0]) {
+    let finish;
+    const harness = setupHarness(() => new Promise((resolve, reject) => {
+      finish = () => status ? resolve({ok:false, status, json:async () =>
+        status === 503 ? null : {current_status:'in_chair', message:'Review'}}) : reject(new Error('offline'));
+    }), {initialStage:'ready', initialTargetStatus:'in_chair', filterValue:'waiting'});
+    harness.submitForm();
+    harness.btnAll.click();
+    finish();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const notice = harness.actionCell.querySelector('.visit-stale-notice');
+    assert.ok(notice);
+    assert.equal(notice._focused, false);
+    assert.ok(!harness.actionCell.querySelector('a')?._focused);
+    if (status === 409) assert.equal(harness.row.dataset.stage, 'in_chair');
   }
 
   // Test 5: Focus management when row disappears on 409 conflict

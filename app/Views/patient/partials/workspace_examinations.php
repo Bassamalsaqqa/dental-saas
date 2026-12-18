@@ -5,7 +5,7 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
     $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
 }
 ?>
-<div id="examinations-content" class="tab-content hidden">
+<div id="examinations-content" class="tab-content<?= ($workspace_history['query']['tab'] ?? '') === 'examinations' ? '' : ' hidden' ?>">
                             <?= view('patient/partials/history_navigation', ['history_page' => $workspaceHistoryPages['examinations'] ?? null, 'history_navigation' => $historyNavigation['examinations'] ?? null]) ?>
                             <section class="patient-tab-ambient patient-exam-workspace">
                                 <div class="patient-exam-header">

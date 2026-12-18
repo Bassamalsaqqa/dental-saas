@@ -101,7 +101,7 @@ module.exports = async (page, fixture) => {
         assert(preservedLastName === 'RoundtripTester', `[${locale}] Safe old input preserved: expected RoundtripTester, got ${preservedLastName}`);
 
         // Verify both actions remain fully usable
-        const primaryBtn = form.locator('button[type="submit"].primary');
+        const primaryBtn = form.locator('button[value="save_and_book"]');
         const secondaryBtn = form.locator('button[value="save_only"]');
         assert(await primaryBtn.getAttribute('aria-disabled') === null, `[${locale}] Primary button usable after error return`);
         assert(await secondaryBtn.getAttribute('aria-disabled') === null, `[${locale}] Secondary button usable after error return`);
@@ -244,7 +244,7 @@ module.exports = async (page, fixture) => {
         await page.locator('#date_of_birth').fill('1985-03-12');
         await page.locator('#gender').selectOption('male');
 
-        const primaryBtn = form.locator('button[type="submit"].primary');
+        const primaryBtn = form.locator('button[value="save_and_book"]');
         const secondaryBtn = form.locator('button[value="save_only"]');
 
         let forwardedCount = 0;
@@ -280,7 +280,7 @@ module.exports = async (page, fixture) => {
         // synchronously when aria-busy becomes true
         await page.evaluate(() => {
             const f = document.querySelector('form[data-patient-create-form]');
-            const prim = f.querySelector('button[type="submit"].primary');
+            const prim = f.querySelector('button[value="save_and_book"]');
             const sec = f.querySelector('button[value="save_only"]');
 
             const obs = new MutationObserver(() => {
@@ -332,7 +332,7 @@ module.exports = async (page, fixture) => {
             obs.observe(f, { attributes: true, subtree: true, childList: true });
         });
 
-        // Click primary action (Save & Book)
+        // Click booking action (Save & Book)
         await primaryBtn.click({ noWaitAfter: true });
 
         // Wait for the in-page pending check to execute and report
@@ -407,7 +407,7 @@ module.exports = async (page, fixture) => {
         // Ensure buttons on returned/reloaded page are usable
         const returnedForm = page.locator('form[data-patient-create-form]');
         await returnedForm.waitFor({ state: 'visible', timeout: 5000 });
-        const btnPrimary = returnedForm.locator('button[type="submit"].primary');
+        const btnPrimary = returnedForm.locator('button[value="save_and_book"]');
         const btnSecondary = returnedForm.locator('button[value="save_only"]');
         assert(await btnPrimary.getAttribute('aria-disabled') === null, 'Primary button usable on returned page');
         assert(await btnSecondary.getAttribute('aria-disabled') === null, 'Secondary button usable on returned page');

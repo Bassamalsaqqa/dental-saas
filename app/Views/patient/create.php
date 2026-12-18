@@ -1,4 +1,4 @@
-<?php helper('asset'); include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
+<?php helper('asset'); include APPPATH.'Views/layouts/partials/view_permissions.php'; include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>">
@@ -6,6 +6,9 @@
 <?= $this->section('content') ?>
 <?php
 $validation=$validation??null;
+$canBook = $v4Can('appointments', 'create');
+$bookingOrigin = in_array(explode('?', (string) ($return_to ?? ''), 2)[0], ['appointment/create', 'appointments/create'], true);
+$bookFirst = $canBook && old('post_submit_action', $bookingOrigin ? 'save_and_book' : 'save_only') === 'save_and_book';
 $studioFormErrors=is_array($errors??null)?$errors:(is_array(session('errors'))?session('errors'):[]);
 if($validation instanceof \CodeIgniter\Validation\ValidationInterface)$studioFormErrors=array_merge($studioFormErrors,$validation->getErrors());
 ?>
@@ -15,7 +18,12 @@ if($validation instanceof \CodeIgniter\Validation\ValidationInterface)$studioFor
 <?= csrf_field() ?>
 <?php if(!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>"><?php endif; ?>
 <?= view('patient/partials/studio_create_fields',['validation'=>$validation,'studioFormErrors'=>$studioFormErrors,'is_rtl'=>$is_rtl??false]) ?>
-<footer class="form-actions"><a class="button secondary" href="<?= esc(workflow_cancel('patient',$return_to??null)) ?>" data-form-cancel><?= esc(lang('UI.cancel')) ?></a><div><button class="button secondary" type="submit" name="post_submit_action" value="save_only"><?= esc(lang('UI.settingsSave')) ?></button><button class="button primary" type="submit" name="post_submit_action" value="save_and_book"><?= esc(lang('UI.patientSaveAndBookAppointment')) ?></button></div></footer>
+<footer class="form-actions"><a class="button secondary" href="<?= esc(workflow_cancel('patient',$return_to??null)) ?>" data-form-cancel><?= esc(lang('UI.cancel')) ?></a><div>
+<button class="button <?= $bookFirst ? 'secondary' : 'primary' ?>" type="submit" name="post_submit_action" value="save_only"><?= esc(lang('UI.settingsSave')) ?></button>
+<?php if ($canBook): ?>
+<button class="button <?= $bookFirst ? 'primary' : 'secondary' ?>" type="submit" name="post_submit_action" value="save_and_book"><?= esc(lang('UI.patientSaveAndBookAppointment')) ?></button>
+<?php endif ?>
+</div></footer>
 </form>
 <?php require APPPATH . 'Views/components/form_discard_dialog.php'; ?>
 <?= view('patient/partials/create_form_script') ?>

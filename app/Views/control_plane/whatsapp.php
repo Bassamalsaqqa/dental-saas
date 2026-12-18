@@ -267,56 +267,24 @@ $guidanceText = static function ($item): string {
 <?= count($recentEvents) ?> <?= $wm('Loaded') ?>
 </span>
 </header>
-<?php if(!$recentEvents): ?>
-<p>
-<?= $wm('NoEvents') ?>
-</p>
+<p><?= $wm('Coverage') ?></p>
+<?php if (!$recentEvents): ?>
+<p><?= $wm('NoEvents') ?></p>
 <?php endif; ?>
-<?php foreach($recentEvents as $index=>$event):$summary=is_array($event['summary']??null)?$event['summary']:[]; ?>
+<?php foreach ($recentEvents as $index => $event): ?>
 <article class="messaging-webhook">
-<h3>
-<?= esc($summary['title']??$event['event_type']??'Webhook') ?>
-</h3>
-<p>
-<?= esc($summary['detail']??'') ?>
-</p>
-<dl>
-<dt>
-<?= $wm('Type') ?>
-</dt>
-<dd>
-<?= esc($event['event_type']??'webhook') ?>
-</dd>
-<dt>
-<?= $wm('Subject') ?>
-</dt>
-<dd>
-<?= esc($summary['subject']??'—') ?>
-</dd>
-<dt>
-<?= $wm('Code') ?>
-</dt>
-<dd>
-<?= esc($summary['code']??'—') ?>
-</dd>
-<dt>
-<?= $wm('Processed') ?>
-</dt>
-<dd>
-<?= esc($event['processed_label']??$formatDate($event['processed_at']??null)) ?>
-</dd>
-</dl>
-<section>
-<h3 class="section-heading">
-<?= $wm('RawPayload') ?>
-</h3>
-<button class="button secondary" type="button" data-copy-payload="payload-<?= $index ?>">
-<?= $wm('Copy') ?>
-</button>
-<pre id="payload-<?= $index ?>">
-<?= esc((string)($event['payload_pretty']??$event['payload_json']??'{}')) ?>
-</pre>
-</section>
+    <h3><?= $wm($event['kind']) ?></h3>
+    <?php if ($event['kind'] === 'VerifyStop'): ?>
+    <p><?= $wm('VerifyReason') ?></p>
+    <p><?= $wm('VerifyAction') ?></p>
+    <?php endif; ?>
+    <dl>
+        <dt><?= $wm('LocalEvent') ?></dt>
+        <dd><bdi dir="ltr" id="event-ref-<?= $index ?>">WA-<?= (int) $event['id'] ?></bdi></dd>
+        <dt><?= $wm('Processed') ?></dt>
+        <dd><bdi dir="ltr"><?= esc($event['time'] ?? '—') ?></bdi></dd>
+    </dl>
+    <button class="button secondary" type="button" aria-label="<?= $wm('Copy') ?> WA-<?= (int) $event['id'] ?>" data-copy-reference="event-ref-<?= $index ?>"><?= $wm('Copy') ?></button>
 </article>
 <?php endforeach; ?>
 </section>

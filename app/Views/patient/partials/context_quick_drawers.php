@@ -144,12 +144,13 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
 <?php if ($v4Can('treatments', 'create')): ?>
     <?php
     $treatmentFormId = 'patientTreatmentDrawerForm';
-    $body = $formWrap($treatmentFormId, base_url('treatment/store'), view('components/treating_doctor', ['doctors'=>$treatingDoctors ?? [], 'visit'=>null, 'prefix'=>'treatment_']).view('treatment/partials/form_fields', [
+    $body = $formWrap($treatmentFormId, base_url('treatment/store'), view('components/treating_doctor', ['doctors'=>$treatingDoctors ?? [], 'visit'=>null, 'prefix'=>'treatment_', 'freshCopy'=>!isset($patient_treatment_draft['treating_user_id']), 'recoveredTreatingUserId'=>$patient_treatment_draft['treating_user_id'] ?? null]).view('treatment/partials/form_fields', [
         'contextual' => true,
         'selected_patient' => $patient,
         'patients' => [$patient],
         'treatment_types' => $treatmentTypes,
         'inventory_items' => $inventoryItems,
+        'treatmentDraft' => $patient_treatment_draft ?? [],
         'clinic_providers' => $clinicProviders,
         'validation' => null,
         'is_rtl' => $isRtl,

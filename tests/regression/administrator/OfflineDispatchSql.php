@@ -10,6 +10,8 @@ use CodeIgniter\Test\CIUnitTestCase;
 // Dedicated process only. Replace the client class before even constructing the dispatcher.
 final class RecordingTransport
 {
+    public static function clinicSenderId(array $config): string { return $config['phone_number_id']; }
+
     public static array $calls = [];
     public static ?string $retryAt = null;
 
@@ -44,6 +46,11 @@ final class OfflineRegistry
             'body_param_keys' => ['amount', 'due_date', 'invoice_number'],
         ]];
     }
+}
+
+final class OfflinePlatformSender
+{
+    public function webhookSenderId(): ?string { return null; }
 }
 
 final class OfflineChannel
@@ -81,9 +88,10 @@ final class OfflineChannel
             throw new LogicException('Expected webhook channel lookup');
         }
         $this->filters = [];
-        return array_map(static fn(int $id) => ['clinic_id' => $id], self::$owners);
+        return array_map(static fn(int $id) => ['clinic_id' => $id, 'config_encrypted' => 'offline'], self::$owners);
     }
 
+    public function decodeConfigRow(array $row): array { return $this->getConfig(); }
     public function getConfig(): array { return ['offline' => true, 'phone_number_id' => 'offline-channel']; }
 }
 
@@ -96,6 +104,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
         foreach ([
             App\Services\WhatsAppClient::class => RecordingTransport::class,
             App\Services\WhatsAppTemplateRegistryService::class => OfflineRegistry::class,
+            App\Models\PlatformSecretModel::class => OfflinePlatformSender::class,
             App\Models\ClinicNotificationChannelModel::class => OfflineChannel::class,
         ] as $target => $fake) {
             self::assertFalse(class_exists($target, false));

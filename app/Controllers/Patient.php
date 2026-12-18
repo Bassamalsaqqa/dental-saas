@@ -14,7 +14,6 @@ use App\Models\TreatmentModel;
 use App\Models\PrescriptionModel;
 use App\Models\FileAttachmentModel;
 use App\Models\TreatmentContractModel;
-use App\Models\InventoryModel;
 use App\Models\ClinicUserModel;
 use App\Libraries\TreatmentCatalog;
 use App\Services\ActivityLogger;
@@ -204,30 +203,17 @@ class Patient extends BaseController
         return $rows;
     }
 
-    private function getPatientImagingRecords(int $clinicId, int $patientId): array
+    private function getLatestPatientImagingAttachment(int $clinicId, int $patientId): ?array
     {
-        $imagingCategories = $this->getImagingCategories();
-
-        $rows = $this->attachmentModel
-            ->select('file_attachments.*, users.first_name AS creator_first_name, users.last_name AS creator_last_name')
-            ->join('users', 'users.id = file_attachments.created_by', 'left')
+        return $this->attachmentModel
+            ->select('id, created_at, mime_type, original_name, category')
             ->where('file_attachments.clinic_id', $clinicId)
             ->where('file_attachments.entity_type', 'patient')
             ->where('file_attachments.entity_id', $patientId)
             ->where('file_attachments.purpose', 'attachment')
-            ->whereIn('file_attachments.category', $imagingCategories)
+            ->whereIn('file_attachments.category', $this->getImagingCategories())
             ->orderBy('file_attachments.created_at', 'DESC')
-            ->findAll();
-
-        foreach ($rows as &$row) {
-            $row['creator_name'] = trim((string) (($row['creator_first_name'] ?? '') . ' ' . ($row['creator_last_name'] ?? '')));
-            $row['is_previewable'] = strpos((string) ($row['mime_type'] ?? ''), 'image/') === 0;
-            $row['inline_url'] = base_url('file/inline/' . $row['id']);
-            $row['download_url'] = base_url('file/download/' . $row['id']);
-        }
-        unset($row);
-
-        return $rows;
+            ->first();
     }
 
     private function buildPatientOdontogramSnapshotSourceUrl(int $patientId, array $snapshot): ?string
@@ -280,24 +266,8 @@ class Patient extends BaseController
 
     public function index()
     {
-        // Handle AJAX requests for server-side processing
         if ($this->request->isAJAX()) {
-            // Log the AJAX request
-            log_message('debug', 'AJAX request detected in index() method');
-            return $this->getPatientsData();
-        }
-
-        $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        $inventoryItems = [];
-        $clinicProviders = [];
-        if ($clinicId > 0) {
-            $inventoryItems = (new InventoryModel())
-                ->where('status', 'active')
-                ->where('clinic_id', $clinicId)
-                ->where('quantity >', 0)
-                ->orderBy('item_name', 'ASC')
-                ->findAll();
-            $clinicProviders = (new ClinicUserModel())->getActiveUserDirectoryByClinic($clinicId);
+            return $this->getData();
         }
 
         $data = [
@@ -306,9 +276,6 @@ class Patient extends BaseController
             'patients' => [],
             'pager' => null,
             'loadSelect2' => true,
-            'patient_index_treatment_types' => TreatmentCatalog::forSelection(),
-            'patient_index_inventory_items' => $inventoryItems,
-            'patient_index_clinic_providers' => $clinicProviders,
         ];
 
         return $this->view('patient/index', $data); 
@@ -372,27 +339,14 @@ class Patient extends BaseController
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
-            // DataTables parameters
-            $draw = intval($request->getPost('draw') ?? 1);
-            $start = intval($request->getPost('start') ?? 0);
-            $length = max(1, min(200, (int) ($request->getPost('length') ?? 100)));
-            
-            // Handle search parameter
-            $searchParam = $request->getPost('search');
-            $searchValue = '';
-            if (is_array($searchParam) && isset($searchParam['value'])) {
-                $searchValue = trim($searchParam['value']);
-            }
-            
-            // Handle order parameter
-            $orderParam = $request->getPost('order');
-            $orderColumn = 0;
-            $orderDir = 'desc';
-            if (is_array($orderParam) && isset($orderParam[0])) {
-                $orderColumn = intval($orderParam[0]['column'] ?? 0);
-                $orderDir = $orderParam[0]['dir'] ?? 'desc';
-            }
-            
+            // Both directory aliases accept GET, while Studio submits the same fields by POST.
+            $params = strtoupper($request->getMethod()) === 'GET' ? $request->getGet() : $request->getPost();
+            $draw = (int) ($params['draw'] ?? 1);
+            $start = max(0, (int) ($params['start'] ?? 0));
+            $length = max(1, min(200, (int) ($params['length'] ?? 100)));
+            $searchValue = trim($params['search']['value'] ?? '');
+            $orderDir = strtolower($params['order'][0]['dir'] ?? '') === 'asc' ? 'asc' : 'desc';
+
             // Base builder scoped to clinic
             $baseBuilder = $this->patientModel->forClinic($clinicId);
 
@@ -851,6 +805,7 @@ class Patient extends BaseController
 
         if ($attachmentsEnabled) {
             $attachments = $this->attachmentModel
+                ->select('id, created_at, mime_type, original_name, file_size, category, notes')
                 ->where('entity_type', 'patient')
                 ->where('entity_id', $id)
                 ->where('purpose', 'attachment')
@@ -863,8 +818,7 @@ class Patient extends BaseController
         $latestImagingAttachment = null;
         $latestImagingPreviewSrc = null;
         if ($attachmentsEnabled) {
-            $imagingRecords = $this->getPatientImagingRecords((int) $clinicId, (int) $id);
-            $latestImagingAttachment = !empty($imagingRecords) ? $imagingRecords[0] : null;
+            $latestImagingAttachment = $this->getLatestPatientImagingAttachment((int) $clinicId, (int) $id);
         }
 
         // Preview bytes are served only by the canonical tenant/permission-checked file endpoint.
@@ -881,6 +835,7 @@ class Patient extends BaseController
 
         if ($contractsEnabled) {
             $contracts = $this->contractModel
+                ->select('id, created_at, status, examination_id, currency, total_cost, notes')
                 ->where('patient_id', $id)
                 ->orderBy('created_at', 'DESC')
                 ->findAll();
@@ -927,11 +882,26 @@ class Patient extends BaseController
         $canViewFinance = has_permission('finance', 'view');
         $canCreateFinance = has_permission('finance', 'create');
         $canCreateTreatment = has_permission('treatments', 'create');
+        $drawerDraft = $canCreateTreatment ? \App\Services\TreatmentStock::drawerDraft((int) $id) : [];
         $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb, $canViewFinance);
         $historyLimit = 100;
         $historyPages = [];
         try {
             foreach (['timeline' => null, 'examinations' => 'examination', 'appointments' => 'appointment', 'treatments' => 'treatment'] as $section => $type) {
+                // A complete timeline already contains each section in its canonical order.
+                if ($type !== null && $historyQuery['before'] === null && $historyPages['timeline']['next'] === null) {
+                    $historyPages[$section] = [
+                        'items' => array_values(array_filter($historyPages['timeline']['items'],
+                            static fn(array $event): bool => $event['event_type'] === $type)),
+                        'next' => null,
+                    ];
+                    continue;
+                }
+                // A partial timeline cannot supply an independent table page.
+                // Keep its chronology and hydrate only the requested table alongside it.
+                if ($type !== null && $historyQuery['tab'] !== $section) {
+                    continue;
+                }
                 $historyPages[$section] = $historyService->keys(
                     (int) $clinicId, (int) $id, $historyLimit,
                     $historyQuery['tab'] === $section ? $historyQuery['before'] : null,
@@ -943,9 +913,9 @@ class Patient extends BaseController
         } catch (\InvalidArgumentException $e) {
             return $this->response->setStatusCode(400)->setBody('Invalid history selection.');
         }
-        $examinations = $historyRows['examinations']['examinations'];
-        $appointments = $historyRows['appointments']['appointments'];
-        $treatments = $historyRows['treatments']['treatments'];
+        $examinations = $historyRows['examinations']['examinations'] ?? [];
+        $appointments = $historyRows['appointments']['appointments'] ?? [];
+        $treatments = $historyRows['treatments']['treatments'] ?? [];
         $clinicTimezone = (new \App\Services\ClinicSchedulingSettings($historyDb))->timezone((int) $clinicId);
         $clinicNow = \App\Services\ClinicTemporalPolicyService::now($clinicTimezone);
         $clinicToday = $clinicNow->format('Y-m-d');
@@ -1013,12 +983,8 @@ class Patient extends BaseController
             'patient_command_treatment_types' => $canCreateTreatment ? TreatmentCatalog::forSelection() : [],
             'patient_command_base_currency' => settings()->get('currency', 'ILS'),
             'patient_command_currency_options' => ['ILS', 'USD', 'JOD', 'EUR', 'GBP'],
-            'patient_command_inventory_items' => $canCreateTreatment ? (new InventoryModel())
-                ->where('status', 'active')
-                ->where('clinic_id', $clinicId)
-                ->where('quantity >', 0)
-                ->orderBy('item_name', 'ASC')
-                ->findAll() : [],
+            'patient_treatment_draft' => $drawerDraft,
+            'patient_command_inventory_items' => \App\Services\TreatmentStock::selected((int) $clinicId, $drawerDraft['usage_items'] ?? []),
             'patient_command_clinic_providers' => ($canCreateTreatment || $canCreateFinance) ? (new ClinicUserModel())->getActiveUserDirectoryByClinic((int) $clinicId) : [],
             'patient_command_clinical_charge_lines' => ($canViewFinance && $canCreateFinance) ? (new \App\Services\ClinicalChargeLineService())->getInvoiceableForPatient((int) $clinicId, (int) $id) : [],
             'patient_command_liquidity_account_options' => $canCreateFinance ? $this->getPatientCommandLiquidityAccountOptions() : [],

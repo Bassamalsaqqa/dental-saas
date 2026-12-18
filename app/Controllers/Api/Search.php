@@ -14,6 +14,11 @@ use App\Controllers\Api\V1\Search as V1Search;
  */
 class Search extends V1Search
 {
+    protected function patientResult(array $patient): array
+    {
+        return parent::patientResult($patient) + ['patient_code' => (string) ($patient['patient_id'] ?? '')];
+    }
+
     /**
      * Resolve session clinic ID for first-party search.
      */

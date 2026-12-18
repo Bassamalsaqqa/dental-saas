@@ -92,13 +92,13 @@ class ControlPlaneWhatsAppTestSendService
             'recipient_type' => 'external',
             'recipient_id' => null,
             'recipient_address' => $recipient['address'],
-            'payload_json' => json_encode($payloadResult['payload'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'payload_json' => json_encode($payloadResult['payload'] + ['control_plane_test' => true], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             'status' => 'pending',
             'failure_reason' => null,
             'initiated_by_user_id' => $actorUserId,
         ]);
 
-        if (!$notificationId) {
+        if ((int) $notificationId <= 0) {
             return $this->fail('Failed to create the WhatsApp test notification ledger entry.');
         }
 
@@ -106,10 +106,9 @@ class ControlPlaneWhatsAppTestSendService
 
         try {
             ApiRuntimeContext::setClinicId($clinicId);
-            $this->dispatchService->dispatchPendingForClinic(
+            $summary = $this->dispatchService->dispatchWhatsAppNotification(
                 $clinicId,
-                'whatsapp',
-                1,
+                (int) $notificationId,
                 'cp-whatsapp-test:' . ($actorUserId ?? 'system')
             );
         } finally {
@@ -120,12 +119,20 @@ class ControlPlaneWhatsAppTestSendService
             }
         }
 
+        if ($summary['claimed'] !== 1) {
+            return $this->fail("Test notification #{$notificationId} was created but not claimed by this request. Check its status before retrying.");
+        }
+
         $notification = $this->notificationModel
             ->withoutTenantScope()
+            ->where('clinic_id', $clinicId)
+            ->where('channel_type', 'whatsapp')
             ->where('id', (int) $notificationId)
             ->first();
         $attempt = $this->attemptModel
             ->withoutTenantScope()
+            ->where('clinic_id', $clinicId)
+            ->where('channel_type', 'whatsapp')
             ->where('notification_id', (int) $notificationId)
             ->orderBy('id', 'DESC')
             ->first();
@@ -134,12 +141,18 @@ class ControlPlaneWhatsAppTestSendService
             return $this->fail('Notification was created but could not be reloaded for verification.');
         }
 
+        $accepted = ['sent', 'delivered', 'read'];
+        if ($summary['sent'] !== 1 || !in_array($notification['status'] ?? null, $accepted, true)
+            || !in_array($attempt['status'] ?? null, $accepted, true)) {
+            return $this->fail("Test notification #{$notificationId} has no confirmed successful dispatch. Check its status before retrying.");
+        }
+
         return [
             'ok' => true,
             'clinic' => $clinic,
             'recipient' => $recipient,
             'notification' => $notification,
-            'attempt' => is_array($attempt) ? $attempt : null,
+            'attempt' => $attempt,
             'send_mode' => $payloadResult['mode'],
         ];
     }

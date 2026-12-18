@@ -459,8 +459,10 @@ class StorageService
     private function storeSnapshot(\Generator $chunks, string $fileName, int $clinicId, string $type,
         string $purpose, string $mime): array
     {
-        $feature = $this->planGuard->assertFeature($clinicId, 'exports.enabled');
-        if (($feature['allowed'] ?? true) === false) {
+        $allowed = $type === 'finance'
+            ? $this->planGuard->canExportFinanceCsv($clinicId)
+            : ($this->planGuard->assertFeature($clinicId, 'exports.enabled')['allowed'] ?? true);
+        if ($allowed === false) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
         $tenant = 'clinic_' . $clinicId;

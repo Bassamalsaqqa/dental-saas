@@ -5,7 +5,7 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
     $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
 }
 ?>
-<div id="treatments-content" class="tab-content hidden">
+<div id="treatments-content" class="tab-content<?= ($workspace_history['query']['tab'] ?? '') === 'treatments' ? '' : ' hidden' ?>">
 <?= view('patient/partials/history_navigation',['history_page'=>$workspaceHistoryPages['treatments']??null,'history_navigation'=>$historyNavigation['treatments']??null]) ?>
 <section class="patient-tab-ambient patient-treatment-workspace"><header class="patient-section-header"><div><h3><?= esc(lang('UI.patientTreatments')) ?></h3><p><?php if ($canViewFinance): ?><?= esc(lang('UI.patientBilling')) ?> / <?php endif; ?><?= esc(lang('UI.patientStatus')) ?> / <?= esc(lang('Finance.provider')) ?></p></div><?php if($v4Can('treatments','create')): ?><button type="button" data-app-drawer-open="patientTreatmentDrawer"><?= esc(lang('UI.patientCreateTreatmentPlan')) ?></button><?php endif; ?></header>
 <?php if ($canViewFinance): ?>

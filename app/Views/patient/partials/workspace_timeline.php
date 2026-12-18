@@ -1,4 +1,4 @@
-<div id="timeline-content" class="tab-content hidden">
+<div id="timeline-content" class="tab-content<?= ($workspace_history['query']['tab'] ?? '') === 'timeline' ? '' : ' hidden' ?>">
                             <?= view('patient/partials/history_navigation', ['history_page' => $workspaceHistoryPages['timeline'] ?? null, 'history_navigation' => $historyNavigation['timeline'] ?? null]) ?>
                             <div class="patient-tab-ambient patient-timeline-workspace">
                                 <div class="patient-timeline-workspace-header">

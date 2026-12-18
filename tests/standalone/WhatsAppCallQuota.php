@@ -51,7 +51,7 @@ namespace CodeIgniter\HTTP {
             check($owned && !$owned->transDepth && $owned->closes === 1, 'closed before transport');
             check($verb === 'POST' && str_starts_with($url, 'https://fixture.invalid/'), 'offline endpoint');
             check($db->transDepth === 0 && count($db->calls) === ++$this->posts, 'one committed row before each POST');
-            check(!str_contains($options['body'], 'patient_id') && !$options['allow_redirects'], 'provider body');
+            check(!str_contains($options['body'], 'control_plane_test') && !str_contains($options['body'], 'patient_id') && !$options['allow_redirects'], 'provider body');
             if ($this->duringPost) {
                 $callback = $this->duringPost;
                 $this->duringPost = null;
@@ -207,6 +207,8 @@ namespace {
             && !$result['retryable'];
     }
 
+    resetFixture();
+    check(send(null, 1, '{"message":"test","control_plane_test":true}')['notification_status'] === 'sent', 'marked test');
     resetFixture();
     $http->responses = [200, 200, 429];
     check(send()['notification_status'] === 'sent', 'first');

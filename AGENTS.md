@@ -10,9 +10,9 @@
 
 ## Single writer and independent review
 
-- Keep one implementation writer. Use an independent Codex reviewer through supported tools only when authorized. Review is read-only by default. Past campaign exceptions confer no current approval.
+- Coordinate through native T3 only within explicit Owner scope. Keep one writer per overlapping scope. Delegate only on explicit request, with named ownership and a bounded task. Independent review stays read-only. Past campaign exceptions confer no current approval.
 - Codex implements by default. An explicit Owner request can authorize an independent read-only AGY review. An interactive writing handoff requires the Owner’s explicit `$agy-manual`.
-- No automatic AGY, headless dispatch, relay/controller, retries or additional worktrees. Codex stops editing while AGY works.
+- No automatic AGY, account cycling, headless dispatch, relay/controller, retries or additional worktrees. Record scope and handback before changing writers. Codex stops editing while AGY works. Check disk and memory before concurrent heavy jobs. Stop only owned jobs. Inspect settlement effects before authorized native T3 settlement.
 - At handback, independently inspect the actual diff and untracked files and run focused checks. Do not infer authorization for commits, pushes, PRs, merge, reset, deletion or deployment.
 
 ## Business and security invariants

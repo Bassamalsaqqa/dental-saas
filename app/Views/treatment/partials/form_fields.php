@@ -2,12 +2,17 @@
 $validation = $validation ?? null;
 $contextual = !empty($contextual);
 $selectedPatient = $selected_patient ?? (!empty($patients[0]) ? $patients[0] : null);
-$selectedToothNumber = old('tooth_number', $selected_tooth_number ?? '');
+$input = static fn(string $key, $fallback = '') => $treatmentDraft[$key] ?? $fallback;
+$tr = static fn(string $key) => lang('Treatment.'.$key);
+$editing = false;
+$usageRows = $input('usage_items', []) ?: [[]];
+$selectedToothNumber = $input('tooth_number', $selected_tooth_number ?? '');
 $inputClass = 'context-field-control';
-$usageEnabledByOld = old('usage_enabled') || old('usage_notes') || !empty(old('usage_items'));
-$procedureIntent = (string) old('procedure_intent', 'planned');
+$usageEnabledByOld = $input('usage_enabled');
+$procedureIntent = (string) $input('procedure_intent', 'planned');
 ?>
 <div class="contextual-fields context-treatment-fields" data-contextual-treatment-form>
+    <input type="hidden" name="source_modal" value="patient_treatment_drawer">
     <input type="hidden" name="examination_id" value="<?= esc($selected_examination_id ?? '') ?>">
     <?php if ($contextual && !empty($selectedPatient['id'])): ?>
         <?= view('patient/partials/context_patient_badge', ['context_patient' => $selectedPatient]) ?>
@@ -46,7 +51,7 @@ $procedureIntent = (string) old('procedure_intent', 'planned');
             <label ><?= esc(lang('Treatment.treatment_type_required')) ?></label>
             <select name="treatment_type" id="treatment_type" class="<?= esc($inputClass) ?>" data-searchable-select data-minimum-input-length="0" data-limit="5" data-search-url="<?= base_url('api/search/treatment-types') ?>" data-placeholder="<?= esc(lang('Treatment.search_treatment_types_placeholder')) ?>" required>
                 <option value=""><?= esc(lang('Treatment.select_treatment_type')) ?></option>
-                <?php foreach (($treatment_types ?? []) as $key => $value): ?><option value="<?= esc($key) ?>" <?= old('treatment_type') == $key ? 'selected' : '' ?>><?= esc($value) ?></option><?php endforeach; ?>
+                <?php foreach (($treatment_types ?? []) as $key => $value): ?><option value="<?= esc($key) ?>" <?= $input('treatment_type') == $key ? 'selected' : '' ?>><?= esc($value) ?></option><?php endforeach; ?>
             </select>
         </div>
         <div>
@@ -55,18 +60,19 @@ $procedureIntent = (string) old('procedure_intent', 'planned');
         </div>
         <div>
             <label ><?= esc(lang('Treatment.start_date_required')) ?></label>
-            <input type="text" name="start_date" data-clinic-date="1" value="<?= esc(old('start_date', date('Y-m-d'))) ?>" class="<?= esc($inputClass) ?> treatment-date-input" required>
+            <input type="text" name="start_date" data-clinic-date="1" value="<?= esc($input('start_date', date('Y-m-d'))) ?>" class="<?= esc($inputClass) ?> treatment-date-input" required>
         </div>
         <div>
             <label ><?= esc(lang('Treatment.estimated_duration_days_required')) ?></label>
-            <input type="number" name="estimated_duration" value="<?= esc(old('estimated_duration', 1)) ?>" min="1" class="<?= esc($inputClass) ?>" required>
+            <input type="number" name="estimated_duration" value="<?= esc($input('estimated_duration', 1)) ?>" min="1" class="<?= esc($inputClass) ?>" required>
         </div>
     </div>
     <div >
         <label ><?= esc(lang('Treatment.treatment_description_required')) ?></label>
-        <textarea name="description" rows="4" class="<?= esc($inputClass) ?>" placeholder="<?= esc(lang('Treatment.treatment_description_placeholder')) ?>" required><?= old('description') ?></textarea>
+        <textarea name="description" rows="4" class="<?= esc($inputClass) ?>" placeholder="<?= esc(lang('Treatment.treatment_description_placeholder')) ?>" required><?= esc($input('description')) ?></textarea>
     </div>
     <?= view('treatment/partials/charge_line_fields', [
+        'treatmentDraft' => $treatmentDraft,
         'validation' => $validation,
         'clinic_providers' => $clinic_providers ?? [],
         'charge_protected' => $charge_protected ?? false,
@@ -83,33 +89,30 @@ $procedureIntent = (string) old('procedure_intent', 'planned');
 
                 </span>
             </label>
-            <div data-usage-section class="<?= $usageEnabledByOld ? '' : 'hidden' ?>">
-<label class="context-field"><span><?= esc(lang('Treatment.date')) ?></span><input type="text" name="usage_date" data-clinic-date="1" value="<?= esc(date('Y-m-d')) ?>" class="<?= esc($inputClass) ?> treatment-date-input"></label>
+            <div data-usage-section <?= $usageEnabledByOld ? '' : 'hidden' ?>>
+<label class="context-field"><span><?= esc(lang('Treatment.date')) ?></span><input type="text" name="usage_date" data-clinic-date="1" value="<?= esc($input('usage_date', date('Y-m-d'))) ?>" class="<?= esc($inputClass) ?> treatment-date-input"></label>
                 <div data-usage-items-container class="context-field-stack">
+                    <?php foreach ($usageRows as $index => $usage): ?>
                     <div class="usage-item context-usage-item">
+                        <?php include APPPATH.'Views/treatment/partials/stock_picker.php'; ?>
                         <div class="context-field-grid context-usage-columns">
-                            <select name="usage_items[0][item_id]" class="<?= esc($inputClass) ?> item-select" data-force-select2>
-                                <option value=""><?= esc(lang('Treatment.select_item')) ?></option>
-                                <?php foreach (($inventory_items ?? []) as $item): ?>
-                                    <option value="<?= (int) $item['id'] ?>" data-quantity="<?= esc($item['quantity']) ?>" data-unit="<?= esc($item['unit']) ?>" data-price="<?= esc($item['unit_price']) ?>"><?= esc($item['item_name']) ?> (<?= esc($item['quantity']) ?> <?= esc($item['unit'] ?: lang('Treatment.pieces')) ?>)</option>
-                                <?php endforeach; ?>
-                            </select>
-<label class="context-field"><span><?= esc(lang('Treatment.quantity_required')) ?></span><input type="number" name="usage_items[0][quantity]" min="1" class="<?= esc($inputClass) ?> quantity-input" placeholder="<?= esc(lang('Treatment.quantity_required')) ?>"></label>
+<label class="context-field"><span><?= esc(lang('Treatment.quantity_required')) ?></span><input type="number" name="usage_items[<?= $index ?>][quantity]" value="<?= esc($usage['quantity'] ?? '', 'attr') ?>" min="1" class="<?= esc($inputClass) ?> quantity-input" placeholder="<?= esc(lang('Treatment.quantity_required')) ?>"></label>
 <label class="context-field"><span><?= esc(lang('Treatment.unit_cost')) ?></span><input type="text" class="<?= esc($inputClass) ?> unit-cost" readonly placeholder="<?= esc(lang('Treatment.unit_cost')) ?>"></label>
 <label class="context-field"><span><?= esc(lang('Treatment.total_cost')) ?></span><input type="text" class="<?= esc($inputClass) ?> total-cost" readonly placeholder="<?= esc(lang('Treatment.total_cost')) ?>"></label>
                         </div>
                         <div >
-                            <button type="button" data-remove-usage-item >
+                            <button type="button" data-remove-usage >
                                 <span><?= esc(lang('Treatment.remove')) ?></span>
                             </button>
                         </div>
                     </div>
+                    <?php endforeach ?>
                 </div>
                 <div >
                     <button type="button" data-add-usage-item ><?= esc(lang('Treatment.add_item')) ?></button>
                     <div ><?= esc(lang('Treatment.total')) ?>: <span data-usage-grand-total><?= formatCurrency(0) ?></span></div>
                 </div>
-<label class="context-field"><span><?= esc(lang('Treatment.usage_notes')) ?></span><textarea name="usage_notes" rows="3" class="<?= esc($inputClass) ?>" placeholder="<?= esc(lang('Treatment.optional_usage_notes_placeholder')) ?>"><?= old('usage_notes') ?></textarea></label>
+<label class="context-field"><span><?= esc(lang('Treatment.usage_notes')) ?></span><textarea name="usage_notes" rows="3" class="<?= esc($inputClass) ?>" placeholder="<?= esc(lang('Treatment.optional_usage_notes_placeholder')) ?>"><?= esc($input('usage_notes')) ?></textarea></label>
             </div>
         </div>
     </div>

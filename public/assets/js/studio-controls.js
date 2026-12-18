@@ -4,6 +4,7 @@
  const canPopover = typeof HTMLElement.prototype.showPopover === 'function';
  const errorLinks = new WeakSet();
  const menus = new WeakSet(), dates = new WeakSet(), decorated = new WeakSet(), panels = new WeakSet(), anchors = new WeakMap();
+ const openRows = new Set();
  let serial = 0;
  const items = panel => Array.from(panel.querySelectorAll('a[href],button:not(:disabled),input:not(:disabled),[tabindex="0"]')).filter(node => node.getClientRects().length && !node.closest('[hidden]'));
  const open = panel => canPopover && panel.matches(':popover-open');
@@ -24,7 +25,10 @@
   panel.addEventListener('toggle', () => {
    const expanded = open(panel);
    trigger.setAttribute('aria-expanded', String(expanded));
-   if (trigger.closest('.workspace-action-menu')!==null) place(panel,trigger);
+   if (panel.matches('.workspace-action-menu > nav') && expanded && panel.isConnected) {
+    openRows.add(panel);
+    place(panel,trigger);
+   } else openRows.delete(panel);
   });
   trigger.addEventListener('keydown', event => {
    if (!['ArrowDown', 'ArrowUp'].includes(event.key) || !canPopover) return;
@@ -89,17 +93,49 @@
    if(errorLinks.has(link))return;
    let key;try{key=decodeURIComponent(link.getAttribute('href').slice(1));}catch{return;}
    const bracketKey=key.replace(/\.([^.]+)/g,'[$1]');
-   const control=Array.from(owner.elements).find(field=>field.name===key||field.id===key||field.name===bracketKey);
-   if(!control||control.type==='hidden'||control.disabled)return;
-   errorLinks.add(link);control.id||='studio-invalid-field-'+ ++serial;link.id||='studio-field-error-'+ ++serial;
-   control.setAttribute('aria-invalid','true');
-   const described=new Set((control.getAttribute('aria-describedby')||'').split(/\s+/).filter(Boolean));described.add(link.id);control.setAttribute('aria-describedby',Array.from(described).join(' '));
-   const focusTarget=()=>control.closest('.studio-combobox')?.querySelector('[role=combobox]')||control;
-   const actual=focusTarget();if(actual!==control){actual.setAttribute('aria-invalid','true');actual.setAttribute('aria-describedby',Array.from(described).join(' '));}
-   link.setAttribute('href','#'+encodeURIComponent(actual.id||control.id));
-   link.addEventListener('click',event=>{event.preventDefault();for(let node=control.parentElement;node&&node!==owner;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;const target=focusTarget();if(target.getClientRects().length){target.focus({preventScroll:true});target.closest('.form-field')?.scrollIntoView({block:'center'});}});
+   const control=Array.from(owner.elements).find(field=>field.type!=='hidden'&&!field.disabled&&
+    (field.name===key||field.id===key||field.name===bracketKey));
+   if(!control)return;
+   bindFieldError(link,control);
   });
  }
+ function bindFieldError(link,control) {
+  errorLinks.add(link);
+  control.id||='studio-invalid-field-'+ ++serial;
+  link.id||='studio-field-error-'+ ++serial;
+  const focusTarget=()=>control.closest('.studio-combobox')?.querySelector('[role=combobox]')||control;
+  const actual=focusTarget();
+  const restore=[];
+  for(const field of new Set([control,actual])){
+   const invalid=field.getAttribute('aria-invalid');
+   const ids=new Set((field.getAttribute('aria-describedby')||'').split(/\s+/).filter(Boolean));
+   ids.add(link.id);
+   field.setAttribute('aria-invalid','true');
+   field.setAttribute('aria-describedby',Array.from(ids).join(' '));
+   restore.push(()=>{
+    const remaining=(field.getAttribute('aria-describedby')||'').split(/\s+/).filter(id=>id&&id!==link.id);
+    if(remaining.length)field.setAttribute('aria-describedby',remaining.join(' '));
+    else field.removeAttribute('aria-describedby');
+    if(invalid===null)field.removeAttribute('aria-invalid');
+    else field.setAttribute('aria-invalid',invalid);
+   });
+  }
+  link.setAttribute('href','#'+encodeURIComponent(actual.id||control.id));
+  link.addEventListener('click',event=>{
+   event.preventDefault();
+   if(control.closest('#optionalSection')){
+    control.form?.querySelector('#optionalEnabled[aria-expanded="false"]')?.click();
+   }
+   for(let node=control.parentElement;node&&node!==control.form;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;
+   const target=focusTarget();
+   if(target.getClientRects().length){
+    target.focus({preventScroll:true});
+    (target.closest('.form-field')||target).scrollIntoView({block:'center'});
+   }
+  });
+  return ()=>restore.forEach(reset=>reset());
+ }
+ window.StudioControls={...window.StudioControls,bindFieldError};
  function enhance(root) {
   if (root.nodeType !== 1 && root !== document) return;
   if(root.matches?.('[data-native-errors],.form-notice--error'))bindErrorSummary(root);root.querySelectorAll?.('[data-native-errors],.form-notice--error').forEach(bindErrorSummary);
@@ -115,8 +151,10 @@
   });
  }
  document.addEventListener('keydown', event => {
-  if (!canPopover) return;
-  const panel = event.target.closest?.('[data-studio-menu-panel]') || document.querySelector('[data-studio-menu-panel]:popover-open');
+  if (!canPopover || !['Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab'].includes(event.key)) return;
+  // Only Escape can dismiss a menu while focus is outside it.
+  const panel = event.target.closest?.('[data-studio-menu-panel]') ||
+   (event.key === 'Escape' && document.querySelector('[data-studio-menu-panel]:popover-open'));
   if (!panel || !open(panel)) return;
   const trigger = anchors.get(panel);
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); panel.hidePopover(); trigger?.focus(); return; }
@@ -130,12 +168,16 @@
    panel.hidePopover(); trigger?.focus();
   }
  }, true);
- const positionOpenRows = () => { if (canPopover) document.querySelectorAll('.workspace-action-menu > nav:popover-open').forEach(panel => place(panel, anchors.get(panel))); };
+ function positionOpenRows() {
+  for (const panel of openRows) place(panel, anchors.get(panel));
+ }
  window.addEventListener('resize', positionOpenRows);
  window.addEventListener('scroll', event => { if (!event.target.matches?.('[data-studio-menu-panel]')) positionOpenRows(); }, true);
  enhance(document);
  const pending = new Set(); let scheduled = false;
  new MutationObserver(records => {
+  // Removing an open row can skip the native toggle event.
+  for (const panel of openRows) if (!panel.isConnected) openRows.delete(panel);
   for (const record of records) {
    if (record.type === 'attributes') {
     const input = record.target;

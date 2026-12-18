@@ -35,6 +35,20 @@ class DispatchService
 
     public function dispatchPendingForClinic(int $clinicId, ?string $channelType = null, int $limit = 100, ?string $dispatcherId = null): array
     {
+        return $this->dispatchCandidates($clinicId, $channelType, $limit, $dispatcherId, null);
+    }
+
+    public function dispatchWhatsAppNotification(int $clinicId, int $notificationId, string $dispatcherId): array
+    {
+        if ($notificationId <= 0) {
+            throw new \InvalidArgumentException('DispatchService: notificationId is required.');
+        }
+
+        return $this->dispatchCandidates($clinicId, 'whatsapp', 1, $dispatcherId, $notificationId);
+    }
+
+    private function dispatchCandidates(int $clinicId, ?string $channelType, int $limit, ?string $dispatcherId, ?int $notificationId): array
+    {
         if ($clinicId <= 0) {
             throw new \InvalidArgumentException('DispatchService: clinicId is required.');
         }
@@ -71,6 +85,10 @@ class DispatchService
 
         if ($channelType) {
             $query->where('channel_type', $channelType);
+        }
+
+        if ($notificationId !== null) {
+            $query->where('id', $notificationId);
         }
 
         $candidates = $query

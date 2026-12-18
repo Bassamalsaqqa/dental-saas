@@ -34,7 +34,7 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
     {
         $response = $this->postWithCsrf(
             '/settings/testWhatsAppChannel',
-            [],
+            ['rendered_clinic_id' => '99999999'],
             ['active_clinic_id' => 99999999],
             ['X-Requested-With' => 'XMLHttpRequest']
         );
@@ -42,11 +42,11 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
         $response->assertStatus(200);
         $response->assertJSONFragment([
             'success' => false,
-            'message' => 'WhatsApp channel is not configured for this clinic.',
+            'message' => lang('Studio.wa_setup') . ' ' . lang('Studio.wa_local'),
         ]);
     }
 
-    public function testSettingsGetChannelConfigReturnsWhatsaAppTemplateDefaults(): void
+    public function testSettingsGetChannelConfigReturnsOnlyClinicWhatsAppStatus(): void
     {
         $clinicId = $this->findAnyClinicId();
         if ($clinicId <= 0) {
@@ -111,21 +111,12 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
 
             $json = json_decode((string) $response->getJSON(), true);
             $this->assertIsArray($json);
-            $this->assertSame('1234567890', (string) ($json['config']['phone_number_id'] ?? ''));
-            $this->assertTrue((bool) ($json['config']['managed_by_control_plane'] ?? false));
-            $this->assertSame('ar', (string) ($json['config']['fallback_template']['language'] ?? ''));
-            $this->assertSame('general_reengagement_ar', (string) ($json['config']['fallback_template']['name'] ?? ''));
-            $this->assertSame(1, (int) ($json['config']['global_trigger_toggles']['appointment_reminder'] ?? 0));
-            $this->assertSame(0, (int) ($json['config']['global_trigger_toggles']['appointment_confirmation'] ?? 1));
-            $this->assertSame('template_only', (string) ($json['config']['trigger_templates']['appointment_reminder']['strategy'] ?? ''));
-            $this->assertSame(
-                ['patient_name', 'appointment_date', 'appointment_time', 'clinic_name'],
-                array_values($json['config']['trigger_templates']['appointment_reminder']['body_param_keys'] ?? [])
-            );
-            $this->assertSame(
-                'appointment_reminder_ar_v1',
-                (string) ($json['config']['trigger_templates']['appointment_reminder']['name'] ?? '')
-            );
+            $this->assertSame(['sender', 'configured', 'validated', 'state', 'workflows'], array_keys($json['config']));
+            $this->assertSame('platform', $json['config']['sender']);
+            $this->assertFalse($json['config']['workflows']['appointment_confirmation']['available']);
+            foreach (['1234567890', 'appointment_reminder_ar_v1', 'general_reengagement_ar', 'v22.0'] as $private) {
+                $this->assertStringNotContainsString($private, $response->getJSON());
+            }
         } finally {
             $session->set('active_clinic_id', $clinicId);
             try {

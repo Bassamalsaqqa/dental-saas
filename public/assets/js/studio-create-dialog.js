@@ -18,17 +18,61 @@
  function unlockFields(){fallback?.removeAttribute('aria-disabled');for(const[field,wasDisabled]of disabled)field.disabled=wasDisabled;}
  // A full-page fallback must not quietly abandon an in-flight or unconfirmed create.
  fallback?.addEventListener('click',event=>{if(busy||uncertain||denied){event.preventDefault();if(!busy)unresolved();}});
- function clearFeedback(){if(fallback)fallback.hidden=false;recovery.hidden=true;feedback.hidden=true;feedback.querySelector('p').textContent='';feedback.querySelector('ul').replaceChildren();fields().forEach(e=>e.removeAttribute('aria-invalid'));}
+ const fieldErrors=[];
+ function clearFeedback(){if(fallback)fallback.hidden=!!bookingButton && opener===bookingButton;recovery.hidden=true;feedback.hidden=true;feedback.querySelector('p').textContent='';feedback.querySelector('ul').replaceChildren();while(fieldErrors.length)fieldErrors.pop()();}
  function reset(){form.reset();form.querySelector('#optionalEnabled')?.setAttribute('aria-expanded','false');window.initPatientCreateForms?.(form);form.__syncPatientCreateForm?.();clearFeedback();if(!patient&&recovery&&defaultReconcileHref){recovery.href=defaultReconcileHref;recovery.setAttribute('href',defaultReconcileHref);}uncertain=false;denied=false;controls().forEach(b=>b.disabled=false);form.hidden=false;success.hidden=true;discard.hidden=true;dialog.classList.remove('is-confirming');original=snapshot();}
- function askClose(){if(busy)return;if(uncertain||denied){unresolved();return;}if(!discard.hidden){discard.hidden=true;dialog.classList.remove('is-confirming');lastFocused?.focus();return;}if(form.hidden||snapshot()===original){dialog.close();return;}lastFocused=document.activeElement;discard.hidden=false;dialog.classList.add('is-confirming');discard.querySelector('[data-intake-keep]').focus();}
- document.addEventListener('click',event=>{const link=event.target.closest('[data-patient-create-open],[data-booking-create-open]');if(!link||event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;if(patient?!link.matches('[data-patient-create-open]'):!link.matches('[data-booking-create-open]'))return;event.preventDefault();if(dialog.open)return;opener=link;const parent=link.closest('dialog');if(parent?.open)parent.close();if(uncertain||denied){dialog.showModal();unresolved();return;}reset();dialog.showModal();focusFirst();dialog.dispatchEvent(new Event('studio:create-open'));});
+ // Restore focus now. A queued close event can steal the next keystroke.
+ function closeDialog(){dialog.close();opener?.focus();opener=null;}
+ function askClose(){if(busy)return;if(uncertain||denied){unresolved();return;}if(!discard.hidden){discard.hidden=true;dialog.classList.remove('is-confirming');lastFocused?.focus();return;}if(form.hidden||snapshot()===original){closeDialog();return;}lastFocused=document.activeElement;discard.hidden=false;dialog.classList.add('is-confirming');discard.querySelector('[data-intake-keep]').focus();}
+ const bookingButton = patient && document.querySelector('[data-booking-patient]');
+ document.addEventListener('click', event => {
+    const link = event.target.closest(patient ? '[data-patient-create-open]' : '[data-booking-create-open]');
+    if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const fromBooking = link === bookingButton;
+    if (patient && dialog.hasAttribute('data-booking-only') && !fromBooking) return;
+    event.preventDefault();
+    if (dialog.open) return;
+    opener = link;
+    const parent = link.closest('dialog');
+    if (parent?.open && !fromBooking) parent.close();
+    if (bookingButton) {
+        dialog.querySelector('[data-intake-context]').hidden = fromBooking;
+        dialog.querySelector('[data-booking-context]').hidden = !fromBooking;
+    }
+    if (uncertain || denied) { dialog.showModal(); unresolved(); return; }
+    reset();
+    dialog.showModal();
+    focusFirst();
+    dialog.dispatchEvent(new Event('studio:create-open'));
+ });
+ if (bookingButton) {
+    const picker = bookingButton.form.elements.namedItem('patient_id');
+    const confirmation = bookingButton.form.querySelector('[data-booking-confirmation]');
+    const clearConfirmation = () => {
+        confirmation.hidden = true;
+        bookingButton.removeAttribute('aria-describedby');
+    };
+    picker.addEventListener('change', clearConfirmation);
+    bookingButton.form.addEventListener('reset', clearConfirmation);
+    document.addEventListener('studio:patient-created', event => {
+        if (opener !== bookingButton || !dialog.open || success.hidden) return;
+        const id = event.detail?.id;
+        if (!Number.isSafeInteger(id) || id <= 0) return;
+        const label = success.querySelector('[data-intake-saved-name]').textContent;
+        picker.add(new Option(label, String(id), false, true));
+        picker.dispatchEvent(new Event('change', {bubbles:true}));
+        confirmation.hidden = false;
+        bookingButton.setAttribute('aria-describedby', confirmation.id);
+        closeDialog();
+    });
+ }
  dialog.addEventListener('cancel',event=>{event.preventDefault();askClose();});
  dialog.addEventListener('studio:request-close',event=>{event.preventDefault();askClose();});
  dialog.querySelectorAll('[data-intake-close]').forEach(button=>button.addEventListener('click',askClose));
  dialog.querySelector('[data-intake-keep]').addEventListener('click',()=>{discard.hidden=true;dialog.classList.remove('is-confirming');lastFocused?.focus();});
- dialog.querySelector('[data-intake-discard]').addEventListener('click',()=>{reset();dialog.close();});
+ dialog.querySelector('[data-intake-discard]').addEventListener('click',()=>{reset();closeDialog();});
  dialog.querySelector('[data-intake-another]').addEventListener('click',()=>{reset();focusFirst();dialog.dispatchEvent(new Event('studio:create-open'));});
- dialog.addEventListener('close',()=>opener?.focus());
+
  window.addEventListener('beforeunload',event=>{if(busy||uncertain||(dialog.open&&!form.hidden&&snapshot()!==original)){event.preventDefault();event.returnValue='';}});
  form.addEventListener('submit',async event=>{
   if(event.defaultPrevented)return;event.preventDefault();if(busy||uncertain||denied)return;
@@ -43,11 +87,34 @@
    const payload=await response.json();if(!response.ok&&payload.success===true)throw new Error('unconfirmed');
    if(typeof payload.csrf_token==='string'&&name){document.querySelectorAll('input[type=hidden]').forEach(input=>{if(input.name===name)input.value=payload.csrf_token;});const meta=document.querySelector('meta[name=csrf-token]');if(meta)meta.content=payload.csrf_token;}
    if([401,403].includes(response.status)){denied=true;unresolved();return;}
+   if(payload.uncertain===true)throw new Error('unconfirmed');
    if(payload.success!==true){
-    const errors=payload.errors;
+    // Patient store returns db_errors only after confirming rollback.
+    let errors=payload.errors;
+    if(patient&&response.ok&&payload.success===false&&payload.db_errors){
+     errors=payload.db_errors;
+     if(!Object.values(errors).some(value=>typeof value==='string'&&value.trim()))throw new Error('unconfirmed');
+    }
     if(errors&&typeof errors==='object'&&!Array.isArray(errors)){
      feedback.querySelector('p').textContent=dialog.dataset.failed;
-     for(const[key,message]of Object.entries(errors)){if(typeof message!=='string')continue;const li=document.createElement('li'),field=form.elements.namedItem(key),node=field instanceof Element?field:field?.[0];if(node?.id){const link=document.createElement('a');link.href='#'+node.id;link.textContent=message;link.addEventListener('click',e=>{e.preventDefault();form.querySelector('#optionalEnabled')?.setAttribute('aria-expanded','true');form.__syncPatientCreateForm?.();node.focus();});li.append(link);node.setAttribute('aria-invalid','true');}else li.textContent=message;feedback.querySelector('ul').append(li);}
+     for(const[key,message]of Object.entries(errors)){
+      if(typeof message!=='string')continue;
+      const li=document.createElement('li');
+      const node=disabled.find(([input,locked])=>!locked&&(input.name===key||input.id===key))?.[0];
+      if(node?.id){
+       const link=document.createElement('a');
+       link.href='#'+node.id;
+       link.textContent=message;
+       if(window.StudioControls?.bindFieldError)fieldErrors.push(window.StudioControls.bindFieldError(link,node));
+       else link.addEventListener('click',event=>{
+        event.preventDefault();
+        if(node.closest('#optionalSection'))form.querySelector('#optionalEnabled[aria-expanded="false"]')?.click();
+        node.focus();
+       });
+       li.append(link);
+      }else li.textContent=message;
+      feedback.querySelector('ul').append(li);
+     }
      feedback.hidden=false;feedback.focus();return;
     }
     if(response.status===422&&payload.code!=='EXECUTION_ERROR'&&typeof payload.message==='string'){feedback.querySelector('p').textContent=payload.message;feedback.hidden=false;feedback.focus();return;}

@@ -33,6 +33,9 @@ function old($key, $fallback = '') {
 }
 
 function has_permission($module, $action) {
+    if ($module === 'appointments' && $action === 'create') {
+        return ($GLOBALS['argv'][5] ?? 'allowed') === 'allowed';
+    }
     if ($module === 'patients' && $action === 'view') {
         return $GLOBALS['canView'];
     }
@@ -198,6 +201,8 @@ if ($mode === 'inventory') {
 if ($mode === 'fullshell') {
     // Renders the real full patient/create view extending layouts/studio
     echo view('patient/create', [
+        'errors' => ($argv[7] ?? '') === 'errors' ? ['email'=>'Check email', 'alert_diabetes'=>'Check switch'] : [],
+        'return_to' => $argv[6] ?? null,
         'locale' => $locale,
         'title' => lang('UI.patientCreateTitle'),
         'clinic' => ['name' => 'Synthetic Clinic A', 'id' => 1],

@@ -31,6 +31,14 @@ class WhatsAppTenantPolicyModel extends TenantAwareModel
 
     protected $beforeInsert = ['setClinicId'];
 
+    public function replaceTriggersIfCurrent(int $clinicId, int $id, ?string $original, string $updated): bool
+    {
+        return $this->where('clinic_id', $clinicId)
+            ->where('trigger_toggles_json', $original)
+            ->update($id, ['trigger_toggles_json' => $updated])
+            && $this->db->affectedRows() === 1;
+    }
+
     public function getByClinicForControlPlane(int $clinicId): ?array
     {
         return $this->withoutTenantScope()

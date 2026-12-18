@@ -7,9 +7,6 @@ use App\Models\PatientModel;
 use App\Models\OdontogramModel;
 use App\Models\TreatmentModel;
 use App\Models\TreatmentContractModel;
-use App\Models\InventoryModel;
-use App\Models\ClinicUserModel;
-use App\Libraries\TreatmentCatalog;
 use App\Services\ActivityLogger;
 use App\Services\ClinicalAppointmentContextService;
 use App\Services\ClinicalDocumentationQueueService;
@@ -308,11 +305,6 @@ class Examination extends BaseController
             ->first();
         $planGuard = new PlanGuard();
         $signatureEnabled = $planGuard->isFeatureEnabled($clinicId, 'contracts.signature.enabled', false);
-        $inventoryItems = (new InventoryModel())->where('status', 'active')
-            ->where('clinic_id', $clinicId)
-            ->where('quantity >', 0)
-            ->orderBy('item_name', 'ASC')
-            ->findAll();
         $selectedTreatmentPatient = [
             'id' => (int) $examination['patient_id'],
             'patient_id' => $examination['patient_number'] ?? '',
@@ -370,9 +362,6 @@ class Examination extends BaseController
             'condition_types' => $this->odontogramModel->getConditionTypes(),
             'tooth_positions' => $this->odontogramModel->getToothPositions(),
             'loadSelect2' => true,
-            'treatment_types' => TreatmentCatalog::forSelection(),
-            'inventory_items' => $inventoryItems,
-            'clinic_providers' => (new ClinicUserModel())->getActiveUserDirectoryByClinic((int) $clinicId),
             'selected_treatment_patient' => $selectedTreatmentPatient,
             'selected_examination_id' => (int) $examination['id'],
             'selected_appointment_patient' => $selectedTreatmentPatient,

@@ -189,6 +189,7 @@ class PatientModel extends TenantAwareModel
         }
 
         return $builder->orderBy('first_name', 'ASC')
+                       ->orderBy('id', 'ASC')
                        ->limit($limit, $offset)
                        ->findAll();
     }

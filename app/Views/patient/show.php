@@ -755,33 +755,7 @@ $latestImagingOpenUrl = !empty($latestImagingAttachment['id']) ? base_url('file/
 ?>
 
 <?php
-$workspaceHistoryPages = []; $historyNavigation = [];
-if (isset($workspace_history)) {
-    $historyFilter = $workspace_history['query'];
-    $workspaceContext = get_defined_vars();
-    foreach ($workspace_history['pages'] as $section => $candidatePage) {
-        $context = array_replace($workspaceContext, $workspace_history['rows'][$section]);
-        $workspaceHistoryPages[$section] = \App\Services\PatientWorkspaceTimelinePresenter::page(
-            $context, $candidatePage['items'], $candidatePage['next'],
-            $historyFilter['q'], $historyFilter['start'], $historyFilter['end'], $workspace_history['limit'], $section !== 'timeline'
-        );
-        $workspaceHistoryPages[$section]['limit'] = $workspace_history['limit'];
-        $parameters = ['tab' => $section];
-        foreach (['q' => 'history_q', 'start' => 'history_start', 'end' => 'history_end'] as $key => $parameter) {
-            if ($historyFilter[$key] !== null && $historyFilter[$key] !== '') { $parameters[$parameter] = $historyFilter[$key]; }
-        }
-        $historyNavigation[$section] = ['latest' => base_url('patient/' . (int) $patient['id']) . '?' . http_build_query($parameters, '', '&', PHP_QUERY_RFC3986), 'next' => null];
-        if ($workspaceHistoryPages[$section]['next'] !== null) {
-            $parameters['history_before'] = rtrim(strtr(base64_encode(json_encode($workspaceHistoryPages[$section]['next'], JSON_THROW_ON_ERROR)), '+/', '-_'), '=');
-            $historyNavigation[$section]['next'] = base_url('patient/' . (int) $patient['id']) . '?' . http_build_query($parameters, '', '&', PHP_QUERY_RFC3986);
-        }
-    }
-    foreach (['examinations', 'appointments', 'treatments'] as $section) {
-        $byId = array_column($$section, null, 'id'); $visible = [];
-        foreach ($workspaceHistoryPages[$section]['matched_keys'] as $key) { if (isset($byId[$key['id']])) { $visible[] = $byId[$key['id']]; } }
-        $$section = $visible;
-    }
-}
+include APPPATH.'Views/patient/partials/history_pages.php';
 ?>
 
 <?php helper('asset'); ?>
@@ -892,6 +866,7 @@ if (isset($workspace_history)) {
             'patient_command_chair_options' => $patient_command_chair_options ?? [],
             'patient_command_base_currency' => $patient_command_base_currency ?? null,
             'patient_command_currency_options' => $patient_command_currency_options ?? [],
+            'patient_treatment_draft' => $patient_treatment_draft ?? [],
             'patient_command_inventory_items' => $patient_command_inventory_items ?? [],
             'treatingDoctors' => $treatingDoctors ?? [],
             'patient_command_clinic_providers' => $patient_command_clinic_providers ?? [],
@@ -948,6 +923,13 @@ if (isset($workspace_history)) {
             <!-- Patient History Tabs -->
             <div >
                 <div class="patient-shell" data-hero-theme="<?= esc($patientHeroThemeClass) ?>">
+                    <noscript>
+                        <nav aria-label="<?= esc(lang('UI.patientHistory')) ?>">
+                            <?php foreach ($historyTabs as $section => $label): ?>
+                                <a href="<?= esc($historyNavigation[$section]['latest']) ?>#<?= esc($section) ?>-content"><?= esc(lang($label)) ?></a>
+                            <?php endforeach; ?>
+                        </nav>
+                    </noscript>
                     <!-- Tab Navigation -->
                     <div class="patient-shell-nav">
                         <div >
@@ -1086,13 +1068,15 @@ if (isset($workspace_history)) {
                             <?php include APPPATH.'Views/patient/partials/workspace_contracts.php'; ?>
                         <?php endif; ?>
 
-                        <!-- Examinations Tab -->
-                        <?php include APPPATH.'Views/patient/partials/workspace_examinations.php'; ?>
-
-                        <!-- Appointments Tab -->
-                        <?php include APPPATH.'Views/patient/partials/workspace_appointments.php'; ?>
-                        <!-- Treatments Tab -->
-                        <?php include APPPATH.'Views/patient/partials/workspace_treatments.php'; ?>
+                        <?php foreach (['examinations', 'appointments', 'treatments'] as $section): ?>
+                            <?php if (isset($workspaceHistoryPages[$section])): ?>
+                                <?php include APPPATH.'Views/patient/partials/workspace_'.$section.'.php'; ?>
+                            <?php else: ?>
+                                <div id="<?= esc($section) ?>-content" class="tab-content hidden" data-deferred-history>
+                                    <a href="<?= esc($historyNavigation[$section]['latest']) ?>"><?= esc(lang($historyTabs[$section])) ?></a>
+                                </div>
+                            <?php endif; ?>
+                        <?php endforeach; ?>
                         <!-- Prescriptions Tab -->
                         <?php include APPPATH.'Views/patient/partials/workspace_prescriptions.php'; ?>
                         <!-- Financials Tab -->
@@ -1244,6 +1228,10 @@ if (isset($workspace_history)) {
 <?= $this->section('scripts') ?>
 <?php include APPPATH.'Views/components/studio_csrf_runtime.php'; ?>
 <?php include APPPATH.'Views/patient/partials/field_widgets.php'; ?>
+<?php if ($v4Can('treatments', 'create')): ?>
+<script data-manual-init src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-picker.js')) ?>"></script>
+<script src="<?= base_url('assets/js/studio-treatment-form.js') ?>?v=<?= esc(asset_version('assets/js/studio-treatment-form.js')) ?>"></script>
+<?php endif ?>
 <script src="<?= base_url('assets/js/contextual-workspace.js') ?>?v=<?= esc(asset_version('assets/js/contextual-workspace.js')) ?>"></script>
 <script src="<?= base_url('assets/js/app-drawer.js') ?>?v=<?= esc(asset_version('assets/js/app-drawer.js')) ?>"></script>
 <?php include APPPATH.'Views/patient/partials/history_runtime.php'; ?>

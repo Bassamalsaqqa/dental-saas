@@ -1,0 +1,121 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+/**
+ * Offline only. The trusted resolver must independently bind the current inbound
+ * event to one verified staff link and explicit clinic, reloading access on each call.
+ * Never construct access from message fields. Paths convey no session or authority.
+ */
+final class WhatsAppStaffText
+{
+    public function __construct(private readonly \Closure $revalidate)
+    {
+    }
+
+    /** @return array{status:string,text?:string,path?:string} */
+    public function reply(int $actorId, int $clinicId, string $text): array
+    {
+        $silent = ['status' => 'silent'];
+        if (self::isOptOut($text)) {
+            return ['status' => 'opt_out'];
+        }
+        $command = self::normalize($text);
+        if ($command === null) {
+            return $silent;
+        }
+        if ($actorId <= 0 || $clinicId <= 0) {
+            return $silent;
+        }
+        try {
+            $access = ($this->revalidate)($actorId, $clinicId);
+        } catch (\Throwable) {
+            return $silent;
+        }
+        if (!is_array($access) || ($access['actor'] ?? null) !== $actorId
+            || ($access['clinic'] ?? null) !== $clinicId
+            || !(($access['clinicNow'] ?? null) instanceof \DateTimeImmutable)) {
+            return $silent;
+        }
+        if (!self::eligible($access) || ($access['connected'] ?? null) !== true) {
+            return $silent;
+        }
+
+        $ar = preg_match('/\p{Arabic}/u', $command) === 1;
+        $intent = match (preg_replace('/[ ?؟!]+$/u', '', $command)) {
+            'help', '/help', 'menu', 'what can i ask', 'شو أكتب', 'شو اكتب', 'مساعدة', 'ساعدني', 'شو بتقدر تعمل' => 'help',
+            'appointments today', 'show me today’s schedule', "show me today's schedule", 'شو عنا مواعيد اليوم', 'ورجيني مواعيد اليوم',
+            'schedule today', 'today’s schedule', "today's schedule", 'مواعيد اليوم', 'جدول اليوم', 'شو مواعيد اليوم' => 'schedule',
+            'any openings tomorrow', 'any slots tomorrow', 'في مواعيد فاضية بكرا', 'شو في فاضي بكره',
+            'open slots tomorrow', 'slots tomorrow', 'مواعيد فاضية بكرا', 'شو في فاضي بكرا', 'المواعيد المتاحة غدا' => 'slots',
+            'today’s cash summary', "today's cash summary", 'قديش الكاش اليوم',
+            'cash today', 'cash summary today', 'كاش اليوم', 'ملخص الكاش اليوم', 'قديش دخلنا كاش اليوم' => 'cash',
+            'appointments', 'open slots', 'cash summary', 'جدول', 'مواعيد فاضية',
+            'schedule', 'slots', 'cash', 'today', 'tomorrow', 'مواعيد', 'كاش', 'اليوم', 'بكرا' => 'clarify',
+            default => 'unsupported',
+        };
+        $allowed = [
+            'schedule' => ($access['appointments.view'] ?? null) === true,
+            'cash' => ($access['finance.reports'] ?? null) === true && ($access['reportsEntitled'] ?? null) === true,
+        ];
+        $allowed['slots'] = $allowed['schedule'] && ($access['appointments.create'] ?? null) === true;
+        if (in_array($intent, ['help', 'clarify', 'unsupported'], true)) {
+            $choices = $ar
+                ? ['schedule' => 'مواعيد اليوم', 'slots' => 'مواعيد فاضية بكرا', 'cash' => 'كاش اليوم']
+                : ['schedule' => 'Schedule today', 'slots' => 'Open slots tomorrow', 'cash' => 'Cash today'];
+            $choices = array_intersect_key($choices, array_filter($allowed));
+            if ($choices) {
+                $intro = match ($intent) {
+                    'help' => $ar ? 'ابعث طلب واحد من هدول' : 'Send one of these requests',
+                    'clarify' => $ar ? 'شو قصدك؟ ابعث الطلب مع اليوم زي ما هو مكتوب.'
+                        : 'Which one do you mean? Include the day as shown.',
+                    'unsupported' => $ar ? 'هالطلب مش متاح هون. ما تغيّر إشي. اختار طلب من هدول وابعته زي ما هو.'
+                        : 'I can’t do that here. Nothing changed. Try one of these with the day shown.',
+                };
+                return ['status' => $intent, 'text' => $intro . "\n" . implode("\n", $choices)];
+            }
+        }
+        if (empty($allowed[$intent])) {
+            return ['status' => 'denied', 'text' => $ar ? 'هالطلب مش متاح إلك.' : 'You don’t have access to this request.'];
+        }
+
+        $today = $access['clinicNow']->format('Y-m-d');
+        $tomorrow = $access['clinicNow']->modify('+1 day')->format('Y-m-d');
+        [$path, $instruction] = match ($intent) {
+            'schedule' => ["/appointment?date=$today", $ar ? 'شوف مواعيد اليوم.' : 'View today’s schedule.'],
+            'slots' => ["/appointment/create?appointment_date=$tomorrow", $ar
+                ? 'اختار الطبيب والغرفة والمدة عشان تشوف المواعيد الفاضية بكرا. ما حجزنا إشي.'
+                : 'Choose a doctor, room and duration to check tomorrow’s openings. Nothing is booked.'],
+            'cash' => ["/finance/reports?start_date=$today&end_date=$today", $ar
+                ? 'راجع ملخص حركة الكاش اليوم.' : 'Review today’s cash movement summary.'],
+        };
+        return ['status' => 'handoff', 'text' => ($ar ? 'سجّل دخولك وتأكد من العيادة. ' : 'Sign in and check the clinic. ') . $instruction,
+            'path' => $path];
+    }
+
+    private static function normalize(string $text): ?string
+    {
+        if (strlen($text) > 256 || !preg_match('//u', $text)) {
+            return null;
+        }
+        return strtolower(trim(preg_replace('/\s+/u', ' ', $text)));
+    }
+
+    public static function isOptOut(string $text): bool
+    {
+        return WhatsAppOptOutText::matches($text);
+    }
+
+    /** Shared prerequisites before possession verification and on every command. */
+    public static function eligible(array $access): bool
+    {
+        foreach (['uniqueStaff', 'clinicSelected', 'activeMember', 'entitled', 'enabled', 'canReceive'] as $gate) {
+            if (($access[$gate] ?? null) !== true) {
+                return false;
+            }
+        }
+        return true;
+    }
+}

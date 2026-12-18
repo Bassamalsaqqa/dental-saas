@@ -309,89 +309,13 @@
                 return;
             }
             wrap.dataset.treatmentBound = '1';
-            const toggle = wrap.querySelector('[data-usage-toggle]');
-            const section = wrap.querySelector('[data-usage-section]');
-            const container = wrap.querySelector('[data-usage-items-container]');
-            const addButton = wrap.querySelector('[data-add-usage-item]');
-            const totalEl = wrap.querySelector('[data-usage-grand-total]');
-            let rowCount = container ? container.querySelectorAll('.usage-item').length : 1;
+            const form = wrap.closest('form');
+            window.initTreatmentStock(form);
             const chargeToggle = wrap.querySelector('[data-charge-toggle]');
             const chargeBody = wrap.querySelector('[data-charge-body]');
             const providerType = wrap.querySelector('[data-charge-provider-type]');
             const providerUserWrap = wrap.querySelector('[data-provider-user-wrap]');
             const providerGuestWrap = wrap.querySelector('[data-provider-guest-wrap]');
-
-            const formatCurrency = (amount) => {
-                const value = Number.isFinite(amount) ? amount : 0;
-                return value.toFixed(2);
-            };
-            const calculateTotal = () => {
-                let total = 0;
-                container?.querySelectorAll('.total-cost').forEach((field) => {
-                    total += parseFloat(field.dataset.value || '0') || 0;
-                });
-                if (totalEl) totalEl.textContent = formatCurrency(total);
-            };
-            const bindRow = (row) => {
-                if (row.dataset.usageRowBound === '1') return;
-                row.dataset.usageRowBound = '1';
-                const select = row.querySelector('.item-select');
-                const qty = row.querySelector('.quantity-input');
-                const unit = row.querySelector('.unit-cost');
-                const total = row.querySelector('.total-cost');
-                const remove = row.querySelector('[data-remove-usage-item]');
-                const update = () => {
-                    const option = select?.options?.[select.selectedIndex];
-                    const price = parseFloat(option?.getAttribute('data-price') || '0') || 0;
-                    const quantity = parseFloat(qty?.value || '0') || 0;
-                    const rowTotal = price * quantity;
-                    if (unit) unit.value = price ? formatCurrency(price) : '';
-                    if (total) {
-                        total.value = rowTotal ? formatCurrency(rowTotal) : '';
-                        total.dataset.value = String(rowTotal || 0);
-                    }
-                    calculateTotal();
-                };
-                select?.addEventListener('change', update);
-                qty?.addEventListener('input', update);
-                remove?.addEventListener('click', () => {
-                    const rows = container?.querySelectorAll('.usage-item') || [];
-                    if (rows.length <= 1) {
-                        row.querySelectorAll('select, input').forEach((field) => {
-                            field.value = '';
-                            if (field.classList.contains('total-cost')) field.dataset.value = '0';
-                        });
-                    } else {
-                        row.remove();
-                    }
-                    calculateTotal();
-                });
-            };
-
-            toggle?.addEventListener('change', () => section?.classList.toggle('hidden', !toggle.checked));
-            container?.querySelectorAll('.usage-item').forEach(bindRow);
-            addButton?.addEventListener('click', () => {
-                const baseRow = container?.querySelector('.usage-item');
-                if (!baseRow || !container) return;
-                const newRow = baseRow.cloneNode(true);
-                newRow.dataset.usageRowBound = '';
-                newRow.querySelectorAll('.select2-container').forEach((element) => element.remove());
-                newRow.querySelectorAll('select, input').forEach((field) => {
-                    if (field.matches('select')) {
-                        field.classList.remove('select2-hidden-accessible');
-                        field.removeAttribute('data-select2-id');
-                        field.removeAttribute('aria-hidden');
-                        field.removeAttribute('tabindex');
-                    }
-                    if (field.name) field.name = field.name.replace(/\[\d+\]/, '[' + rowCount + ']');
-                    field.value = '';
-                    if (field.classList.contains('total-cost')) field.dataset.value = '0';
-                });
-                container.appendChild(newRow);
-                rowCount++;
-                if (typeof window.initAppSelects === 'function') window.initAppSelects(newRow);
-                bindRow(newRow);
-            });
 
             const syncChargeToggle = () => {
                 if (!chargeToggle || !chargeBody) return;
@@ -423,11 +347,10 @@
                 window.jQuery(providerType).on('select2:select select2:clear change', syncProviderFields);
             }
             wrap.__syncTreatmentForm = function () {
-                section?.classList.toggle('hidden', !toggle?.checked);
-                calculateTotal();
                 syncChargeToggle();
                 syncProviderFields();
             };
+            form.addEventListener('reset', () => queueMicrotask(wrap.__syncTreatmentForm));
             wrap.__syncTreatmentForm();
         });
     };

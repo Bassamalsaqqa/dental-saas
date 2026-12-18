@@ -18,6 +18,9 @@ foreach (['ClinicRooms', 'Studio', 'UI', 'Inventory', 'Finance', 'Treatment', 'E
 }
 
 function lang($key, $args = []) {
+    if (isset($GLOBALS['labelReads']) && (str_starts_with($key, 'UI.appointmentStage') || str_starts_with($key, 'UI.appointmentAction'))) {
+        $GLOBALS['labelReads'][$key] = ($GLOBALS['labelReads'][$key] ?? 0) + 1;
+    }
     [$group, $name] = explode('.', $key, 2);
     $text = $GLOBALS['translations'][$group][$name] ?? $key;
     foreach ($args as $k => $v) {
@@ -31,6 +34,9 @@ function esc($value, $context = null) {
 }
 
 function has_permission($module, $action) {
+    if ($GLOBALS['examPerm'] === 'appointments_only' && ($module !== 'appointments' || $action === 'create')) {
+        return false;
+    }
     if ($module === 'appointments' && $action === 'edit') {
         return $GLOBALS['canEdit'];
     }
@@ -136,7 +142,7 @@ function asset_version($path) {
 $studioIcon = static fn($name) => '<svg data-icon="' . esc($name) . '"></svg>';
 
 $visits = [];
-if ($scenario === 'all_stages') {
+if ($scenario === 'all_stages' || $scenario === 'label_reads') {
     $visits = [
         [
             'id' => 101,
@@ -296,6 +302,23 @@ if ($scenario === 'all_stages') {
     $visits = [];
 }
 
+$upcoming = [];
+if (in_array($scenario, ['handoff', 'completed_only', 'future_only'], true)) {
+    $upcoming[] = ['id'=>200, 'patient_id'=>500, 'first_name'=>'Future', 'last_name'=>'Patient',
+        'status'=>'scheduled', 'appointment_date'=>date('Y-m-d', strtotime('+1 day')), 'appointment_time'=>'09:00:00', 'duration'=>30];
+    $visits = [];
+    if ($scenario === 'handoff') {
+        require_once APPPATH.'Services/ClinicalEncounterActionResolver.php';
+        $ready = ['clinic_id'=>1, 'id'=>104, 'patient_id'=>504, 'first_name'=>'<Test>', 'last_name'=>'Patient',
+            'status'=>'ready', 'appointment_date'=>date('Y-m-d'), 'appointment_time'=>'09:00:00', 'duration'=>30];
+        $ready['encounter_action'] = (new App\Services\ClinicalEncounterActionResolver())->resolve(1, $ready,
+            [['clinic_id'=>1, 'patient_id'=>504, 'appointment_id'=>104, 'id'=>801]],
+            has_permission('examinations','view'), false, 'dashboard', has_permission('patients','view'));
+        $visits = [$ready, array_replace($ready, ['id'=>105, 'patient_id'=>505, 'first_name'=>'Waiting',
+            'status'=>'arrived', 'appointment_time'=>'10:00:00', 'encounter_action'=>null])];
+    }
+}
+
 class DashboardFixtureView {
     private array $data = [];
     private array $sections = [];
@@ -330,9 +353,9 @@ $viewData = [
         'groups' => [
             $visits,
         ],
-        'completed_count' => 1,
+        'completed_count' => $scenario === 'completed_only' ? 3 : 0,
     ],
-    'upcoming_appointments' => [],
+    'upcoming_appointments' => $upcoming,
     'can_route_appointments' => true,
     'stats' => [
         'today_appointments' => count($visits),
@@ -351,4 +374,19 @@ $viewData = [
     'v4PermissionContext' => '1:1:0:0',
 ];
 
+if ($scenario === 'booking') {
+    $viewData['booking_context'] = ['providers'=>[['user_id'=>7,'name'=>'Demo Doctor']], 'rooms'=>[['id'=>3,'name'=>'Room 3']]];
+}
+if ($scenario === 'label_reads') {
+    $rows = [];
+    for ($i = 0; $i < 100; $i++) {
+        $rows[] = ['id' => 1000 + $i] + $visits[$i % count($visits)];
+    }
+    $viewData['today_routing']['groups'] = [$rows];
+    $labelReads = [];
+}
 echo (new DashboardFixtureView())->render('dashboard/index', $viewData);
+
+if (isset($labelReads)) {
+    echo '<!-- unique labels ', count($labelReads), ', reads ', array_sum($labelReads), ' -->';
+}

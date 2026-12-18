@@ -172,13 +172,18 @@ class WhatsAppClient
         ];
     }
 
-    private function sendRequest(int $clinicId, array $channelConfig, array $requestBody, ?int $patientId): array
+    public static function clinicSenderId(array $channelConfig): string
     {
-        $configuredPhoneNumberId = trim((string) ($this->firstNonEmpty($channelConfig, [
+        return self::firstNonEmpty($channelConfig, [
             'phone_number_id',
             'wa_phone_number_id',
             'whatsapp_phone_number_id',
-        ]) ?? ''));
+        ]) ?? '';
+    }
+
+    private function sendRequest(int $clinicId, array $channelConfig, array $requestBody, ?int $patientId): array
+    {
+        $configuredPhoneNumberId = self::clinicSenderId($channelConfig);
         $secretPhoneNumberId = trim((string) ($this->platformSecretModel->getSecret('wa_phone_number_id') ?? ''));
         $phoneNumberId = $configuredPhoneNumberId !== '' ? $configuredPhoneNumberId : $secretPhoneNumberId;
 
@@ -197,7 +202,7 @@ class WhatsAppClient
             ]);
         }
 
-        $apiVersion = trim((string) ($this->firstNonEmpty($channelConfig, ['graph_api_version', 'api_version']) ?? $this->defaultApiVersion));
+        $apiVersion = trim((string) (self::firstNonEmpty($channelConfig, ['graph_api_version', 'api_version']) ?? $this->defaultApiVersion));
         $timeout = max(3, min((int) ($channelConfig['timeout_seconds'] ?? 15), 60));
         $body = json_encode($requestBody);
         if ($body === false) {
@@ -300,7 +305,7 @@ class WhatsAppClient
         return (string) $message;
     }
 
-    private function firstNonEmpty(array $config, array $keys): ?string
+    private static function firstNonEmpty(array $config, array $keys): ?string
     {
         foreach ($keys as $key) {
             if (!array_key_exists($key, $config)) {

@@ -127,6 +127,7 @@ namespace {
         public function hasPermission($actor,$module,$action) {
             return [$actor,$module] === [7,'finance'] && in_array($action, explode(',', $this->permission), true);
         }
+        public function canAccessFinanceReports(int $clinicId): bool { return false; }
         public function isFeatureEnabled(...$args) {
             return $args === [$this->clinic, 'exports.enabled', false] && $this->enabled;
         }

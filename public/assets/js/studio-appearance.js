@@ -28,16 +28,27 @@
         form.querySelectorAll('[data-theme-color]').forEach(input => { input.value = colors[input.dataset.themeColor]; });
         form.querySelectorAll('[data-theme-hex]').forEach(input => { input.value = colors[input.dataset.themeHex]; });
     }
+    function invalidatePreview() {
+        ++previewRevision;
+        style.textContent = originalCss;
+        status.textContent = config.labels.unchanged;
+        contrastErrors.replaceChildren();
+        contrastErrors.hidden = true;
+        form.querySelectorAll('[data-theme-hex]').forEach(input => input.removeAttribute('aria-invalid'));
+    }
     form.addEventListener('change', event => {
+        if (busy && event.target.name !== 'reason') invalidatePreview();
         if (event.target.matches('[name=preset]')) setColors(config.presets[selectedPreset()].colors);
         if (event.target.matches('[data-theme-color]')) form.querySelector(`[data-theme-hex="${event.target.dataset.themeColor}"]`).value = event.target.value;
     });
     form.addEventListener('input', event => {
+        if (busy && event.target.name !== 'reason') invalidatePreview();
         if (event.target.matches('[data-theme-hex]') && /^#[0-9a-f]{6}$/i.test(event.target.value)) form.querySelector(`[data-theme-color="${event.target.dataset.themeHex}"]`).value = event.target.value;
     });
     form.addEventListener('click', event => {
         const reset = event.target.closest('[data-theme-reset]');
         if (!reset) return;
+        if (busy) invalidatePreview();
         const role = reset.dataset.themeReset;
         const value = config.presets[selectedPreset()].colors[role];
         form.querySelector(`[data-theme-hex="${role}"]`).value = value;
@@ -45,10 +56,7 @@
     });
     if (preview) form.addEventListener('reset', event => {
         event.preventDefault();
-        ++previewRevision;
-        style.textContent = originalCss; status.textContent = config.labels.unchanged;
-        contrastErrors.replaceChildren();contrastErrors.hidden=true;
-        form.querySelectorAll('[data-theme-hex]').forEach(input=>input.removeAttribute('aria-invalid'));
+        invalidatePreview();
         setColors(config.initial.colors);
         form.querySelectorAll('[name=preset]').forEach(input => {input.checked = input.value === config.initial.preset;});
         form.elements.namedItem('density').value = config.initial.density;

@@ -12,8 +12,8 @@ app/Controllers/Api/Finance.php:168:            if (!$db->table('activity_logs')
 app/Controllers/FileController.php:248:        $userRow = $db->table('users')->where('id', $userId)->where('active', 1)->get()->getRowArray();
 app/Controllers/FileController.php:283:            $query = $db->table($config['table'])
 app/Controllers/FileController.php:309:                $record = $db->table('finances')
-app/Controllers/FileController.php:348:            $setting = $db->table('settings')
-app/Controllers/FileController.php:417:        return $db->table('patients')
+app/Controllers/FileController.php:354:            $setting = $db->table('settings')
+app/Controllers/FileController.php:423:        return $db->table('patients')
 
 # Scoped report/history projections and clinic-id-bound settlement locks/updates under routed finance view/edit authority and checked transactions.
 app/Controllers/Finance.php:1968:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')
@@ -31,4 +31,4 @@ app/Controllers/Inventory.php:646:        $paymentRows = $this->db->table('finan
 # Settings authority; canonical active clinic roster and clinic-scoped profiles.
 
 # Treatments-edit authority; checked parent-lock transaction and clinic/id-bound NOWAIT current identity validation.
-app/Controllers/Treatment.php:831:        $lockedQuery = $this->db->query(
+app/Controllers/Treatment.php:847:        $lockedQuery = $this->db->query(

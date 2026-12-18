@@ -1,0 +1,15 @@
+<div class="form-field"><label for="usage-item-<?= $index ?>"><?= esc($tr('select_item')) ?></label><select id="usage-item-<?= $index ?>" name="usage_items[<?= $index ?>][item_id]" class="item-select" data-treatment-stock
+    data-url="<?= esc(base_url('treatment/'.($editing ? (int)$record['id'].'/edit' : 'create').'?lookup=stock'), 'attr') ?>"
+    data-placeholder="<?= esc($tr('select_item'), 'attr') ?>"
+    data-clear-label="<?= esc(lang('Studio.clear'), 'attr') ?>"
+    data-search-loading="<?= esc(lang('Studio.loadingList'), 'attr') ?>"
+    data-search-empty="<?= esc(lang('Studio.listSummaryEmpty'), 'attr') ?>">
+    <option value=""><?= esc($tr('select_item')) ?></option>
+    <?php $item = $inventory_items[(string)($usage['item_id'] ?? '')] ?? null; if ($item): ?>
+        <option selected value="<?= (int)$item['id'] ?>" data-price="<?= esc($item['unit_price'],'attr') ?>"><?= esc($item['item_name'].' · '.$item['quantity'].' '.$item['unit']) ?></option>
+    <?php endif ?>
+</select>
+<?php if (!$item && !empty($usage['item_id'])): ?>
+    <p class="records-note" id="usage-unavailable-<?= $index ?>" data-stock-unavailable><?= esc($tr('stock_unavailable')) ?></p>
+<?php endif ?>
+</div>

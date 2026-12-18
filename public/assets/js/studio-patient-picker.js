@@ -2,6 +2,13 @@
 (()=>{'use strict';let activePicker=null;document.addEventListener('pointerdown',event=>{if(activePicker&&!activePicker.wrapper.contains(event.target)&&!activePicker.panel.contains(event.target))activePicker.close();});window.addEventListener('resize',()=>activePicker?.position());window.visualViewport?.addEventListener('resize',()=>activePicker?.position());window.visualViewport?.addEventListener('scroll',()=>activePicker?.position());window.addEventListener('scroll',event=>{if(activePicker&&!activePicker.panel.contains(event.target))activePicker.position();},true);window.initStudioPatientPickers=(root=document)=>{root.querySelectorAll('[data-studio-patient-picker],[data-studio-local-picker],[data-studio-remote-picker]').forEach(select=>{if(select.dataset.pickerBound)return;select.dataset.pickerBound='true';
 const local = select.hasAttribute('data-studio-local-picker');
 const patient = select.hasAttribute('data-studio-patient-picker');
+const treatmentStock = select.hasAttribute('data-treatment-stock');
+const showCode = patient && select.hasAttribute('data-show-patient-code');
+function pickerResult(row) {
+    if (!showCode) return row;
+    const label = String(row.text || '').replace(/ \((?:No Phone)?\)$/, () => ' (' + select.dataset.noPhone + ')');
+    return {...row, text: row.patient_code ? label + ' · \u2066' + row.patient_code + '\u2069' : label};
+}
 let previousPatient = null;
 let clearing = false;
 const preserveSelection = patient || local || (select.hasAttribute('data-studio-remote-picker') && !select.hasAttribute('data-clear-on-search'));
@@ -13,7 +20,10 @@ const normalizeName = value => value.normalize('NFKD').replace(/[\p{M}\u0640]/gu
 
 const selected=document.createElement('div'),selectedText=document.createElement('span'),clear=document.createElement('button');selected.className='patient-picker-selected';selectedText.dir='auto';selected.hidden=true;clear.type='button';clear.className='patient-picker-clear';clear.setAttribute('aria-label',select.dataset.clearLabel||document.getElementById('studio-control-labels')?.dataset.clearPatient||'Clear selected patient');clear.title=clear.getAttribute('aria-label');const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');for(const[k,v]of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.7','aria-hidden':'true'}))svg.setAttribute(k,v);path.setAttribute('d','m6 6 12 12M18 6 6 18');svg.append(path);clear.append(svg);selected.append(selectedText,clear);select.after(selected);let searchField=null;
 const syncSelection=()=>{clear.hidden=!select.value;selected.hidden=!select.value;selectedText.textContent=select.value?(select.selectedOptions[0]?.textContent?.trim()||'')+' \u00b7 #'+select.value:'';};select.addEventListener('change',syncSelection);syncSelection();clear.addEventListener('click',()=>{const changed=select.value!==''||previousPatient!==null;previousPatient=null;close();searchTerm='';choices=[];list.replaceChildren();status.textContent='';prev.hidden=next.hidden=retry.hidden=true;select.value='';if(changed)select.dispatchEvent(new Event('change',{bubbles:true}));if(searchField){searchField.value='';clearing=patient;searchField.focus();clearing=false;}else select.focus();});
-if(select.hasAttribute('data-studio-patient-picker')&&window.jQuery?.fn?.select2){selected.remove();const options={allowClear:true,dropdownParent:select.closest('dialog')?jQuery(select.closest('dialog')):(window.getAppSelect2DropdownParent?.(select)||jQuery(document.body)),width:'100%',dir:document.documentElement.dir,minimumInputLength:0,language:{noResults:()=>select.dataset.searchEmpty,searching:()=>select.dataset.searchLoading,errorLoading:()=>select.dataset.searchFailed},placeholder:select.dataset.placeholder,ajax:{url:select.dataset.url,dataType:'json',delay:300,data:params=>({q:params.term||'',limit:5,page:params.page||1}),processResults:data=>({results:Array.isArray(data.results)?data.results:[]}),cache:false}};options.ajax.transport=window.searchTransport(options);const picker = jQuery(select).select2(options);
+if(select.hasAttribute('data-studio-patient-picker')&&window.jQuery?.fn?.select2){selected.remove();const options={allowClear:true,dropdownParent:select.closest('dialog')?jQuery(select.closest('dialog')):(window.getAppSelect2DropdownParent?.(select)||jQuery(document.body)),width:'100%',dir:document.documentElement.dir,minimumInputLength:0,language:{noResults:()=>select.dataset.searchEmpty,searching:()=>select.dataset.searchLoading,errorLoading:()=>select.dataset.searchFailed},placeholder:select.dataset.placeholder,ajax:{url:select.dataset.url,dataType:'json',delay:300,data:params=>({q:params.term||'',limit:5,page:params.page||1}),processResults:data=>({
+    results:Array.isArray(data.results)?data.results.map(pickerResult):[],
+    pagination:{more:data.pagination?.more===true}
+}),cache:false}};options.ajax.transport=window.searchTransport(options);const picker = jQuery(select).select2(options);
 const field = picker.data('select2').dropdown.$search[0];
 field.addEventListener('input', () => {
     if (!field.value || previousPatient !== null) return;
@@ -60,7 +70,11 @@ function close(){clearTimeout(timer);pending?.abort();version++;expanded=false;s
 function show(){if(select.disabled||!select.isConnected)return;if(activePicker?.select!==select)activePicker?.close();expanded=true;activePicker={select,wrapper,panel,close,position};search.setAttribute('aria-expanded','true');if(nativePopover&&!panel.matches(':popover-open'))panel.showPopover();else if(!nativePopover)panel.hidden=false;position();}
 function validate(){search.setCustomValidity((select.required || previousPatient !== null)&&!select.value?(select.options[0]?.textContent||search.placeholder||search.getAttribute('aria-label')):'');}
 function sync(){syncSelection();clear.disabled=select.disabled;search.required=select.required;search.value=select.value?select.selectedOptions[0]?.textContent?.trim()||'':'';search.title=search.value;wrapper.classList.toggle('has-selection',!!select.value);search.disabled=select.disabled;validate();}
-function choose(record){const id=String(record.id);let option=Array.from(select.options).find(e=>e.value===id);if(!option){option=new Option(String(record.text||''),id);select.append(option);}if(record.gender)option.dataset.gender=record.gender;const changed=!local||select.value!==id;select.value=id;if(changed)select.dispatchEvent(new Event('change',{bubbles:true}));sync();close();search.focus({preventScroll:true});}
+function choose(record){const id=String(record.id);let option=Array.from(select.options).find(e=>e.value===id);if(!option){option=new Option(String(record.text||''),id);select.append(option);}if (treatmentStock) {
+    option.textContent = record.text;
+    option.dataset.price = record.price ?? '';
+}
+if(showCode && record.patient_code)option.textContent=record.text;if(record.gender)option.dataset.gender=record.gender;const changed=!local||select.value!==id;select.value=id;if(changed)select.dispatchEvent(new Event('change',{bubbles:true}));sync();close();search.focus({preventScroll:true});}
 function highlight(index){const options=Array.from(list.children);if(!options.length)return;activeIndex=(index+options.length)%options.length;options.forEach((node,i)=>node.classList.toggle('is-active',i===activeIndex));const item=options[activeIndex];search.setAttribute('aria-activedescendant',item.id);item.scrollIntoView({block:'nearest'});}
 function renderChoices(records) {
     choices = records;
@@ -100,7 +114,7 @@ try {
     const data=await response.json();if(!response.ok||!Array.isArray(data.results))throw Error('Lookup unavailable');if(request!==version)return;
 choices=data.results.filter(r=>(Number.isSafeInteger(Number(r.id))&&Number(r.id)>0) ||
     (select.hasAttribute('data-picker-salary-keys') && /^salary-\d{4}-\d{2}-\d{2}-[1-9]\d*(?:-[a-f0-9]{64})?$/.test(r.id)));
-if(select.value&&!searchTerm&&!choices.some(r=>String(r.id)===select.value)){const current=select.selectedOptions[0];if(current)choices.unshift({id:select.value,text:current.textContent});}prev.hidden=page===1;next.hidden=!data.pagination?.more;renderChoices(choices);
+if(!treatmentStock&&select.value&&!searchTerm&&!choices.some(r=>String(r.id)===select.value)){const current=select.selectedOptions[0];if(current)choices.unshift({id:select.value,text:current.textContent});}prev.hidden=page===1;next.hidden=!data.pagination?.more;renderChoices(choices.map(pickerResult));
 }catch(error){if(error.name==='AbortError'||request!==version)return;denied = failureStatus === 403;status.textContent=window.searchRecovery(failureStatus);retry.hidden=failureStatus===403;position();}}
 if (local && typeof MutationObserver !== 'undefined') {
     new MutationObserver(sync).observe(select, {attributes: true, attributeFilter: ['disabled', 'required']});
@@ -124,4 +138,4 @@ search.addEventListener('keydown',event=>{if(event.isComposing)return;if(['Arrow
 wrapper.addEventListener('focusout',event=>{if(expanded&&event.relatedTarget&&!wrapper.contains(event.relatedTarget)&&!panel.contains(event.relatedTarget))close();});
 panel.addEventListener('pointerdown', event => { if (event.target.closest('.button')) event.preventDefault(); });
 prev.addEventListener('click',()=>{search.focus({preventScroll:true});page=Math.max(1,page-1);load();});next.addEventListener('click',()=>{search.focus({preventScroll:true});page++;load();});retry.addEventListener('click',()=>{search.focus({preventScroll:true});load();});select.form?.addEventListener('reset',()=>{previousPatient=null;pending?.abort();version++;close();queueMicrotask(sync);});select.closest('dialog')?.addEventListener('close',()=>{pending?.abort();version++;close();});sync();
-});};window.initStudioPatientPickers();})();
+});};if (!document.currentScript?.hasAttribute('data-manual-init')) window.initStudioPatientPickers();})();

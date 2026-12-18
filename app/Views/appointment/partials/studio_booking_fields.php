@@ -78,6 +78,9 @@ if ($needsSetup):
     <?php if ((!$providers && !$canDoctor) || (!$rooms && !$canRoom)): ?><p><?= esc(lang('DoctorScheduling.askManager')) ?></p><?php endif ?>
 </section>
 <?php return; endif ?>
+<?php
+$bookingIntake = !empty($bookingIntake) && !$editing && $schemaReady && $v4Can('patients', 'create');
+?>
 <?php if($notesOnlyLocked): ?>
 <p class="booking-warning" role="status"><?= esc(lang('DoctorSchedulingOutcome.locked')) ?></p>
 <input type="hidden" name="appointment_type" value="<?= esc($appointment['appointment_type']??'','attr') ?>">
@@ -85,14 +88,33 @@ if ($needsSetup):
 <input type="hidden" name="duration" value="<?= (int)($appointment['duration']??0) ?>">
 <input type="hidden" name="appointment_time" value="<?= esc($originalTime!==''?$originalTime:($appointment['appointment_time']??''),'attr') ?>">
 <?php endif; ?>
-<section class="form-section"><header><h2><?= esc(lang('Studio.bookingPatient')) ?></h2></header><div class="booking-person-grid">
+<section class="form-section"><header><h2><?= esc(lang('Studio.bookingPatient')) ?></h2>
+<?php if ($bookingIntake): ?>
+<button type="button" class="button secondary" data-patient-create-open data-booking-patient aria-haspopup="dialog" aria-controls="patient-intake-dialog"><?= $studioIcon('plus') ?><?= esc(lang('UI.patientNewPatient')) ?></button>
+<?php endif ?>
+</header>
+<?php if ($bookingIntake): ?>
+<p id="booking-confirmation" role="status" data-booking-confirmation hidden><?= esc(lang('Studio.bookingPatientSelected')) ?></p>
+<?php endif ?><div class="booking-person-grid">
 <?php if ($editing): ?>
 <div class="form-field">
     <strong><?= esc(trim(($selectedPatient['first_name'] ?? '') . ' ' . ($selectedPatient['last_name'] ?? ''))) ?></strong>
     <input type="hidden" name="patient_id" value="<?= esc($appointment['patient_id'] ?? '', 'attr') ?>">
 </div>
-<?php else: ?>
-<div class="form-field"><label for="patientSelect"><?= esc(lang('UI.appointmentPatientRequired')) ?></label><select id="patientSelect" name="patient_id" required<?= $hasError('patient_id')?' aria-invalid="true"':'' ?> data-studio-patient-picker data-search-empty="<?= esc(lang('Studio.searchEmpty'),'attr') ?>" data-search-loading="<?= esc(lang('Studio.loadingList'),'attr') ?>" data-search-failed="<?= esc(lang('Studio.searchFail'),'attr') ?>" data-url="<?= base_url('api/search/patients') ?>" data-placeholder="<?= esc(lang('UI.appointmentSearchPatientPlaceholder'),'attr') ?>"><option value=""><?= esc(lang('UI.appointmentSelectPatient')) ?></option><?php if($patientId!==''): ?><option value="<?= esc($patientId,'attr') ?>" selected><?= esc($selectedPatient&&(string)$selectedPatient['id']===$patientId?trim(($selectedPatient['first_name']??'').' '.($selectedPatient['last_name']??'')).' · '.($selectedPatient['phone']??$patientId):lang('Studio.patientNumber',['id'=>$patientId])) ?></option><?php endif; ?></select></div>
+<?php else:
+$patientLabel = '';
+if ($patientId !== '') {
+    if ($selectedPatient && (string) $selectedPatient['id'] === $patientId) {
+        $patientLabel = trim(($selectedPatient['first_name'] ?? '') . ' ' . ($selectedPatient['last_name'] ?? ''))
+            . ' · ' . ($selectedPatient['phone'] ?? $patientId);
+        $code = trim((string) ($selectedPatient['patient_id'] ?? ''));
+        if ($code !== '') $patientLabel .= " · \u{2066}" . $code . "\u{2069}";
+    } else {
+        $patientLabel = lang('Studio.patientNumber', ['id'=>$patientId]);
+    }
+}
+?>
+<div class="form-field"><label for="patientSelect"><?= esc(lang('UI.appointmentPatientRequired')) ?></label><select id="patientSelect" name="patient_id" required<?= $hasError('patient_id')?' aria-invalid="true"':'' ?> data-studio-patient-picker data-show-patient-code data-no-phone="<?= esc(lang('UI.patientNoPhone'),'attr') ?>" data-search-empty="<?= esc(lang('Studio.searchEmpty'),'attr') ?>" data-search-loading="<?= esc(lang('Studio.loadingList'),'attr') ?>" data-search-failed="<?= esc(lang('Studio.searchFail'),'attr') ?>" data-url="<?= base_url('api/search/patients') ?>" data-placeholder="<?= esc(lang('UI.appointmentSearchPatientPlaceholder'),'attr') ?>"><option value=""><?= esc(lang('UI.appointmentSelectPatient')) ?></option><?php if($patientId!==''): ?><option value="<?= esc($patientId,'attr') ?>" selected><?= esc($patientLabel) ?></option><?php endif; ?></select></div>
 <?php endif; ?>
 <div class="form-field"><label for="appointmentType"><?= esc(lang('UI.appointmentTypeRequired')) ?></label><select id="appointmentType" name="appointment_type" <?= ($notesOnlyLocked || !empty($amending_schedule))?'disabled':'' ?> required<?= $hasError('appointment_type')?' aria-invalid="true"':'' ?>><option value=""><?= esc(lang('UI.appointmentSelectType')) ?></option><?php foreach(['consultation','treatment','follow_up','emergency','cleaning','checkup'] as $value): ?><option value="<?= $value ?>" <?= $type===$value?'selected':'' ?>><?= esc(lang('UI.appointmentType'.str_replace(' ','',ucwords(str_replace('_',' ',$value))))) ?></option><?php endforeach; ?></select></div></div></section>
 <section class="form-section"><header><h2><?= esc(lang('Studio.bookingWhen')) ?></h2></header><div class="booking-resource-grid">

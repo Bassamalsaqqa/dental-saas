@@ -146,8 +146,8 @@ class Finance extends BaseController
 
     private function canAccessFinanceReports(int $clinicId): bool
     {
-        return $this->planGuard->isFeatureEnabled($clinicId, 'finance_reports.enabled', false)
-            || $this->planGuard->isFeatureEnabled($clinicId, 'reports', false);
+        // Stored CSV downloads must use the same report entitlement as generation.
+        return $this->planGuard->canAccessFinanceReports($clinicId);
     }
 
     private function requireFinanceReportsFeature(int $clinicId): void
@@ -4648,8 +4648,9 @@ class Finance extends BaseController
         if (!$clinic || !$actor || !$this->hasActorPermission('finance', 'export')) {
             return $this->response->setStatusCode(403);
         }
-        $this->requireFinanceReportsFeature($clinic);
-        $this->planGuard->assertFeature($clinic, 'exports.enabled');
+        if (!$this->planGuard->canExportFinanceCsv($clinic)) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
         $input = $this->request->getPost();
         if ($this->request->getGet() || !$this->validExport($input)) {
             return $this->response->setStatusCode(400)->setBody(lang('Finance.exportFailed'));

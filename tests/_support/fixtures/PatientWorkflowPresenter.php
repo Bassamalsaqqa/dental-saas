@@ -28,6 +28,9 @@ function base_url($path = '') {
     return 'http://127.0.0.1:57526/' . ltrim($path, '/');
 }
 function workflow_context_url($path, $returnTo = null) {
+    if (str_starts_with($GLOBALS['pageType'], 'visit')) {
+        return (new \App\Services\NavigationService())->withReturnTo($path, $returnTo);
+    }
     return base_url($path);
 }
 function workflow_cancel($fallback, $returnTo = null) {
@@ -42,6 +45,9 @@ function asset_version($path) {
 function has_permission($module, $action) {
     return match ($GLOBALS['permissionMode']) {
         'none' => false,
+        'finance-view' => $module === 'finance' && $action === 'view',
+        'book-only' => $module === 'appointments',
+        'no-treatment-create' => !($module === 'treatments' && $action === 'create'),
         'treatment-only' => $module === 'treatments' && $action === 'create',
         default => true,
     };
@@ -78,9 +84,13 @@ function getCurrencySymbol($curr = 'ILS') {
     return '₪';
 }
 function old($key, $fallback = '') {
+    if (isset($GLOBALS['redirectDraft'])) return $GLOBALS['redirectDraft'][$key] ?? $fallback;
+    if ($GLOBALS['pageType'] === 'visit-create' && $key === 'notes') return 'Recovered booking';
+    if ($GLOBALS['pageType'] === 'treatment-reopen' && $key === 'source_modal') return 'treatment_quick_create';
     return $fallback;
 }
 function session($key = null) {
+    if ($GLOBALS['pageType'] === 'treatment-reopen' && $key === 'errors') return ['patient_id'=>'Check patient'];
     $sess = new class {
         public function getFlashdata($k = null) { return null; }
         public function get($k = null) { return $k === 'active_clinic_id' ? 1 : null; }
@@ -124,6 +134,9 @@ class PatientWorkflowReviewView {
     }
 }
 function view($path, $data = []) {
+    if ($path === 'components/workflows/appointment_record' && isset($GLOBALS['visitCardRenders'])) {
+        ++$GLOBALS['visitCardRenders'];
+    }
     return (new PatientWorkflowReviewView())->render($path, $data);
 }
 function service($name) {
@@ -131,7 +144,8 @@ function service($name) {
         public function getLocale() { return $GLOBALS['locale']; }
         public function getUri() {
             return new class {
-                public function getPath() { return 'patient/101'; }
+                public function getPath() { return $GLOBALS['pageType'] === 'visit-calendar' ? 'appointment/calendar' : 'patient/101'; }
+                public function getQuery() { return ''; }
             };
         }
     };
@@ -193,6 +207,51 @@ $treatment = [
     'treatment_description' => 'Composite resin restoration for tooth #16 occlusal surface'
 ];
 
+if (str_starts_with($pageType, 'visit')) {
+    require APPPATH.'Libraries/DirectoryReturn.php';
+    require APPPATH.'Services/ClinicalChargeLineService.php';
+    require APPPATH.'Services/NavigationService.php';
+    foreach (['Inventory', 'UserRole', 'ClinicRooms'] as $group) {
+        $translations[$group] = require APPPATH.'Language/'.$locale.'/'.$group.'.php';
+    }
+    function uri_string() { return $GLOBALS['pageType'] === 'visit-calendar' ? 'appointment/calendar' : 'appointments'; }
+    function current_url($object) { return new class { public function __toString() { return base_url('appointments'); } }; }
+    $visit = [
+        'id'=>301, 'appointment_id'=>'APT-301', 'patient_id'=>101, 'first_name'=>'Demo', 'last_name'=>'One',
+        'status'=>'confirmed', 'appointment_date'=>'2026-12-18', 'appointment_time'=>'09:00',
+        'appointment_type'=>'consultation', 'duration'=>30, 'chair_name'=>'Room 1',
+    ];
+    $options = $moneyVariant === 'stock' ? [
+        'inventory_items'=>[['id'=>71,'item_name'=>'Stock Sentinel','quantity'=>3,'unit_price'=>2,'unit'=>'box']],
+        'clinic_providers'=>[['id'=>72,'first_name'=>'Provider','last_name'=>'Sentinel']],
+        'treatment_types'=>['demo'=>'Treatment Sentinel'],
+    ] : [];
+    $data = match ($pageType) {
+        'visit-create'=>['appointment/create', [
+            'booking_context'=>['providers'=>[['user_id'=>7,'name'=>'Demo Doctor']], 'rooms'=>[['id'=>3,'name'=>'Room 3']]],
+            'selected_patient'=>$moneyVariant === 'fixed' ? $patient : null,
+            'examination_id'=>$moneyVariant === 'exam' ? 42 : null,
+            'clinical_procedure_id'=>$moneyVariant === 'procedure' ? 43 : null,
+        ]],
+        'visit-detail'=>['appointment/show', ['appointment'=>$visit, 'appointment_linked_examinations'=>[$examination]]],
+        'visit-exam'=>['examination/show', ['examination'=>$examination, 'treatments'=>[$treatment]]],
+        default=>[$pageType === 'visit-calendar' ? 'appointment/calendar' : 'appointment/index', [
+            'booking_context'=>['providers'=>[['user_id'=>7,'name'=>'Demo Doctor']], 'rooms'=>[['id'=>3,'name'=>'Room 3']]],
+            'view_mode'=>$pageType === 'visit-all' ? 'all' : '',
+            'selected_date'=>$visit['appointment_date'], 'selected_status'=>'confirmed',
+            'search_term'=>$locale === 'ar' ? 'بحث تجريبي' : 'Demo One',
+            'pagination'=>['current_page'=>2,'has_more'=>true,'total_count'=>30],
+            'appointments'=>$pageType === 'visit-empty' ? [] : [$visit],
+        ]],
+    };
+    echo view($data[0], $data[1] + $options + ['is_rtl'=>$locale === 'ar']), $GLOBALS['reviewScripts'] ?? '';
+    exit;
+}
+
+if ($pageType === 'chart-parity') {
+    require __DIR__ . '/ChartParity.php';
+    exit;
+}
 ?>
 <!doctype html>
 <html lang="<?= $locale ?>" dir="<?= $locale === 'ar' ? 'rtl' : 'ltr' ?>">
@@ -229,6 +288,20 @@ $treatment = [
         $summary['provider_currency_summary'] = [];
     }
     echo view('components/studio_money_trail', ['money_trail' => ['summary' => $summary]]);
+elseif (in_array($pageType, ['chart', 'chart-exam'], true)):
+    require_once APPPATH . 'Services/ChartEvidence.php';
+    echo view('odontogram/index', [
+        'patient' => $patient,
+        'examination_id' => $pageType === 'chart-exam' ? 42 : null,
+        'condition_types' => \App\Services\ChartEvidence::labels(),
+        'odontogram' => [[
+            'tooth_number' => 9, 'condition_type' => 'healthy', 'treatment_status' => null,
+            'inherited_from_baseline' => true,
+        ]],
+        'stats' => [],
+    ]);
+elseif ($pageType === 'drawer'):
+    require __DIR__.'/TreatmentDrawer.php';
 elseif ($pageType === 'workspace'): ?>
     <?= view('patient/partials/context_quick_drawers', [
         'patient' => $patient,
@@ -246,6 +319,23 @@ elseif ($pageType === 'workspace'): ?>
         'money_trail' => ['summary' => ['provider_currency_summary' => \App\Services\ProviderCurrencySummary::summarize([])]],
         'v4Can' => static fn($m, $a) => has_permission($m, $a)
     ]) ?>
+<?php elseif ($pageType === 'treatment-reopen'): ?>
+    <?php
+    require_once APPPATH.'Libraries/TreatmentCatalog.php';
+    require_once APPPATH.'Services/ClinicalChargeLineService.php';
+    include APPPATH.'Views/layouts/partials/studio_icons.php';
+    echo view('components/studio_native_create_dialog', [
+        'studioIcon'=>$studioIcon, 'createId'=>'treatment-create-dialog', 'createFormId'=>'treatment-form',
+        'createTitle'=>lang('Treatment.create_new_treatment'), 'createAction'=>base_url('treatment/store'),
+        'createSource'=>'treatment_quick_create', 'createReturn'=>'treatments',
+        'createFields'=>'treatment/partials/studio_form_fields',
+        'createData'=>['editing'=>false,'patients'=>[$patient],'treatment_types'=>[], 'inventory_items'=>[]],
+        'createFullPage'=>base_url('treatment/create'), 'createSubmit'=>lang('Treatment.create_treatment'),
+    ]);
+    ?>
+    <script defer src="/assets/js/studio-patient-picker.js"></script>
+    <script defer src="/assets/js/studio-treatment-form.js"></script>
+    <script defer src="/assets/js/studio-controls.js"></script>
 <?php elseif ($pageType === 'treatment_create'): ?>
     <div class="clinical-form-workspace">
         <form class="studio-form" id="treatment-form" method="post" action="/treatment/store">

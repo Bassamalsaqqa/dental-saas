@@ -11,9 +11,11 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Arabic:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="<?= base_url('assets/css/tailwind.css') ?>?v=<?= esc(asset_version('assets/css/tailwind.css'), 'attr') ?>">
     <link rel="stylesheet" href="<?= base_url('assets/vendor/fontawesome/css/all.min.css') ?>?v=<?= esc(asset_version('assets/vendor/fontawesome/css/all.min.css'), 'attr') ?>">
+    <?php if (!empty($loadSelect2)): ?>
     <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
     <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+    <?php endif; ?>
     <meta name="theme-color" content="#0f172a">
     <meta name="csrf-name" content="<?= csrf_token() ?>">
     <meta name="csrf-token" content="<?= csrf_hash() ?>">
@@ -667,7 +669,7 @@
             <div class="px-6 py-4">
                 <div class="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
                     <i class="fas fa-search text-indigo-500"></i>
-                    <input id="cp-command-input" type="text" placeholder="<?= esc(lang('UI.cpSearchPlaceholder')) ?>"
+                    <input id="cp-command-input" type="text" autocomplete="off" placeholder="<?= esc(lang('UI.cpSearchPlaceholder')) ?>"
                            class="w-full bg-transparent text-sm font-semibold text-slate-700 placeholder:text-slate-400 focus:outline-none">
                     <span class="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-500">Esc</span>
                 </div>
@@ -952,30 +954,20 @@
             setCommandStatus(`${cpItems.length} results`);
         }
 
-        function getRecentSearches() {
-            const raw = localStorage.getItem('cp_command_recent');
-            if (!raw) {
-                return [];
-            }
-            try {
-                const parsed = JSON.parse(raw);
-                return Array.isArray(parsed) ? parsed : [];
-            } catch (e) {
-                return [];
-            }
+        // Keep only this page's history, even when the browser caches the document.
+        let recent = [];
+        let searchRevision = 0;
+        function forgetSearch() {
+            searchRevision++;
+            clearTimeout(cpTimer);
+            recent = [];
+            if (cpInput) cpInput.value = '';
+            resetCommandItems();
+            setCommandStatus('');
         }
-
-        function saveRecentSearch(query) {
-            if (!query || query.length < 2) {
-                return;
-            }
-            const existing = getRecentSearches().filter((item) => item !== query);
-            const next = [query, ...existing].slice(0, 5);
-            localStorage.setItem('cp_command_recent', JSON.stringify(next));
-        }
+        window.addEventListener('pagehide', forgetSearch);
 
         function renderRecentSearches() {
-            const recent = getRecentSearches();
             if (!cpResults) {
                 return;
             }
@@ -1002,7 +994,7 @@
             }
         }
 
-        function fetchCommandResults(query) {
+        function fetchCommandResults(query, revision) {
             if (!query || query.length < 2) {
                 resetCommandItems();
                 setCommandStatus(cpI18n.typeToSearch);
@@ -1012,12 +1004,23 @@
 
             setCommandStatus(cpI18n.searching);
             fetch(`<?= base_url('controlplane/search/global') ?>?q=${encodeURIComponent(query)}`)
-                .then((response) => response.json())
+                .then((response) => {
+                    if (revision !== searchRevision) return;
+                    if (response.redirected || [401, 403].includes(response.status)) {
+                        forgetSearch();
+                        setCommandStatus(cpI18n.searchFailed);
+                        return;
+                    }
+                    if (!response.ok) throw new Error('Search failed');
+                    return response.json();
+                })
                 .then((data) => {
-                    saveRecentSearch(query);
+                    if (revision !== searchRevision) return;
+                    recent = [query, ...recent.filter(term => term !== query)].slice(0, 5);
                     renderResults(data);
                 })
                 .catch(() => {
+                    if (revision !== searchRevision) return;
                     resetCommandItems();
                     setCommandStatus(cpI18n.searchFailed);
                 });
@@ -1026,7 +1029,8 @@
         function handleCommandInput() {
             const query = cpInput ? cpInput.value.trim() : '';
             clearTimeout(cpTimer);
-            cpTimer = setTimeout(() => fetchCommandResults(query), 200);
+            const revision = ++searchRevision;
+            cpTimer = setTimeout(() => fetchCommandResults(query, revision), 200);
         }
 
         if (cpTrigger) {
@@ -1225,7 +1229,7 @@
         })();
     </script>
 
-    <?php if (isset($loadSelect2) && $loadSelect2): ?>
+    <?php if (!empty($loadSelect2)): ?>
     <script src="<?= base_url('assets/js/search-recovery.js') ?>?v=<?= esc(asset_version('assets/js/search-recovery.js'), 'attr') ?>"></script>
     <script src="<?= base_url('assets/js/select2-init.js') ?>?v=<?= esc(asset_version('assets/js/select2-init.js'), 'attr') ?>"></script>
     <?php endif; ?>

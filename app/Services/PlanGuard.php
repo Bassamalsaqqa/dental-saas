@@ -128,8 +128,7 @@ class PlanGuard
         $features = json_decode($plan['features_json'] ?? '{}', true) ?? [];
 
         if (!$this->checkNestedKey($features, $featureKey)) {
-            $this->audit($clinicId, 'feature_check', self::PLAN_FEATURE_DISABLED, array_merge($meta, ['feature' => $featureKey]));
-            log_message('error', "PLAN_FEATURE_BLOCK: clinic_id={$clinicId} feature={$featureKey}");
+            $this->auditDisabledFeature($clinicId, $featureKey, $meta);
             
             if ($this->isApiScope()) {
                 return ['allowed' => false, 'code' => 'feature_disabled', 'message' => 'Feature not available in current plan.', 'details' => ['feature' => $featureKey]];
@@ -278,12 +277,33 @@ class PlanGuard
             ->where('metric_key', $metric)->where('period_start', $period)->first();
     }
 
+    /** Configuration only. Usage and remaining capacity belong to admission. */
+    public function allowsWhatsAppSetup(int $clinicId): bool
+    {
+        try {
+            $plan = $this->getClinicPlan($clinicId);
+            $features = json_decode($plan['features_json'] ?? '{}', true);
+            $limits = json_decode($plan['limits_json'] ?? '{}', true);
+            $limit = self::whatsAppLimit($limits['notifications_whatsapp'] ?? null);
+            return ($features['notifications']['whatsapp']['enabled'] ?? null) === true
+                && ($limit === -1 || $limit > 0);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    private static function whatsAppLimit(mixed $limit): ?int
+    {
+        return is_int($limit) || (is_string($limit) && preg_match('/^(-1|[0-9]+)$/D', $limit))
+            ? (int) $limit : null;
+    }
+
     /** Enqueue already charged this recipient. Recheck the current ceiling without charging twice. */
     public function allowsQueuedWhatsApp(int $clinicId): bool
     {
         $metric = 'notifications_whatsapp';
-        $limit = $this->getLimitValue($clinicId, $metric, 0);
-        if (!is_int($limit) && !(is_string($limit) && preg_match('/^(-1|[0-9]+)$/D', $limit))) {
+        $limit = self::whatsAppLimit($this->getLimitValue($clinicId, $metric, 0));
+        if ($limit === null) {
             return false;
         }
         if ((int) $limit === -1) {
@@ -379,23 +399,34 @@ class PlanGuard
      */
     public function isFeatureEnabled(int $clinicId, string $featureKey, bool $default = false): bool
     {
+        $features = $this->planFeatures($clinicId);
+        return $features !== null && $this->featureEnabled($features, $featureKey, $default);
+    }
+
+    private function planFeatures(int $clinicId): ?array
+    {
         try {
             $plan = $this->getClinicPlan($clinicId);
         } catch (\Throwable $e) {
             log_message('error', 'PLAN_FEATURE_LOOKUP_FAILED');
-            return false;
+            return null;
         }
 
         if (!is_array($plan)) {
-            return false;
+            return null;
         }
 
         $features = json_decode($plan['features_json'] ?? '{}', true);
         if (!is_array($features)) {
             log_message('error', "PlanGuard::isFeatureEnabled malformed features JSON for clinic {$clinicId}");
-            return false;
+            return null;
         }
 
+        return $features;
+    }
+
+    private function featureEnabled(array $features, string $featureKey, bool $default = false): bool
+    {
         $keys = explode('.', $featureKey);
         $current = $features;
         foreach ($keys as $k) {
@@ -406,6 +437,38 @@ class PlanGuard
         }
 
         return (bool) $current;
+    }
+
+    public function canAccessFinanceReports(int $clinicId): bool
+    {
+        return $this->reportsEnabled($this->planFeatures($clinicId) ?? []);
+    }
+
+    private function reportsEnabled(array $features): bool
+    {
+        return $this->featureEnabled($features, 'finance_reports.enabled')
+            || $this->featureEnabled($features, 'reports');
+    }
+
+    public function canExportFinanceCsv(int $clinicId): bool
+    {
+        if ($clinicId <= 0) {
+            return false;
+        }
+        if (!$this->isWebRequest() && !$this->isApiScope()) {
+            $this->assertSubscriptionActive($clinicId);
+        }
+
+        // A plan change between reads must never combine two incomplete grants.
+        $features = $this->planFeatures($clinicId) ?? [];
+        if (($features['finance_reports']['enabled'] ?? null) !== true && ($features['reports'] ?? null) !== true) {
+            return false;
+        }
+        if (($features['exports']['enabled'] ?? null) !== true) {
+            $this->auditDisabledFeature($clinicId, 'exports.enabled', []);
+            return false;
+        }
+        return true;
     }
 
     private function checkNestedKey($array, $key)
@@ -419,6 +482,12 @@ class PlanGuard
             $current = $current[$k];
         }
         return (bool)$current;
+    }
+
+    private function auditDisabledFeature(int $clinicId, string $featureKey, array $meta): void
+    {
+        $this->audit($clinicId, 'feature_check', self::PLAN_FEATURE_DISABLED, array_merge($meta, ['feature' => $featureKey]));
+        log_message('error', "PLAN_FEATURE_BLOCK: clinic_id={$clinicId} feature={$featureKey}");
     }
 
     private function audit($clinicId, $action, $reason, $meta = [])

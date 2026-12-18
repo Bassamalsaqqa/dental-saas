@@ -764,6 +764,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->submitExport($fresh)->assertRedirect();
         $next = $this->invoiceSnapshot();
         $new = end($next['file_attachments']);
+        $ledgerUrl = '/file/download/'.$new['id'];
         self::assertNotSame($file['file_path'], $new['file_path']);
         self::assertSame($read($file), $read($new));
         self::assertSame($after['files'], array_intersect_key($next['files'], $after['files']));
@@ -778,20 +779,35 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($ranged, $after);
         $file = $after['file_attachments'][count($after['file_attachments'])-2];
         self::assertSame('finance_export', $file['purpose']);
+        $documentUrl = '/file/download/'.$file['id'];
         $rows = $read($file);
         self::assertSame([(string)$id], array_column($rows, 'ID'));
         self::assertSame("' \t=private", $rows[0]['Description']);
         $this->db->table('plans')->where('id',$this->plan)->update(['features_json'=>'{"finance_reports":{"enabled":true},"exports":{"enabled":false}}']);
-        try {
-            $this->submitExport($document)->assertStatus(404);
-        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
-            self::assertSame(404, $e->getCode());
+        // Each refused request must append exactly one denial and preserve all earlier evidence.
+        foreach ([
+            fn() => $this->submitExport($document),
+            fn() => $this->withSession(session()->get())->get($ledgerUrl),
+            fn() => $this->withSession(session()->get())->get($documentUrl),
+        ] as $request) {
+            try {
+                $request()->assertStatus(404);
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $error) {
+                self::assertSame(404, $error->getCode());
+            }
+            $denied = $this->invoiceSnapshot();
+            $audit = end($denied['plan_audits']);
+            self::assertSame('feature_check', $audit['action_key']);
+            self::assertSame('PLAN_FEATURE_DISABLED', $audit['reason_code']);
+            self::assertSame(['feature'=>'exports.enabled'], json_decode($audit['meta_json'], true, flags: JSON_THROW_ON_ERROR));
+            $after['plan_audits'][] = $audit;
+            self::assertSame($after, $denied);
         }
-        $denied = $this->invoiceSnapshot();
-        self::assertSame($after['file_attachments'], $denied['file_attachments']);
-        self::assertSame($after['plan_usage'], $denied['plan_usage']);
-        $after = $denied;
         $this->db->table('plans')->where('id',$this->plan)->update(['features_json'=>'{"finance_reports":{"enabled":true},"exports":{"enabled":true}}']);
+        foreach ([$ledgerUrl, $documentUrl] as $download) {
+            $this->withSession(session()->get())->get($download)->assertStatus(200);
+        }
+        self::assertSame($after, $this->invoiceSnapshot());
         $this->db->table('role_permissions')->where('role_id', $this->role)->delete();
         $this->login();
         $this->submitExport($document)->assertRedirectTo(base_url('/'));

@@ -190,6 +190,36 @@
       return row.hidden;
     }
 
+    const handoff = document.getElementById('visit-handoff');
+    let handoffVersion = 0;
+
+    function clearHandoff() {
+      handoffVersion++;
+      if (!handoff) return;
+      handoff.hidden = true;
+      handoff.replaceChildren();
+    }
+
+    function showHandoff(row, actionCell) {
+      // Reuse the confirmed row's resolver action, including its appointment fallback.
+      const action = actionCell?.querySelector('a');
+      if (!handoff || !action) return false;
+      const name = getRowPatientName(row);
+      const message = document.createElement('p');
+      message.id = 'visit-handoff-message';
+      message.textContent = getScopedAriaLabel(configEl.dataset.visitStarted, name);
+      const link = action.cloneNode(true);
+      link.setAttribute('aria-describedby', message.id);
+      if (!link.classList.contains('encounter-btn')) {
+        link.textContent = configEl.dataset.visitDetails;
+        link.setAttribute('aria-label', getScopedAriaLabel(link.textContent, name));
+      }
+      handoff.replaceChildren(message, link);
+      handoff.hidden = false;
+      link.focus();
+      return true;
+    }
+
     function moveFocusWhenRowDisappears(row) {
       const tableBody = row.parentElement;
       const nextVisible = tableBody ? tableBody.querySelector('.visit-entry:not([hidden]) .visit-action button, .visit-entry:not([hidden]) .visit-action a, tr.visit-entry:not([hidden]) .visit-action button, tr.visit-entry:not([hidden]) .visit-action a') : null;
@@ -208,7 +238,7 @@
       }
     }
 
-    function handleUncertainOutcome(row, form, button) {
+    function handleUncertainOutcome(row, form, button, version) {
       button.removeAttribute('aria-busy');
       if (button.dataset.originalText) {
         button.textContent = button.dataset.originalText;
@@ -231,11 +261,12 @@
       if (actionCell) {
         actionCell.appendChild(notice);
         actionCell.appendChild(reviewLink);
-        reviewLink.focus();
+        if (version === handoffVersion) reviewLink.focus();
       }
     }
 
     function refreshCountsAndFilter(targetValue) {
+      if (targetValue) clearHandoff();
       const selectFilter = document.getElementById('visit-filter');
       const filterButtons = document.querySelectorAll('.visit-filters-bar .filter-btn');
       const activeBtn = document.querySelector('.visit-filters-bar .filter-btn.active');
@@ -285,7 +316,9 @@
       const activePanel = document.querySelector('[role="tabpanel"]:not([hidden])') || document.querySelector('[role="tabpanel"]');
       if (activePanel) {
         const panelRows = activePanel.querySelectorAll('.visit-entry');
-        let countAll = panelRows.length;
+        const countAll = panelRows.length;
+        const toolbar = document.querySelector('.visit-filters-bar');
+        if (toolbar) toolbar.hidden = countAll === 0;
         let countWaiting = 0;
         let countInChair = 0;
         let countOther = 0;
@@ -332,7 +365,8 @@
       const todayPanel = document.getElementById('panel-today');
       if (todayPanel) {
         const countTabToday = document.getElementById('count-tab-today') || document.querySelector('#tab-today .dashboard-tab-badge');
-        if (countTabToday) countTabToday.textContent = String(todayPanel.querySelectorAll('.visit-entry').length);
+        const todayRows = todayPanel.querySelectorAll('.visit-entry').length;
+        if (countTabToday && todayRows) countTabToday.textContent = String(todayRows);
       }
       const upcomingPanel = document.getElementById('panel-upcoming');
       if (upcomingPanel) {
@@ -341,7 +375,10 @@
       }
     }
 
-    window.StudioFilterVisits = refreshCountsAndFilter;
+    window.StudioFilterVisits = function (value) {
+      if (!value) clearHandoff();
+      refreshCountsAndFilter(value);
+    };
 
     function initFilterButtons() {
       const filterButtons = document.querySelectorAll('.visit-filters-bar .filter-btn');
@@ -404,6 +441,10 @@
 
       event.preventDefault();
 
+      clearHandoff();
+      const version = handoffVersion;
+      const startingStage = row.dataset.stage;
+
       // Clear any prior stale notice on row
       row.querySelectorAll('.visit-stale-notice').forEach(function (el) { el.remove(); });
 
@@ -457,7 +498,9 @@
             refreshCountsAndFilter();
 
             const isHidden = checkActiveFilter(row, confirmedStatus);
+            if (version !== handoffVersion) return;
             if (isHidden) {
+              if (startingStage === 'ready' && confirmedStatus === 'in_chair' && showHandoff(row, actionCell)) return;
               moveFocusWhenRowDisappears(row);
             } else if (actionCell) {
               const newActionBtn = actionCell.querySelector('button, a');
@@ -500,18 +543,18 @@
                 staleNotice.classList.add('visit-stale-notice--global');
                 container.parentElement.insertBefore(staleNotice, container);
                 staleNotice.setAttribute('tabindex', '-1');
-                staleNotice.focus();
+                if (version === handoffVersion) staleNotice.focus();
               } else {
-                moveFocusWhenRowDisappears(row);
+                if (version === handoffVersion) moveFocusWhenRowDisappears(row);
               }
             } else if (actionCell) {
               actionCell.appendChild(staleNotice);
               const activeInteractive = actionCell.querySelector('button, a');
               if (activeInteractive) {
-                activeInteractive.focus();
+                if (version === handoffVersion) activeInteractive.focus();
               } else {
                 staleNotice.setAttribute('tabindex', '-1');
-                staleNotice.focus();
+                if (version === handoffVersion) staleNotice.focus();
               }
             }
           } else if (data) {
@@ -531,16 +574,16 @@
             if (actionCell) {
               actionCell.appendChild(errorNotice);
               errorNotice.setAttribute('tabindex', '-1');
-              errorNotice.focus();
+              if (version === handoffVersion) errorNotice.focus();
             }
           } else {
             // Uncertain outcome (e.g. non-JSON error or invalid response): no silent retry, require review/refresh
-            handleUncertainOutcome(row, form, button);
+            handleUncertainOutcome(row, form, button, version);
           }
         })
         .catch(function () {
           // Network failure: uncertain outcome, never blindly retry or expose raw technical err.message
-          handleUncertainOutcome(row, form, button);
+          handleUncertainOutcome(row, form, button, version);
         });
     });
   }

@@ -2,9 +2,13 @@
 $amending_schedule = $editing && !empty($amending_schedule);
 $can_amend_schedule = $editing && !empty($can_amend_schedule);
 $heading = $amending_schedule ? 'DoctorSchedulingOutcome.amendSchedule' : ($editing ? 'UI.appointmentEdit' : 'UI.appointmentNew');
+$bookingIntake = !$editing && empty($selected_patient)
+    && empty($examination_id) && empty($clinical_procedure_id)
+    && !old('examination_id') && !old('clinical_procedure_id');
 helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?>
+<?php if ($bookingIntake): ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-create-dialog.css') ?>?v=<?= esc(asset_version('assets/css/studio-create-dialog.css')) ?>"><?php endif ?>
 <?php if (!$editing): ?><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css"><?php endif ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-items.css') ?>?v=<?= esc(asset_version('assets/css/studio-items.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-care.css') ?>?v=<?= esc(asset_version('assets/css/studio-care.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
@@ -30,6 +34,9 @@ helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
 <?php endif ?>
 <?php include APPPATH.'Views/appointment/partials/studio_booking_fields.php'; ?>
 <footer class="form-actions"><a class="button secondary" href="<?= esc($back,'attr') ?>" data-form-cancel><?= esc(lang('Studio.cancel')) ?></a><?php if (!$needsSetup): ?><button class="button primary" type="submit"><?= esc(lang($amending_schedule ? 'DoctorSchedulingOutcome.amendSchedule' : ($editing ? 'UI.appointmentUpdate' : 'Studio.book'))) ?></button><?php endif ?></footer></form>
+<?php if ($bookingIntake && !$needsSetup): ?>
+    <?= view('patient/partials/studio_intake_dialog', ['studioIcon'=>$studioIcon, 'fromBooking'=>true]) ?>
+<?php endif ?>
 <?php require APPPATH . 'Views/components/form_discard_dialog.php'; ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>

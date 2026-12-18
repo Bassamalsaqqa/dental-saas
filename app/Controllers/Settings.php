@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Models\ClinicModel;
+use App\Models\ClinicUserModel;
 use App\Models\ClinicSubscriptionModel;
 use App\Models\PlatformSecretModel;
 use App\Services\ControlPlaneSubscriptionService;
@@ -14,6 +15,7 @@ use App\Services\SettingsService;
 use App\Services\PlanGuard;
 use App\Services\WhatsAppTemplateRegistryService;
 use App\Services\WhatsAppTriggerCatalog;
+use App\Services\WhatsAppClient;
 
 class Settings extends BaseController
 {
@@ -128,8 +130,20 @@ class Settings extends BaseController
 
     private function communicationsContext(int $clinicId, string $subtab): array
     {
+        if ($subtab === 'whatsapp') {
+            $policy = $this->getWhatsAppPolicySettings($clinicId);
+            $evidence = new \App\Services\WhatsAppDeliveryEvidence();
+            return ['wa' => $this->whatsAppSetup($clinicId, $policy) + [
+                'revision' => $policy['revision'],
+                'attempt' => $evidence->latestAttempt($clinicId),
+                'test' => $evidence->latestTest($clinicId),
+            ]];
+        }
         if ($subtab === 'alerts') {
-            return ['notification_settings' => $this->getNotificationSettings()];
+            return [
+                'alerts' => $this->activeAlerts(),
+                'alertFeedback' => session()->getFlashdata($this->recoveryKey('alerts')),
+            ];
         }
 
         $channelModel = new \App\Models\ClinicNotificationChannelModel();
@@ -140,13 +154,6 @@ class Settings extends BaseController
         }
         if ($subtab === 'sms') {
             return ['sms_config' => $channelModel->getConfig($clinicId, 'sms') ?? []];
-        }
-        if ($subtab === 'whatsapp') {
-            return [
-                'wa_config' => $this->normalizeWhatsAppChannelConfig($channelModel->getConfig($clinicId, 'whatsapp') ?? []),
-                'wa_policy' => $this->getWhatsAppPolicySettings($clinicId),
-                'wa_trigger_catalog' => $this->whatsAppTriggerCatalog->all(),
-            ];
         }
 
         $allChannels = $channelModel->where('clinic_id', $clinicId)->findAll();
@@ -703,7 +710,7 @@ class Settings extends BaseController
             return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'No context']);
         }
 
-        $channelType = $this->request->getPost('channel_type');
+        $channelType = strtolower(trim((string) $this->request->getPost('channel_type')));
         $configJson = $this->request->getPost('config_json');
         $action = $this->request->getPost('action'); 
 
@@ -722,6 +729,9 @@ class Settings extends BaseController
                 ]);
             }
 
+            if (!in_array($channelType, ['email', 'sms'], true)) {
+                return $this->response->setStatusCode(400)->setJSON(['success' => false]);
+            }
             $channelModel->setConfig($clinicId, $channelType, $config ?? []);
             return $this->response->setJSON(['success' => true, 'message' => 'Configuration saved']);
         }
@@ -736,13 +746,18 @@ class Settings extends BaseController
         }
 
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        $channelType = trim((string) $this->request->getPost('channel_type'));
-        
+        $channelType = strtolower(trim((string) $this->request->getPost('channel_type')));
+        if ($clinicId <= 0 || !in_array($channelType, ['email', 'sms', 'whatsapp'], true)) {
+            return $this->response->setStatusCode(400)->setJSON(['success' => false]);
+        }
+        if ($channelType === 'whatsapp') {
+            return $this->response->setJSON(['success' => true, 'config' => $this->whatsAppSetup($clinicId)]);
+        }
+
         $channelModel = new \App\Models\ClinicNotificationChannelModel();
         $config = $channelModel->getConfig($clinicId, $channelType) ?? [];
 
         if ($channelType === 'email') unset($config['smtp_pass']);
-        if ($channelType === 'whatsapp') $config = $this->normalizeWhatsAppChannelConfig($config);
 
         return $this->response->setJSON(['success' => true, 'config' => $config]);
     }
@@ -753,94 +768,66 @@ class Settings extends BaseController
             return $this->response->setStatusCode(400)->setJSON(['success' => false, 'message' => 'Invalid request.']);
         }
 
-        $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if ($clinicId <= 0) {
-            return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'Tenant context is required.']);
-        }
-
-        $channelModel = new \App\Models\ClinicNotificationChannelModel();
-        $channel = $channelModel->where('clinic_id', $clinicId)->where('channel_type', 'whatsapp')->first();
-
-        if (!$channel || empty($channel['configured_by_clinic'])) {
-            return $this->response->setJSON(['success' => false, 'message' => 'WhatsApp channel is not configured for this clinic.']);
-        }
-
-        if (empty($channel['enabled_by_superadmin'])) {
-            return $this->response->setJSON(['success' => false, 'message' => 'WhatsApp is disabled by the platform administrator.']);
-        }
-
-        if (empty($channel['validated'])) {
-            return $this->response->setJSON(['success' => false, 'message' => 'WhatsApp channel is saved but not validated yet.']);
-        }
-
-        $phoneNumberId = trim((string) ((new PlatformSecretModel())->getSecret('wa_phone_number_id') ?? ''));
-        if ($phoneNumberId === '') {
-            return $this->response->setJSON(['success' => false, 'message' => 'Phone Number ID is missing from the platform WhatsApp configuration.']);
-        }
-
-        $planGuard = new \App\Services\PlanGuard();
-        if (!$planGuard->isFeatureEnabled($clinicId, 'notifications.whatsapp.enabled', false)) {
-            return $this->response->setJSON(['success' => false, 'message' => 'Your current plan does not allow WhatsApp notifications.']);
-        }
-
-        $secretModel = new \App\Models\PlatformSecretModel();
-        $missingSecrets = [];
-        foreach (['wa_access_token', 'wa_app_secret', 'wa_verify_token'] as $secretKey) {
-            $value = $secretModel->getSecret($secretKey);
-            if (!is_string($value) || trim($value) === '') {
-                $missingSecrets[] = $secretKey;
-            }
-        }
-
-        if (!empty($missingSecrets)) {
-            return $this->response->setJSON([
-                'success' => false,
-                'message' => 'Platform secret configuration is incomplete: ' . implode(', ', $missingSecrets) . '.',
+        $clinicId = ControlPlaneSubscriptionService::positiveId(session('active_clinic_id'));
+        if ($clinicId <= 0 || $this->request->getPost('rendered_clinic_id') !== (string) $clinicId) {
+            return $this->response->setStatusCode($clinicId <= 0 ? 403 : 409)->setJSON([
+                'success' => false, 'message' => lang('UI.settingsClinicChanged'),
             ]);
         }
 
-        return $this->response->setJSON(['success' => true, 'message' => 'WhatsApp channel is ready for dispatch and signed webhooks.']);
+        $setup = $this->whatsAppSetup($clinicId);
+        return $this->response->setJSON([
+            'success' => in_array($setup['state'], ['checked', 'off'], true),
+            'message' => lang('Studio.wa_' . $setup['state']) . ' ' . lang('Studio.wa_local'),
+        ]);
     }
 
     public function updateWhatsAppAutomationSettings()
     {
-        $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if ($clinicId <= 0) {
-            return redirect()->back()->with('error', 'Clinic context required.');
+        if ($stale = $this->staleForm('whatsapp')) {
+            return $stale;
         }
-
+        $clinicId = (int) session('active_clinic_id');
         $policyModel = new WhatsAppTenantPolicyModel();
-        $existing = $policyModel->withoutTenantScope()->where('clinic_id', $clinicId)->first() ?? [];
-        $defaults = $this->getDefaultWhatsAppTriggerToggles();
+        $policy = $this->getWhatsAppPolicySettings($clinicId);
         $input = $this->request->getPost('trigger_toggles');
-        $input = is_array($input) ? $input : [];
-
-        $toggles = [];
-        foreach (array_keys($defaults) as $key) {
-            $toggles[$key] = !empty($input[$key]) ? 1 : 0;
+        $toggles = $policy['trigger_toggles_json'];
+        $defaults = $this->getDefaultWhatsAppTriggerToggles();
+        $blocked = static fn () => redirect()->to('/settings?tab=whatsapp')->with('error', lang('Studio.wa_review'));
+        if ($this->request->getPost('workflow_revision') !== $policy['revision']
+            || !is_array($input) || !$input || array_diff_key($input, $defaults)) {
+            return $blocked();
         }
 
-        $payload = [
-            'clinic_id' => $clinicId,
-            'daily_limit' => (int) ($existing['daily_limit'] ?? 50),
-            'monthly_limit' => (int) ($existing['monthly_limit'] ?? 1000),
-            'per_patient_daily_limit' => (int) ($existing['per_patient_daily_limit'] ?? 3),
-            'per_hour_limit' => (int) ($existing['per_hour_limit'] ?? 20),
-            'suspended' => (int) ($existing['suspended'] ?? 0),
-            'suspended_reason' => $existing['suspended_reason'] ?? null,
-            'reminder_lead_time_minutes' => (int) ($existing['reminder_lead_time_minutes'] ?? 1440),
-            'trigger_toggles_json' => json_encode($toggles, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        ];
-
-        if (!empty($existing['id'])) {
-            $saved = $policyModel->withoutTenantScope()->update((int) $existing['id'], $payload);
-        } else {
-            $saved = $policyModel->withoutTenantScope()->insert($payload);
+        // Recheck only new opt-ins. A manager can always turn off a saved preference.
+        $setup = null;
+        foreach ($input as $key => $value) {
+            if (!in_array($value, ['0', '1'], true)) {
+                return $blocked();
+            }
+            if ($value === '1' && (int) $toggles[$key] !== 1) {
+                $setup ??= $this->whatsAppSetup($clinicId, $policy);
+                if (empty($setup['workflows'][$key]['available'])) {
+                    return $blocked();
+                }
+            }
+            $toggles[$key] = (int) $value;
         }
 
-        if (!$saved) {
-            return redirect()->to('/settings?tab=whatsapp')
-                ->with('error', 'Failed to update WhatsApp automation settings.');
+        if ($toggles !== $policy['trigger_toggles_json']) {
+            $payload = ['trigger_toggles_json' => json_encode($toggles, JSON_THROW_ON_ERROR)];
+            try {
+                // A concurrent first insert loses on the unique clinic key. Never upsert over it.
+                $saved = empty($policy['id'])
+                    ? $policyModel->insert(['clinic_id' => $clinicId] + $payload)
+                    : $policyModel->replaceTriggersIfCurrent($clinicId, (int) $policy['id'],
+                        $policy['originalTriggers'], $payload['trigger_toggles_json']);
+            } catch (\CodeIgniter\Database\Exceptions\DatabaseException) {
+                return $blocked();
+            }
+            if (!$saved) {
+                return $blocked();
+            }
         }
 
         return redirect()->to('/settings?tab=whatsapp')
@@ -849,23 +836,37 @@ class Settings extends BaseController
 
     public function updateNotifications()
     {
-        $userId = session()->get('user_id');
-        $clinicId = session()->get('active_clinic_id');
-        
-        $prefs = $this->request->getPost('preferences');
-        if (!is_array($prefs)) $prefs = [];
-
-        $clinicUserModel = new \App\Models\ClinicUserModel();
-        $membership = $clinicUserModel->where('user_id', $userId)
-                                      ->where('clinic_id', $clinicId)
-                                      ->first();
-        
-        if ($membership) {
-            $clinicUserModel->update($membership['id'], ['preferences' => json_encode($prefs)]);
-            return redirect()->to('/settings?tab=alerts')->with('success', lang('Studio.noticePreferencesSaved'));
+        if ($redirect = $this->staleForm('alerts')) {
+            return $redirect;
+        }
+        $back = redirect()->to('/settings?tab=alerts');
+        $user = ControlPlaneSubscriptionService::positiveId(session('user_id'));
+        $clinic = ControlPlaneSubscriptionService::positiveId(session('active_clinic_id'));
+        $alerts = $this->activeAlerts();
+        if (!$alerts || $this->request->getPost('rendered_membership_id') !== (string) $alerts['id']
+            || !$this->hasPermission('settings', 'edit')) {
+            return $back->with('error', lang('Studio.alertUnavailable'));
         }
 
-        return redirect()->back()->with('error', 'Membership not found');
+        $input = $this->request->getPost('preferences');
+        if (!is_array($input) || count($input) !== count(ClinicUserModel::ALERT_DEFAULTS)) {
+            return $back->with('error', lang('Studio.alertInvalid'));
+        }
+        $values = [];
+        foreach (ClinicUserModel::ALERT_DEFAULTS as $key => $default) {
+            if (!in_array($input[$key] ?? null, ['0', '1'], true)) {
+                return $back->with('error', lang('Studio.alertInvalid'));
+            }
+            $values[$key] = (int) $input[$key];
+        }
+        try {
+            $saved = (new ClinicUserModel())->saveActiveAlerts($user, $clinic, $alerts['id'], $values);
+        } catch (\Throwable) {
+            $saved = false;
+        }
+        return $back->with($this->recoveryKey('alerts'), [
+            'membership' => $alerts['id'], 'saved' => $saved, 'values' => $values,
+        ]);
     }
 
     public function createBackup()
@@ -919,18 +920,71 @@ class Settings extends BaseController
         return redirect()->to('/settings?tab=system')->with('error', 'Security settings are not managed from a dedicated tenant section yet.');
     }
 
-    private function normalizeWhatsAppChannelConfig(array $config): array
+    /** Local evidence only. Never return provider values, template details or policy records. */
+    private function whatsAppSetup(int $clinicId, ?array $policy = null): array
     {
-        $globalConfig = $this->whatsAppTemplateRegistry->getGlobalConfig();
-        $platformPhoneNumberId = trim((string) ((new PlatformSecretModel())->getSecret('wa_phone_number_id') ?? ''));
-        return [
-            'phone_number_id' => $platformPhoneNumberId,
-            'api_version' => trim((string) ($config['api_version'] ?? $config['graph_api_version'] ?? '')),
-            'fallback_template' => $globalConfig['fallback_template'],
-            'trigger_templates' => $globalConfig['trigger_templates'],
-            'global_trigger_toggles' => $globalConfig['trigger_toggles'],
-            'managed_by_control_plane' => true,
-        ];
+        $policy ??= $this->getWhatsAppPolicySettings($clinicId);
+        $channels = new \App\Models\ClinicNotificationChannelModel();
+        $channel = $channels->where('clinic_id', $clinicId)->where('channel_type', 'whatsapp')->first();
+        $config = $channels->getConfig($clinicId, 'whatsapp');
+        $secrets = new PlatformSecretModel();
+        $clinic = WhatsAppClient::clinicSenderId(is_array($config) ? $config : []);
+        $platform = trim((string) $secrets->getSecret('wa_phone_number_id'));
+        $sender = match (true) {
+            !is_array($config) || !$config => 'missing',
+            $clinic === '' => $platform === '' ? 'missing' : 'platform',
+            $platform === $clinic => 'platform',
+            $platform !== '' => 'fallback',
+            default => 'clinic',
+        };
+        $configured = (string) ($channel['configured_by_clinic'] ?? '') === '1' && $sender !== 'missing';
+        foreach (['wa_access_token', 'wa_app_secret', 'wa_verify_token'] as $key) {
+            $configured = $configured && trim((string) $secrets->getSecret($key)) !== '';
+        }
+        $validated = (string) ($channel['validated'] ?? '') === '1';
+        $state = match (true) {
+            !$channel => 'setup',
+            !empty($policy['suspended']), (string) ($channel['enabled_by_superadmin'] ?? '') !== '1' => 'paused',
+            !(new PlanGuard())->allowsWhatsAppSetup($clinicId) => 'plan',
+            !$configured => 'setup',
+            !$validated => 'validation',
+            !self::hasSendingPolicy($policy) => 'limits',
+            default => 'checked',
+        };
+
+        $workflows = [];
+        foreach ($this->whatsAppTemplateRegistry->getTriggerReadiness() as $key => $check) {
+            $workflows[$key] = [
+                'selected' => (int) $policy['trigger_toggles_json'][$key] === 1,
+                'available' => $state === 'checked' && $check['enabled'] && $check['ready'],
+            ];
+        }
+        if ($state === 'checked') {
+            $available = array_filter($workflows, static fn ($workflow) => $workflow['available']);
+            if (!$available) {
+                $state = 'restricted';
+            } elseif (!in_array(true, array_column($available, 'selected'), true)) {
+                $state = 'off';
+            }
+        }
+        return compact('sender', 'configured', 'validated', 'state', 'workflows');
+    }
+
+    /** Policy prerequisites only. Actual capacity is checked at admission against the database clock. */
+    private static function hasSendingPolicy(array $policy): bool
+    {
+        $stamp = $policy['quota_history_verified_at'] ?? '';
+        $utc = new \DateTimeZone('UTC');
+        $verified = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s.u', $stamp, $utc);
+        if (!$verified || $verified->format('Y-m-d H:i:s.u') !== $stamp || $verified > new \DateTimeImmutable('now', $utc)) {
+            return false;
+        }
+        foreach (['per_hour_limit', 'daily_limit', 'monthly_limit', 'per_patient_daily_limit'] as $key) {
+            if (!ctype_digit((string) ($policy[$key] ?? '')) || (int) $policy[$key] < 1) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private function getSettings()
@@ -957,27 +1011,19 @@ class Settings extends BaseController
         ];
     }
 
-    private function getNotificationSettings()
+    private function activeAlerts(): ?array
     {
-        $userId = session()->get('user_id');
-        $clinicId = session()->get('active_clinic_id');
-        
-        $clinicUserModel = new \App\Models\ClinicUserModel();
-        $membership = $clinicUserModel->where('user_id', $userId)
-                                      ->where('clinic_id', $clinicId)
-                                      ->first();
-        
-        $defaults = [
-            'email_notifications' => 1,
-            'sms_notifications' => 0,
-            'appointment_created' => 1,
-            'low_stock_alerts' => 1,
-        ];
-
-        if ($membership && !empty($membership['preferences'])) {
-            return array_merge($defaults, json_decode($membership['preferences'], true));
+        if (session('global_mode') || session('is_impersonating') || session('impersonated_clinic_id')) {
+            return null;
         }
-        return $defaults;
+        try {
+            return (new ClinicUserModel())->activeAlerts(
+                ControlPlaneSubscriptionService::positiveId(session('user_id')),
+                ControlPlaneSubscriptionService::positiveId(session('active_clinic_id'))
+            );
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     private function getDefaultWhatsAppTriggerToggles(): array
@@ -987,27 +1033,17 @@ class Settings extends BaseController
 
     private function getWhatsAppPolicySettings(int $clinicId): array
     {
-        $defaults = [
-            'daily_limit' => 50,
-            'monthly_limit' => 1000,
-            'per_patient_daily_limit' => 3,
-            'per_hour_limit' => 20,
-            'suspended' => 0,
-            'suspended_reason' => null,
-            'reminder_lead_time_minutes' => 1440,
-            'trigger_toggles_json' => $this->getDefaultWhatsAppTriggerToggles(),
-        ];
-
         $policy = (new WhatsAppTenantPolicyModel())
-            ->withoutTenantScope()
             ->where('clinic_id', $clinicId)
             ->first();
 
         if (!is_array($policy)) {
-            return $defaults;
+            $policy = [];
         }
 
         $triggers = $policy['trigger_toggles_json'] ?? null;
+        $policy['originalTriggers'] = $triggers;
+        $policy['revision'] = hash('sha256', serialize([$clinicId, $policy['id'] ?? null, $triggers]));
         if (is_string($triggers)) {
             $triggers = json_decode($triggers, true);
         }
@@ -1015,7 +1051,7 @@ class Settings extends BaseController
             $triggers = [];
         }
 
-        return array_merge($defaults, $policy, [
+        return array_merge($policy, [
             'trigger_toggles_json' => array_merge($this->getDefaultWhatsAppTriggerToggles(), $triggers),
         ]);
     }

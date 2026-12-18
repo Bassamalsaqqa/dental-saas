@@ -332,6 +332,12 @@ class FileController extends BaseController
                 if (!$this->permissionService->hasPermission($userId, 'finance', 'export')) {
                     return $this->failForbidden('You do not have permission to access financial exports.');
                 }
+                if (in_array($purpose, ['finance_export', 'finance_ledger_export'], true)) {
+                    $guard = new \App\Services\PlanGuard();
+                    if (!$guard->canExportFinanceCsv($clinicId)) {
+                        throw new PageNotFoundException('File not found');
+                    }
+                }
             } else {
                 throw new PageNotFoundException('File not found');
             }

@@ -61,6 +61,13 @@
         'profile' => lang('UI.profileMenu'),
     ];
 
+    $layoutQuickCreateUri = trim(uri_string(), '/');
+    $layoutRendersQuickCreateModals = (
+        (has_permission('patients', 'create') && !in_array($layoutQuickCreateUri, ['patient', 'patients', 'patient/create', 'patients/create'], true) && !preg_match('#^patients?/\d+/edit$#', $layoutQuickCreateUri))
+        || (has_permission('appointments', 'create') && !in_array($layoutQuickCreateUri, ['appointment', 'appointments', 'appointment/create', 'appointments/create'], true) && !preg_match('#^examinations?/\d+$#', $layoutQuickCreateUri))
+        || (has_permission('examinations', 'create') && !in_array($layoutQuickCreateUri, ['examination', 'examinations', 'examination/create', 'examinations/create'], true))
+    );
+    $layoutUsesSelect2 = !empty($loadSelect2) || $layoutRendersQuickCreateModals;
     $resolvedPageTitle = $explicitTitleMap[$rawPageTitle] ?? ($routeTitleMap[$segment1] ?? $rawPageTitle);
 ?>
 <html lang="<?= esc($locale ?? 'en') ?>" dir="<?= !empty($is_rtl) ? 'rtl' : 'ltr' ?>" translate="no">
@@ -75,9 +82,11 @@
     <link rel="stylesheet" href="<?= base_url('assets/css/tailwind.css') ?>?v=<?= esc(asset_version('assets/css/tailwind.css')) ?>">
     <link rel="stylesheet" href="<?= base_url('assets/css/app-drawer.css') ?>?v=<?= esc(asset_version('assets/css/app-drawer.css')) ?>">
     <link rel="stylesheet" href="<?= base_url('assets/vendor/fontawesome/css/all.min.css') ?>?v=<?= esc(asset_version('assets/vendor/fontawesome/css/all.min.css')) ?>">
+    <?php if ($layoutUsesSelect2): ?>
     <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
     <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+    <?php endif; ?>
     <meta name="description" content="Professional dental management system with comprehensive patient care, examination tracking, and appointment scheduling.">
     <meta name="theme-color" content="#0284c7">
     <meta name="csrf-name" content="<?= csrf_token() ?>">
@@ -1317,14 +1326,6 @@
         </main>
     </div>
 
-    <?php
-    $layoutQuickCreateUri = trim(uri_string(), '/');
-    $layoutRendersQuickCreateModals = (
-        (has_permission('patients', 'create') && !in_array($layoutQuickCreateUri, ['patient', 'patients', 'patient/create', 'patients/create'], true) && !preg_match('#^patients?/\d+/edit$#', $layoutQuickCreateUri))
-        || (has_permission('appointments', 'create') && !in_array($layoutQuickCreateUri, ['appointment', 'appointments', 'appointment/create', 'appointments/create'], true) && !preg_match('#^examinations?/\d+$#', $layoutQuickCreateUri))
-        || (has_permission('examinations', 'create') && !in_array($layoutQuickCreateUri, ['examination', 'examinations', 'examination/create', 'examinations/create'], true))
-    );
-    ?>
     <?php if ($layoutRendersQuickCreateModals): ?>
         <?= view('components/global_quick_create_modals', ['is_rtl' => !empty($is_rtl)]) ?>
     <?php endif; ?>
@@ -2777,7 +2778,7 @@
 </script>
 
 <!-- Select2 Initialization - Only load on pages that need it -->
-<?php if ((isset($loadSelect2) && $loadSelect2) || !empty($layoutRendersQuickCreateModals)): ?>
+<?php if ($layoutUsesSelect2): ?>
 <script src="<?= base_url('assets/js/search-recovery.js') ?>?v=<?= esc(asset_version('assets/js/search-recovery.js')) ?>"></script>
 <script src="<?= base_url('assets/js/select2-init.js') ?>?v=<?= esc(asset_version('assets/js/select2-init.js')) ?>"></script>
 <?php endif; ?>

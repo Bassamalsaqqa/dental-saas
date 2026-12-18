@@ -3,6 +3,7 @@
 namespace App\Controllers\ControlPlane;
 
 use App\Controllers\BaseController;
+use App\Services\WhatsAppOptOutText;
 use App\Models\ClinicNotificationChannelModel;
 use App\Models\NotificationAttemptModel;
 use App\Models\PlatformSecretModel;
@@ -420,19 +421,28 @@ class WhatsApp extends BaseController
         $items = [];
 
         foreach ($rows as $row) {
-            $payload = $this->decodeJson((string) ($row['payload_json'] ?? ''));
-            $summary = $this->summarizeWebhookEvent((string) ($row['event_type'] ?? ''), $payload);
-            $timestamps = $this->formatTimeline((string) ($row['processed_at'] ?? ''));
+            $type = strtolower((string) ($row['event_type'] ?? ''));
+            $kind = match (true) {
+                str_starts_with($type, 'status:') => 'StatusEvent',
+                str_starts_with($type, 'message:') => 'MessageEvent',
+                in_array($type, ['identity:user_id_update', 'user_id_update'], true) => 'IdentityEvent',
+                default => 'OtherEvent',
+            };
+            if (in_array($type, WhatsAppOptOutText::EVENT_TYPES, true)) {
+                $payload = $this->decodeJson((string) ($row['payload_json'] ?? ''));
+                // entry and change may also contain unrelated messages.
+                $message = array_key_exists('message', $payload) ? $payload['message'] : $payload;
+                $body = $message['text']['body'] ?? null;
+                if (WhatsAppOptOutText::matches($body)) {
+                    $kind = 'VerifyStop';
+                }
+            }
 
+            $time = (string) ($row['processed_at'] ?? '');
             $items[] = [
                 'id' => (int) ($row['id'] ?? 0),
-                'event_type' => (string) ($row['event_type'] ?? 'unknown'),
-                'summary' => $summary,
-                'processed_at' => (string) ($row['processed_at'] ?? ''),
-                'processed_label' => $timestamps['date_time'],
-                'processed_relative' => $timestamps['relative'],
-                'payload_json' => (string) ($row['payload_json'] ?? '{}'),
-                'payload_pretty' => json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'kind' => $kind,
+                'time' => preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/D', $time) ? $time : null,
             ];
         }
 
@@ -677,46 +687,6 @@ class WhatsApp extends BaseController
             'kind' => 'none',
             'title' => '',
             'detail' => '',
-        ];
-    }
-
-    private function summarizeWebhookEvent(string $eventType, array $payload): array
-    {
-        $normalizedType = strtolower($eventType);
-
-        if (str_starts_with($normalizedType, 'status:')) {
-            $errors = $payload['errors'][0] ?? [];
-            return [
-                'title' => ucfirst(substr($eventType, 7)) . ' webhook',
-                'detail' => trim((string) ($errors['title'] ?? $errors['message'] ?? 'Delivery status update received from Meta.')),
-                'code' => (string) ($errors['code'] ?? ''),
-                'subject' => (string) ($payload['recipient_id'] ?? $payload['to'] ?? ''),
-            ];
-        }
-
-        if ($normalizedType === 'message:inbound') {
-            return [
-                'title' => 'Inbound message',
-                'detail' => mb_strimwidth((string) ($payload['text']['body'] ?? 'Inbound WhatsApp message received.'), 0, 120, '...'),
-                'code' => '',
-                'subject' => (string) ($payload['from'] ?? $payload['wa_id'] ?? ''),
-            ];
-        }
-
-        if ($normalizedType === 'user_id_update') {
-            return [
-                'title' => 'Identity update',
-                'detail' => 'Meta sent a BSUID / parent BSUID update for an existing WhatsApp contact.',
-                'code' => '',
-                'subject' => (string) ($payload['user_id'] ?? $payload['parent_user_id'] ?? ''),
-            ];
-        }
-
-        return [
-            'title' => ucfirst(str_replace(':', ' ', $eventType)),
-            'detail' => 'Webhook event stored for audit and replay.',
-            'code' => '',
-            'subject' => '',
         ];
     }
 

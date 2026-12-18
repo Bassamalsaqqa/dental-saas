@@ -16,21 +16,31 @@ foreach (($today_routing['groups'] ?? []) as $rows) {
 usort($studioVisits, static fn($a, $b) => strcmp((string)($a['appointment_time'] ?? ''), (string)($b['appointment_time'] ?? '')));
 
 $studioUpcoming = $upcoming_appointments ?? [];
-$studioInitialTab = empty($studioVisits) && !empty($studioUpcoming) ? 'upcoming' : 'today';
+$studioCompleted = (int) ($today_routing['completed_count'] ?? 0);
+$studioCompletedOnly = !$studioVisits && $studioCompleted > 0;
+$studioCanViewPatients = $v4Can('patients', 'view');
+$studioCanBook = $v4Can('appointments', 'create');
+$studioInitialTab = !$studioCompletedOnly && empty($studioVisits) && !empty($studioUpcoming) ? 'upcoming' : 'today';
 $studioCanVisits = !empty($can_route_appointments);
 $studioCanEditVisits = $studioCanVisits && $v4Can('appointments', 'edit');
 
 $studioStageLabels = [
-    'scheduled' => 'appointmentStageScheduled',
-    'confirmed' => 'appointmentStageConfirmed',
-    'arrived'   => 'appointmentStageArrived',
-    'ready'     => 'appointmentStageReady',
-    'in_chair'  => 'appointmentStageInChair',
-    'checkout'  => 'appointmentStageCheckout',
-    'completed' => 'appointmentStageCompleted',
-    'cancelled' => 'appointmentStageCancelled',
-    'no_show'   => 'appointmentStageNoShow'
+    'scheduled' => lang('UI.appointmentStageScheduled'),
+    'confirmed' => lang('UI.appointmentStageConfirmed'),
+    'arrived'   => lang('UI.appointmentStageArrived'),
+    'ready'     => lang('UI.appointmentStageReady'),
+    'in_chair'  => lang('UI.appointmentStageInChair'),
+    'checkout'  => lang('UI.appointmentStageCheckout'),
+    'completed' => lang('UI.appointmentStageCompleted'),
+    'cancelled' => lang('UI.appointmentStageCancelled'),
+    'no_show'   => lang('UI.appointmentStageNoShow')
 ];
+
+$studioActionArrival = lang('UI.appointmentActionArrival');
+$studioActionReady = lang('UI.appointmentActionReady');
+$studioActionStartVisit = lang('UI.appointmentActionStartVisit');
+$studioActionReadyForReception = lang('UI.appointmentActionReadyForReception');
+$studioActionView = lang('UI.appointmentActionView');
 
 $waitingStages = ['arrived', 'ready'];
 
@@ -56,7 +66,7 @@ $studioAccepted = $accepted_treatment_queue ?? [];
           <span><?= esc(lang('Studio.register')) ?></span>
         </a>
       <?php endif ?>
-      <?php if ($v4Can('appointments', 'create')): ?>
+      <?php if ($studioCanBook): ?>
         <a class="dashboard-btn-primary button primary" data-booking-create-open href="<?= base_url('appointment/create?return_to=dashboard') ?>">
           <?= $studioIcon('calendar') ?>
           <span><?= esc(lang('Studio.book')) ?></span>
@@ -93,7 +103,7 @@ $studioAccepted = $accepted_treatment_queue ?? [];
         <div class="dashboard-tabs" role="tablist" aria-label="<?= esc(lang('Studio.day')) ?>">
           <button type="button" id="tab-today" class="dashboard-tab-btn" role="tab" data-tab="today" aria-controls="panel-today" aria-selected="<?= $studioInitialTab === 'today' ? 'true' : 'false' ?>">
             <span><?= esc(lang('Studio.todayTab')) ?></span>
-            <span class="dashboard-tab-badge" id="count-tab-today"><?= count($studioVisits) ?></span>
+            <span class="dashboard-tab-badge" id="count-tab-today"><?= $studioCompletedOnly ? $studioCompleted : count($studioVisits) ?></span>
           </button>
           <button type="button" id="tab-upcoming" class="dashboard-tab-btn" role="tab" data-tab="upcoming" aria-controls="panel-upcoming" aria-selected="<?= $studioInitialTab === 'upcoming' ? 'true' : 'false' ?>">
             <span><?= esc(lang('Studio.upcoming')) ?></span>
@@ -101,7 +111,7 @@ $studioAccepted = $accepted_treatment_queue ?? [];
           </button>
         </div>
 
-        <div class="visit-filters-bar" role="toolbar" aria-label="<?= esc(lang('Studio.filtered')) ?>">
+        <div class="visit-filters-bar" role="toolbar" <?= $countAll === 0 ? 'hidden' : '' ?> aria-label="<?= esc(lang('Studio.filtered')) ?>">
           <div class="filter-group" role="radiogroup" aria-label="<?= esc(lang('Studio.filtered')) ?>">
             <button type="button" class="filter-btn active" data-filter="all" role="radio" aria-checked="true">
               <span><?= esc(lang('Studio.all')) ?></span>
@@ -124,10 +134,10 @@ $studioAccepted = $accepted_treatment_queue ?? [];
           <select id="visit-filter" class="sr-only" aria-label="<?= esc(lang('Studio.filtered')) ?>">
             <option value="all"><?= esc(lang('Studio.all')) ?></option>
             <option value="waiting"><?= esc(lang('Studio.lane_waiting')) ?></option>
-            <option value="in_chair"><?= esc(lang('UI.appointmentStageInChair')) ?></option>
+            <option value="in_chair"><?= esc($studioStageLabels['in_chair']) ?></option>
             <option value="other"><?= esc(lang('Finance.other')) ?></option>
             <?php foreach ($studioStageLabels as $status => $label): ?>
-              <option value="<?= esc($status) ?>"><?= esc(lang('UI.'.$label)) ?></option>
+              <option value="<?= esc($status) ?>"><?= esc($label) ?></option>
             <?php endforeach; ?>
           </select>
         </div>
@@ -139,9 +149,16 @@ $studioAccepted = $accepted_treatment_queue ?? [];
           <?php if (!$rows): ?>
             <div class="empty-agenda">
               <div class="empty-calendar-icon"><?= $studioIcon('calendar') ?></div>
-              <h3><?= esc(lang('Studio.'.($tab === 'today' ? 'noToday' : 'noUpcoming'))) ?></h3>
-              <p><?= esc(lang('Studio.'.($tab === 'today' ? 'noTodayHelp' : 'noUpcomingHelp'))) ?></p>
-              <?php if ($v4Can('appointments', 'create')): ?>
+              <?php if ($tab === 'today' && $studioCompletedOnly): ?>
+                <h3><?= esc(lang('Studio.todayFinished')) ?></h3>
+                <p><?= esc(lang('Studio.todayCompletedCount', ['count' => $studioCompleted])) ?></p>
+              <?php elseif ($tab === 'today' && !$studioCanBook): ?>
+                <h3><?= esc(lang('Studio.todayNoBookings')) ?></h3>
+              <?php else: ?>
+                <h3><?= esc(lang('Studio.'.($tab === 'today' ? 'noToday' : 'noUpcoming'))) ?></h3>
+                <p><?= esc(lang('Studio.'.($tab === 'today' ? 'noTodayHelp' : 'noUpcomingHelp'))) ?></p>
+              <?php endif; ?>
+              <?php if ($studioCanBook): ?>
                 <a class="dashboard-btn-secondary button secondary" href="<?= base_url('appointment/create') ?>">
                   <?= $studioIcon('plus') ?>
                   <span><?= esc(lang('Studio.book')) ?></span>
@@ -149,6 +166,9 @@ $studioAccepted = $accepted_treatment_queue ?? [];
               <?php endif; ?>
             </div>
           <?php else: ?>
+            <?php if ($tab === 'today'): ?>
+              <div id="visit-handoff" class="form-notice" role="status" aria-atomic="true" hidden></div>
+            <?php endif; ?>
             <!-- Single Accessible Visit Deck: Desktop aligned rows -> Mobile flat cards -->
             <div class="visit-deck visit-table-scroll grid-scroll" tabindex="0" role="region" aria-label="<?= esc(lang('Studio.visits'), 'attr') ?>">
               <!-- Desktop Column Headers -->
@@ -201,7 +221,7 @@ $studioAccepted = $accepted_treatment_queue ?? [];
 
                     <!-- Column 2: Patient Identity -->
                     <div class="visit-col visit-col-identity visit-card-identity">
-                      <a class="visit-person" href="<?= esc(workflow_context_url('patient/'.$patientId, 'dashboard')) ?>">
+                      <a class="visit-person" href="<?= esc(workflow_context_url($studioCanViewPatients && $patientId > 0 ? 'patient/'.$patientId : 'appointment/'.$visitId, 'dashboard'), 'attr') ?>">
                         <span class="patient-avatar avatar-tone-<?= $i % 4 ?>"><?= esc($studioInitials($name)) ?></span>
                         <span class="patient-info">
                           <strong class="patient-name"><?= esc($name ?: lang('UI.patientUnknown')) ?></strong>
@@ -225,7 +245,7 @@ $studioAccepted = $accepted_treatment_queue ?? [];
                     <div class="visit-col visit-col-status visit-card-status-wrap">
                       <span class="status-badge status-<?= esc($stage, 'attr') ?>">
                         <span></span>
-                        <span class="status-badge-text"><?= esc(lang('UI.'.($studioStageLabels[$stage] ?? 'appointmentStageScheduled'))) ?></span>
+                        <span class="status-badge-text"><?= esc($studioStageLabels[$stage] ?? $studioStageLabels['scheduled']) ?></span>
                       </span>
                     </div>
                   </div>
@@ -246,14 +266,14 @@ $studioAccepted = $accepted_treatment_queue ?? [];
                               <input type="hidden" name="status" value="checkout">
                               <input type="hidden" name="expected_status" value="in_chair">
                               <input type="hidden" name="return_to" value="dashboard">
-                              <button type="submit" class="button primary transition-btn" aria-label="<?= esc(lang('UI.appointmentActionReadyForReception').($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                                <?= esc(lang('UI.appointmentActionReadyForReception')) ?>
+                              <button type="submit" class="button primary transition-btn" aria-label="<?= esc($studioActionReadyForReception.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
+                                <?= esc($studioActionReadyForReception) ?>
                               </button>
                             </form>
                           <?php endif; ?>
                           <?php if (!$hasEncounterAction): ?>
-                            <a class="button secondary" href="<?= esc(workflow_context_url('appointment/'.$visitId, 'dashboard')) ?>" aria-label="<?= esc(lang('UI.appointmentActionView').($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                              <?= esc(lang('UI.appointmentActionView')) ?>
+                            <a class="button secondary" href="<?= esc(workflow_context_url('appointment/'.$visitId, 'dashboard')) ?>" aria-label="<?= esc($studioActionView.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
+                              <?= esc($studioActionView) ?>
                             </a>
                           <?php endif; ?>
                         <?php elseif ($studioCanEditVisits): ?>
@@ -263,8 +283,8 @@ $studioAccepted = $accepted_treatment_queue ?? [];
                               <input type="hidden" name="status" value="arrived">
                               <input type="hidden" name="expected_status" value="<?= esc($stage, 'attr') ?>">
                               <input type="hidden" name="return_to" value="dashboard">
-                              <button type="submit" class="button primary transition-btn" aria-label="<?= esc(lang('UI.appointmentActionArrival').($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                                <?= esc(lang('UI.appointmentActionArrival')) ?>
+                              <button type="submit" class="button primary transition-btn" aria-label="<?= esc($studioActionArrival.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
+                                <?= esc($studioActionArrival) ?>
                               </button>
                             </form>
                           <?php elseif ($stage === 'arrived'): ?>
@@ -273,8 +293,8 @@ $studioAccepted = $accepted_treatment_queue ?? [];
                               <input type="hidden" name="status" value="ready">
                               <input type="hidden" name="expected_status" value="arrived">
                               <input type="hidden" name="return_to" value="dashboard">
-                              <button type="submit" class="button secondary transition-btn" aria-label="<?= esc(lang('UI.appointmentActionReady').($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                                <?= esc(lang('UI.appointmentActionReady')) ?>
+                              <button type="submit" class="button secondary transition-btn" aria-label="<?= esc($studioActionReady.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
+                                <?= esc($studioActionReady) ?>
                               </button>
                             </form>
                           <?php elseif ($stage === 'ready'): ?>
@@ -283,23 +303,23 @@ $studioAccepted = $accepted_treatment_queue ?? [];
                               <input type="hidden" name="status" value="in_chair">
                               <input type="hidden" name="expected_status" value="ready">
                               <input type="hidden" name="return_to" value="dashboard">
-                              <button type="submit" class="button primary transition-btn" aria-label="<?= esc(lang('UI.appointmentActionStartVisit').($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                                <?= esc(lang('UI.appointmentActionStartVisit')) ?>
+                              <button type="submit" class="button primary transition-btn" aria-label="<?= esc($studioActionStartVisit.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
+                                <?= esc($studioActionStartVisit) ?>
                               </button>
                             </form>
                           <?php else: ?>
-                            <a class="button secondary" href="<?= esc(workflow_context_url('appointment/'.$visitId, 'dashboard')) ?>" aria-label="<?= esc(lang('UI.appointmentActionView').($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                              <?= esc(lang('UI.appointmentActionView')) ?>
+                            <a class="button secondary" href="<?= esc(workflow_context_url('appointment/'.$visitId, 'dashboard')) ?>" aria-label="<?= esc($studioActionView.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
+                              <?= esc($studioActionView) ?>
                             </a>
                           <?php endif; ?>
                         <?php else: ?>
-                          <a class="button secondary" href="<?= esc(workflow_context_url('appointment/'.$visitId, 'dashboard')) ?>" aria-label="<?= esc(lang('UI.appointmentActionView').($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                            <?= esc(lang('UI.appointmentActionView')) ?>
+                          <a class="button secondary" href="<?= esc(workflow_context_url('appointment/'.$visitId, 'dashboard')) ?>" aria-label="<?= esc($studioActionView.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
+                            <?= esc($studioActionView) ?>
                           </a>
                         <?php endif; ?>
                       <?php else: ?>
-                        <a class="button secondary" href="<?= esc(workflow_context_url('appointment/'.$visitId, 'dashboard')) ?>" aria-label="<?= esc(lang('UI.appointmentActionView').($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                          <?= esc(lang('UI.appointmentActionView')) ?>
+                        <a class="button secondary" href="<?= esc(workflow_context_url('appointment/'.$visitId, 'dashboard')) ?>" aria-label="<?= esc($studioActionView.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
+                          <?= esc($studioActionView) ?>
                         </a>
                       <?php endif; ?>
                     </div>
@@ -378,7 +398,7 @@ $studioAccepted = $accepted_treatment_queue ?? [];
       </section>
 
       <!-- Recent Patients Access (Preserved context and permissions) -->
-      <?php if ($v4Can('patients', 'view')): ?>
+      <?php if ($studioCanViewPatients): ?>
         <section class="recent-patients-card" aria-labelledby="recent-title">
           <div class="recent-patients-header">
             <h3 id="recent-title" class="recent-patients-title"><?= esc(lang('Studio.recent')) ?></h3>
@@ -409,18 +429,20 @@ $studioAccepted = $accepted_treatment_queue ?? [];
 <?php if ($v4Can('patients', 'create')): ?>
   <?= view('patient/partials/studio_intake_dialog', ['studioIcon' => $studioIcon, 'intakeReturn' => 'dashboard', 'studioCanCreatePatient' => true]) ?>
 <?php endif ?>
-<?php if ($v4Can('appointments', 'create')): ?>
-  <?= view('appointment/partials/studio_create_dialog', array_merge($this->getData(), ['studioIcon' => $studioIcon, 'bookingReturnTo' => 'dashboard', 'studioCanCreateAppointment' => true])) ?>
+<?php if ($studioCanBook): ?>
+  <?= view('appointment/partials/studio_create_dialog', array_merge($this->getData(), ['studioIcon' => $studioIcon, 'bookingReturnTo' => 'dashboard', 'studioCanCreateAppointment' => true, 'hasPatientIntake' => $v4Can('patients', 'create')])) ?>
 <?php endif ?>
 <?= $this->endSection() ?>
 
 <?= $this->section('scripts') ?>
 <div id="today-transitions-config" hidden
-  data-action-arrival="<?= esc(lang('UI.appointmentActionArrival'), 'attr') ?>"
-  data-action-ready="<?= esc(lang('UI.appointmentActionReady'), 'attr') ?>"
-  data-action-start-visit="<?= esc(lang('UI.appointmentActionStartVisit'), 'attr') ?>"
-  data-action-ready-for-reception="<?= esc(lang('UI.appointmentActionReadyForReception'), 'attr') ?>"
-  data-action-view="<?= esc(lang('UI.appointmentActionView'), 'attr') ?>"
+  data-visit-started="<?= esc(lang('Studio.visitStarted'), 'attr') ?>"
+  data-visit-details="<?= esc(lang('Studio.visitDetails'), 'attr') ?>"
+  data-action-arrival="<?= esc($studioActionArrival, 'attr') ?>"
+  data-action-ready="<?= esc($studioActionReady, 'attr') ?>"
+  data-action-start-visit="<?= esc($studioActionStartVisit, 'attr') ?>"
+  data-action-ready-for-reception="<?= esc($studioActionReadyForReception, 'attr') ?>"
+  data-action-view="<?= esc($studioActionView, 'attr') ?>"
   data-status-updating="<?= esc(lang('UI.appointmentUpdating'), 'attr') ?>"
   data-status-stale="<?= esc(lang('UI.appointmentStatusStale'), 'attr') ?>"
   data-status-error="<?= esc(lang('UI.appointmentTransitionError'), 'attr') ?>"
@@ -428,7 +450,7 @@ $studioAccepted = $accepted_treatment_queue ?? [];
   data-base-url="<?= esc(base_url('appointment/'), 'attr') ?>"
   data-can-edit="<?= $studioCanEditVisits ? '1' : '0' ?>"
   <?php foreach ($studioStageLabels as $s => $lbl): ?>
-  data-label-<?= esc($s, 'attr') ?>="<?= esc(lang('UI.'.$lbl), 'attr') ?>"
+  data-label-<?= esc($s, 'attr') ?>="<?= esc($lbl, 'attr') ?>"
   <?php endforeach; ?>
 ></div>
 <script src="<?= base_url('assets/js/studio-today-transitions.js') ?>?v=<?= esc(asset_version('assets/js/studio-today-transitions.js')) ?>" defer></script>

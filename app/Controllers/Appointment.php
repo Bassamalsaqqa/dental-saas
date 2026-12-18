@@ -5,10 +5,7 @@ namespace App\Controllers;
 use App\Services\TreatmentProcedureIntegrationService;
 
 use App\Models\AppointmentModel;
-use App\Models\ClinicUserModel;
-use App\Models\InventoryModel;
 use App\Models\PatientModel;
-use App\Libraries\TreatmentCatalog;
 use App\Services\ActivityLogger;
 use App\Services\AppointmentCheckoutService;
 use App\Services\AppointmentCheckoutCompletionService;
@@ -122,19 +119,6 @@ class Appointment extends BaseController
                     }
                     return false;
                 });
-            }
-        }
-        
-        // Format dates and times for display
-        foreach ($appointments as &$appointment) {
-            if (isset($appointment['appointment_date'])) {
-                $appointment['appointment_date_formatted'] = formatDate($appointment['appointment_date']);
-            }
-            if (isset($appointment['appointment_time'])) {
-                $appointment['appointment_time_formatted'] = formatTime($appointment['appointment_time']);
-            }
-            if (isset($appointment['created_at'])) {
-                $appointment['created_at_formatted'] = formatDateTime($appointment['created_at']);
             }
         }
         
@@ -502,12 +486,6 @@ class Appointment extends BaseController
             }
         }
 
-        $inventoryItems = (new InventoryModel())->where('status', 'active')
-            ->where('clinic_id', $clinicId)
-            ->where('quantity >', 0)
-            ->orderBy('item_name', 'ASC')
-            ->findAll();
-
         if (config('ClinicOperations')->manualAppointmentContacts) {
             $this->response->setHeader('Cache-Control', 'no-store, private')->setHeader('Pragma', 'no-cache');
         }
@@ -549,9 +527,6 @@ class Appointment extends BaseController
                 'issue_codes' => $canViewFinance ? $checkoutCompletion['issue_codes'] : [],
             ],
             'appointment_money_summary' => $canViewFinance ? $checkout['summary'] : [],
-            'treatment_types' => TreatmentCatalog::forSelection(),
-            'inventory_items' => $inventoryItems,
-            'clinic_providers' => (new ClinicUserModel())->getActiveUserDirectoryByClinic((int) $clinicId),
             'selected_examination_id' => $linkedExaminationIds[0] ?? null,
             'appointment_allowed_visit_stages' => $this->visitStageService->allowedNext((string) ($appointment['status'] ?? 'scheduled')),
             'appointment_visit_is_closed' => $this->visitStageService->isTerminal((string) ($appointment['status'] ?? 'scheduled')),

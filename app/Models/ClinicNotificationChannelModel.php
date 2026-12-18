@@ -70,15 +70,25 @@ class ClinicNotificationChannelModel extends TenantAwareModel
                     ->where('channel_type', $channelType)
                     ->first();
 
-        if (!$row || empty($row['config_encrypted'])) {
+        return $row ? $this->decodeConfigRow($row) : null;
+    }
+
+    public function decodeConfigRow(array $row): ?array
+    {
+        $encoded = $row['config_encrypted'] ?? null;
+        if ($encoded === null || $encoded === '') {
             return null;
         }
 
         try {
-            $encrypter = \Config\Services::encrypter();
-            $json = $encrypter->decrypt(base64_decode($row['config_encrypted']));
-            return json_decode($json, true);
-        } catch (\Exception $e) {
+            $ciphertext = base64_decode($encoded, true);
+            if ($ciphertext === false) {
+                return null;
+            }
+            $json = \Config\Services::encrypter()->decrypt($ciphertext);
+            $config = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+            return is_array($config) ? $config : null;
+        } catch (\Throwable) {
             log_message('error', 'clinic_notification_config_decrypt_failed');
             return null;
         }

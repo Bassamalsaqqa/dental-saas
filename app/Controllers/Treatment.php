@@ -62,14 +62,9 @@ class Treatment extends BaseController
             // The DataTable owns filtered, paginated rows; do not hydrate an unused clinic history.
             $treatmentStats = $this->treatmentModel->getTreatmentStatsByClinic((int) $clinicId);
 
-            $inventoryItems = $this->inventoryModel->where('status', 'active')
-                ->where('clinic_id', $clinicId)
-                ->where('quantity >', 0)
-                ->orderBy('item_name', 'ASC')
-                ->findAll();
-
+            $canCreate = has_permission('treatments', 'create');
             $data = [
-                'treatingDoctors' => has_permission('treatments', 'create')
+                'treatingDoctors' => $canCreate
                     ? (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId) : [],
                 'title' => 'Treatment Management',
                 'treatments' => [],
@@ -81,8 +76,8 @@ class Treatment extends BaseController
                 'selected_type' => $typeFilter,
                 'loadSelect2' => true,
                 'treatment_types' => $this->getTreatmentTypes(),
-                'inventory_items' => $inventoryItems,
-                'clinic_providers' => $this->getClinicProviders((int) $clinicId),
+                'inventory_items' => $this->selectedStock((int) $clinicId, $canCreate ? old('usage_items', [], false) : []),
+                'clinic_providers' => $canCreate ? $this->getClinicProviders((int) $clinicId) : [],
                 'validation' => session()->getFlashdata('validation'),
                 'accepted_treatment_queue' => (new AcceptedTreatmentQueueService($this->db))->summary((int) $clinicId, 8),
             ];
@@ -211,11 +206,47 @@ class Treatment extends BaseController
         }
     }
 
+    private function selectedStock(int $clinicId, $rows): array
+    {
+        return \App\Services\TreatmentStock::selected($clinicId, $rows, $this->inventoryModel);
+    }
+
+    private function stockOptions(int $clinicId)
+    {
+        $query = $this->request->getGet('q') ?? '';
+        $page = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('page') ?? 1);
+        if (!is_string($query) || !$page || $page > intdiv(PHP_INT_MAX, 5)) {
+            return $this->response->setStatusCode(400)->setJSON(['results' => []]);
+        }
+
+        $stock = \App\Services\TreatmentStock::available($clinicId, $this->inventoryModel);
+        if (trim($query) !== '') {
+            $stock->like('item_name', trim($query));
+        }
+        $items = $stock->orderBy('item_name', 'ASC')->orderBy('id', 'ASC')->findAll(6, ($page - 1) * 5);
+        $results = [];
+        foreach (array_slice($items, 0, 5) as $item) {
+            $results[] = [
+                'id' => $item['id'],
+                'text' => $item['item_name'].' · '.$item['quantity'].' '.$item['unit'],
+                'price' => $item['unit_price'],
+            ];
+        }
+        return $this->response->setHeader('Cache-Control', 'private, no-store')->setJSON([
+            'results' => $results,
+            'pagination' => ['more' => count($items) > 5],
+        ]);
+    }
+
     public function create()
     {
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic to create a treatment.');
+        }
+
+        if ($this->request->getGet('lookup') === 'stock') {
+            return $this->stockOptions((int) $clinicId);
         }
 
         $examinationId = $this->request->getGet('examination_id');
@@ -265,12 +296,6 @@ class Treatment extends BaseController
             }
         }
 
-        $inventoryItems = $this->inventoryModel->where('status', 'active')
-            ->where('clinic_id', $clinicId)
-            ->where('quantity >', 0)
-            ->orderBy('item_name', 'ASC')
-            ->findAll();
-
         $data = [
             'title' => 'Create New Treatment',
             'patients' => $selectedPatient ? [$selectedPatient] : [], // S4-02f: No bulk preload
@@ -282,7 +307,7 @@ class Treatment extends BaseController
             'visit' => $appointmentContext ?? null,
             'selected_appointment_id' => $appointmentContext['id'] ?? null,
             'selected_tooth_number' => $selectedToothNumber,
-            'inventory_items' => $inventoryItems,
+            'inventory_items' => $this->selectedStock((int) $clinicId, old('usage_items', [], false)),
             'clinic_providers' => $this->getClinicProviders((int) $clinicId),
             'return_to' => $returnTo
         ];
@@ -324,36 +349,28 @@ class Treatment extends BaseController
 
             $examId = $this->request->getPost('examination_id');
             $examId = is_numeric($examId) ? (int)$examId : null;
-            $selectedPatient = null;
+            $patientId = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getPost('patient_id'));
             if ($examId) {
                 $exam = (new \App\Models\ExaminationModel())->where('clinic_id', $clinicId)->find($examId);
-                if ($exam) {
-                    $selectedPatient = $this->patientModel->where('clinic_id', $clinicId)->find($exam['patient_id']);
-                }
-            } else {
-                $patientId = $this->request->getPost('patient_id');
-                $patientId = is_numeric($patientId) ? (int)$patientId : null;
-                if ($patientId) {
-                    $selectedPatient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
+                if (!$exam || (int) $exam['patient_id'] !== $patientId) {
+                    $patientId = null;
                 }
             }
-            $inventoryItems = $this->inventoryModel->where('status', 'active')
-                ->where('clinic_id', $clinicId)
-                ->where('quantity >', 0)
-                ->orderBy('item_name', 'ASC')
-                ->findAll();
-
+            $selectedPatient = $patientId
+                ? $this->patientModel->where('clinic_id', $clinicId)->find($patientId)
+                : null;
             $data = [
                 'title' => 'Create New Treatment',
                 'patients' => $selectedPatient ? [$selectedPatient] : [], 
                 'treatment_types' => $this->getTreatmentTypes(),
                 'validation' => $this->validator,
+                'treatmentDraft' => $this->validationDraft(),
                 'loadSelect2' => true,
                 'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
                 'visit' => ['provider_user_id' => $this->request->getPost('source_provider_user_id'), 'schedule_revision' => $this->request->getPost('source_schedule_revision')],
                 'selected_examination_id' => $examId,
                 'selected_appointment_id' => is_numeric($this->request->getPost('appointment_id')) ? (int) $this->request->getPost('appointment_id') : null,
-                'inventory_items' => $inventoryItems,
+                'inventory_items' => $this->selectedStock((int) $clinicId, $this->request->getPost('usage_items')),
                 'clinic_providers' => $this->getClinicProviders((int) $clinicId),
                 'return_to' => $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments'])
             ];
@@ -599,13 +616,11 @@ class Treatment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
         }
 
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($treatment['patient_id']);
+        if ($this->request->getGet('lookup') === 'stock') {
+            return $this->stockOptions((int) $clinicId);
+        }
 
-        $inventoryItems = $this->inventoryModel->where('status', 'active')
-            ->where('clinic_id', $clinicId)
-            ->where('quantity >', 0)
-            ->orderBy('item_name', 'ASC')
-            ->findAll();
+        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($treatment['patient_id']);
 
         $data = [
             'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
@@ -616,7 +631,7 @@ class Treatment extends BaseController
             'treatment_types' => $this->getTreatmentTypes($treatment['treatment_type'] ?? null),
             'validation' => null,
             'loadSelect2' => true,
-            'inventory_items' => $inventoryItems,
+            'inventory_items' => $this->selectedStock((int) $clinicId, old('usage_items', [], false)),
             'clinic_providers' => $this->getClinicProviders((int) $clinicId),
             ...$this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id),
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'treatments')
@@ -653,24 +668,25 @@ class Treatment extends BaseController
         $rules = array_merge($rules, $this->chargeLineValidationRules());
 
         if (!$this->validate($rules)) {
-            $inventoryItems = $this->inventoryModel->where('status', 'active')
-                ->where('clinic_id', $clinicId)
-                ->where('quantity >', 0)
-                ->orderBy('item_name', 'ASC')
-                ->findAll();
-
+            // Never put a draft for a different patient back under the stored name.
+            $patientId = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getPost('patient_id'));
+            $patient = $patientId !== null && $patientId === (int) $treatment['patient_id']
+                ? $this->patientModel->where('clinic_id', $clinicId)->find($patientId)
+                : null;
             $data = [
                 'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
-            'doctorLocked' => $this->appointmentContextService->billed((int) $clinicId, 'treatment', (int) $id),
-            'title' => 'Edit Treatment',
+                'doctorLocked' => $this->appointmentContextService->billed((int) $clinicId, 'treatment', (int) $id),
+                'title' => 'Edit Treatment',
                 'treatment' => $treatment,
-                'patients' => $this->patientModel->where('clinic_id', $clinicId)->findAll(),
+                'patients' => $patient ? [$patient] : [],
                 'treatment_types' => $this->getTreatmentTypes($treatment['treatment_type'] ?? null),
                 'validation' => $this->validator,
-                'inventory_items' => $inventoryItems,
+                'treatmentDraft' => $this->validationDraft(),
+                'inventory_items' => $this->selectedStock((int) $clinicId, $this->request->getPost('usage_items')),
                 'clinic_providers' => $this->getClinicProviders((int) $clinicId),
                 ...$this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id),
-                'return_to' => $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments'])
+                'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'treatments')
+                    ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments'])
             ];
             return $this->view('treatment/edit', $data);
         }
@@ -977,6 +993,24 @@ class Treatment extends BaseController
                 'movement_note' => 'Treatment-linked inventory usage',
             ]
         );
+    }
+
+    // Immediate validation renders have no flashed input. Keep identity and locks server-owned.
+    private function validationDraft(): array
+    {
+        $draft = array_filter($this->request->getPost([
+            'treating_user_id', 'treatment_type', 'tooth_number', 'start_date', 'estimated_duration',
+            'description', 'treatment_notes', 'usage_enabled', 'usage_date', 'usage_notes',
+            'charge_enabled', 'charge_procedure_name', 'charge_status', 'charge_quantity',
+            'charge_currency', 'charge_unit_price', 'charge_discount_amount', 'charge_tax_amount',
+            'charge_provider_type', 'charge_provider_user_id', 'charge_provider_name_snapshot', 'charge_notes',
+        ]), 'is_scalar');
+        foreach ((array) $this->request->getPost('usage_items') as $row) {
+            if (is_array($row)) {
+                $draft['usage_items'][] = array_filter(array_intersect_key($row, ['item_id'=>true, 'quantity'=>true]), 'is_scalar');
+            }
+        }
+        return $draft;
     }
 
     private function chargeLineValidationRules(): array

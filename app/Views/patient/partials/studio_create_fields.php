@@ -7,13 +7,13 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
 $studioFormErrors=$studioFormErrors??[];
 $studioEditing=!empty($studioEditing);
 $studioPatient=is_array($studioPatient??null)?$studioPatient:[];
-$recoveringEdit=!empty($recoveringEdit);
-$studioValue=static function(string $name)use($studioPatient,$recoveringEdit):string{
-    $value=$recoveringEdit?($studioPatient[$name]??null):old($name,$studioPatient[$name]??'');
+$skipOldInput=!empty($recoveringEdit) || !empty($ignoreOldInput);
+$studioValue=static function(string $name)use($studioPatient,$skipOldInput):string{
+    $value=$skipOldInput?($studioPatient[$name]??null):old($name,$studioPatient[$name]??'');
     return is_scalar($value)?(string)$value:'';
 };
-$studioChecked=static function(string $name)use($studioPatient,$recoveringEdit):bool{
-    $value=$recoveringEdit?($studioPatient[$name]??null):old($name,$studioPatient[$name]??false);
+$studioChecked=static function(string $name)use($studioPatient,$skipOldInput):bool{
+    $value=$skipOldInput?($studioPatient[$name]??null):old($name,$studioPatient[$name]??false);
     return in_array($value,['1',1,true,'true','on','yes'],true);
 };
 $studioContactFields=['email'=>'patientEmail','city'=>'patientCity'];

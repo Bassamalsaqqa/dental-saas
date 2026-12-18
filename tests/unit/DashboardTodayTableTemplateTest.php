@@ -51,6 +51,19 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
         return [$html, $dom, $xpath];
     }
 
+    public function testStageAndActionTranslationsAreSharedWithinOneRender(): void
+    {
+        foreach (['en', 'ar'] as $locale) {
+            foreach ([true, false] as $edit) {
+                [$html] = $this->renderDashboardView('label_reads', $edit, $locale, $edit ? 'full_exam' : 'appointments_only');
+                $this->assertSame(100, substr_count($html, 'data-visit-id="'));
+                $this->assertStringContainsString('data-can-edit="' . (int) $edit . '"', $html);
+                $this->assertSame($edit, str_contains($html, 'data-appointment-transition'));
+                $this->assertStringContainsString('<!-- unique labels 14, reads 14 -->', $html);
+            }
+        }
+    }
+
     public function testMainLabelIsClinicWorkWithoutSubtitleInEnglish(): void
     {
         [$html, $dom, $xpath] = $this->renderDashboardView('all_stages', true, 'en');
@@ -575,6 +588,29 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
             $this->assertSame(1, $expected->length, 'Every transition form must have expected_status');
             $csrf = $xpath->query('.//input[@name="csrf_test_name"]', $form);
             $this->assertSame(1, $csrf->length, 'Every transition form must have CSRF field');
+        }
+    }
+
+    public function testTodayRestrictedLinksAndCompletedDay(): void
+    {
+        foreach (['en', 'ar'] as $locale) {
+            [, , $xpath] = $this->renderDashboardView('handoff', true, $locale, 'appointments_only');
+            $this->assertSame(3, $xpath->query('//a[@class="visit-person" and contains(@href,"/appointment/")]')->length);
+            $this->assertSame(0, $xpath->query('//a[contains(@href,"/patient/")]')->length);
+            $this->assertSame(1, $xpath->query('//*[@id="visit-handoff" and @role="status" and @hidden]')->length);
+            [, , $xpath] = $this->renderDashboardView('handoff', true, $locale);
+            $this->assertSame(1, $xpath->query('//a[@class="visit-person" and contains(@href,"/patient/504?return_to=dashboard")]')->length);
+            [, , $xpath] = $this->renderDashboardView('completed_only', false, $locale, 'appointments_only');
+            $this->assertSame('true', $xpath->evaluate('string(//*[@id="tab-today"]/@aria-selected)'));
+            $this->assertSame(1, $xpath->query('//*[@class="visit-filters-bar" and @hidden]')->length);
+            $this->assertSame('3', $xpath->evaluate('string(//*[@id="count-tab-today"])'));
+            $this->assertStringContainsString($locale === 'ar' ? 'الزيارات المكتملة اليوم: 3' : 'Completed visits today: 3',
+                $xpath->evaluate('string(//*[@id="panel-today"])'));
+            $this->assertSame(0, $xpath->query('//a[contains(@href,"appointment/create")]')->length);
+            [, , $xpath] = $this->renderDashboardView('future_only', false, $locale, 'appointments_only');
+            $this->assertSame('true', $xpath->evaluate('string(//*[@id="tab-upcoming"]/@aria-selected)'));
+            $this->assertSame($locale === 'ar' ? 'لا توجد مواعيد اليوم' : 'No appointments today',
+                $xpath->evaluate('string(//*[@id="panel-today"]//h3)'));
         }
     }
 }

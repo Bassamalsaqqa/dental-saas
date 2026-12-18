@@ -152,7 +152,8 @@ $contractCreateUrl = $isExaminationChart
                                     <td style="white-space:pre-wrap" dir="auto"><?= esc($toothData['treatment_notes'] ?? '') ?></td>
                                     <td><span><?= esc(ChartEvidence::attention($toothData['treatment_status'])) ?></span></td>
                                     <td >
-                                        <button onclick="openToothModal(<?= $i ?>)" >
+                                        <button onclick="openToothModal(<?= $i ?>)"
+                                            aria-label="<?= esc(lang('Studio.editRecord') . ' ' . lang('Studio.chartTooth'), 'attr') ?> <?= $i ?> (FDI <?= ChartEvidence::secondary($i) ?>)">
                                             <?= esc(lang('Studio.editRecord')) ?>
                                         </button>
                                     </td>
@@ -437,6 +438,10 @@ function createTooltip() {
     return el;
 }
 
+function toothIdentity(toothNumber) {
+    return <?= json_encode(lang('Studio.chartTooth'), JSON_HEX_TAG) ?> + ' ' + toothNumber + ' (FDI ' + getFdiNumber(toothNumber) + ')';
+}
+
 function showTooltip(event, toothNumber) {
     if (!tooltipEl) {
         tooltipEl = createTooltip();
@@ -444,7 +449,7 @@ function showTooltip(event, toothNumber) {
 
     const condition = getConditionForTooth(toothNumber);
     const conditionLabel = conditionTypes?.[condition] || <?= json_encode(lang('Studio.chartUnknown'), JSON_HEX_TAG) ?>;
-    tooltipEl.textContent = `Tooth ${toothNumber} (FDI ${getFdiNumber(toothNumber)}) - ${conditionLabel}`;
+    tooltipEl.textContent = `${toothIdentity(toothNumber)} - ${conditionLabel}`;
     tooltipEl.style.left = `${event.clientX + 12}px`;
     tooltipEl.style.top = `${event.clientY + 12}px`;
     tooltipEl.style.opacity = '1';
@@ -530,7 +535,7 @@ function ensureToothControls(group, toothNumber) {
         hit.style.cursor = 'pointer';
         hit.setAttribute('tabindex', '0');
         hit.setAttribute('role', 'button');
-        hit.setAttribute('aria-label', `Tooth ${toothNumber} (FDI ${getFdiNumber(toothNumber)})`);
+        hit.setAttribute('aria-label', toothIdentity(toothNumber));
     }
 
     if (overlay) {
@@ -705,7 +710,7 @@ function applyToothVisual(toothNumber) {
     const condition = getConditionForTooth(toothNumber);
     const label = conditionTypes[condition] || <?= json_encode(lang('Studio.chartUnknown'), JSON_HEX_TAG) ?>;
     toothHits.get(Number(toothNumber))?.setAttribute('aria-label',
-        <?= json_encode(lang('Studio.chartTooth'), JSON_HEX_TAG) ?> + ' ' + toothNumber + ' (FDI ' + getFdiNumber(toothNumber) + ') · ' + label);
+        toothIdentity(toothNumber) + ' · ' + label);
     if (!condition || condition === 'healthy') {
         overlay.setAttribute('opacity', '0');
         overlay.setAttribute('fill', 'transparent');
@@ -950,6 +955,7 @@ async function refreshChart() {
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = <?= json_encode(lang('Studio.editRecord'), JSON_HEX_TAG) ?>;
+        button.setAttribute('aria-label', button.textContent + ' ' + toothIdentity(key));
         button.addEventListener('click', () => openToothModal(key));
         tr.insertCell().appendChild(button);
     }

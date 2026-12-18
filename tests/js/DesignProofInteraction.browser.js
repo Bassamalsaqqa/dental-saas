@@ -11,6 +11,16 @@ async (page) => {
 
     const assert = (ok, msg) => { if (!ok) throw new Error(msg); };
 
+    // Keep simulated POSTs in a separate browsing context so pending controls
+    // remain inspectable even when Chromium waits on a top-level 204 navigation.
+    const targetMockPost = () => p.locator('form[data-patient-create-form]').evaluate(form => {
+        const frame = document.createElement('iframe');
+        frame.hidden = true;
+        frame.name = 'mock-post';
+        document.body.append(frame);
+        form.target = frame.name;
+    });
+
     try {
         // =========================================================================
         // 1. Real search interaction: Ahmad query, canonical link, empty, 403, 500, late cancel
@@ -120,7 +130,7 @@ async (page) => {
             assert(writesAttempted === 0, `[${locale}] Later submit cancellation sends no POST`);
             assert(await form.getAttribute('aria-busy') !== 'true', `[${locale}] Later cancellation does not leave pending feedback`);
             assert(await submitBtn.getAttribute('aria-disabled') !== 'true', `[${locale}] Later cancellation leaves submitter available`);
-            assert(await form.locator('button[type="submit"][value="save_only"]').getAttribute('aria-disabled') !== 'true', `[${locale}] Later cancellation leaves secondary button available`);
+            assert(await form.locator('button[type="submit"][value="save_and_book"]').getAttribute('aria-disabled') !== 'true', `[${locale}] Later cancellation leaves secondary button available`);
             await p.unroute('**/patient/store');
 
             // 2c. Server validation re-entry state
@@ -182,10 +192,10 @@ async (page) => {
 
             const form = p.locator('form[data-patient-create-form]');
             const primaryBtn = form.locator('button[type="submit"].primary');
-            const secondaryBtn = form.locator('button[type="submit"][value="save_only"]');
+            const secondaryBtn = form.locator('button[type="submit"][value="save_and_book"]');
             const expectedPendingText = locale === 'ar' ? 'جارٍ الإرسال…' : 'Submitting…';
 
-            // 4a. Primary button: Save & Book Appointment (post_submit_action=save_and_book)
+            // 4a. Primary button: Save Only (post_submit_action=save_only)
             let submitCount1 = 0;
             let capturedParams1 = null;
 
@@ -203,24 +213,24 @@ async (page) => {
             await p.locator('#date_of_birth').fill('1990-01-01');
             await p.locator('#gender').selectOption('male');
 
-            const origSaveOnlyText = (await secondaryBtn.textContent()).trim();
-            const origSaveAndBookText = (await primaryBtn.textContent()).trim();
+            const origBookText = (await secondaryBtn.textContent()).trim();
 
             // Click primary submit button (held navigation fulfilled with 204 to preserve client inspection)
+            await targetMockPost();
             await primaryBtn.click();
             await p.waitForFunction(() => document.querySelector('form[data-patient-create-form]').getAttribute('aria-busy') === 'true');
 
             // BOTH actions announce unavailable and show pending/disabled state
             assert(await primaryBtn.getAttribute('aria-disabled') === 'true', `[${locale}] Primary submitter is aria-disabled while pending`);
-            assert(await secondaryBtn.getAttribute('aria-disabled') === 'true', `[${locale}] Alternative submitter (Save Only) is ALSO aria-disabled while pending`);
+            assert(await secondaryBtn.getAttribute('aria-disabled') === 'true', `[${locale}] Alternative submitter (Save & Book Appointment) is ALSO aria-disabled while pending`);
             for (const action of [primaryBtn, secondaryBtn]) {
                 assert(await action.evaluate(el => getComputedStyle(el).cursor) === 'progress', `[${locale}] Production form CSS exposes a pending visual state on both actions`);
                 assert(await action.evaluate(el => getComputedStyle(el).opacity) === '1', `[${locale}] Pending state preserves text opacity and contrast`);
             }
             assert((await primaryBtn.textContent()).trim() === expectedPendingText, `[${locale}] Primary submitter shows localized pending text: "${expectedPendingText}"`);
-            assert((await secondaryBtn.textContent()).trim() === origSaveOnlyText, `[${locale}] Alternative submitter preserves its meaningful label: "${origSaveOnlyText}"`);
+            assert((await secondaryBtn.textContent()).trim() === origBookText, `[${locale}] Alternative submitter preserves its meaningful label: "${origBookText}"`);
 
-            // Tab / focus to alternative button (Save Only) and attempt keyboard submission (Enter and Space)
+            // Tab / focus to alternative button (Save & Book Appointment) and attempt keyboard submission (Enter and Space)
             await secondaryBtn.focus();
             await p.keyboard.press('Enter');
             await p.keyboard.press('Space');
@@ -244,11 +254,11 @@ async (page) => {
 
             assert(submitCount1 === 1, `[${locale}] Exactly one POST request occurred; duplicate click, keyboard, and programmatic submits blocked`);
             assert(capturedParams1 !== null, `[${locale}] POST data was captured`);
-            assert(capturedParams1.get('post_submit_action') === 'save_and_book', `[${locale}] Primary submit sent post_submit_action=save_and_book`);
+            assert(capturedParams1.get('post_submit_action') === 'save_only', `[${locale}] Primary submit sent post_submit_action=save_only`);
             assert(capturedParams1.get('first_name') === 'John', `[${locale}] Primary submit sent first_name=John`);
             await p.unroute('**/patient/store');
 
-            // 4b. Secondary button: Save Only (post_submit_action=save_only)
+            // 4b. Secondary button: Save & Book Appointment (post_submit_action=save_and_book)
             await p.goto(`http://127.0.0.1:57526/design-proof/${locale}/direction-3/default.html`);
 
             let submitCount2 = 0;
@@ -267,12 +277,13 @@ async (page) => {
             await p.locator('#date_of_birth').fill('1992-05-15');
             await p.locator('#gender').selectOption('female');
 
-            const secBtn = p.locator('form[data-patient-create-form] button[type="submit"][value="save_only"]');
+            const secBtn = p.locator('form[data-patient-create-form] button[type="submit"][value="save_and_book"]');
             const primBtnSecondaryTest = p.locator('form[data-patient-create-form] button[type="submit"].primary');
             const origSecText = (await secBtn.textContent()).trim();
             const origPrimLabel = (await primBtnSecondaryTest.textContent()).trim();
 
             // Click secondary submit
+            await targetMockPost();
             await secBtn.click();
             await p.waitForFunction(() => document.querySelector('form[data-patient-create-form]').getAttribute('aria-busy') === 'true');
 
@@ -302,9 +313,9 @@ async (page) => {
             });
             await p.waitForTimeout(50);
 
-            assert(submitCount2 === 1, `[${locale}] Exactly one POST request occurred for save_only; alternate click, keyboard, and programmatic submits blocked`);
-            assert(capturedParams2 !== null, `[${locale}] POST data was captured for save_only`);
-            assert(capturedParams2.get('post_submit_action') === 'save_only', `[${locale}] Secondary submit sent post_submit_action=save_only`);
+            assert(submitCount2 === 1, `[${locale}] Exactly one POST request occurred for save_and_book; alternate click, keyboard, and programmatic submits blocked`);
+            assert(capturedParams2 !== null, `[${locale}] POST data was captured for save_and_book`);
+            assert(capturedParams2.get('post_submit_action') === 'save_and_book', `[${locale}] Secondary submit sent post_submit_action=save_and_book`);
             assert(capturedParams2.get('first_name') === 'Jane', `[${locale}] Secondary submit sent first_name=Jane`);
             await p.unroute('**/patient/store');
 
@@ -322,12 +333,13 @@ async (page) => {
             });
 
             const primBtnRecover = p.locator('form[data-patient-create-form] button[type="submit"].primary');
-            const secBtnRecover = p.locator('form[data-patient-create-form] button[type="submit"][value="save_only"]');
+            const secBtnRecover = p.locator('form[data-patient-create-form] button[type="submit"][value="save_and_book"]');
             const originalPrimText = (await primBtnRecover.textContent()).trim();
             const originalSecText = (await secBtnRecover.textContent()).trim();
             const originalPrimDisabled = await primBtnRecover.getAttribute('aria-disabled');
             const originalSecDisabled = await secBtnRecover.getAttribute('aria-disabled');
 
+            await targetMockPost();
             await primBtnRecover.click();
             await p.waitForFunction(() => document.querySelector('form[data-patient-create-form]').getAttribute('aria-busy') === 'true');
             assert(await primBtnRecover.getAttribute('aria-disabled') === 'true', `[${locale}] Primary is aria-disabled before pageshow`);

@@ -93,7 +93,13 @@
                 result.destination = 'finances';
                 break;
             }
-            for (const id of ['appointments-tab','details-tab','finances-tab']) {
+            const switches = ['details-tab','finances-tab'];
+            if (document.querySelector('#appointments-content[data-deferred-history]')) {
+                check(document.querySelector('#appointments-content a')?.href.includes('tab=appointments'), 'appointment destination');
+            } else {
+                switches.unshift('appointments-tab');
+            }
+            for (const id of switches) {
                 const tab = document.getElementById(id);
                 tab.scrollIntoView({block:'center', behavior:'instant'});
                 const top = scrollY;

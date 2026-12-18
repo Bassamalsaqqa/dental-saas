@@ -1,7 +1,5 @@
 <script>
     const patientShowI18n = {
-        noHistoryRecords: '<?= esc(lang('UI.patientNoHistoryRecords'), 'js') ?>',
-        timelineOn: '<?= esc(lang('UI.patientTimelineOn'), 'js') ?>',
         saving: '<?= esc(lang('UI.patientSaving'), 'js') ?>',
         toothUpdatedSuccess: '<?= esc(lang('UI.patientToothUpdatedSuccess'), 'js') ?>',
         toothUpdateError: '<?= esc(lang('UI.patientToothUpdateError'), 'js') ?>',
@@ -42,33 +40,9 @@
     const patientProfileUrl = new URL(window.location.href);
     const requestedPatientTab = patientProfileUrl.searchParams.get('tab');
     let currentTab = 'details';
-    let allTimelineData = [];
-    let filteredTimelineData = [];
 
-    // Initialize timeline data
     document.addEventListener('DOMContentLoaded', function() {
         initPatientMiniOdontogramPreview();
-        // Store all timeline data for filtering
-        allTimelineData = [
-            <?php foreach ($timeline as $item): ?>
-            {
-                type: <?= json_encode((string) ($item['type'] ?? ''), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
-                date: <?= json_encode((string) ($item['date'] ?? ''), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
-                title: <?= json_encode((string) ($item['title'] ?? ''), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
-                description: <?= json_encode((string) ($item['description'] ?? ''), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
-                status: <?= json_encode((string) ($item['status'] ?? ''), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
-                status_label: <?= json_encode((string) ($item['status_label'] ?? ucfirst((string) ($item['status'] ?? ''))), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
-                id: <?= json_encode((string) ($item['id'] ?? ''), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
-                doctor: <?= json_encode((string) ($item['doctor'] ?? ''), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
-                icon: <?= json_encode((string) ($item['icon'] ?? ''), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
-                color: <?= json_encode((string) ($item['color'] ?? ''), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
-                url: <?= json_encode((string) ($item['url'] ?? ''), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
-                meta: <?= json_encode($item['meta'] ?? [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>
-            },
-            <?php endforeach; ?>
-        ];
-        filteredTimelineData = [...allTimelineData];
-        
         // Add event listeners
         document.getElementById('historySearch').addEventListener('input', filterHistory);
         document.getElementById('historySearch').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); applyHistoryFilters(); } });
@@ -200,7 +174,15 @@
         }
 
         showTab(initialTab);
-        // Restore only a user-initiated switch to the server-loaded ledger.
+        // Restore focus only for an intentional server-backed tab switch.
+        try {
+            const pending = JSON.parse(sessionStorage.getItem('patientHistorySwitch'));
+            sessionStorage.removeItem('patientHistorySwitch');
+            if (pending?.path === location.pathname && pending.tab === initialTab && initialTab === requestedPatientTab) {
+                document.getElementById(initialTab + '-tab')?.focus({preventScroll:true});
+                window.scrollTo({top:pending.top, behavior:'instant'});
+            }
+        } catch {}
         try {
             const top = sessionStorage.getItem('patientLedgerTop');
             sessionStorage.removeItem('patientLedgerTop');
@@ -214,6 +196,18 @@
     function showTab(tabName, event = null) {
         if (event && typeof event.preventDefault === 'function') {
             event.preventDefault();
+        }
+        const panel = document.getElementById(tabName + '-content');
+        if (event && panel?.hasAttribute('data-deferred-history')) {
+            // Use the same validated filters and return path as the no-script link.
+            const url = new URL(panel.querySelector('a').href);
+            try {
+                sessionStorage.setItem('patientHistorySwitch', JSON.stringify({path:url.pathname, tab:tabName, top:window.scrollY}));
+            } catch {
+                url.hash = tabName + '-tab';
+            }
+            window.location.assign(url);
+            return false;
         }
         if (tabName === 'finances' && document.getElementById('finances-tab')?.hasAttribute('data-deferred-ledger')) {
             const url = new URL(window.location.href);
@@ -260,6 +254,10 @@
 
         const nextUrl = new URL(window.location.href);
         if (nextUrl.searchParams.get('tab') !== tabName) { nextUrl.searchParams.delete('history_before'); }
+        // Reopening a resident continuation must keep the URL aligned with its rows.
+        if (tabName === requestedPatientTab && patientProfileUrl.searchParams.has('history_before')) {
+            nextUrl.searchParams.set('history_before', patientProfileUrl.searchParams.get('history_before'));
+        }
         if (tabName === 'details') {
             nextUrl.searchParams.delete('tab');
         } else {
@@ -304,181 +302,9 @@
 
     function filterHistory() {
         if (isBoundedHistoryTab(currentTab)) { return; }
-        if (currentTab === 'timeline') {
-            filterTimeline();
-        } else if (currentTab !== 'details') {
+        if (currentTab !== 'details') {
             filterTable(currentTab);
         }
-    }
-
-    function filterTimeline() {
-        const searchTerm = document.getElementById('historySearch').value.toLowerCase();
-        const startDateRaw = document.getElementById('startDate').value;
-        const endDateRaw = document.getElementById('endDate').value;
-        const startDate = window.parseClinicDateToIso ? window.parseClinicDateToIso(startDateRaw) : startDateRaw;
-        const endDate = window.parseClinicDateToIso ? window.parseClinicDateToIso(endDateRaw) : endDateRaw;
-        
-        filteredTimelineData = allTimelineData.filter(item => {
-            const metaText = Array.isArray(item.meta)
-                ? item.meta.map(metaItem => metaItem && metaItem.text ? String(metaItem.text).toLowerCase() : '').join(' ')
-                : '';
-            const matchesSearch = !searchTerm || 
-                item.title.toLowerCase().includes(searchTerm) ||
-                item.description.toLowerCase().includes(searchTerm) ||
-                item.status.toLowerCase().includes(searchTerm) ||
-                (item.doctor && item.doctor.toLowerCase().includes(searchTerm)) ||
-                metaText.includes(searchTerm);
-                
-            const itemDate = new Date(item.date);
-            const matchesDateRange = (!startDate || itemDate >= new Date(startDate)) &&
-                                    (!endDate || itemDate <= new Date(endDate));
-            
-            return matchesSearch && matchesDateRange;
-        });
-        
-        renderTimeline();
-    }
-
-    function renderTimeline() {
-        const timelineContainer = document.querySelector('#timeline-content ul');
-        
-        // Clear existing content safely
-        timelineContainer.textContent = '';
-        
-        if (filteredTimelineData.length === 0) {
-            const li = document.createElement('li');
-            const div = document.createElement('div');
-            div.className = 'text-center py-8';
-            
-            const icon = document.createElement('i');
-            icon.className = 'fas fa-search text-gray-400 text-4xl mb-4';
-            
-            const p = document.createElement('p');
-            p.className = 'text-gray-500';
-            p.textContent = patientShowI18n.noHistoryRecords;
-            
-            div.appendChild(icon);
-            div.appendChild(p);
-            li.appendChild(div);
-            timelineContainer.appendChild(li);
-            return;
-        }
-        
-        filteredTimelineData.forEach((item, index) => {
-            const timelineItem = document.createElement('li');
-            timelineItem.className = 'patient-timeline-node';
-            
-            const divRelative = document.createElement('div');
-            divRelative.className = 'relative';
-            
-            if (index !== filteredTimelineData.length - 1) {
-                const spanLine = document.createElement('span');
-                spanLine.className = 'patient-timeline-rail';
-                spanLine.setAttribute('aria-hidden', 'true');
-                divRelative.appendChild(spanLine);
-            }
-            
-            const link = document.createElement(item.url ? 'a' : 'div');
-            if (item.url) {
-                link.href = item.url;
-            }
-            link.className = 'patient-timeline-link';
-
-            const divFlex = document.createElement('div');
-            divFlex.className = 'patient-timeline-shell';
-            
-            // Icon
-            const divIconOuter = document.createElement('div');
-            const spanIconBg = document.createElement('span');
-            spanIconBg.className = `patient-timeline-icon bg-${item.color}-500`;
-            const icon = document.createElement('i');
-            icon.className = `${item.icon} text-sm`;
-            spanIconBg.appendChild(icon);
-            divIconOuter.appendChild(spanIconBg);
-            
-            // Content
-            const divContent = document.createElement('div');
-            divContent.className = 'patient-timeline-main';
-            
-            const titleBlock = document.createElement('div');
-            titleBlock.className = 'patient-timeline-title-block';
-            const titleDiv = document.createElement('div');
-            titleDiv.className = 'patient-timeline-title';
-            titleDiv.textContent = item.title;
-            const dateDiv = document.createElement('div');
-            dateDiv.className = 'patient-timeline-date';
-            const itemIso = String(item.date || '').split(' ')[0];
-            const itemDisplay = window.formatClinicDateFromIso ? window.formatClinicDateFromIso(itemIso) : itemIso;
-            const dateIcon = document.createElement('i');
-            dateIcon.className = 'fas fa-calendar-day';
-            const dateText = document.createElement('span');
-            dateText.textContent = `${patientShowI18n.timelineOn} ${itemDisplay}`;
-            dateDiv.appendChild(dateIcon);
-            dateDiv.appendChild(dateText);
-            titleBlock.appendChild(titleDiv);
-            titleBlock.appendChild(dateDiv);
-            
-            const timelineMeta = Array.isArray(item.meta) ? [...item.meta] : [];
-            if (item.doctor) {
-                timelineMeta.push({
-                    icon: 'fas fa-user-md',
-                    text: `Dr. ${item.doctor}`
-                });
-            }
-
-            const summaryWrap = document.createElement('div');
-            summaryWrap.className = 'patient-timeline-summary';
-            const pDesc = document.createElement('p');
-            pDesc.className = 'patient-timeline-description';
-            pDesc.textContent = item.description;
-            summaryWrap.appendChild(pDesc);
-
-            const timelineFacts = timelineMeta.filter((metaItem) => metaItem && metaItem.text);
-            const timelineFactsPreview = timelineFacts.slice(0, 3);
-            if (timelineFactsPreview.length > 0) {
-                const metaWrap = document.createElement('div');
-                metaWrap.className = 'patient-timeline-facts';
-                timelineFactsPreview.forEach((metaItem) => {
-                    const fact = document.createElement('span');
-                    fact.className = 'patient-timeline-fact';
-                    if (metaItem.icon) {
-                        const metaIcon = document.createElement('i');
-                        metaIcon.className = metaItem.icon;
-                        fact.appendChild(metaIcon);
-                    }
-                    const metaText = document.createElement('span');
-                    metaText.textContent = metaItem.text;
-                    fact.appendChild(metaText);
-                    metaWrap.appendChild(fact);
-                });
-                if (timelineFacts.length > timelineFactsPreview.length) {
-                    const more = document.createElement('span');
-                    more.className = 'patient-timeline-fact-more';
-                    more.textContent = `+${timelineFacts.length - timelineFactsPreview.length}`;
-                    metaWrap.appendChild(more);
-                }
-                summaryWrap.appendChild(metaWrap);
-            }
-            
-            const divStatus = document.createElement('div');
-            divStatus.className = 'patient-timeline-status';
-            const spanStatus = document.createElement('span');
-            spanStatus.className = `patient-timeline-status-label bg-${item.color}-100 text-${item.color}-800`;
-            spanStatus.textContent = item.status_label || (item.status.charAt(0).toUpperCase() + item.status.slice(1));
-            divStatus.appendChild(spanStatus);
-            
-            divContent.appendChild(titleBlock);
-            divContent.appendChild(summaryWrap);
-            divContent.appendChild(divStatus);
-            
-            divFlex.appendChild(divIconOuter);
-            divFlex.appendChild(divContent);
-            link.appendChild(divFlex);
-            divRelative.appendChild(link);
-            timelineItem.appendChild(divRelative);
-            
-            timelineContainer.appendChild(timelineItem);
-        });
     }
 
     function filterTable(tabName) {
@@ -551,10 +377,7 @@
         document.getElementById('endDate').value = '';
         if (isBoundedHistoryTab(currentTab)) { applyHistoryFilters(); return; }
         
-        if (currentTab === 'timeline') {
-            filteredTimelineData = [...allTimelineData];
-            renderTimeline();
-        } else if (currentTab !== 'details') {
+        if (currentTab !== 'details') {
             filterTable(currentTab);
         }
     }
