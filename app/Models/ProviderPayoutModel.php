@@ -7,7 +7,7 @@ use App\Services\ProviderCurrencySummary;
 class ProviderPayoutModel extends TenantAwareModel
 {
     // Historical allocations survive membership loss. Only enrich from a related user.
-    private const CLINIC_PROVIDER_JOIN = 'u.id = pp.provider_user_id AND EXISTS (
+    public const CLINIC_PROVIDER_JOIN = 'u.id = pp.provider_user_id AND EXISTS (
         SELECT 1 FROM clinic_users cu WHERE cu.clinic_id = pp.clinic_id AND cu.user_id = u.id
     )';
 
@@ -76,6 +76,18 @@ class ProviderPayoutModel extends TenantAwareModel
         return $this->where('clinic_id', $clinicId)
             ->where('finance_id', $financeId)
             ->orderBy('id', 'ASC')
+            ->findAll();
+    }
+
+    public function getFinanceDetailRows(int $clinicId, int $financeId): array
+    {
+        // Keep TenantAwareModel's independent beforeFind scope on the unaliased table.
+        $join = str_replace('pp.', 'provider_payouts.', self::CLINIC_PROVIDER_JOIN);
+        return $this->select('provider_payouts.*, u.first_name AS provider_first_name, u.last_name AS provider_last_name')
+            ->join('users u', $join, 'left', false)
+            ->where('provider_payouts.clinic_id', $clinicId)
+            ->where('provider_payouts.finance_id', $financeId)
+            ->orderBy('provider_payouts.id', 'ASC')
             ->findAll();
     }
 
@@ -294,7 +306,7 @@ class ProviderPayoutModel extends TenantAwareModel
 
         $builder = $this->db->table('provider_payouts pp')
             ->join('finances f', 'f.id = pp.finance_id AND f.clinic_id = pp.clinic_id', 'left')
-            ->join('users u', 'u.id = pp.provider_user_id', 'left')
+            ->join('users u', self::CLINIC_PROVIDER_JOIN, 'left', false)
             ->where('pp.clinic_id', $clinicId);
 
         if (!empty($startDate)) {
@@ -333,7 +345,7 @@ class ProviderPayoutModel extends TenantAwareModel
             ->select('pp.currency, pp.id, pp.status, pp.provider_type, pp.provider_user_id, pp.provider_name_snapshot, pp.gross_amount, pp.provider_share_amount, pp.provider_paid_amount, pp.provider_balance_due, pp.created_at, f.transaction_id, p.patient_id AS patient_number, p.first_name AS patient_first_name, p.last_name AS patient_last_name, u.first_name AS provider_first_name, u.last_name AS provider_last_name')
             ->join('finances f', 'f.id = pp.finance_id AND f.clinic_id = pp.clinic_id', 'left')
             ->join('patients p', 'p.id = pp.patient_id AND p.clinic_id = pp.clinic_id', 'left')
-            ->join('users u', 'u.id = pp.provider_user_id', 'left')
+            ->join('users u', self::CLINIC_PROVIDER_JOIN, 'left', false)
             ->where('pp.clinic_id', $clinicId);
 
         if (!empty($startDate)) {

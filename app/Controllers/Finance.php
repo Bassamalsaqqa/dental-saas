@@ -1927,25 +1927,25 @@ class Finance extends BaseController
         $payments = [];
         $paidTotal = 0;
         $financeGrossAmount = floatval($finance['total_amount'] ?? ($finance['amount'] - $finance['discount_amount'] + $finance['tax_amount']));
-        $providerPayouts = $this->providerPayoutModel->getRowsByFinanceId((int) $clinicId, (int) $id);
+        $providerPayouts = $this->providerPayoutModel->getFinanceDetailRows(
+            (int) $clinicId,
+            (int) $id
+        );
         $providerPayoutSummary = \App\Services\ProviderCurrencySummary::summarize($providerPayouts);
-        foreach ($providerPayouts as &$providerPayout) {
-            if (!empty($providerPayout['provider_user_id'])) {
-                $providerUser = $this->userModel
-                    ->select('first_name, last_name')
-                    ->find((int) $providerPayout['provider_user_id']);
-                if ($providerUser) {
-                    $providerPayout['provider_first_name'] = $providerUser['first_name'] ?? '';
-                    $providerPayout['provider_last_name'] = $providerUser['last_name'] ?? '';
-                }
-            }
-            $providerPayout['payments'] = $this->providerPayoutPaymentModel
+        $paymentsByPayout = [];
+        if ($providerPayouts !== []) {
+            $payoutPayments = $this->providerPayoutPaymentModel
                 ->where('clinic_id', $clinicId)
-                ->where('provider_payout_id', $providerPayout['id'])
+                ->whereIn('provider_payout_id', array_column($providerPayouts, 'id'))
                 ->orderBy('paid_date', 'DESC')
                 ->orderBy('id', 'DESC')
                 ->findAll();
-
+            foreach ($payoutPayments as $payment) {
+                $paymentsByPayout[$payment['provider_payout_id']][] = $payment;
+            }
+        }
+        foreach ($providerPayouts as &$providerPayout) {
+            $providerPayout['payments'] = $paymentsByPayout[$providerPayout['id']] ?? [];
         }
         unset($providerPayout);
 

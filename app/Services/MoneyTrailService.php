@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ProviderPayoutModel;
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 
@@ -248,7 +249,7 @@ class MoneyTrailService
         $builder = $this->db->table('provider_payouts pp')
             ->select('pp.*, f.transaction_id, f.transaction_type, u.first_name AS provider_first_name, u.last_name AS provider_last_name')
             ->join('finances f', 'f.id = pp.finance_id AND f.clinic_id = pp.clinic_id', 'left')
-            ->join('users u', 'u.id = pp.provider_user_id', 'left')
+            ->join('users u', ProviderPayoutModel::CLINIC_PROVIDER_JOIN, 'left', false)
             ->where('pp.clinic_id', $clinicId);
 
         foreach ($where as $field => $value) {

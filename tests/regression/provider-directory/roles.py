@@ -165,3 +165,19 @@ def check(directory, env, operator):
             client.csrf = re.search(r'name="csrf-token" content="([^"]+)"',shell)[1]
             identities(client,role,rows,clinical,config['reviewScope'])
         assert page(client) == rows
+
+    isolate.identity(isolate.db_port)
+    report = subprocess.run(['php', Path(__file__).with_name('reports.php')], cwd=isolate.repo,
+                            env=dict(env, PROVIDER_DB_PID=env['PERF_PID']), timeout=30, capture_output=True)
+    assert report.returncode == 0, re.findall(rb'reports.php[:(](\d+)', report.stdout+report.stderr)
+    expected = ['Partner00000 CurrentAlpha', 'Partner00001 CurrentBravo', 'Partner00002 SnapshotCharlie',
+                'Partner00003 SnapshotDelta', 'Partner00004 Clinical', None]
+    for i, (ids, label) in enumerate(zip(json.loads(report.stdout), expected, strict=True)):
+        detail = read(operator, '/finance/'+str(ids['id']))
+        stats, trail = operator.request('/patient/'+str(ids['patient_id'])+'?tab=finances')
+        assert stats['status'] == 200 and not stats['errors']
+        for body in (detail, trail):
+            assert f'PERF0I{i}' in body and '20.00 ILS' in body
+            assert 'CurrentCharlie' not in body and 'CurrentDelta' not in body
+        assert (label or 'Outside Provider') in detail, i
+        assert '<td>'+(label or 'Provider')+'</td>' in trail, i
