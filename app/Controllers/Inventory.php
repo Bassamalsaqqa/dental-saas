@@ -156,7 +156,7 @@ class Inventory extends BaseController
             return redirect()->back()->with('error', 'Selected templates were not found.');
         }
 
-        $currentUserId = (int) (session()->get('user_id') ?? 0);
+        $currentUserId = $this->getCurrentUser()->id ?? 0;
         if ($currentUserId < 1) {
             return redirect()->back()->with('error', lang('Inventory.stockOperationFailed'));
         }
@@ -261,7 +261,7 @@ class Inventory extends BaseController
         }
 
         $currentUser = $this->getCurrentUser();
-        $currentUserId = $currentUser ? (int) $currentUser->id : (session()->get('user_id') ? (int) session()->get('user_id') : null);
+        $currentUserId = $currentUser->id ?? null;
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
         [$supplierId, $supplierName] = $this->resolveSupplierSelection($clinicId);
 
@@ -709,7 +709,7 @@ class Inventory extends BaseController
     public function quickCreateSupplier()
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if (!$clinicId) {
+        if (!$clinicId || !$this->getCurrentUser()) {
             return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
         }
 
@@ -757,7 +757,7 @@ class Inventory extends BaseController
     public function upsertSupplierLink($inventoryId)
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if (!$clinicId) {
+        if (!$clinicId || !$this->getCurrentUser()) {
             return redirect()->back()->with('error', 'Clinic context is required.');
         }
 
@@ -810,7 +810,7 @@ class Inventory extends BaseController
     public function deleteSupplierLink($inventoryId, $linkId)
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if (!$clinicId) {
+        if (!$clinicId || !$this->getCurrentUser()) {
             return redirect()->back()->with('error', 'Clinic context is required.');
         }
 
@@ -849,7 +849,7 @@ class Inventory extends BaseController
     public function markReorderSupplierContacted($id)
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if (!$clinicId) {
+        if (!$clinicId || !$this->getCurrentUser()) {
             return redirect()->back()->with('error', 'Clinic context is required.');
         }
 
@@ -875,7 +875,7 @@ class Inventory extends BaseController
     public function addToReorder()
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if (!$clinicId) {
+        if (!$clinicId || !$this->getCurrentUser()) {
             return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
         }
 
@@ -941,7 +941,7 @@ class Inventory extends BaseController
     public function updateReorderItemStatus($id)
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if (!$clinicId) {
+        if (!$clinicId || !$this->getCurrentUser()) {
             return redirect()->back()->with('error', 'Clinic context is required.');
         }
 
@@ -976,7 +976,7 @@ class Inventory extends BaseController
     public function deleteReorderItem($id)
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        if (!$clinicId) {
+        if (!$clinicId || !$this->getCurrentUser()) {
             return redirect()->back()->with('error', 'Clinic context is required.');
         }
         $row = $this->reorderItemModel->where('clinic_id', $clinicId)->find((int) $id);
@@ -1758,15 +1758,8 @@ class Inventory extends BaseController
 
     protected function getCurrentUser()
     {
-        // Get current user from session or authentication
-        $session = \Config\Services::session();
-        $userId = $session->get('user_id');
-        
-        if ($userId) {
-            return (object)['id' => $userId];
-        }
-        
-        return null;
+        $id = \App\Services\ClinicSchedulingSettings::positiveInt(session()->get('user_id'));
+        return $id === null ? null : (object) ['id' => $id];
     }
 
     private function upsertSupplierLinkFromRequest(int $clinicId, int $inventoryId, ?int $supplierId, ?int $createdBy = null): void

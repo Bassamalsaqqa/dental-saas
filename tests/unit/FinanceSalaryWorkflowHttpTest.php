@@ -3061,6 +3061,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $permission = $db->table('permissions')->where(['module'=>'treatments','action'=>$action])->get()->getRow('id');
             $db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
         }
+        $permission = $db->table('permissions')->where(['module'=>'inventory','action'=>'edit'])->get()->getRow('id');
+        $db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
         $this->setting('finance_auto_post_inventory_cogs', 1);
         $this->login();
         $items = [];
@@ -3116,6 +3118,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $service = new \App\Services\InventoryUsageService();
         $payload = ['usage_date'=>date('Y-m-d'), 'items'=>$items];
         $record = fn(array $extra) => $service->record($this->clinic, $extra + $payload, $this->actor);
+        $this->postFinance('/inventory/record-usage', ['treatment_id'=>'0'] + $payload)->assertRedirect();
+        self::assertSame($saved, $this->stockEvidence($probe));
         foreach ([0, '0', -1, 'abc'] as $invalid) {
             self::assertFalse($record(['treatment_id'=>$invalid])['success']);
         }
@@ -3149,7 +3153,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($saved, $this->stockEvidence($probe));
         // Hold the successful usage open until a second connection queues on the clinic.
         self::assertTrue($db->transBegin());
-        self::assertTrue($record(['treatment_id'=>''])['success']);
+        $this->postFinance('/inventory/record-usage', ['treatment_id'=>''] + $payload)->assertRedirect();
+        self::assertSame(1, $db->transDepth);
+        self::assertSame(2, $db->table('inventory_usage')->where('clinic_id', $this->clinic)->countAllResults());
         $worker = proc_open([PHP_BINARY, dirname(__DIR__).'/_support/inventory_waiting_writer.php',
             (string) $this->clinic, (string) $this->actor, (string) $items[0]['item_id']], [1=>['pipe','w']], $pipes);
         try {
