@@ -1013,11 +1013,11 @@ class Settings extends BaseController
 
     private function currentLogo(int $clinic, mixed $path): ?string
     {
-        if (!is_string($path) || !preg_match('~^(?:file/(?:download|inline)/)?([1-9][0-9]*)$~D', $path, $match)
-            || (string) (int) $match[1] !== $match[1]) {
+        $id = \App\Services\ClinicLogoReference::id($path);
+        if ($id === null) {
             return null;
         }
-        $attachment = (new \App\Models\FileAttachmentModel($this->profileDb))->findByClinic($clinic, (int) $match[1]);
-        return ($attachment['entity_type'] ?? '') === 'logo' ? site_url('file/inline/' . $match[1]) : null;
+        $attachment = (new \App\Models\FileAttachmentModel($this->profileDb))->findByClinic($clinic, $id);
+        return ($attachment['entity_type'] ?? '') === 'logo' ? site_url('file/inline/' . $id) : null;
     }
 }

@@ -280,6 +280,53 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testProfileRetiresOnlyScopedLogosAcrossReferenceFormats(): void
+    {
+        $db = $this->db;
+        $db->table('plans')->where('id',$this->plan)->update(['limits_json'=>'{"storage_gb":1}']);
+        $probe = \Config\Database::connect('tests', false);
+        $storage = new \App\Services\StorageService($db);
+        (new \ReflectionProperty($storage, 'basePath'))->setValue($storage, $this->root);
+        $settings = new \App\Models\SettingsModel($db);
+        $profile = new \App\Services\ClinicProfileSave($db, $settings, $storage);
+        $files = new \App\Models\FileAttachmentModel($probe);
+        $read = fn($id) => $probe->table('file_attachments')->where('id', $id)->get()->getRowArray();
+        $bytes = 0;
+        foreach (['', 'file/download/', 'file/inline/'] as $prefix) {
+            self::assertTrue($profile->save($this->clinic, [], $this->upload('old'), false));
+            $old = \App\Services\ClinicLogoReference::id($settings->getSetting('clinic_logo_path'));
+            self::assertTrue($settings->setSetting('clinic_logo_path', $prefix.$old, 'string'));
+            self::assertTrue($profile->save($this->clinic, [], $this->upload('new'), false));
+            $new = \App\Services\ClinicLogoReference::id($settings->getSetting('clinic_logo_path'));
+            self::assertNotSame($old, $new);
+            self::assertNotNull($read($old)['deleted_at']);
+            self::assertNull($read($new)['deleted_at']);
+            self::assertTrue($settings->setSetting('clinic_logo_path', $prefix.$new, 'string'));
+            self::assertTrue($profile->save($this->clinic, [], null, true));
+            self::assertNotNull($read($new)['deleted_at']);
+            self::assertSame('old', file_get_contents($storage->getAbsolutePath($read($old))));
+            self::assertSame('new', file_get_contents($storage->getAbsolutePath($read($new))));
+            $bytes += 6;
+            self::assertSame($bytes, $files->getTotalSizeByClinic($this->clinic));
+        }
+        self::assertTrue($profile->save($this->clinic, [], $this->upload('keep'), false));
+        $id = \App\Services\ClinicLogoReference::id($settings->getSetting('clinic_logo_path'));
+        foreach (['0'.$id, 'file/inline/'.$id.'?x', 'file/download/'.$id.' ', str_repeat('9', 25)] as $bad) {
+            self::assertNull(\App\Services\ClinicLogoReference::id($bad));
+            self::assertTrue($settings->setSetting('clinic_logo_path', $bad, 'string'));
+            self::assertTrue($profile->save($this->clinic, [], null, true));
+            self::assertNull($read($id)['deleted_at']);
+        }
+        foreach (['purpose'=>'attachment','entity_type'=>'patient','clinic_id'=>$this->otherClinic] as $key=>$value) {
+            $before = $read($id);
+            $db->table('file_attachments')->where('id', $id)->update([$key=>$value]);
+            self::assertTrue($settings->setSetting('clinic_logo_path', 'file/inline/'.$id, 'string'));
+            self::assertTrue($profile->save($this->clinic, [], null, true));
+            self::assertNull($read($id)['deleted_at']);
+            $db->table('file_attachments')->where('id', $id)->update([$key=>$before[$key]]);
+        }
+    }
+
     public function testProfilePublicationAndLateFailure(): void
     {
         $db = $this->db;

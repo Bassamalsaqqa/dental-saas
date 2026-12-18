@@ -414,6 +414,12 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
 
         $session = $this->buildSession($user, $clinicId);
 
+        foreach ([(string) $logo1Id, 'file/inline/'.$logo1Id, 'file/download/'.$logo1Id] as $reference) {
+            $this->db->table('settings')->where(['clinic_id'=>$clinicId, 'setting_key'=>'clinic_logo_path'])
+                ->update(['setting_value'=>$reference]);
+            $this->withSession($session)->get('/file/inline/'.$logo1Id)->assertStatus(200);
+        }
+
         // Referenced logo allows download and inline
         $res1Download = $this->withSession($session)->get('/file/download/' . $logo1Id);
         $res1Download->assertStatus(200);

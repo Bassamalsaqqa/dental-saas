@@ -61,9 +61,9 @@ final class ClinicProfileSave
                 if ($this->settings->getSetting('clinic_logo_path') !== $fields['clinic_logo_path']) {
                     throw new \RuntimeException('Logo linkage unavailable.');
                 }
-                if (is_string($prior) && preg_match('~^file/download/([1-9][0-9]*)$~D', $prior, $match)
-                    && (string) (int) $match[1] === $match[1] && $prior !== $fields['clinic_logo_path']) {
-                    $this->storage->retireLogo($db, $clinic, (int) $match[1]);
+                $priorId = ClinicLogoReference::id($prior);
+                if ($priorId !== null && $priorId !== ClinicLogoReference::id($fields['clinic_logo_path'])) {
+                    $this->storage->retireLogo($db, $clinic, $priorId);
                 }
             }
             $this->checkOwner($clinic);

@@ -348,13 +348,7 @@ class FileController extends BaseController
                 ->where('setting_key', 'clinic_logo_path')
                 ->get()
                 ->getRowArray();
-            $logoPath = trim((string) ($setting['setting_value'] ?? ''));
-            $isReferenced = ($logoPath !== '' && (
-                $logoPath === 'file/download/' . $id
-                || $logoPath === 'file/inline/' . $id
-                || $logoPath === (string) $id
-            ));
-            if (!$isReferenced) {
+            if (\App\Services\ClinicLogoReference::id($setting['setting_value'] ?? null) !== $id) {
                 throw new PageNotFoundException('File not found');
             }
         } else {
