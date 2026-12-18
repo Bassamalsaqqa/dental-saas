@@ -1436,7 +1436,7 @@ class Inventory extends BaseController
         // Get data
         $direction = strtolower((string) $orderDir) === 'asc' ? 'ASC' : 'DESC';
         $baseBuilder->orderBy($orderColumnName, $direction, $orderColumn !== 3);
-        if ($orderColumn === 3) {
+        if ($orderColumnName !== 'inventory_usage.id') {
             $baseBuilder->orderBy('inventory_usage.id', $direction);
         }
         $data = $baseBuilder->limit($length, $start)

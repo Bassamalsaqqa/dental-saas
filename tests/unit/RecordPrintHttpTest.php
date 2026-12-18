@@ -213,6 +213,15 @@ final class RecordPrintHttpTest extends \Tests\Support\PhaseBFixture
             'clinic_id'=>$this->clinic,'treatment_id'=>$this->db->insertID(),'usage_date'=>'2026-10-02',
             'recorded_by'=>$this->actor,'items_used'=>'[{"item_name":"Second"}]','total_cost'=>0,
         ]);
+        $second = (int) $this->db->insertID();
+        foreach ([0 => $second, 1 => $this->usage] as $offset => $expected) {
+            $result = $this->submit('/inventory/getUsageHistoryData', '', [
+                'order' => [['column' => 1, 'dir' => 'desc']], 'start' => $offset, 'length' => 1,
+            ]);
+            $page = json_decode($result->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            self::assertCount(1, $page['data']);
+            self::assertStringContainsString("viewUsageDetails($expected)", $page['data'][0][6]);
+        }
         foreach (['asc','desc'] as $direction) {
             $pages = [];
             foreach (['Alpha','Zulu'] as $name) {
