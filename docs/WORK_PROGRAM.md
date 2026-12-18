@@ -2,6 +2,18 @@
 
 ## Revision B · December 17
 
+### SEC-02 / FIN · Invoice reads and deliberate printing · December 18
+
+- Local 72723e29 from 32993734. Finance view permission and clinic scope cover GET/HEAD invoice preview and POST invoice/print. Both detail actions and the ledger drawer submit the native CSRF form to a new tab. Passive clinical HTML retains booked amounts, receipt history, charge lines, exam, tax and the protected scan reference. The live response alone adds window.print(). Archives use finance ID, invoice_print, distinct paths, existing retention and session replay claims. No remote logo fetch.
+- All seven correction tables and columns inspected on a private December synthetic copy. Corrections stayed OFF. Authenticated EN/AR detail and preview read real positions for ILS 100 paid with a 100 receipt, 40 credit and line, replacement 80, application 30 and appended reversal. Due 50 → 80 and source credit 10 → 40. Returned target still projected. Separate unreceipted paid 100 had unknown cash. GET/HEAD snapshots preserved invoices, payments, credit history, attachment rows and file hashes, usage and audits.
+- Five focused finance and prescription tests passed with 1,171 assertions. Includes expense, view denial, malformed key, replay, monthly quota exhaustion, previous bytes and exact live vs stored HTML. Sandboxed loopback Chromium detail keyboard Print EN/AR at 1366 and 390, RTL, no horizontal overflow in the resized tab, A4 PDF output and ledger drawer EN 1366 / AR 390. Native dialog intercepted. No paper or OS dialog check. Host thread pressure interrupted intermediate browser runs before successful reruns. Six unchanged Finance query allowlist locations advanced two lines after byte comparison.
+
+### QA / SEC-08 · Worker and diagnostic follow-ups · December 18
+
+- a3b50fdd. Bounded TERM/KILL checks for owned handles, confirmed exit before close, per-worker errors, rollback progress and preservation of primary exceptions. Unconfirmed writers retain the lock and scratch. Race file and controlled ignored termination, status, close and rollback doubles passed 11 tests / 169 assertions.
+- 7db49d2e and 2e672332. Route/source checks establish non-dispatch. Separate PHP CLI probes executed DiagnosticAccess with the real framework exception and stub translation only. Testing allowed, development and undefined denied 404. Dashboard chart catches use fixed events. EN/AR synthetic exceptions stayed out of JSON and error logs, preserving HTTP 200 and failure fields. DiagnosticContainmentTest passed 5 tests / 84 assertions. No change to dashboard permission or existing empty-series fallback.
+- Nonroot owned loopback listeners, live copy datadir, 3307 test schema, safe runner check-only EXISTS, independent disposable marker and private writable verified. Clean shutdown, ports closed and owned scratch removed. PHP lint, Node syntax, SaaS guardrails and diff checks passed. No DDL, activation, permission sync, production change or publication. Next review remaining free-text exception producers and handler attribution separately.
+
 ### QA · PR3 worker cleanup · December 18
 
 - Following 69d2ae48, PR3SameClinicSchedulingRaceTest registers only successful process resources. On startup failure it stops blocked writers before releasing the parent lock and cleans scratch in a nested finally. Injected false returns before any start and after one real worker reached its SQL barrier. Both retained the expected startup error with no visit, transaction or directory left. The second case also verified the first process handle closed. No deliberate resource exhaustion or OS fault injection.
