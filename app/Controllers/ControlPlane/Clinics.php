@@ -550,76 +550,35 @@ class Clinics extends BaseController
      */
     public function suspend(int $id)
     {
-        $clinicModel = new ClinicModel();
-        $clinic = $clinicModel->find($id);
-        if (!$clinic) {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Clinic not found.']);
-            }
-            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found');
-        }
-
-        $subscriptionModel = (new ClinicSubscriptionModel())->withoutTenantScope();
-        $subscription = $subscriptionModel->getNormalizedSubscription($id);
-        if ($subscription && ($subscription['status'] ?? '') === 'active') {
-            $now = date('Y-m-d H:i:s');
-            $subscriptionModel->update($subscription['id'], [
-                'status' => 'paused',
-                'paused_at' => $now,
-                'paused_reason' => 'clinic_suspended',
-            ]);
-        }
-
-        $clinicModel->update($id, ['status' => 'suspended']);
-
-        $this->auditService->logEvent('clinic_suspend', [
-            'route' => '/controlplane/clinics/' . $id . '/suspend',
-            'method' => 'POST',
-            'metadata' => ['clinic_id' => $id, 'reason' => 'clinic_suspended'],
-        ]);
-
-        if ($this->request->isAJAX()) {
-            return $this->response->setJSON(['success' => true, 'message' => 'Clinic suspended.']);
-        }
-        return redirect()->to(base_url('controlplane/clinics/' . $id))->with('success', 'Clinic suspended.');
+        return $this->changeSuspension($id, true);
     }
 
-    /**
-     * POST /controlplane/clinics/{id}/reactivate
-     */
     public function reactivate(int $id)
     {
-        $clinicModel = new ClinicModel();
-        $clinic = $clinicModel->find($id);
-        if (!$clinic) {
+        return $this->changeSuspension($id, false);
+    }
+
+    private function changeSuspension(int $id, bool $suspend)
+    {
+        $actor = (int) session()->get('user_id');
+        $result = $suspend
+            ? $this->subscriptionService->suspendClinic($id, $actor)
+            : $this->subscriptionService->reactivateClinic($id, $actor);
+        if ($result['code'] === 'not_found') {
             if ($this->request->isAJAX()) {
                 return $this->response->setJSON(['success' => false, 'message' => 'Clinic not found.']);
             }
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found');
         }
-
-        $subscriptionModel = (new ClinicSubscriptionModel())->withoutTenantScope();
-        $subscription = $subscriptionModel->getNormalizedSubscription($id);
-        if ($subscription && ($subscription['status'] ?? '') === 'paused') {
-            $subscriptionModel->update($subscription['id'], [
-                'status' => 'active',
-                'paused_at' => null,
-                'paused_reason' => null,
-            ]);
-        }
-
-        $clinicModel->update($id, ['status' => 'active']);
-
-        $this->auditService->logEvent('clinic_reactivate', [
-            'route' => '/controlplane/clinics/' . $id . '/reactivate',
-            'method' => 'POST',
-            'metadata' => ['clinic_id' => $id],
-        ]);
-
+        $message = $result['success']
+            ? ($suspend ? 'Clinic suspended.' : 'Clinic reactivated.')
+            : $this->formatLocalizedMessage($result['code'], lang('UI.subscriptionCode_system_error'));
         if ($this->request->isAJAX()) {
-            return $this->response->setJSON(['success' => true, 'message' => 'Clinic reactivated.']);
+            return $this->response->setJSON(['success' => $result['success'], 'message' => $message]);
         }
-        return redirect()->to(base_url('controlplane/clinics/' . $id))->with('success', 'Clinic reactivated.');
+        return $result['success']
+            ? redirect()->to(base_url('controlplane/clinics/' . $id))->with('success', $message)
+            : redirect()->back()->with('error', $message);
     }
 
     /**

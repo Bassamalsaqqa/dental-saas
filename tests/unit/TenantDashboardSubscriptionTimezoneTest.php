@@ -2154,6 +2154,8 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $clinic = $fixture['clinic_id'];
         $actor = (int) $this->operator['id'];
         $plan = (int) $this->db->table('plans')->where('status', 'active')->get()->getRow()->id;
+        $otherPlan = (int) $this->db->table('plans')->where('status', 'active')->where('id !=', $plan)->get()->getRow()->id;
+        $this->assertNotSame($plan, $otherPlan);
         session()->set(['global_mode' => true, 'user_id' => $actor]);
         $service = new ControlPlaneSubscriptionService();
         $id = $service->createPlanRequest($clinic, $plan, 'monthly')['request_id'];
@@ -2168,7 +2170,6 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             $rows[] = $reader->table('control_plane_audits')->countAllResults();
             return $rows;
         };
-        $original = $snapshot();
         session()->set(['global_mode' => false, 'active_clinic_id' => $clinic,
             'is_impersonating' => true, 'impersonated_clinic_id' => $clinic + 1]);
         $this->assertFalse($service->requestTenantPlan($plan, 'monthly', null)['success']);
@@ -2187,9 +2188,16 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $cases = [
             ['tenant', 'grants'], ['tenant', 'clinic'], ['tenant', 'account'],
             ['create', 'account'], ['reject', 'account'], ['delete', 'account'],
-            ['start', 'account'], ['approve', 'account'], ['create', 'race'], ['approve', 'race'],
+            ['start', 'account'], ['approve', 'account'], ['extend', 'account'], ['dates', 'account'],
+            ['suspend', 'account'], ['reactivate', 'account'], ['cancel', 'account'], ['terminate', 'account'],
+            ['extend', 'timeout'], ['create', 'race'], ['approve', 'race'],
         ];
         foreach ($cases as [$operation, $case]) {
+            if ($operation === 'reactivate') {
+                $this->assertTrue($service->suspendClinic($clinic, $actor)['success']);
+            }
+            $original = $snapshot();
+            $clinicBefore = $reader->table('clinics')->where('id', $clinic)->get()->getRowArray();
             $competing = $case === 'race';
             $user = $operation === 'tenant' ? $fixture['user_id'] : $actor;
             $setAuthority = function (bool $enabled) use ($case, $user, $clinic, $grants) {
@@ -2202,8 +2210,8 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             $process = proc_open([PHP_BINARY, ROOTPATH . 'tests/_support/subscription_worker.php'],
                 [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes, ROOTPATH);
             $this->assertIsResource($process);
-            $barrier = function () use ($pipes, $operation, $user, $clinic, $plan, $closed, $id, $reader) {
-                fwrite($pipes[0], json_encode([$operation, $user, $clinic, $plan, $operation === 'delete' ? $closed : $id]));
+            $barrier = function () use ($pipes, $operation, $user, $clinic, $plan, $closed, $id, $reader, $original, $case) {
+                fwrite($pipes[0], json_encode([$operation, $user, $clinic, $plan, $operation === 'delete' ? $closed : $id, $original[0][0], $case === 'timeout']));
                 fclose($pipes[0]);
                 $connection = (int) fgets($pipes[1]);
                 $deadline = microtime(true) + 4;
@@ -2219,21 +2227,35 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             try {
                 if ($competing) {
                     $service->beforeCommitHook = $barrier;
-                    $this->assertTrue($service->startSubscription($clinic, $plan, 'yearly', $actor)['success']);
+                    $this->assertTrue($service->startSubscription($clinic, $otherPlan, 'yearly', $actor)['success']);
                 } else {
                     $this->db->transBegin();
                     $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinic]);
                     $barrier();
-                    $this->assertTrue($setAuthority(false));
-                    $this->assertTrue($this->db->transCommit());
+                    if ($case !== 'timeout') {
+                        $this->assertTrue($setAuthority(false));
+                        $this->assertTrue($this->db->transCommit());
+                    }
                 }
                 $result = stream_get_contents($pipes[1]);
                 $this->assertSame('', stream_get_contents($pipes[2]));
-                $this->assertSame($competing, json_decode($result, true, 512, JSON_THROW_ON_ERROR)['success'], $operation);
+                $outcome = json_decode($result, true, 512, JSON_THROW_ON_ERROR);
+                $this->assertSame($competing, $outcome['success'], $operation);
                 if (!$competing) {
+                    $this->assertSame($case === 'timeout' ? 'system_error' : 'authority_changed', $outcome['code'], $operation . '/' . $case);
                     $this->assertSame($original, $snapshot());
+                    if ($case !== 'clinic') {
+                        $this->assertSame($clinicBefore, $reader->table('clinics')->where('id', $clinic)->get()->getRowArray());
+                    }
                 } else {
-                    $this->assertSame(1, $reader->table('clinic_subscriptions')->where(['clinic_id' => $clinic, 'status' => 'active'])->countAllResults());
+                    $active = $reader->table('clinic_subscriptions')->where(['clinic_id' => $clinic, 'status' => 'active'])->get()->getResultArray();
+                    $this->assertCount(1, $active);
+                    $this->assertSame($operation === 'approve' ? $plan : $otherPlan, (int) $active[0]['plan_id']);
+                    if ($operation === 'create') {
+                        $created = $reader->table('plan_requests')->where('id', $outcome['request_id'])->get()->getRowArray();
+                        $this->assertSame($otherPlan, (int) $created['current_plan_id']);
+                        $this->assertSame($plan, (int) $created['requested_plan_id']);
+                    }
                 }
             } finally {
                 if ($this->db->transDepth) {
@@ -2243,11 +2265,95 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
                     if (is_resource($pipe)) fclose($pipe);
                 }
                 proc_close($process);
-                if (!$competing) {
+                if (!$competing && $case !== 'timeout') {
                     $this->assertTrue($setAuthority(true));
+                }
+                if ($operation === 'reactivate') {
+                    $this->assertTrue($service->reactivateClinic($clinic, $actor)['success']);
                 }
             }
         }
+        $reader->close();
+    }
+
+    public function testLockedBoundaryClinicMutationsRollbackAndUncertainty(): void
+    {
+        $actor = (int) $this->operator['id'];
+        $session = ['user_id' => $actor, 'global_mode' => true, 'identity' => $this->operator['email'],
+            'email' => $this->operator['email'], 'last_check' => time(), 'logged_in' => true];
+        session()->set($session);
+        $fixture = $this->createFixtureClinic('active', '2026-01-01 00:00:00', '2034-01-01 00:00:00');
+        $clinic = $fixture['clinic_id'];
+        $id = $fixture['subscription_id'];
+        $reader = Database::connect('tests', false);
+        $snapshot = static fn() => [
+            $reader->table('clinics')->where('id', $clinic)->get()->getRowArray(),
+            $reader->table('clinic_subscriptions')->where('id', $id)->get()->getRowArray(),
+            $reader->table('control_plane_audits')->countAllResults(),
+        ];
+        $audit = new class extends \App\Services\ControlPlaneAuditService {
+            public array $calls = [];
+            public function logEvent(string $eventType, array $context = [], bool $failClosed = false): bool
+            {
+                $this->calls[] = [$eventType, $failClosed];
+                return false;
+            }
+        };
+        $failure = new ControlPlaneSubscriptionService(auditService: $audit);
+        $uncertain = new class extends ControlPlaneSubscriptionService {
+            protected function commitPlanRequest(): bool
+            {
+                parent::commitPlanRequest();
+                throw new \RuntimeException('Lost acknowledgement');
+            }
+        };
+        date_default_timezone_set('Asia/Jerusalem');
+        foreach (['subscription_extend', 'clinic_suspend', 'subscription_dates_update', 'clinic_reactivate'] as $event) {
+            $before = $snapshot();
+            $sub = $before[1];
+            $version = $sub['updated_at'] ?? '__NULL__';
+            $write = static fn(ControlPlaneSubscriptionService $service) => match ($event) {
+                'subscription_extend' => $service->extendSubscription($clinic, 'monthly', $actor, $sub['end_at'],
+                    $version, expectedSubscriptionId: $id),
+                'subscription_dates_update' => $service->updateSubscriptionDates($clinic, null, '2035-01-01 00:00:00',
+                    $actor, $sub['start_at'], $sub['end_at'], $version, expectedSubscriptionId: $id),
+                'clinic_suspend' => $service->suspendClinic($clinic, $actor),
+                'clinic_reactivate' => $service->reactivateClinic($clinic, $actor),
+            };
+            $this->assertSame('system_error', $write($failure)['code']);
+            $this->assertSame([$event, true], array_pop($audit->calls));
+            $this->assertSame($before, $snapshot());
+            $start = ClinicSubscriptionModel::nowUtc();
+            $this->assertSame('commit_uncertain', $write($uncertain)['code']);
+            [$row, $updated, $count] = $snapshot();
+            $this->assertSame($before[2] + 1, $count);
+            $last = $reader->table('control_plane_audits')->orderBy('id', 'DESC')->get()->getRowArray();
+            $this->assertSame($event, $last['event_type']);
+            $this->assertSame($clinic, json_decode($last['metadata_json'], true)['clinic_id']);
+            $paused = in_array($event, ['clinic_suspend', 'subscription_dates_update'], true);
+            $this->assertSame($paused ? 'suspended' : 'active', $row['status']);
+            $this->assertSame($paused ? 'paused' : 'active', $updated['status']);
+            $this->assertSame($paused ? 'clinic_suspended' : null, $updated['paused_reason']);
+            if ($event === 'clinic_suspend') {
+                $this->assertGreaterThanOrEqual($start, $updated['paused_at']);
+                $this->assertLessThanOrEqual(ClinicSubscriptionModel::nowUtc(), $updated['paused_at']);
+            } elseif ($event === 'clinic_reactivate') {
+                $this->assertNull($updated['paused_at']);
+            }
+            $this->assertSame(in_array($event, ['subscription_extend', 'clinic_suspend'], true)
+                ? '2034-02-01 00:00:00' : '2035-01-01 00:00:00', $updated['end_at']);
+        }
+
+        // Elapsed stored-active subscriptions stay untouched by projected pause eligibility.
+        $expired = $this->createFixtureClinic('active', '2020-01-01 00:00:00', '2020-02-01 00:00:00');
+        $url = '/controlplane/clinics/' . $expired['clinic_id'];
+        $stored = static fn() => $reader->table('clinic_subscriptions')->where('id', $expired['subscription_id'])->get()->getRowArray();
+        $original = $stored();
+        $this->postWithCsrf($url . '/suspend', [], $session)->assertRedirectTo($url);
+        $this->assertSame($original, $stored());
+        $this->postWithCsrf($url . '/reactivate', [], $session, ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertJSONFragment(['success' => true, 'message' => 'Clinic reactivated.']);
+        $this->assertSame($original, $stored());
         $reader->close();
     }
 

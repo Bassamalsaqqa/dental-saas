@@ -158,36 +158,17 @@ class ControlPlaneSubscriptionService
             return ['success' => false, 'code' => 'missing_concurrency_token'];
         }
 
-        if ($this->db->transDepth !== 0) {
-            log_message('error', 'extendSubscription rejected: caller has active transaction.');
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'error' => 'TRANSACTION_FAILED: Subscription workflow requires an independent transaction.',
-            ];
-        }
-
-        if (!$this->db->transBegin()) {
-            log_message('error', 'extendSubscription failed: could not begin transaction.');
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'error' => 'TRANSACTION_FAILED: Could not begin transaction.',
-            ];
-        }
-
-        try {
-            $clinicRow = $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
-            if (!$clinicRow) {
-                throw new \RuntimeException('CLINIC_NOT_FOUND: Clinic not found.');
-            }
-
-            // Lock latest active subscription
+        return $this->requestTransaction($actorUserId, true, function () use (
+            $clinicId, $actorUserId, $duration, $expectedEndAt,
+            $expectedUpdatedAt, $expectedSubscriptionId, $route
+        ) {
+            $this->lockClinic($clinicId);
             $lockedSub = $this->db->query(
                 "SELECT id, clinic_id, status, start_at, end_at, updated_at FROM clinic_subscriptions WHERE clinic_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1 FOR UPDATE",
                 [$clinicId]
             )->getRowArray();
 
+            $this->authorizeLocked($clinicId, $actorUserId, true);
             if (!$lockedSub || ($lockedSub['status'] ?? '') !== 'active') {
                 throw new \RuntimeException('NO_ACTIVE_SUBSCRIPTION: No active subscription to extend.');
             }
@@ -229,30 +210,12 @@ class ControlPlaneSubscriptionService
                 throw new \RuntimeException('AUDIT_LOG_FAILED: Failed to record extension audit.');
             }
 
-            if ($this->beforeCommitHook !== null) {
-                ($this->beforeCommitHook)($this->db);
-            }
-
-            if ($this->db->transStatus() === false || !$this->db->transCommit()) {
-                throw new \RuntimeException('TRANSACTION_FAILED: Database commit failed.');
-            }
-
             return [
                 'success' => true,
                 'code' => 'extended',
                 'new_end_at' => $newEndAt,
             ];
-        } catch (\Throwable $e) {
-            if ($this->db->transDepth > 0) {
-                $this->db->transRollback();
-            }
-            log_message('error', 'CONTROL_PLANE_SUBSCRIPTION_EXTEND_FAILED');
-            return [
-                'success' => false,
-                'code' => $this->resolveErrorCode($e),
-                'error' => $e->getMessage(),
-            ];
-        }
+        });
     }
 
     /**
@@ -351,6 +314,50 @@ class ControlPlaneSubscriptionService
         });
     }
 
+    public function suspendClinic(int $clinic, int $actor): array
+    {
+        return $this->changeSuspension($clinic, $actor, true);
+    }
+
+    public function reactivateClinic(int $clinic, int $actor): array
+    {
+        return $this->changeSuspension($clinic, $actor, false);
+    }
+
+    private function changeSuspension(int $clinic, int $actor, bool $suspend): array
+    {
+        return $this->requestTransaction($actor, true, function () use ($clinic, $actor, $suspend) {
+            $this->lockClinic($clinic);
+            $this->lockSubscriptionHistory($clinic);
+            $this->authorizeLocked($clinic, $actor, true);
+            $current = $this->subscriptionModel->getNormalizedSubscription($clinic);
+            if ($current && $current['status'] === ($suspend ? 'active' : 'paused')) {
+                if (!$this->subscriptionModel->update($current['id'], [
+                    'status' => $suspend ? 'paused' : 'active',
+                    'paused_at' => $suspend ? ClinicSubscriptionModel::nowUtc() : null,
+                    'paused_reason' => $suspend ? 'clinic_suspended' : null,
+                ]) || $this->db->affectedRows() !== 1) {
+                    throw new \RuntimeException('SUBSCRIPTION_UPDATE_FAILED');
+                }
+            }
+            $action = $suspend ? 'suspend' : 'reactivate';
+            $metadata = ['clinic_id' => $clinic];
+            if ($suspend) {
+                $metadata['reason'] = 'clinic_suspended';
+            }
+            if (!$this->clinicModel->update($clinic, ['status' => $suspend ? 'suspended' : 'active'])
+                || !$this->auditService->logEvent('clinic_' . $action, [
+                    'actor_user_id' => $actor,
+                    'route' => '/controlplane/clinics/' . $clinic . '/' . $action,
+                    'method' => 'POST',
+                    'metadata' => $metadata,
+                ], true)) {
+                throw new \RuntimeException('CLINIC_STATUS_CHANGE_FAILED');
+            }
+            return ['success' => true, 'code' => $suspend ? 'suspended' : 'reactivated'];
+        });
+    }
+
     private function lockSubscriptionHistory(int $clinic): void
     {
         $this->db->query('SELECT id, end_at FROM clinic_subscriptions WHERE clinic_id = ? ORDER BY id FOR UPDATE', [$clinic])->getResultArray();
@@ -407,35 +414,17 @@ class ControlPlaneSubscriptionService
             return ['success' => false, 'code' => 'invalid_dates'];
         }
 
-        if ($this->db->transDepth !== 0) {
-            log_message('error', 'updateSubscriptionDates rejected: caller has active transaction.');
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'error' => 'TRANSACTION_FAILED: Subscription workflow requires an independent transaction.',
-            ];
-        }
-
-        if (!$this->db->transBegin()) {
-            log_message('error', 'updateSubscriptionDates failed: could not begin transaction.');
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'error' => 'TRANSACTION_FAILED: Could not begin transaction.',
-            ];
-        }
-
-        try {
-            $clinicRow = $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
-            if (!$clinicRow) {
-                throw new \RuntimeException('CLINIC_NOT_FOUND: Clinic not found.');
-            }
-
+        return $this->requestTransaction($actorUserId, true, function () use (
+            $clinicId, $actorUserId, $startAt, $endAt, $expectedStartAt, $expectedEndAt,
+            $expectedUpdatedAt, $expectedSubscriptionId, $route
+        ) {
+            $this->lockClinic($clinicId);
             $lockedSub = $this->db->query(
                 "SELECT id, clinic_id, status, start_at, end_at, updated_at FROM clinic_subscriptions WHERE clinic_id = ? AND status IN ('active', 'paused') ORDER BY id DESC LIMIT 1 FOR UPDATE",
                 [$clinicId]
             )->getRowArray();
 
+            $this->authorizeLocked($clinicId, $actorUserId, true);
             if (!$lockedSub || !in_array(($lockedSub['status'] ?? ''), ['active', 'paused'], true)) {
                 throw new \RuntimeException('NO_UPDATABLE_SUBSCRIPTION: No active or paused subscription to update.');
             }
@@ -483,29 +472,11 @@ class ControlPlaneSubscriptionService
                 throw new \RuntimeException('AUDIT_LOG_FAILED: Failed to record dates update audit.');
             }
 
-            if ($this->beforeCommitHook !== null) {
-                ($this->beforeCommitHook)($this->db);
-            }
-
-            if ($this->db->transStatus() === false || !$this->db->transCommit()) {
-                throw new \RuntimeException('TRANSACTION_FAILED: Database commit failed.');
-            }
-
             return [
                 'success' => true,
                 'code' => 'dates_updated',
             ];
-        } catch (\Throwable $e) {
-            if ($this->db->transDepth > 0) {
-                $this->db->transRollback();
-            }
-            log_message('error', 'CONTROL_PLANE_SUBSCRIPTION_DATES_FAILED');
-            return [
-                'success' => false,
-                'code' => $this->resolveErrorCode($e),
-                'error' => $e->getMessage(),
-            ];
-        }
+        });
     }
 
     /**
@@ -842,6 +813,9 @@ class ControlPlaneSubscriptionService
         }
         if (str_starts_with($msg, 'STALE_STATE')) {
             return 'stale_state';
+        }
+        if ($msg === 'AUTHORITY_CHANGED') {
+            return 'authority_changed';
         }
         if ($msg === 'INVALID_DECISION_REASON') {
             return 'invalid_decision_reason';
