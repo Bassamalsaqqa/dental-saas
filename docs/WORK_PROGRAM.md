@@ -2,6 +2,15 @@
 
 ## Revision B · December 17
 
+### ADM-07/05 · SEC-03 subscription follow-up · December 18 · IN_PROGRESS
+
+- Clean start 41f2c95f. b8fbf28e and 7305c6d5 bind Settings profile, logo, system and plan forms to the rendered clinic. Older forms must reload. The session still selects the clinic. Validation recovery retains only displayed text and select values for that actor, clinic and section. Reasons and logo operations require fresh input.
+- 2b7261d2 moves extend, date edits, suspension and reactivation through the shared transaction and locked authorization. Suspension uses UTC and preserves projected eligibility and existing pause policy. No change to pricing, MRR, duration arithmetic or date rules.
+- TenantDashboardSubscriptionTimezoneTest passed 31 tests / 1495 assertions with the previous subscription filters below plus SettingsClinicSwitch. Same editor switched through web and app routes. Invalid and stale assertions, retained first-clinic flash, unrelated old input, fresh writes and independent snapshots passed. The independent worker reached the clinic lock before revocation and returned authority_changed. Forced timeout returned system_error. Distinct plans verified the committing start against creation and approval. All four writes rolled back on refused audit and returned commit_uncertain after simulated lost acknowledgement with one committed audit each. Checked elapsed projection, redirect and AJAX.
+- B09DiagnosticPrivacyTest SettingsModelAndController, ReportAdmissionTest MultipartLogo and TenantBackupContainmentTest OrdinarySettingsView passed 4 / 68 including stale multipart, matching oversize and successful saves. Sandboxed offline Chromium checked routed Settings alerts, direction, width, focus and form serialization at 390, 820 and 1366 across three tabs in EN and AR RTL. Browser and registered POST checks ran separately. No live cookie chain, physical device, Control Plane browser run or full suite. Mobbin unavailable.
+- Private copy of stopped December synthetic profile only. Verified owned PID, loopback 3307, datadir, events off, sole disposable marker, exact democa_dental_saas_test and safe runner check-only EXISTS. Private writable, session, home and temporary paths. Clean shutdown, PID gone, port closed and owned scratch removed. Fourteen PHP lints, guardrails, zero view DOM sinks and diff checks passed. No DDL, triggers, migrations, sync, activation, production or publication.
+- Next reconcile settings-schedule-ui with current schedule controls and nested translations, then verify EN/AR doctor and room requirements and overlap prevention on isolated fixtures.
+
 ### Finance direct payment review · December 18 · IN_PROGRESS
 
 - Clean start 1653c6b7. 55930575 checks parent and any submitted provider versions before validation recovery and again under lock. Drafts belong to one actor, clinic and edit. Genuine parent-only omission remains supported. 908b4375 and 2530d1c7 keep guest and staff columns aligned in Studio and the patient drawer. Checkout claim order and raw payload are unchanged.
