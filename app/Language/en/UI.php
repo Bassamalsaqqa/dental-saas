@@ -1207,6 +1207,7 @@ return [
     'clinicAdminCode_clinic_not_found' => 'Clinic not found.',
     'clinicAdminCode_user_not_found' => 'User not found.',
     'clinicAdminCode_user_inactive' => 'User account is deactivated.',
+    'clinicAdminCode_operator_forbidden' => 'You no longer have permission to manage clinic administrators.',
     'clinicAdminCode_superadmin_forbidden' => 'Super Admin accounts cannot be assigned as clinic administrators.',
     'clinicAdminCode_cross_clinic_forbidden' => 'The user is not a member of this clinic. Cross-clinic administrator assignment is forbidden.',
     'clinicAdminCode_inactive_membership_forbidden' => 'The selected user has an inactive or revoked membership in this clinic. Inactive memberships cannot be appointed as administrator.',

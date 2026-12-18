@@ -309,11 +309,17 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         foreach (['assign', 'replace', 'restore'] as $operation) {
             yield "$operation commit" => [$operation, true];
             yield "$operation rollback" => [$operation, false];
+            foreach (['disabled', 'grant', 'revoke', 'operator_disabled', 'expired', 'inactive', 'expiry_wait'] as $race) {
+                yield "$operation $race" => [$operation, true, $race];
+                if (in_array($race, ['disabled', 'grant', 'revoke'], true)) {
+                    yield "$operation $race rollback" => [$operation, false, $race];
+                }
+            }
         }
     }
 
     #[DataProvider('designationRaces')]
-    public function testAdministratorContention(string $operation, bool $commit): void
+    public function testAdministratorContention(string $operation, bool $commit, string $race = 'designation'): void
     {
         if (getenv('PERF_WORKLOAD') !== 'administrator') {
             self::markTestSkipped('Requires administrator/run.py and an owned lock observer');
@@ -344,6 +350,15 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 $this->member($clinic, $waiting, $this->staffRole);
             }
         }
+        $assignmentWait = in_array($race, ['grant', 'revoke', 'expiry_wait'], true);
+        if (in_array($race, ['grant', 'expired', 'inactive'], true)) {
+            $this->db->table('user_roles')->insert(['user_id' => $waiting, 'role_id' => $this->systemRole('super_admin'),
+                'assigned_by' => $operator, 'is_active' => (int) ($race === 'expired'),
+                'expires_at' => $race === 'expired' ? '2001-01-01 00:00:00' : null]);
+        }
+        if ($race === 'expiry_wait') {
+            $this->db->query('UPDATE user_roles SET expires_at = NOW() + INTERVAL 3 SECOND WHERE user_id = ?', [$second]);
+        }
         $reader = Database::connect('tests', false);
         $id = static fn(Connection $db) => (int) $db->query('SELECT CONNECTION_ID() id')->getRow('id');
         $blocker = $id($this->db);
@@ -368,9 +383,23 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $first = new \Fiber(fn() => $replace
             ? $service->replaceAdministrator($clinic, $candidate, $operator, 'keep_role', 'first', $this->target)
             : $service->assignAdministrator($clinic, $candidate, $operator, 'first'));
+        if ($race !== 'designation') {
+            $first = new \Fiber(function () use ($race, $waiting, $second, $clinic) {
+                self::assertTrue($this->db->transBegin());
+                match ($race) {
+                    'disabled', 'operator_disabled' => $this->db->table('users')
+                        ->where('id', $race === 'disabled' ? $waiting : $second)->update(['active' => 0]),
+                    'grant', 'revoke' => $this->db->table('user_roles')
+                        ->where('user_id', $race === 'grant' ? $waiting : $second)->update(['is_active' => (int) ($race === 'grant')]),
+                    'expiry_wait' => $this->db->query('SELECT id FROM user_roles WHERE user_id = ? FOR UPDATE', [$second]),
+                    default => $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinic]),
+                };
+                self::assertTrue(\Fiber::suspend('locked') ? $this->db->transCommit() : $this->db->transRollback());
+            });
+        }
         $worker = null;
         try {
-            self::assertSame('audited', $first->start());
+            self::assertSame($race === 'designation' ? 'audited' : 'locked', $first->start());
             self::assertSame(1, $this->db->transDepth);
             $pending = $this->adminSnapshot($this->db, $operator);
             $worker = proc_open([PHP_BINARY, ROOTPATH.'tests/regression/administrator/waiter.php'],
@@ -395,20 +424,47 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 }
                 usleep(150000);
             } while (hrtime(true) < $deadline);
-            self::assertSame("SELECT id FROM clinics WHERE id = $clinic FOR UPDATE", $sql);
+            if ($assignmentWait) {
+                self::assertStringStartsWith('SELECT ur.id FROM user_roles ur', (string) $sql);
+            } elseif (in_array($race, ['disabled', 'operator_disabled'], true)) {
+                self::assertStringStartsWith('SELECT id, active, email FROM users', (string) $sql);
+            } else {
+                self::assertSame("SELECT id FROM clinics WHERE id = $clinic FOR UPDATE", $sql);
+            }
             self::assertSame($before, $this->adminSnapshot($reader, $operator));
+            if ($race === 'expiry_wait') {
+                do {
+                    usleep(100000);
+                    $expired = $reader->query('SELECT expires_at <= NOW() expired FROM user_roles WHERE user_id = ?', [$second])->getRow('expired');
+                } while (!$expired && hrtime(true) < $deadline);
+                self::assertTrue((bool) $expired);
+            }
             $first->resume($commit);
-            $result = $first->getReturn();
             $success = $replace ? 'admin_replaced' : 'admin_assigned';
-            self::assertSame([$commit, $commit ? $success : 'system_error'], [$result['success'], $result['code']]);
-            $denial = ['assign' => 'already_assigned', 'replace' => 'stale_state', 'restore' => 'target_mismatch'];
-            $code = $commit ? $denial[$operation] : ($operation === 'restore' ? 'admin_restored' : $success);
-            self::assertSame([$waiter, 1, 0, true, !$commit, $code], json_decode((string) fgets($pipes[1]), true));
+            if ($race === 'designation') {
+                $result = $first->getReturn();
+                self::assertSame([$commit, $commit ? $success : 'system_error'], [$result['success'], $result['code']]);
+            }
+            $denial = match ($race) {
+                'designation' => ['assign' => 'already_assigned', 'replace' => 'stale_state', 'restore' => 'target_mismatch'][$operation],
+                'disabled' => $operation === 'restore' ? 'account_disabled' : 'user_inactive',
+                'grant' => 'superadmin_forbidden',
+                'expired', 'inactive' => null,
+                default => 'operator_forbidden',
+            };
+            $blocked = $commit && $denial !== null;
+            $code = $blocked ? $denial : ($operation === 'restore' ? 'admin_restored' : $success);
+            self::assertSame([$waiter, 1, 0, true, !$blocked, $code], json_decode((string) fgets($pipes[1]), true));
             self::assertSame('', stream_get_contents($pipes[1]));
             self::assertSame(0, proc_close($worker));
             self::assertSame(0, $this->db->transDepth);
             $after = $this->adminSnapshot($reader, $operator);
             self::assertSame($after, $this->adminSnapshot($this->db, $operator));
+            if ($race !== 'designation' && $blocked) {
+                self::assertSame($pending, $after);
+                return;
+            }
+            $commit = $blocked;
             self::assertSame($seats + (int) (!$commit && $operation === 'restore'), $quota->countActiveByClinic($clinic));
             if ($commit) {
                 self::assertSame($pending, $after);
@@ -454,7 +510,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 'rollback_false', 'rollback_throw', 'denial_false', 'denial_throw', 'commit_rollback_throw', 'commit_throw', 'unhealthy', 'clinic_missing'] as $fault) {
                 yield "$operation $fault" => [$operation, $fault];
             }
-            for ($lock = 1; $lock <= ($operation === 'assign' ? 3 : 4); $lock++) {
+            for ($lock = 1; $lock <= ($operation === 'replace' ? 7 : 6); $lock++) {
                 foreach (['false', 'throw'] as $failure) {
                     yield "$operation lock $lock $failure" => [$operation, "lock-$lock-$failure"];
                 }
@@ -488,7 +544,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             &$queries, &$locks, &$failedAt, $writer, $fault
         ) {
             $queries[] = $args[0];
-            if (preg_match('/FROM (\w+) WHERE .* FOR UPDATE$/i', $args[0], $match)) {
+            if (preg_match('/\bFROM\s+(\w+)\b.*\bFOR\s+UPDATE\s*$/is', $args[0], $match)) {
                 $locks[] = $match[1];
                 $index = count($locks);
                 if ($fault === "lock-$index-false" || $fault === "lock-$index-throw") {
@@ -617,8 +673,9 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             }
             $lockFailure = str_starts_with($fault, 'lock-') || $fault === 'clinic_missing';
             if ($lockFailure) {
-                $sequence = ['clinics', 'settings', $operation === 'restore' ? 'users' : 'clinic_users', 'clinic_users'];
-                self::assertSame(array_slice($sequence, 0, $fault === 'clinic_missing' ? 1 : (int) $fault[5]), $locks);
+                $sequence = ['clinics', 'settings', 'users', 'clinic_users',
+                    ...($operation === 'replace' ? ['clinic_users'] : []), 'user_roles', 'user_roles'];
+                self::assertSame(array_slice($sequence, 0, $fault === 'clinic_missing' ? 1 : (int) explode('-', $fault)[1]), $locks);
                 self::assertSame($failedAt, count($queries));
             }
             self::assertCount((int) (!$denied && !$lockFailure && !$refused && $fault !== 'begin'), $observations);
@@ -2477,8 +2534,9 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     private function membership(int $clinic, int $user): array { return $this->db->table('clinic_users')->where('clinic_id', $clinic)->where('user_id', $user)->get()->getRowArray(); }
     private function user(string $name, int $active = 1): int
     {
+        static $fixturePassword;
         $this->db->table('users')->insert(['ip_address' => '127.0.0.1', 'username' => $this->prefix . '-' . $name,
-            'email' => $this->prefix . '-' . $name . '@example.test', 'password' => password_hash('Synthetic-password-42', PASSWORD_BCRYPT),
+            'email' => $this->prefix . '-' . $name . '@example.test', 'password' => $fixturePassword ??= password_hash('Synthetic-password-42', PASSWORD_BCRYPT),
             'first_name' => 'Synthetic', 'last_name' => 'Fixture', 'active' => $active, 'created_on' => time()]);
         return (int) $this->db->insertID();
     }

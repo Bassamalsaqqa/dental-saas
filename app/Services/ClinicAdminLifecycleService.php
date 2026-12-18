@@ -578,6 +578,44 @@ class ClinicAdminLifecycleService
         return $settings->getRowArray();
     }
 
+    private function lockAccounts(BaseConnection $db, int $actor, int $target): array
+    {
+        $rows = $db->query(
+            'SELECT id, active, email FROM users WHERE id IN (?, ?) ORDER BY id FOR UPDATE',
+            [$actor, $target]
+        );
+        if (!$rows) {
+            throw new \RuntimeException('Account lock failed');
+        }
+        return array_column($rows->getResultArray(), null, 'id');
+    }
+
+    private function authorityDenial(BaseConnection $db, array $accounts, int $actor, int $target): ?array
+    {
+        // NOW() is fixed at statement start. Lock even inactive/expired assignments
+        // and their roles first, then evaluate both grants in a fresh current read.
+        $from = ' FROM user_roles ur STRAIGHT_JOIN roles r ON r.id = ur.role_id
+                  WHERE ur.user_id IN (?, ?)';
+        if (!$db->query('SELECT ur.id' . $from . ' FOR UPDATE', [$actor, $target])) {
+            throw new \RuntimeException('Assignment lock failed');
+        }
+        $rows = $db->query("SELECT ur.user_id" . $from . "
+            AND ur.is_active = 1 AND r.slug = 'super_admin'
+            AND r.clinic_id IS NULL AND r.is_active = 1
+            AND (ur.expires_at IS NULL OR ur.expires_at > NOW()) FOR UPDATE", [$actor, $target]);
+        if (!$rows) {
+            throw new \RuntimeException('Platform authority check failed');
+        }
+        $grants = array_column($rows->getResultArray(), null, 'user_id');
+        if ((int) ($accounts[$actor]['active'] ?? 0) !== 1 || !isset($grants[$actor])) {
+            return ['success' => false, 'code' => 'operator_forbidden'];
+        }
+        if (isset($grants[$target])) {
+            return ['success' => false, 'code' => 'superadmin_forbidden'];
+        }
+        return null;
+    }
+
     private function beginMutation(BaseConnection $db, bool &$owned): void
     {
         if (!$this->canStartMutation($db) || !$db->transBegin()) {
@@ -643,25 +681,20 @@ class ClinicAdminLifecycleService
             return ['success' => false, 'code' => 'clinic_not_found', 'message' => 'Clinic not found.'];
         }
 
-        $targetUser = $this->userModel->find($userId);
-        if (!$targetUser) {
-            return ['success' => false, 'code' => 'user_not_found', 'message' => 'Selected user not found.'];
-        }
-
-        if ((int) ($targetUser['active'] ?? 0) !== 1) {
-            return ['success' => false, 'code' => 'user_inactive', 'message' => 'Cannot assign a deactivated user. Activate the user account first.'];
-        }
-
-        // Cross-plane security: Super Admin accounts must not be assigned as clinic admins
-        if ($this->permissionService->isSuperAdmin($userId)) {
-            return ['success' => false, 'code' => 'superadmin_forbidden', 'message' => 'Super Admin accounts cannot be assigned as clinic administrators.'];
-        }
-
         $adminRole = $this->resolveAdminRole();
         $owned = $committing = false;
         try {
             $this->beginMutation($db, $owned);
             $this->lockDesignation($db, $clinicId);
+            $accounts = $this->lockAccounts($db, $actorUserId, $userId);
+            $targetUser = $accounts[$userId] ?? null;
+            if (!$targetUser) {
+                return ['success' => false, 'code' => 'user_not_found', 'message' => 'Selected user not found.'];
+            }
+
+            if ((int) ($targetUser['active'] ?? 0) !== 1) {
+                return ['success' => false, 'code' => 'user_inactive', 'message' => 'Cannot assign a deactivated user. Activate the user account first.'];
+            }
 
             // Check if an explicit primary administrator is already assigned to this clinic
             $designatedAdminId = $this->getDesignatedAdminUserId($clinicId);
@@ -710,6 +743,10 @@ class ClinicAdminLifecycleService
                     'code' => 'inactive_membership_forbidden',
                     'message' => 'The selected user has an inactive or revoked membership in this clinic. Inactive memberships cannot be assigned as administrator.',
                 ];
+            }
+
+            if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $userId)) {
+                return $denial;
             }
 
             // Promote target user membership to administrator role (do not alter membership status)
@@ -803,19 +840,6 @@ class ClinicAdminLifecycleService
             ];
         }
 
-        $newUser = $this->userModel->find($newUserId);
-        if (!$newUser) {
-            return ['success' => false, 'code' => 'user_not_found', 'message' => 'Replacement user not found.'];
-        }
-
-        if ((int) ($newUser['active'] ?? 0) !== 1) {
-            return ['success' => false, 'code' => 'user_inactive', 'message' => 'Replacement user account is deactivated.'];
-        }
-
-        if ($this->permissionService->isSuperAdmin($newUserId)) {
-            return ['success' => false, 'code' => 'superadmin_forbidden', 'message' => 'Super Admin accounts cannot be assigned as clinic administrators.'];
-        }
-
         $adminRole = $this->resolveAdminRole();
         $staffRole = $this->resolveStaffRole();
 
@@ -823,6 +847,15 @@ class ClinicAdminLifecycleService
         try {
             $this->beginMutation($db, $owned);
             $this->lockDesignation($db, $clinicId);
+            $accounts = $this->lockAccounts($db, $actorUserId, $newUserId);
+            $newUser = $accounts[$newUserId] ?? null;
+            if (!$newUser) {
+                return ['success' => false, 'code' => 'user_not_found', 'message' => 'Replacement user not found.'];
+            }
+
+            if ((int) ($newUser['active'] ?? 0) !== 1) {
+                return ['success' => false, 'code' => 'user_inactive', 'message' => 'Replacement user account is deactivated.'];
+            }
 
             // Lock and re-read replacement user membership row inside transaction (Fix 3)
             $targetMembership = $db->query(
@@ -868,33 +901,35 @@ class ClinicAdminLifecycleService
             }
 
             // Handle previous administrator
-            if ($previousUserId) {
-                // Lock and re-read previous administrator membership row (Fix 3)
-                $prevMembership = $db->query(
-                    'SELECT * FROM clinic_users WHERE clinic_id = ? AND user_id = ? FOR UPDATE',
-                    [$clinicId, $previousUserId]
-                )->getRowArray();
+            // Lock and re-read previous administrator membership row (Fix 3)
+            $prevMembership = $db->query(
+                'SELECT * FROM clinic_users WHERE clinic_id = ? AND user_id = ? FOR UPDATE',
+                [$clinicId, $previousUserId]
+            )->getRowArray();
 
-                if ($prevMembership) {
-                    if ($previousAdminAction === 'deactivate_membership') {
-                        $updatedPrev = $this->clinicUserModel->update($prevMembership['id'], [
-                            'status' => 'inactive',
-                        ]);
-                        if ($updatedPrev === false) {
-                            $errors = $this->clinicUserModel->errors();
-                            throw new \RuntimeException('Failed to deactivate previous admin membership: ' . json_encode($errors));
-                        }
-                    } elseif ($previousAdminAction === 'keep_role') {
-                        // Keep current role and preserve existing membership status
-                    } elseif ($previousAdminAction === 'demote_to_staff') {
-                        // Demote to staff role while preserving existing membership status (Delta Finding 2)
-                        $updatedPrev = $this->clinicUserModel->update($prevMembership['id'], [
-                            'role_id' => $staffRole['id'],
-                        ]);
-                        if ($updatedPrev === false) {
-                            $errors = $this->clinicUserModel->errors();
-                            throw new \RuntimeException('Failed to demote previous admin membership: ' . json_encode($errors));
-                        }
+            if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $newUserId)) {
+                return $denial;
+            }
+
+            if ($prevMembership) {
+                if ($previousAdminAction === 'deactivate_membership') {
+                    $updatedPrev = $this->clinicUserModel->update($prevMembership['id'], [
+                        'status' => 'inactive',
+                    ]);
+                    if ($updatedPrev === false) {
+                        $errors = $this->clinicUserModel->errors();
+                        throw new \RuntimeException('Failed to deactivate previous admin membership: ' . json_encode($errors));
+                    }
+                } elseif ($previousAdminAction === 'keep_role') {
+                    // Keep current role and preserve existing membership status
+                } elseif ($previousAdminAction === 'demote_to_staff') {
+                    // Demote to staff role while preserving existing membership status (Delta Finding 2)
+                    $updatedPrev = $this->clinicUserModel->update($prevMembership['id'], [
+                        'role_id' => $staffRole['id'],
+                    ]);
+                    if ($updatedPrev === false) {
+                        $errors = $this->clinicUserModel->errors();
+                        throw new \RuntimeException('Failed to demote previous admin membership: ' . json_encode($errors));
                     }
                 }
             }
@@ -1017,7 +1052,8 @@ class ClinicAdminLifecycleService
             }
 
             // Lock and re-read user account status inside transaction (Fix 3)
-            $userRow = $db->query('SELECT * FROM users WHERE id = ? FOR UPDATE', [$userId])->getRowArray();
+            $accounts = $this->lockAccounts($db, $actorUserId, $userId);
+            $userRow = $accounts[$userId] ?? null;
             if (!$userRow) {
                 return ['success' => false, 'code' => 'user_not_found', 'message' => 'User not found.'];
             }
@@ -1031,15 +1067,15 @@ class ClinicAdminLifecycleService
                 ];
             }
 
-            if ($this->permissionService->isSuperAdmin($userId)) {
-                return ['success' => false, 'code' => 'superadmin_forbidden', 'message' => 'Super Admin cannot be assigned as clinic administrator.'];
-            }
-
             // Lock and re-read membership row inside transaction (Fix 3)
             $membership = $db->query(
                 'SELECT * FROM clinic_users WHERE clinic_id = ? AND user_id = ? FOR UPDATE',
                 [$clinicId, $userId]
             )->getRowArray();
+
+            if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $userId)) {
+                return $denial;
+            }
 
             // A role-only repair already occupies a seat. Check new seats under the clinic lock.
             if (($membership['status'] ?? null) !== 'active') {

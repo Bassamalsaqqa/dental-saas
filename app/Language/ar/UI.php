@@ -1201,6 +1201,7 @@ return [
     'clinicAdminCode_clinic_not_found' => 'العيادة غير موجودة.',
     'clinicAdminCode_user_not_found' => 'المستخدم غير موجود.',
     'clinicAdminCode_user_inactive' => 'حساب المستخدم معطل في النظام.',
+    'clinicAdminCode_operator_forbidden' => 'لم تعد لديك صلاحية إدارة مسؤولي العيادة.',
     'clinicAdminCode_superadmin_forbidden' => 'لا يمكن تعيين حسابات المدير العام كمسؤولين للعيادات.',
     'clinicAdminCode_cross_clinic_forbidden' => 'المستخدم ليس عضواً في هذه العيادة. التعيين عبر العيادات محظور.',
     'clinicAdminCode_inactive_membership_forbidden' => 'عضوية المستخدم في هذه العيادة معطلة أو ملغاة. لا يمكن تعيين عضوية معطلة كمسؤول.',
