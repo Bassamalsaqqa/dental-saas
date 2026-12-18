@@ -904,6 +904,60 @@ final class OfflineDispatchSql extends CIUnitTestCase
         self::assertTrue($stops->blocksRecipient(1, $other, $address(18)));
         self::assertSame($sharedStops, $db->table('whatsapp_optouts')->where('clinic_id', 1)
             ->where('wa_number', $shared)->get()->getResultArray());
+
+        // Both clinics can resolve this sender. Only unique channel ownership permits writes.
+        $sender = $address(22);
+        $nextIdentity = $address(23);
+        $people = [];
+        foreach ([1, $foreign] as $clinic) {
+            self::assertTrue($db->table('patients')->insert([
+                'clinic_id' => $clinic, 'patient_id' => 'OfflineSender' . $clinic, 'first_name' => 'Sender',
+                'last_name' => 'Fixture', 'gender' => 'other', 'status' => 'active', 'created_by' => $actor,
+            ]));
+            $people[$clinic] = (int) $db->insertID();
+            self::assertNotFalse($identities->upsertForPatient($clinic, $people[$clinic], $sender));
+        }
+        $evidence = static fn(int $clinic) => [
+            $db->table('patient_whatsapp')->where('clinic_id', $clinic)->orderBy('id')->get()->getResultArray(),
+            $db->table('whatsapp_optouts')->where('clinic_id', $clinic)->orderBy('id')->get()->getResultArray(),
+        ];
+        $rotate = static fn() => $change->invoke($webhook, ['payload' => [
+            'metadata' => ['phone_number_id' => 'offline-channel'],
+            'user_id_update' => [
+                'wa_id' => $sender['wa_number'],
+                'user_id' => ['previous' => $sender['bsuid'], 'current' => $nextIdentity['bsuid']],
+                'parent_user_id' => ['previous' => $sender['parent_bsuid'], 'current' => $nextIdentity['parent_bsuid']],
+            ],
+        ]]);
+        $initial = [$evidence(1), $evidence($foreign)];
+        foreach ([[1, $foreign], [$foreign, 1]] as $owners) {
+            OfflineChannel::$owners = $owners;
+            self::assertFalse($message($sender['wa_number'], 'STOP'));
+            self::assertSame($initial, [$evidence(1), $evidence($foreign)]);
+            self::assertFalse($rotate());
+            self::assertSame($initial, [$evidence(1), $evidence($foreign)]);
+        }
+        foreach ([[1, $foreign], [$foreign, 1]] as [$owner, $peer]) {
+            OfflineChannel::$owners = [$owner];
+            $untouched = $evidence($peer);
+            $history = $evidence($owner)[1];
+            self::assertTrue($message($sender['wa_number'], 'STOP'));
+            self::assertFalse($message($sender['wa_number'], 'STOP'));
+            $recorded = $evidence($owner)[1];
+            self::assertSame($history, array_slice($recorded, 0, -1));
+            self::assertSame($people[$owner], (int) end($recorded)['patient_id']);
+            self::assertSame($untouched, $evidence($peer));
+            self::assertTrue($rotate());
+            session()->set('active_clinic_id', $owner);
+            $rotated = $identities->findByPatient($owner, $people[$owner]);
+            self::assertSame($nextIdentity['bsuid'], $rotated['bsuid']);
+            self::assertSame($nextIdentity['parent_bsuid'], $rotated['parent_bsuid']);
+            self::assertSame($recorded, $evidence($owner)[1]);
+            self::assertTrue($stops->blocksRecipient($owner, $people[$owner], $nextIdentity));
+            session()->set('active_clinic_id', 1);
+            self::assertSame($untouched, $evidence($peer));
+        }
+        OfflineChannel::$owners = [1];
         self::assertSame($calls, RecordingTransport::$calls);
     }
 }
