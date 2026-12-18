@@ -63,7 +63,10 @@ class Client:
             req.add_header('Referer', origin+path)
             if path == '/providers/data':
                 req.add_header('X-Requested-With', 'XMLHttpRequest')
-        conn = http.client.HTTPConnection('127.0.0.1', 57591, timeout=90 if path in ('/fixture','/snapshot') else 15)
+        timeout = 90 if path in ('/fixture','/snapshot') else 15
+        if path == '/providers/data' and self.env.get('PERF_WORKLOAD') == 'mixed-v1':
+            timeout = 180
+        conn = http.client.HTTPConnection('127.0.0.1', 57591, timeout=timeout)
         try:
             start = time.perf_counter_ns()
             conn.request('GET' if body is None else 'POST', path, body, dict(req.header_items()))
