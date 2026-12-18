@@ -2223,7 +2223,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame($full['totals'], $part['totals']);
             self::assertSame(array_slice($full['rows'], (min($page, 6) - 1) * 100, 100), $part['rows']);
             self::assertSame(array_slice($full['events'], (min($eventPage, 6) - 1) * 100, 100), $part['events']);
-            self::assertEqualsCanonicalizing(array_column($part['rows'], 'id'), array_keys($part['current_settlements']));
+            // The direct partial bill stays in statement history but has no supporting receipt.
+            $eligible = array_intersect(array_column($part['rows'], 'id'), $ids);
+            self::assertArrayNotHasKey($direct, $part['current_settlements']);
+            self::assertEqualsCanonicalizing($eligible, array_keys($part['current_settlements']));
         }
         $mode = $db->resultMode;
         foreach (['rows', 'events'] as $failAt) {
