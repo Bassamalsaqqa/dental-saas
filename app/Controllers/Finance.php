@@ -1701,6 +1701,9 @@ class Finance extends BaseController
             }
 
             (new \App\Services\FinanceBookedCurrency($this->db))->current((int) $clinicId, $baseCurrency);
+            if ($this->request->getPost('provider_split_enabled') === '1' && !$this->payoutImpersonationAllowed()) {
+                throw new \DomainException(lang('Finance.settlementConflictHelp'));
+            }
             if ($this->financeModel->insert($financeData)) {
             $financeId = $this->financeModel->getInsertID();
 
@@ -2268,6 +2271,9 @@ class Finance extends BaseController
             $writeAllocations = $splitVersion !== null && ($allocations || isset($post['provider_split_enabled']))
                 && ($moneyChanged || $patientId !== (int) $before['patient_id']
                     || !\App\Services\ProviderAllocationRoundtripPolicy::unchanged($allocations, $post, $patientId));
+            if ($writeAllocations && !$this->payoutImpersonationAllowed()) {
+                throw new \DomainException(lang('Finance.settlementConflictHelp'));
+            }
             if ($moneyChanged || $writeAllocations) {
                 $unit = $this->requireBookingCurrency((int) $clinicId, (int) $id, $baseCurrency);
                 foreach ($allocations as $allocation) {
