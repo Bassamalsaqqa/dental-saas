@@ -2,6 +2,34 @@
 
 ## Revision B · December 17
 
+### Scheduling regression reconciliation · December 18 · VERIFIED LOCALLY
+
+The 30 failures recorded at 1a631230 split 5 / 7 / 9 / 8 / 1 across the first five selectors below. 3fb5e35d corrects the tests and offline renderer. No booking service, shared PhaseBFixture, finance presenter guard or reference pin changed. Every case in each named file ran without a filter. Candidate 89/1155 and installed-source archive 88/1143, zero failures, errors or skips. Counts are passed tests / assertions.
+
+| Selector under tests/unit, with Test.php suffix | 8578f70c | f475a10b |
+| --- | ---: | ---: |
+| PhaseBBackend | 7/58 | 7/58 |
+| PhaseBUpdatePreservation | 8/150 | 8/150 |
+| AppointmentReschedulabilityPolicy | 9/61 | 9/61 |
+| PR2SlotAdviceReview | 8/137 | 8/137 |
+| AppointmentRoomReadPresentation | 5/116 | 5/116 |
+| PhaseBReviewScheduling | 14/95 | 14/95 |
+| ScheduleImpactService | 11/87 | 11/87 |
+| ScheduleImpactWorkflow | 9/92 | 9/92 |
+| ScheduleImpactIndependentReview | 6/63 | 6/63 |
+| ScheduleImpactUiRendering | 4/95 | 3/83 |
+| DoctorIdentityWorkflow | 5/103 | 5/103 |
+| Issue29PostCommitAndSlotAdvice | 3/98 | 3/98 |
+
+- The same six 3fb5e35d test files over clean Git archives passed 37/522 plus 444 offline checks per source. Controls used each revision's own tests. The installed UI control predates the additional malformed proposal case. Issue29 exercises tenant verification before commit, truthful fallback after confirmed commit, uncertainty and upcoming advice. The candidate probe recognizes the effective appointments alias. No enabled amendment workflow was tested.
+- Backend passed login disabled versus membership departure and foreign role, scalar and duration limits, date/time boundaries, elapsed correction, accepted work linkage, audit and API cases. Preservation passed inactive membership notes, patient and clinic immutability, locked edits, rename, actor scope, four simultaneous duplicate-name doctors in four distinct rooms, ignored historical flag and both transaction faults. Each failed method ran once with EXECUTION_ERROR. The failed commit saw depth one, one appointment and matching audit. Both failures returned to zero depth and unchanged independent snapshots.
+- Policy passed future, completed, elapsed, inactive patient, ignored flag, legacy null assignments, examination/procedure/charge proof revocation, scheduled treatment and departed doctor cases. Upcoming treatment moves succeeded and elapsed targets failed. Advice passed arbitrary exclusion, proof scope, expiry/session, historical capacity, routed malformed proof, independent doctor/room conflicts, validation recovery and unassigned/locked edits. Missing, inactive and foreign rooms fail. Free adjacent times and the free pair prevent empty-result false positives. A valid proof cannot authorize creation.
+- Presentation passed history projection, stored evidence, visit card, today and hours. The offline script tests recursive translation parity, real partials, permissions, CSRF, retirement, escaped proposals and evidence, proof, reasons, acknowledgment, refresh and recheck. Historical scheduling modes no longer select a separate workflow.
+- Separate product defect fixed in 1ed5396b. A retirement appeared as clinic hours in the last audit. The new assertion failed before correction. EN and AR now distinguish retirement, provider history and clinic hours. Fresh 1ed5396b archive passed 452 offline checks, AppointmentRoomReadPresentation 5/116 and ScheduleImpactUiRendering 4/95.
+- Sandboxed offline Chromium rendered the actual report with local Studio CSS and grid script, synthetic data and intercepted requests. EN and AR RTL at 390, 820 and 1366 showed the correct label and #4 within bounds, keyboard access to the grid and no apply form. Separate finding on both original and corrected English fragments at 390 px — the review button extends the page to 404 px. No authenticated full-shell browser claim.
+- Serial explicit files only. Separate private copies of the stopped December synthetic profile, private writable/home/session/temp, no external dispatch. Verified PID, loopback 127.0.0.1:3307, live datadir, events off, democa_dental_saas_test, sole disposable safe_test_runner marker, active system doctor and 47 permissions including all seven fixture definitions, plus check-only EXISTS before each file. One early readiness check stopped before tests and a fresh copy passed. All owned MariaDB processes exited cleanly, PIDs gone, port closed and owned scratch retired. Nine PHP lints, guardrails including zero view DOM sinks and diff checks passed. No DDL, migration, permission sync, dispatch or production access.
+- Next reproduce the English review button width in the full Studio shell before considering a scoped fix. Historical finance evidence and broader release checks remain separate. No deployment or activation.
+
 ### Finance provider recovery and Control Plane messages · December 18 · IN_PROGRESS
 
 - Clean start 9474547c. 16f50a16 and 789ab5ad scope allowlisted provider recovery to the submitting actor, clinic, patient, picker source and transaction type, including reselection. Locked invoices use persisted allocations. Direct edits keep their own versions and draft. Checkout claim order and raw replay inputs are unchanged.
