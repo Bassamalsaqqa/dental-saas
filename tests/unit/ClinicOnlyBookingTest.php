@@ -30,6 +30,10 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
         $this->rooms = [['id'=>31,'clinic_id'=>7,'name'=>'Room original','is_active'=>1]];
         $this->settings = ['scheduling_mode'=>'clinic_only','dynamic_doctor_scheduling_enabled'=>'1','timezone'=>'UTC',
             'working_hours_start'=>'09:00','working_hours_end'=>'17:00','working_days'=>['wednesday','thursday']];
+        $settings = $this->getMockBuilder(\App\Services\SettingsService::class)
+            ->disableOriginalConstructor()->onlyMethods(['get'])->getMock();
+        $settings->method('get')->willReturnCallback(fn ($key, $default = null) => $this->settings[$key] ?? $default);
+        \Config\Services::injectMock('settings', $settings);
         $this->memoryDb = $this->createMock(ClinicOnlyMemoryConnection::class);
         $this->memoryDb->transDepth = 0;
         $this->memoryDb->method('transBegin')->willReturnCallback(function () { $this->memoryDb->transDepth = 1; return true; });
@@ -106,7 +110,25 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
         });
     }
 
-    protected function tearDown(): void { Time::setTestNow(); ApiRuntimeContext::clear(); parent::tearDown(); }
+    protected function tearDown(): void
+    {
+        \Config\Services::resetSingle('settings');
+        Time::setTestNow();
+        ApiRuntimeContext::clear();
+        parent::tearDown();
+    }
+
+    public function testClinicTimeFormatChangesOnlySlotDisplay(): void
+    {
+        $service = $this->service();
+        foreach (['1:00 PM', '13:00'] as $display) {
+            $slots = $service->availableSlots(7, '2026-12-02', 30, 11, roomId: 31);
+            $byTime = array_column($slots, null, 'value');
+            self::assertSame('13:00', $byTime['13:00']['value']);
+            self::assertSame($display, $byTime['13:00']['display']);
+            $this->settings['time_format'] = '24';
+        }
+    }
     private function rowsResult(array $data): BaseResult
     {
         $result=$this->createMock(BaseResult::class);
@@ -284,7 +306,7 @@ class ClinicOnlyBookingHarness extends AppointmentSchedulingService
     protected function writeActivityLog(int $clinicId,int $actorId,string $action,int $recordId,string $description,string $now, ?array $metadata = null): void {}
 }
 
-class ClinicOnlyMemoryConnection extends \CodeIgniter\Database\MySQLi\Connection
+abstract class ClinicOnlyMemoryConnection extends BaseConnection
 {
     public $transDepth = 0;
 }
