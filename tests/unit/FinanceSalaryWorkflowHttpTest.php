@@ -2831,7 +2831,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'assigned_by'=>$this->actor,'assigned_at'=>date('Y-m-d H:i:s'),'is_active'=>1]);
         session()->set(['is_impersonating'=>true,'impersonated_clinic_id'=>$this->clinic]);
         $reader = \Config\Database::connect('tests', false);
-        $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->where('clinic_id', $this->clinic)
+        $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->whereIn('clinic_id', [$this->clinic, $this->otherClinic])
             ->orderBy('id')->get()->getResultArray(), ['finances','provider_payouts','provider_payout_payments','activity_logs']);
         $this->postFinance('/finance/store', $base + $split)->assertRedirect();
         $initial = $snapshot();
@@ -2858,15 +2858,29 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $deny($url, $base + $versions);
         }
         session()->set(['is_impersonating'=>false,'impersonated_clinic_id'=>null]);
+        $foreign = $initial[0][0];
+        unset($foreign['id']);
+        $foreign['clinic_id'] = $this->otherClinic;
+        $foreign['transaction_id'] = 'FOREIGN-'.bin2hex(random_bytes(4));
+        $reader->table('finances')->insert($foreign);
+        $foreignPayout = $initial[1][0];
+        unset($foreignPayout['id']);
+        $foreignPayout['clinic_id'] = $this->otherClinic;
+        $foreignPayout['finance_id'] = $reader->insertID();
+        $reader->table('provider_payouts')->insert($foreignPayout);
+        $foreignIds = ['provider_payout_id'=>[1=>$reader->insertID(),3=>$ids[3]]];
         foreach ([
-            ['provider_user_id'=>[0=>$this->providers[0]]], ['provider_type'=>[1=>['guest'],3=>'user']],
+            $foreignIds, ['provider_user_id'=>[0=>$this->providers[0]]], ['provider_type'=>[1=>['guest'],3=>'user']],
             ['provider_mark_paid_now'=>[3=>'yes']], ['provider_payout_id'=>[1=>$ids[1],3=>$ids[1]]],
             ['provider_payout_id'=>[1=>$ids[1].'x',3=>$ids[3]]], ['provider_payout_id'=>[1=>$ids[1],3=>'2147483647']],
         ] as $bad) {
             $deny($url, $bad + $edit + $versions);
         }
         $row = fn () => $reader->table('provider_payouts')->where('id', $ids[1]);
+        $this->postFinance($url, ['amount_original'=>''] + $edit + $versions)->assertRedirect();
         $row()->update(['currency'=>'USD','updated_at'=>$initial[1][0]['updated_at']]);
+        $retry = $this->withSession()->get("/finance/$id/edit");
+        self::assertStringContainsString('name="provider_split_version" value="'.$versions['provider_split_version'].'"', (string) $retry->getBody());
         $deny($url, $edit + $pay + $versions);
         $deny($url, $edit + $pay + $this->directEditVersions($id));
         $deny($url, $base + $this->directEditVersions($id));
@@ -2887,6 +2901,34 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             ['provider_name_snapshot'=>[1=>'Other']], ['provider_split_mode'=>[1=>'percent',3=>'percent']]] as $change) {
             $deny($url, $change + $edit + $versions);
         }
+        $reader->close();
+    }
+
+
+    public function testDirectPaymentProviderRoutesKeepCreateAndEditSeparate(): void
+    {
+        $base = ['patient_id'=>$this->patient, 'transaction_type'=>'payment', 'amount_original'=>'100',
+            'currency'=>'ILS', 'exchange_rate'=>'1', 'payment_method'=>'cash', 'service_type'=>'treatment'];
+        $split = ['provider_split_enabled'=>'1', 'provider_type'=>['guest'], 'provider_name_snapshot'=>['Guest'],
+            'provider_split_mode'=>['fixed'], 'provider_split_value'=>['10']];
+        $grant = fn ($action) => ['role_id'=>$this->role, 'permission_id'=>$this->db->table('permissions')
+            ->where(['module'=>'finance','action'=>$action])->get()->getRow('id')];
+        $this->db->table('role_permissions')->where($grant('edit'))->delete();
+        $this->postFinance('/finance/store', $base + $split)->assertRedirect();
+        $reader = \Config\Database::connect('tests', false);
+        $payouts = fn () => $reader->table('provider_payouts')->where('clinic_id', $this->clinic)->get()->getResultArray();
+        $rows = $payouts();
+        self::assertCount(1, $rows);
+        $id = (int) $rows[0]['finance_id'];
+        $url = "/finance/$id/update";
+        $this->postFinance($url, $base)->assertStatus(403);
+        self::assertSame($rows, $payouts());
+        $this->db->table('role_permissions')->insert($grant('edit') + ['granted'=>1]);
+        $this->db->table('role_permissions')->where($grant('create'))->delete();
+        $this->postFinance('/finance/store', $base + $split)->assertStatus(403);
+        self::assertSame($rows, $payouts());
+        $this->postFinance($url, $base + $this->directEditVersions($id))->assertRedirect();
+        self::assertSame([], $payouts());
         $reader->close();
     }
 
