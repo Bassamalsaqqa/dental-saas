@@ -4465,7 +4465,11 @@ class Finance extends BaseController
     {
         // PHP normally collapses repeated form keys to the last value.
         $body = (string) $this->request->getBody();
-        if ($body !== '' && str_starts_with($this->request->getHeaderLine('Content-Type'), 'application/x-www-form-urlencoded')) {
+        $media = strtolower(trim(explode(';', $this->request->getHeaderLine('Content-Type'))[0]));
+        if ($media !== '' && $media !== 'application/x-www-form-urlencoded') {
+            return false;
+        }
+        if ($body !== '') {
             $seen = [];
             foreach (explode('&', $body) as $pair) {
                 $key = urldecode(explode('=', $pair, 2)[0]);
@@ -4644,7 +4648,7 @@ class Finance extends BaseController
                 $row['paid_date'] ?? '',
                 $row['service_type'],
                 $row['description'],
-                $row['created_at'], ($row['booked_currency'] ?? null) ?: 'UNKNOWN',
+                $row['created_at'], \App\Services\ProviderCurrencySummary::currency($row['booked_currency'] ?? null),
             ], [6,8,9]);
         }
 

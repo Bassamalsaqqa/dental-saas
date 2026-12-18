@@ -2,6 +2,11 @@
 
 ## Revision B · December 17
 
+### FIN-05 / SEC-02 · Export denial checks · December 18
+
+- Reject alternate form encodings and repeated URL-encoded keys. Normalize booked document units with the existing currency reader. Two focused CSV tests / 348 assertions passed including missing CSRF, ambiguous keys, invalid document scopes, exact single-day range, distinct scope with reused key, all-history replay, disabled plan and permission revocation.
+- All changed PHP files linted. Guardrails and diff checks passed. Owned MariaDB shutdown complete, PID gone, 3307 closed and scratch removed. No migration, activation, production access or publication. Next check native browser submission and print layout on an isolated target.
+
 ### FIN / SEC-02 · Expense evidence and scan eligibility · December 18
 
 - Detail and print share the scoped receipt query. Expense print shows recorded paid and due, signed payments and reversals, missing legacy date and noncash inventory usage. Detail, transaction edit and print use the linked patient eligibility check for scans. FileController unchanged. Rebased six guardrail line numbers after exact source comparison.

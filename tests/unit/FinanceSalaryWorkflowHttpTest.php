@@ -377,6 +377,19 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             }
         }
         $token = ['export_request'=>bin2hex(random_bytes(16))];
+        try {
+            $this->withHeaders(['X-Requested-With'=>'XMLHttpRequest'])->post($url, $filter+$token)->assertStatus(403);
+        } catch (\CodeIgniter\Security\Exceptions\SecurityException $e) {
+            self::assertSame(403, $e->getCode());
+        }
+        $this->withBody(http_build_query($filter+$token).'&event_q=other');
+        $this->postFinance($url, $filter+$token)->assertStatus(400);
+        $this->withBody('');
+        $docs = ['include_all_events'=>'0']+$token;
+        foreach ([[],['start_date'=>$date],['ids'=>'1,,2','all_history'=>'1'],['status'=>'invalid','all_history'=>'1'],
+            ['event_direction'=>'in','all_history'=>'1'],['all_history'=>'1','end_date'=>$date]] as $bad) {
+            $this->postFinance($url, $bad+$docs)->assertStatus(400);
+        }
         foreach ([['end_date'=>''],['start_date'=>'2026-02-30'],['end_date'=>'2026-10-31'],['status'=>'paid'],
             ['event_direction'=>'both'],['event_q'=>[]],['include_all_events'=>'bad'],['ids'=>'1,2'],['all_history'=>'1']] as $bad) {
             $this->postFinance($url, $bad+$filter+$token)->assertStatus(400);
@@ -437,12 +450,29 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($after['files'], array_intersect_key($next['files'], $after['files']));
         $document = ['include_all_events'=>'0','all_history'=>'1','ids'=>(string)$id,'status'=>'pending']+$token;
         $this->postFinance($url, $document)->assertRedirect();
+        $this->postFinance($url, ['start_date'=>$date,'end_date'=>$date,'status'=>'pending']+$docs)->assertRedirect();
+        $ranged = $this->invoiceSnapshot();
+        $datedFile = end($ranged['file_attachments']);
+        self::assertCount(2, $read($datedFile));
+        $this->postFinance($url, $document)->assertRedirect();
         $after = $this->invoiceSnapshot();
-        $file = end($after['file_attachments']);
+        self::assertSame($ranged, $after);
+        $file = $after['file_attachments'][count($after['file_attachments'])-2];
         self::assertSame('finance_export', $file['purpose']);
         $rows = $read($file);
         self::assertSame([(string)$id], array_column($rows, 'ID'));
         self::assertSame("' \t=private", $rows[0]['Description']);
+        $this->db->table('plans')->where('id',$this->plan)->update(['features_json'=>'{"finance_reports":{"enabled":true},"exports":{"enabled":false}}']);
+        try {
+            $this->postFinance($url, $document)->assertStatus(404);
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            self::assertSame(404, $e->getCode());
+        }
+        $denied = $this->invoiceSnapshot();
+        self::assertSame($after['file_attachments'], $denied['file_attachments']);
+        self::assertSame($after['plan_usage'], $denied['plan_usage']);
+        $after = $denied;
+        $this->db->table('plans')->where('id',$this->plan)->update(['features_json'=>'{"finance_reports":{"enabled":true},"exports":{"enabled":true}}']);
         $this->db->table('role_permissions')->where('role_id', $this->role)->delete();
         $this->login();
         $this->postFinance($url, $document)->assertStatus(403);
