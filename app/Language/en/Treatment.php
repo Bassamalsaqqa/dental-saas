@@ -144,6 +144,7 @@ return [
     'no_id' => 'No ID',
     'no_cost' => 'No cost',
     'em_dash' => '—',
+    'charge_currency_locked' => 'This charge is read-only because its recorded currency is missing or unsupported.',
     'charge_history_locked' => 'This treatment has invoice history. Use Finance to review its charges.',
     'invoiced_charge' => 'Invoiced charge',
     'capture_patient_charge' => 'Capture Patient Charge',

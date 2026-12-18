@@ -3368,6 +3368,38 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $probe->close();
     }
 
+    public function testHistoricalChargeCurrencyIsReadOnly(): void
+    {
+        $this->grantClinicalEdit();
+        [$id,$line] = $this->chargeFixture('completed',null,true);
+        $probe = \Config\Database::connect('tests',false);
+        foreach (['en'=>'CAD','ar'=>''] as $locale=>$unit) {
+            $this->login($locale);
+            service('language')->setLocale($locale);
+            $this->db->table('clinical_charge_lines')->where('id',$line)->update([
+                'currency'=>$unit,'adjustment_amount'=>7,'charge_date'=>'2024-02-29','net_production_amount'=>83,
+            ]);
+            $before = $this->stockEvidence($probe);
+            $html = $this->withSession(session()->get())->get("/treatment/$id/edit")->getBody();
+            self::assertStringNotContainsString('name="charge_', $html);
+            self::assertStringContainsString('83.00', $html);
+            $post = $this->serializedTreatment($html,$locale,'billed',[
+                'description'=>"Unrelated description $locale",'patient_id'=>$this->patient,
+                'treatment_type'=>'comprehensive_oral_evaluation','start_date'=>date('Y-m-d'),'estimated_duration'=>30,
+            ]);
+            foreach ([$post, ['charge_enabled'=>'0'] + $post,
+                ['charge_enabled'=>'1','charge_currency'=>'USD','charge_quantity'=>'1','charge_unit_price'=>'1'] + $post] as $fields) {
+                $this->postFinance("/treatment/$id/update",$fields)->assertRedirect();
+                $saved = $this->stockEvidence($probe);
+                self::assertSame($post['description'],$probe->table('treatments')->where('id',$id)->get()->getRowArray()['treatment_description']);
+                $before['clinical_charge_lines'][1]['service_date'] = $post['start_date'];
+                $before['clinical_charge_lines'][1]['updated_at'] = $saved['clinical_charge_lines'][1]['updated_at'];
+                self::assertSame($before['clinical_charge_lines'],$saved['clinical_charge_lines']);
+            }
+        }
+        $probe->close();
+    }
+
     public function testOpenTreatmentChargeEditRepeatAndVoid(): void
     {
         $this->grantClinicalEdit();

@@ -17,9 +17,17 @@ $inputClass = $input_class ?? '';
 $chargeEnabled = old('charge_enabled') || (!empty($chargeLine) && ($chargeLine['status'] ?? '') !== 'voided');
 $providerType = old('charge_provider_type', $chargeLine['provider_type'] ?? 'none');
 $providerUserId = old('charge_provider_user_id', $chargeLine['provider_user_id'] ?? '');
-$baseCurrency = settings()->get('currency', 'ILS') ?: 'ILS';
+$currencyOptions = \App\Services\ClinicalChargeLineService::CURRENCIES;
+if ($chargeLine && !in_array($chargeLine['currency'] ?? null, $currencyOptions, true)): ?>
+    <header class="clinical-details-heading"><div>
+        <h2><?= esc(lang('Treatment.capture_patient_charge')) ?></h2>
+        <p><?= esc($chargeLine['procedure_name'] ?? '') ?> · <bdi><?= esc(\App\Services\ProviderCurrencySummary::native($chargeLine['net_production_amount'], $chargeLine['currency'] ?? null)) ?></bdi></p>
+        <p><?= esc(lang('Treatment.charge_currency_locked')) ?></p>
+    </div></header>
+<?php return; endif;
+$baseCurrency = settings()->get('currency', '');
 $currency = old('charge_currency', $chargeLine['currency'] ?? $baseCurrency);
-$currencyOptions = ['ILS', 'USD', 'JOD', 'EUR', 'GBP'];
+
 ?>
 <div class="treatment-charge" data-treatment-charge-section>
     <div class="treatment-charge-content">
@@ -64,6 +72,7 @@ $currencyOptions = ['ILS', 'USD', 'JOD', 'EUR', 'GBP'];
                 <div class="form-field">
                     <label for="<?= esc($idPrefix) ?>_currency" class="charge-field-label"><?= esc(lang('Treatment.charge_currency')) ?></label>
                     <select id="<?= esc($idPrefix) ?>_currency" name="charge_currency" class="<?= esc($inputClass) ?>" data-force-select2 data-minimum-results-for-search="Infinity">
+                        <?php if (!in_array($currency, $currencyOptions, true)): ?><option value="" selected>—</option><?php endif; ?>
                         <?php foreach ($currencyOptions as $option): ?>
                             <option value="<?= esc($option) ?>" <?= $currency === $option ? 'selected' : '' ?>><?= esc($option) ?></option>
                         <?php endforeach; ?>

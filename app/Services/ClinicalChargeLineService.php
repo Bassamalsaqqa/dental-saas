@@ -6,6 +6,8 @@ use App\Models\ClinicalChargeLineModel;
 
 class ClinicalChargeLineService
 {
+    public const CURRENCIES = ['ILS', 'USD', 'JOD', 'EUR', 'GBP'];
+
     private ClinicalChargeLineModel $chargeLineModel;
 
     public function __construct(?ClinicalChargeLineModel $chargeLineModel = null)
@@ -234,6 +236,34 @@ class ClinicalChargeLineService
             return ['success' => false, 'message' => 'Invalid treatment context for charge capture.'];
         }
 
+        // A form without charge controls must never cancel or reprice a locked row.
+        if ($existing && (!array_key_exists('charge_enabled', $payload)
+            || !in_array($existing['currency'], self::CURRENCIES, true))) {
+            if (!empty($existing['appointment_id'])) {
+                (new ClinicalAppointmentContextService($db))->resolve(
+                    $clinicId, (int) $treatment['patient_id'], (int) $existing['appointment_id']
+                );
+            }
+            $changes = [
+                'patient_id' => (int) $treatment['patient_id'],
+                'examination_id' => !empty($treatment['examination_id']) ? (int) $treatment['examination_id'] : null,
+                'service_date' => $treatment['start_date'] ?? null,
+            ];
+            $id = (int) $existing['id'];
+            if (!$db->table('clinical_charge_lines')->where($scope + ['id' => $id, 'status' => $existing['status']])
+                ->update($changes) || !($line = $this->verifiedLine($clinicId, $id, $changes + array_diff_key($existing, ['updated_at' => true])))) {
+                throw new \RuntimeException('Could not verify preserved treatment charge.');
+            }
+            return ['success' => true, 'line' => $line];
+        }
+
+        if (!$enabled && array_key_exists('charge_enabled', $payload) && !in_array($payload['charge_enabled'], [0, '0', false], true)) {
+            return ['success' => false, 'message' => lang('Finance.checkoutInvalid')];
+        }
+        if ($enabled && !in_array($payload['charge_currency'] ?? null, self::CURRENCIES, true)) {
+            return ['success' => false, 'message' => lang('Finance.checkoutInvalid')];
+        }
+
         if (!$enabled) {
             if ($existing) {
                 $void = [
@@ -308,7 +338,7 @@ class ClinicalChargeLineService
             'unit_price' => $this->decimal($payload['charge_unit_price'] ?? 0, 0),
             'discount_amount' => $this->decimal($payload['charge_discount_amount'] ?? 0, 0),
             'tax_amount' => $this->decimal($payload['charge_tax_amount'] ?? 0, 0),
-            'currency' => (string) ($payload['charge_currency'] ?? 'ILS'),
+            'currency' => $payload['charge_currency'],
             'service_date' => !empty($treatment['start_date']) ? (string) $treatment['start_date'] : null,
             'charge_date' => $existing ? $existing['charge_date'] : date('Y-m-d'),
             'status' => $status,
