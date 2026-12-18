@@ -14,7 +14,7 @@ The December 18 source candidate is under review. The live checkout was verified
 
 ## Issue 29 verification
 
-[Developer sandbox #29](https://github.com/Bassamalsaqqa/dental-saas/issues/29) remains open. The focused offline checks passed 17 tests and 62 assertions. The 90-file manifest still rejects the additional WhatsAppProviderCalls migration. Keep the pins intact until reviewed. Clean bootstrap and live schema compatibility remain unverified.
+[Developer sandbox #29](https://github.com/Bassamalsaqqa/dental-saas/issues/29) remains open. The focused offline checks passed 17 tests and 62 assertions. The provider-call definition now sits alongside the staff definitions outside automatic discovery. All 90 hashes match the unchanged manifest. The ordinary migration tree matches installed source. Focused manifest, pinned source and outbound checks passed 13 tests and 137 assertions. Clean bootstrap and live schema compatibility remain unverified.
 
 ## Task index
 
@@ -65,12 +65,12 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |F19|E · UX-04 full-page validation recovery covered offline. CLN-05 stock bounds, clinical policy and persisted retry open.|
 |F20|E · PERF-05 detail hydration removed with offline parity. Picker scale and SQL measurements open.|
 |F21|E · PAT-01/02 registration recovery covered offline. Observed friction and duplicate checks open.|
-|F22|E · OPS-01 responsive list and keyboard checks above. Transition and persisted return work open.|
+|F22|E · OPS-01 responsive list and keyboard checks in linked evidence. Transition and persisted return work open.|
 |F23|E · PAT-01 permission and intent presentation covered above. Failed booking recovery open.|
 |F24|E · ADM-03 tenant backup denial and support guidance at be9882f7.|
 |F25|E · ADM-03 fallback removal at be9882f7. Offline booking and print coverage in linked evidence. Browser and messaging verification open.|
-|F26|E · CLN-04 offline keyboard entry, localized tooth identity and disabled bulk controls above. Synthetic 32-key display parity passed including frozen history and print HTML. Clinical and surface validation open.|
-|F27|E · SEC-04 Examination and Dashboard diagnostic sweep below, local routing scope only.|
+|F26|E · CLN-04 offline keyboard entry, localized tooth identity and disabled bulk controls in linked evidence. Synthetic 32-key display parity passed including frozen history and print HTML. Clinical and surface validation open.|
+|F27|E · SEC-04 Examination and Dashboard diagnostic sweep in linked evidence, local routing scope only.|
 
 ## Supplemental index
 

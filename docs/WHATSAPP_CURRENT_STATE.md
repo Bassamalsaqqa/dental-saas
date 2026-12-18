@@ -31,7 +31,7 @@ php spark notifications:dispatch --channel whatsapp
 
 These are operational commands for an approved environment only. Queueing precedes dispatch. Never use a real queue as a setup test.
 
-Clinic defaults are 20 calls per rolling hour, 50 per rolling 24 hours, 1,000 per rolling 30 days and three per patient per clinic per rolling 24 hours. Each provider POST counts, including failures, retries and sender fallback. Local refusals consume no call. A reservation survives uncertain transport. The monthly subscription allowance is separate. Call storage and verified history are prerequisites. The local migration has not been applied here.
+Clinic defaults are 20 calls per rolling hour, 50 per rolling 24 hours, 1,000 per rolling 30 days and three per patient per clinic per rolling 24 hours. Each provider POST counts, including failures, retries and sender fallback. Local refusals consume no call. A reservation survives uncertain transport. The monthly subscription allowance is separate. Call storage and verified history are prerequisites. The [provider-call definition](../app/Database/StagedMigrations/2026-12-18-000001_WhatsAppProviderCalls.php) is outside automatic discovery and has not been applied here.
 
 ## Staff storage candidate
 
