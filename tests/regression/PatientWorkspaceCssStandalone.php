@@ -52,7 +52,7 @@ check(hash('sha256', str_replace($flags, '', $full)) === '06a7bc75e8069fbe709b77
 check(App\Services\ChartEvidence::template() !== '' && str_contains($view, '\App\Services\ChartEvidence::template()')
     && str_contains($partials['workspace_details'], '<?= $miniOdontogramInlineSvg ?>'), 'Pinned native chart connected');
 foreach (['json_encode(\App\Services\ChartEvidence::COLORS)', 'json_encode(\App\Services\ChartEvidence::SHAPES)',
-    "if (row.condition_type === 'healthy') continue", "svg.querySelector('#tooth-' + key)", 'nativeShapes[(key - 1) % 8]',
+    "if (row.condition_type === 'healthy') continue", 'const key = Number(row.tooth_number);', "svg.querySelector('#tooth-' + key)", 'nativeShapes[(key - 1) % 8]',
     "overlay.setAttribute('fill', conditionColors[row.condition_type])", "overlay.setAttribute('opacity', '0.28')",
     'group.appendChild(overlay)'] as $contract) {
     check(str_contains($mini, $contract), 'Mini chart overlay '.$contract);

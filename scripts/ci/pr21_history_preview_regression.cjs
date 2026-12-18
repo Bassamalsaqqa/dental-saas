@@ -14,7 +14,12 @@ const script=source.slice(source.indexOf("    document.addEventListener('DOMCont
 assert(!script.includes('<?'));
 assert.equal(evidence.COLORS.cavity, '#fbbf24');
 assert.deepEqual(evidence.SHAPES, [0,0,0,105,33,23,0,33]);
-function preview(rows, ids, shapeCount = 106) {
+const miniSource = fs.readFileSync(path.join(root,'app/Views/patient/partials/history_runtime.php'),'utf8');
+const miniScript = miniSource.slice(miniSource.indexOf('function initPatientMiniOdontogramPreview()'),
+    miniSource.indexOf('    // Global variables for filtering'))
+    .replace(/<\?= json_encode\(\\App\\Services\\ChartEvidence::(COLORS|SHAPES)\) \?>/g, (_, key) => JSON.stringify(evidence[key]));
+assert(!miniScript.includes('<?'));
+function preview(rows, ids, shapeCount = 106, mini = false) {
     const overlays = [], warning = {hidden:false};
     const shapes = Array.from({length:shapeCount}, (_, index) => ({
         cloneNode: () => ({index, removeAttribute(){}, setAttribute(k,v){this[k]=v}})
@@ -33,8 +38,33 @@ function preview(rows, ids, shapeCount = 106) {
             id === 'patientHistoryPreviewUnavailable' ? warning : {hidden:true},
         addEventListener: (_, callback) => callback()
     };
-    vm.runInNewContext(script, {patientHistorySnapshotData:rows, document}, {timeout:1000});
+    if (mini) {
+        const svg = {querySelector: selector => groups.find(group => selector === '#' + group.id)};
+        const wrapper = {querySelector: selector => selector === 'svg' ? svg : null};
+        document.querySelector = selector => selector === '.patient-odontogram-mini-svg' ? wrapper : null;
+        vm.runInNewContext(miniScript + '\ninitPatientMiniOdontogramPreview();',
+            {patientMiniOdontogramData:rows, document}, {timeout:1000});
+    } else {
+        vm.runInNewContext(script, {patientHistorySnapshotData:rows, document}, {timeout:1000});
+    }
     return {available:!container.hidden, warning:!warning.hidden, overlays};
+}
+// Supply every destination so a neighboring tooth is a viable (but incorrect) match.
+const fixture = [
+    [1,'cavity'], [4,'crown'], [8,'crown'], [9,'cavity'], [13,'crown'], [16,'cavity'],
+    [17,'crown'], [22,'cavity'], [24,'crown'], [25,'cavity'], [31,'healthy'], [32,'crown']
+].map(([tooth_number, condition_type]) => ({tooth_number, condition_type}));
+const destinations = Array.from({length:32}, (_, i) => 'tooth-' + (i + 1));
+const expected = [
+    ['tooth-1',0,'#fbbf24'], ['tooth-4',105,'#a855f7'], ['tooth-8',33,'#a855f7'],
+    ['tooth-9',0,'#fbbf24'], ['tooth-13',33,'#a855f7'], ['tooth-16',33,'#fbbf24'],
+    ['tooth-17',0,'#a855f7'], ['tooth-22',23,'#fbbf24'], ['tooth-24',33,'#a855f7'],
+    ['tooth-25',0,'#fbbf24'], ['tooth-32',33,'#a855f7']
+];
+for (const mini of [false, true]) {
+    const {overlays} = preview(fixture, destinations, 106, mini);
+    assert.deepEqual(overlays.map(({id,index,fill}) => [id,index,fill]), expected,
+        (mini ? 'Mini' : 'History') + ' destination, native shape and fill');
 }
 const incomplete = preview([1,4].map(tooth_number => ({tooth_number,condition_type:'cavity'})), ['tooth-1','tooth-4'], 105);
 assert.deepEqual(incomplete, {available:false,warning:true,overlays:[]}, 'Missing native shape prevents partial painting');
