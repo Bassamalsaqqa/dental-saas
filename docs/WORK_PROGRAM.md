@@ -1,6 +1,23 @@
 # Work program
 
 ## Revision B · December 17
+### PERF-08 · Local asset versions · IN_PROGRESS · December 18
+
+- Clean start 05b7a526. 1bf5b7c9 uses SHA-256 of public file bytes once per relative path per request, retaining containment, readability checks, missing fallback and query format. Covered kiosk, dynamically loaded money trail grid, error styles with early helper loading, legacy Control Plane and print. A literal PHP view scan found 395 base_url CSS/JS references to 126 existing files with matching version calls, including contextual-workspace.js. No remote URL, bundle, pinned CSS, rewrite or cache policy changes.
+- AssetVersionStandalone passed 80 checks including fresh-process equal-size/equal-time replacement, touch, rollback, request memoization, early fallback and symlink escape. The old main_auth count of eight missed two references. LoginAssetsStandalone passed 20 checks retaining JPEG/WebP integrity and checking the active Studio layout and password component in place of obsolete picture markup. Ten PHP lints, SaaS guardrails and diff checks passed.
+- Sandboxed Chromium with outbound blocked and synthetic PHP view dependencies rendered login, kiosk and status in EN and AR RTL at 390 and 1366 px. Keyboard focus, login password reveal, no horizontal overflow or page exceptions. Isolated money trail loader with and without existing versioned grid requested it once each at both widths. All 44 routed CSS/JS requests matched local byte digests. No HTTP application, database, authenticated workflow, host or CDN exercised.
+- Local PHP CLI medians in microseconds on isolated copies. Each helper ran on identical literal inventories in 15 fresh processes per row. Cold means first pass with empty request memo, warm means average of 1,000 subsequent passes per process. OS caches were uncontrolled. Bytes are unique input sizes for hashing. Old helper read metadata only. Kiosk includes the check-in script for both measurements.
+
+| Inventory | Files | Bytes | Cold old → new | Warm old → new |
+| --- | ---: | ---: | ---: | ---: |
+| Studio access and password controls | 4 | 22,118 | 112 → 241 | 0.266 → 0.254 |
+| Studio | 12 | 123,299 | 158 → 774 | 0.694 → 0.688 |
+| Studio Control Plane | 12 | 126,761 | 158 → 794 | 0.693 → 0.712 |
+| main_auth | 10 | 478,536 | 163 → 2,218 | 0.606 → 0.582 |
+| Kiosk | 4 | 21,248 | 112 → 238 | 0.246 → 0.238 |
+
+- Next inventory transitive JS/CSS, images, fonts and compiled references against an exact candidate. Query hashes restore prior URLs when bytes revert but cannot retain old files for stale HTML. Under separate release authorization verify origin and edge query handling, response hashes, cache headers, old HTML and rollback, including contextual-workspace.js and private response isolation.
+
 ### SEC-08 · Routine application diagnostics · IN_PROGRESS · December 18
 
 - Clean start fb595693. The prior 92 calls less seven included one historical permission migration, left untouched. 74dd3523, aab635ba and 9743fab5 replaced 84 application exception-message calls across 33 files, including five multiline contexts and three clinic admin throwable contexts. NotificationService.php brings the total to 34 files through model-error suppression alone. Six raw model-error logs and the onboarding exception-derived reason diagnostic also became fixed events. Consolidated the paired finance insert rejection logs. Preserved severity including critical lock release, response and fallback paths, audit payloads, transaction and dispatch behavior. Finance line offsets initially tripped six query locations. Documented the privacy decision inline and restored the original locations without allowlist changes.
