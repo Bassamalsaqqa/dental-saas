@@ -614,6 +614,18 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
         $this->addMembership($clinic['id'], $user['id'], $staffRoleId, 'inactive');
         $this->setDesignatedAdmin($clinic['id'], $user['id']);
 
+        $denied = $this->service->restoreAdministrator(
+            $clinic['id'], $user['id'], (int) $actor['id'], expectedDesignatedAdminUserId: (int) $user['id']
+        );
+        $this->assertSame('subscription_inactive', $denied['code']);
+        $this->assertSame('inactive', $this->clinicUserModel->where('clinic_id', $clinic['id'])
+            ->where('user_id', $user['id'])->first()['status']);
+
+        $this->db->table('plans')->insert(['name' => $clinic['slug'], 'status' => 'active',
+            'limits_json' => '{"users_max":1}', 'features_json' => '{}']);
+        $this->db->table('clinic_subscriptions')->insert(['clinic_id' => $clinic['id'],
+            'plan_id' => $this->db->insertID(), 'status' => 'active', 'start_at' => gmdate('Y-m-d H:i:s', time() - 60)]);
+
         $result = $this->service->restoreAdministrator(
             $clinic['id'],
             $user['id'],

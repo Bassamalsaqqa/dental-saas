@@ -6,6 +6,8 @@ use App\Models\TenantAwareModel;
 
 class ClinicSubscriptionModel extends TenantAwareModel
 {
+    private const CURRENT_END = "COALESCE(end_at, '9999-12-31')";
+
     protected $table = 'clinic_subscriptions';
     protected $primaryKey = 'id';
     protected $useAutoIncrement = true;
@@ -37,9 +39,19 @@ class ClinicSubscriptionModel extends TenantAwareModel
     public function getCurrentSubscription(int $clinicId)
     {
         return $this->where('clinic_id', $clinicId)
-                    ->orderBy("COALESCE(end_at, '9999-12-31')", 'DESC', false)
+                    ->orderBy(self::CURRENT_END, 'DESC', false)
                     ->orderBy('id', 'DESC')
                     ->first();
+    }
+
+    /** Current read after the caller locks the clinic and candidate plan. */
+    public function lockCurrentSubscription(int $clinicId): ?array
+    {
+        return $this->db->query(
+            'SELECT * FROM clinic_subscriptions WHERE clinic_id = ? ORDER BY '
+            . self::CURRENT_END . ' DESC, id DESC LIMIT 1 FOR UPDATE',
+            [$clinicId]
+        )->getRowArray();
     }
 
     /**

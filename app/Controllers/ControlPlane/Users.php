@@ -248,7 +248,25 @@ class Users extends BaseController
 
         $clinicAdminService = new ClinicAdminLifecycleService();
         $userClinicIds = array_map(static fn($m) => (int) ($m['clinic_id'] ?? 0), $memberships);
-        $clinicAdmins = $clinicAdminService->getClinicAdministrators($userClinicIds);
+        $designatedIds = (new \App\Models\SettingsModel())->withoutTenantScope()
+            ->where('setting_key', ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN)
+            ->where('setting_value', (string) $id)->findColumn('clinic_id') ?? [];
+        $clinicAdmins = $clinicAdminService->getClinicAdministrators(array_merge($userClinicIds, $designatedIds));
+        // Degraded designations allow repair only. They are not active memberships.
+        $restoreClinics = [];
+        foreach ($clinics as $clinic) {
+            $clinicId = (int) $clinic['id'];
+            $info = $clinicAdmins[$clinicId] ?? [];
+            if ((int) $user['active'] === 1 && !in_array($clinicId, $userClinicIds, true)
+                && ($info['designation_source'] ?? '') === 'designated'
+                && (int) ($info['admin_user']['id'] ?? 0) === $id
+                && $info['state'] === ClinicAdminLifecycleService::STATE_INACTIVE_MEMBERSHIP) {
+                $restoreClinics[$clinicId] = [
+                    'name' => $clinic['name'],
+                    'issue_codes' => $info['issue_codes'],
+                ];
+            }
+        }
 
         // Attach role labels and administrator status for membership table.
         foreach ($memberships as &$membership) {
@@ -282,6 +300,7 @@ class Users extends BaseController
             'title' => 'User Profile',
             'userProfile' => $user,
             'memberships' => $memberships,
+            'restoreClinics' => $restoreClinics,
             'globalRoles' => $globalRoles,
             'clinics' => $clinics,
             'assignableClinics' => $assignableClinics,
@@ -440,8 +459,12 @@ class Users extends BaseController
             $id,
             $operatorId,
             reason: $reason,
-            expectedDesignatedAdminUserId: $expectedDesignatedAdminUserId
+            expectedDesignatedAdminUserId: $expectedDesignatedAdminUserId,
+            fromUserProfile: true
         );
+        if (in_array($result['code'], ['subscription_inactive', 'plan_quota_exceeded'], true)) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
 
         $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinicId]);
         if ($result['success']) {

@@ -54,12 +54,15 @@ class ClinicUserModel extends TenantAwareModel
     /**
      * Count active users for a clinic.
      */
-    public function countActiveByClinic(int $clinicId): int
+    public function countActiveByClinic(int $clinicId, bool $forUpdate = false): int
     {
-        return (int) $this->withoutTenantScope()
-                          ->where('clinic_id', $clinicId)
-                          ->where('status', 'active')
-                          ->countAllResults();
+        $query = $this->withoutTenantScope()->where('clinic_id', $clinicId)->where('status', 'active');
+        if ($forUpdate) {
+            // Read current seats even if an earlier ordinary read established a snapshot.
+            $sql = $query->builder()->selectCount('id', 'seats')->getCompiledSelect();
+            return (int) $this->db->query($sql . ' FOR UPDATE')->getRowArray()['seats'];
+        }
+        return (int) $query->countAllResults();
     }
 
     public function findActiveMembershipByClinicAndUser(int $clinicId, int $userId): ?array

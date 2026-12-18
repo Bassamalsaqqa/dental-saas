@@ -896,7 +896,8 @@ class ClinicAdminLifecycleService
         int $userId,
         int $actorUserId,
         ?string $reason = null,
-        ?int $expectedDesignatedAdminUserId = null
+        ?int $expectedDesignatedAdminUserId = null,
+        bool $fromUserProfile = false
     ): array {
         if ($actorUserId <= 0) {
             throw new \InvalidArgumentException('A valid authenticated actor user ID is required.');
@@ -990,20 +991,10 @@ class ClinicAdminLifecycleService
 
             // A role-only repair already occupies a seat. Check new seats under the clinic lock.
             if (($membership['status'] ?? null) !== 'active') {
-                try {
-                    $decision = (new PlanGuard($db))->assertQuota($clinicId, 'users_max', 1, [
-                        'action' => $membership ? 'user_activate' : 'user_add_membership',
-                    ]);
-                } catch (\CodeIgniter\Exceptions\PageNotFoundException $denial) {
-                    $decision = ['allowed' => false];
-                }
-                if (is_array($decision) && ($decision['allowed'] ?? false) !== true) {
+                $denial = (new PlanGuard($db))->administratorSeatDenial($clinicId);
+                if ($denial !== null) {
                     $db->transRollback();
-                    return [
-                        'success' => false,
-                        'code' => 'plan_quota_exceeded',
-                        'message' => lang('UserRole.membershipQuotaExceeded'),
-                    ];
+                    return ['success' => false, 'code' => $denial];
                 }
             }
 
@@ -1036,7 +1027,9 @@ class ClinicAdminLifecycleService
             // Audit with explicit actor and transactional fail-closed enforcement (Finding 3)
             $this->auditService->logEvent('clinic_admin_restored', [
                 'actor_user_id' => $actorUserId,
-                'route' => "/controlplane/clinics/{$clinicId}/admin/restore",
+                'route' => $fromUserProfile
+                    ? "/controlplane/users/{$userId}/admin/restore"
+                    : "/controlplane/clinics/{$clinicId}/admin/restore",
                 'method' => 'POST',
                 'metadata' => [
                     'clinic_id' => $clinicId,

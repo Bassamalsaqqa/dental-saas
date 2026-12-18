@@ -293,6 +293,31 @@ class PlanGuard
         return $this->planModel->find($sub['plan_id']);
     }
 
+    /** Caller holds the clinic lock. Return a private denial code for a new administrator seat. */
+    public function administratorSeatDenial(int $clinicId): ?string
+    {
+        // The ordinary read only selects a lock candidate. Revalidate after both waits.
+        $subscriptions = $this->subscriptionModel->withoutTenantScope();
+        $candidate = $subscriptions->getCurrentSubscription($clinicId);
+        $plan = $candidate ? $this->db->query(
+            'SELECT id, limits_json FROM plans WHERE id = ? FOR UPDATE', [$candidate['plan_id']]
+        )->getRowArray() : null;
+        $current = $subscriptions->lockCurrentSubscription($clinicId);
+        if (!$plan || !$current || $current['id'] !== $candidate['id']
+            || $current['plan_id'] !== $plan['id']) {
+            return 'subscription_inactive';
+        }
+
+        $limits = json_decode($plan['limits_json'] ?? '{}', true);
+        $limit = $limits['users_max'] ?? 0;
+        $unlimited = in_array($limit, [-1, '-1'], true);
+        $used = $unlimited ? 0 : $this->clinicUserModel->countActiveByClinic($clinicId, forUpdate: true);
+        if (!ClinicSubscriptionModel::evaluateStanding($current)['is_valid']) {
+            return 'subscription_inactive';
+        }
+        return $unlimited || (is_numeric($limit) && $used + 1 <= $limit) ? null : 'plan_quota_exceeded';
+    }
+
     /**
      * Read a plan limit value without enforcing or incrementing usage.
      */

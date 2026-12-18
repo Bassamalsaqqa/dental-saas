@@ -768,6 +768,9 @@ class Clinics extends BaseController
             reason: 'Restored via control plane UI',
             expectedDesignatedAdminUserId: $expectedDesignatedAdminUserId
         );
+        if (in_array($result['code'], ['subscription_inactive', 'plan_quota_exceeded'], true)) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
 
         $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinic['name'] ?? '']);
         if ($result['success']) {

@@ -631,9 +631,8 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         }
     }
 
-    private function administratorPage(array $session, string $operation): \DOMXPath
+    private function adminSurface(array $session, string $path): \DOMXPath
     {
-        $path = '/controlplane/clinics/'.$this->clinicA;
         $response = $this->withSession($session)->withHeaders([])->get($path);
         $response->assertStatus(200);
         $dom = new \DOMDocument();
@@ -642,6 +641,14 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $locale = $session['cp_ui_locale'];
         self::assertSame($locale, $page->evaluate('string(/html/@lang)'));
         self::assertSame($locale === 'ar' ? 'rtl' : 'ltr', $page->evaluate('string(/html/@dir)'));
+        return $page;
+    }
+
+    private function administratorPage(array $session, string $operation): \DOMXPath
+    {
+        $path = '/controlplane/clinics/'.$this->clinicA;
+        $page = $this->adminSurface($session, $path);
+        $locale = $session['cp_ui_locale'];
         $launchers = ['assign' => 'clinicAdminAssignBtn', 'replace' => 'clinicAdminReplaceBtn', 'restore' => 'clinicAdminRestoreBtn'];
         foreach ($launchers as $name => $key) {
             $button = "//button[@data-dialog='clinic-admin-$name']";
@@ -843,9 +850,11 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     public static function restoreCases(): iterable
     {
         foreach (self::restoreMembershipStates() as [$locale, $state]) {
-            yield [$locale, $state, false];
+            yield [$locale, $state, false, false];
+            yield [$locale, $state, false, true];
             if ($state !== 'active') {
-                yield [$locale, $state, true];
+                yield [$locale, $state, true, false];
+                yield [$locale, $state, true, true];
             }
         }
     }
@@ -861,10 +870,10 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     }
 
     #[DataProvider('restoreCases')]
-    public function testControlPlaneAdministratorRestore(string $locale, string $state, bool $blocked): void
+    public function testControlPlaneAdministratorRestore(string $locale, string $state, bool $blocked, bool $profile): void
     {
         $clinic = $this->clinicA;
-        $path = "/controlplane/clinics/$clinic";
+        $path = $profile ? "/controlplane/users/$this->target" : "/controlplane/clinics/$clinic";
         $operator = $this->platformOperator();
         $service = new ClinicAdminLifecycleService();
         $manager = $this->systemRole('practice_manager');
@@ -873,7 +882,8 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertSame(0, $this->db->table('user_roles')->where('user_id', $this->actor)->countAllResults());
         $this->db->table('plans')->where('id', $this->plan)->update(['limits_json' => '{"users_max":2}']);
         $this->prepareRestoreMembership($this->target, $state);
-        if ($blocked) {
+        $reserved = $blocked || ($state === 'missing' && $locale === 'ar');
+        if ($reserved) {
             // Disabled accounts still consume a seat while their membership is active.
             $this->member($clinic, $this->user('reserved', 0), $this->staffRole);
         }
@@ -884,9 +894,9 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             'last_check' => time(), 'global_mode' => true, 'cp_ui_locale' => $locale];
         $tenant = ['global_mode' => true] + $this->signedIn($this->actor, $clinic);
         self::assertSame($manager, $tenant['active_clinic_role_id']);
-        $check = function (bool $healthy) use ($reader, $manager, $clinic, $state, $blocked): void {
+        $check = function (bool $healthy) use ($reader, $manager, $clinic, $state, $reserved): void {
             $eligible = $healthy || $state === 'active' ? 2 : 1;
-            self::assertSame($eligible + (int) $blocked, (new ClinicUserModel($reader))->countActiveByClinic($clinic));
+            self::assertSame($eligible + (int) $reserved, (new ClinicUserModel($reader))->countActiveByClinic($clinic));
             self::assertSame($eligible, $this->service()->countActiveUsers($clinic, $reader));
             foreach ([$clinic, $this->clinicB] as $id) {
                 if (!$healthy && $state !== 'active' && $id === $clinic) {
@@ -912,16 +922,29 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             : ClinicAdminLifecycleService::STATE_INACTIVE_MEMBERSHIP, $resolved['state']);
         self::assertSame($this->target, (int) $resolved['admin_user']['id']);
         $before = $snapshot();
-        $page = $this->administratorPage($session, 'restore');
+        if ($profile) {
+            $page = $this->adminSurface($session, $path);
+            $form = "//dialog//form[@action='".base_url("$path/admin/restore")."']";
+            $dialog = $page->evaluate("string($form/ancestor::dialog/@id)");
+            self::assertNotEmpty($dialog);
+            $launcher = "//button[@data-dialog='$dialog' and @type='button' and not(@disabled or ancestor-or-self::*[@hidden or @inert or @aria-disabled='true'])]";
+            self::assertSame(1, $page->query($launcher)->length);
+            self::assertSame(lang('UI.clinicAdminConfirmRestore', [], $locale), $page->evaluate("string($form/@data-account-confirm)"));
+            self::assertSame(lang('UI.restoreAuthority', [], $locale), trim($page->evaluate("string($form//button[@type='submit'])")));
+            [$route, $fields] = $this->submission($page, $form, "$path/admin/restore", ['reason' => 'Profile repair'],
+                ['clinic_id' => (string) $clinic, 'expected_designated_admin_id' => (string) $this->target]);
+        } else {
+            $page = $this->administratorPage($session, 'restore');
+            $form = "//dialog[@id='clinic-admin-restore']/form";
+            self::assertSame(lang('UI.clinicAdminConfirmRestore', [], $locale), trim($page->evaluate("string($form//button[@type='submit'])")));
+            [$route, $fields] = $this->submission($page, $form, "$path/admin/restore", [],
+                ['user_id' => (string) $this->target, 'expected_designated_admin_id' => (string) $this->target]);
+        }
         if ($state !== 'active') {
             $issue = $state === 'missing' ? 'clinicAdminIssueMembershipMissing' : 'clinicAdminIssueMembershipInactive';
             self::assertContains($issue, $resolved['issue_codes']);
             self::assertStringContainsString(lang('UI.'.$issue, [], $locale), $page->evaluate('string(//body)'));
         }
-        $form = "//dialog[@id='clinic-admin-restore']/form";
-        self::assertSame(lang('UI.clinicAdminConfirmRestore', [], $locale), trim($page->evaluate("string($form//button[@type='submit'])")));
-        [$route, $fields] = $this->submission($page, $form, "$path/admin/restore", [],
-            ['user_id' => (string) $this->target, 'expected_designated_admin_id' => (string) $this->target]);
         $baseline = $snapshot();
         $this->assertAdminEvent($before, $baseline, $operator, 'surface_get', $path, 'GET');
         self::assertSame($before['settings'], $baseline['settings']);
@@ -938,20 +961,48 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             self::assertSame(404, $denial->getCode());
         }
         self::assertSame($baseline, $snapshot());
-        foreach (['stale_state' => ['expected_designated_admin_id' => $this->actor],
-            'target_mismatch' => ['user_id' => $this->actor]] as $code => $change) {
+        $errors = $profile ? [
+            'clinicAdminErrorTargetMismatch' => ['expected_designated_admin_id' => $this->actor],
+            'clinicAdminCode_no_designated_admin' => ['clinic_id' => $this->clinicB],
+        ] : [
+            'clinicAdminCode_stale_state' => ['expected_designated_admin_id' => $this->actor],
+            'clinicAdminCode_target_mismatch' => ['user_id' => $this->actor],
+        ];
+        foreach ($errors as $key => $change) {
             $post($session, $change)->assertRedirect();
-            self::assertSame(lang('UI.clinicAdminCode_'.$code, [], $locale), session()->getFlashdata('error'));
+            self::assertSame(lang('UI.'.$key, [], $locale), session()->getFlashdata('error'));
             self::assertSame($baseline, $snapshot());
         }
         if ($blocked) {
-            $post($session)->assertRedirect();
-            self::assertSame(0, $this->db->transDepth);
+            $deny = function (string $code) use ($service, $clinic, $operator, $post, $session, $snapshot, $baseline): void {
+                self::assertSame($code, $service->restoreAdministrator($clinic, $this->target, $operator,
+                    expectedDesignatedAdminUserId: $this->target)['code']);
+                session()->remove('error');
+                try {
+                    $post($session);
+                    self::fail('Expected concealed entitlement denial');
+                } catch (\CodeIgniter\Exceptions\PageNotFoundException $denial) {
+                    self::assertSame(404, $denial->getCode());
+                }
+                self::assertNull(session()->getFlashdata('error'));
+                self::assertFalse(service('response')->hasHeader('Location'));
+                self::assertSame(0, $this->db->transDepth);
+                self::assertSame($baseline, $snapshot());
+            };
+            $deny('plan_quota_exceeded');
             $check(false);
-            self::assertSame(lang('UserRole.membershipQuotaExceeded', [], $locale), session()->getFlashdata('error'));
-            self::assertSame($baseline, $snapshot());
+            if ($state === 'inactive') {
+                $this->assertRestoreStanding($deny);
+            }
             $reader->close();
             return;
+        }
+        if ($state === 'active' && $locale === 'ar') {
+            // Existing seats require no subscription change or seat entitlement.
+            $this->db->table('clinic_subscriptions')->where('clinic_id', $clinic)->delete();
+        }
+        if ($state === 'missing' && $locale === 'ar') {
+            $this->db->table('plans')->where('id', $this->plan)->update(['limits_json' => '{"users_max":-1}']);
         }
         $post($session)->assertRedirectTo(base_url($path));
         self::assertSame(lang('UI.clinicAdminCode_admin_restored', [], $locale), session()->getFlashdata('success'));
@@ -960,13 +1011,45 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $event = $this->assertAdminEvent($baseline, $after, $operator, 'clinic_admin_restored', $route, 'POST');
         self::assertSame([$clinic, $operator, $this->target, $manager],
             [$event['clinic_id'], $event['actor_user_id'], $event['target_user_id'], (int) $event['role_id']]);
-        $this->assertAdminMetadata($event, $this->target, 'Restored via control plane UI');
+        $this->assertAdminMetadata($event, $this->target, $profile ? 'Profile repair' : 'Restored via control plane UI');
         self::assertSame($baseline['settings'], $after['settings']);
         $this->assertAdministratorRows($baseline, $after, $this->target, [$this->target => $manager], $state);
         self::assertTrue($service->getClinicAdministrator($clinic)['is_healthy']);
         $check(true);
-        $this->administratorPage($session, 'replace');
+        if ($profile) {
+            self::assertSame(0, $this->adminSurface($session, $path)->query($form)->length);
+        } else {
+            $this->administratorPage($session, 'replace');
+        }
         $reader->close();
+    }
+
+    private function assertRestoreStanding(callable $deny): void
+    {
+        $plans = $this->db->table('plans');
+        $plans->where('id', $this->plan)->update(['limits_json' => '{}']);
+        $deny('plan_quota_exceeded');
+        $plans->where('id', $this->plan)->update(['limits_json' => '{"users_max":-1}']);
+        $subs = $this->db->table('clinic_subscriptions');
+        $clinic = $this->clinicA;
+        $active = ['clinic_id' => $clinic, 'plan_id' => $this->plan, 'status' => 'active',
+            'start_at' => gmdate('Y-m-d H:i:s', time() - 3600), 'end_at' => null];
+        $subs->where('clinic_id', $clinic)->delete();
+        $deny('subscription_inactive');
+        foreach ([
+            ['end_at' => gmdate('Y-m-d H:i:s', time() - 60)],
+            ['start_at' => gmdate('Y-m-d H:i:s', time() + 3600)],
+            ['status' => 'paused'], ['status' => 'canceled'], ['plan_id' => 0],
+        ] as $override) {
+            $subs->insert($override + $active);
+            $deny('subscription_inactive');
+            $subs->where('clinic_id', $clinic)->delete();
+        }
+        // A newer finite active row must not displace the newest open-ended paused row.
+        $subs->insert($active);
+        $subs->insert(['status' => 'paused'] + $active);
+        $subs->insert(['end_at' => gmdate('Y-m-d H:i:s', time() + 3600)] + $active);
+        $deny('subscription_inactive');
     }
 
     public static function restoreMembershipStates(): iterable
@@ -1014,6 +1097,19 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertSame(lang('UI.clinicAdminCode_account_disabled', [], $locale), session()->getFlashdata('error'));
         self::assertSame(0, $this->db->transDepth);
         self::assertSame($baseline, $snapshot());
+
+        $profile = "/controlplane/users/$disabled";
+        $page = $this->adminSurface($session, $profile);
+        self::assertSame(0, $page->query("//form[@action='".base_url("$profile/admin/restore")."']")->length);
+        $after = $snapshot();
+        $this->assertAdminEvent($baseline, $after, $operator, 'surface_get', $profile, 'GET');
+        $token = $page->evaluate("string(//input[@name='".csrf_token()."']/@value)");
+        self::assertNotEmpty($token);
+        $this->withSession($session)->withHeaders(['Cookie' => config('Security')->cookieName.'='.$token])
+            ->post("$profile/admin/restore", [csrf_token() => $token, 'clinic_id' => $clinic,
+                'expected_designated_admin_id' => $disabled])->assertRedirect();
+        self::assertSame(lang('UI.clinicAdminAccountDeactivatedHelp', [], $locale), session()->getFlashdata('error'));
+        self::assertSame($after, $snapshot());
         $reader->close();
     }
 
@@ -1514,7 +1610,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 continue;
             }
             self::assertArrayHasKey($name, $values);
-            self::assertSame($name !== 'phone', $control->hasAttribute('required'));
+            self::assertSame(!in_array($name, ['phone', 'reason'], true), $control->hasAttribute('required'));
             if ($control->tagName === 'select') {
                 self::assertFalse($control->hasAttribute('multiple'));
                 $options = $page->query('.//option[not(@disabled or ancestor::optgroup[@disabled])]', $control);

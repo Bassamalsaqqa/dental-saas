@@ -3,6 +3,25 @@
 <?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-platform-account.css') ?>?v=<?= esc(asset_version('assets/css/studio-platform-account.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-platform-directory.css') ?>?v=<?= esc(asset_version('assets/css/studio-platform-directory.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <?php $accountId=(int)$userProfile['id'];$accountName=trim(($userProfile['first_name']??'').' '.($userProfile['last_name']??''))?:($userProfile['email']??('#'.$accountId));$accountActive=(int)($userProfile['active']??0)===1;$memberships=is_array($memberships??null)?$memberships:[];$roleOptions=is_array($rolesByClinic??null)?$rolesByClinic:[];$adminStateLabel=static function(array $info){if(($info['state_label']??'')==='User Missing')return lang('UI.clinicAdminStateUserMissing');$keys=['healthy'=>'clinicAdminStateHealthy','disabled_user'=>'clinicAdminStateDisabled','inactive_membership'=>'clinicAdminStateInactiveMembership','missing_authority'=>'clinicAdminStateMissingAuthority','unassigned'=>'clinicAdminStateUnassigned'];return isset($keys[$info['state']??''])?lang('UI.'.$keys[$info['state']]):($info['state_label']??lang('ActivityLog.notAvailable'));}; ?>
+<?php $restoreForm=static function(int $clinicId) use ($accountId):void { ?>
+<p>
+<?= esc(lang('UI.clinicAdminRestoreHelp')) ?>
+</p>
+<form class="studio-form" action="<?= base_url('controlplane/users/'.$accountId.'/admin/restore') ?>" method="post" data-account-confirm="<?= esc(lang('UI.clinicAdminConfirmRestore'),'attr') ?>">
+<?= csrf_field() ?>
+<input type="hidden" name="clinic_id" value="<?= $clinicId ?>">
+<input type="hidden" name="expected_designated_admin_id" value="<?= $accountId ?>">
+<div class="form-field">
+<label for="restore-reason-<?= $clinicId ?>">
+<?= esc(lang('UI.clinicAdminReason')) ?>
+</label>
+<input type="text" id="restore-reason-<?= $clinicId ?>" name="reason">
+</div>
+<button class="button primary" type="submit">
+<?= esc(lang('UI.restoreAuthority')) ?>
+</button>
+</form>
+<?php }; ?>
 <header class="page-title-row">
 <h1>
 <?= esc($accountName) ?>
@@ -72,6 +91,28 @@
 <?= esc(lang('Studio.platformAddMembership')) ?>
 </button>
 </header>
+<?php foreach($restoreClinics??[] as $clinicId=>$clinic): ?>
+<button class="button secondary" type="button" data-dialog="restore-clinic-<?= $clinicId ?>">
+<?= esc(lang('UI.restoreAuthority')) ?> · <?= esc($clinic['name']) ?>
+</button>
+<dialog class="platform-directory-review platform-membership-review" id="restore-clinic-<?= $clinicId ?>" aria-labelledby="restore-title-<?= $clinicId ?>">
+<header>
+<h2 id="restore-title-<?= $clinicId ?>"><?= esc($clinic['name']) ?></h2>
+<button class="icon-button" type="button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>">
+<?= $studioIcon('close') ?>
+</button>
+</header>
+<div class="platform-directory-review-body">
+<section class="platform-membership-operation">
+<h3><?= esc(lang('UI.clinicAdminTitle')) ?></h3>
+<?php foreach($clinic['issue_codes'] as $issue): ?>
+<p><?= esc(lang('UI.'.$issue)) ?></p>
+<?php endforeach; ?>
+<?php $restoreForm($clinicId); ?>
+</section>
+</div>
+</dialog>
+<?php endforeach; ?>
 <table class="studio-grid" data-grid-widths="28,19,20,21,12" aria-label="<?= esc(lang('Studio.platformMemberships'),'attr') ?>">
 <thead>
 <tr>
@@ -203,23 +244,7 @@
 <?= esc(lang('UI.accountInactive')) ?>
 </p>
 <?php elseif($designated): ?>
-<p>
-<?= esc(lang('UI.clinicAdminRestoreHelp')) ?>
-</p>
-<form class="studio-form" action="<?= base_url('controlplane/users/'.$accountId.'/admin/restore') ?>" method="post" data-account-confirm="<?= esc(lang('UI.clinicAdminConfirmRestore'),'attr') ?>">
-<?= csrf_field() ?>
-<input type="hidden" name="clinic_id" value="<?= $clinicId ?>">
-<input type="hidden" name="expected_designated_admin_id" value="<?= $currentAdmin?:$accountId ?>">
-<div class="form-field">
-<label for="restore-reason-<?= $membershipId ?>">
-<?= esc(lang('UI.clinicAdminReason')) ?>
-</label>
-<input id="restore-reason-<?= $membershipId ?>" name="reason">
-</div>
-<button class="button primary" type="submit">
-<?= esc(lang('UI.restoreAuthority')) ?>
-</button>
-</form>
+<?php $restoreForm($clinicId); ?>
 <?php else: ?>
 <form class="studio-form" action="<?= base_url('controlplane/users/'.$accountId.'/admin/designate') ?>" method="post" data-account-confirm="<?= esc(lang($fallback?'UI.confirmDesignation':($replacement?'UI.clinicAdminConfirmReplace':'UI.clinicAdminConfirmAssign')),'attr') ?>">
 <?= csrf_field() ?>

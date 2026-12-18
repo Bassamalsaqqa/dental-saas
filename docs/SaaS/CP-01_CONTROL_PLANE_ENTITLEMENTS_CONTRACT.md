@@ -63,13 +63,16 @@ Caching rules
 
 ## 3) Quota Definition Table (Binding)
 
-Quota enforcement is active only where PlanGuard::assertQuota is called.
+Quota enforcement requires an explicit PlanGuard check. Administrator restore uses the locked seat check described below.
 If a quota is not used by an endpoint family, it is considered UNENFORCED.
 
 | Metric key | Unit | Scope | Enforcement points | Response contract |
 | --- | --- | --- | --- | --- |
 | patients_active_max | active patients count | per clinic | Web patient creation | Web: 404 (concealment). API v1: 429 plan_quota_exceeded when used. |
-| <other metrics> | n/a | n/a | None currently | Unenforced. Must not be advertised as enforced. |
+| users_max | active clinic memberships, including globally disabled accounts | per clinic | User creation, activation and linking through ClinicMembershipService, plus positive seat growth on Control Plane administrator restore | Both web restore routes conceal standing and capacity denials with 404. |
+| <other metrics> | n/a | n/a | Outside this table | Verify each enforcement point before claiming coverage. |
+
+Seat enforcement dates to CP-PLAN-01 (a16404c3). On both clinic-detail and user-profile restore, an active membership already occupies a seat. Repairing only its role does not consume another. For an inactive or absent membership, hold the clinic lock, lock the candidate plan and revalidate the current subscription binding under lock. Use the canonical all-status ordering and UTC standing evaluation. A missing plan or invalid standing denies growth. The bound plan supplies users_max, with -1 unlimited and an absent limit granting no seats. Roll back before returning a private denial code. Neither web route redirects or flashes entitlement details. This clarification does not change the tenant or API interfaces.
 
 ## 4) API Error Semantics Truth Table (Binding)
 
