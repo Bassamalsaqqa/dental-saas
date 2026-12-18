@@ -4,11 +4,12 @@ namespace App\Controllers;
 
 trait ClinicalPrint
 {
-    private function printDocument(string $html, string $fileName, int $clinicId, string $entity, int $id, string $purpose)
+    private function printDocument(string $html, string $fileName, int $clinicId, string $entity, int $id, string $purpose, string $liveAction = '')
     {
         $response = $this->response->noCache()->setContentType('text/html');
+        $live = $liveAction === '' ? $html : str_replace('</header>', '</header>' . $liveAction, $html);
         if (!$this->request->is('post')) {
-            return $response->setBody($html);
+            return $response->setBody($live);
         }
 
         // The session lock serializes retries. Claim before storage, including ambiguous failures.
@@ -33,6 +34,6 @@ trait ClinicalPrint
         }
 
         // Keep the archive passive. Only the live print tab opens the native dialog.
-        return $response->setBody(str_replace('</body>', '<script>window.print()</script></body>', $html));
+        return $response->setBody(str_replace('</body>', '<script>window.print()</script></body>', $live));
     }
 }

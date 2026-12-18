@@ -397,11 +397,125 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         return $state;
     }
 
+    public function testFinancePrintKindsAndActiveScan(): void
+    {
+        $this->db->table('plans')->where('id', $this->plan)->update([
+            'features_json'=>'{"exports":{"enabled":true}}', 'limits_json'=>'{"exports":1,"storage_gb":1}',
+        ]);
+        foreach (['invoice','payment','refund','adjustment','expense'] as $kind) {
+            $expense = $kind === 'expense';
+            $this->db->table('finances')->insert([
+                'clinic_id'=>$this->clinic, 'patient_id'=>$this->patient, 'created_by'=>$this->actor,
+                'transaction_id'=>'D'.bin2hex(random_bytes(6)), 'transaction_type'=>$kind,
+                'amount'=>12.34, 'total_amount'=>12.34, 'currency'=>'ILS', 'exchange_rate'=>1,
+                'transaction_date'=>'2026-11-01', 'created_at'=>'2026-11-02 10:00:00', 'due_date'=>'2026-11-15',
+                'payment_method'=>'check', 'payment_status'=>'pending', 'description'=>'',
+                'notes'=>'Note <safe>', 'service_details'=>'Details & evidence',
+                'counterparty_name'=>$expense ? 'Inventory Usage - Treatment #9' : 'Party <A>',
+                'expense_category'=>$expense ? 'inventory_cogs' : null,
+                'source_entity_type'=>$expense ? 'inventory_usage' : null,
+            ]);
+            $id = $this->db->insertID();
+            $url = "/finance/$id/invoice";
+            $before = $this->invoiceSnapshot();
+            foreach (['en','ar'] as $locale) {
+                $this->login($locale);
+                $result = $this->get($url);
+                $result->assertStatus(200);
+                $html = $result->response()->getBody();
+                foreach (['<h1>'.lang('Finance.'.$kind).' ', lang('Finance.patientId'), '12.34 ILS',
+                    formatDate('2026-11-01'), formatDateTime('2026-11-02 10:00:00'), formatDate('2026-11-15'),
+                    'Note &lt;safe&gt;', 'Details &amp; evidence', $expense ? 'Inventory Usage - Treatment #9' : 'Party &lt;A&gt;',
+                    lang($expense ? 'Finance.source' : 'Finance.printCounterparty')] as $expected) {
+                    self::assertStringContainsString($expected, $html);
+                }
+                if ($expense) {
+                    self::assertStringContainsString(lang('Finance.expenseCategory.inventory_cogs'), $html);
+                }
+                self::assertSame($kind === 'invoice', str_contains($html, lang('Finance.billTo')));
+                foreach (['defaultDentalServiceDescription','invoicePaymentInstruction1','invoicePaymentInstruction2'] as $key) {
+                    self::assertStringNotContainsString(lang('Finance.'.$key), $html);
+                }
+                $this->withSession(session()->get())->call('HEAD', $url)->assertStatus(200);
+            }
+            self::assertSame($before, $this->invoiceSnapshot());
+        }
+
+        $scan = function () use ($id): int {
+            $name = bin2hex(random_bytes(8)).'.pdf';
+            $path = "clinic_$this->clinic/$name";
+            if (!is_dir(dirname(WRITEPATH.'uploads/'.$path))) {
+                mkdir(dirname(WRITEPATH.'uploads/'.$path), 0700, true);
+            }
+            file_put_contents(WRITEPATH.'uploads/'.$path, 'SCAN-CONTENT');
+            $this->db->table('file_attachments')->insert([
+                'clinic_id'=>$this->clinic, 'entity_type'=>'finance', 'entity_id'=>$id, 'purpose'=>'check_scan',
+                'file_name'=>$name, 'original_name'=>$name, 'file_path'=>$path, 'mime_type'=>'application/pdf',
+                'file_size'=>12, 'file_hash'=>md5('SCAN-CONTENT'), 'created_by'=>$this->actor,
+            ]);
+            return (int) $this->db->insertID();
+        };
+        $old = $scan();
+        $model = new \App\Models\FileAttachmentModel();
+        $model->supersedePrevious($this->clinic, 'finance', $id, 'check_scan');
+        $active = $scan();
+        $before = $this->invoiceSnapshot();
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            $html = $this->get($url)->response()->getBody();
+            self::assertStringContainsString("/file/download/$active", html_entity_decode($html));
+            self::assertStringNotContainsString("/file/download/$old", html_entity_decode($html));
+            $this->withSession(session()->get())->call('HEAD', $url)->assertStatus(200);
+        }
+        self::assertSame($before, $this->invoiceSnapshot());
+        $this->withSession(session()->get())->get('/file/download/'.$active)->assertStatus(200);
+        $before = $this->invoiceSnapshot();
+        $key = ['print_request'=>bin2hex(random_bytes(16))];
+        try {
+            $this->withHeaders(['X-Requested-With'=>'XMLHttpRequest'])->post($url.'/print', $key);
+            self::fail('Missing CSRF token accepted');
+        } catch (\CodeIgniter\Security\Exceptions\SecurityException $expected) {
+            self::assertSame($before, $this->invoiceSnapshot());
+        }
+        $this->login('ar');
+        foreach ([$key, $key, ['print_request'=>bin2hex(random_bytes(16))]] as $i=>$body) {
+            $live = $this->postFinance($url.'/print', $body);
+            $live->assertStatus(200);
+            self::assertStringContainsString("/file/download/$active", html_entity_decode($live->response()->getBody()));
+            $after = $this->invoiceSnapshot();
+            self::assertSame($before['finances'], $after['finances']);
+            self::assertCount(3, $after['file_attachments']);
+            if ($i === 0) {
+                $saved = $after;
+                $file = end($after['file_attachments']);
+                $archive = file_get_contents(WRITEPATH.'uploads/'.$file['file_path']);
+                self::assertStringContainsString('#'.$active, $archive);
+                self::assertDoesNotMatchRegularExpression('~<a |file/download|SCAN-CONTENT|<script|csrf|print_request|<form~i', $archive);
+            } elseif ($i === 1) {
+                self::assertSame($saved, $after);
+            } else {
+                self::assertGreaterThan(count($saved['plan_audits']), count($after['plan_audits']));
+                $saved['plan_audits'] = $after['plan_audits'];
+                self::assertSame($saved, $after);
+            }
+        }
+        $model->delete($active);
+        $this->login();
+        self::assertStringNotContainsString('file/download', html_entity_decode($this->get($url)->response()->getBody()));
+        foreach ([$old,$active] as $denied) {
+            try {
+                $this->withSession(session()->get())->get('/file/download/'.$denied)->assertStatus(404);
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $expected) {
+                self::assertSame(404, $expected->getCode());
+            }
+        }
+    }
+
     public function testHistoricalCreditRoutesAndDeliberateInvoicePrint(): void
     {
         self::assertFalse(config('InvoiceCorrections')->enabled);
         $this->db->table('plans')->where('id', $this->plan)->update([
-            'features_json'=>'{"exports":{"enabled":true}}', 'limits_json'=>'{"exports":2,"storage_gb":1}',
+            'features_json'=>'{"exports":{"enabled":true}}', 'limits_json'=>'{"exports":3,"storage_gb":1}',
         ]);
         $insert = function (string $table, array $row): int {
             $this->db->table($table)->insert(['clinic_id'=>$this->clinic] + $row);
@@ -488,7 +602,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $url = "/finance/$source/invoice/print";
         $this->postFinance($url, ['print_request'=>'bad'])->assertStatus(400);
         self::assertSame($before, $this->invoiceSnapshot());
-        foreach (['en','ar'] as $index=>$locale) {
+        foreach (['en','en','ar'] as $index=>$locale) {
             $this->login($locale);
             $body = ['print_request'=>bin2hex(random_bytes(16))];
             $live = $this->postFinance($url, $body);
@@ -500,6 +614,18 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame($source, (int) $file['entity_id']);
             self::assertSame('invoice_print', $file['purpose']);
             $archive = file_get_contents(WRITEPATH.'uploads/'.$file['file_path']);
+            self::assertNull($file['deleted_at']);
+            if ($index === 0) {
+                $firstPath = WRITEPATH.'uploads/'.$file['file_path'];
+                $firstHash = hash_file('sha256', $firstPath);
+            } else {
+                self::assertNotSame($firstPath, WRITEPATH.'uploads/'.$file['file_path']);
+                self::assertSame($firstHash, hash_file('sha256', $firstPath));
+                self::assertNotNull($saved['file_attachments'][0]['deleted_at']);
+                if ($index === 1) {
+                    self::assertSame($firstHash, hash('sha256', $archive));
+                }
+            }
             self::assertDoesNotMatchRegularExpression('/<script|csrf|print_request|<form/i', $archive);
             self::assertStringContainsString('lang="'.$locale.'"', $archive);
             self::assertStringContainsString('&lt;script&gt;', $archive);

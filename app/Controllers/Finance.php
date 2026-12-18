@@ -4273,7 +4273,6 @@ class Finance extends BaseController
         }
 
         $data = [
-            'title' => 'Invoice - ' . $finance['transaction_id'],
             'billed_clinical_charge_lines' => $this->chargeLineService->getRowsForFinance((int) $clinicId, (int) $finance['id']),
             'finance' => $finance,
             'patient' => $patient,
@@ -4285,17 +4284,22 @@ class Finance extends BaseController
             'clinic' => settings()->getClinicInfo(),
             'booked_unit' => $this->editBaseCurrency((int) $clinicId, $finance),
             'base_currency' => settings()->get('currency', 'ILS'),
-            'check_attachment' => $this->attachmentModel
-                ->where('clinic_id', $clinicId)
-                ->where('entity_type', 'finance')
-                ->where('entity_id', $finance['id'])
-                ->where('purpose', 'check_scan')
-                ->first()
         ];
+        $scan = $this->attachmentModel->select('id')
+            ->where('clinic_id', $clinicId)
+            ->where('entity_type', 'finance')
+            ->where('entity_id', $finance['id'])
+            ->where('purpose', 'check_scan')
+            ->orderBy('id', 'DESC')->first();
+        $data['scanId'] = (int) ($scan['id'] ?? 0);
+        $action = $data['scanId'] > 0
+            ? '<a class="print-download" href="' . esc(base_url('file/download/' . $data['scanId']), 'attr')
+                . '">' . esc(lang('Finance.downloadCheckScan')) . '</a>'
+            : '';
 
         $reference = preg_replace('/[^A-Za-z0-9_-]/', '_', (string) $finance['transaction_id']);
         return $this->printDocument(view('finance/invoice', $data), "invoice_{$reference}.html",
-            (int) $clinicId, 'finance', (int) $finance['id'], 'invoice_print');
+            (int) $clinicId, 'finance', (int) $finance['id'], 'invoice_print', $action);
     }
 
     public function testFinancesData()

@@ -14,52 +14,58 @@ $settlementRows = $finance['transaction_type'] === 'invoice'
     ? \App\Services\FinanceDocumentSummary::settlement($finance, $payments ?? [], $net_cash ?? null, $paid_total ?? null, $baseCurrency)
     : [];
 $creatorName = trim(($finance['creator_first_name'] ?? '') . ' ' . ($finance['creator_last_name'] ?? ''));
-$paymentStatusLabel = lang('Finance.' . ($finance['payment_status'] ?? 'pending'));
-if ($paymentStatusLabel === 'Finance.' . ($finance['payment_status'] ?? 'pending')) {
-    $paymentStatusLabel = ucfirst((string) ($finance['payment_status'] ?? 'pending'));
-}
-$serviceTypeLabel = lang('Finance.' . ($finance['service_type'] ?? 'other'));
-if ($serviceTypeLabel === 'Finance.' . ($finance['service_type'] ?? 'other')) {
-    $serviceTypeLabel = ucfirst(str_replace('_', ' ', (string) ($finance['service_type'] ?? 'other')));
-}
-$paymentMethodLabel = lang('Finance.' . ($finance['payment_method'] ?? 'cash'));
-if ($paymentMethodLabel === 'Finance.' . ($finance['payment_method'] ?? 'cash')) {
-    $paymentMethodLabel = ucfirst(str_replace('_', ' ', (string) ($finance['payment_method'] ?? 'cash')));
-}
+$kind = $finance['transaction_type'];
+$isInvoice = $kind === 'invoice';
+$labelFor = static function (string $value, string $prefix = ''): string {
+    $key = 'Finance.' . $prefix . $value;
+    $label = lang($key);
+    return $label === $key ? $value : $label;
+};
 
 $sections = [];
 $details = [
-    'Finance.date' => formatDate($finance['created_at']),
-    'Finance.dueDate' => $finance['due_date'] ? formatDate($finance['due_date']) : lang('Finance.notAvailable'),
-    'Finance.status' => $paymentStatusLabel,
+    'Finance.transactionDate' => !empty($finance['transaction_date']) ? formatDate($finance['transaction_date']) : null,
+    'Finance.printCreatedAt' => !empty($finance['created_at']) ? formatDateTime($finance['created_at']) : null,
+];
+if (!empty($finance['due_date'])) {
+    $details['Finance.dueDate'] = formatDate($finance['due_date']);
+}
+$details += [
+    'Finance.status' => $labelFor((string) $finance['payment_status']),
     'Finance.createdByLabel' => $creatorName ?: lang('Finance.unknown'),
-    'Finance.paymentMethodLabel' => $paymentMethodLabel,
+    'Finance.paymentMethodLabel' => $labelFor((string) $finance['payment_method']),
     'Finance.currency' => $baseCurrency,
 ];
+if ($kind === 'expense' && !empty($finance['expense_category'])) {
+    $details['Finance.expenseCategoryRequired'] = $labelFor($finance['expense_category'], 'expenseCategory.');
+}
+if (trim((string) ($finance['counterparty_name'] ?? '')) !== '') {
+    $internal = ($finance['source_entity_type'] ?? '') === 'inventory_usage';
+    $details[$internal ? 'Finance.source' : 'Finance.printCounterparty'] = $finance['counterparty_name'];
+}
 if ($isConverted) {
     $details['Finance.originalAmount'] = number_format($amountOriginal, 2) . ' ' . $finance['currency'];
     $details['Finance.exchangeRate'] = $exchangeRate === null ? lang('Finance.unknown') : \App\Services\FinanceWebMoney::rate($exchangeRate);
 }
-if (!empty($check_attachment)) {
-    $details['Finance.checkScanLabel'] = base_url('file/download/' . (int) $check_attachment['id']);
+if (!empty($scanId)) {
+    $details['Finance.checkScanLabel'] = '#' . $scanId;
+}
+$details['Finance.description'] = $finance['description'];
+if (trim((string) $finance['service_details']) !== '') {
+    $details['Finance.printDetails'] = $finance['service_details'];
+}
+if ($isInvoice && !empty($finance['service_type'])) {
+    $details['Finance.serviceTypeLabel'] = $labelFor($finance['service_type']);
 }
 $sections[] = [lang('Finance.transactionDetails'), $details];
 if ($patient) {
-    $sections[] = [lang('Finance.billTo'), [
+    $sections[] = [lang($isInvoice ? 'Finance.billTo' : 'Finance.patient'), [
         'Finance.patient' => trim($patient['first_name'] . ' ' . $patient['last_name']),
         'Finance.patientId' => $patient['patient_id'],
         'Finance.phone' => $patient['phone'],
         'Finance.email' => $patient['email'],
     ]];
-} elseif (!empty($finance['counterparty_name'])) {
-    $sections[] = [lang('Finance.billTo'), ['Finance.counterparty' => $finance['counterparty_name']]];
 }
-$sections[] = [lang('Finance.serviceDetailsUpper'), [
-    'Finance.description' => ($finance['description'] ?: lang('Finance.defaultDentalServiceDescription'))
-        . ($finance['service_details'] ? "\n" . $finance['service_details'] : ''),
-    'Finance.serviceTypeLabel' => $serviceTypeLabel,
-    'Finance.amount' => $documentMoney($finance['amount']),
-]];
 if (!empty($billed_clinical_charge_lines)) {
     foreach ($billed_clinical_charge_lines as $line) {
         $sections[] = [lang('Finance.clinicalWorkBilled'), [
@@ -79,7 +85,7 @@ if ($examination) {
         'Finance.notes' => $examination['examination_notes'] ?: lang('Finance.notAvailable'),
     ]];
 }
-$summary = ['Finance.serviceAmountLabel' => $documentMoney($finance['amount'])];
+$summary = [($isInvoice ? 'Finance.serviceAmountLabel' : 'Finance.amount') => $documentMoney($finance['amount'])];
 if ($finance['discount_amount'] > 0) {
     $summary['Finance.discountLabel'] = '-' . $documentMoney($finance['discount_amount']);
 }
@@ -93,7 +99,7 @@ foreach ($settlementRows as $label => $value) {
 if ($settlementRows) {
     $summary['Finance.balanceDueLabel'] = $documentMoney($finance['correction_position']['remaining_base'] ?? $finance['balance_due'] ?? $totalAmount);
 }
-$sections[] = [lang('Finance.paymentSummary'), $summary];
+$sections[] = [lang($isInvoice ? 'Finance.paymentSummary' : 'Finance.transactionSummary'), $summary];
 foreach ($payments ?? [] as $payment) {
     $type = $payment['type'] ?? 'payment';
     $sign = in_array($type, ['refund', 'void'], true) ? '-' : '+';
@@ -109,15 +115,10 @@ foreach ($payments ?? [] as $payment) {
 if ($finance['notes']) {
     $sections[] = [lang('Finance.notes'), ['Finance.description' => $finance['notes']]];
 }
-$sections[] = [lang('Finance.thankYouUpper'), [
-    'Finance.paymentInstructions' => implode("\n", [lang('Finance.invoicePaymentInstruction1'), lang('Finance.invoicePaymentInstruction2'), lang('Finance.invoicePaymentInstruction3')]),
-    'Finance.invoiceGeneratedOn' => formatDateTime(date('Y-m-d H:i:s')),
-]];
-
 echo view('layouts/clinical_print', [
     'locale' => $locale ?? service('request')->getLocale(),
     'is_rtl' => $is_rtl ?? service('request')->getLocale() === 'ar',
-    'heading' => lang('Finance.invoiceUpper'),
+    'heading' => $labelFor($kind),
     'reference' => $finance['transaction_id'],
     'clinic' => $clinic,
     'sections' => $sections,

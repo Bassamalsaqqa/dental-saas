@@ -2,6 +2,13 @@
 
 ## Revision B · December 17
 
+### FIN / SEC-02 · Five finance print types · December 18
+
+- From ab64d1bc. Localized invoice, expense, payment, refund and adjustment previews separate recorded dates, parties, inventory usage source, category, details and amounts. Only invoice patients get Bill To. Removed unsupported terms and service fallback. Active scan link is live only, hidden on paper. Passive archive keeps the numeric reference. Existing finance view and invoice_print scope unchanged.
+- Five focused finance and prescription checks passed with 1,000 assertions. EN/AR GET and HEAD, dual identities, correction positions, CSRF and permission denial, active and retired downloads, POST/replay/quota, unchanged ledger, identical English fresh reprint with distinct paths, prior SHA-256 and latest retention verified. PHP lint, guardrails and diff checks passed.
+- Sandboxed Chromium on captured routed EN/AR expense HTML at 1366, 768 and 390 verified direction, width, Tab focus, Enter destination (navigation intercepted) and one-page A4 PDFs without download action. Download authorization tested separately. No OS dialog, physical printer or human acceptance. Next verify long multipage receipts and Arabic pagination with clinic reviewers.
+- Private December profile donor copy and writable only. Initial thread limit resolved with a single MariaDB thread pool. Loopback 3307 PID, live path and schema, check-only EXISTS and independent disposable marker verified. Clean shutdown, PID gone, port closed and owned scratch removed. No activation, migration or publication.
+
 ### SEC-08 · Framework exception logging · December 18
 
 - Local 4e6329a5 from 0dbd0f51. App logger intercepts CI4 primary, previous and DB templates before interpolation. Retained cause, allowlisted class and bounded integer line for canonical existing APPPATH/SYSTEMPATH PHP files, otherwise unknown source. Handler bounds legacy DB lines and distinguishes GET from target, budget and widget. No framework edits.

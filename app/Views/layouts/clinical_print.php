@@ -11,7 +11,9 @@ header{border-bottom:2px solid;padding-bottom:1rem}h1,h2,p{margin:.3rem 0}h1{fon
 section{padding:.8rem 0;border-bottom:1px solid #aecdbb;break-inside:avoid}
 dl{margin:0}dl div{display:grid;grid-template-columns:32% 1fr;gap:1rem;margin:.35rem 0;break-inside:avoid}
 dd{margin:0;color:#111;white-space:pre-wrap}dt{font-weight:600}
-@media print{body{margin:0;padding:0;font-size:11pt;color:black}}
+.print-download{display:inline-block;padding:.7rem;color:#23684e;font-weight:600}
+.print-download:focus-visible{outline:3px solid currentColor}
+@media print{.print-download{display:none}body{margin:0;padding:0;font-size:11pt;color:black}}
 </style>
 </head>
 <body>
