@@ -393,6 +393,10 @@ class ActivityLogModel extends TenantAwareModel
             ]
         ];
 
+        if ($entityType === 'appointment' && $action === 'status') {
+            return $configs['appointment']['update'];
+        }
+
         return $configs[$entityType][$action] ?? [
             'title' => lang('UI.notificationTitleSystemActivity'),
             'icon' => 'fas fa-cog',
@@ -407,6 +411,11 @@ class ActivityLogModel extends TenantAwareModel
     {
         $userName = trim(((string) ($activity['first_name'] ?? '')) . ' ' . ((string) ($activity['last_name'] ?? '')));
         $displayName = $userName !== '' ? $userName : lang('UI.notificationUnknownUser');
+
+        // Status audit descriptions can contain override reasons and checkout findings.
+        if ($activity['entity_type'] === 'appointment' && $activity['action'] === 'status') {
+            return lang('UI.notificationMessageAppointmentUpdate', ['name' => $displayName]);
+        }
 
         $messageKeys = [
             'patient.create' => 'notificationMessagePatientCreate',
