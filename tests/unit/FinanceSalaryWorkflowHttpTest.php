@@ -21,6 +21,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         if ($liveErrors) throw new \RuntimeException(implode('; ',$liveErrors).' [configured tests port '.(string)$config->tests['port'].']');
         $ownership=\Scripts\TestDatabasePreflight::verifyOwnershipForReset($db);
         if (!$db->tableExists('_test_db_marker') || !$ownership['allowed']) throw new \RuntimeException($ownership['reason']);
+        if (getenv('DENTA_LIVE')) {
+            require_once dirname(__DIR__).'/regression/provider-live/check.php';
+            verifyProviderCopy();
+        }
         parent::setUp();
         foreach (['view','create','edit','reports'] as $action) {
             $permission=$this->db->table('permissions')->where(['module'=>'finance','action'=>$action])->get()->getRowArray();
@@ -3707,6 +3711,86 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'treatment_id'=>'TX'.bin2hex(random_bytes(5)), 'treatment_type'=>'comprehensive_oral_evaluation',
             'treatment_name'=>'Synthetic treatment','status'=>'active','created_by'=>$this->actor]);
         return (int) $this->db->insertID();
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['en', 1366])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['ar', 390])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['ar', 1366])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['en', 390])]
+    public function testLiveProviderRecovery(string $locale, int $width): void
+    {
+        if (!getenv('DENTA_LIVE')) self::markTestSkipped('Requires provider-live/run.py');
+        $this->setting('date_format', 'd/m/Y');
+        $this->setting('ui_language', $locale);
+        [, $line] = $this->chargeFixture('completed', null, false);
+        $password = bin2hex(random_bytes(18));
+        $this->db->table('users')->where('id',$this->actor)->update(['password'=>password_hash($password,PASSWORD_BCRYPT)]);
+        $this->db->table('patients')->insert(['clinic_id'=>$this->clinic,'patient_id'=>$this->prefix.'C',
+            'first_name'=>'Synthetic','last_name'=>'Alternate','gender'=>'other','status'=>'active','created_by'=>$this->actor]);
+        $alternate = $this->db->insertID();
+        $reader = \Config\Database::connect('tests', false);
+        $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->where('clinic_id', $this->clinic)
+            ->orderBy('id')->get()->getResultArray(), ['finances','provider_payouts','provider_payout_payments',
+                'activity_logs','clinical_charge_lines','finance_payments','finance_settlement_requests']);
+        $process = proc_open(['node','tests/regression/provider-live/browser.cjs'],
+            [['pipe','r'],['pipe','w'],STDERR], $pipes, ROOTPATH,
+            array_intersect_key(getenv(), array_flip(['HOME','TMPDIR','PATH','NODE_PATH','PLAYWRIGHT_BROWSERS_PATH','DENTA_LIVE'])));
+        try {
+            fwrite($pipes[0], json_encode(compact('locale','width','password','line','alternate') +
+                ['patient'=>$this->patient,'email'=>$this->email,'csrf'=>config('Security')->tokenName])."\n");
+            while (($step = fgets($pipes[1])) !== false) {
+                $reply = [];
+                $step = trim($step);
+                $after = $snapshot();
+                if ($step === 'start') {
+                    $before = $after;
+                } elseif ($step === 'reject') {
+                    self::assertSame($before, $after);
+                } else {
+                    self::assertCount(count($before[0])+1, $after[0], $step);
+                    foreach ([0,1,2,3] as $index) {
+                        self::assertSame($before[$index],array_slice($after[$index],0,count($before[$index])));
+                    }
+                    $bill = end($after[0]);
+                    $rows = array_slice($after[1], count($before[1]));
+                    $reply = ['bill'=>$bill['id'],'ids'=>array_map('strval',array_column($rows,'id'))];
+                    $paid = !in_array($step, ['paymentOff','splitOff'], true);
+                    self::assertSame('100.00', $bill['total_amount']);
+                    self::assertSame((string)$this->patient, (string)$bill['patient_id']);
+                    self::assertSame($step === 'interrupt' ? 'invoice' : 'payment', $bill['transaction_type']);
+                    if ($step === 'interrupt') self::assertSame($bill['id'], array_column($after[4],'finance_id','id')[$line]);
+                    else self::assertSame($before[4], $after[4]);
+                    self::assertCount(count($before[2])+(int)$paid, $after[2]);
+                    if ($step === 'splitOff') self::assertSame([], $rows);
+                    else {
+                        self::assertSame(['First','Second'], array_column($rows,'provider_name_snapshot'));
+                        self::assertSame([$bill['id'],$bill['id']], array_column($rows,'finance_id'));
+                        self::assertSame(['12.00','9.00'], array_column($rows,'provider_share_amount'));
+                        self::assertSame(['12.00',$paid?'3.75':'9.00'], array_column($rows,'provider_balance_due'));
+                    }
+                    if ($paid) {
+                        $payment = end($after[2]);
+                        self::assertSame([$rows[1]['id'],'5.25','card','2026-04-30'],
+                            [$payment['provider_payout_id'],$payment['amount'],$payment['payment_method'],$payment['paid_date']]);
+                    }
+                    $logs = array_slice($after[3], count($before[3]));
+                    self::assertCount(1,$logs);
+                    self::assertSame(['create','finance',(int)$bill['id'],$this->actor,'ILS'],
+                        [$logs[0]['action'],$logs[0]['entity_type'],(int)$logs[0]['entity_id'],(int)$logs[0]['user_id'],
+                            json_decode($logs[0]['metadata'],true,flags:JSON_THROW_ON_ERROR)['booked_currency']]);
+                    self::assertSame($before[5], $after[5]);
+                    self::assertSame($before[6], $after[6]);
+                    $before = $after;
+                }
+                fwrite($pipes[0], json_encode($reply)."\n");
+            }
+        } finally {
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            $exit = proc_close($process);
+            $reader->close();
+        }
+        self::assertSame(0, $exit);
     }
 
     public static function recoveryBrowsers(): iterable

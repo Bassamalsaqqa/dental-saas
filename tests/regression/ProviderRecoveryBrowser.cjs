@@ -1,4 +1,4 @@
-// Runs only on synthetic registered-route HTML in the offline treatment bridge.
+// Offline registered-route HTML or the isolated provider-live loopback fixture.
 exports.install = async (page, scenario) => {
     await page.addInitScript(interrupt => {
         const clone = Node.prototype.cloneNode;
@@ -10,7 +10,8 @@ exports.install = async (page, scenario) => {
                     if (++count === 1) {
                         window.firstCloneAfterLayout = template.closest('form').dataset.clinicDateBound === '1';
                     }
-                    if (interrupt && count === 2) {
+                    if (interrupt && count === 2 && !sessionStorage.providerInterrupted) {
+                        sessionStorage.providerInterrupted = "1";
                         window.secondCloneFailed = true;
                         throw new Error('Synthetic second clone failure');
                     }
@@ -21,7 +22,7 @@ exports.install = async (page, scenario) => {
     }, scenario === 'interrupt');
 };
 
-exports.serialize = async (page, locale, scenario) => page.evaluate(({locale, scenario}) => {
+exports.serialize = async (page, locale, scenario, live = false) => page.evaluate(({locale, scenario, live}) => {
     const check = (ok, message) => { if (!ok) throw new Error(scenario + ' ' + message); };
     check(document.documentElement.dir === (locale === 'ar' ? 'rtl' : 'ltr'), 'direction');
     const form = document.querySelector('[name="provider_recovery_pending"]')?.form;
@@ -38,7 +39,7 @@ exports.serialize = async (page, locale, scenario) => page.evaluate(({locale, sc
     form.addEventListener('submit', e => {
         submits++;
         if (!e.defaultPrevented) sent = new URLSearchParams(new FormData(form)).toString();
-        e.preventDefault();
+        if (!live) e.preventDefault();
     });
     const rows = form.querySelectorAll('.provider-allocation-row');
     const line = field('[data-clinical-charge-line][data-amount="100.00"]');
@@ -56,7 +57,7 @@ exports.serialize = async (page, locale, scenario) => page.evaluate(({locale, sc
         const row = rows[1];
         const toggle = row.querySelector('.provider-paid-toggle');
         if (scenario.endsWith('Method')) {
-            toggle.click();
+            if (!toggle.checked) toggle.click();
             const method = row.querySelector('.provider-paid-method');
             check(method.required && method.value === '' && method.selectedIndex >= 0, 'method prompt');
             form.requestSubmit();
@@ -77,4 +78,4 @@ exports.serialize = async (page, locale, scenario) => page.evaluate(({locale, sc
     form.requestSubmit();
     check(sent, 'submit failed ' + [...form.querySelectorAll(':invalid')].map(el => el.name));
     return sent;
-}, {locale, scenario});
+}, {locale, scenario, live});
