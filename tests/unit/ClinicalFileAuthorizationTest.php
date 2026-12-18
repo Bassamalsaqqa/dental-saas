@@ -257,6 +257,7 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
             foreach (['en', 'ar'] as $locale) {
                 foreach ([390, 768, 1280] as $width) {
                     $modes["$locale-$width"] = [$locale, $width];
+                    $modes["mixed-$locale-$width"] = [$locale, $width, true];
                 }
             }
         }
@@ -264,7 +265,7 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('uploadModes')]
-    public function testMultipartUploadCommitRecovery(?string $locale, ?int $width): void
+    public function testMultipartUploadCommitRecovery(?string $locale, ?int $width, bool $mixed = false): void
     {
         if (!function_exists('verifyProviderCopy') || getenv('CLINICAL_HTTP') !== '1') {
             self::markTestSkipped('Requires administrator/run.py --clinical-files');
@@ -280,7 +281,19 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
         // Distinct payloads so the next case never replays an uncertain upload.
         $unconfirmed = $pdf . "\n";
         $committed = $pdf . "\n\n";
-        $limit = strlen($png . $committed);
+        $batches = ['unconfirmed' => [$unconfirmed], 'lost' => [$committed]];
+        if ($mixed) {
+            // Equal dimensions and no compression keep the quota independent of pixel colour.
+            foreach (['unconfirmed' => 0x234567, 'lost' => 0x456789] as $fault => $colour) {
+                $image = imagecreatetruecolor(2, 1);
+                imagesetpixel($image, 0, 0, $colour);
+                ob_start();
+                imagepng($image, null, 0);
+                array_unshift($batches[$fault], ob_get_clean());
+            }
+        }
+        $expected = [$png, ...$batches['lost']];
+        $limit = strlen(implode('', $expected));
         $this->db->table('plans')->insert([
             'name' => 'Multipart ' . bin2hex(random_bytes(4)), 'status' => 'active',
             'features_json' => '{"attachments":{"enabled":true}}',
@@ -327,21 +340,29 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
         $audit = fn() => $this->db->table('activity_logs')->where([
             'clinic_id' => $clinic, 'entity_type' => 'patient', 'entity_id' => $patient,
             'user_id' => $user['id'], 'action' => 'attachment_upload',
-        ])->countAllResults();
+        ])->orderBy('id')->get()->getResultArray();
+        $description = static fn(array $row) => "Attachment '{$row['original_name']}' uploaded";
         $storage = new \App\Models\FileAttachmentModel($this->db);
         self::assertTrue(json_decode($upload($png, 200), true)['success']);
         [$prior] = $rows();
         $before = scandir($dir);
-        self::assertFalse(json_decode($upload($pdf, 400, 'precommit'), true)['success']);
+        $priorActivity = $audit();
+        self::assertSame([$description($prior)], array_column($priorActivity, 'description'));
+        $failure = $mixed ? $request("/patient/$patient/attachments/upload", 400, $csrf + [
+            'attachment[0]' => new \CURLStringFile($png, 'image.png'),
+            'attachment[1]' => new \CURLStringFile($pdf, 'scan.pdf'),
+        ], 'precommit-pair') : $upload($pdf, 400, 'precommit');
+        self::assertFalse(json_decode($failure, true)['success']);
         self::assertSame($before, scandir($dir));
-        self::assertSame('audit inserted', file_get_contents(WRITEPATH . 'precommit'));
-        foreach (['unconfirmed' => $unconfirmed, 'lost' => $committed] as $fault => $payload) {
+        self::assertSame($mixed ? '2' : '1', file_get_contents(WRITEPATH . 'precommit'));
+        $orphans = [];
+        foreach ($batches as $fault => $batch) {
             self::assertSame([$prior], $rows());
-            self::assertSame(1, $audit());
+            self::assertSame($priorActivity, $audit());
             self::assertSame(strlen($png), $storage->getTotalSizeByClinic($clinic));
             $ids = file(WRITEPATH . 'upload-ids', FILE_IGNORE_NEW_LINES);
             if ($locale === null) {
-                $response = json_decode($upload($payload, 409, $fault), true);
+                $response = json_decode($upload($batch[0], 409, $fault), true);
                 self::assertFalse($response['success']);
             } else {
                 $process = proc_open(['node', ROOTPATH . 'tests/regression/administrator/upload.cjs'],
@@ -349,7 +370,12 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
                 fwrite($pipes[0], json_encode([
                     'patient' => $patient, 'locale' => $locale, 'width' => $width, 'fault' => $fault,
                     'cookies' => curl_getinfo($client, CURLINFO_COOKIELIST),
-                    'payload' => base64_encode($payload), 'prior' => $prior['id'],
+                    'prior' => $prior['id'],
+                    'files' => array_map(static fn(string $bytes) => [
+                        'name' => str_starts_with($bytes, '%PDF') ? 'scan.pdf' : 'image.png',
+                        'mimeType' => str_starts_with($bytes, '%PDF') ? 'application/pdf' : 'image/png',
+                        'bytes' => base64_encode($bytes),
+                    ], $batch),
                 ], JSON_THROW_ON_ERROR));
                 fclose($pipes[0]);
                 $output = stream_get_contents($pipes[1]);
@@ -357,26 +383,34 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
                 self::assertSame(0, proc_close($process));
                 $response = json_decode($output, true, 512, JSON_THROW_ON_ERROR);
             }
-            self::assertSame(1, preg_match('/\b[a-f0-9]{24}\b/', $response['message'], $reference));
+            self::assertSame(1, preg_match_all('/\b[a-f0-9]{24}\b/', $response['message'], $references));
+            $reference = $references[0][0];
             $logs = implode('', array_map('file_get_contents', glob(WRITEPATH . 'logs/log-*')));
-            self::assertSame(1, preg_match_all('/PATIENT_UPLOAD_UNCONFIRMED reference=' . $reference[0] . ' attachments=(\d+)/', $logs, $matches));
-            $id = (int) $matches[1][0];
-            self::assertGreaterThan(0, $id);
-            self::assertSame([...$ids, (string) $id], file(WRITEPATH . 'upload-ids', FILE_IGNORE_NEW_LINES));
+            self::assertSame(1, preg_match_all('/PATIENT_UPLOAD_UNCONFIRMED reference=' . $reference . ' attachments=(\S+)/', $logs, $matches));
+            $inserted = explode(',', $matches[1][0]);
+            self::assertCount(count($batch), array_unique($inserted));
+            self::assertCount(count($batch), $inserted);
+            self::assertSame([...$ids, ...$inserted], file(WRITEPATH . 'upload-ids', FILE_IGNORE_NEW_LINES));
+            $names = json_decode(file_get_contents(WRITEPATH . 'upload-names'), true, 512, JSON_THROW_ON_ERROR);
             if ($locale !== null) {
-                self::assertSame(lang('UI.patientUploadUnconfirmed', [$reference[0]], $locale), $response['message']);
+                self::assertSame(lang('UI.patientUploadUnconfirmed', [$reference], $locale), $response['message']);
                 self::assertEqualsCanonicalizing(array_map('intval', array_column($rows(), 'id')), $response['downloads']);
             }
             $after = scandir($dir);
             $new = array_values(array_diff($after, $before));
-            self::assertCount(1, $new);
-            self::assertSame($payload, file_get_contents("$dir/$new[0]"));
-            if ($fault === 'unconfirmed') {
-                self::assertNull($this->db->table('file_attachments')->where('id', $id)->get()->getRow());
-                $orphan = $new[0];
-            } else {
-                self::assertSame($id, (int) $rows()[1]['id']);
-                self::assertSame($new[0], $rows()[1]['file_name']);
+            self::assertEqualsCanonicalizing(array_values($names), $new);
+            foreach ($inserted as $index => $id) {
+                self::assertMatchesRegularExpression('/^[1-9][0-9]*$/', $id);
+                $name = $names[$id];
+                self::assertSame($batch[$index], file_get_contents("$dir/$name"));
+                if ($fault === 'unconfirmed') {
+                    self::assertNull($this->db->table('file_attachments')->where('id', $id)->get()->getRow());
+                    $orphans[$name] = $batch[$index];
+                } else {
+                    $row = $rows()[$index + 1];
+                    self::assertSame($id, (string) $row['id']);
+                    self::assertSame($name, $row['file_name']);
+                }
             }
             $before = $after;
         }
@@ -385,10 +419,12 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
             'clinic_id' => $clinic, 'reason_code' => 'PLAN_QUOTA_EXCEEDED',
         ])->countAllResults());
         self::assertSame($before, scandir($dir));
-        self::assertSame($unconfirmed, file_get_contents("$dir/$orphan"));
-        self::assertSame(2, $audit());
+        foreach ($orphans as $name => $bytes) {
+            self::assertSame($bytes, file_get_contents("$dir/$name"));
+        }
+        self::assertSame(array_map($description, $rows()), array_column($audit(), 'description'));
         self::assertSame($limit, $storage->getTotalSizeByClinic($clinic));
-        self::assertCount(2, $rows());
+        self::assertCount(count($expected), $rows());
         self::assertSame($prior, $rows()[0]);
         foreach ($rows() as $index => $row) {
             self::assertSame($patient, (int) $row['entity_id']);
@@ -396,7 +432,9 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
             self::assertSame('patient', $row['entity_type']);
             self::assertSame('attachment', $row['purpose']);
             self::assertSame($user['id'], (int) $row['created_by']);
-            self::assertSame($index ? $committed : $png, $request('/file/download/' . $row['id'], 200));
+            self::assertSame(strlen($expected[$index]), (int) $row['file_size']);
+            self::assertSame(str_starts_with($expected[$index], '%PDF') ? 'application/pdf' : 'image/png', $row['mime_type']);
+            self::assertSame($expected[$index], $request('/file/download/' . $row['id'], 200));
         }
     }
 

@@ -7,7 +7,7 @@ const origin = 'http://127.0.0.1:57591';
 
 (async () => {
     assert(process.env.CLINICAL_HTTP === '1' && process.env.PERF_KEY);
-    const { patient, locale, width, fault, cookies, payload, prior } = JSON.parse(fs.readFileSync(0));
+    const { patient, locale, width, fault, cookies, files, prior } = JSON.parse(fs.readFileSync(0));
     const target = '/patient/' + patient;
     const upload = target + '/attachments/upload';
     const assets = fs.realpathSync('public/assets');
@@ -45,9 +45,9 @@ const origin = 'http://127.0.0.1:57591';
         const panel = page.locator('#attachments-content');
         const form = panel.locator('form[enctype="multipart/form-data"]');
         await form.waitFor();
-        await form.locator('input[type=file]').setInputFiles({
-            name: 'scan.pdf', mimeType: 'application/pdf', buffer: Buffer.from(payload, 'base64')
-        });
+        await form.locator('input[type=file]').setInputFiles(files.map(({ name, mimeType, bytes }) => ({
+            name, mimeType, buffer: Buffer.from(bytes, 'base64')
+        })));
         await form.locator('textarea').fill('Synthetic');
         await page.keyboard.press('Tab');
         assert(await form.locator('button[type=submit]:focus').count());
@@ -70,7 +70,7 @@ const origin = 'http://127.0.0.1:57591';
         const downloads = panel.locator('a[href*="/file/download/"]');
         const links = await downloads.evaluateAll(nodes => nodes.map(a => a.pathname));
         assert(links.includes('/file/download/' + prior));
-        assert.equal(links.length, fault === 'lost' ? 2 : 1);
+        assert.equal(links.length, fault === 'lost' ? 1 + files.length : 1);
         assert.equal((await page.reload()).status(), 200);
         await panel.waitFor();
         assert.equal(await alert.count(), 0);
