@@ -1,6 +1,13 @@
 # Work program
 
 ## Revision B · December 17
+### Database-free regression reconciliation · December 18
+
+- Clean start 96254c01. e92bf01e aligns both secondary fills, alias, EN/AR editor labels and 4.5:1 ink checks with DESIGN and Studio CSS. Five presets, 98 pairs each, 614 catalog checks. Complete older schema-1 palettes inherit sage unless ink conflicts, when both new roles use the palette's validated strong and active surfaces. Existing choices remain intact. Explicit invalid fills fail. No saved rows changed.
+- 1e639711 reconciles CI 4.7.7 right-to-left trust boundaries including reached and unreachable malformed hops, shared directory status and preservation guidance, renderer scope, both imaging slots and timeline serialization. No framework or proxy changes. The fb3cfd97 legacy stylesheet pin uses CRLF with final LF. Verified unchanged original mini styles, initialization, numbering switch and FDI ranges separately from retired code. Checked active versioned Studio CSS and exclusions, six escaped JSON slots, pinned SVG, ChartEvidence colors, native shape selection and rejection of incomplete or ambiguous history.
+- Isolated archive of 1e639711, separate processes for all 45 selected scripts from the 185fe43d run. **45 passed, 0 failed** (32 PHP, 13 Node). Twelve changed PHP files linted, Node syntax, SaaS guardrails and diff checks passed. Offline sandboxed Chromium fixtures used shipped CSS, generated theme declarations, real SVG and rendered mini and history scripts. EN 1366 forest, AR RTL 820 and 390 high contrast, EN 390 high contrast passed keyboard focus, resting, hover, pressed and disabled secondary controls, viewport containment, cavity and crown fills, visible geometry and healthy omission.
+- Synthetic component checks only. No routed session, database, persistence, activation, full suite, rebuild, external traffic, publication or production changes. Browser closed and private scratch retired. Next verify routed appearance preview and contrast error recovery in both languages on an authorized isolated fixture.
+
 ### Clinical / Finance · Recorded charge units and invoice selections · December 18
 
 - Clean start 185fe43d. d638002a makes unsupported and missing open charge units read-only in both treatment forms. The locked row preserves the recorded unit, pricing, adjustment and capture date, including when the form omits charge controls. New enabled charges require a supported submitted unit. Clarification for dde8795e below — service_date follows the treatment start, charge_date stays captured. A deliberate supported unit change alone does not convert or recalculate recorded totals.
