@@ -40,11 +40,11 @@ final class StudioThemeStore
         return $this->resolvedState($clinicId, $current, $platform);
     }
 
-    private function resolvedState(?int $clinicId, array $current, array $platform): array
+    private function resolvedState(?int $clinicId, array $current, array $platform, ?array $normalized = null): array
     {
         $payload = $current['payload_json'] ?? $platform['payload_json'];
         return [
-            'theme'=>$payload === null ? StudioThemeCatalog::normalize([]) : $this->decode($payload),
+            'theme'=>$normalized ?? ($payload === null ? StudioThemeCatalog::normalize([]) : $this->decode($payload)),
             'platform_version'=>(int)$platform['version'], 'version'=>(int)$current['version'],
             'inherited'=>$clinicId !== null && $current['payload_json'] === null,
         ];
@@ -151,7 +151,7 @@ final class StudioThemeStore
         $reason = trim($reason);
         if ($actorId <= 0 || $expectedVersion < 0 || $expectedPlatformVersion < 0 || $reason === '' || mb_strlen($reason)>500 || !preg_match('//u',$reason)) throw new \DomainException('Theme revision requires an actor, versions and a bounded reason.');
         if ($revertVersion !== null && $revertVersion <= 0) throw new \DomainException('Invalid theme recovery revision.');
-        $payload = $input === null ? null : json_encode(StudioThemeCatalog::normalize($input), JSON_THROW_ON_ERROR);
+        $next = $input === null ? null : StudioThemeCatalog::normalize($input);
         if ((int)$this->db->transDepth !== 0 || !$this->db->transStatus() || !$this->db->transBegin()) throw new \RuntimeException('Theme publish requires a healthy owned transaction.');
         try {
             $platformQuery = $this->db->query('SELECT version,payload_json FROM '.$this->table('studio_theme_current').' WHERE scope_key=? FOR UPDATE', ['platform']);
@@ -176,28 +176,30 @@ final class StudioThemeStore
             if ($revertVersion !== null) {
                 $old = $this->db->table('studio_theme_revisions')->select('payload_json')->where('scope_key',$scope)->where('version',$revertVersion)->get()->getRowArray();
                 if (!$old) throw new \DomainException('Theme recovery revision not found in this scope.');
-                $payload = $old['payload_json'] === null ? null : json_encode($this->decode($old['payload_json']), JSON_THROW_ON_ERROR);
+                $next = $old['payload_json'] === null ? null : $this->decode($old['payload_json']);
                 $action = 'revert';
             }
-            if ($payload !== null || $clinicId === null) {
+            $saved = $current['payload_json'] === null ? null : $this->decode($current['payload_json']);
+            if ($next !== null || $clinicId === null) {
                 $policyRow=$this->db->query('SELECT version,payload_json FROM '.$this->table('studio_theme_current').' WHERE scope_key=?',['catalog'])->getRowArray();
                 $enabled=$this->catalogState($policyRow ?: null)['policy']['enabled'];
-                $selected=$payload===null ? StudioThemeCatalog::DEFAULT_PRESET : $this->decode($payload)['preset'];
-                $existing=$current['payload_json']===null ? null : $this->decode($current['payload_json'])['preset'];
+                $selected=$next['preset'] ?? StudioThemeCatalog::DEFAULT_PRESET;
+                $existing=$saved['preset'] ?? null;
                 if (!in_array($selected,$enabled,true) && ($clinicId===null || $existing!==$selected)) throw new \DomainException('This preset is unavailable for new selection.');
             }
-            // Exact duplicate is a no-op only after freshness and current authorization checks.
-            if ($current['payload_json'] === $payload) {
-                $result = $this->resolvedState($clinicId, $current, $platform);
+            // Inheritance remains distinct even when an explicit theme matches the platform.
+            if ($saved === $next) {
+                $result = $this->resolvedState($clinicId, $current, $platform, $next);
                 if (!$this->db->transStatus() || !$this->db->transCommit()) throw new \RuntimeException('Cannot commit unchanged theme check.');
                 return $result;
             }
+            $payload = $next === null ? null : json_encode($next, JSON_THROW_ON_ERROR);
             $version = $expectedVersion + 1;
             $now = gmdate('Y-m-d H:i:s');
             if (!$this->db->table('studio_theme_revisions')->insert(['scope_key'=>$scope,'version'=>$version,'actor_id'=>$actorId,'action'=>$action,'reason'=>$reason,'before_json'=>$current['payload_json'],'payload_json'=>$payload,'created_at'=>$now])) throw new \RuntimeException('Cannot append theme audit.');
             if (!$this->db->table('studio_theme_current')->where('scope_key',$scope)->where('version',$expectedVersion)->update(['version'=>$version,'payload_json'=>$payload,'updated_at'=>$now]) || $this->db->affectedRows() !== 1) throw new \RuntimeException('Cannot advance theme revision.');
             $committedState = ['version'=>$version,'payload_json'=>$payload];
-            $result = $this->resolvedState($clinicId, $committedState, $clinicId === null ? $committedState : $platform);
+            $result = $this->resolvedState($clinicId, $committedState, $clinicId === null ? $committedState : $platform, $next);
             if (!$this->db->transStatus() || !$this->db->transCommit()) throw new \RuntimeException('Cannot commit theme revision.');
         } catch (\Throwable $e) {
             if ((int)$this->db->transDepth > 0) $this->db->transRollback();
