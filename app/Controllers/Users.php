@@ -425,6 +425,8 @@ class Users extends BaseController
         // Prepare data for the view
         $data = [
             'title' => 'Edit User',
+            'credentiallessDoctor' => $user->email === null && $userRole
+                && \App\Services\ProviderDirectoryService::isDoctorRole($userRole['slug'], (int) $userRole['is_doctor']),
             'edited_user' => $user, // Keep the target separate from the layout actor.
             'roles' => $roles,
             'departments' => $this->getDepartments(),
@@ -631,9 +633,11 @@ class Users extends BaseController
             ]);
         }
 
+        // The inline form reloads the profile, where Studio announces this status.
+        session()->setFlashdata('success', $result['message']);
         return $this->response->setJSON([
             'success' => true,
-            'message' => 'Role updated successfully',
+            'message' => $result['message'],
         ]);
     }
 

@@ -164,6 +164,8 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->assertSame('active', $this->membership($this->clinicB, $this->target)['status']);
         $this->assertSame(1, (int) $this->db->table('users')->where('id', $this->target)->get()->getRowArray()['active']);
         $this->db->table('users')->where('id', $this->target)->update(['active' => 0]);
+        $edit = $this->page('/users/'.$this->target.'/edit');
+        self::assertSame(1, $edit->query('//button[@data-management-action and @data-method="POST" and @disabled]')->length);
         $result = $service->updateStatus($this->clinicA, $this->target, 'active', $this->actor);
         $this->assertFalse($result['success']);
         $this->assertSame('global_user_inactive', $result['code']);
@@ -693,10 +695,10 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->assertPatientAccess($this->signedIn($doctor, $clinic), $patient);
     }
 
-    private function membershipAction(int $id, string $method, bool $allowed = true): array
+    private function membershipAction(int $id, string $method, bool $allowed = true, bool $edit = false): array
     {
         $path = '/users/'.$id;
-        $page = $this->page($path.'?tab=profile');
+        $page = $this->page($path.($edit ? '/edit' : '?tab=profile'));
         $buttons = $page->query('//button[@data-management-action and @data-method="'.$method.'" and not(@disabled)]');
         self::assertSame(1, $buttons->length);
         $button = $buttons->item(0);
@@ -771,6 +773,20 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $before = $state();
         self::assertSame('plan_quota_exceeded', $this->service()->createMemberWithIdentity($clinic, $this->newIdentity(), $this->staffRole, $this->actor)['code']);
         self::assertSame($before, $state());
+        $noLogin = $account();
+        self::assertSame('inactive', $this->membershipAction($id, 'POST', edit: true)['new_status']);
+        $check(false, false);
+        $db->table('plans')->where('id', $this->plan)->update(['limits_json'=>'{"users_max":2}']);
+        $before = $state();
+        self::assertSame(lang('UserRole.membershipQuotaExceeded', [], $locale),
+            $this->membershipAction($id, 'POST', false, true)['message']);
+        self::assertSame($before, $state());
+        $db->table('plans')->where('id', $this->plan)->update(['limits_json'=>'{"users_max":3}']);
+        self::assertSame('active', $this->membershipAction($id, 'POST', edit: true)['new_status']);
+        $check(true, false);
+        self::assertSame($noLogin, $account());
+        self::assertSame([], $groups());
+        self::assertSame($original, $history());
         $password = bin2hex(random_bytes(12));
         $credentials = ['email'=>$this->prefix.'-doctor@example.test', 'password'=>$password, 'password_confirm'=>$password];
         foreach (['grant','disable','resume'] as $intent) {
@@ -793,17 +809,31 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         }
         $identity = [$account(), $groups()];
         $before = $state();
+        // An inert, non-digest fixture observes expiry inside the failed transaction.
+        $db->table('api_tokens')->insert(['user_id'=>$id, 'token_hash'=>'fixture-'.$this->prefix, 'expires_at'=>null]);
+        $expiry = fn() => $db->table('api_tokens')->where('user_id', $id)->get()->getResultArray();
+        $initialExpiry = $expiry();
+        self::assertCount(1, $initialExpiry);
+        self::assertNull($initialExpiry[0]['expires_at']);
         $failedAudit = new class(new ControlPlaneAuditModel($db)) extends ControlPlaneAuditService {
+            public array $events = [];
+            public \Closure $expiry;
             public function logEvent(string $eventType, array $context = [], bool $failClosed = false): bool
             {
+                $this->events[] = [$eventType, $failClosed, ($this->expiry)()[0]['expires_at'] !== null];
                 parent::logEvent($eventType, $context, $failClosed);
                 return false;
             }
         };
+        $failedAudit->expiry = $expiry;
         $service = new ClinicMembershipService(db: $db, auditService: $failedAudit);
         self::assertFalse($service->manageDoctor($clinic, $id, $this->actor, 'disable', [])['success']);
+        self::assertSame([['doctor_disable', true, true]], $failedAudit->events);
+        self::assertSame($initialExpiry, $expiry());
         self::assertSame($before, $state());
         self::assertFalse($service->removeMembership($clinic, $id, $this->actor)['success']);
+        self::assertSame([['doctor_disable', true, true], ['clinic_member_status_update', true, false]], $failedAudit->events);
+        self::assertSame($initialExpiry, $expiry());
         self::assertSame($before, $state());
         $check(true, true);
         self::assertSame('inactive', $this->membershipAction($id, 'POST')['new_status']);
@@ -824,7 +854,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $check(false, false);
         self::assertSame($identity, [$account(), $groups()]);
         self::assertSame($original, $history());
-        self::assertSame(3, $db->table('control_plane_audits')->where(['actor_user_id'=>$this->actor,
+        self::assertSame(5, $db->table('control_plane_audits')->where(['actor_user_id'=>$this->actor,
             'event_type'=>'clinic_member_status_update', 'route'=>$path.'/status'])->countAllResults());
     }
 
@@ -913,7 +943,13 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         foreach (['create','delete','view'] as $action) {
             self::assertFalse((new PermissionService())->hasPermission($this->actor, 'users', $action));
         }
+        session()->remove('nav_trail');
         $form = $this->roleEditForm($path, $locale, [], $role);
+        foreach (['page-title-row', 'form-actions'] as $section) {
+            $href = $form->evaluate('string(//main//*[@class="'.$section.'"]/a/@href)');
+            self::assertSame(base_url('profile'), $href);
+        }
+        $this->page('/profile');
         $response = $this->submit(...$this->submission($form, '//form[.//select[@name="role"]]', $path.'/update', ['role'=>(string)$role]));
         self::assertSame($role, (int)$this->membership($this->clinicA, $this->target)['role_id']);
         $saved = $this->confirmation($response, $locale);
@@ -1019,10 +1055,15 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         session()->set('active_clinic_id', $this->clinicA);
         $inline = '//form[@data-staff-role]';
         self::assertSame((string)$role, $detail->evaluate('string('.$inline.'//option[@selected]/@value)'));
+        session()->remove('success');
         $reply = $this->submit(...$this->submission($detail, $inline, $path.'/inline-update-role', ['role_id'=>(string)$this->staffRole]));
         $reply->assertStatus(200);
-        self::assertTrue(json_decode($reply->response()->getBody(), true)['success']);
-        self::assertSame((string)$this->staffRole, $this->page($path)->evaluate('string('.$inline.'//option[@selected]/@value)'));
+        $json = json_decode($reply->response()->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertTrue($json['success']);
+        self::assertSame(lang('UserRole.membershipSaved', [], $locale), $json['message']);
+        $reloaded = $this->page($path);
+        self::assertSame($json['message'], trim($reloaded->evaluate('string(//main//*[@role="status"]/p)')));
+        self::assertSame((string)$this->staffRole, $reloaded->evaluate('string('.$inline.'//option[@selected]/@value)'));
         self::assertSame(2, $this->auditCount());
         self::assertSame($before, $snapshot());
         self::assertFalse((new PermissionService())->hasPermission($this->target, 'users', 'edit'));

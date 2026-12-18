@@ -5,15 +5,20 @@
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-management.css') ?>?v=<?= esc(asset_version('assets/css/studio-management.css')) ?>">
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
-<?php $userEditing=true; ?>
+<?php
+$userEditing = true;
+$canViewUsers = has_permission('users', 'view');
+$backUrl = $canViewUsers ? workflow_back('users', $return_to ?? null) : workflow_back('profile');
+$loginDisabled = !empty($is_globally_disabled) && empty($credentiallessDoctor);
+?>
 <header class="page-title-row">
 <div>
 <h1>
 <?= esc(lang('UserRole.'.($userEditing?'editUser':'createNewUser'))) ?>
 </h1>
 </div>
-<a href="<?= esc(workflow_back('users',$return_to??null)) ?>" class="button secondary">
-<?= esc(lang('UserRole.backToUsers')) ?>
+<a href="<?= esc($backUrl) ?>" class="button secondary">
+<?= esc(lang($canViewUsers ? 'UserRole.backToUsers' : 'Studio.back')) ?>
 </a>
 </header>
 <?php $managementErrors=is_array(session('errors'))?session('errors'):[];$managementValidation=session('validation');if($managementValidation instanceof \CodeIgniter\Validation\Validation)$managementErrors=array_merge($managementErrors,$managementValidation->getErrors());if(session('error')||$managementErrors): ?>
@@ -45,7 +50,7 @@
 <?php endif; ?>
 <?= view('users/partials/studio_form',['userEditing'=>$userEditing,'editedUser'=>$userEditing?$edited_user:null,'roles'=>$roles??[],'departments'=>$departments??[]]) ?>
 <footer class="form-actions">
-<a href="<?= esc(workflow_back('users',$return_to??null)) ?>" class="button secondary">
+<a href="<?= esc($backUrl) ?>" class="button secondary">
 <?= esc(lang('UserRole.cancel')) ?>
 </a>
 <button type="submit" class="button primary">
@@ -60,8 +65,8 @@
 <section class="form-section">
 <header><h2><?= esc(lang('UserRole.statusRequired')) ?></h2></header>
 <p class="staff-badge <?= $membershipActive?'':'inactive' ?>"><?= esc(lang('UserRole.'.($membershipActive?'activeMembership':'inactiveMembership'))) ?></p>
-<?php if(!empty($is_globally_disabled)): ?><p><?= esc(lang('UserRole.globallyDisabled')) ?></p><?php endif; ?>
-<button type="button" class="button secondary" data-management-action data-url="<?= base_url('users/'.(int)$edited_user->id.'/toggle-status') ?>" data-method="POST" data-confirm="<?= esc(lang('UserRole.confirmToggleUserStatus'),'attr') ?>" <?= !empty($is_globally_disabled)&&!$membershipActive?'disabled':'' ?>><?= esc(lang('UserRole.'.($membershipActive?'deactivate':'activate'))) ?></button>
+<?php if($loginDisabled): ?><p><?= esc(lang('UserRole.globallyDisabled')) ?></p><?php endif; ?>
+<button type="button" class="button secondary" data-management-action data-url="<?= base_url('users/'.(int)$edited_user->id.'/toggle-status') ?>" data-method="POST" data-confirm="<?= esc(lang('UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $loginDisabled && !$membershipActive?'disabled':'' ?>><?= esc(lang('UserRole.'.($membershipActive?'deactivate':'activate'))) ?></button>
 </section>
 <?= view('users/partials/studio_action_dialog') ?>
 <script src="<?= base_url('assets/js/studio-management.js') ?>?v=<?= esc(asset_version('assets/js/studio-management.js')) ?>" defer></script>
