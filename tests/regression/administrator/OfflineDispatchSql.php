@@ -14,7 +14,7 @@ final class RecordingTransport
 
     public function sendTemplate(int $clinic, array $config, array $recipient, string $name, string $language, array $components): array
     {
-        self::$calls[] = [$clinic, $recipient['bsuid'], $name, $language, $components];
+        self::$calls[] = [$clinic, $recipient, $name, $language, $components];
         return ['attempt_status' => 'sent', 'provider_message_id' => 'offline-confirmation'];
     }
 
@@ -104,10 +104,13 @@ final class OfflineDispatchSql extends CIUnitTestCase
             ['activity_logs', 'job_audits', 'whatsapp_delivery_events']);
         $before = $audit();
         $calls = [];
-        $queue = static function (int $revision) use ($workflow, $actor, $id, $db, $appointment): array {
+        $queue = static function (int $revision) use ($workflow, $actor, $id, $db, $appointment, $patient): array {
             $result = $workflow->queueAppointmentConfirmation(1, $id, $actor);
             self::assertSame(1, $result['result']['pending'] ?? $result['reason'] ?? null);
             $row = $db->table('notifications')->where('id', $result['result']['notification_ids'][0])->get()->getRowArray();
+            self::assertSame(1, (int) $row['clinic_id']);
+            self::assertSame('patient', $row['recipient_type']);
+            self::assertSame($patient, (int) $row['recipient_id']);
             $payload = json_decode($row['payload_json'], true, flags: JSON_THROW_ON_ERROR);
             $key = "appointment_confirmation:$id:{$appointment['appointment_date']}:13:05:00";
             self::assertSame($key . ($revision ? ":r$revision" : ''), $payload['workflow_key']);
@@ -129,7 +132,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
             $appointment['duration'] = 30 + $revision;
         };
 
-        $dispatch = static function (array $note, string $status, ?string $reason) use (
+        $dispatch = static function (array $note, string $status, ?string $reason, ?array $destination = null) use (
             $dispatcher, $db, $actor, &$calls, $audit, $before
         ): void {
             $claimed = $status !== 'rejected';
@@ -141,6 +144,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
             self::assertSame($reason, $stored['failure_reason']);
             self::assertNull($stored['locked_at']);
             self::assertNull($stored['locked_by']);
+            self::assertSame((int) $note['recipient_id'], (int) $stored['recipient_id']);
             self::assertSame($note['payload_json'], $stored['payload_json']);
             self::assertSame($actor, (int) $stored['initiated_by_user_id']);
             self::assertNull($stored['job_audit_id']);
@@ -161,7 +165,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
             }
             if ($status === 'sent') {
                 $payload = json_decode($note['payload_json'], true, flags: JSON_THROW_ON_ERROR);
-                $calls[] = [1, 'offline_subject', 'offline_confirmation', 'ar', $payload['template_components']];
+                $calls[] = [1, ['ok' => true] + $destination, 'offline_confirmation', 'ar', $payload['template_components']];
             }
             self::assertSame($calls, RecordingTransport::$calls);
             self::assertSame(0, $dispatcher->dispatchPendingForClinic(1, 'whatsapp')['processed']);
@@ -174,11 +178,66 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $original = $queue(0);
         $amend(1);
         $dispatch($original, 'rejected', 'WORKFLOW_STALE_OR_INVALID');
-        $dispatch($queue(1), 'sent', null);
+        $dispatch($queue(1), 'sent', null, ['wa_number' => null, 'bsuid' => 'offline_subject', 'parent_bsuid' => null]);
 
+        self::assertTrue($db->table('clinics')->insert([
+            'name' => 'Offline foreign', 'slug' => 'offline-foreign', 'uuid' => bin2hex(random_bytes(16)), 'status' => 'active',
+        ]));
+        $foreign = (int) $db->insertID();
+        self::assertGreaterThan(1, $foreign);
+        $identities = new App\Models\PatientWhatsAppModel();
+        $address = static fn(int $n) => [
+            'wa_number' => str_repeat('0', 8) . $n, 'bsuid' => "offline_subject_$n", 'parent_bsuid' => "offline_parent_$n",
+        ];
+        $optout = static function (int $clinic, array $fields) use ($db): void {
+            self::assertTrue($db->table('whatsapp_optouts')->insert([
+                'clinic_id' => $clinic, 'source' => 'manual',
+            ] + $fields));
+        };
+
+        // Change all identifiers after queueing. Only the foreign clinic has a matching STOP.
         $amend(2);
         $current = $queue(2);
-        self::assertTrue($db->table('whatsapp_optouts')->insert($identity + ['source' => 'manual']));
+        self::assertTrue($identities->upsertForPatient(1, $patient, $address(2)));
+        $optout($foreign, $address(2));
+        $dispatch($current, 'sent', null, $address(2));
+
+        // Exercise each current identifier independently, without a patient link.
+        foreach ([3 => 'wa_number', 4 => 'bsuid', 5 => 'parent_bsuid'] as $revision => $field) {
+            $amend($revision);
+            $current = $queue($revision);
+            $next = $address($revision);
+            self::assertTrue($identities->upsertForPatient(1, $patient, $next));
+            $optout(1, [$field => $next[$field]]);
+            $dispatch($current, 'blocked', 'WHATSAPP_RECIPIENT_OPTOUT');
+        }
+
+        $amend(6);
+        self::assertTrue($identities->upsertForPatient(1, $patient, $address(6)));
+        $current = $queue(6);
+        $optout(1, ['patient_id' => $patient] + $address(6));
         $dispatch($current, 'blocked', 'WHATSAPP_RECIPIENT_OPTOUT');
+
+        $amend(7);
+        $current = $queue(7);
+        self::assertTrue($identities->upsertForPatient(1, $patient, $address(7)));
+        self::assertSame(1, $db->table('whatsapp_optouts')->where('clinic_id', 1)->where('patient_id', $patient)->countAllResults());
+        // Characterization only. No documented transfer rule for a STOP on the old identifiers.
+        $dispatch($current, 'sent', null, $address(7));
+
+        // A different, resolvable patient must never receive the appointment confirmation.
+        self::assertTrue($db->table('patients')->insert([
+            'clinic_id' => 1, 'patient_id' => 'OfflineOther', 'first_name' => 'Other', 'last_name' => 'Fixture',
+            'gender' => 'other', 'status' => 'active', 'created_by' => $actor,
+        ]));
+        $other = (int) $db->insertID();
+        self::assertNotSame($patient, $other);
+        self::assertTrue($db->table('patient_whatsapp')->insert(['clinic_id' => 1, 'patient_id' => $other] + $address(8)));
+        $amend(8);
+        $current = $queue(8);
+        self::assertTrue($db->table('notifications')->where('clinic_id', 1)->where('id', $current['id'])
+            ->update(['recipient_id' => $other]));
+        $current['recipient_id'] = $other;
+        $dispatch($current, 'rejected', 'WORKFLOW_STALE_OR_INVALID');
     }
 }
