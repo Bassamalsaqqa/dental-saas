@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ClinicModel;
+use App\Models\ClinicSubscriptionModel;
 use App\Models\ClinicUserModel;
 use App\Models\RoleModel;
 use App\Models\SettingsModel;
@@ -67,16 +68,20 @@ class ClinicAdminLifecycleService
     private const ADMIN_SLUGS = ['practice_manager', 'clinic_admin'];
     private const STAFF_SLUGS = ['read_only', 'receptionist'];
 
-    // Use the same preference as the read-only resolvers. A disabled primary
-    // must not silently change the selected role to a different fallback.
-    private function lockRole(BaseConnection $db, array $slugs): array
+    private function lockRoleCandidates(BaseConnection $db, array $slugs): array
     {
         $rows = $db->query('SELECT id, slug, is_active FROM roles
             WHERE clinic_id IS NULL AND slug IN (?, ?) ORDER BY id FOR UPDATE', $slugs);
         if (!$rows) {
             throw new \RuntimeException('Role lock failed');
         }
-        $roles = $rows->getResultArray();
+        return $rows->getResultArray();
+    }
+
+    // Use the same preference as the read-only resolvers. A disabled primary
+    // must not silently change the selected role to a different fallback.
+    private function selectLockedRole(array $roles, array $slugs): array
+    {
         foreach ($slugs as $slug) {
             $matches = array_values(array_filter($roles, static fn(array $role) => $role['slug'] === $slug));
             if ($matches) {
@@ -615,16 +620,27 @@ class ClinicAdminLifecycleService
         return array_column($rows->getResultArray(), null, 'id');
     }
 
+    private const ASSIGNMENT_FROM = ' FROM user_roles ur STRAIGHT_JOIN roles r ON r.id = ur.role_id
+                  WHERE ur.user_id IN (?, ?)';
+
+    // An ordinary read can establish a snapshot before a concurrent change and
+    // cause MariaDB 11.8 to reject a later locking read (1020). Lock candidates
+    // before roster reads, but preserve the order of business denials.
+    private function lockEligibility(BaseConnection $db, int $actor, int $target, bool $demote = false): array
+    {
+        $admin = $this->lockRoleCandidates($db, self::ADMIN_SLUGS);
+        $staff = $demote ? $this->lockRoleCandidates($db, self::STAFF_SLUGS) : [];
+        if (!$db->query('SELECT ur.id' . self::ASSIGNMENT_FROM . ' FOR UPDATE', [$actor, $target])) {
+            throw new \RuntimeException('Assignment lock failed');
+        }
+        return [$admin, $staff];
+    }
+
     private function authorityDenial(BaseConnection $db, array $accounts, int $actor, int $target): ?array
     {
         // NOW() is fixed at statement start. Lock even inactive/expired assignments
         // and their roles first, then evaluate both grants in a fresh current read.
-        $from = ' FROM user_roles ur STRAIGHT_JOIN roles r ON r.id = ur.role_id
-                  WHERE ur.user_id IN (?, ?)';
-        if (!$db->query('SELECT ur.id' . $from . ' FOR UPDATE', [$actor, $target])) {
-            throw new \RuntimeException('Assignment lock failed');
-        }
-        $rows = $db->query("SELECT ur.user_id" . $from . "
+        $rows = $db->query("SELECT ur.user_id" . self::ASSIGNMENT_FROM . "
             AND ur.is_active = 1 AND r.slug = 'super_admin'
             AND r.clinic_id IS NULL AND r.is_active = 1
             AND (ur.expires_at IS NULL OR ur.expires_at > NOW()) FOR UPDATE", [$actor, $target]);
@@ -720,6 +736,14 @@ class ClinicAdminLifecycleService
                 return ['success' => false, 'code' => 'user_inactive', 'message' => 'Cannot assign a deactivated user. Activate the user account first.'];
             }
 
+            // Lock and re-read target membership row inside transaction (Fix 3)
+            $targetMembership = $db->query(
+                'SELECT * FROM clinic_users WHERE clinic_id = ? AND user_id = ? FOR UPDATE',
+                [$clinicId, $userId]
+            )->getRowArray();
+
+            [$adminCandidates] = $this->lockEligibility($db, $actorUserId, $userId);
+
             // Check if an explicit primary administrator is already assigned to this clinic
             $designatedAdminId = $this->getDesignatedAdminUserId($clinicId);
             if ($designatedAdminId > 0) {
@@ -746,12 +770,6 @@ class ClinicAdminLifecycleService
                 // When $userId === $fallbackUserId, this explicitly confirms the fallback candidate as primary administrator!
             }
 
-            // Lock and re-read target membership row inside transaction (Fix 3)
-            $targetMembership = $db->query(
-                'SELECT * FROM clinic_users WHERE clinic_id = ? AND user_id = ? FOR UPDATE',
-                [$clinicId, $userId]
-            )->getRowArray();
-
             if (!$targetMembership) {
                 return [
                     'success' => false,
@@ -769,7 +787,7 @@ class ClinicAdminLifecycleService
                 ];
             }
 
-            $adminRole = $this->lockRole($db, self::ADMIN_SLUGS);
+            $adminRole = $this->selectLockedRole($adminCandidates, self::ADMIN_SLUGS);
             if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $userId)) {
                 return $denial;
             }
@@ -906,6 +924,16 @@ class ClinicAdminLifecycleService
                 ];
             }
 
+            // Only the expected predecessor can pass the stale-state check below.
+            $prevMembership = $db->query(
+                'SELECT * FROM clinic_users WHERE clinic_id = ? AND user_id = ? FOR UPDATE',
+                [$clinicId, $expectedCurrentAdminUserId]
+            )->getRowArray();
+
+            [$adminCandidates, $staffCandidates] = $this->lockEligibility(
+                $db, $actorUserId, $newUserId, $prevMembership && $previousAdminAction === 'demote_to_staff'
+            );
+
             $currentAdmin = $this->getClinicAdministrator($clinicId);
             $previousUserId = $currentAdmin['has_admin'] && $currentAdmin['user'] ? (int) $currentAdmin['user']['id'] : null;
 
@@ -926,16 +954,9 @@ class ClinicAdminLifecycleService
                 return ['success' => false, 'code' => 'already_admin', 'message' => 'The selected user is already the administrator of this clinic.'];
             }
 
-            // Handle previous administrator
-            // Lock and re-read previous administrator membership row (Fix 3)
-            $prevMembership = $db->query(
-                'SELECT * FROM clinic_users WHERE clinic_id = ? AND user_id = ? FOR UPDATE',
-                [$clinicId, $previousUserId]
-            )->getRowArray();
-
-            $adminRole = $this->lockRole($db, self::ADMIN_SLUGS);
+            $adminRole = $this->selectLockedRole($adminCandidates, self::ADMIN_SLUGS);
             if ($prevMembership && $previousAdminAction === 'demote_to_staff') {
-                $staffRole = $this->lockRole($db, self::STAFF_SLUGS);
+                $staffRole = $this->selectLockedRole($staffCandidates, self::STAFF_SLUGS);
             }
             if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $newUserId)) {
                 return $denial;
@@ -1055,6 +1076,9 @@ class ClinicAdminLifecycleService
 
         $owned = $committing = false;
         try {
+            // Select only a lock candidate before opening a repeatable-read snapshot.
+            // PlanGuard rechecks both IDs under lock before allowing a new seat.
+            $candidate = (new ClinicSubscriptionModel($db))->withoutTenantScope()->getCurrentSubscription($clinicId);
             $this->beginMutation($db, $owned);
             $settingRow = $this->lockDesignation($db, $clinicId);
 
@@ -1109,13 +1133,14 @@ class ClinicAdminLifecycleService
 
             // A role-only repair already occupies a seat. Check new seats under the clinic lock.
             if (($membership['status'] ?? null) !== 'active') {
-                $denial = (new PlanGuard($db))->administratorSeatDenial($clinicId);
+                $denial = (new PlanGuard($db))->administratorSeatDenial($clinicId, $candidate ?? []);
                 if ($denial !== null) {
                     return ['success' => false, 'code' => $denial];
                 }
             }
 
-            $adminRole = $this->lockRole($db, self::ADMIN_SLUGS);
+            [$adminCandidates] = $this->lockEligibility($db, $actorUserId, $userId);
+            $adminRole = $this->selectLockedRole($adminCandidates, self::ADMIN_SLUGS);
             if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $userId)) {
                 return $denial;
             }

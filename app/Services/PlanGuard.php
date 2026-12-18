@@ -311,10 +311,10 @@ class PlanGuard
     }
 
     /** Caller holds the clinic lock. Return a private denial code for a new administrator seat. */
-    public function administratorSeatDenial(int $clinicId): ?string
+    public function administratorSeatDenial(int $clinicId, ?array $candidate = null): ?string
     {
         try {
-            return $this->lockedAdministratorSeatDenial($clinicId);
+            return $this->lockedAdministratorSeatDenial($clinicId, $candidate);
         } catch (\Throwable $failure) {
             // MariaDB ER_CHECKREAD can reject a locking read after a concurrent
             // change to the snapshot. Standing is unverified. Roll back without replay.
@@ -325,11 +325,12 @@ class PlanGuard
         }
     }
 
-    private function lockedAdministratorSeatDenial(int $clinicId): ?string
+    private function lockedAdministratorSeatDenial(int $clinicId, ?array $candidate): ?string
     {
         // The ordinary read only selects a lock candidate. Revalidate after both waits.
         $subscriptions = $this->subscriptionModel->withoutTenantScope();
-        $candidate = $subscriptions->getCurrentSubscription($clinicId);
+        // An empty prefetch means no candidate. Never refresh it from a snapshot.
+        $candidate ??= $subscriptions->getCurrentSubscription($clinicId);
         $plan = $candidate ? $this->db->query(
             'SELECT id, limits_json FROM plans WHERE id = ? FOR UPDATE', [$candidate['plan_id']]
         )->getRowArray() : null;
