@@ -16,12 +16,12 @@ app/Controllers/FileController.php:346:            $setting = $db->table('settin
 app/Controllers/FileController.php:449:        return $db->table('patients')
 
 # Scoped report/history projections and clinic-id-bound settlement locks/updates under routed finance view/edit authority and checked transactions.
-app/Controllers/Finance.php:1948:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')
-app/Controllers/Finance.php:2030:        $rows = $this->db->table('provider_payout_payments ppp')
-app/Controllers/Finance.php:3550:        return $this->db->query(
-app/Controllers/Finance.php:3817:            $finance = $this->db->query(
-app/Controllers/Finance.php:3986:            $finance = $this->db->query(
-app/Controllers/Finance.php:4327:        return (bool) $this->db->table('finances')
+app/Controllers/Finance.php:1968:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')
+app/Controllers/Finance.php:2050:        $rows = $this->db->table('provider_payout_payments ppp')
+app/Controllers/Finance.php:3582:        return $this->db->query(
+app/Controllers/Finance.php:3849:            $finance = $this->db->query(
+app/Controllers/Finance.php:4018:            $finance = $this->db->query(
+app/Controllers/Finance.php:4359:        return (bool) $this->db->table('finances')
 
 # Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
 app/Controllers/Inventory.php:493:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
