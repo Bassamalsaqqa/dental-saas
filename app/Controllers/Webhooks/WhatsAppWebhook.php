@@ -370,13 +370,19 @@ class WhatsAppWebhook extends BaseController
             } else {
                 $attemptModel->where('status !=', 'read');
             }
-            $attemptModel->where('clinic_id', $clinicId)->where('notification_id', $notificationId)
+            $saved = $attemptModel->where('clinic_id', $clinicId)->where('notification_id', $notificationId)
                 ->where('channel_type', 'whatsapp')->where('provider_message_id', $providerMessageId)
                 ->update($attemptId, $attemptUpdate);
+            if (!$saved) {
+                return false;
+            }
         }
 
         if ($notificationId > 0 && $clinicId > 0) {
-            $this->applyParentNotificationWebhookStatus($clinicId, $notificationId, $notificationTargetStatus, $attemptUpdate['error_code'] ?? null);
+            $this->applyParentNotificationWebhookStatus(
+                $clinicId, $notificationId, $notificationTargetStatus, $attemptUpdate['error_code'] ?? null,
+                $attemptId, $providerMessageId
+            );
         }
 
         return true;
@@ -387,8 +393,14 @@ class WhatsAppWebhook extends BaseController
         return array_keys(array_filter(self::RECEIPT_RANK, static fn(int $rank): bool => $rank >= self::RECEIPT_RANK[$status]));
     }
 
-    private function applyParentNotificationWebhookStatus(int $clinicId, int $notificationId, ?string $targetStatus, ?string $errorCode = null): void
-    {
+    private function applyParentNotificationWebhookStatus(
+        int $clinicId,
+        int $notificationId,
+        ?string $targetStatus,
+        ?string $errorCode,
+        int $attemptId,
+        string $providerMessageId
+    ): void {
         if ($targetStatus === null || $targetStatus === '') {
             return;
         }
@@ -414,7 +426,20 @@ class WhatsAppWebhook extends BaseController
         } elseif ($targetStatus === 'failed') {
             // Do not downgrade a read notification.
             if ($current !== 'read') {
-                $notificationModel->where('status !=', 'read');
+                // Zero changed rows can mean a duplicate or a lost race. Even a successful
+                // failure write can be superseded before this parent UPDATE.
+                $notificationModel->where('status !=', 'read')->whereIn('id', static function ($query) use (
+                    $clinicId, $notificationId, $attemptId, $providerMessageId
+                ) {
+                    return $query->select('notification_id')->from('notification_attempts')->where([
+                        'id' => $attemptId,
+                        'clinic_id' => $clinicId,
+                        'notification_id' => $notificationId,
+                        'channel_type' => 'whatsapp',
+                        'provider_message_id' => $providerMessageId,
+                        'status' => 'failed_permanent',
+                    ]);
+                });
                 $update = [
                     'status' => 'failed',
                     'failure_reason' => substr('WA_WEBHOOK_FAILED:' . ($errorCode ?: 'UNKNOWN'), 0, 100),

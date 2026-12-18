@@ -298,7 +298,7 @@ final class WhatsAppWebhookTest extends CIUnitTestCase
 
         $this->setPrivatePropertyLocal($controller, 'notificationModel', $notificationModel);
 
-        $this->invokePrivateMethodLocal($controller, 'applyParentNotificationWebhookStatus', [19, 10, 'read', null]);
+        $this->invokePrivateMethodLocal($controller, 'applyParentNotificationWebhookStatus', [19, 10, 'read', null, 1, 'wamid-read']);
 
         $this->assertCount(1, $notificationModel->updated);
         $this->assertSame('read', $notificationModel->updated[0]['row']['status']);
@@ -340,7 +340,7 @@ final class WhatsAppWebhookTest extends CIUnitTestCase
 
         $this->setPrivatePropertyLocal($controller, 'notificationModel', $notificationModel);
 
-        $this->invokePrivateMethodLocal($controller, 'applyParentNotificationWebhookStatus', [19, 11, 'failed', '131047']);
+        $this->invokePrivateMethodLocal($controller, 'applyParentNotificationWebhookStatus', [19, 11, 'failed', '131047', 2, 'wamid-failed']);
 
         $this->assertCount(0, $notificationModel->updated);
     }

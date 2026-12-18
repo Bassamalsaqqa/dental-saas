@@ -652,9 +652,14 @@ final class OfflineDispatchSql extends CIUnitTestCase
         // Replace the claim between the real scoped SELECT and UPDATE.
         $model = new class extends App\Models\NotificationModel {
             public array $replacement = [];
+            public bool $pause = false;
 
             public function update($id = null, $row = null): bool
             {
+                if ($this->pause) {
+                    $this->pause = false;
+                    Fiber::suspend('parent');
+                }
                 if ($this->replacement) {
                     $this->db->table('notifications')->where('id', $id)->update($this->replacement);
                 }
@@ -663,6 +668,59 @@ final class OfflineDispatchSql extends CIUnitTestCase
         };
         (new ReflectionProperty($webhook, 'notificationModel'))->setValue($webhook, $model);
         $claim = ['status' => 'processing', 'locked_by' => 'original', 'locked_at' => '2001-01-01 00:00:00'];
+        // Pause real SQL writes on either side of the failure attempt UPDATE.
+        $failureHook = new App\Controllers\Webhooks\WhatsAppWebhook();
+        $attempts = new class extends App\Models\NotificationAttemptModel {
+            public bool $pauseBefore = true;
+            public int $changed = -1;
+
+            public function update($id = null, $row = null): bool
+            {
+                if ($this->pauseBefore) {
+                    Fiber::suspend('before');
+                }
+                $ok = parent::update($id, $row);
+                $this->changed = $this->db->affectedRows();
+                if (!$this->pauseBefore) {
+                    Fiber::suspend('after');
+                }
+                return $ok;
+            }
+        };
+        (new ReflectionProperty($failureHook, 'attemptModel'))->setValue($failureHook, $attempts);
+        $provider = $read[1][0]['provider_message_id'];
+        $released = ['status' => 'sent', 'locked_by' => null, 'locked_at' => null];
+        foreach (['before' => 'failed', 'after' => 'undelivered'] as $stage => $failure) {
+            self::assertTrue($db->table('notifications')->where('id', $read[0]['id'])->update($claim));
+            self::assertTrue($db->table('notification_attempts')->where('id', $read[1][0]['id'])->update([
+                'status' => 'sent', 'error_code' => null, 'error_message' => null,
+            ]));
+            $attempts->pauseBefore = $stage === 'before';
+            $loser = new Fiber(static fn() => (new ReflectionMethod($failureHook, 'processStatusEvent'))
+                ->invoke($failureHook, ['payload' => [
+                    'metadata' => ['phone_number_id' => 'offline-channel'],
+                    'status' => ['id' => $provider, 'status' => $failure],
+                ]]));
+            self::assertSame($stage, $loser->start());
+            $model->pause = true;
+            $winner = new Fiber(static fn() => $callback($provider, 'read'));
+            self::assertSame('parent', $winner->start());
+            self::assertTrue($db->table('notifications')->where('id', $read[0]['id'])->update($released));
+            $loser->resume();
+            self::assertTrue($loser->getReturn());
+            self::assertSame($stage === 'before' ? 0 : 1, $attempts->changed);
+            self::assertSame('sent', $ledger($receipts['read'])[0]['status']);
+            $winner->resume();
+            self::assertTrue($winner->getReturn());
+            $result = $ledger($receipts['read']);
+            self::assertSame(['read', 'read'], [$result[0]['status'], $result[1][0]['status']]);
+            self::assertCount(1, $result[1]);
+            $deny($receipts['read'], 1, RuntimeException::class);
+        }
+        // Restore the synthetic receipt for the independent stale recovery checks.
+        self::assertTrue($db->table('notification_attempts')->where('id', $read[1][0]['id'])->update([
+            'error_code' => $read[1][0]['error_code'], 'error_message' => $read[1][0]['error_message'],
+        ]));
         // A delayed failure must leave a stale claim recoverable from its read receipt.
         foreach (['failed', 'undelivered'] as $failure) {
             self::assertTrue($db->table('notifications')->where('id', $read[0]['id'])->update($claim));
@@ -704,6 +762,20 @@ final class OfflineDispatchSql extends CIUnitTestCase
         self::assertSame($calls, RecordingTransport::$calls);
         self::assertSame($charged, $usage(1));
         self::assertSame($before, $audit());
+
+        // A genuine failure and a duplicate repairing a missed parent write.
+        OfflineChannel::$owners = [$foreign];
+        self::assertTrue($callback($message, 'failed'));
+        $failed = $ledger($otherNote);
+        self::assertSame('failed', $failed[0]['status']);
+        self::assertSame('failed_permanent', $failed[1][0]['status']);
+        self::assertTrue($db->table('notifications')->where('id', $otherNote['id'])->update([
+            'status' => 'sent', 'failure_reason' => null,
+        ]));
+        self::assertTrue($callback($message, 'undelivered'));
+        self::assertSame($failed, $ledger($otherNote));
+        self::assertSame($delivered, $ledger($receipts['delivered']));
+        OfflineChannel::$owners = [1];
 
         // Change all identifiers after queueing. Only the foreign clinic has a matching STOP.
         $amend(14);
