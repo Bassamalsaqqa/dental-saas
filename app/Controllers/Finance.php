@@ -1816,6 +1816,8 @@ class Finance extends BaseController
         );
     }
 
+    // Only an absent field means manual entry. Keep the original request untouched
+    // so checkout replay compares the submitted order and duplicate values.
     private function selectedClinicalChargeLineIds(array $input): ?array
     {
         if (!array_key_exists('clinical_charge_line_ids', $input)) {

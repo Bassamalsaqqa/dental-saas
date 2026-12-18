@@ -146,6 +146,10 @@ final class PatientWorkspaceHistoryService
             $query->where('p.deleted_at', null);
         }
         if ($type === 'treatment' && $this->includeFinance) {
+            if ($projection === null) {
+                $booked = (new FinanceBookedCurrency($this->db))->document($clinicId, 'f.id', 'f.created_at');
+                $query->select($booked . ' AS clinical_charge_invoice_unit', false);
+            }
             $latest = $this->db->escapeIdentifiers($this->db->prefixTable('clinical_charge_lines'));
             $query->join($latest . ' ccl', "ccl.id=(SELECT cl.id FROM " . $latest . " cl WHERE cl.treatment_id=h.id AND cl.clinic_id=h.clinic_id AND cl.source_entity_type='treatment' AND cl.status!='voided' ORDER BY cl.id DESC LIMIT 1)", 'left', false)
                 ->join('finances f', 'f.id=ccl.finance_id AND f.clinic_id=ccl.clinic_id', 'left');
@@ -220,13 +224,27 @@ final class PatientWorkspaceHistoryService
         $activeCount = $active->countAllResults();
         $statuses = implode(',', array_map($this->db->escape(...), \App\Models\ClinicalChargeLineModel::OPEN_STATUSES));
         $open = "ccl.status IN ($statuses) AND ccl.finance_id IS NULL AND ccl.net_production_amount > 0";
-        $row = !$this->includeFinance ? [] : $this->clinicalQuery($clinicId, $patientId, 'treatment', "
-            SUM(CASE WHEN $open THEN 1 ELSE 0 END) AS open_count,
-            SUM(CASE WHEN $open THEN ccl.net_production_amount ELSE 0 END) AS open_amount,
-            SUM(CASE WHEN ccl.status='invoiced' AND ccl.finance_id>0 AND COALESCE(f.balance_due,0)>0.009 THEN 1 ELSE 0 END) AS unpaid_count,
-            SUM(CASE WHEN ccl.status='invoiced' AND ccl.finance_id>0 AND COALESCE(f.balance_due,0)<=0.009 THEN 1 ELSE 0 END) AS paid_count
-        ")->get()->getRowArray();
-        return ['counts' => $counts,'latest' => $latest,'next_appointment' => $next,'active_treatments' => $activeCount,'clinical_billing' => ['open_count' => (int)($row['open_count'] ?? 0),'open_amount' => (float)($row['open_amount'] ?? 0),'paid_count' => (int)($row['paid_count'] ?? 0),'unpaid_count' => (int)($row['unpaid_count'] ?? 0)]];
+        $rows = !$this->includeFinance ? [] : $this->clinicalQuery($clinicId, $patientId, 'treatment', "
+            ccl.currency, ccl.net_production_amount, ($open) AS is_open,
+            COALESCE(f.balance_due,0)>0.009 AS unpaid
+        ")->where("($open OR (ccl.status='invoiced' AND ccl.finance_id>0))", null, false)->get()->getResultArray();
+        $charges = [];
+        $paid = $unpaid = 0;
+        foreach ($rows as $row) {
+            if ($row['is_open']) {
+                $charges[] = $row;
+            } elseif ($row['unpaid']) {
+                $unpaid++;
+            } else {
+                $paid++;
+            }
+        }
+        $total = FinanceDocumentSummary::nativeTotals($charges);
+        return ['counts' => $counts,'latest' => $latest,'next_appointment' => $next,'active_treatments' => $activeCount,
+            'clinical_billing' => [
+                'open_count' => count($charges), 'open_amount' => $total['amount'], 'open_display' => $total['display'],
+                'paid_count' => $paid, 'unpaid_count' => $unpaid,
+            ]];
     }
 
     /** Complete same-day counts with at most one displayed link per clinical type/date. */
@@ -244,23 +262,35 @@ final class PatientWorkspaceHistoryService
         if ($dates === []) {
             return [];
         }
-        $result = [];
+        $charges = $result = [];
         foreach (['examination' => ['examination_date','examination_id','examinations'],'treatment' => ['start_date','treatment_name','treatments']] as $type => [$dateField,$labelField,$plural]) {
             $order = $type === 'treatment' && $this->includeFinance ? 'ccl.id DESC,h.id DESC' : 'h.id ASC';
-            $amount = $type === 'treatment' && $this->includeFinance ? 'COALESCE(ccl.net_production_amount,0)' : '0';
-            $projection = 'h.id,h.'.$dateField.' AS clinical_date,h.'.$labelField.' AS label,COUNT(*) OVER(PARTITION BY h.'.$dateField.') AS record_count,SUM('.$amount.') OVER(PARTITION BY h.'.$dateField.') AS captured_amount,ROW_NUMBER() OVER(PARTITION BY h.'.$dateField.' ORDER BY '.$order.') AS rn';
+            $withCharges = $type === 'treatment' && $this->includeFinance;
+            $projection = 'h.id,h.'.$dateField.' AS clinical_date,h.'.$labelField.' AS label,COUNT(*) OVER(PARTITION BY h.'.$dateField.') AS record_count,ROW_NUMBER() OVER(PARTITION BY h.'.$dateField.' ORDER BY '.$order.') AS rn'
+                . ($withCharges ? ',ccl.id AS charge_id,ccl.currency,ccl.net_production_amount' : '');
             $inner = $this->clinicalQuery($clinicId, $patientId, $type, $projection)->whereIn('h.'.$dateField, $dates)->getCompiledSelect();
-            $read = $this->db->query('SELECT * FROM ('.$inner.') same_day_records WHERE rn=1');
+            $read = $this->db->query('SELECT * FROM ('.$inner.') same_day_records WHERE rn=1'
+                . ($withCharges ? ' OR charge_id IS NOT NULL' : ''));
             if ($read === false) {
                 throw new \RuntimeException('Same-day clinical read failed.');
             }
             foreach ($read->getResultArray() as $row) {
                 $date = substr($row['clinical_date'], 0, 10);
                 $result[$date] ??= ['examination_count' => 0,'treatment_count' => 0,'examinations' => [],'treatments' => [],'captured_amount' => 0.0];
+                if (!empty($row['charge_id'])) {
+                    $charges[$date][] = $row;
+                }
+                if ((int) $row['rn'] !== 1) {
+                    continue;
+                }
                 $result[$date][$type.'_count'] = (int)$row['record_count'];
                 $result[$date][$plural] = [['id' => (int)$row['id'],'label' => (string)$row['label']]];
-                $result[$date]['captured_amount'] += (float)$row['captured_amount'];
             }
+        }
+        foreach ($charges as $date => $rows) {
+            $total = FinanceDocumentSummary::nativeTotals($rows);
+            $result[$date]['captured_amount'] = $total['amount'];
+            $result[$date]['captured_display'] = $total['display'];
         }
         return $result;
     }

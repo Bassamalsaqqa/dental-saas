@@ -8,7 +8,7 @@ if ($chargeLine && !\App\Models\ClinicalChargeLineModel::isOpen($chargeLine)): ?
     <header class="clinical-details-heading">
         <div>
             <h2><?= esc(lang('Treatment.invoiced_charge')) ?></h2>
-            <p><?= esc($chargeLine['procedure_name'] ?? '') ?> · <bdi><?= esc($chargeLine['net_production_amount'] ?? '—') ?> <?= esc($chargeLine['currency'] ?? '') ?></bdi></p>
+            <p><?= esc($chargeLine['procedure_name'] ?? '') ?> · <bdi><?= esc(\App\Services\ProviderCurrencySummary::native($chargeLine['net_production_amount'] ?? null, $chargeLine['currency'] ?? null)) ?></bdi></p>
         </div>
     </header>
 <?php return; endif;

@@ -1123,7 +1123,9 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             self::assertSame(1, $clinical['treatment_count']);
             self::assertSame(0.0, $clinical['captured_amount']);
             $financeHistory = new \App\Services\PatientWorkspaceHistoryService($sqlite, true);
-            self::assertSame(91.23, $financeHistory->sameDay(7, 5, ['2026-12-07'])['2026-12-07']['captured_amount']);
+            $unknown = $financeHistory->sameDay(7, 5, ['2026-12-07'])['2026-12-07'];
+            self::assertNull($unknown['captured_amount']);
+            self::assertSame('91.23 ' . lang('Finance.providerCurrencyUnknown'), $unknown['captured_display']);
             $summary = $history->summary(7, 5, '2026-12-07', '11:00:00');
             $this->assertSame(5, (int) ($summary['next_appointment']['id'] ?? 0));
             $this->assertSame(5, $summary['counts']['appointments']);

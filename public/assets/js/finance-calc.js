@@ -91,7 +91,14 @@
       form.dispatchEvent(new CustomEvent('finance:totalsUpdated'));
     };
 
+    let invalidSelection = false;
     const updateConverted = () => {
+      if (invalidSelection) {
+        if (convertedOutput) convertedOutput.value = '';
+        if (totalOutput) totalOutput.value = '';
+        form.dispatchEvent(new CustomEvent('finance:totalsUpdated'));
+        return;
+      }
       if (historical) return;
       const currency = currencySelect?.value || baseCurrency;
       if (convertedOutput) {
@@ -189,7 +196,8 @@
         chargePicker.classList.toggle('hidden', !isInvoice);
       }
       chargeCheckboxes.forEach((checkbox) => {
-        checkbox.disabled = !isInvoice;
+        checkbox.disabled = !isInvoice || checkbox.hasAttribute('data-unsupported-unit');
+        checkbox.setCustomValidity('');
       });
 
       if (receiptSection) {
@@ -203,25 +211,29 @@
       }
 
       const selected = selectedChargeLines();
-      const total = selected.reduce((sum, checkbox) => sum + (parseFloat(checkbox.dataset.amount || '0') || 0), 0);
-      const currencies = Array.from(new Set(selected.map((checkbox) => checkbox.dataset.currency || baseCurrency)));
-      chargeCurrency = currencies.length === 1 ? currencies[0] : null;
+      const currencies = new Set(selected.map(checkbox => checkbox.dataset.currency));
+      const unit = selected[0]?.dataset.currency;
+      chargeCurrency = currencies.size === 1 && unit && currencyOptions.some(option => option.value === unit) ? unit : null;
+      invalidSelection = selected.length > 0 && !chargeCurrency;
+      if (invalidSelection) selected[0].setCustomValidity(chargePicker.dataset.currencyError);
+      const total = chargeCurrency
+        ? money(selected.reduce((sum, checkbox) => sum + scaled(checkbox.dataset.amount, 2), 0n))
+        : '';
       currencyOptions.forEach(option => {
         option.disabled = chargeCurrency !== null && option.value !== chargeCurrency;
       });
       if (chargeTotal) {
-        chargeTotal.textContent = selected.length > 0 && currencies.length === 1
-          ? currencies[0] + ' ' + total.toFixed(2)
-          : total.toFixed(2);
+        chargeTotal.textContent = invalidSelection ? chargePicker.dataset.currencyError
+          : chargeCurrency ? chargeCurrency + ' ' + total : '0.00';
       }
 
       if (selected.length > 0) {
         if (amountInput) {
-          amountInput.value = total.toFixed(2);
+          amountInput.value = total;
           amountInput.readOnly = true;
         }
-        if (currencySelect && currencies.length === 1) {
-          currencySelect.value = currencies[0];
+        if (currencySelect && chargeCurrency) {
+          currencySelect.value = chargeCurrency;
           currencySelect.dispatchEvent(new Event('change', { bubbles: true }));
         }
         if (serviceTypeSelect) {
@@ -235,6 +247,8 @@
         }
       } else if (amountInput && amountInput.readOnly) {
         amountInput.readOnly = false;
+        amountInput.value = '';
+        if (serviceDetailsField) serviceDetailsField.value = '';
       }
 
       updateConverted();

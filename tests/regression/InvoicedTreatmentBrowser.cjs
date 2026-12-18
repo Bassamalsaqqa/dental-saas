@@ -4,6 +4,27 @@ const assert = require('node:assert/strict');
 module.exports = async function serializeTreatment(page, locale, mode = 'billed') {
     const form = page.locator('#treatment-form');
     assert.equal(await page.locator('html').getAttribute('dir'),locale==='ar'?'rtl':'ltr');
+    if (mode === 'drawer' || mode === 'picker') {
+        const invoice = page.locator(mode === 'drawer' ? '#patientChargeDrawerForm' : 'form:has(.finance-charge-picker)');
+        const line = amount => invoice.locator('[data-clinical-charge-line][data-amount="'+amount+'.00"]');
+        if (mode === 'drawer') {
+            await page.locator('#treatments-tab').click();
+            const id = await line(30).getAttribute('value');
+            await page.locator('[data-patient-charge-line-open][data-charge-line-id="'+id+'"]').click();
+        } else {
+            await line(30).check();
+        }
+        for (const amount of [4,6,7]) assert(await line(amount).isDisabled());
+        const total = invoice.locator('[data-clinical-charge-total]');
+        assert.equal(await total.textContent(),'USD 30.00');
+        await line(100).check();
+        assert.equal(await invoice.locator('[name="amount_original"]').inputValue(),'');
+        assert(await invoice.locator(':invalid[data-clinical-charge-line]').count());
+        await line(100).uncheck();
+        await line(10).press('Space');
+        assert.equal(await total.textContent(),'USD 40.00');
+        return invoice.evaluate(form=>new URLSearchParams(new FormData(form)).toString());
+    }
     if (mode === 'billed' || mode === 'history') {
         assert.equal(await form.locator('[name^="charge_"]').count(),0);
         if (mode === 'billed') await form.getByText('Synthetic charge',{exact:false}).waitFor();

@@ -84,6 +84,7 @@ class MoneyTrailService
         }
 
         $chargeLineFinanceIds = [];
+        $captured = $open = [];
         foreach ($chargeLineRows as $row) {
             $financeId = (int) ($row['finance_id'] ?? 0);
             if ($financeId > 0) {
@@ -339,15 +340,22 @@ class MoneyTrailService
             'inventory_cost' => 0.0,
         ];
 
+        $captured = $open = [];
         foreach ($chargeLineRows as $row) {
             $status = strtolower((string) ($row['status'] ?? 'planned'));
             if ($status !== 'voided') {
-                $summary['captured_charges'] += max(0, (float) ($row['net_production_amount'] ?? 0));
+                $captured[] = $row;
             }
             if (\App\Models\ClinicalChargeLineModel::isOpen($row)) {
                 $summary['open_charge_lines']++;
-                $summary['open_charge_amount'] += max(0, (float) ($row['net_production_amount'] ?? 0));
+                $open[] = $row;
             }
+        }
+
+        foreach (['captured_charges' => $captured, 'open_charge_amount' => $open] as $key => $charges) {
+            $total = FinanceDocumentSummary::nativeTotals($charges);
+            $summary[$key] = $total['amount'];
+            $summary[$key . '_display'] = $total['display'];
         }
 
         // Display current receivables and credits without altering original charge

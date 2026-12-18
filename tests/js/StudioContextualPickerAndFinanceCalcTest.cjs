@@ -240,6 +240,7 @@ class MockNode {
       checked: true,
     });
     checkbox.checked = true;
+    checkbox.setCustomValidity = message => { checkbox.validationMessage = message; };
     checkbox.dataset = { amount: '120.00', currency: 'ILS', label: 'Composite Filling' };
     chargePicker.append(chargeTotal, checkbox);
 

@@ -7,6 +7,12 @@ final class FinanceDocumentSummary
 {
     public static function totals(array $rows, string $amount, string $currency): string
     {
+        return self::nativeTotals($rows, $amount, $currency)['display'];
+    }
+
+    /** Only a single known unit can have a scalar total. */
+    public static function nativeTotals(array $rows, string $amount = 'net_production_amount', string $currency = 'currency'): array
+    {
         $cents = [];
         $unknown = [];
         foreach ($rows as $row) {
@@ -23,7 +29,10 @@ final class FinanceDocumentSummary
         foreach ($cents as $unit => $sum) {
             $parts[] = ProviderCurrencySummary::native($sum / 100, $unit);
         }
-        return $rows ? implode(' · ', array_merge($parts, $unknown)) : '—';
+        return [
+            'display' => $rows ? implode(' · ', array_merge($parts, $unknown)) : '—',
+            'amount' => !$rows ? 0.0 : (!$unknown && count($cents) === 1 ? reset($cents) / 100.0 : null),
+        ];
     }
 
     public static function receipt(string $type, bool $expense): array

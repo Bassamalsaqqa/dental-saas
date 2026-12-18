@@ -42,6 +42,38 @@ final class ClinicalFinanceBridgeTest extends CIUnitTestCase
         parent::tearDown();
     }
 
+    public function testChargeUnitsAreExplicitAndCurrencyAloneDoesNotReprice(): void
+    {
+        [$clinicId, , $treatmentId] = $this->createTreatmentFixture();
+        $service = new ClinicalChargeLineService();
+        $treatment = $this->treatment($treatmentId);
+        $payload = ['charge_enabled'=>'1','charge_quantity'=>'1','charge_unit_price'=>'50'];
+        $probe = Database::connect('tests', false);
+        $read = fn() => $probe->table('clinical_charge_lines')->where([
+            'clinic_id'=>$clinicId, 'treatment_id'=>$treatmentId,
+        ])->get()->getRowArray();
+        foreach ([[],['charge_currency'=>null],['charge_currency'=>''],['charge_currency'=>'CAD']] as $fields) {
+            self::assertFalse($service->syncTreatmentChargeLine($clinicId,$treatment,$fields + $payload,321)['success']);
+            self::assertNull($read());
+        }
+        $line = $this->captureTreatmentCharge($service,$clinicId,$treatmentId,50);
+        $this->db->table('clinical_charge_lines')->where('id',$line['id'])->update([
+            'gross_amount'=>77,'net_production_amount'=>42,'adjustment_amount'=>7,'charge_date'=>'2024-02-29',
+        ]);
+        $treatment['start_date'] = '2026-12-01';
+        foreach ([[],['charge_currency'=>'USD']+$payload] as $fields) {
+            self::assertTrue($service->syncTreatmentChargeLine($clinicId,$treatment,$fields,321)['success']);
+            $saved = $read();
+            self::assertSame($fields['charge_currency'] ?? 'ILS',$saved['currency']);
+            self::assertSame('77.00',$saved['gross_amount']);
+            self::assertSame('42.00',$saved['net_production_amount']);
+            self::assertSame('7.00',$saved['adjustment_amount']);
+            self::assertSame('2024-02-29',$saved['charge_date']);
+            self::assertSame('2026-12-01',$saved['service_date']);
+        }
+        $probe->close();
+    }
+
     public function testTreatmentChargeCaptureCreatesNormalizedTenantScopedLine(): void
     {
         [$clinicId, $patientId, $treatmentId] = $this->createTreatmentFixture();

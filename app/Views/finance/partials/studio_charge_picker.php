@@ -6,7 +6,7 @@ $selectedIds = \App\Services\ClinicalChargeLineService::selectionIds(
 $isRtl = !empty($is_rtl);
 ?>
 <?php if (!empty($chargeLines)): ?>
-    <section class="finance-charge-picker" data-clinical-charge-picker>
+    <section class="finance-charge-picker" data-clinical-charge-picker data-currency-error="<?= esc(lang('Finance.chargeCurrencyMismatch'), 'attr') ?>">
         <div >
             <div>
                 <p ><?= esc(lang('Finance.billClinicalWork')) ?></p>
@@ -18,7 +18,7 @@ $isRtl = !empty($is_rtl);
                 <?php
                 $lineId = (int) ($line['id'] ?? 0);
                 $amount = (float) ($line['net_production_amount'] ?? 0);
-                $currency = (string) ($line['currency'] ?? 'ILS');
+                $currency = (string) ($line['currency'] ?? '');
                 $label = (string) ($line['procedure_name'] ?? lang('Finance.clinicalChargeLine'));
                 $meta = array_filter([
                     !empty($line['treatment_number']) ? $line['treatment_number'] : null,
@@ -32,17 +32,18 @@ $isRtl = !empty($is_rtl);
                            value="<?= $lineId ?>"
 
                            data-clinical-charge-line
-                           data-amount="<?= esc(number_format($amount, 2, '.', '')) ?>"
+                           <?= in_array($currency, \App\Services\ClinicalChargeLineService::CURRENCIES, true) ? '' : 'disabled data-unsupported-unit' ?>
+                           data-amount="<?= esc(number_format(max(0, $amount), 2, '.', '')) ?>"
                            data-currency="<?= esc($currency) ?>"
                            data-label="<?= esc($label, 'attr') ?>"
-                           <?= in_array($lineId, $selectedIds, true) ? 'checked' : '' ?>>
+                           <?= in_array($currency, \App\Services\ClinicalChargeLineService::CURRENCIES, true) && in_array($lineId, $selectedIds, true) ? 'checked' : '' ?>>
                     <span >
                         <span ><?= esc($label) ?></span>
                         <?php if ($meta): ?>
                             <span ><?= esc(implode(' · ', $meta)) ?></span>
                         <?php endif; ?>
                     </span>
-                    <span  dir="ltr"><?= esc($currency) ?> <?= number_format($amount, 2) ?></span>
+                    <span  dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($amount, $currency)) ?></span>
                 </label>
             <?php endforeach; ?>
         </div>

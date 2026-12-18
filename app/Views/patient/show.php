@@ -267,6 +267,7 @@ $treatmentBillingMeta = static function (array $treatmentRow) use ($financeStatu
     $financeId = (int) ($treatmentRow['clinical_charge_finance_id'] ?? 0);
     $invoiceNumber = trim((string) ($treatmentRow['clinical_charge_invoice_number'] ?? ''));
     $invoiceStatus = strtolower((string) ($treatmentRow['clinical_charge_invoice_status'] ?? ''));
+    $invoiceUnit = $treatmentRow['clinical_charge_invoice_unit'] ?? null;
     $invoicePaid = isset($treatmentRow['clinical_charge_invoice_paid']) ? max(0, (float) $treatmentRow['clinical_charge_invoice_paid']) : 0.0;
     $invoiceBalance = isset($treatmentRow['clinical_charge_invoice_balance']) ? max(0, (float) $treatmentRow['clinical_charge_invoice_balance']) : 0.0;
 
@@ -293,7 +294,7 @@ $treatmentBillingMeta = static function (array $treatmentRow) use ($financeStatu
         ];
     }
 
-    $isOpen = $amount > 0 && array_key_exists('clinical_charge_finance_id', $treatmentRow)
+    $isOpen = $amount > 0 && in_array($currency, \App\Services\ClinicalChargeLineService::CURRENCIES, true) && array_key_exists('clinical_charge_finance_id', $treatmentRow)
         && \App\Models\ClinicalChargeLineModel::isOpen([
             'status' => $treatmentRow['clinical_charge_status'] ?? null,
             'finance_id' => $treatmentRow['clinical_charge_finance_id'],
@@ -310,7 +311,7 @@ $treatmentBillingMeta = static function (array $treatmentRow) use ($financeStatu
     };
 
     return [
-        'amount_text' => trim(($currency !== '' ? $currency . ' ' : '') . number_format($amount, 2)),
+        'amount_text' => \App\Services\ProviderCurrencySummary::native($amount, $currency),
         'amount_raw' => $amount,
         'charge_line_id' => $chargeId,
         'is_open' => $isOpen,
@@ -323,9 +324,9 @@ $treatmentBillingMeta = static function (array $treatmentRow) use ($financeStatu
         'invoice_status_text' => $invoiceStatus !== '' ? $financeStatusLabel($invoiceStatus) : '',
         'invoice_status_class' => $invoiceStatusClass,
         'paid_amount' => $invoicePaid,
-        'paid_text' => formatCurrency($invoicePaid),
+        'paid_text' => \App\Services\ProviderCurrencySummary::native($invoicePaid, $invoiceUnit),
         'balance_amount' => $invoiceBalance,
-        'balance_text' => formatCurrency($invoiceBalance),
+        'balance_text' => \App\Services\ProviderCurrencySummary::native($invoiceBalance, $invoiceUnit),
         'is_billed' => $isBilled,
         'is_paid' => $isPaid,
         'has_balance' => $hasBalance,
@@ -333,7 +334,7 @@ $treatmentBillingMeta = static function (array $treatmentRow) use ($financeStatu
 };
 
 $openClinicalChargeCount = (int) $workspaceSummary['clinical_billing']['open_count'];
-$openClinicalChargeTotal = (float) $workspaceSummary['clinical_billing']['open_amount'];
+$openClinicalChargeTotal = $workspaceSummary['clinical_billing']['open_display'] ?? '—';
 $paidBilledTreatmentCount = (int) $workspaceSummary['clinical_billing']['paid_count'];
 $unpaidBilledTreatmentCount = (int) $workspaceSummary['clinical_billing']['unpaid_count'];
 

@@ -3133,6 +3133,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         fclose($pipes[1]);
         self::assertSame(0, proc_close($process));
         unset($post[config('Security')->tokenName]);
+        if (in_array($mode,['drawer','picker'],true)) {
+            return $post;
+        }
         self::assertSame("Unrelated description $locale", $post['description']);
         return $post;
     }
@@ -3399,6 +3402,67 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($after,$snapshot());
         $this->postFinance('/finance/store',$terms)->assertRedirect();
         self::assertCount(2,$snapshot()[0]);
+        $probe->close();
+    }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    #[\PHPUnit\Framework\Attributes\TestWith(['en'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['ar'])]
+    public function testNativeChargeGroupsAndPickers(string $locale): void
+    {
+        [$invoice] = $this->siblingPayouts();
+        $today = date('Y-m-d');
+        $probe = \Config\Database::connect('tests',false);
+        $history = new \App\Services\PatientWorkspaceHistoryService($probe,true);
+        $ids = [];
+        foreach ([['ILS',100],['USD',30],['USD',10],['CAD',7],['',4],['',6],['ILS',25],['USD',-5]] as $i=>[$unit,$amount]) {
+            $id = $this->legacyTreatment();
+            $this->db->table('treatments')->where('id',$id)->update(['start_date'=>$today]);
+            $this->db->table('clinical_charge_lines')->insert([
+                'clinic_id'=>$this->clinic,'patient_id'=>$this->patient,'treatment_id'=>$id,
+                'procedure_name'=>"Synthetic $i",'currency'=>$unit,'net_production_amount'=>$amount,'unit_price'=>100,
+                'charge_date'=>$today,'source_entity_type'=>'treatment','source_entity_id'=>$id,
+                'finance_id'=>$i>=6 ? $invoice['id'] : null,'status'=>$i>=6 ? 'invoiced' : 'completed',
+            ]);
+            $ids[] = (int)$this->db->insertID();
+        }
+        $before = $this->stockEvidence($probe);
+        $this->login($locale);
+        service('language')->setLocale($locale);
+        $billing = $history->summary($this->clinic,$this->patient,$today)['clinical_billing'];
+        self::assertSame(6,$billing['open_count']);
+        self::assertSame(2,$billing['paid_count']+$billing['unpaid_count']);
+        self::assertNull($billing['open_amount']);
+        $day = $history->sameDay($this->clinic,$this->patient,[$today])[$today];
+        self::assertSame(8,$day['treatment_count']);
+        self::assertSame($id,$day['treatments'][0]['id']);
+        self::assertCount(1,$day['treatments']);
+        self::assertNull($day['captured_amount']);
+        $trail = (new \App\Services\MoneyTrailService($probe))->forChargeLines($this->clinic,$ids)['summary'];
+        self::assertNull($trail['captured_charges']);
+        self::assertNull($trail['open_charge_amount']);
+        $unknown = lang('Finance.providerCurrencyUnknown');
+        foreach ([$billing['open_display'],$trail['open_charge_amount_display']] as $display) {
+            self::assertEqualsCanonicalizing(['100.00 ILS','40.00 USD','7.00 CAD',"4.00 $unknown","6.00 $unknown"],explode(' · ',$display));
+        }
+        foreach ([$day['captured_display'],$trail['captured_charges_display']] as $display) {
+            self::assertEqualsCanonicalizing(['125.00 ILS','35.00 USD','7.00 CAD',"4.00 $unknown","6.00 $unknown"],explode(' · ',$display));
+        }
+        foreach (['drawer'=>"/patient/{$this->patient}?tab=treatments",
+            'picker'=>"/finance/create?patient_id={$this->patient}&transaction_type=invoice"] as $mode=>$url) {
+            $response = $this->withSession(session()->get())->get($url);
+            $response->assertOK();
+            $html = $response->getBody();
+            self::assertStringContainsString('7.00 CAD',$html);
+            if ($mode==='drawer') self::assertStringContainsString('40.00 USD',$html);
+            if (getenv('DENTA_CHARGE_BROWSER')) {
+                $post = $this->serializedTreatment($html,$locale,$mode,[]);
+                self::assertSame('USD',$post['currency']);
+                self::assertSame([(string)$ids[1],(string)$ids[2]],$post['clinical_charge_line_ids']);
+            }
+        }
+        self::assertSame($before,$this->stockEvidence($probe));
         $probe->close();
     }
 
