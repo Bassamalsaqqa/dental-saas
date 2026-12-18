@@ -355,35 +355,13 @@ class Users extends BaseController
         $reason = $reason !== '' ? $reason : 'Designated via user profile UI';
 
         $lifecycleService = new ClinicAdminLifecycleService();
-        $currentAdmin = $lifecycleService->getClinicAdministrator($clinicId);
-
-        // Case 1: User is already explicitly designated for this clinic
-        if (!empty($currentAdmin['is_designated']) && (int) ($currentAdmin['admin_user']['id'] ?? 0) === $id) {
-            if (!$currentAdmin['is_healthy']) {
-                // Explicit restore intent is strictly required (Delta Finding 1)
-                return redirect()->to(base_url('controlplane/users/' . $id))
-                    ->with('error', lang('UI.clinicAdminAlreadyDesignatedDegraded'));
-            }
-            return redirect()->to(base_url('controlplane/users/' . $id))->with('info', lang('UI.userAlreadyPrimaryAdmin'));
-        }
-
-        // Case 2: User is the unconfirmed legacy fallback candidate -> explicitly assign without replacing
-        if (!empty($currentAdmin['is_fallback']) && (int) ($currentAdmin['admin_user']['id'] ?? 0) === $id) {
-            $result = $lifecycleService->assignAdministrator($clinicId, $id, $operatorId, reason: $reason);
-            $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinic['name'] ?? '']);
-            if ($result['success']) {
-                return redirect()->to(base_url('controlplane/users/' . $id))->with('success', $msg);
-            }
-            return redirect()->back()->with('error', $msg);
-        }
-
-        // Case 3: Clinic currently has another administrator (designated or fallback candidate) -> invoke replacement
-        if ($currentAdmin['has_admin'] && !empty($currentAdmin['admin_user']['id'])) {
-            $expectedAdminIdRaw = $this->request->getPost('expected_admin_id');
-            if ($expectedAdminIdRaw === null || !is_numeric($expectedAdminIdRaw) || (int) $expectedAdminIdRaw <= 0) {
+        // A reviewed replacement stays a replacement even if the incumbent has since disappeared.
+        $expectedAdminIdRaw = $this->request->getPost('expected_admin_id');
+        if ($expectedAdminIdRaw !== null && $expectedAdminIdRaw !== '') {
+            $expectedAdminUserId = filter_var($expectedAdminIdRaw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($expectedAdminUserId === false) {
                 return redirect()->back()->with('error', lang('UI.clinicAdminErrorExpectedAdminRequired'));
             }
-            $expectedAdminUserId = (int) $expectedAdminIdRaw;
 
             $previousAdminAction = (string) $this->request->getPost('previous_admin_action');
             if (!in_array($previousAdminAction, ['demote_to_staff', 'keep_role', 'deactivate_membership'], true)) {
@@ -406,7 +384,23 @@ class Users extends BaseController
             return redirect()->back()->with('error', $msg);
         }
 
-        // Case 4: Clinic is truly unassigned -> assign administrator
+        $currentAdmin = $lifecycleService->getClinicAdministrator($clinicId);
+
+        // User is already explicitly designated for this clinic
+        if (!empty($currentAdmin['is_designated']) && (int) ($currentAdmin['admin_user']['id'] ?? 0) === $id) {
+            if (!$currentAdmin['is_healthy']) {
+                // Explicit restore intent is strictly required (Delta Finding 1)
+                return redirect()->to(base_url('controlplane/users/' . $id))
+                    ->with('error', lang('UI.clinicAdminAlreadyDesignatedDegraded'));
+            }
+            return redirect()->to(base_url('controlplane/users/' . $id))->with('info', lang('UI.userAlreadyPrimaryAdmin'));
+        }
+
+        if ($currentAdmin['has_admin'] && (int) ($currentAdmin['admin_user']['id'] ?? 0) !== $id) {
+            return redirect()->back()->with('error', lang('UI.clinicAdminErrorExpectedAdminRequired'));
+        }
+
+        // Assignment also confirms this user's own legacy fallback.
         $result = $lifecycleService->assignAdministrator($clinicId, $id, $operatorId, reason: $reason);
         $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinic['name'] ?? '']);
         if ($result['success']) {

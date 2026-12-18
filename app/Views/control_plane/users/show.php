@@ -184,7 +184,7 @@ $repair = $accountActive && !empty($membership['is_designated_admin']) && empty(
 <?= esc(lang('IonAuth.delete_history_protected')) ?>
 </p>
 </section>
-<?php foreach($memberships as $membership):$membershipId=(int)$membership['id'];$clinicId=(int)$membership['clinic_id'];$adminInfo=$membership['admin_info']??[];$designated=!empty($membership['is_designated_admin']);$healthy=!empty($membership['admin_is_healthy']);$fallback=!empty($membership['is_fallback_candidate']);$currentAdmin=(int)($adminInfo['admin_user']['id']??0);$replacement=!$fallback&&empty($adminInfo['is_fallback'])&&!empty($adminInfo['has_admin'])&&$currentAdmin>0;$available=$roleOptions[$clinicId]??[];$currentRoleAvailable=in_array((int)$membership['role_id'],array_map(static fn($role)=>(int)$role['id'],$available),true); ?>
+<?php foreach($memberships as $membership):$membershipId=(int)$membership['id'];$clinicId=(int)$membership['clinic_id'];$adminInfo=$membership['admin_info']??[];$designated=!empty($membership['is_designated_admin']);$healthy=!empty($membership['admin_is_healthy']);$fallback=!empty($membership['is_fallback_candidate']);$currentAdmin=(int)($adminInfo['admin_user']['id']??0);$replacement=!$fallback&&!empty($adminInfo['has_admin'])&&$currentAdmin>0;$available=$roleOptions[$clinicId]??[];$currentRoleAvailable=in_array((int)$membership['role_id'],array_map(static fn($role)=>(int)$role['id'],$available),true); ?>
 <dialog class="platform-directory-review platform-membership-review" id="membership-<?= $membershipId ?>" aria-labelledby="membership-title-<?= $membershipId ?>">
 <header>
 <div>
@@ -281,7 +281,7 @@ $repair = $accountActive && !empty($membership['is_designated_admin']) && empty(
 <label for="designate-reason-<?= $membershipId ?>">
 <?= esc(lang('UI.clinicAdminReason')) ?>
 </label>
-<input id="designate-reason-<?= $membershipId ?>" name="reason">
+<input type="text" id="designate-reason-<?= $membershipId ?>" name="reason">
 </div>
 <button class="button primary" type="submit">
 <?= esc(lang($fallback?'UI.confirmDesignation':'UI.makeAdministrator')) ?>

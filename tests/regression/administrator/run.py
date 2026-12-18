@@ -27,7 +27,7 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
     env.update(PROVIDER_DB_PID=env['PERF_PID'])
     command = ['php', 'vendor/phpunit/phpunit/phpunit', '--bootstrap', here/'bootstrap.php',
                '--fail-on-skipped', '--no-coverage', '--no-logging', '--do-not-cache-result',
-               '--filter', 'testAdministratorContention',
+               '--filter', 'testProfileDesignation|testAdministrator(Contention|TransactionBoundary|AuditRollback)|testControlPlaneAdministrator(Handoff|Restore)',
                'tests/unit/P0MembershipMutationReviewTest.php']
     # Keep descendants inside the run's own process group, including on a PHPUnit timeout.
     with subprocess.Popen(command, cwd=isolate.repo, env=env, start_new_session=True) as suite:

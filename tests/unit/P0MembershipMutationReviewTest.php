@@ -1153,6 +1153,85 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $reader->close();
     }
 
+    public static function profileDesignations(): iterable
+    {
+        foreach (['en', 'ar'] as $locale) {
+            foreach (['empty', 'own', 'other', 'disappeared', 'became-own', 'changed', 'assigned'] as $scenario) {
+                yield "$locale $scenario" => [$locale, $scenario];
+            }
+        }
+    }
+
+    #[DataProvider('profileDesignations')]
+    public function testProfileDesignation(string $locale, string $scenario): void
+    {
+        $clinic = $this->clinicA;
+        $operator = $this->platformOperator();
+        $session = ['identity' => $this->prefix.'-operator@example.test', 'user_id' => $operator,
+            'last_check' => time(), 'global_mode' => true, 'cp_ui_locale' => $locale];
+        $path = "/controlplane/users/$this->target";
+        $manager = $this->systemRole('practice_manager');
+        $role = fn(int $user, int $role) => $this->db->table('clinic_users')
+            ->where(['clinic_id' => $clinic, 'user_id' => $user])->update(['role_id' => $role]);
+        $this->db->table('clinics')->where('id', $this->clinicB)->update(['name' => $this->prefix.'-a']);
+        $replace = !in_array($scenario, ['empty', 'own', 'assigned'], true);
+        if ($scenario === 'disappeared') {
+            $this->designateMember($this->actor);
+        } elseif ($replace || $scenario === 'own') {
+            $role($replace ? $this->actor : $this->target, $manager);
+        }
+        $page = $this->adminSurface($session, $path);
+        $form = "//form[@action='".base_url("$path/admin/designate")."'][.//input[@name='clinic_id' and @value='$clinic']]";
+        $hidden = ['clinic_id' => (string) $clinic, 'expected_admin_id' => $replace ? (string) $this->actor : ''];
+        $values = ['reason' => 'Profile designation'];
+        if ($replace) {
+            $values['previous_admin_action'] = 'keep_role';
+            self::assertSame(3, $page->query("$form//input[@type='radio' and @name='previous_admin_action']")->length);
+            self::assertStringContainsString($this->prefix.'-actor@example.test', $page->evaluate("string($form)"));
+        } else {
+            $hidden['previous_admin_action'] = 'demote_to_staff';
+        }
+        [$route, $fields] = $this->submission($page, $form, "$path/admin/designate", $values, $hidden);
+        if ($scenario === 'disappeared') {
+            $this->db->table('settings')->where(['clinic_id' => $clinic,
+                'setting_key' => ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN])->delete();
+        } elseif ($scenario === 'assigned') {
+            $this->designateMember($this->actor);
+        } elseif ($scenario === 'became-own' || $scenario === 'changed') {
+            $role($this->actor, $this->actorRole);
+            if ($scenario === 'changed') {
+                $this->member($clinic, $this->user('another'), $manager);
+            } else {
+                $role($this->target, $manager);
+            }
+        }
+        $reader = Database::connect('tests', false);
+        try {
+            $before = $this->adminSnapshot($reader, $operator);
+            $this->withSession($session)->withHeaders(['Cookie' => config('Security')->cookieName.'='.$fields[csrf_token()]])
+                ->post($route, $fields)->assertRedirect();
+            $after = $this->adminSnapshot($reader, $operator);
+            if (in_array($scenario, ['disappeared', 'became-own', 'changed', 'assigned'], true)) {
+                $key = $scenario === 'assigned' ? 'clinicAdminErrorExpectedAdminRequired' : 'clinicAdminCode_stale_state';
+                self::assertSame(lang('UI.'.$key, [], $locale), session()->getFlashdata('error'));
+                self::assertSame($before, $after);
+                return;
+            }
+            $action = $replace ? 'replace' : 'assign';
+            $code = $replace ? 'admin_replaced' : 'admin_assigned';
+            self::assertSame(lang('UI.clinicAdminCode_'.$code, [], $locale), session()->getFlashdata('success'));
+            $event = $this->assertAdminEvent($before, $after, $operator, 'clinic_'.$code,
+                "/controlplane/clinics/$clinic/admin/$action", 'POST');
+            $this->assertAdminMetadata($event, $this->target, $values['reason']);
+            if ($replace) {
+                self::assertSame([$this->actor, 'keep_role'], [$event['previous_user_id'], $event['previous_admin_action']]);
+            }
+            $this->assertAdministratorRows($before, $after, $this->target, [$this->target => $manager]);
+        } finally {
+            $reader->close();
+        }
+    }
+
     private function assertAdminEvent(array $before, array $after, int $operator, string $type, string $route, string $method): array
     {
         self::assertSame($before['accounts'], $after['accounts']);
