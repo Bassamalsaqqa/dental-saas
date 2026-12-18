@@ -10,6 +10,7 @@ return [
     'copyUnavailable' => 'Reopen the examination and try again.',
     'noticeAppointmentBooked' => 'Appointment created successfully',
     'noticeAppointmentDeleted' => 'Appointment deleted successfully',
+    'noticeClinicUnconfirmed' => 'We could not confirm the save. Check the clinic details and logo before trying again.',
     'noticeClinicSaved' => 'Clinic information updated successfully!',
     'noticeExamCompleted' => 'Examination completed successfully',
     'noticeExamCreated' => 'Examination created successfully',

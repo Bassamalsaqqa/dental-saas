@@ -10,6 +10,7 @@ return [
     'copyUnavailable' => 'افتح الفحص من جديد وحاول مرة أخرى.',
     'noticeAppointmentBooked' => 'تم حجز الموعد.',
     'noticeAppointmentDeleted' => 'تم حذف الموعد.',
+    'noticeClinicUnconfirmed' => 'تعذر تأكيد الحفظ. تحقق من بيانات العيادة والشعار قبل إعادة المحاولة.',
     'noticeClinicSaved' => 'تم حفظ بيانات العيادة.',
     'noticeExamCompleted' => 'تم إنهاء الفحص.',
     'noticeExamCreated' => 'تم حفظ الفحص.',

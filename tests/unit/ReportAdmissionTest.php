@@ -240,6 +240,94 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
         };
     }
 
+    public function testProfilePublicationAndLateFailure(): void
+    {
+        $db = $this->db;
+        $db->table('plans')->where('id',$this->plan)->update(['limits_json'=>'{"storage_gb":1}']);
+        $probe = \Config\Database::connect('tests',false);
+        $storage = new \App\Services\StorageService($db);
+        (new \ReflectionProperty($storage,'basePath'))->setValue($storage,$this->root);
+        $model = new class($db) extends \App\Models\SettingsModel {
+            public string $failure = '';
+            public function setSetting($key,$value,$type='string',$description=null) {
+                $result = parent::setSetting($key,$value,$type,$description);
+                if ($key !== 'clinic_logo_path') return $result;
+                return match ($this->failure) {
+                    'false' => false,
+                    'throw' => throw new \CodeIgniter\Exceptions\PageNotFoundException(),
+                    default => $result,
+                };
+            }
+        };
+        $profile = new \App\Services\ClinicProfileSave($db,$model,$storage);
+        $fields = ['clinic_name'=>'Before','clinic_address'=>'Clinic street','clinic_email'=>'test@example.test',
+            'clinic_phone'=>'1234567890','clinic_tagline'=>'','clinic_website'=>'','clinic_logo_path'=>'file/download/999'];
+        self::assertTrue($profile->save($this->clinic,$fields,$this->upload('old'),true));
+        $dir = $storage->exportDirectory($this->clinic);
+        $files = fn() => $probe->table('file_attachments')->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
+        $settings = fn() => $probe->table('settings')->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
+        $before = [$files(),$settings()];
+        $old = $before[0][0];
+        self::assertSame('file/download/'.$old['id'],$model->getSetting('clinic_logo_path'));
+        $fields['clinic_name'] = 'After';
+        foreach (['throw','false'] as $model->failure) {
+            self::assertFalse($profile->save($this->clinic,$fields,$this->upload('new'),false));
+            self::assertFalse($profile->save($this->clinic,$fields,null,true));
+            self::assertSame($before,[$files(),$settings()]);
+            self::assertCount(1,glob($dir.'/*'));
+            self::assertSame(hash('sha256','old'),hash_file('sha256',$storage->getAbsolutePath($old)));
+        }
+        $model->failure = '';
+        self::assertFalse($profile->save($this->otherClinic,$fields,null,true));
+        $db->table('plans')->where('id',$this->plan)->update(['limits_json'=>json_encode(['storage_gb'=>4/1073741824])]);
+        try {
+            $profile->save($this->clinic,$fields,$this->upload('new'),false);
+            self::fail('Quota denial expected');
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException) {
+            self::assertSame(1,$probe->table('plan_audits')->where('clinic_id',$this->clinic)->countAllResults());
+            self::assertSame($before,[$files(),$settings()]);
+        }
+        $db->table('plans')->where('id',$this->plan)->update(['limits_json'=>'{"storage_gb":1}']);
+        self::assertTrue($profile->save($this->clinic,$fields,$this->upload('new'),true));
+        self::assertNotNull($files()[0]['deleted_at']);
+        self::assertTrue($profile->save($this->clinic,$fields,null,true));
+        self::assertSame('',$model->getSetting('clinic_logo_path'));
+        self::assertNotNull($files()[1]['deleted_at']);
+        self::assertSame(6,(new \App\Models\FileAttachmentModel($probe))->getTotalSizeByClinic($this->clinic));
+        self::assertCount(2,glob($dir.'/*'));
+
+        $proxy = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $proxy->connID = $db->connID;
+        $proxy->method('__get')->willReturnCallback(fn($name) => $db->$name);
+        foreach (['transBegin','transStatus','query'] as $method) {
+            $proxy->method($method)->willReturnCallback(fn(...$args) => $db->$method(...$args));
+        }
+        $proxy->method('transRollback')->willReturnCallback(function () use ($db) {
+            self::assertTrue($db->transRollback());
+            return false;
+        });
+        $proxy->method('transCommit')->willReturnCallback(function () use ($db) {
+            self::assertTrue($db->transCommit());
+            throw new \RuntimeException('Acknowledgement lost');
+        });
+        $uncertain = new \App\Services\ClinicProfileSave($proxy,$model,$storage);
+        $model->failure = 'false';
+        self::assertFalse($uncertain->save($this->clinic,$fields,$this->upload('rollback'),false));
+        self::assertCount(2,$files());
+        self::assertCount(3,glob($dir.'/*'));
+        $model->failure = '';
+        self::assertFalse($uncertain->save($this->clinic,$fields,$this->upload('commit'),false));
+        self::assertSame('commit',file_get_contents($storage->getAbsolutePath($files()[2])));
+        self::assertSame('file/download/'.$files()[2]['id'],$model->getSetting('clinic_logo_path'));
+        $foreign = $files()[2];
+        $db->table('file_attachments')->where('id',$foreign['id'])->update(['clinic_id'=>$this->otherClinic]);
+        self::assertTrue($profile->save($this->clinic,$fields,null,true));
+        self::assertSame(1,$probe->table('file_attachments')->where([
+            'id'=>$foreign['id'],'clinic_id'=>$this->otherClinic,'deleted_at'=>null,
+        ])->countAllResults());
+        $probe->close();
+    }
+
     public function testUploadCapacityAndOwnership(): void
     {
         if (!function_exists('pcntl_fork')) self::markTestSkipped('Requires pcntl');

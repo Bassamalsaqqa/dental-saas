@@ -13,9 +13,9 @@ class StorageService
     protected $planGuard;
     private \CodeIgniter\Database\BaseConnection $exportDb;
 
-    public function __construct()
+    public function __construct(?BaseConnection $db = null)
     {
-        $this->exportDb = db_connect();
+        $this->exportDb = $db ?? db_connect();
         $this->attachmentModel = new FileAttachmentModel($this->exportDb);
         $this->basePath = WRITEPATH . 'uploads';
         $this->planGuard = new PlanGuard($this->exportDb);
@@ -104,11 +104,17 @@ class StorageService
         }
 
         // Enforce storage quota before persistence
-        $admission = $this->planGuard->assertQuota($clinicId, 'storage_gb', (int) $file->getSize(), [
-            'entity_type' => $entityType,
-            'entity_id' => $entityId,
-        ]);
-
+        try {
+            $admission = $this->planGuard->assertQuota($clinicId, 'storage_gb', (int) $file->getSize(), [
+                'entity_type' => $entityType,
+                'entity_id' => $entityId,
+            ]);
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $error) {
+            if (isset($options['onQuotaDenied'])) {
+                $options['onQuotaDenied']($error);
+            }
+            throw $error;
+        }
         if ($admission === false || ($admission['allowed'] ?? true) === false) {
             throw new \RuntimeException('Upload denied.');
         }
@@ -526,6 +532,18 @@ class StorageService
     public function getAbsolutePath($attachment)
     {
         return $this->basePath . DIRECTORY_SEPARATOR . $attachment['file_path'];
+    }
+
+    public function retireLogo(BaseConnection $db, int $clinic, int $id): void
+    {
+        $this->requireUploadOwner($db);
+        $logo = $this->attachmentModel->where('clinic_id', $clinic)->find($id);
+        if (!$logo || $logo['entity_type'] !== 'logo' || $logo['entity_id'] !== null || $logo['purpose'] !== null) {
+            return;
+        }
+        if (!$this->attachmentModel->delete($id) || $db->affectedRows() !== 1) {
+            throw new \RuntimeException('Logo retirement unconfirmed.');
+        }
     }
 
     /**

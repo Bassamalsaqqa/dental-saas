@@ -18,13 +18,15 @@ use App\Services\WhatsAppTriggerCatalog;
 class Settings extends BaseController
 {
     protected $settingsModel;
+    protected $profileDb;
     protected $settingsService;
     protected WhatsAppTriggerCatalog $whatsAppTriggerCatalog;
     protected WhatsAppTemplateRegistryService $whatsAppTemplateRegistry;
 
     public function __construct()
     {
-        $this->settingsModel = new SettingsModel();
+        $this->profileDb = db_connect();
+        $this->settingsModel = new SettingsModel($this->profileDb);
         $this->settingsService = service('settings');
         $this->whatsAppTriggerCatalog = new WhatsAppTriggerCatalog();
         $this->whatsAppTemplateRegistry = new WhatsAppTemplateRegistryService();
@@ -232,34 +234,26 @@ class Settings extends BaseController
             'clinic_tagline' => $this->request->getPost('clinic_tagline'),
         ];
 
-        // Handle Secure Logo Upload via StorageService
-        $logoFile = $this->request->getFile('clinic_logo');
-        $removeLogo = $this->request->getPost('clinic_logo_remove');
-        $storageService = service('storage');
+        $logo = $this->request->getFile('clinic_logo');
+        $upload = $logo && $logo->isValid() && !$logo->hasMoved() ? $logo : null;
+        log_message('info', 'Saving clinic settings: event=SETTINGS_CLINIC_SAVE clinic_id={clinic_id} keys={keys}', [
+            'clinic_id' => (int) $clinicId, 'keys' => implode(',', array_keys($settingsData)),
+        ]);
 
-        if ($logoFile && $logoFile->isValid() && !$logoFile->hasMoved()) {
-            $oldLogoPath = $this->settingsService->get('clinic_logo_path');
-            // Store new logo
-            $attachment = $storageService->store($logoFile, $clinicId, 'logo');
-            $settingsData['clinic_logo_path'] = 'file/download/' . $attachment['id'];
-            
-        } elseif ($removeLogo) {
-            $oldLogoPath = $this->settingsService->get('clinic_logo_path');
-            $settingsData['clinic_logo_path'] = '';
-        }
-
-        log_message('info', 'Saving clinic settings: event=SETTINGS_CLINIC_SAVE clinic_id={clinic_id} keys={keys}', ['clinic_id' => (int) $clinicId, 'keys' => implode(',', array_keys($settingsData))]);
-        
-        if ($this->saveSettings($settingsData)) {
-            // Keep the prior logo accessible through admission and settings failure.
-            if (!empty($oldLogoPath) && str_starts_with($oldLogoPath, 'file/download/')) {
-                $storageService->delete(substr($oldLogoPath, strlen('file/download/')), $clinicId);
+        try {
+            $profile = new \App\Services\ClinicProfileSave($this->profileDb, $this->settingsModel, new \App\Services\StorageService($this->profileDb));
+            $saved = $profile->save((int) $clinicId, $settingsData, $upload, (bool) $this->request->getPost('clinic_logo_remove'));
+            if ($saved) {
+                $this->settingsService->reloadSettings();
+                return redirect()->to('/settings')->with('success', lang('Studio.noticeClinicSaved'));
             }
-            $this->settingsService->reloadSettings();
-            return redirect()->to('/settings')->with('success', lang('Studio.noticeClinicSaved'));
-        } else {
-            return redirect()->back()->withInput()->with('error', 'Failed to update clinic information.');
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $denied) {
+            throw $denied;
+        } catch (\Throwable) {
+            // A failed acknowledgement or reload cannot establish whether the save committed.
         }
+        log_message('error', 'event=SETTINGS_CLINIC_UNCONFIRMED clinic_id={clinic_id}', ['clinic_id' => (int) $clinicId]);
+        return redirect()->to('/settings')->with('error', lang('Studio.noticeClinicUnconfirmed'));
     }
 
     public function updateSystem()

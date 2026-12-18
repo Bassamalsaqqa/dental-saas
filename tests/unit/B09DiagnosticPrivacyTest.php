@@ -609,6 +609,23 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
         // Settings::updateClinic()
         $this->clearCapturedLogs();
         $controller = new Settings();
+        $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $db->connID = new \stdClass();
+        $db->method('__get')->willReturnCallback(function ($name) use (&$depth) {
+            return $depth ?? 0;
+        });
+        $db->method('transStatus')->willReturn(true);
+        $db->expects(self::once())->method('transBegin')->willReturnCallback(function () use (&$depth) {
+            $depth = 1;
+            return true;
+        });
+        $db->expects(self::once())->method('transCommit')->willReturnCallback(function () use (&$depth) {
+            $depth = 0;
+            return true;
+        });
+        $db->expects(self::once())->method('query')->with(self::stringContains('FOR UPDATE'), [7])
+            ->willReturn(new class { public function getRow() { return (object) ['id' => 7]; } });
+        $this->setProtected($controller, Settings::class, 'profileDb', $db);
         $controllerModel = $this->createMock(SettingsModel::class);
         $controllerModel->expects($this->exactly(6))->method('setSetting')->willReturn(true);
         $this->setProtected($controller, Settings::class, 'settingsModel', $controllerModel);
