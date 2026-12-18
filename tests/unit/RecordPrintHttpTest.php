@@ -244,7 +244,67 @@ final class RecordPrintHttpTest extends \Tests\Support\PhaseBFixture
         foreach ($files as $file) $this->missing(fn() => $this->get('/file/download/'.$file['id']));
         $this->db->table('inventory_usage')->where('id',$this->usage)->update(['treatment_id'=>null]);
         $this->submit("/inventory/usage-print/$this->usage",bin2hex(random_bytes(16)))->assertStatus(200);
-        $this->get('/file/download/'.$this->files()[2]['id'])->assertStatus(200);
+        $standalone = '/file/download/'.$this->files()[2]['id'];
+        $this->get($standalone)->assertStatus(200);
+        $this->missing(fn() => $this->get('/file/download/'.$files[0]['id']));
+        $this->db->table('patients')->where('id',$this->patient)->update(['deleted_at'=>null]);
+        $this->db->table('inventory_usage')->where('id',$this->usage)->update(['treatment_id'=>$this->id]);
+        $this->missing(fn() => $this->get($standalone));
+    }
+
+    public function testOriginalLinkAndVerifiedArchive(): void
+    {
+        $usage = "/inventory/usage-print/$this->usage";
+        $treatment = "/treatment/$this->id/print";
+        $this->submit($usage,$u = bin2hex(random_bytes(16)))->assertStatus(200);
+        $this->submit($treatment,$t = bin2hex(random_bytes(16)))->assertStatus(200);
+        $this->withSession(session()->get());
+        [$a,$b] = $this->files();
+        $download = '/file/download/'.$a['id'];
+        $path = WRITEPATH.'uploads/'.$a['file_path'];
+        $bytes = file_get_contents($path);
+        self::assertSame(hash('sha256',$bytes),$a['file_hash']);
+        $this->get('/file/preview/'.$a['id'].'/thumbnail')->assertStatus(403);
+        $this->db->table('file_attachments')->where('id',$a['id'])->update(['entity_type'=>'inventory','purpose'=>' USAGE_PRINT ']);
+        $this->get($download)->assertStatus(200);
+        foreach ([substr($bytes,0,-1).'!',str_replace('record-v1','record-v0',$bytes),substr($bytes,strpos($bytes,"\n")+1)] as $index=>$bad) {
+            file_put_contents($path,$bad);
+            if ($index) $this->db->table('file_attachments')->where('id',$a['id'])->update([
+                'file_size'=>strlen($bad),'file_hash'=>hash('sha256',$bad),
+            ]);
+            $this->missing(fn() => $this->get($download));
+        }
+        file_put_contents($path,$bytes);
+        $this->db->table('file_attachments')->where('id',$a['id'])->update([
+            'file_size'=>strlen($bytes),'file_hash'=>$a['file_hash'],'entity_type'=>'inventory_usage','purpose'=>'usage_print',
+        ]);
+        $this->db->table('patients')->where('id',$this->patient)->update(['clinic_id'=>$this->otherClinic]);
+        $this->missing(fn() => $this->get($download));
+        $this->submit($usage,$u)->assertStatus(409);
+        $fresh = $this->submit($usage,$redacted = bin2hex(random_bytes(16)));
+        self::assertStringNotContainsString('Synthetic Patient',$fresh->response()->getBody());
+        $this->submit($usage,$redacted)->assertStatus(409);
+        $this->db->table('patients')->where('id',$this->patient)->update(['clinic_id'=>$this->clinic]);
+        $this->db->table('treatments')->insert(['clinic_id'=>$this->clinic,'patient_id'=>$this->patient,
+            'treatment_id'=>$this->prefix.'B','treatment_type'=>'filling','treatment_name'=>'Second',
+            'start_date'=>'2026-10-01','created_by'=>$this->actor]);
+        $second = $this->db->insertID();
+        $this->db->table('inventory_usage')->where('id',$this->usage)->update(['treatment_id'=>$second]);
+        $this->missing(fn() => $this->get($download));
+        $this->submit($usage,$u)->assertStatus(409);
+        $this->db->table('patients')->insert(['clinic_id'=>$this->clinic,'patient_id'=>$this->prefix.'B',
+            'first_name'=>'New','last_name'=>'Patient','gender'=>'other','status'=>'active','created_by'=>$this->actor]);
+        $this->db->table('treatments')->whereIn('id',[$this->id,$second])->update(['patient_id'=>$this->db->insertID()]);
+        $this->missing(fn() => $this->get($download));
+        $this->missing(fn() => $this->get('/file/download/'.$b['id']));
+        $this->submit($usage,$u)->assertStatus(409);
+        $this->submit("/treatments/$this->id/print",$t)->assertStatus(409);
+        foreach ([$usage,$treatment] as $index=>$url) {
+            $this->submit($url,bin2hex(random_bytes(16)))->assertStatus(200);
+            $this->get('/file/download/'.$this->files()[$index+2]['id'])->assertStatus(200);
+        }
+        self::assertSame($bytes,file_get_contents($path));
+        self::assertSame(4,(int)$this->db->table('plan_usage')->where('clinic_id',$this->clinic)->get()->getRow('metric_value'));
     }
 
     public function testReauthorizeReplayAndDownload(): void

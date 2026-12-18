@@ -2,6 +2,7 @@
 
 namespace App\Controllers;
 
+use App\Services\RecordPrintScope;
 use App\Models\FileAttachmentModel;
 use CodeIgniter\Exceptions\PageNotFoundException;
 use Config\Database;
@@ -88,9 +89,13 @@ class FileController extends BaseController
         $safeFileName = basename($attachment['original_name'] ?: 'file');
         $safeFileName = str_replace(["\r", "\n", '"'], '', $safeFileName);
 
-        if (\App\Services\ClinicalHtmlArchive::mandatory($attachment['entity_type'], (string) $attachment['purpose'])) {
+        if (isset($auth['record_scope']) || \App\Services\ClinicalHtmlArchive::mandatory($attachment['entity_type'], (string) $attachment['purpose'])) {
             try {
                 $bytes = (new \App\Services\ClinicalHtmlArchive($this->storageService))->verifiedBytes($attachment);
+                if (isset($auth['record_scope']) && (strlen($attachment['file_hash']) !== 64
+                    || !str_starts_with($bytes, $auth['record_scope']))) {
+                    throw new PageNotFoundException('File not found');
+                }
             } catch (\Throwable $error) {
                 throw new PageNotFoundException('File not found');
             }
@@ -366,13 +371,19 @@ class FileController extends BaseController
             throw new PageNotFoundException('File not found');
         }
 
-        // Historical usage prints can include patient identity. A fresh report can
-        // omit retired context, but stored bytes must never be rewritten or leaked.
-        if (in_array($entityType, ['inventory_usage', 'inventory'], true)
-            && strtolower(trim($purpose)) === 'usage_print' && $record['treatment_id'] !== null
-            && !(new \App\Models\InventoryUsageModel($db))->historyQuery($clinicId)
-                ->where('inventory_usage.id', $entityId)->where('patients.id IS NOT NULL')->countAllResults()) {
-            throw new PageNotFoundException('File not found');
+        $scope = null;
+        if (RecordPrintScope::applies($purpose)) {
+            if ($mode !== 'download') {
+                return $this->response->setStatusCode(403)->setBody('');
+            }
+            $source = in_array($entityType, ['inventory_usage', 'inventory'], true)
+                ? (new \App\Models\InventoryUsageModel($db))->historyQuery($clinicId)
+                    ->where('inventory_usage.id', $entityId)->get()->getRowArray()
+                : ($record ?? null);
+            $scope = RecordPrintScope::header($clinicId, $entityType, (int) $entityId, $purpose, $source ?? []);
+            if ($scope === null || $attachment['mime_type'] !== 'text/html') {
+                throw new PageNotFoundException('File not found');
+            }
         }
 
         // 8. Filesystem Confinement
@@ -418,6 +429,7 @@ class FileController extends BaseController
         }
 
         return [
+            'record_scope' => $scope,
             'attachment' => $attachment,
             'real_file_path' => $realFilePath,
             'user_id' => $userId,

@@ -918,7 +918,7 @@ class Treatment extends BaseController
 
         $html = view('treatment/print', ['treatment' => $treatment, 'clinic' => settings()->getClinicInfo()]);
         return $this->recordPrint($html, sprintf('treatment_%06d.html', $id), (int) $clinicId,
-            'treatment', (int) $id, 'treatment_print', "treatment/$id/print");
+            'treatment', (int) $id, 'treatment_print', "treatment/$id/print", $treatment);
     }
 
     private function recordInventoryUsage(int $clinicId, int $treatmentId): ?array

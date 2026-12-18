@@ -241,7 +241,7 @@ class StorageService
         if (!is_string($fileName) || $fileName === '' || strpbrk($fileName, "/\\\0") !== false) {
             throw new \RuntimeException('Invalid export name.');
         }
-        $fileHash = $clinical ? hash('sha256', $content) : md5($content);
+        $fileHash = ($clinical || RecordPrintScope::applies((string) $purpose)) ? hash('sha256', $content) : md5($content);
         $uniqueName = bin2hex(random_bytes(16)) . '_' . $fileName;
         $fullPath = $uploadPath . DIRECTORY_SEPARATOR . $uniqueName;
         if ($clinical) {

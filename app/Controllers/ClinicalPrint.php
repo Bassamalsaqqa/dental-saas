@@ -4,13 +4,14 @@ namespace App\Controllers;
 
 trait ClinicalPrint
 {
-    private function recordPrint(string $html, string $name, int $clinic, string $type, int $id, string $purpose, string $path)
+    private function recordPrint(string $html, string $name, int $clinic, string $type, int $id, string $purpose, string $path, array $record)
     {
         $action = $this->request->is('post') ? '' : view('components/print_preview', ['printAction' => $path]);
-        return $this->printDocument($html, $name, $clinic, $type, $id, $purpose, $action);
+        return $this->printDocument($html, $name, $clinic, $type, $id, $purpose, $action,
+            \App\Services\RecordPrintScope::header($clinic, $type, $id, $purpose, $record));
     }
 
-    private function printDocument(string $html, string $fileName, int $clinicId, string $entity, int $id, string $purpose, string $liveAction = '')
+    private function printDocument(string $html, string $fileName, int $clinicId, string $entity, int $id, string $purpose, string $liveAction = '', ?string $scope = null)
     {
         $response = $this->response->noCache()->setContentType('text/html');
         $live = $liveAction === '' ? $html : str_replace('</header>', '</header>' . $liveAction, $html);
@@ -25,10 +26,11 @@ trait ClinicalPrint
         }
         $claims = session()->get('clinical_print_requests') ?? [];
         $identity = "$clinicId:$entity:$id:$key";
-        if (in_array($purpose, ['treatment_print', 'usage_print'], true)) {
+        $recordPrint = \App\Services\RecordPrintScope::applies($purpose);
+        if ($recordPrint) {
             $identity = "record:$key";
-            $context = [$clinicId, (int) session('user_id'), $entity, $id, $purpose];
-            if (isset($claims[$identity]) && $claims[$identity] !== $context) {
+            $context = [$clinicId, (int) session('user_id'), $entity, $id, $purpose, $scope];
+            if (array_key_exists($identity, $claims) && ($scope === null || $claims[$identity] !== $context)) {
                 return $response->setStatusCode(409)->setBody('');
             }
         }
@@ -43,7 +45,9 @@ trait ClinicalPrint
             $claims[$identity] = $context ?? true;
             session()->set('clinical_print_requests', $claims);
             try {
-                $this->storageService->storeExport($html, $fileName, 'text/html', $clinicId, $entity, $id, $purpose);
+                if (!$recordPrint || $scope !== null) {
+                    $this->storageService->storeExport($scope . $html, $fileName, 'text/html', $clinicId, $entity, $id, $purpose);
+                }
             } catch (\Throwable $error) {
                 log_message('warning', 'Clinical print archive failed: event={event} id={id} exception={exception}', [
                     'event' => strtoupper($entity) . '_PRINT_EXPORT_' . ($error instanceof \CodeIgniter\Exceptions\PageNotFoundException ? 'BLOCKED' : 'FAILED'),

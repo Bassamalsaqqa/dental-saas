@@ -1248,7 +1248,7 @@ class Inventory extends BaseController
 
         $html = view('inventory/usage_print', ['usage' => $usage, 'clinic' => settings()->getClinicInfo()]);
         return $this->recordPrint($html, "inventory_usage_$id.html", (int) $clinicId,
-            'inventory_usage', (int) $id, 'usage_print', "inventory/usage-print/$id");
+            'inventory_usage', (int) $id, 'usage_print', "inventory/usage-print/$id", $usage);
     }
 
     public function getInventoryData()
