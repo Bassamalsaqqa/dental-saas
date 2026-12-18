@@ -928,11 +928,12 @@ class Patient extends BaseController
         $canCreateFinance = has_permission('finance', 'create');
         $canCreateTreatment = has_permission('treatments', 'create');
         $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb, $canViewFinance);
+        $historyLimit = 100;
         $historyPages = [];
         try {
             foreach (['timeline' => null, 'examinations' => 'examination', 'appointments' => 'appointment', 'treatments' => 'treatment'] as $section => $type) {
                 $historyPages[$section] = $historyService->keys(
-                    (int) $clinicId, (int) $id, 100,
+                    (int) $clinicId, (int) $id, $historyLimit,
                     $historyQuery['tab'] === $section ? $historyQuery['before'] : null,
                     $contractsEnabled, $attachmentsEnabled,
                     $this->getAttachmentCategoryOptions()['Dental Imaging'] ?? [], $type
@@ -986,7 +987,7 @@ class Patient extends BaseController
             'title' => 'Patient Details - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'clinic_today' => $clinicToday,
             'patient' => $patient,
-            'workspace_history' => ['query' => $historyQuery, 'pages' => $historyPages, 'rows' => $historyRows, 'summary' => $historySummary, 'same_day' => $historySameDay],
+            'workspace_history' => ['limit' => $historyLimit, 'query' => $historyQuery, 'pages' => $historyPages, 'rows' => $historyRows, 'summary' => $historySummary, 'same_day' => $historySameDay],
             'examinations' => $examinations,
             'appointments' => $appointments,
             'finances' => $finances,

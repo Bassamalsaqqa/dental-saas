@@ -775,8 +775,9 @@ if (isset($workspace_history)) {
         $context = array_replace($workspaceContext, $workspace_history['rows'][$section]);
         $workspaceHistoryPages[$section] = \App\Services\PatientWorkspaceTimelinePresenter::page(
             $context, $candidatePage['items'], $candidatePage['next'],
-            $historyFilter['q'], $historyFilter['start'], $historyFilter['end'], 100, $section !== 'timeline'
+            $historyFilter['q'], $historyFilter['start'], $historyFilter['end'], $workspace_history['limit'], $section !== 'timeline'
         );
+        $workspaceHistoryPages[$section]['limit'] = $workspace_history['limit'];
         $parameters = ['tab' => $section];
         foreach (['q' => 'history_q', 'start' => 'history_start', 'end' => 'history_end'] as $key => $parameter) {
             if ($historyFilter[$key] !== null && $historyFilter[$key] !== '') { $parameters[$parameter] = $historyFilter[$key]; }

@@ -1,6 +1,6 @@
 <?php if (is_array($history_page ?? null) && is_array($history_navigation ?? null)): ?>
 <nav  aria-label="<?= esc(lang('UI.patientHistory')) ?>">
-    <p><?= esc(lang('PatientHistory.page')) ?></p>
+    <p><?= esc(lang('PatientHistory.page', [$history_page['limit']])) ?></p>
     <?php if (empty($history_page['items'])): ?><p><?= esc(lang('PatientHistory.none')) ?></p><?php endif; ?>
     <p><?= esc(lang(!empty($history_navigation['next']) ? 'PatientHistory.unfinished' : 'PatientHistory.complete')) ?></p>
     <div >
