@@ -8,6 +8,12 @@
 - Follow-up standalone DiagnosticSources.php passed an exact two-literal event check for processCreateClinic and rejected an in-memory reason context. The general scan cannot follow preg_match output into the reason code. No production or audit changes.
 - Indirect evidence remains in email and WhatsApp driver results, notification failure details and tenant job audit completion. Operator surfaces separately include CLI pruning, job, recovery and sync errors, Control Plane operations details, subscription errors and web finance responses. No history, evidence or response edits. Next trace synthetic driver failure reasons through attempt persistence and operator presentation, documenting access and retention before changing any contract.
 
+### ADM-02 · Exact named permissions · December 18
+
+- The initial lookup now checks returned module and action exactly. Named defaults resolve all IDs before granting for that role. Named replacement rejects a mismatch before replacement. Wildcard, explicit zero, absent-row behavior, competing insert classification, runtime aliases and authorization are unchanged. No rename, repair or backfill. This does not make full sync atomic across roles.
+- PermissionSyncServiceTest without project bootstrap passed 19 tests / 105 assertions using pure doubles. Covered module and action case mismatches, missing/extra status, exact no-op, named grant and replacement refusal, unchanged denial and false timeout with zero rereads. No database, real permission sync, initialization or live collation experiment. Next retain the Owner decision gate for intentionally removed defaults.
+- Across the clinical and two follow-up scopes, 16 PHP lints, browser script syntax, standalone diagnostic source checks, SaaS guardrails and diff checks passed. No push or deployment.
+
 ### ADM-02 · Permission insert failure classification · December 18
 
 - e765d48c keeps the existing model API and adds a sync-specific path that reads the insert error before any confirmation query. Explicit competing existence and thrown or returned 1062 require exact identifier confirmation. Nonduplicate failures stop, including false 1205 with an exact competing row and zero rereads. Database-free PermissionSyncServiceTest without project bootstrap passed 16 tests / 58 assertions using model doubles. No real sync, initialization, policy change or live concurrency verification. Next resolve the existing Owner decision on intentionally removed defaults before changing grant behavior.

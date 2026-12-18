@@ -86,15 +86,29 @@ class PermissionSyncService
             return;
         }
 
+        $ids = [];
         foreach ($permissions as $module => $actions) {
             foreach ($actions as $action) {
-                $permission = $this->permissionModel->getByModuleAction($module, $action);
+                $permission = $this->exactPermission($module, $action);
                 if (!$permission) {
                     throw new \RuntimeException("Missing permission {$module}.{$action}.");
                 }
-                $this->ensureDefault($roleId, $permission['id']);
+                $ids[] = $permission['id'];
             }
         }
+        foreach ($ids as $id) {
+            $this->ensureDefault($roleId, $id);
+        }
+    }
+
+    // SQL collation can match a different identifier. Never use its ID for a named grant.
+    private function exactPermission(string $module, string $action): ?array
+    {
+        $row = $this->permissionModel->getByModuleAction($module, $action);
+        if ($row && (($row['module'] ?? null) !== $module || ($row['action'] ?? null) !== $action)) {
+            throw new \RuntimeException("Permission identifier mismatch for {$module}.{$action}.");
+        }
+        return $row ?: null;
     }
 
     private function ensureDefault(int $roleId, int $permissionId): void
@@ -141,7 +155,7 @@ class PermissionSyncService
     {
         $count = 0;
         foreach ($permissions as $action => $name) {
-            if ($this->permissionModel->exists($module, $action)) {
+            if ($this->exactPermission($module, $action)) {
                 continue;
             }
             try {
@@ -186,7 +200,7 @@ class PermissionSyncService
             // Specific permissions
             foreach ($permissions as $module => $actions) {
                 foreach ($actions as $action) {
-                    $permission = $this->permissionModel->getByModuleAction($module, $action);
+                    $permission = $this->exactPermission($module, $action);
                     if ($permission) {
                         $permissionIds[] = $permission['id'];
                     }

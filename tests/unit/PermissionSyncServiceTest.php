@@ -30,6 +30,11 @@ final class PermissionSyncServiceTest extends TestCase
         $this->links = new MemoryAssignments();
         $this->roles = new MemoryRoles($this->links);
         $this->service = new class($this->permissions, $this->roles) extends PermissionSyncService {
+            public function assignNamed(array $permissions): void
+            {
+                $this->assignPermissionsToRole(2, $permissions);
+            }
+
             public function __construct($permissions, $roles)
             {
                 $this->permissionModel = $permissions;
@@ -59,6 +64,48 @@ final class PermissionSyncServiceTest extends TestCase
         self::assertSame(['permissions_synced'=>0, 'roles_synced'=>0, 'admin_assigned'=>0], $this->service->fullSync());
         self::assertSame($writes, $this->links->writes);
         self::assertSame(0, $this->roles->updates);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['action','VIEW','dashboard.VIEW'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['module','DASHBOARD','DASHBOARD.view'])]
+    public function testCollationMatchCannotSupplyNamedPermission(string $field, string $value, string $extra): void
+    {
+        $this->service->syncPermissions();
+        $id = $this->permissions->rows['dashboard.view']['id'];
+        $this->links->rows = [2 => [$id => '0']];
+        $this->permissions->rows['dashboard.view'][$field] = $value;
+        $before = $this->permissions->rows;
+        $named = ['patients'=>['view'],'dashboard'=>['view']];
+        foreach ([
+            fn () => $this->service->syncModulePermissions('dashboard',['view'=>'View']),
+            fn () => $this->service->syncPermissions(),
+            fn () => $this->service->assignNamed($named),
+            fn () => $this->service->updateRolePermissions('practice_manager',$named),
+        ] as $attempt) {
+            try {
+                $attempt();
+                self::fail('Collation-equivalent identifier accepted');
+            } catch (\RuntimeException $error) {
+                self::assertSame('Permission identifier mismatch for dashboard.view.', $error->getMessage());
+            }
+            self::assertSame($before, $this->permissions->rows);
+            self::assertSame([2 => [$id => '0']], $this->links->rows);
+            self::assertSame(0, $this->links->writes);
+            self::assertSame(0, $this->roles->replacements);
+        }
+        $status = $this->service->getSyncStatus();
+        self::assertSame(['dashboard.view'], $status['missing_permissions']);
+        self::assertSame([$extra], $status['extra_permissions']);
+    }
+
+    public function testExactExistingPermissionAndDeniedDefaultAreNoOps(): void
+    {
+        $this->permissions->rows['dashboard.view'] = ['module'=>'dashboard','action'=>'view','id'=>12];
+        $this->links->rows = [2=>[12=>0]];
+        self::assertSame(0, $this->service->syncModulePermissions('dashboard',['view'=>'View']));
+        $this->service->assignNamed(['dashboard'=>['view']]);
+        self::assertSame([2=>[12=>0]], $this->links->rows);
+        self::assertSame(0, $this->links->writes);
     }
 
     public function testConcurrentPermissionIsExistingOnlyOnExactReread(): void
@@ -194,7 +241,7 @@ final class MemoryPermissions extends PermissionModel
     public string $race = '';
 
     public int $rereads = 0;
-    private int $checks = 0;
+    private array $lookups = [];
 
     public function __construct() { $this->db = $this; }
 
@@ -205,7 +252,7 @@ final class MemoryPermissions extends PermissionModel
 
     public function exists($module, $action)
     {
-        if (++$this->checks === 2 && $this->race === 'existing') {
+        if ($this->race === 'existing') {
             $this->rows["$module.$action"] = compact('module', 'action') + ['id'=>1];
         }
         return isset($this->rows["$module.$action"]);
@@ -213,7 +260,10 @@ final class MemoryPermissions extends PermissionModel
 
     public function getByModuleAction($module, $action)
     {
-        $this->rereads++;
+        if (isset($this->lookups["$module.$action"])) {
+            $this->rereads++;
+        }
+        $this->lookups["$module.$action"] = true;
         return $this->rows["$module.$action"] ?? null;
     }
 
@@ -244,6 +294,14 @@ final class MemoryPermissions extends PermissionModel
 
 final class MemoryRoles extends RoleModel
 {
+    public int $replacements = 0;
+
+    public function assignPermissions($roleId, $permissions)
+    {
+        $this->replacements++;
+        return true;
+    }
+
     public int $updates = 0;
     public string $failure = '';
     public array $rows = [];
