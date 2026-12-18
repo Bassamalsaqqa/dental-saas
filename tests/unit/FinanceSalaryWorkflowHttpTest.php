@@ -230,6 +230,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertCount(1, $after[1]);
         $bill = $after[0][0];
         $receipt = $after[1][0];
+        self::assertSame('USD', $bill['currency']);
+        self::assertSame('USD', $receipt['currency']);
         self::assertSame(['3.456789','345.68','4.13','341.55'],
             [$bill['exchange_rate'],$bill['total_amount'],$bill['amount_paid'],$bill['balance_due']]);
         self::assertSame([$id,'3.456789','4.13','1.19'],
@@ -3776,15 +3778,20 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->where('clinic_id', $this->clinic)
             ->orderBy('id')->get()->getResultArray(), ['finances','provider_payouts','provider_payout_payments',
                 'activity_logs','clinical_charge_lines','finance_payments','finance_settlement_requests']);
-        $process = proc_open(['node','tests/regression/provider-live/browser.cjs'],
-            [['pipe','r'],['pipe','w'],STDERR], $pipes, ROOTPATH,
-            array_intersect_key(getenv(), array_flip(['HOME','TMPDIR','PATH','NODE_PATH','PLAYWRIGHT_BROWSERS_PATH','DENTA_LIVE'])));
+        require_once dirname(__DIR__).'/regression/provider-live/Bridge.php';
+        $steps = ['start',
+            'reject','reject','interrupt', 'reject','reject','studioInterrupt',
+            'reject','reject','drawerMethod','reject', 'reject','reject','date',
+            'reject','paymentOff', 'reject','splitOff', 'reject','reject','studioMethod',
+            'reject','reject', 'reject','reject'];
+        $before = [];
         try {
-            fwrite($pipes[0], json_encode(compact('locale','width','password','line','manual','alternate') +
-                ['patient'=>$this->patient,'email'=>$this->email,'csrf'=>config('Security')->tokenName])."\n");
-            while (($step = fgets($pipes[1])) !== false) {
+            ProviderBridge::run(['node','tests/regression/provider-live/browser.cjs'], ROOTPATH,
+                compact('locale','width','password','line','manual','alternate') + [
+                    'patient'=>$this->patient,'email'=>$this->email,'csrf'=>config('Security')->tokenName,
+                    'csrfCookie'=>config('Security')->cookieName,
+                ], $steps, function (string $step) use ($snapshot, &$before, $line, $manual): array {
                 $reply = [];
-                $step = trim($step);
                 $after = $snapshot();
                 if ($step === 'start') {
                     $before = $after;
@@ -3832,15 +3839,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                     self::assertSame($before[6], $after[6]);
                     $before = $after;
                 }
-                fwrite($pipes[0], json_encode($reply)."\n");
-            }
+                return $reply;
+            });
         } finally {
-            fclose($pipes[0]);
-            fclose($pipes[1]);
-            $exit = proc_close($process);
             $reader->close();
         }
-        self::assertSame(0, $exit);
     }
 
     public static function recoveryBrowsers(): iterable

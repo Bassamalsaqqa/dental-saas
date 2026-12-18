@@ -12,15 +12,16 @@ async function verify(step) {
 }
 
 (async () => {
-    const {locale,width,password,email,patient,alternate,line,manual,csrf} = JSON.parse((await input.next()).value);
+    const {locale,width,password,email,patient,alternate,line,manual,csrf,csrfCookie} = JSON.parse((await input.next()).value);
     const browser = await require('playwright').chromium.launch({chromiumSandbox:true});
     try {
         const page = await browser.newPage({viewport:{width,height:900},serviceWorkers:'block'});
         page.setDefaultTimeout(60000);
-        await page.route('**/*', route => {
+        await page.context().route('**/*', route => {
             const url = new URL(route.request().url());
             if (url.origin === origin) return route.continue();
-            const asset = map[url.href];
+            if (route.request().isNavigationRequest()) return route.abort();
+            const asset = Object.hasOwn(map,url.href) && map[url.href];
             if (asset) return route.fulfill({path:path.join(cache,'static-cache',path.basename(asset))});
             return route.abort();
         });
@@ -62,8 +63,9 @@ async function verify(step) {
                 provider_split_mode:['fixed','fixed'],provider_split_value:['12','9'],provider_mark_paid_now:['0',method?'0':'1'],
                 provider_paid_amount:['','5.25'],provider_paid_method:['cash',method?'car':'card'],provider_paid_date:['','2026-04-30']};
             async function send(data, step) {
+                const cookies = await page.context().cookies(origin+'/finance/store');
                 const [response,request] = await Promise.all([page.waitForNavigation(),
-                    page.waitForRequest(r=>r.method()==='POST' && r.url()===origin+'/finance/store'),
+                    page.waitForRequest(r=>r.isNavigationRequest() && r.frame()===page.mainFrame() && r.method()==='POST' && r.url()===origin+'/finance/store'),
                     step ? recovery.serialize(page,locale,step,true,lineId) : page.evaluate(({data,csrf})=>{
                         const form = document.createElement('form');
                         form.method='post';
@@ -84,10 +86,38 @@ async function verify(step) {
                         form.requestSubmit();
                     },{data,csrf})]);
                 assert.equal(response.status(),200);
-                assert([302,303].includes((await request.response()).status()));
+                const redirect = await request.response();
+                assert([302,303].includes(redirect.status()));
+                const location = await redirect.headerValue('location');
+                assert(location);
+                const destination = new URL(location,request.url());
+                assert.equal(destination.origin,origin);
+                const final = response.request();
+                assert(final.redirectedFrom()===request && request.redirectedTo()===final);
+                assert(final.isNavigationRequest() && final.frame()===page.mainFrame() && final.method()==='GET');
+                assert.equal(page.url(),destination.href);
+                destination.hash='';
+                assert.equal(response.url(),destination.href);
                 const sent = await new Response(request.postDataBuffer(),{headers:request.headers()}).formData();
-                assert(sent.get(csrf));
-                assert((await request.allHeaders()).cookie.includes('ci_session_saas='));
+                const wire = (await request.headerValue('cookie') || '').split(/;\s*/);
+                for (const name of ['ci_session_saas',csrfCookie]) {
+                    const matches = cookies.filter(c=>c.name===name);
+                    assert(matches.length===1 && matches[0].value && wire.includes(name+'='+matches[0].value));
+                }
+                const token = sent.get(csrf);
+                assert(sent.getAll(csrf).length===1 && /^[a-f0-9]{64}$/.test(token));
+                const bytes = Buffer.from(token,'hex');
+                for (let i=0;i<16;i++) bytes[i] ^= bytes[i+16];
+                assert(bytes.subarray(0,16).toString('hex')===cookies.find(c=>c.name===csrfCookie).value);
+                if (!step || step==='interrupt' || step==='paymentInterrupt') {
+                    assert.equal(destination.pathname, new URL(url,origin).pathname);
+                }
+                if (data?.provider_paid_method[1]==='car' && data.provider_mark_paid_now[1]==='1') {
+                    assert.deepEqual(sent.getAll('provider_paid_method[]'),['cash','car']);
+                    assert.deepEqual(sent.getAll('provider_mark_paid_now[]'),['0','1']);
+                    assert.equal(await redirect.headerValue('x-provider-conflict'),'1');
+                    assert.equal(await page.locator('[name=provider_recovery_pending]').count(),0);
+                }
                 return sent;
             }
             if (method) {
@@ -119,11 +149,13 @@ async function verify(step) {
                 continue;
             }
             if (clinical || scenario==='date') {
+                const pending = await form.locator('[name=provider_recovery_pending]').inputValue();
+                assert(pending);
                 const partial = await send(null,clinical?'interrupt':'paymentInterrupt');
                 if (clinical) assert.equal(partial.get('clinical_charge_line_ids[]'),String(lineId));
                 else assert.equal(partial.get('amount_original'),'100');
-                assert(partial.get('provider_recovery_pending'));
-                assert(![...partial.keys()].some(k=>k.startsWith('provider_type')));
+                assert.deepEqual([...partial.keys()].filter(k=>k.startsWith('provider_')),['provider_recovery_pending']);
+                assert(partial.get('provider_recovery_pending')===pending);
                 await verify('reject');
             }
             const sent = await send(null,clinical?'retry':scenario);
@@ -134,6 +166,7 @@ async function verify(step) {
                 assert.equal(sent.get('provider_paid_date[1]'),scenario.endsWith('Off')?null:'2026-04-30');
             }
             const saved = await verify(scenario);
+            assert(['/patient/'+patient,'/finance/'+saved.bill].includes(new URL(page.url()).pathname));
             if (scenario==='drawerMethod') {
                 await page.goto(origin+'/finance/'+saved.bill+'/edit');
                 const ids = await page.locator('form:has([data-provider-version])').evaluate(form=>
@@ -147,4 +180,5 @@ async function verify(step) {
         await browser.close();
         process.stdin.destroy();
     }
+    console.log('done');
 })().catch(e=>{console.error(e);process.exitCode=1;process.stdin.destroy()});
