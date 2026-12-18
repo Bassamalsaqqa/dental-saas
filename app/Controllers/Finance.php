@@ -134,6 +134,10 @@ class Finance extends BaseController
         try {
             $clinic=(int)session('active_clinic_id');$actor=$this->resolveActorUserId();
             if($clinic<=0||$actor<=0)return $this->response->setStatusCode(403)->setJSON(['success'=>false,'error'=>'TENANT_CONTEXT_REQUIRED']);
+            if (in_array($this->request->getGet('operation'), ['provider_mark_paid', 'provider_payment'], true)
+                && !$this->payoutImpersonationAllowed()) {
+                return $this->response->setHeader('Cache-Control', 'private, no-store')->setStatusCode(403)->setJSON(['success'=>false]);
+            }
             $targets=explode(',',(string)$this->request->getGet('targets'));
             $context=$this->settlementRequests()->issue($clinic,$actor,(string)$this->request->getGet('operation'),$targets);
             return $this->response->setHeader('Cache-Control','no-store, private')->setJSON(['success'=>true,'context'=>$context]);
@@ -3242,6 +3246,9 @@ class Finance extends BaseController
     public function providerPayouts()
     {
         $clinicId = session()->get('active_clinic_id');
+        if (!$this->payoutImpersonationAllowed()) {
+            return $this->response->setHeader('Cache-Control', 'private, no-store')->setStatusCode(403);
+        }
         if (!$clinicId) {
             return redirect()->to('/clinic/select');
         }
@@ -3266,8 +3273,13 @@ class Finance extends BaseController
     {
         try {
             $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
+            if (!$clinicId || !$this->payoutImpersonationAllowed()) {
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
+            }
+
+            $pageScope = $this->request->getPost('scope');
+            if ($pageScope !== null && $pageScope !== $this->payoutReviewScope()) {
+                return $this->response->setStatusCode(403)->setJSON(['success' => false]);
             }
 
             $draw = intval($this->request->getPost('draw') ?? 1);
@@ -3338,7 +3350,7 @@ class Finance extends BaseController
     {
         try {
             $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
+            if (!$clinicId || !$this->payoutImpersonationAllowed()) {
                 return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
@@ -3405,7 +3417,7 @@ class Finance extends BaseController
     {
         try {
             $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
+            if (!$clinicId || !$this->payoutImpersonationAllowed()) {
                 return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
@@ -5122,13 +5134,29 @@ class Finance extends BaseController
         return null;
     }
 
+    private function payoutImpersonationAllowed(): bool
+    {
+        $clinic = (int) session('active_clinic_id');
+        $target = (int) session('impersonated_clinic_id');
+        if (session('global_mode') === true) {
+            return false;
+        }
+        if (session('is_impersonating') !== true) {
+            return $target === 0;
+        }
+        $this->initPermissionService();
+        return $clinic > 0 && $target === $clinic
+            && $this->permissionService->isSuperAdmin($this->resolveActorUserId())
+            && (new \App\Models\ClinicModel($this->db))->where('status', 'active')->find($clinic);
+    }
+
     private function payoutReviewScope(): ?string
     {
         $actor = $this->resolveActorUserId();
         $clinic = (int) session('active_clinic_id');
         $impersonating = session('is_impersonating') === true;
         $target = (int) session('impersonated_clinic_id');
-        if (!$actor || !$clinic || session('global_mode') === true || $target !== ($impersonating ? $clinic : 0)
+        if (!$actor || !$clinic || !$this->payoutImpersonationAllowed()
             || !$this->hasActorPermission('finance', 'edit') || !$this->hasActorPermission('finance', 'view')) {
             return null;
         }
@@ -5143,6 +5171,14 @@ class Finance extends BaseController
         $seed = session('payout_review_seed') ?? bin2hex(random_bytes(32));
         session()->set('payout_review_seed', $seed);
         return hash_hmac('sha256', implode('/', [$actor, $clinic, $membership, $target]), $seed);
+    }
+
+    public function validatePayoutReviewScope()
+    {
+        $this->response->setHeader('Cache-Control', 'private, no-store');
+        $scope = $this->payoutReviewScope();
+        $valid = $scope !== null && $scope === $this->request->getPost('scope');
+        return $this->response->setStatusCode($valid ? 200 : 404)->setJSON(['success' => $valid]);
     }
 
     private function payoutReviewRecord(int $id): ?array

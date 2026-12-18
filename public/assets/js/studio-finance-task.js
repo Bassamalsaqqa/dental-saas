@@ -241,7 +241,9 @@
       modal.classList.add('hidden');
       if (!document.querySelector('dialog[data-finance-modal-root][open]')) document.body.classList.remove('overflow-hidden');
       const opener = state(modal.querySelector('form')).opener;
-      if (opener?.isConnected) requestAnimationFrame(() => opener.focus());
+      if (opener?.isConnected) requestAnimationFrame(() => {
+        if (modal.dataset.moneyMode !== 'payouts' || document.activeElement === document.body) opener.focus();
+      });
     });
   }
   document.querySelectorAll('dialog[data-finance-modal-root]').forEach(bindModal);
