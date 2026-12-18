@@ -166,7 +166,7 @@ def copy_data(source, data):
 
 
 @contextlib.contextmanager
-def profile(n):
+def profile(n, workload="legacy"):
     capacity()
     src = Path.home()/'.denta-dec12-perf-profile-cSjbt1dM'
     base = Path(os.environ['MARIADB_BASE']).resolve(strict=True)
@@ -176,7 +176,7 @@ def profile(n):
     data = w/'data'
     try:
         env = dict(cfg, HOME=str(w), TMPDIR=str(w), PATH=os.environ['PATH'], DENTA_LIVE=str(w),
-                   CI_ENVIRONMENT='testing', WRITEPATH=str(w/'runtime'), PERF_SIZE=str(n),
+                   CI_ENVIRONMENT='testing', WRITEPATH=str(w/'runtime'), PERF_SIZE=str(n), PERF_WORKLOAD=workload,
                    PERF_KEY=secrets.token_hex(), PERF_PASSWORD=secrets.token_hex(18))
         env.update({'session.savePath': str(w/'runtime/session'), 'database.tests.port': '3307',
                     'app.baseURL': 'http://127.0.0.1:57591/'})

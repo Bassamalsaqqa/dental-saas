@@ -22,6 +22,10 @@ $tables = [
     'suppliers'=>'clinic_id name is_active', 'finances'=>'clinic_id', 'provider_payouts'=>'clinic_id',
     'finance_payments'=>'clinic_id', 'provider_payout_payments'=>'clinic_id',
 ];
+$mixed = getenv('PERF_WORKLOAD') === 'mixed-v1';
+if ($mixed) {
+    require __DIR__.'/mixed.php';
+}
 foreach ($tables as $table=>$fields) {
     need(!array_diff(explode(' ', $fields), $db->getFieldNames($table)));
 }
@@ -39,6 +43,12 @@ if ($path === '/fixture') {
         need($db->table($table)->insert($values));
         return (int)$db->insertID();
     };
+    if ($mixed) {
+        $doctor = (int)$db->table('roles')->where(['clinic_id'=>null,'slug'=>'doctor','is_active'=>1,'is_system'=>1])->get()->getRow('id');
+        need($doctor > 0 && min($permissions) > 0 && count(array_unique($permissions)) === 4);
+        need(!$db->table('users')->whereIn('email',['perf_staff@example.test','perf_operator@example.test'])->countAllResults());
+        need(!$db->table('clinics')->whereIn('slug',['perf_main','perf_foreign'])->countAllResults());
+    }
     need($db->transBegin());
     $plan = $insert('plans', ['name'=>'Perf synthetic','status'=>'active','limits_json'=>'{}','features_json'=>'{}']);
     $ids = [];
@@ -65,7 +75,7 @@ if ($path === '/fixture') {
         $patients = $suppliers = [];
         for ($i=$start; $i<$start+100; $i++) {
             $patients[] = $common+['clinic_id'=>$clinic,'patient_id'=>"PERFP$i",'first_name'=>'Synthetic','last_name'=>"Focus$i"];
-            $suppliers[] = ['clinic_id'=>$clinic,'name'=>sprintf('Partner%05d',$n-1-$i),'is_active'=>1];
+            $suppliers[] = ['clinic_id'=>$clinic,'name'=>sprintf($mixed ? 'Partner%05d Supplier' : 'Partner%05d',$n-1-$i),'is_active'=>1];
         }
         need($db->table('patients')->insertBatch($patients) === 100);
         need($db->table('suppliers')->insertBatch($suppliers) === 100);
@@ -79,18 +89,46 @@ if ($path === '/fixture') {
             'appointment_time'=>'09:00:00','duration'=>30,'appointment_type'=>'consultation','status'=>'completed','notes'=>"VisitPerf$i"];
     }
     need($db->table('appointments')->insertBatch($history) === $visits);
+    if ($mixed) {
+        seedMixed($db,$insert,$ids,$actor,$doctor,$n,$dir);
+    }
     need($db->transStatus() && $db->transCommit());
     file_put_contents($dir.'/ids', json_encode(compact('ids','focus','other')));
 } else {
     ['ids'=>$ids,'focus'=>$focus,'other'=>$other] = json_decode(file_get_contents($dir.'/ids'), true);
 }
 $hashes = $counts = [];
-foreach (['patients'=>$n,'suppliers'=>$n,'appointments'=>$visits,'finances'=>0,'provider_payouts'=>0,
-    'finance_payments'=>0,'provider_payout_payments'=>0] as $table=>$expected) {
+$expected = ['patients'=>[$n,1],'suppliers'=>[$n,1],'appointments'=>[$visits,0],
+    'finances'=>$mixed?[2*$n,2]:[0,0],'provider_payouts'=>$mixed?[$n,1]:[0,0],
+    'finance_payments'=>[0,0],'provider_payout_payments'=>[0,0]];
+if ($mixed) {
+    $expected += ['settings'=>[1,1],'clinic_users'=>[2,0],'users'=>[1,0],'activity_logs'=>[0,0],
+        'inventory'=>[0,0],'inventory_supplier_links'=>[0,0]];
+}
+foreach ($expected as $table=>$pair) {
     foreach ($ids as $index=>$cid) {
-        $rows = $db->table($table)->where('clinic_id',$cid)->orderBy('id')->get()->getResultArray();
+        $query = $db->table($table);
+        if ($table === 'users') {
+            $query->whereIn('id',$db->table('provider_payouts')->select('provider_user_id')->where('clinic_id',$cid));
+        } else {
+            $query->where('clinic_id',$cid);
+        }
+        if ($table === 'activity_logs') {
+            $query->where('entity_type','finance');
+        }
+        $rows = $query->orderBy('id')->get()->getResultArray();
         $counts[$table][] = count($rows);
-        need(count($rows) === ($index ? (int)in_array($table,['patients','suppliers'],true) : $expected));
+        need(count($rows) === $pair[$index]);
+        if ($table === 'settings') {
+            need($rows[0]['setting_key'] === 'currency' && $rows[0]['setting_value'] === 'ILS'
+                && $rows[0]['updated_at'] === '2026-01-01 00:00:00');
+        }
+        if ($mixed && $table === 'finances') {
+            foreach ($rows as $row) {
+                need($row['currency'] === 'ILS' && $row['created_at'] === '2026-10-25 10:00:00'
+                    && $row['payment_status'] === 'pending' && (float)$row['total_amount'] === 100.0);
+            }
+        }
         $hashes[$table][] = hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR));
         unset($rows);
     }

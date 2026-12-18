@@ -26,3 +26,11 @@ Each fresh copy has a new operator with view grants for patients, appointments, 
 Each uncompressed loopback request uses a new TCP connection. Cold starts a fresh PHP process before timing, reusing the authenticated private file session and running database. Warm continues on the last worker after one discarded same-route prime. No OS or database cache flush. Route order is patient default, timeline, providers shell, then directory POST with length 100. Login, probes, priming and process startup are excluded.
 
 Summary arrays give median, nearest-rank p95 (29th of 30) and maximum over successful samples. Time units are milliseconds. Client wall covers request through body read. TTFB uses a one-byte socket peek. Bytes count body only. Guard includes router bootstrap and copy verification through DBQuery hook registration. App runs from there to the PHP shutdown callback. Query time sums reported CI DBQuery durations, errors count events reporting errors. Neither covers guard queries or direct driver calls. Peak allocated PHP bytes include bootstrap. Shared host scheduling and file caches can affect results. No browser, compressed transfer, mobile, field or production inference.
+
+## F17 mixed-v1
+
+Use `python3 -B collect.py --mixed-v1 NEW_DIRECTORY` then the same command with the existing directory and trailing `--summary`. Only complete.json authorizes reporting. Use identical harness bytes and donor for subsequent candidates. Run `python3 -B -m unittest test_collect test_mixed` offline first.
+
+This separate synthetic workload adds one pending ILS 100 expense per supplier and one pending ILS 100 patient invoice per clinical identity with an unpaid fixed 20 share and 80 clinic share. Each size has N suppliers alternating with one staff doctor and N−1 guest snapshots. The excluded clinic has a supplier and guest with equivalent documents. A single earlier ILS setting proves each clinic's booking unit. No payments. Private lookup keys stay in scratch.
+
+Only the first 100 rows of POST /providers/data are timed, using the cold and warm definitions above. Untimed checks include first and last pages, type scopes, search, limits and the current negative offset behavior (−1 returns the final row). Login, foreign patient denial, same-session recovery and the providers shell precede sampling. No restricted-role or browser coverage.
