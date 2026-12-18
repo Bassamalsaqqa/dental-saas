@@ -1403,7 +1403,7 @@ class Inventory extends BaseController
             }
         
         // Column mapping
-        $columns = ['inventory_usage.id', 'inventory_usage.usage_date', 'patients.first_name', 'treatments.treatment_name', 'inventory_usage.total_cost', 'users.first_name', 'inventory_usage.created_at'];
+        $columns = ['inventory_usage.id', 'inventory_usage.usage_date', 'patients.first_name', 'CASE WHEN patients.id IS NOT NULL THEN treatments.treatment_name END', 'inventory_usage.total_cost', 'users.first_name', 'inventory_usage.created_at'];
         $orderColumnName = $columns[$orderColumn] ?? 'inventory_usage.created_at';
         
         $usageModel = $this->usageModel;
@@ -1434,8 +1434,12 @@ class Inventory extends BaseController
         $filteredRecords = $countBuilder->countAllResults();
         
         // Get data
-        $data = $baseBuilder->orderBy($orderColumnName, $orderDir)
-            ->limit($length, $start)
+        $direction = strtolower((string) $orderDir) === 'asc' ? 'ASC' : 'DESC';
+        $baseBuilder->orderBy($orderColumnName, $direction, $orderColumn !== 3);
+        if ($orderColumn === 3) {
+            $baseBuilder->orderBy('inventory_usage.id', $direction);
+        }
+        $data = $baseBuilder->limit($length, $start)
             ->get()
             ->getResultArray();
         

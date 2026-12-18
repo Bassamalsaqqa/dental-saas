@@ -202,6 +202,35 @@ final class RecordPrintHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame([], $this->files());
     }
 
+    public function testHiddenTreatmentNamesCannotReorderUsagePages(): void
+    {
+        $this->db->table('patients')->where('id',$this->patient)->update(['deleted_at'=>'2026-11-02 00:00:00']);
+        $this->db->table('treatments')->insert([
+            'clinic_id'=>$this->clinic,'patient_id'=>$this->patient,'treatment_id'=>$this->prefix.'B',
+            'treatment_type'=>'filling','treatment_name'=>'Middle','start_date'=>'2026-10-01','created_by'=>$this->actor,
+        ]);
+        $this->db->table('inventory_usage')->insert([
+            'clinic_id'=>$this->clinic,'treatment_id'=>$this->db->insertID(),'usage_date'=>'2026-10-02',
+            'recorded_by'=>$this->actor,'items_used'=>'[{"item_name":"Second"}]','total_cost'=>0,
+        ]);
+        foreach (['asc','desc'] as $direction) {
+            $pages = [];
+            foreach (['Alpha','Zulu'] as $name) {
+                $this->db->table('treatments')->where('id',$this->id)->update(['treatment_name'=>$name]);
+                foreach ([0,1] as $offset) {
+                    $result = $this->submit('/inventory/getUsageHistoryData','',[
+                        'order'=>[['column'=>3,'dir'=>$direction]],'start'=>$offset,'length'=>1,
+                    ]);
+                    $data = json_decode($result->getJSON(),true,512,JSON_THROW_ON_ERROR);
+                    self::assertCount(1,$data['data']);
+                    $pages[$name][] = $data['data'][0][3];
+                }
+            }
+            self::assertCount(2,array_unique($pages['Alpha']));
+            self::assertSame($pages['Alpha'],$pages['Zulu']);
+        }
+    }
+
     public function testConcealedSearchAndMalformedItems(): void
     {
         $this->db->table('inventory_usage')->where('id',$this->usage)->update([
