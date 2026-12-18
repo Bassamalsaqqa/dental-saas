@@ -12,6 +12,7 @@
     const contrastErrors = document.getElementById('theme-contrast-errors');
     const confirm = document.getElementById('theme-confirm');
     let busy = false;
+    let previewRevision = 0;
     let confirmed = false;
     let submitter = null;
     let activeForm = form;
@@ -44,6 +45,7 @@
     });
     if (preview) form.addEventListener('reset', event => {
         event.preventDefault();
+        ++previewRevision;
         style.textContent = originalCss; status.textContent = config.labels.unchanged;
         contrastErrors.replaceChildren();contrastErrors.hidden=true;
         form.querySelectorAll('[data-theme-hex]').forEach(input=>input.removeAttribute('aria-invalid'));
@@ -59,6 +61,7 @@
         if (Array.from(form.querySelectorAll('[data-theme-hex]')).some(input => !input.reportValidity())) return;
         contrastErrors.replaceChildren(); contrastErrors.hidden = true;
         form.querySelectorAll('[data-theme-hex]').forEach(input=>input.removeAttribute('aria-invalid'));
+        const revision = previewRevision;
         busy = true;
         preview.disabled = true;
         const data = new FormData(form);
@@ -73,6 +76,8 @@
                 document.querySelectorAll('input[type=hidden]').forEach(input => {if (input.name === payload.csrf.name) input.value = payload.csrf.hash;});
                 const meta = document.querySelector('meta[name=csrf-token]'); if (meta) meta.content = payload.csrf.hash;
             }
+            // A canceled preview can still rotate the session token.
+            if (revision !== previewRevision) return;
             if (!response.ok && Array.isArray(payload.contrast)) {
                 const roles = new Set();
                 for (const problem of payload.contrast) {
@@ -87,7 +92,9 @@
             // Server creates the whitelisted declaration map; scope strictly to this synthetic UI sample.
             style.textContent = payload.css.replace(':root{', '#theme-sample{');
             status.textContent = config.labels.ready;
-        } catch (_) { status.textContent = config.labels.invalid; }
+        } catch (_) {
+            if (revision === previewRevision) status.textContent = config.labels.invalid;
+        }
         finally { busy = false; preview.disabled = false; }
     });
     function reviewSubmit(event) {
