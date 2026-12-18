@@ -284,6 +284,7 @@ final class AppointmentCheckoutInvoiceContextTest extends CIUnitTestCase
             ['id'=>2, 'currency'=>'ILS', 'net_production_amount'=>-5],
             ['id'=>3, 'currency'=>'CAD', 'net_production_amount'=>10],
             ['id'=>4, 'currency'=>'USD', 'net_production_amount'=>10],
+            ['id'=>5, 'currency'=>'EUR', 'net_production_amount'=>10],
         ];
         $resolve = static fn(array $ids, array $post = [], string $form = 'finance_create') =>
             \App\Services\InvoicePickerState::resolve($form, 263, 'invoice', $lines, $ids, $post);
@@ -294,6 +295,15 @@ final class AppointmentCheckoutInvoiceContextTest extends CIUnitTestCase
             self::assertSame([], $state['ids']);
         }
         $post = ['source_modal'=>'finance_create','patient_id'=>'263','transaction_type'=>'invoice'];
+        foreach (['finance_create', 'patientChargeDrawer'] as $form) {
+            foreach ([[null,4,false], ['ILS',4,false], ['USD',5,false], ['USD',1,false], ['USD',4,true]] as [$unit,$id,$restore]) {
+                $state = $resolve([], [
+                    'source_modal'=>$form, 'clinical_charge_line_ids'=>[$id], 'currency'=>$unit, 'exchange_rate'=>'1.00',
+                ] + $post, $form);
+                self::assertNotNull($state['quote']);
+                self::assertSame($restore, $state['restoreRate']);
+            }
+        }
         self::assertFalse($resolve([99], $post)['blocked']);
         self::assertSame([], $resolve([1], $post)['ids']);
         $valid = $resolve([99], ['clinical_charge_line_ids'=>['2','1']] + $post);

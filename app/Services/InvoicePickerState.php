@@ -28,6 +28,8 @@ final class InvoicePickerState
             $type = $type ?: 'invoice';
         }
         $source = $form . ($blocked ? '_reselect' : '');
-        return compact('ids', 'quote', 'blocked', 'source', 'restore', 'type');
+        // A redirected quote may have changed units since the form was submitted.
+        $restoreRate = $restore && (!$quote || ($post['currency'] ?? null) === $quote['currency']);
+        return compact('restoreRate', 'ids', 'quote', 'blocked', 'source', 'restore', 'type');
     }
 }

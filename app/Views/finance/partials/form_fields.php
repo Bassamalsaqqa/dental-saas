@@ -25,6 +25,9 @@ $previous = static function ($key, $default = null) use ($picker) {
     if ($picker['blocked'] && in_array($key, ['amount_original', 'service_details'], true)) {
         return '';
     }
+    if ($key === 'exchange_rate' && !$picker['restoreRate']) {
+        return $default;
+    }
     if ($picker['quote'] && $key === 'amount_original') {
         return number_format($picker['quote']['total'], 2, '.', '');
     }

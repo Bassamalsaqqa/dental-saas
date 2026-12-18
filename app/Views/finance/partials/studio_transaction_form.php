@@ -9,6 +9,9 @@ $value = static function ($name, $default = '') use ($picker, $editing, $finance
         if ($picker['blocked'] && in_array($name, ['amount_original', 'service_details', 'initial_payment_amount', 'initial_receipt'], true)) {
             return '';
         }
+        if ($name === 'exchange_rate' && !$picker['restoreRate']) {
+            return $default;
+        }
         if ($picker['quote'] && $name === 'amount_original') {
             return number_format($picker['quote']['total'], 2, '.', '');
         }
