@@ -251,7 +251,7 @@
 </h2>
 </header>
 <div class="platform-trend-grid">
-<?php foreach(['mrr_series'=>['platformMrr','label','value','money'],'clinic_growth'=>['platformClinicGrowth','label','value','count'],'activity_series'=>['platformAuditVolume','day','total','count'],'plan_distribution'=>['platformPlanDistribution','label','value','count']] as $key=>[$label,$dateKey,$amountKey,$format]): ?>
+<?php foreach(['clinic_growth'=>['platformClinicGrowth','label','value'],'activity_series'=>['platformAuditVolume','day','total'],'plan_distribution'=>['platformPlanDistribution','label','value']] as $key=>[$label,$dateKey,$amountKey]): ?>
 <section>
 <h3 class="section-heading">
 <?= esc(lang('Studio.'.$label)) ?>
@@ -263,7 +263,7 @@
 <?= esc(lang($key==='plan_distribution'?'Studio.planName':'Studio.platformPeriod')) ?>
 </th>
 <th scope="col">
-<?= esc(lang('Studio.'.($format==='money'?'platformMrr':'platformCount'))) ?>
+<?= esc(lang('Studio.platformCount')) ?>
 </th>
 </tr>
 </thead>
@@ -274,8 +274,7 @@
 <?= esc($point[$dateKey]??'') ?>
 </td>
 <td dir="ltr">
-<?= $format==='money'?'$':'' ?>
-<?= number_format((float)($point[$amountKey]??0),$format==='money'?2:0) ?>
+<?= number_format((float)($point[$amountKey]??0)) ?>
 </td>
 </tr>
 <?php endforeach; ?>

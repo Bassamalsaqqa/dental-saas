@@ -155,56 +155,6 @@ class Dashboard extends BaseController
         $lastEvent = $auditModel->selectMax('created_at', 'last_event')->first();
         $lastEventAt = $lastEvent['last_event'] ?? null;
 
-        $planMrrCache = [];
-        $mrrHistory = [];
-        $currentMonthStart = $nowUtc->modify('first day of this month 00:00:00');
-        for ($i = 5; $i >= 0; $i--) {
-            $monthAnchor = $currentMonthStart->modify('-' . $i . ' months');
-            $monthStart = $monthAnchor->format('Y-m-01 00:00:00');
-            $monthEnd = $monthAnchor->format('Y-m-t 23:59:59');
-
-            $monthlySubscriptions = (new ClinicSubscriptionModel())
-                ->withoutTenantScope()
-                ->where('status', 'active')
-                ->groupStart()
-                    ->where('start_at IS NULL', null, false)
-                    ->orWhere('start_at <=', $monthEnd)
-                ->groupEnd()
-                ->groupStart()
-                    ->where('end_at IS NULL', null, false)
-                    ->orWhere('end_at >', $monthStart)
-                ->groupEnd()
-                ->findAll();
-
-            $monthlyTotal = 0.0;
-            foreach ($monthlySubscriptions as $subRow) {
-                $planId = (int) ($subRow['plan_id'] ?? 0);
-                if ($planId <= 0) {
-                    continue;
-                }
-
-                if (!isset($planMrrCache[$planId])) {
-                    $plan = $planModel->find($planId);
-                    if (!$plan) {
-                        $planMrrCache[$planId] = 0.0;
-                        continue;
-                    }
-                    $limits = json_decode($plan['limits_json'] ?? '{}', true) ?? [];
-                    $price = (float) ($limits['price'] ?? 0);
-                    $duration = $limits['duration'] ?? 'monthly';
-                    $monthlyAmount = ($duration === 'yearly' && $price > 0) ? ($price / 12) : $price;
-                    $planMrrCache[$planId] = round($monthlyAmount, 2);
-                }
-
-                $monthlyTotal += $planMrrCache[$planId];
-            }
-
-            $mrrHistory[] = [
-                'label' => $monthAnchor->format('M'),
-                'value' => round($monthlyTotal, 2),
-            ];
-        }
-
         $planRequestModel = (new PlanRequestModel())->withoutTenantScope();
         $pendingRequests = $planRequestModel->where('status', 'pending')->countAllResults();
         $recentRequestsRaw = $planRequestModel->orderBy('created_at', 'DESC')->limit(3)->findAll();
@@ -286,7 +236,6 @@ class Dashboard extends BaseController
             'activity_series' => $activitySeries,
             'storage_top' => $storageTop,
             'chart_data' => [
-                'mrr_series' => $mrrHistory,
                 'activity_series' => $activitySeries,
                 'plan_distribution' => $planDistribution,
                 'clinic_growth' => $clinicGrowth,

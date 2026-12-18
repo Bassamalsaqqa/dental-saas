@@ -651,27 +651,11 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
     }
 
     // -------------------------------------------------------------------------
-    // 8. Control Plane Dashboard UTC Calendar Arithmetic & Month Boundary
+    // 8. Control Plane Dashboard UTC expiry window
     // -------------------------------------------------------------------------
 
-    public function testDashboardMetricsCalendarArithmeticDeterministicAcrossMonthBoundaries(): void
+    public function testDashboardExpiryWindowUsesUtc(): void
     {
-        // Test deterministic month calculation anchored at the 31st of a month
-        // On March 31, simple relative '-1 month' in PHP can erroneously land on March 3 instead of February.
-        // Anchoring to 'first day of this month' in UTC guarantees exactly 6 unique prior months.
-        $simulatedInstant = new \DateTimeImmutable('2026-03-31 23:59:59', new \DateTimeZone('UTC'));
-        $currentMonthStart = $simulatedInstant->modify('first day of this month 00:00:00');
-
-        $labels = [];
-        for ($i = 5; $i >= 0; $i--) {
-            $monthAnchor = $currentMonthStart->modify('-' . $i . ' months');
-            $labels[] = $monthAnchor->format('Y-m');
-        }
-
-        // Expected 6 chronological months ending in 2026-03
-        $expectedLabels = ['2025-10', '2025-11', '2025-12', '2026-01', '2026-02', '2026-03'];
-        $this->assertSame($expectedLabels, $labels, 'Monthly trend anchor must never skip or duplicate months on 31st-day boundaries');
-
         // Test 30-day window is exactly 30 days regardless of process timezone
         date_default_timezone_set('Asia/Jerusalem');
         $nowUtc = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
