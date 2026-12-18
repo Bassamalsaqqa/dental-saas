@@ -21,7 +21,7 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |Area|E|S|I|H / G|Evidence or outstanding scope|
 |---|---|---|---|---|---|
 |Baseline|BASE-03|BASE-01 BASE-02 BASE-04|BASE-05 BASE-06 BASE-07| |Census above, dictionary and customer evidence open|
-|Boundaries|SEC-01 SEC-02 SEC-03 SEC-04 SEC-05 SEC-07 SEC-08 SEC-09| |SEC-06 SEC-10| |Framework, confirmations, subscription, diagnostics limited kiosk abuse controls and clinical file references|
+|Boundaries|SEC-01 SEC-02 SEC-03 SEC-04 SEC-05 SEC-06 SEC-07 SEC-08 SEC-09| |SEC-10| |Framework, confirmations, subscription, diagnostics limited kiosk abuse controls and clinical file references|
 |Experience|UX-02 UX-04 UX-05 UX-07 UX-08 UX-09| |UX-03 UX-06 UX-10|H UX-01|Session picker, report paging, movement ledger, drawer recovery and print|
 |Clinic|OPS-02 OPS-04 OPS-06 OPS-07| |OPS-01 OPS-03 OPS-05 OPS-08 OPS-09 OPS-10| |Scheduling replay, DoctorIdentityWorkflow and doctor workspace|
 |Patients|PAT-03 PAT-04| |PAT-01 PAT-02 PAT-05 PAT-06 PAT-07| |History oracle and deletion locks at c78a03f5|
@@ -32,19 +32,19 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |Interfaces|API-01 API-02| |API-03 API-04 API-05| |Bearer and session subscription tests, AppApiPatients|
 |Mobile| | |MOB-02 MOB-03|H MOB-01|Real network interruption and client strategy open|
 |Engagement|ENG-04| |ENG-01 ENG-02 ENG-05 ENG-06|G ENG-03|Supervised kiosk, no portal or AI commitment|
-|Performance|PERF-01 PERF-04 PERF-05 PERF-08| |PERF-02 PERF-03 PERF-06 PERF-07 PERF-09 PERF-10| |HTTP samples, chart exports and local asset versions|
+|Performance|PERF-01 PERF-02 PERF-04 PERF-05 PERF-08| |PERF-03 PERF-06 PERF-07 PERF-09 PERF-10| |HTTP samples, chart exports and local asset versions|
 |Engineering|DX-03| |DX-01 DX-02 DX-04 DX-05 DX-06 DX-07 DX-08 DX-09| |CLI diagnostic containment only|
 |Operations|REL-01| |REL-04 REL-05 REL-06|G REL-02 REL-03|Private preflight and teardown at prior pins|
 |Market| | |COM-01 COM-02 COM-03 COM-04 COM-05 COM-06| |Scope decisions in §12.2, no market validation|
 |Quality|QA-01 QA-02 QA-03 QA-05| |QA-06|H QA-04|Selected replay and independent review only, final preservation open|
 
-**Offline reconciliation** · 56 E, three S, 70 I, three H and four G. Compare the ID multisets from the brief’s bold checkbox headings and first-column finding rows with the two index tables alone, excluding cross-references. All 136 tasks and 27 findings occur once in their respective indexes. Local file links, SaaS guardrails and whitespace checks passed.
+**Offline reconciliation** · 58 E, three S, 68 I, three H and four G. Compare the ID multisets from the brief’s bold checkbox headings and first-column finding rows with the two index tables alone, excluding cross-references. All 136 tasks and 27 findings occur once in their respective indexes. Local file links, SaaS guardrails and whitespace checks passed.
 
-**P0 inventory boundaries.** Four of the nine previously inventory-only items still lack bounded checks. ADM-01, ADM-06, SEC-05, SEC-07 and ENG-03 have dated evidence below. ENG-03 retains its activation gate.
+**P0 inventory boundaries.** Three of the nine previously inventory-only items still lack bounded checks. ADM-01, ADM-06, SEC-05, SEC-06, SEC-07 and ENG-03 have dated evidence below. ENG-03 retains its activation gate.
 
 |Task|Starting evidence and missing proof|
 |---|---|
-|SEC-06|main_auth and Filters require dependency, browser policy and edge reconciliation. Local asset hashes cover versioning only.|
+|SEC-06|Legacy dependency checks below. Browser policy, Filters and actual edge remain open.|
 |FIN-13|FinanceCheckout and InvoiceCorrections default false. [Correction policy](M2C_INVOICE_CORRECTION_POLICY.md) applies. Effective deployment flags unverified, no activation.|
 |ENG-03|Offline confirmation dispatch checked below. The [messaging record](WHATSAPP_CURRENT_STATE.md) cannot establish current delivery, consent or pilot readiness.|
 |REL-02|December 13 restore in PROJECT_STATE covers the installed checkpoint only. A fresh compatible backup and independent restore need authorization.|
@@ -55,7 +55,7 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |Finding|Disposition and evidence boundary|
 |---|---|
 |F01|E · SEC-02 global POST conversion at 5101d1ce, remaining GET/HEAD map open.|
-|F02|I · PERF-02 main_auth dependency waterfall and actual consumers unmeasured.|
+|F02|E · PERF-02 legacy imports removed at cf2d4c0c. Runtime waterfall open.|
 |F03|E · FIN-06 statement batches at 4de4ea33 and follow-ups, full-history scaling open.|
 |F04|E · FIN-01 decimal cases and December 17 Owner precision decision, preserve historical rates.|
 |F05|E · SEC-01 CI 4.7.7 at f3031454, release compatibility open.|
@@ -1110,3 +1110,11 @@ Follow [isolated setup](DEVELOPER_ONBOARDING.md#4-test-tiers--execution-rules) a
 - 1 test / 665 assertions passed. Verified fake client before construction, private synthetic donor digest, isolated writable storage, check-only EXISTS, sole disposable marker, tests database, datadir, loopback PID and events off. Owned database stopped, ports closed and scratch retired. PHP lint, SaaS guardrails, added-line privacy, whitespace and 136/27 indexes checked.
 - Simulated flags only. No settings persistence, mid-batch changes, workers, provider delivery or activation tested. STOP transfer remains undecided.
 - **Next bounded P0 · SEC-06 / F02.** Inventory third-party assets in main_auth and trace default and conditional loads to local consumers and version pins offline. Keep edge behavior and runtime measurements separate.
+
+### SEC-06 / PERF-02 · F02 · December 18 · Shared layout dependencies · IN_PROGRESS
+
+- cf2d4c0c removes unused legacy tags. Direct main_auth renders (correction document and debug views) inherited unversioned Chart.js and FullCalendar 6.1.8. BaseController suppressed both on notifications and dashboard/simple via layouts/main. Its three chart and two calendar flags targeted Studio views that ignore those flags. No Chart constructor found. Studio appointment calendar owns 5.11.3 with CSS and locales, examination owns 6.1.8.
+- Both legacy heads defaulted to DataTables 1.13.7 and Buttons 2.4.2. JSZip 3.10.1 and pdfmake/vfs 0.2.7 were unconditional on main_auth and followed DataTables on main_control_plane (email templates). Only finance-index.js initializes that table with PDF, CSV and print, with no app reference found. Studio finance uses studio-money.js and reports POST CSV. Removed obsolete switches. Default remote script tags drop from 11 to two for direct tenant renders and nine to two for control and wrapped notifications.
+- Retained Google Fonts CSS and preconnects (no fixed content pin), jQuery 3.7.1 before Select2 4.1.0-rc.0 CSS/JS pairing, tenant AJAX CSRF handling and conditional initialization for explicit loads or tenant quick create. Studio booking creation, inventory and prescription forms own separate imports. CSP unchanged.
+- Offline layout source 46 checks, asset versions 88, notification polling six and [synthetic print and CSV handlers](../tests/regression/StudioMoneyExportStandalone.cjs) passed for English and Arabic without vendor globals. PHP lint, guardrails, added-line privacy, whitespace and 136/27 indexes checked. No browser, RTL interaction, CDN availability, delivery integrity, console, timing, CPU or edge claims. No services started.
+- **Next bounded P0 · ENG-03.** Apply the new Owner decision for patient-linked STOP after identifier replacement and verify offline renewal and replay.
