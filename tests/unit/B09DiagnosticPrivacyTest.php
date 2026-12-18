@@ -626,12 +626,14 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
         $db->expects(self::once())->method('query')->with(self::stringContains('FOR UPDATE'), [7])
             ->willReturn(new class { public function getRow() { return (object) ['id' => 7]; } });
         $this->setProtected($controller, Settings::class, 'profileDb', $db);
-        $controllerModel = $this->createMock(SettingsModel::class);
+        $controllerModel = $this->getMockBuilder(SettingsModel::class)->setConstructorArgs([$db])
+            ->onlyMethods(['setSetting'])->getMock();
         $controllerModel->expects($this->exactly(6))->method('setSetting')->willReturn(true);
         $this->setProtected($controller, Settings::class, 'settingsModel', $controllerModel);
         $this->setProtected($controller, Settings::class, 'settingsService', $this->mockSettingsService);
 
         $this->attachRequest($controller, 'settings/updateClinic', [
+            'rendered_clinic_id' => '7',
             'clinic_name' => $clinicNameSentinel,
             'clinic_address' => '123 Sentinel Dental Street, Floor 2',
             'clinic_phone' => '0599111222',
@@ -642,7 +644,7 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
 
         $response = $controller->updateClinic();
         $this->assertInstanceOf(RedirectResponse::class, $response);
-        $this->assertSame('Clinic information updated successfully!', session()->getFlashdata('success'));
+        $this->assertSame(lang('Studio.noticeClinicSaved'), session()->getFlashdata('success'));
         $this->assertCapturedLogMatches('info', 'event=SETTINGS_CLINIC_SAVE clinic_id=7 keys=');
         $this->assertNoSentinelInCapturedLogs([$secretSentinel, $clinicEmailSentinel, $clinicNameSentinel]);
     }

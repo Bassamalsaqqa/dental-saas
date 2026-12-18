@@ -1213,6 +1213,8 @@ return [
     'subscriptionCode_plan_request_rejected' => 'تم رفض طلب الخطة.',
     'subscriptionCode_plan_request_deleted' => 'تم حذف طلب الخطة.',
     'subscriptionCode_invalid_decision_reason' => 'أدخل سبب الرفض من حرف واحد إلى 255 حرفًا.',
+    'settingsClinicChanged' => 'لم يعد هذا النموذج يطابق العيادة الحالية. تحقق من العيادة وأعد تحميل الإعدادات قبل المحاولة مجددًا.',
+    'subscriptionCode_authority_changed' => 'تغيّرت صلاحياتك. أعد تحميل الصفحة وتحقق من صلاحياتك.',
     'subscriptionCode_commit_uncertain' => 'تعذر تأكيد النتيجة. راجع سجل الطلبات والاشتراك الحالي قبل إعادة المحاولة.',
     'subscriptionCode_started' => 'تم بدء الاشتراك بنجاح.',
     'subscriptionCode_extended' => 'تم تمديد الاشتراك بنجاح.',

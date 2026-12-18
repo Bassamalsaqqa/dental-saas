@@ -13,7 +13,12 @@ if ($settingsTab === 'hours') {
 <?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-settings.css') ?>?v=<?= esc(asset_version('assets/css/studio-settings.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <div class="settings-workspace"><header class="record-heading"><div><h1><?= esc(lang('UI.menuSettings')) ?></h1><p><?= esc($settings['clinic_name']??$clinic['name']??'Denta+') ?></p></div><dl class="workspace-counts"><div><dt><?= esc(lang('TenantMisc.timezone')) ?></dt><dd class="settings-context-value" dir="ltr"><?= esc($settings['timezone']??'Asia/Jerusalem') ?></dd></div></dl></header>
-<?php $settingsErrors=is_array(session('errors'))?session('errors'):[];if(session('error')||$settingsErrors): ?><section class="form-notice form-notice--error" role="alert"><h2><?= esc(lang('Studio.checkFields')) ?></h2><?php if(session('error')): ?><p><?= esc(session('error')) ?></p><?php endif; ?><ul><?php foreach($settingsErrors as $key=>$message): ?><li><a href="#setting-<?= esc($key,'attr') ?>"><?= esc($message) ?></a></li><?php endforeach; ?></ul></section><?php endif; ?>
+<?php
+$settingsErrors = in_array($settingsTab, ['clinic', 'system', 'subscription'], true)
+    ? ($settingsRecovery['errors'] ?? [])
+    : (is_array(session('errors')) ? session('errors') : []);
+$settingsError = $settingsRecovery['message'] ?? session('error');
+if ($settingsError || $settingsErrors): ?><section class="form-notice form-notice--error" role="alert"><h2><?= esc(lang('Studio.checkFields')) ?></h2><?php if($settingsError): ?><p><?= esc($settingsError) ?></p><?php endif; ?><ul><?php foreach($settingsErrors as $key=>$message): ?><li><a href="#setting-<?= esc($key,'attr') ?>"><?= esc($message) ?></a></li><?php endforeach; ?></ul></section><?php endif; ?>
 <div class="settings-layout">
 <nav class="settings-navigation" aria-label="<?= esc(lang('UI.settingsMenu'),'attr') ?>">
     <?php foreach ($settingsNav as $tab => [$label, $icon]): ?>

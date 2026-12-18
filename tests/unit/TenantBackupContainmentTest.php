@@ -505,6 +505,7 @@ final class TenantBackupContainmentTest extends CIUnitTestCase
 
         // Verify normal settings update remains functional
         $clinicData = [
+            'rendered_clinic_id' => (string) $clinic,
             'clinic_name' => 'Renamed Test Clinic EN',
             'clinic_address' => '123 Test Ave',
             'clinic_phone' => '0599000000',

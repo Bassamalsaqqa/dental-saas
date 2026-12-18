@@ -1219,6 +1219,8 @@ return [
     'subscriptionCode_plan_request_rejected' => 'Plan request rejected.',
     'subscriptionCode_plan_request_deleted' => 'Plan request deleted.',
     'subscriptionCode_invalid_decision_reason' => 'Enter a rejection reason of 1 to 255 characters.',
+    'settingsClinicChanged' => 'This form no longer matches the active clinic. Check the clinic and reload Settings before trying again.',
+    'subscriptionCode_authority_changed' => 'Your access changed. Reload the page and check your permissions.',
     'subscriptionCode_commit_uncertain' => 'The result could not be confirmed. Check the request history and current subscription before trying again.',
     'subscriptionCode_started' => 'Subscription started successfully.',
     'subscriptionCode_extended' => 'Subscription extended successfully.',

@@ -60,7 +60,7 @@ class Settings extends BaseController
      */
     public function index($activeTab = 'clinic')
     {
-        $clinicId = session()->get('active_clinic_id');
+        $clinicId = ControlPlaneSubscriptionService::positiveId(session()->get('active_clinic_id'));
         if (!$clinicId) return redirect()->to('/dashboard');
 
         [$tab, $subtab] = self::resolveSection(
@@ -86,6 +86,8 @@ class Settings extends BaseController
 
         return $this->view('settings/index', $data + [
             'title' => 'System Settings',
+            'renderedClinicId' => $clinicId,
+            'settingsRecovery' => session()->getFlashdata($this->recoveryKey($tab)) ?? [],
             'settings' => $settings,
             'active_tab' => $tab,
             'active_subtab' => $subtab,
@@ -177,8 +179,38 @@ class Settings extends BaseController
         return ['channels' => $allChannels, 'clinics' => $clinics, 'is_global' => $isGlobal];
     }
 
+    private function recoveryKey(string $tab): string
+    {
+        $actor = ControlPlaneSubscriptionService::positiveId(session('user_id'));
+        $clinic = ControlPlaneSubscriptionService::positiveId(session('active_clinic_id'));
+        return "settings_{$actor}_{$clinic}_{$tab}";
+    }
+
+    private function staleForm(string $tab)
+    {
+        $clinic = ControlPlaneSubscriptionService::positiveId(session('active_clinic_id'));
+        $rendered = $this->request->getPost('rendered_clinic_id');
+        if ($clinic > 0 && $rendered === (string) $clinic) {
+            return null;
+        }
+        return redirect()->to('/settings?tab=' . $tab)->with('error', lang('UI.settingsClinicChanged'));
+    }
+
+    private function recoverForm(string $tab, array $errors, ?string $message = null)
+    {
+        $fields = $tab === 'clinic'
+            ? ['clinic_name', 'clinic_address', 'clinic_phone', 'clinic_email', 'clinic_website', 'clinic_tagline']
+            : ['timezone', 'date_format', 'time_format', 'ui_language'];
+        $draft = array_filter($this->request->getPost($fields), 'is_string');
+        return redirect()->to('/settings?tab=' . $tab)
+            ->with($this->recoveryKey($tab), compact('draft', 'errors', 'message'));
+    }
+
     public function requestPlan()
     {
+        if ($redirect = $this->staleForm('subscription')) {
+            return $redirect;
+        }
         $result = ($this->subscriptionService ?? new ControlPlaneSubscriptionService())->requestTenantPlan(
             $this->request->getPost('plan_id'),
             $this->request->getPost('duration') ?? 'monthly',
@@ -195,10 +227,10 @@ class Settings extends BaseController
 
     public function updateClinic()
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-            return redirect()->back()->with('error', 'Clinic context required');
+        if ($redirect = $this->staleForm('clinic')) {
+            return $redirect;
         }
+        $clinicId = session()->get('active_clinic_id');
 
         $rules = [
             'clinic_name' => 'required|min_length[2]|max_length[100]',
@@ -218,7 +250,7 @@ class Settings extends BaseController
         }
 
         if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+            return $this->recoverForm('clinic', $this->validator->getErrors());
         }
 
         $settingsData = [
@@ -252,6 +284,9 @@ class Settings extends BaseController
 
     public function updateSystem()
     {
+        if ($redirect = $this->staleForm('system')) {
+            return $redirect;
+        }
         $currentSettings = $this->getSettings();
 
         $rules = [
@@ -265,7 +300,7 @@ class Settings extends BaseController
         ];
 
         if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+            return $this->recoverForm('system', $this->validator->getErrors());
         }
 
         $settingsData = [
@@ -295,7 +330,7 @@ class Settings extends BaseController
             return redirect()->to('/settings?tab=' . rawurlencode($redirectTab))->with('success', lang('Studio.noticeSystemSaved'));
         } else {
             log_message('error', 'Failed to save system settings');
-            return redirect()->back()->withInput()->with('error', $result['message']);
+            return $this->recoverForm('system', [], $result['message']);
         }
     }
 

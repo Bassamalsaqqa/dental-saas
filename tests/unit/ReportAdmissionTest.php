@@ -253,11 +253,21 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
             $security = config('Security');
             $hash = service('security')->getHash();
             $this->withHeaders(['Cookie'=>$security->cookieName.'='.$hash])->post('/settings/updateClinic',[
+                'rendered_clinic_id' => (string) $this->otherClinic,
+                $security->tokenName=>$hash,'clinic_name'=>'Synthetic','clinic_address'=>'Clinic street',
+                'clinic_email'=>'clinic@example.test','clinic_phone'=>'1234567890','clinic_website'=>'',
+                'clinic_tagline'=>'','clinic_logo_remove'=>'1',
+            ])->assertRedirectTo('/settings?tab=clinic');
+            self::assertSame(lang('UI.settingsClinicChanged'), session()->getFlashdata('error'));
+            self::assertNull(session()->getFlashdata('settings_'.session('user_id').'_'.$this->clinic.'_clinic'));
+            $hash = service('security')->getHash();
+            $this->withHeaders(['Cookie'=>$security->cookieName.'='.$hash])->post('/settings/updateClinic',[
+                'rendered_clinic_id' => (string) $this->clinic,
                 $security->tokenName=>$hash,'clinic_name'=>'Synthetic','clinic_address'=>'Clinic street',
                 'clinic_email'=>'clinic@example.test','clinic_phone'=>'1234567890','clinic_website'=>'',
                 'clinic_tagline'=>'','clinic_logo_remove'=>'1',
             ])->assertRedirect();
-            self::assertArrayHasKey('clinic_logo',session()->getFlashdata('errors') ?? []);
+            self::assertArrayHasKey('clinic_logo',session()->getFlashdata('settings_'.session('user_id').'_'.$this->clinic.'_clinic')['errors'] ?? []);
             self::assertSame('file/download/123',(new \App\Models\SettingsModel($this->db))->getSetting('clinic_logo_path'));
         } finally {
             service('superglobals')->setFilesArray($prior);

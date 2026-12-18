@@ -2017,6 +2017,90 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $connection->close();
     }
 
+    public function testSettingsClinicSwitchRejectsStaleForms(): void
+    {
+        $a = $this->createFixtureClinic();
+        $b = $this->createFixtureClinic();
+        $actor = $a['user_id'];
+        $first = $a['clinic_id'];
+        $second = $b['clinic_id'];
+        $this->assertNotFalse((new ClinicUserModel())->withoutTenantScope()->insert([
+            'clinic_id' => $second, 'user_id' => $actor, 'role_id' => $a['role_id'], 'status' => 'active',
+        ]));
+        $session = ['user_id' => $actor, 'identity' => $a['email'], 'email' => $a['email'],
+            'last_check' => time(), 'logged_in' => true, 'global_mode' => false, 'active_clinic_id' => $first];
+        $reader = Database::connect('tests', false);
+        $snapshot = static function (int $clinic) use ($reader) {
+            $rows = [];
+            foreach (['settings', 'file_attachments', 'plan_requests', 'plan_audits', 'clinic_subscriptions'] as $table) {
+                $rows[$table] = $reader->table($table)->where('clinic_id', $clinic)->orderBy('id')->get()->getResultArray();
+            }
+            return $rows;
+        };
+        $profile = ['clinic_name' => 'Private draft', 'clinic_address' => 'Clinic street',
+            'clinic_phone' => '1234567890', 'clinic_email' => 'clinic@example.test', 'clinic_tagline' => '', 'clinic_website' => ''];
+        $forms = [
+            'clinic' => ['updateClinic', $profile],
+            'system' => ['updateSystem', ['timezone' => 'UTC', 'date_format' => 'Y-m-d', 'time_format' => '24', 'ui_language' => 'en']],
+            'subscription' => ['plan-request', ['plan_id' => $reader->table('plans')->where('status', 'active')->get()->getRow()->id,
+                'duration' => 'monthly', 'reason' => 'Private request']],
+        ];
+        foreach (['en' => '/clinic/switch', 'ar' => '/app-api/v1/clinic/switch'] as $locale => $route) {
+            $session['ui_locale'] = $locale;
+            $this->postWithCsrf('/settings/updateClinic', ['rendered_clinic_id' => (string) $first,
+                'clinic_email' => '', 'reason' => 'Secret', 'clinic_logo_remove' => '1'] + $profile, $session)->assertRedirectTo('/settings?tab=clinic');
+            $key = "settings_{$actor}_{$first}_clinic";
+            $recovery = session()->getFlashdata($key);
+            $this->assertEquals(['clinic_email' => ''] + $profile, $recovery['draft']);
+            $this->assertArrayHasKey('clinic_email', $recovery['errors']);
+            $session[$key] = $recovery;
+            $session["__ci_vars"][$key] = "new";
+            $session['_ci_old_input'] = ['post' => ['reason' => 'Secret', 'clinic_name' => 'Secret', 'timezone' => 'Secret']];
+            foreach ($forms as $tab => $_) {
+                $page = $this->withSession($session)->get('/settings?tab=' . $tab);
+                $this->assertStringContainsString('name="rendered_clinic_id" value="' . $first . '"', $page->getBody());
+                $this->assertStringNotContainsString('Secret', $page->getBody());
+                if ($tab === 'clinic') {
+                    $this->assertStringContainsString('Private draft', $page->getBody());
+                } else {
+                    $this->assertStringNotContainsString('Private draft', $page->getBody());
+                }
+            }
+            $this->postWithCsrf($route, ['clinic_id' => (string) $second], $session)
+                ->assertStatus($locale === 'en' ? 302 : 200);
+            $this->assertSame($second, (int) session('active_clinic_id'));
+            $current = session()->get();
+            $before = [$snapshot($first), $snapshot($second)];
+            foreach ($forms as $tab => [$action, $input]) {
+                $url = '/settings?tab=' . $tab;
+                foreach ([null, '0', '0'.$second, [$second], (string) $first] as $assertion) {
+                    $post = $assertion === null ? [] : ['rendered_clinic_id' => $assertion];
+                    $this->postWithCsrf('/settings/'.$action, $post + $input + ['clinic_logo_remove' => '1'], $current)
+                        ->assertRedirectTo($url);
+                    $this->assertSame(lang('UI.settingsClinicChanged', [], $locale), session()->getFlashdata('error'));
+                    $this->assertNull(session()->getFlashdata("settings_{$actor}_{$second}_{$tab}"));
+                }
+                $page = $this->withSession($current + ['error' => lang('UI.settingsClinicChanged', [], $locale)])->get($url);
+                $this->assertStringContainsString('name="rendered_clinic_id" value="' . $second . '"', $page->getBody());
+                $this->assertStringNotContainsString('Private draft', $page->getBody());
+                $this->assertStringNotContainsString('Secret', $page->getBody());
+            }
+            $this->assertSame($before, [$snapshot($first), $snapshot($second)]);
+        }
+        foreach ($forms as $tab => [$action, $input]) {
+            $this->postWithCsrf('/settings/'.$action, ['rendered_clinic_id' => (string) $second] + $input, $current)->assertRedirect();
+            $this->assertNotEmpty(session()->getFlashdata('success'));
+        }
+        $this->assertSame($before[0], $snapshot($first));
+        $saved = $snapshot($second);
+        $values = array_column($saved['settings'], 'setting_value', 'setting_key');
+        $this->assertSame('Private draft', $values['clinic_name']);
+        $this->assertSame('UTC', $values['timezone']);
+        $this->assertCount(1, $saved['plan_requests']);
+        $this->assertCount(1, $saved['plan_audits']);
+        $reader->close();
+    }
+
     public function testTenantPlanRequestUsesSessionAndRollsBackBothWrites(): void
     {
         $fixture = $this->createFixtureClinic();
@@ -2039,7 +2123,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         foreach (['plan_requests', 'plan_audits'] as $table) {
             $this->assertSame(0, $this->db->table($table)->whereIn('clinic_id', [$clinic, $foreign['clinic_id']])->countAllResults());
         }
-        $this->postWithCsrf('/settings/plan-request', ['plan_id' => $plan, 'duration' => 'lifetime', 'reason' => 'ترقية',
+        $this->postWithCsrf('/settings/plan-request', ['rendered_clinic_id' => (string) $clinic, 'plan_id' => $plan, 'duration' => 'lifetime', 'reason' => 'ترقية',
             'clinic_id' => $foreign['clinic_id'], 'requested_by' => $foreign['user_id']], $session)->assertStatus(302);
         $this->assertSame(lang('Studio.noticePlanRequested'), session()->getFlashdata('success'));
         $request = $this->db->table('plan_requests')->where('clinic_id', $clinic)->get()->getRowArray();
@@ -2234,7 +2318,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $controller = new \App\Controllers\Settings($service);
         $request = service('request');
         $request->setMethod('POST');
-        $request->setGlobal('post', ['plan_id' => $plan, 'duration' => 'monthly']);
+        $request->setGlobal('post', ['rendered_clinic_id' => (string) $clinic, 'plan_id' => $plan, 'duration' => 'monthly']);
         $controller->initController($request, service('response'), service('logger'));
         $response = $controller->requestPlan();
         $this->assertStringEndsWith('/settings?tab=subscription', $response->getHeaderLine('Location'));
