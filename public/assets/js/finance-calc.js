@@ -222,7 +222,12 @@
       if (selected.length && chargePicker && chargePicker.dataset.reselect !== '1') {
         chargePicker.dataset.reselect = '1';
         const source = field('[name="source_modal"]');
-        if (source && !source.value.endsWith('_reselect')) source.value += '_reselect';
+        // Interrupted retries authenticate the original source. The picker still
+        // enforces selection and posts the checked lines for server revalidation.
+        const pending = field('[name="provider_recovery_pending"]');
+        if ((!pending || pending.disabled) && source && !source.value.endsWith('_reselect')) {
+          source.value += '_reselect';
+        }
       }
       const needsSelection = isInvoice && chargePicker?.dataset.reselect === '1' && !selected.length;
       invalidSelection = needsSelection || (selected.length > 0 && !chargeCurrency);
