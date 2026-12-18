@@ -153,52 +153,81 @@ class TreatmentContracts extends BaseController
         $total = ($manualTotal !== null && $manualTotal >= 0) ? $manualTotal : $calculatedTotal;
         $total = round($total, 2);
 
-        $contractId = $this->contractModel->insert([
-            'patient_id' => $patientId,
-            'examination_id' => $exam['id'] ?? null,
-            'status' => 'draft',
-            'currency' => $currency,
-            'total_cost' => $total,
-            'notes' => $notes ?: null,
-            'terms_conditions' => $terms ?: null,
-            'payment_terms' => $paymentTerms ?: null,
-            'duration_plan' => $durationPlan ?: null,
-            'cost_details' => $costDetails ?: null,
-            'created_by' => session()->get('user_id') ?? null
-        ]);
+        $db = $this->contractModel->db;
+        try {
+            $contractId = \App\Services\PatientWriteLock::run($db, (int) $clinicId, (int) $patientId,
+                function () use ($db, $clinicId, $patientId, $exam, $currency, $total, $notes, $terms,
+                    $paymentTerms, $durationPlan, $costDetails, $items, $odontogramSvg, $odontogramJson) {
+                    if ($exam && !$db->query('SELECT id FROM examinations
+                        WHERE clinic_id = ? AND patient_id = ? AND id = ? FOR UPDATE',
+                        [$clinicId, $patientId, $exam['id']])->getRowArray()) {
+                        return false;
+                    }
+                    // Hold the current baseline through snapshot capture, including concurrent resets.
+                    $db->query('SELECT id FROM odontograms WHERE clinic_id = ? AND patient_id = ?
+                        AND examination_id IS NULL ORDER BY id FOR UPDATE', [$clinicId, $patientId])->getResultArray();
 
-        foreach ($items as $item) {
-            $this->itemModel->insert([
-                'contract_id' => $contractId,
-                'procedure_code' => trim((string) ($item['code'] ?? '')) ?: null,
-                'tooth_no' => trim((string) ($item['tooth'] ?? '')) ?: null,
-                'description' => trim((string) ($item['description'] ?? '')) ?: null,
-                'qty' => isset($item['qty']) ? (int) $item['qty'] : 1,
-                'price' => isset($item['price']) ? (float) $item['price'] : 0,
-            ]);
+                    $contractId = $this->contractModel->insert([
+                        'patient_id' => $patientId,
+                        'examination_id' => $exam['id'] ?? null,
+                        'status' => 'draft',
+                        'currency' => $currency,
+                        'total_cost' => $total,
+                        'notes' => $notes ?: null,
+                        'terms_conditions' => $terms ?: null,
+                        'payment_terms' => $paymentTerms ?: null,
+                        'duration_plan' => $durationPlan ?: null,
+                        'cost_details' => $costDetails ?: null,
+                        'created_by' => session()->get('user_id') ?? null
+                    ]);
+
+                    if (!$contractId) {
+                        return false;
+                    }
+                    foreach ($items as $item) {
+                        if (!$this->itemModel->insert([
+                            'contract_id' => $contractId,
+                            'procedure_code' => trim((string) ($item['code'] ?? '')) ?: null,
+                            'tooth_no' => trim((string) ($item['tooth'] ?? '')) ?: null,
+                            'description' => trim((string) ($item['description'] ?? '')) ?: null,
+                            'qty' => isset($item['qty']) ? (int) $item['qty'] : 1,
+                            'price' => isset($item['price']) ? (float) $item['price'] : 0,
+                        ])) {
+                            return false;
+                        }
+                    }
+
+                    $encoded = $this->odontogramSvgSnapshotService->encode($odontogramSvg);
+                    if ((trim($odontogramSvg) !== '' && $encoded === null) || !$this->snapshotModel->insert([
+                        'contract_id' => $contractId,
+                        'svg_snapshot' => $encoded,
+                        'data_snapshot_json' => $odontogramJson ?: null
+                    ])) {
+                        return false;
+                    }
+
+                    $actorUserId = session()->get('user_id') ? (int) session()->get('user_id') : null;
+                    $this->odontogramSnapshotService->capturePatientBaselineSnapshot(
+                        $clinicId,
+                        (int) $patientId,
+                        'contract',
+                        (int) $contractId,
+                        $actorUserId,
+                        'Contract #' . $contractId,
+                        true
+                    );
+
+                    return $this->activityLogger->logPatientActivity(
+                        'contract_create',
+                        $patientId,
+                        "Treatment contract #{$contractId} created"
+                    ) ? $contractId : false;
+                }
+            );
+        } catch (\Throwable $error) {
+            log_message('error', 'Contract creation failed: event=CONTRACT_CREATE_FAILED');
+            return redirect()->back()->withInput()->with('error', lang('DoctorScheduleSettings.saveFailed'));
         }
-
-        $this->snapshotModel->insert([
-            'contract_id' => $contractId,
-            'svg_snapshot' => $this->odontogramSvgSnapshotService->encode($odontogramSvg),
-            'data_snapshot_json' => $odontogramJson ?: null
-        ]);
-
-        $actorUserId = session()->get('user_id') ? (int) session()->get('user_id') : null;
-        $this->odontogramSnapshotService->capturePatientBaselineSnapshot(
-            $clinicId,
-            (int) $patientId,
-            'contract',
-            (int) $contractId,
-            $actorUserId,
-            'Contract #' . $contractId
-        );
-
-        $this->activityLogger->logPatientActivity(
-            'contract_create',
-            $patientId,
-            "Treatment contract #{$contractId} created"
-        );
 
         if ($returnTo) {
             return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'examinations', 'contracts'])

@@ -65,7 +65,16 @@ class StorageService
         $originalName = $options['display_name'] ?? $file->getClientName();
 
         $newName = $file->getRandomName();
-        $file->move($uploadPath, $newName);
+        if (isset($options['onMoved'])) {
+            $uploadPath = $this->exportDirectory((int) $clinicId, true);
+        }
+        if (!$file->move($uploadPath, $newName)) {
+            throw new \RuntimeException('Upload move failed.');
+        }
+        if (isset($options['onMoved'])) {
+            $newName = $file->getName();
+            $options['onMoved']($uploadPath . DIRECTORY_SEPARATOR . $newName);
+        }
 
         $data = [
             'clinic_id'     => $clinicId,
@@ -82,7 +91,11 @@ class StorageService
 
         $id = $this->attachmentModel->insert($data);
         
-        return $this->attachmentModel->find($id);
+        $stored = $id ? $this->attachmentModel->find($id) : null;
+        if (!$stored) {
+            throw new \RuntimeException('Upload metadata unavailable.');
+        }
+        return $stored;
     }
 
     /**

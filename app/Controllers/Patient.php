@@ -1245,35 +1245,45 @@ class Patient extends BaseController
         $category = trim((string) $this->request->getPost('category'));
         $notes = trim((string) $this->request->getPost('notes'));
 
+        $owned = [];
         try {
-            $uploaded = [];
-            foreach ($files as $file) {
-                $archiveName = $this->generateAttachmentArchiveName($patient, (int) $clinicId, $category ?: null, $file);
-                $attachment = $this->storageService->store($file, $clinicId, 'patient', $patientId, 'attachment', [
-                    'display_name' => $archiveName,
-                ]);
-
-                if (!empty($category) || !empty($notes)) {
-                    $this->attachmentModel->update($attachment['id'], [
-                        'category' => $category ?: null,
-                        'notes' => $notes ?: null
-                    ]);
+            $count = \App\Services\PatientWriteLock::run($this->patientModel->db, (int) $clinicId, (int) $patientId,
+                function () use ($files, $patient, $clinicId, $patientId, $category, $notes, &$owned) {
+                    foreach ($files as $file) {
+                        $archiveName = $this->generateAttachmentArchiveName($patient, (int) $clinicId, $category ?: null, $file);
+                        $attachment = $this->storageService->store($file, $clinicId, 'patient', $patientId, 'attachment', [
+                            'display_name' => $archiveName,
+                            'onMoved' => static function (string $path) use (&$owned) {
+                                $owned[$path] = lstat($path);
+                            },
+                        ]);
+                        if (($category !== '' || $notes !== '') && !$this->attachmentModel->where('clinic_id', $clinicId)
+                            ->update($attachment['id'], ['category' => $category ?: null, 'notes' => $notes ?: null])) {
+                            return false;
+                        }
+                        if (!$this->activityLogger->logPatientActivity(
+                            'attachment_upload', $patientId, "Attachment '{$attachment['original_name']}' uploaded"
+                        )) {
+                            return false;
+                        }
+                    }
+                    return count($files);
+                },
+                static function () use (&$owned) {
+                    foreach ($owned as $path => $identity) {
+                        clearstatcache(true, $path);
+                        $current = @lstat($path);
+                        if ($current && (!$identity || $identity['dev'] !== $current['dev']
+                            || $identity['ino'] !== $current['ino'] || !@unlink($path))) {
+                            log_message('error', 'Patient upload cleanup failed.');
+                        }
+                    }
                 }
-
-                $this->activityLogger->logPatientActivity(
-                    'attachment_upload',
-                    $patientId,
-                    "Attachment '{$attachment['original_name']}' uploaded"
-                );
-
-                $uploaded[] = $attachment;
-            }
-
-            $count = count($uploaded);
+            );
             $message = $count === 1 ? 'Attachment uploaded successfully.' : "{$count} attachments uploaded successfully.";
 
             return $this->handleAttachmentSuccess($message);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
                 throw $e;
             }
