@@ -130,6 +130,14 @@ class DispatchService
                     continue;
                 }
 
+                if ($noteChannel === 'whatsapp' && !$this->planGuard->allowsQueuedWhatsApp($clinicId)) {
+                    $this->finalizeNotification((int) $note['id'], 'blocked', 'PLAN_QUOTA_EXCEEDED_AT_DISPATCH');
+                    $finalized = true;
+                    $summary['blocked']++;
+                    $summary['channels'][$noteChannel]['blocked']++;
+                    continue;
+                }
+
                 $attemptId = $this->createAttemptRecord($note, $clinicId);
                 if ($attemptId) {
                     $summary['attempts_created']++;

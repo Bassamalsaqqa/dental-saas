@@ -239,11 +239,7 @@ class PlanGuard
 
         // Monthly Usage Quota
         $periodStart = date('Y-m-01');
-        $usage = $this->usageModel->where('clinic_id', $clinicId)
-                                  ->where('metric_key', $canonicalKey)
-                                  ->where('period_start', $periodStart)
-                                  ->first();
-                                  
+        $usage = $this->monthlyUsage($clinicId, $canonicalKey, $periodStart);
         $currentUsage = $usage ? (int)$usage['metric_value'] : 0;
 
         if ($currentUsage + $delta > $limit) {
@@ -274,6 +270,27 @@ class PlanGuard
         }
         
         return ['allowed' => true];
+    }
+
+    private function monthlyUsage(int $clinicId, string $metric, string $period): ?array
+    {
+        return $this->usageModel->where('clinic_id', $clinicId)
+            ->where('metric_key', $metric)->where('period_start', $period)->first();
+    }
+
+    /** Enqueue already charged this recipient. Recheck the current ceiling without charging twice. */
+    public function allowsQueuedWhatsApp(int $clinicId): bool
+    {
+        $metric = 'notifications_whatsapp';
+        $limit = $this->getLimitValue($clinicId, $metric, 0);
+        if (!is_int($limit) && !(is_string($limit) && preg_match('/^(-1|[0-9]+)$/D', $limit))) {
+            return false;
+        }
+        if ((int) $limit === -1) {
+            return true;
+        }
+        $usage = $this->monthlyUsage($clinicId, $metric, date('Y-m-01'));
+        return (int) $limit > 0 && (int) ($usage['metric_value'] ?? 0) <= (int) $limit;
     }
 
     private function getClinicPlan(int $clinicId)

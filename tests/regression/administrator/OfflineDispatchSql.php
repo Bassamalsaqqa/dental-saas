@@ -11,10 +11,15 @@ use CodeIgniter\Test\CIUnitTestCase;
 final class RecordingTransport
 {
     public static array $calls = [];
+    public static ?string $retryAt = null;
 
     public function sendTemplate(int $clinic, array $config, array $recipient, string $name, string $language, array $components): array
     {
         self::$calls[] = [$clinic, $recipient, $name, $language, $components];
+        if (self::$retryAt !== null) {
+            return ['attempt_status' => 'rate_limited', 'error_code' => '131056',
+                'retryable' => true, 'next_retry_at' => self::$retryAt];
+        }
         return ['attempt_status' => 'sent', 'provider_message_id' => 'offline-confirmation'];
     }
 
@@ -39,25 +44,6 @@ final class OfflineRegistry
             'body_param_keys' => ['amount', 'due_date', 'invoice_number'],
         ]];
     }
-}
-
-final class OfflinePlan
-{
-    public static ?int $disabledClinic = null;
-
-    public function isFeatureEnabled(int $clinic, string $feature, bool $default = false): bool
-    {
-        return $feature === 'notifications.whatsapp.enabled' && $clinic !== self::$disabledClinic;
-    }
-
-    public function assertFeature(int $clinic, string $feature, array $meta = []): void
-    {
-        if (!$this->isFeatureEnabled($clinic, $feature)) {
-            throw CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
-        }
-    }
-
-    public function assertQuota(): void {}
 }
 
 final class OfflineChannel
@@ -109,7 +95,6 @@ final class OfflineDispatchSql extends CIUnitTestCase
         foreach ([
             App\Services\WhatsAppClient::class => RecordingTransport::class,
             App\Services\WhatsAppTemplateRegistryService::class => OfflineRegistry::class,
-            App\Services\PlanGuard::class => OfflinePlan::class,
             App\Models\ClinicNotificationChannelModel::class => OfflineChannel::class,
         ] as $target => $fake) {
             self::assertFalse(class_exists($target, false));
@@ -118,6 +103,8 @@ final class OfflineDispatchSql extends CIUnitTestCase
         }
 
         $db = Config\Database::connect();
+        $server = $db->query('SELECT VERSION() AS version, @@port AS port')->getRowArray();
+        fwrite(STDERR, sprintf("Verified disposable server %s on loopback port %d\n", $server['version'], $server['port']));
         session()->set(['active_clinic_id' => 1, 'is_background_job' => true]);
         self::assertTrue((new AppointmentEffectiveSchedule($db))->ready());
         self::assertSame(0, $db->table('notifications')->where('clinic_id', 1)->where('channel_type', 'whatsapp')
@@ -142,6 +129,20 @@ final class OfflineDispatchSql extends CIUnitTestCase
         self::assertTrue($db->table('patient_whatsapp')->insert($identity));
         $formatter = ClinicWorkflowFormatter::forClinic($db, 1);
         $start = $formatter->instant($appointment['appointment_date'], $appointment['appointment_time']);
+        $plans = [];
+        $features = static fn(bool $enabled) => json_encode(['notifications' => ['whatsapp' => ['enabled' => $enabled]]], JSON_THROW_ON_ERROR);
+        $bindPlan = static function (int $clinic) use ($db, &$plans, $features): void {
+            self::assertTrue($db->table('plans')->insert([
+                'name' => 'Offline ' . $clinic, 'status' => 'active', 'features_json' => $features(true),
+                'limits_json' => '{"notifications_whatsapp":100}',
+            ]));
+            $plans[$clinic] = (int) $db->insertID();
+            self::assertTrue($db->table('clinic_subscriptions')->insert([
+                'clinic_id' => $clinic, 'plan_id' => $plans[$clinic], 'status' => 'active',
+                'start_at' => gmdate('Y-m-d H:i:s', time() - 86400), 'end_at' => null,
+            ]));
+        };
+        $bindPlan(1);
         $workflow = new WhatsAppWorkflowService();
         $dispatcher = new DispatchService();
         $audit = static fn() => array_map(static fn($table) => $db->table($table)->countAllResults(),
@@ -230,6 +231,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
         ]));
         $foreign = (int) $db->insertID();
         self::assertGreaterThan(1, $foreign);
+        $bindPlan($foreign);
         self::assertTrue($db->table('patients')->insert([
             'clinic_id' => 1, 'patient_id' => 'OfflineOther', 'first_name' => 'Other', 'last_name' => 'Fixture',
             'gender' => 'other', 'status' => 'active', 'created_by' => $actor,
@@ -349,6 +351,107 @@ final class OfflineDispatchSql extends CIUnitTestCase
         self::assertSame($calls, RecordingTransport::$calls);
         self::assertSame($blocked, $ledger($pausedNote));
 
+        $service = new App\Services\NotificationService();
+        $usage = static fn(int $clinic) => $db->table('plan_usage')->where([
+            'clinic_id' => $clinic, 'metric_key' => 'notifications_whatsapp', 'period_start' => date('Y-m-01'),
+        ])->get()->getResultArray();
+        $limit = static function (int $amount) use ($db, $plans): void {
+            self::assertTrue($db->table('plans')->where('id', $plans[1])->update([
+                'limits_json' => json_encode(['notifications_whatsapp' => $amount], JSON_THROW_ON_ERROR),
+            ]));
+        };
+        $retry = static function (array $parent) use ($service, $actor, $db): array {
+            $result = $service->retryNotification((int) $parent['id'], $actor, 1);
+            self::assertSame(1, $result['pending']);
+            $row = $db->table('notifications')->where('id', $result['notification_ids'][0])->get()->getRowArray();
+            self::assertSame((int) $parent['id'], (int) $row['parent_notification_id']);
+            self::assertSame($parent['payload_json'], $row['payload_json']);
+            self::assertSame(1, (int) $row['clinic_id']);
+            return $row;
+        };
+        $deny = static function (array $parent, int $clinic, string $exception) use ($service, $actor, $db, $usage, $ledger): void {
+            $state = static fn() => [$ledger($parent), $usage(1), $usage($clinic), RecordingTransport::$calls,
+                $db->table('notifications')->countAllResults(), $db->table('notification_attempts')->countAllResults()];
+            $initial = $state();
+            $denial = null;
+            try {
+                $service->retryNotification((int) $parent['id'], $actor, $clinic);
+            } catch (Throwable $error) {
+                $denial = $error;
+            }
+            self::assertInstanceOf($exception, $denial);
+            self::assertSame($initial, $state());
+        };
+        self::assertCount(1, $usage(1));
+        $used = (int) $usage(1)[0]['metric_value'];
+        self::assertGreaterThan(0, $used);
+        self::assertTrue($db->table('plan_usage')->insert([
+            'clinic_id' => $foreign, 'metric_key' => 'notifications_whatsapp', 'period_start' => date('Y-m-01'),
+            'period_end' => date('Y-m-t'), 'metric_value' => 100,
+        ]));
+        $foreignUsage = $usage($foreign);
+        $deny($pausedNote, $foreign, RuntimeException::class);
+        $quotaAudits = static fn() => $db->table('plan_audits')->where([
+            'clinic_id' => 1, 'action_key' => 'quota_check', 'reason_code' => App\Services\PlanGuard::PLAN_QUOTA_EXCEEDED,
+        ])->countAllResults();
+        $previousDenials = $quotaAudits();
+        $limit($used);
+        $deny($pausedNote, 1, CodeIgniter\Exceptions\PageNotFoundException::class);
+        self::assertSame($previousDenials + 1, $quotaAudits());
+        $limit($used + 1);
+        $reserved = $retry($pausedNote);
+        self::assertSame($used + 1, (int) $usage(1)[0]['metric_value']);
+        $charged = $usage(1);
+        $limit($used);
+        $dispatch($reserved, 'blocked', 'PLAN_QUOTA_EXCEEDED_AT_DISPATCH', expectAttempt: false);
+        self::assertSame($charged, $usage(1));
+        $limit(0);
+        self::assertFalse((new App\Services\PlanGuard())->allowsQueuedWhatsApp(1));
+        $limit(-1);
+        self::assertTrue((new App\Services\PlanGuard())->allowsQueuedWhatsApp(1));
+        self::assertSame($charged, $usage(1));
+        $limit($used + 2);
+        $limited = $retry($reserved);
+        $when = RecordingTransport::$retryAt = date('Y-m-d H:i:s', time() + 120);
+        $summary = $dispatcher->dispatchPendingForClinic(1, 'whatsapp');
+        RecordingTransport::$retryAt = null;
+        self::assertSame(1, $summary['failed']);
+        self::assertSame(1, $summary['attempts_created']);
+        $calls[] = [1, ['ok' => true] + $recipient, 'offline_confirmation', 'ar',
+            json_decode($limited['payload_json'], true, flags: JSON_THROW_ON_ERROR)['template_components']];
+        self::assertSame($calls, RecordingTransport::$calls);
+        [$failed, $attempts] = $ledger($limited);
+        self::assertSame('failed', $failed['status']);
+        self::assertSame('WA_PAIR_RATE_LIMITED', $failed['failure_reason']);
+        self::assertNull($failed['locked_at']);
+        self::assertNull($failed['locked_by']);
+        self::assertCount(1, $attempts);
+        self::assertSame('rate_limited', $attempts[0]['status']);
+        self::assertSame('131056', $attempts[0]['error_code']);
+        self::assertNull($attempts[0]['provider_message_id']);
+        self::assertSame($when, $attempts[0]['next_retry_at']);
+        self::assertSame(0, $dispatcher->dispatchPendingForClinic(1, 'whatsapp')['processed']);
+        self::assertSame($used + 2, (int) $usage(1)[0]['metric_value']);
+        $limit($used + 3);
+        $deny($limited, 1, RuntimeException::class);
+        self::assertSame([$failed, $attempts], $ledger($limited));
+        // Advance the synthetic deadline only, without waiting on wall time.
+        self::assertTrue($db->table('notification_attempts')->where('id', $attempts[0]['id'])->update([
+            'next_retry_at' => date('Y-m-d H:i:s', time() - 1),
+        ]));
+        $due = $ledger($limited);
+        $ready = $retry($limited);
+        $deny($limited, 1, RuntimeException::class);
+        $deny($ready, 1, RuntimeException::class);
+        $dispatch($ready, 'sent', null, $recipient);
+        $limit(100);
+        $deny($limited, 1, RuntimeException::class);
+        $deny($ready, 1, RuntimeException::class);
+        self::assertSame($due, $ledger($limited));
+        self::assertSame($blocked, $ledger($pausedNote));
+        self::assertSame($used + 3, (int) $usage(1)[0]['metric_value']);
+        self::assertSame($foreignUsage, $usage($foreign));
+
         $amend(3);
         $control = $queue(3);
         $suspend($foreign, true);
@@ -358,19 +461,30 @@ final class OfflineDispatchSql extends CIUnitTestCase
         self::assertSame($blocked, $ledger($pausedNote));
         $suspend($foreign, false);
 
+        $setGate = static function (string $property, ?int $clinic) use ($db, $plans, $features): void {
+            if ($property === 'plan') {
+                foreach ($plans as $tenant => $plan) {
+                    self::assertTrue($db->table('plans')->where('id', $plan)->update(['features_json' => $features($tenant !== $clinic)]));
+                    self::assertSame($tenant !== $clinic, (new App\Services\PlanGuard())->isFeatureEnabled($tenant, 'notifications.whatsapp.enabled'));
+                }
+            } else {
+                OfflineChannel::${$property} = $clinic;
+                self::assertSame($clinic, OfflineChannel::${$property});
+            }
+        };
         // Each gate changes after queueing. Restoring it must not resend the old revision.
         foreach ([
-            4 => [OfflinePlan::class, 'disabledClinic', 'blocked', 'PLAN_FEATURE_DISABLED_AT_DISPATCH'],
-            6 => [OfflineChannel::class, 'disabledClinic', 'failed', 'CHANNEL_NOT_READY_AT_DISPATCH'],
-            8 => [OfflineChannel::class, 'unconfiguredClinic', 'failed', 'CHANNEL_NOT_READY_AT_DISPATCH'],
-            10 => [OfflineChannel::class, 'unvalidatedClinic', 'failed', 'CHANNEL_NOT_READY_AT_DISPATCH'],
-        ] as $revision => [$gate, $property, $status, $reason]) {
+            4 => ['plan', 'blocked', 'PLAN_FEATURE_DISABLED_AT_DISPATCH'],
+            6 => ['disabledClinic', 'failed', 'CHANNEL_NOT_READY_AT_DISPATCH'],
+            8 => ['unconfiguredClinic', 'failed', 'CHANNEL_NOT_READY_AT_DISPATCH'],
+            10 => ['unvalidatedClinic', 'failed', 'CHANNEL_NOT_READY_AT_DISPATCH'],
+        ] as $revision => [$property, $status, $reason]) {
             $amend($revision);
             $denied = $queue($revision);
-            $gate::${$property} = 1;
+            $setGate($property, 1);
             $dispatch($denied, $status, $reason, expectAttempt: false);
             $terminal = $ledger($denied);
-            $gate::${$property} = null;
+            $setGate($property, null);
             self::assertSame(0, $dispatcher->dispatchPendingForClinic(1, 'whatsapp')['processed']);
             self::assertSame($calls, RecordingTransport::$calls);
             self::assertSame($terminal, $ledger($denied));
@@ -378,12 +492,15 @@ final class OfflineDispatchSql extends CIUnitTestCase
 
             $amend($revision + 1);
             $fresh = $queue($revision + 1);
-            $gate::${$property} = $foreign;
+            $setGate($property, $foreign);
             $dispatch($fresh, 'sent', null, ['wa_number' => null, 'bsuid' => 'offline_subject', 'parent_bsuid' => null]);
-            self::assertSame($foreign, $gate::${$property});
             self::assertSame($terminal, $ledger($denied));
-            $gate::${$property} = null;
+            $setGate($property, null);
         }
+
+        // A manual retry must pass current schedule validation, even after restoring the channel.
+        $dispatch($retry($denied), 'rejected', 'WORKFLOW_STALE_OR_INVALID');
+        self::assertSame($terminal, $ledger($denied));
 
         // Change all identifiers after queueing. Only the foreign clinic has a matching STOP.
         $amend(12);
@@ -433,6 +550,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
         self::assertSame(1, $db->table('whatsapp_optouts')->where('clinic_id', 1)->where('patient_id', $patient)->countAllResults());
         self::assertTrue($status());
         $dispatch($current, 'blocked', 'WHATSAPP_RECIPIENT_OPTOUT');
+        $dispatch($retry($current), 'blocked', 'WHATSAPP_RECIPIENT_OPTOUT');
         $current17 = $current;
         $terminal = $ledger($current);
         // Inbound activity and successful verification are not affirmative consent.
