@@ -2701,8 +2701,17 @@ class Finance extends BaseController
         if ($clinic <= 0 || !$this->hasActorPermission('finance', 'view')) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
-        $read = fn(string $key): string => is_string($this->request->getGet($key)) ? $this->request->getGet($key) : '';
-        $kind = $read('kind') ?: 'patient';
+        $read = function (string $key): string {
+            $value = $this->request->getGet($key);
+            if ($value !== null && (!is_string($value) || str_contains($value, "\0"))) {
+                throw new \CodeIgniter\Exceptions\PageNotFoundException(lang('Finance.statementInvalidFilters'));
+            }
+            return $value ?? '';
+        };
+        $kind = $read('kind');
+        if ($kind === '') {
+            $kind = 'patient';
+        }
         $accountId = $read('account');
         $currency = $read('currency');
         $query = mb_substr(trim($read('q')), 0, 100);

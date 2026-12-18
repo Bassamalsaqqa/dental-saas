@@ -15,7 +15,8 @@ namespace CodeIgniter\HTTP {
         public string $body;
         public bool $private = false;
         public function setFilePath($path): void { $this->body = file_get_contents($path); }
-        public function setContentType($type): self { check($type === 'text/html', 'HTML'); return $this; }
+        public function setContentType($type): self { check($type === (session()->path === 'finance/statements/export' ? 'text/csv' : 'text/html'), 'content type'); return $this; }
+        public function setFileName($name): self { check($name === 'account-statement.csv', 'filename'); return $this; }
         public function noCache(): self { $this->private = true; return $this; }
         public function inline(): void { check($this->private, 'no cache'); }
     }
@@ -63,7 +64,7 @@ namespace App\Services {
             $statement = ['totals'=>['USD'=>['opening'=>15, 'movement'=>-2.75, 'closing'=>12.25]],
                 'rows_count'=>2, 'events_count'=>1, 'undated_expense_cash'=>false];
             if ($emit) {
-                check($page === null, 'unpaged print');
+                check($page === null, 'unpaged output');
                 foreach ($rows as $row) $emit('rows', [$row]);
                 $emit('events', $events);
             } else {
@@ -102,25 +103,37 @@ namespace {
     }
     final class Fixture implements CodeIgniter\HTTP\RequestInterface {
         public int $actor = 7, $clinic = 31, $reads = 0;
-        public string $permission = 'view';
+        public string $permission = 'view', $path = 'finance/statements/print';
+        public bool $enabled = false;
+        public int $downloads = 0;
+        public function setStatusCode($code) { check($code === 403, 'forbidden'); return $this; }
+        public function download($path, $data) {
+            check($data === null, 'file download');
+            ++$this->downloads;
+            $response = new CodeIgniter\HTTP\DownloadResponse();
+            $response->setFilePath($path);
+            return $response;
+        }
         public array $query = [];
         public function getLocale() { return $GLOBALS['locale']; }
         public function get($key) { return ['active_clinic_id'=>$this->clinic,'user_id'=>$this->actor][$key]; }
         public function getGet($key) { return $this->query[$key] ?? null; }
         public function getFlashdata($key) { return null; }
         public function getUri() { return $this; }
-        public function getPath() { return 'finance/statements/print'; }
+        public function getPath() { return $this->path; }
         public function hasHeader($key) { return false; }
         public function to($path) { check($path === '/', 'denial destination'); return $this; }
         public function with($key,$message) { return $this; }
         public function hasPermission($actor,$module,$action) {
-            return [$actor,$module,$action] === [7,'finance',$this->permission];
+            return [$actor,$module] === [7,'finance'] && in_array($action, explode(',', $this->permission), true);
         }
-        public function isFeatureEnabled(...$args) { return false; }
+        public function isFeatureEnabled(...$args) {
+            return $args === [$this->clinic, 'exports.enabled', false] && $this->enabled;
+        }
     }
     final class Screen extends App\Controllers\Finance {
         private array $data;
-        public function __construct() { $this->request = $this->permissionService = $this->planGuard = session(); }
+        public function __construct() { $this->response = $this->request = $this->permissionService = $this->planGuard = session(); }
         public function extend($name) {}
         public function section($name) {}
         public function endSection() {}
@@ -188,7 +201,63 @@ namespace {
     $fixture->query = $filters;
     $fixture->permission = '';
     $deny();
+    $fixture->path = 'finance/statements/export';
+    $exportGate = fn() => $filter->before($fixture, ['finance','export']);
+    $fixture->query += ['page'=>'2','event_page'=>'3','clinic_id'=>'99'];
+    $fixture->permission = 'view,export';
+    check(!str_contains($controller->statements(), '/statements/export'), 'disabled plan');
+    $fixture->enabled = true;
+    $authorized = $controller->statements();
+    check(preg_match('~href="/finance/statements/export\?([^"]+)"~', $authorized, $match) === 1, 'CSV link');
+    parse_str(html_entity_decode($match[1]), $fixture->query);
+    check($fixture->query === $filters, 'CSV applied filters only');
+    $reads = $fixture->reads;
+    foreach ([
+        ['view,export',false,7,31], ['view',true,7,31], ['export',true,7,31],
+        ['view,export',true,0,31], ['view,export',true,7,0],
+    ] as [$fixture->permission,$fixture->enabled,$fixture->actor,$fixture->clinic]) {
+        if ($fixture->actor && $fixture->clinic) {
+            check(($exportGate() === null) === ($fixture->permission !== 'view'), 'route export permission');
+        }
+        check($controller->exportStatement() === $fixture && $reads === $fixture->reads && !$fixture->downloads,
+            'denied before reading or downloading');
+    }
+    $fixture->clinic = 31;
+    foreach ([['account'=>'43'], ['account'=>''], ['start_date'=>'2026-02-01'], ['currency'=>'bad'],
+        ['start_date'=>['2026-01-01']], ['end_date'=>['2026-01-31']], ['currency'=>['USD']], ['kind'=>'0'],
+        ['end_date'=>"2026-01-31\0"],
+    ] as $invalid) {
+        $fixture->query = $invalid + $filters;
+        try {
+            $controller->exportStatement();
+            throw new RuntimeException('expected invalid selection denial');
+        } catch (PageNotFoundException) {}
+    }
+    check(!$fixture->downloads, 'no invalid attachment');
+    $fixture->query = $filters + ['clinic_id'=>'99','page'=>'2','event_page'=>'3'];
+    $csv = $controller->exportStatement()->body;
+    $stream = fopen('php://memory', 'w+');
+    fwrite($stream, $csv);
+    rewind($stream);
+    check(fread($stream, 3) === "\xEF\xBB\xBF", 'BOM');
+    $records = [];
+    while (($record = fgetcsv($stream, null, ',', '"', '')) !== false) $records[] = $record;
+    fclose($stream);
+    $balances = [lang('Finance.statementOpening'),lang('Finance.statementMovement'),lang('Finance.statementClosing')];
+    check($records === [
+        [lang('Finance.accountStatements'),'Synthetic & تجربة','2026-01-01','2026-01-31','USD'],
+        [lang('Finance.currency'),...$balances],
+        ['USD','15.00','-2.75','12.25'],
+        [null],
+        [lang('Finance.transactionId'),lang('Finance.transactionDate'),lang('Finance.currency'),...$balances],
+        ['DOC-A','2025-12-01','USD','15.00','-5.00','10.00'],
+        ['DOC-B','2026-01-02','USD','0.00','2.25','2.25'],
+        [null],
+        [lang('Finance.transactionId'),lang('Finance.date'),lang('Finance.type'),lang('Finance.statementBaseMovement'),
+            lang('Finance.bookedCurrency'),lang('Finance.statementOriginalAmount'),lang('Finance.currency')],
+        ['PAY-A','2026-01-04',lang('Finance.providerPayout'),'-18.00','ILS','5.00','USD'],
+    ], 'localized statement CSV');
     echo match ($argv[2] ?? '') {
-        'screen'=>$screen, 'print'=>$print, default=>"Statement print passed ($locale)\n",
+        'screen'=>$authorized, 'csv'=>$csv, 'print'=>$print, default=>"Statement print and CSV passed ($locale)\n",
     };
 }
