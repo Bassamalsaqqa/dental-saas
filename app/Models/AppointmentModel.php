@@ -194,7 +194,7 @@ class AppointmentModel extends TenantAwareModel
 
             return array_map('intval', $row);
         } catch (\Exception $e) {
-            log_message('error', 'Appointment stats error: ' . $e->getMessage());
+            log_message('error', 'CLINIC_APPOINTMENT_STATS_FAILED');
             return [
                 'total_appointments' => 0,
                 'today_appointments' => 0,
@@ -219,7 +219,7 @@ class AppointmentModel extends TenantAwareModel
                 ->limit($limit)
                 ->get()->getResultArray();
         } catch (\Exception $e) {
-            log_message('error', 'Upcoming appointments error: ' . $e->getMessage());
+            log_message('error', 'CLINIC_UPCOMING_APPOINTMENTS_FAILED');
             return [];
         }
     }
@@ -401,7 +401,7 @@ class AppointmentModel extends TenantAwareModel
                 ->limit($limit)
                 ->findAll();
         } catch (\Exception $e) {
-            log_message('error', 'Upcoming appointments error: ' . $e->getMessage());
+            log_message('error', 'UPCOMING_APPOINTMENTS_FAILED');
             return [];
         }
     }
@@ -430,7 +430,7 @@ class AppointmentModel extends TenantAwareModel
                 'cancelled_appointments' => (clone $base)->where('status', 'cancelled')->countAllResults()
             ];
         } catch (\Exception $e) {
-            log_message('error', 'Appointment stats error: ' . $e->getMessage());
+            log_message('error', 'APPOINTMENT_STATS_FAILED');
             return [
                 'total_appointments' => 0,
                 'today_appointments' => 0,

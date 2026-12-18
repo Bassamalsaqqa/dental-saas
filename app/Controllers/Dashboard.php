@@ -59,7 +59,7 @@ class Dashboard extends BaseController
                     try {
                         $associatedExaminations = $this->examinationModel->getAssociatedByAppointmentIdsForClinic((int) $clinicId, $todayAppointmentIds);
                     } catch (\Throwable $e) {
-                        log_message('warning', 'Failed to batch load associated examinations for dashboard: ' . $e->getMessage());
+                        log_message('warning', 'DASHBOARD_ASSOCIATED_EXAMS_FAILED');
                         $associatedExaminations = null;
                     }
                 }
@@ -106,7 +106,7 @@ class Dashboard extends BaseController
 
             return $this->view('dashboard/index', $data);
         } catch (\Exception $e) {
-            log_message('error', 'Dashboard error: ' . $e->getMessage());
+            log_message('error', 'DASHBOARD_LOAD_FAILED');
             
             $data = [
                 'title' => 'Dental Management Dashboard',
@@ -260,7 +260,7 @@ class Dashboard extends BaseController
         try {
             return $this->patientModel->where('clinic_id', $clinicId)->orderBy('created_at', 'DESC')->limit(5)->findAll();
         } catch (\Exception $e) {
-            log_message('error', 'Recent patients error: ' . $e->getMessage());
+            log_message('error', 'DASHBOARD_RECENT_PATIENTS_FAILED');
             return [];
         }
     }
@@ -270,7 +270,7 @@ class Dashboard extends BaseController
         try {
             return $this->appointmentModel->getFutureAppointmentsByClinic($clinicId, 5);
         } catch (\Exception $e) {
-            log_message('error', 'Upcoming appointments error: ' . $e->getMessage());
+            log_message('error', 'DASHBOARD_UPCOMING_APPOINTMENTS_FAILED');
             return [];
         }
     }
@@ -280,7 +280,7 @@ class Dashboard extends BaseController
         try {
             return $this->examinationModel->getRecentExaminationsByClinic($clinicId, 5);
         } catch (\Exception $e) {
-            log_message('error', 'Recent examinations error: ' . $e->getMessage());
+            log_message('error', 'DASHBOARD_RECENT_EXAMS_FAILED');
             return [];
         }
     }
@@ -290,7 +290,7 @@ class Dashboard extends BaseController
         try {
             return $this->financeModel->getMonthlyRevenueByClinic($clinicId);
         } catch (\Exception $e) {
-            log_message('error', 'Monthly revenue error: ' . $e->getMessage());
+            log_message('error', 'DASHBOARD_MONTHLY_REVENUE_FAILED');
             return [];
         }
     }

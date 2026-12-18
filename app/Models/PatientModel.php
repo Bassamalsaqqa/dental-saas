@@ -157,7 +157,7 @@ class PatientModel extends TenantAwareModel
                 'monthly_patients' => $newPatients
             ];
         } catch (\Exception $e) {
-            log_message('error', 'Patient stats error: ' . $e->getMessage());
+            log_message('error', 'CLINIC_PATIENT_STATS_FAILED');
             return [
                 'total_patients' => 0,
                 'active_patients' => 0,

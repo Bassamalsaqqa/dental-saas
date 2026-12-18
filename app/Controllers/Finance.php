@@ -1335,7 +1335,7 @@ class Finance extends BaseController
             if (!$this->financeModel->insert($financeData)) {
                 $this->db->transRollback();
                 $transactionStarted = false;
-                log_message('error', 'Expense insert failed: ' . json_encode($this->financeModel->errors()));
+                log_message('error', 'EXPENSE_INSERT_FAILED');
                 return redirect()->back()->withInput()->with('error', lang('Finance.expenseSaveFailed'));
             }
 
@@ -1776,16 +1776,14 @@ class Finance extends BaseController
                     $this->rollbackFinanceUpload($undoUpload ?? null);
                     $transactionStarted = false;
                 }
-                $errors = $this->financeModel->errors();
-                log_message('error', 'Finance creation failed: ' . json_encode($errors));
-                log_message('error', 'Finance create rejected: clinic={clinic}, type={type}', ['clinic' => (int) $clinicId, 'type' => (string) $transactionType]);
+                log_message('error', 'FINANCE_INSERT_FAILED');
                 return redirect()->back()->withInput()->with('error', 'Failed to create financial transaction. Please check your input and try again.');
             }
         } catch (\Throwable $e) {
             if ($transactionStarted && (int) $this->db->transDepth > 0) {
                 $this->rollbackFinanceUpload($undoUpload ?? null);
             }
-            log_message('error', 'Finance create failed with provider split: ' . $e->getMessage());
+            log_message('error', 'FINANCE_CREATE_WITH_SPLIT_FAILED');
             return redirect()->back()->withInput()->with('error', $checkoutRequested && !($e instanceof \DomainException) ? lang('Finance.checkoutFailed') : $e->getMessage());
         } finally {
             if ($transactionStarted && (int) $this->db->transDepth > 0) {
@@ -2134,7 +2132,7 @@ class Finance extends BaseController
             } catch (\DomainException|\InvalidArgumentException $e) {
                 return redirect()->back()->withInput()->with('error', lang('Finance.invoiceChangeRejected'));
             } catch (\Throwable $e) {
-                log_message('error', 'Invoice addendum failed: ' . $e->getMessage());
+                log_message('error', 'INVOICE_ADDENDUM_FAILED');
                 return redirect()->back()->withInput()->with('error', lang('Finance.internalNoteFailed'));
             }
         }
@@ -2305,7 +2303,7 @@ class Finance extends BaseController
             return redirect()->back()->withInput()->with('error', 'Failed to update financial transaction. Please check your input and try again.');
         } catch (\Throwable $e) {
             $this->rollbackFinanceUpload($undoUpload ?? null);
-            log_message('error', 'Finance update failed with provider split: ' . $e->getMessage());
+            log_message('error', 'FINANCE_UPDATE_WITH_SPLIT_FAILED');
             $message = $this->editFailureMessage($e);
             return redirect()->back()->withInput()->with('error', $message);
         }
@@ -2492,7 +2490,7 @@ class Finance extends BaseController
             return redirect()->back()->withInput()->with('error',lang('Finance.settlementConflictHelp'));
         } catch (\Throwable $e) {
             $this->rollbackFinanceUpload($undoUpload ?? null);
-            log_message('error', 'Expense update failed: ' . $e->getMessage());
+            log_message('error', 'EXPENSE_UPDATE_FAILED');
             $message = $this->editFailureMessage($e);
             return redirect()->back()->withInput()->with('error', $message);
         }
@@ -2541,7 +2539,7 @@ class Finance extends BaseController
             }
             return redirect()->back()->with('error', $message);
         } catch (\Throwable $e) {
-            log_message('error', 'Exception in delete - ID: ' . $id . ', Error: ' . $e->getMessage());
+            log_message('error', 'FINANCE_DELETE_FAILED');
             if ($this->request->isAJAX()) {
                 return $this->response->setJSON(['success' => false, 'message' => 'Failed to delete transaction. Please try again.']);
             } else {
@@ -3338,7 +3336,7 @@ class Finance extends BaseController
                 'data' => $data,
             ]);
         } catch (\Throwable $e) {
-            log_message('error', 'Provider payouts data error: ' . $e->getMessage());
+            log_message('error', 'PROVIDER_PAYOUT_LIST_FAILED');
             return $this->response->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
@@ -3407,7 +3405,7 @@ class Finance extends BaseController
                 'csrf_token' => csrf_hash(),
             ]);
         } catch (\Throwable $e) {
-            log_message('error', 'Provider payout payment error: ' . $e->getMessage());
+            log_message('error', 'PROVIDER_PAYOUT_PAYMENT_FAILED');
             return $this->response->setJSON([
                 'success' => false,
                 'message' => 'Unable to record provider payout payment. Please try again.',
@@ -3482,7 +3480,7 @@ class Finance extends BaseController
                 'csrf_token' => csrf_hash(),
             ]);
         } catch (\Throwable $e) {
-            log_message('error', 'Mark provider payout paid error: ' . $e->getMessage());
+            log_message('error', 'PROVIDER_PAYOUT_MARK_PAID_FAILED');
             return $this->response->setJSON([
                 'success' => false,
                 'message' => 'Unable to record provider payout payment. Please try again.',
@@ -3566,7 +3564,7 @@ class Finance extends BaseController
                 'csrf_token' => csrf_hash(),
             ]);
         } catch (\Throwable $e) {
-            log_message('error', 'Exception in markAsPaid - ID: ' . $id . ', Error: ' . $e->getMessage());
+            log_message('error', 'FINANCE_MARK_PAID_FAILED');
             return $this->response->setJSON([
                 'success' => false,
                 'message' => 'Unable to mark the transaction as paid. Please try again.',
@@ -4205,7 +4203,7 @@ class Finance extends BaseController
             if ($transactionStarted) {
                 $this->db->transRollback();
             }
-            log_message('error', 'Invoice close-balance error: ' . $e->getMessage());
+            log_message('error', 'INVOICE_CLOSE_BALANCE_FAILED');
             return $this->response->setJSON([
                 'success' => false,
                 'message' => 'Unable to close invoice balance. Please try again.',
@@ -4496,7 +4494,7 @@ class Finance extends BaseController
             ]);
 
         } catch (\Exception $e) {
-            log_message('error', 'Finance DataTables error: ' . $e->getMessage());
+            log_message('error', 'FINANCE_TABLE_FAILED');
             return $this->response->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
@@ -4888,7 +4886,7 @@ class Finance extends BaseController
                 'message' => $message,
             ]);
         } catch (\Throwable $e) {
-            log_message('error', 'Bulk mark as paid error: ' . $e->getMessage());
+            log_message('error', 'FINANCE_BULK_MARK_PAID_FAILED');
             return $this->response->setJSON([
                 'success' => false,
                 'message' => 'Unable to process bulk mark as paid. Please try again.',
@@ -4929,7 +4927,7 @@ class Finance extends BaseController
             }
             return $this->response->setJSON(['success' => false, 'message' => $message]);
         } catch (\Throwable $e) {
-            log_message('error', 'Bulk delete error: ' . $e->getMessage());
+            log_message('error', 'FINANCE_BULK_DELETE_FAILED');
             return $this->response->setJSON(['success' => false, 'message' => 'Unable to process bulk delete. Please try again.']);
         }
     }

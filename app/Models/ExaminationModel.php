@@ -287,7 +287,7 @@ class ExaminationModel extends TenantAwareModel
                 'emergency_examinations' => (clone $base)->where('examination_type', 'emergency')->countAllResults()
             ];
         } catch (\Exception $e) {
-            log_message('error', 'Examination stats error: ' . $e->getMessage());
+            log_message('error', 'CLINIC_EXAM_STATS_FAILED');
             return [
                 'total_examinations' => 0,
                 'pending_examinations' => 0,
@@ -309,7 +309,7 @@ class ExaminationModel extends TenantAwareModel
                 ->limit($limit)
                 ->findAll();
         } catch (\Exception $e) {
-            log_message('error', 'Recent examinations error: ' . $e->getMessage());
+            log_message('error', 'CLINIC_RECENT_EXAMS_FAILED');
             return [];
         }
     }
@@ -369,7 +369,7 @@ class ExaminationModel extends TenantAwareModel
                 ->limit($limit)
                 ->findAll();
         } catch (\Exception $e) {
-            log_message('error', 'Recent examinations error: ' . $e->getMessage());
+            log_message('error', 'RECENT_EXAMS_FAILED');
             return [];
         }
     }
@@ -402,7 +402,7 @@ class ExaminationModel extends TenantAwareModel
                 'emergency_examinations' => $builder->where('examination_type', 'emergency')->countAllResults(false)
             ];
         } catch (\Exception $e) {
-            log_message('error', 'Examination stats error: ' . $e->getMessage());
+            log_message('error', 'EXAM_STATS_FAILED');
             return [
                 'total_examinations' => 0,
                 'pending_examinations' => 0,

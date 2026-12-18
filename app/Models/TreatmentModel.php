@@ -175,7 +175,7 @@ class TreatmentModel extends TenantAwareModel
             $stats['completed_treatments'] = $stats['completed'];
             return $stats;
         } catch (\Exception $e) {
-            log_message('error', 'Treatment stats error: ' . $e->getMessage());
+            log_message('error', 'CLINIC_TREATMENT_STATS_FAILED');
             return [
                 'total' => 0,
                 'active' => 0,
@@ -270,7 +270,7 @@ class TreatmentModel extends TenantAwareModel
                 'completed_treatments' => $this->where('status', 'completed')->countAllResults(),
             ];
         } catch (\Exception $e) {
-            log_message('error', 'Treatment stats error: ' . $e->getMessage());
+            log_message('error', 'TREATMENT_STATS_FAILED');
             return [
                 'total' => 0,
                 'active' => 0,

@@ -783,7 +783,7 @@ class FinanceModel extends TenantAwareModel
             ];
         } catch (\Exception $e) {
             if ($e instanceof \UnexpectedValueException && $e->getPrevious() !== null) { throw $e; }
-            log_message('error', 'Finance stats error: ' . $e->getMessage());
+            log_message('error', 'CLINIC_FINANCE_STATS_FAILED');
             return [
                 'total_revenue' => 0,
                 'total_invoices' => 0,
@@ -863,7 +863,7 @@ class FinanceModel extends TenantAwareModel
 
             return $result;
         } catch (\Exception $e) {
-            log_message('error', 'Monthly revenue error: ' . $e->getMessage());
+            log_message('error', 'CLINIC_MONTHLY_REVENUE_FAILED');
             return [];
         }
     }
@@ -944,7 +944,7 @@ class FinanceModel extends TenantAwareModel
 
             return $result;
         } catch (\Exception $e) {
-            log_message('error', 'Monthly revenue range error: ' . $e->getMessage());
+            log_message('error', 'CLINIC_REVENUE_RANGE_FAILED');
             return [];
         }
     }
@@ -994,7 +994,7 @@ class FinanceModel extends TenantAwareModel
             }
             return $this->getFinanceStatsByClinic($resolvedClinicId, $startDate, $endDate);
         } catch (\Exception $e) {
-            log_message('error', 'Finance stats error: ' . $e->getMessage());
+            log_message('error', 'FINANCE_STATS_FAILED');
             return [
                 'total_revenue' => 0,
                 'total_invoices' => 0,
@@ -1191,7 +1191,7 @@ class FinanceModel extends TenantAwareModel
 
             return $result;
         } catch (\Exception $e) {
-            log_message('error', 'Monthly revenue error: ' . $e->getMessage());
+            log_message('error', 'MONTHLY_REVENUE_FAILED');
             return [];
         }
     }
