@@ -1,6 +1,14 @@
 # Work program
 
 ## Revision B · December 17
+### Appointment notifications, invoice recovery and clinic theme inheritance · December 18
+
+- Clean start 8384eabe. 0ed8c095 localizes appointment status before any description fallback. 9875030e limits linked clinical rows to display fields. 074b906e scopes redirected rates to the quoted unit. 2293ce80 keeps clinical selection required through retries and clearing. 3dc7272a allows authorized inheritance over malformed clinic JSON while preserving the raw revision.
+- Private stopped December synthetic donor copy with isolated writable paths. Verified owned loopback listeners, live datadir, disposable marker, exact democa_dental_saas_test on 3307 and safe runner check-only EXISTS. Five focused runs passed 37 tests / 304 assertions. The real completion override retained charges_uninvoiced and the bilingual reason in audit description and metadata. Restricted EN and AR notification responses included that activity and synthetic absent and foreign references by ID, with localized generic text and no issue or reason. Verified finance create denial.
+- Sandboxed local Chromium exercised both forms in EN 1366 and AR RTL 820 with JS, EN 820 and AR RTL 390 without JS. ILS to USD and USD to EUR cleared rates, EUR to ILS restored 1.00. Same-unit foreign 1.00 survived validation. Missing currency and USD to ILS covered in PHP. Stale mixed selections, reselection, another redirect and clearing preserved invoice, payment, checkout request and activity counts and charge links. Studio Enter checked with and without JS. Explicit manual reset booked ILS 23 without linking the line. Studio EN and drawer AR booked USD 43 and 57 at 3.60, linked to totals ILS 154.80 and 205.20. Drawer submissions used programmatic native form serialization, including the hidden no-JS drawer.
+- Finance Node regression, JS syntax, 13 PHP lints, SaaS guardrails and diff checks passed. Standalone theme regression failed before the fix and passed after it with exact raw history and version and authority denials. No real theme publication, DDL, activation, outward sends or deployment. Checkout and corrections stayed off. Replay ordering and raw fingerprint reviewed in source only. Verified both listeners stopped and removed owned scratch.
+- Next run bounded candidate-wide QA against the installed release, covering permission boundaries, EN/AR responsive clinical-to-finance journeys, ledger reconciliation and theme fallback with existing feature gates.
+
 ### Studio appearance preview and revision identity · December 18
 
 - Clean start 55b72391. 55d258c7 adds the EN/AR native secondary sample and binds both aliases inside the preview. 30fc5abc compares normalized themes after freshness, authorization and preset checks. Explicit overrides remain distinct from inheritance. Real revisions keep the original JSON.
