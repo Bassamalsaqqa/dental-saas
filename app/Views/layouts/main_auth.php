@@ -76,29 +76,8 @@
     <link rel="stylesheet" href="<?= base_url('assets/css/app-drawer.css') ?>?v=<?= esc(asset_version('assets/css/app-drawer.css')) ?>">
     <link rel="stylesheet" href="<?= base_url('assets/vendor/fontawesome/css/all.min.css') ?>?v=<?= esc(asset_version('assets/vendor/fontawesome/css/all.min.css')) ?>">
     <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
-    <!-- DataTables Buttons CSS - Only load for pages that need DataTables -->
-    <?php if (!isset($disableDataTables) || !$disableDataTables): ?>
-    <link rel="stylesheet" href="https://cdn.datatables.net/buttons/2.4.2/css/buttons.dataTables.min.css">
-    <?php endif; ?>
-    <?php if ($loadChartJs ?? true): ?>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <?php endif; ?>
-    <?php if ($loadFullCalendar ?? true): ?>
-    <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.8/index.global.min.js"></script>
-    <?php endif; ?>
     <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
-    <!-- DataTables Core - Only load for pages that need DataTables -->
-    <?php if (!isset($disableDataTables) || !$disableDataTables): ?>
-    <link rel="stylesheet" href="https://cdn.datatables.net/1.13.7/css/jquery.dataTables.min.css">
-    <script src="https://cdn.datatables.net/1.13.7/js/jquery.dataTables.min.js"></script>
-    <script src="https://cdn.datatables.net/buttons/2.4.2/js/dataTables.buttons.min.js"></script>
-    <script src="https://cdn.datatables.net/buttons/2.4.2/js/buttons.html5.min.js"></script>
-    <script src="https://cdn.datatables.net/buttons/2.4.2/js/buttons.print.min.js"></script>
-    <?php endif; ?>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/pdfmake.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <meta name="description" content="Professional dental management system with comprehensive patient care, examination tracking, and appointment scheduling.">
     <meta name="theme-color" content="#0284c7">
     <meta name="csrf-name" content="<?= csrf_token() ?>">

@@ -1041,7 +1041,7 @@ class Finance extends BaseController
             'finances' => [], // Data will be loaded via AJAX
             // Summary stats are loaded asynchronously via GET finance/stats.
             'can_access_finance_reports' => $clinicId ? $this->canAccessFinanceReports((int) $clinicId) : false,
-            'disableDataTables' => true, // Disable DataTables scripts for custom implementation
+            // Studio handles current-page CSV and print in studio-money.js.
             'currency_position' => settings()->get('currency_position', 'before'),
             'currency_symbol' => settings()->getCurrencySymbol(),
             'patients' => [],

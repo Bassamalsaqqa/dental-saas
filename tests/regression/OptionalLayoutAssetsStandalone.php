@@ -1,33 +1,62 @@
 <?php
 declare(strict_types=1);
-namespace CodeIgniter { class Controller {} }
-namespace Config {
-    final class Services {
-        public static function renderer(): object {
-            return new class {
-                private array $data = [];
-                public function getData(): array { return $this->data; }
-                public function setVar(string $key, mixed $value): void { $this->data[$key] = $value; }
-            };
-        }
+
+// Inspect actual layout ownership. Controller flags alone cannot establish which head is rendered.
+function source(string $view): string
+{
+    return file_get_contents(__DIR__ . '/../../app/Views/' . $view . '.php');
+}
+
+$checks = 0;
+function check(bool $condition, string $message): void
+{
+    global $checks;
+    if (!$condition) {
+        throw new RuntimeException($message);
+    }
+    $checks++;
+}
+
+foreach (['main_auth', 'main_control_plane', 'studio', 'studio_control_plane'] as $layout) {
+    $html = source('layouts/' . $layout);
+    check(!preg_match('~(?:chart\.js|fullcalendar|datatables\.net|jszip|pdfmake|vfs_fonts)~i', $html),
+        "$layout includes a page-specific vendor");
+    preg_match_all('~<script\b[^>]*\bsrc=["\x27](https?://[^"\x27]+)~i', $html, $matches);
+    $legacy = str_starts_with($layout, 'main_');
+    check($matches[1] === ($legacy ? [
+        'https://code.jquery.com/jquery-3.7.1.min.js',
+        'https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js',
+    ] : []), "$layout remote script versions or order changed");
+    if ($legacy) {
+        check(str_contains($html, 'select2@4.1.0-rc.0/dist/css/select2.min.css'), "$layout Select2 CSS");
+        check(str_contains($html, 'assets/js/select2-init.js'), "$layout Select2 initialization");
     }
 }
-namespace {
-require __DIR__.'/../../app/Libraries/ViewPermissionScope.php';
-function view($name,$data,$options){ return json_encode($data); }
-require __DIR__.'/../../app/Controllers/BaseController.php';
-class AssetController extends App\Controllers\BaseController {
-    protected function isLoggedIn() { return false; }
-    public function renderAssetData(string $name,array $data=[]):array { return json_decode($this->view($name,$data+['clinic'=>[]]),true); }
+
+foreach (['patient/show', 'appointment/studio_form_page', 'dashboard/index', 'reports/index',
+          'finance/reports', 'finance/index', 'appointment/calendar', 'examination/calendar'] as $view) {
+    $html = source($view);
+    check(str_contains($html, "extend('layouts/studio')"), "$view layout changed");
+    check(!preg_match('~chart\.js|datatables\.net|jszip|pdfmake|vfs_fonts|finance-index\.js~i', $html),
+        "$view includes unused chart or export code");
+    if (!str_ends_with($view, '/calendar')) {
+        check(!str_contains($html, 'fullcalendar@'), "$view includes calendar");
+    }
 }
-$c=new AssetController();$n=0;
-function ck(bool $ok,string $why):void{global $n;if(!$ok)throw new RuntimeException($why);$n++;}
-foreach(['patient/show','inventory/index','finance/show','treatment/show']as$v){$d=$c->renderAssetData($v);ck(!$d['loadChartJs']&&!$d['loadFullCalendar'],'No unused graph/calendar vendors on '.$v);}
-foreach(['dashboard/index','reports/index','finance/reports']as$v){$d=$c->renderAssetData($v);ck($d['loadChartJs']&&!$d['loadFullCalendar'],'Chart consumers retained '.$v);}
-foreach(['appointment/calendar','examination/calendar']as$v){$d=$c->renderAssetData($v);ck(!$d['loadChartJs']&&$d['loadFullCalendar'],'Calendar consumers retained '.$v);}
-$d=$c->renderAssetData('patient/show',['loadChartJs'=>true]);ck($d['loadChartJs'],'Explicit future consumer supported');
-$layout=file_get_contents(__DIR__.'/../../app/Views/layouts/main_auth.php');
-$start=strpos($layout,'    <?php if ($loadChartJs ?? true): ?>');$end=strpos($layout,'    <script src="https://code.jquery.com/', $start);$block=substr($layout,$start,$end-$start);
-foreach([[false,false,0],[true,false,1],[false,true,1],[true,true,2]]as[$loadChartJs,$loadFullCalendar,$count]){ob_start();eval('?>'.$block);$html=ob_get_clean();ck(substr_count($html,'<script src=')===$count,'Actual layout vendor conditional');}
-echo json_encode(['status'=>'PASS','checks'=>$n,'scope'=>'Actual BaseController view dispatch and layout vendor branches; no auth bypass or network']),PHP_EOL;
+
+check(str_contains(source('layouts/studio'), "renderSection('scripts')"), 'Studio renders page scripts');
+foreach ([
+    'appointment/calendar' => ['fullcalendar@5.11.3/main.min.js', 'fullcalendar@5.11.3/locales-all.min.js', 'calendar_runtime.php'],
+    'examination/calendar' => ['fullcalendar@6.1.8/index.global.min.js', 'studio-exam-calendar.js'],
+    'finance/index' => ['data-money-export', 'data-money-print', 'studio-money.js'],
+    'finance/reports' => ['method="post"', "base_url('finance/export')", 'data-analysis-print'],
+] as $view => $assets) {
+    $html = source($view);
+    $offset = 0;
+    foreach ($assets as $asset) {
+        $position = strpos($html, $asset, $offset);
+        check($position !== false, "$view missing or misordered $asset");
+        $offset = $position + strlen($asset);
+    }
 }
+echo json_encode(['status' => 'PASS', 'checks' => $checks, 'scope' => 'Offline layout and page source']), PHP_EOL;

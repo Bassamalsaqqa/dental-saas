@@ -252,10 +252,6 @@ abstract class BaseController extends Controller
             $data['clinic'] = settings()->getClinicInfo();
         }
         
-        // View identity, rather than URL aliases, owns heavy optional vendor assets.
-        $data['loadChartJs'] ??= in_array($name, ['dashboard/index', 'reports/index', 'finance/reports'], true);
-        $data['loadFullCalendar'] ??= in_array($name, ['appointment/calendar', 'examination/calendar'], true);
-
         $renderer = \Config\Services::renderer();
         $previousData = method_exists($renderer, 'getData') ? $renderer->getData() : [];
         $previousScope = $previousData['v4PermissionScope'] ?? null;
