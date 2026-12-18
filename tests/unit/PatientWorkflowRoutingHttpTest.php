@@ -635,6 +635,7 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
     {
         $db = $this->db;
         $proxy = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $proxy->connID = $db->connID;
         $proxy->method('__get')->willReturnCallback(fn($name) => $db->$name);
         foreach (['transBegin','transStatus','query','table','affectedRows'] as $method) {
             $proxy->method($method)->willReturnCallback(fn(...$args) => $db->$method(...$args));

@@ -48,10 +48,10 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
         parent::tearDown();
     }
 
-    private function race(int $limit, int $capacity, string $left, string $right, bool $foreign = false, bool $rollback = false, bool $clinical = false, bool $mixed = false): array
+    private function race(int $limit, int $capacity, string $left, string $right, bool $foreign = false, bool $rollback = false, bool $clinical = false, bool $mixed = false, int $uploads = 0): array
     {
         $this->db->table('plans')->where('id',$this->plan)->update([
-            'features_json'=>'{"exports":{"enabled":true}}',
+            'features_json'=>'{"exports":{"enabled":true},"attachments":{"enabled":true}}',
             'limits_json'=>json_encode(['exports'=>$limit,'storage_gb'=>$capacity < 0 ? -1 : $capacity / 1073741824]),
         ]);
         $gate = $this->root.'/'.bin2hex(random_bytes(6));
@@ -85,7 +85,24 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
                         usleep(1000);
                     }
                 })();
-                if ($clinical) {
+                $upload = $uploads && ($index || $uploads === 2);
+                if ($upload) {
+                    iterator_to_array($chunks);
+                    $source = $this->upload($content);
+                    if ($index) {
+                        $file = $storage->store($source,$clinic,'logo');
+                    } else {
+                        $db = db_connect();
+                        $db->transBegin();
+                        try {
+                            $storage->lockUploadClinic($db,$clinic);
+                            $file = $storage->storeInTransaction($db,$source,$clinic,'finance',1,'attachment',[]);
+                            if (!$db->transCommit()) throw new \RuntimeException('Commit failed');
+                        } finally {
+                            if ($db->transDepth) $db->transRollback();
+                        }
+                    }
+                } elseif ($clinical) {
                     iterator_to_array($chunks);
                     $file = $mixed && $index
                         ? $storage->storeExport($content,'usage.html','text/html',$clinic,'inventory_usage',1,'usage_print')
@@ -94,7 +111,7 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
                     $file = $storage->storeReport($chunks,'same.csv',$clinic,'csv');
                 }
                 $result = file_get_contents($storage->getAbsolutePath($file)) === $content
-                    && $file['file_hash'] === hash($clinical && !($mixed && $index) ? 'sha256' : 'md5', $content) && (int)$file['file_size'] === strlen($content)
+                    && ($upload || $file['file_hash'] === hash($clinical && !($mixed && $index) ? 'sha256' : 'md5', $content)) && (int)$file['file_size'] === strlen($content)
                     ? 'saved' : 'corrupt';
             } catch (\Throwable $e) {
                 $result = $e->getMessage();
@@ -110,6 +127,86 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
         $results = [file_get_contents($gate.'0.result'),file_get_contents($gate.'1.result')];
         sort($results);
         return $results;
+    }
+
+    private function upload(string $content): object
+    {
+        return new class($content) {
+            private string $name;
+            public function __construct(private string $content) {}
+            public function isValid() { return true; }
+            public function getSize() { return strlen($this->content); }
+            public function getMimeType() { return 'image/png'; }
+            public function getClientName() { return 'synthetic.png'; }
+            public function getRandomName() { return bin2hex(random_bytes(16)).'.png'; }
+            public function getName() { return $this->name; }
+            public function move($dir,$name) {
+                $this->name = $name;
+                return file_put_contents($dir.'/'.$name,$this->content) === $this->getSize();
+            }
+        };
+    }
+
+    public function testUploadCapacityAndOwnership(): void
+    {
+        if (!function_exists('pcntl_fork')) self::markTestSkipped('Requires pcntl');
+        $one = ['Access Denied: Plan storage limit reached.','saved'];
+        self::assertSame($one,$this->race(20,4,'aaaa','bbbb',uploads:1));
+        self::assertSame($one,$this->race(20,8,'cccc','dddd',uploads:2));
+        self::assertSame(['Upload metadata unavailable.','saved'],$this->race(20,16,'eeee','ffff',rollback:true,uploads:1));
+        self::assertCount(3,glob($this->root.'/clinic_'.$this->clinic.'/*'));
+        self::assertSame(['saved','saved'],$this->race(20,16,'gggg','hhhh',foreign:true,uploads:2));
+        self::assertSame(16,(new \App\Models\FileAttachmentModel())->getTotalSizeByClinic($this->clinic));
+
+        $storage = new \App\Services\StorageService();
+        $this->db->transBegin();
+        try {
+            $storage->store($this->upload('test'),$this->clinic,'logo');
+            self::fail('Standalone upload joined caller transaction');
+        } catch (\RuntimeException $error) {
+            self::assertSame('Standalone upload transaction unavailable.',$error->getMessage());
+            self::assertSame(1,$this->db->transDepth);
+        } finally {
+            $this->db->transRollback();
+        }
+    }
+
+    public function testUploadHoldsOnlyItsClinicThroughMetadataAndCallerRollback(): void
+    {
+        $this->db->table('plans')->where('id',$this->plan)->update([
+            'features_json'=>'{"attachments":{"enabled":true}}','limits_json'=>'{"storage_gb":1}',
+        ]);
+        $storage = new \App\Services\StorageService();
+        (new \ReflectionProperty($storage,'basePath'))->setValue($storage,$this->root);
+        $probe = \Config\Database::connect('tests',false);
+        $probe->query('SET SESSION innodb_lock_wait_timeout = 0');
+        $blocked = [];
+        $listener = function ($query) use ($probe, &$blocked) {
+            if (!preg_match('/INSERT INTO .?file_attachments/i', (string)$query)) return;
+            self::assertNotNull($probe->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE',[$this->otherClinic])->getRow());
+            try {
+                $probe->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE',[$this->clinic]);
+            } catch (\Throwable $e) {
+                $blocked[] = (int)$e->getCode();
+            }
+        };
+        \CodeIgniter\Events\Events::on('DBQuery',$listener);
+        try {
+            $logo = $storage->store($this->upload('logo'),$this->clinic,'logo');
+            self::assertTrue($this->db->transBegin());
+            $storage->lockUploadClinic($this->db,$this->clinic);
+            $file = $storage->storeInTransaction($this->db,$this->upload('scan'),$this->clinic,'finance',1,'check_scan',[],$undo);
+            self::assertSame(1,$this->db->transDepth);
+            self::assertTrue($this->db->transRollback());
+            $undo();
+            self::assertFileDoesNotExist($storage->getAbsolutePath($file));
+            self::assertSame('logo',file_get_contents($storage->getAbsolutePath($logo)));
+            self::assertSame([1205,1205],$blocked);
+        } finally {
+            if ($this->db->transDepth) $this->db->transRollback();
+            \CodeIgniter\Events\Events::removeListener('DBQuery',$listener);
+            $probe->close();
+        }
     }
 
     public function testOnlyVerifiedRetainedBytesAndExactNamesAreReused(): void

@@ -1205,6 +1205,7 @@ class Finance extends BaseController
                 throw new \RuntimeException('Unable to start expense creation transaction.');
             }
 
+            $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
             $employeeClaim = null;
             if ($hasEmployee) {
                 $employeeClaim = $employees->claim((int) $clinicId, $this->resolveActorUserId(), (int) $employee, $employeeKey, $receiptFingerprint);
@@ -1367,9 +1368,9 @@ class Finance extends BaseController
                 $financeRecord = $this->financeModel->find($financeId) ?: ['id' => $financeId, 'paid_date' => ($expensePaymentState['paid_date'] ?: date('Y-m-d'))];
                 $archiveName = $this->generateFinanceArchiveName($financeRecord, (int) $clinicId, 'attachment', $attachmentFile);
                 $this->attachmentModel->supersedePrevious($clinicId, 'finance', $financeId, 'attachment');
-                $attachment = $this->storageService->store($attachmentFile, $clinicId, 'finance', $financeId, 'attachment', [
+                $attachment = $this->storageService->storeInTransaction($this->db, $attachmentFile, $clinicId, 'finance', $financeId, 'attachment', [
                     'display_name' => $archiveName,
-                ]);
+                ], $undoUpload);
                 if (!$attachment) {
                     throw new \RuntimeException('Expense attachment record could not be saved.');
                 }
@@ -1391,10 +1392,11 @@ class Finance extends BaseController
             }
 
             if ($this->db->transStatus() === false) {
-                $this->db->transRollback();
+                $this->rollbackFinanceUpload($undoUpload ?? null);
                 $transactionStarted = false;
                 return redirect()->back()->withInput()->with('error', 'Failed to create expense.');
             }
+            $undoUpload = null;
             $commitAttempted = true;
             if (!$this->commitExpenseCreation()) {
                 throw new \RuntimeException('Unable to commit expense creation.');
@@ -1413,7 +1415,7 @@ class Finance extends BaseController
                 ->with('success', lang('Studio.noticeExpenseCreated'));
         } catch (\Throwable $e) {
             if ($transactionStarted && (int) $this->db->transDepth > 0) {
-                $this->db->transRollback();
+                $this->rollbackFinanceUpload($undoUpload ?? null);
             }
             log_message('error', 'Expense create failed: ' . $e::class);
             if ($commitAttempted && $receipt) {
@@ -1430,6 +1432,13 @@ class Finance extends BaseController
                 return redirect()->back()->withInput()->with('error', $e->getMessage());
             }
             return redirect()->back()->withInput()->with('error', lang('Finance.expenseSaveFailed'));
+        }
+    }
+
+    private function rollbackFinanceUpload(?\Closure $undo): void
+    {
+        if ($this->db->transDepth === 1 && $this->db->transRollback() && $undo) {
+            $undo();
         }
     }
 
@@ -1546,6 +1555,7 @@ class Finance extends BaseController
                     throw new \RuntimeException('Unable to start invoice checkout.');
                 }
                 $transactionStarted = true;
+                $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
                 $payload = $this->request->getPost();
                 unset($payload[config('Security')->tokenName], $payload['checkout_request_key'], $payload['return_to'], $payload['source_modal']);
                 $scan = $this->request->getFile('check_scan');
@@ -1659,7 +1669,12 @@ class Finance extends BaseController
                     ? 'Invoice creation requires its own authenticated transaction.'
                     : 'Finance creation requires its own authenticated transaction.');
             }
-            if (!$transactionStarted) { $transactionStarted = $this->db->transBegin(); }
+            if (!$transactionStarted) {
+                $transactionStarted = $this->db->transBegin();
+                if ($transactionStarted) {
+                    $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
+                }
+            }
             if (!$transactionStarted) {
                 throw new \RuntimeException($transactionType === 'invoice'
                     ? 'Unable to start invoice creation.'
@@ -1681,9 +1696,9 @@ class Finance extends BaseController
                 $financeRecord = $this->financeModel->find($financeId) ?: ['id' => $financeId, 'paid_date' => $paidDate];
                 $archiveName = $this->generateFinanceArchiveName($financeRecord, (int) $clinicId, 'check_scan', $checkFile);
                 $this->attachmentModel->supersedePrevious($clinicId, 'finance', $financeId, 'check_scan');
-                $this->storageService->store($checkFile, $clinicId, 'finance', $financeId, 'check_scan', [
+                $this->storageService->storeInTransaction($this->db, $checkFile, $clinicId, 'finance', $financeId, 'check_scan', [
                     'display_name' => $archiveName,
-                ]);
+                ], $undoUpload);
             }
 
             if ($transactionType === 'invoice') {
@@ -1709,7 +1724,7 @@ class Finance extends BaseController
             }
 
             if ($usingClinicalChargeLines && !$this->chargeLineService->markInvoiced((int) $clinicId, $selectedChargeLineIds, (int) $financeId, $clinicalChargeSelection['rows'])) {
-                $this->db->transRollback();
+                $this->rollbackFinanceUpload($undoUpload ?? null);
                 $transactionStarted = false;
                 return redirect()->back()->withInput()->with('error', 'Failed to link selected clinical charge lines to this invoice.');
             }
@@ -1736,10 +1751,11 @@ class Finance extends BaseController
             if (!$createdAudit) { throw new \RuntimeException('Unable to audit finance creation.'); }
 
             if ($this->db->transStatus() === false) {
-                $this->db->transRollback();
+                $this->rollbackFinanceUpload($undoUpload ?? null);
                 $transactionStarted = false;
                 return redirect()->back()->withInput()->with('error', 'Failed to create financial transaction.');
             }
+            $undoUpload = null;
             $committed = $this->db->transCommit();
             if (!$committed) {
                 throw new \RuntimeException($transactionType === 'invoice'
@@ -1753,7 +1769,7 @@ class Finance extends BaseController
             $committedTransactionType = (string) $transactionType;
             } else {
                 if ($transactionStarted && (int) $this->db->transDepth > 0) {
-                    $this->db->transRollback();
+                    $this->rollbackFinanceUpload($undoUpload ?? null);
                     $transactionStarted = false;
                 }
                 $errors = $this->financeModel->errors();
@@ -1763,13 +1779,13 @@ class Finance extends BaseController
             }
         } catch (\Throwable $e) {
             if ($transactionStarted && (int) $this->db->transDepth > 0) {
-                $this->db->transRollback();
+                $this->rollbackFinanceUpload($undoUpload ?? null);
             }
             log_message('error', 'Finance create failed with provider split: ' . $e->getMessage());
             return redirect()->back()->withInput()->with('error', $checkoutRequested && !($e instanceof \DomainException) ? lang('Finance.checkoutFailed') : $e->getMessage());
         } finally {
             if ($transactionStarted && (int) $this->db->transDepth > 0) {
-                $this->db->transRollback();
+                $this->rollbackFinanceUpload($undoUpload ?? null);
             }
         }
 
@@ -2211,6 +2227,7 @@ class Finance extends BaseController
                 return redirect()->back()->withInput()->with('error', lang('Finance.updateFailed'));
             }
 
+            $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
             $before = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
             if (!$before || $before['transaction_type'] !== $currentType) {
                 throw new \DomainException(lang('Finance.settlementConflictHelp'));
@@ -2232,9 +2249,9 @@ class Finance extends BaseController
                     $financeRecord = $this->financeModel->find($id) ?: ['id' => $id, 'paid_date' => $paidDate];
                     $archiveName = $this->generateFinanceArchiveName($financeRecord, (int) $clinicId, 'check_scan', $checkFile);
                     $this->attachmentModel->supersedePrevious($clinicId, 'finance', $id, 'check_scan');
-                    $this->storageService->store($checkFile, $clinicId, 'finance', $id, 'check_scan', [
+                    $this->storageService->storeInTransaction($this->db, $checkFile, $clinicId, 'finance', $id, 'check_scan', [
                         'display_name' => $archiveName,
-                    ]);
+                    ], $undoUpload);
                 }
 
                 if ($financeData['transaction_type'] === 'invoice') {
@@ -2262,9 +2279,10 @@ class Finance extends BaseController
                 }
 
                 if ($this->db->transStatus() === false) {
-                    $this->db->transRollback();
+                    $this->rollbackFinanceUpload($undoUpload ?? null);
                     return redirect()->back()->withInput()->with('error', 'Failed to update financial transaction.');
                 }
+                $undoUpload = null;
                 if (!$this->db->transCommit()) {
                     throw new \RuntimeException('Finance update commit failed.');
                 }
@@ -2279,10 +2297,10 @@ class Finance extends BaseController
                     ->with('success', lang('Studio.noticeTransactionUpdated'));
             }
 
-            $this->db->transRollback();
+            $this->rollbackFinanceUpload($undoUpload ?? null);
             return redirect()->back()->withInput()->with('error', 'Failed to update financial transaction. Please check your input and try again.');
         } catch (\Throwable $e) {
-            $this->db->transRollback();
+            $this->rollbackFinanceUpload($undoUpload ?? null);
             log_message('error', 'Finance update failed with provider split: ' . $e->getMessage());
             $message = $this->editFailureMessage($e);
             return redirect()->back()->withInput()->with('error', $message);
@@ -2295,6 +2313,7 @@ class Finance extends BaseController
             return redirect()->back()->withInput()->with('error', lang('Finance.expenseSaveFailed'));
         }
         try {
+            $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
             $requestClaim=$this->claimSettlement('update',[$id]);
             if($requestClaim['replayed']){ $this->db->transRollback();return redirect()->to(base_url('finance/'.$id))->with('success',lang('Finance.settlementReplay')); }
             $before = $this->lockOwnedFinanceRow($clinicId, $id);
@@ -2432,9 +2451,9 @@ class Finance extends BaseController
                 $financeRecord = $this->financeModel->find($id) ?: ['id' => $id, 'paid_date' => ($expensePaymentState['paid_date'] ?: date('Y-m-d'))];
                 $archiveName = $this->generateFinanceArchiveName($financeRecord, (int) $clinicId, 'attachment', $attachmentFile);
                 $this->attachmentModel->supersedePrevious($clinicId, 'finance', $id, 'attachment');
-                $this->storageService->store($attachmentFile, $clinicId, 'finance', $id, 'attachment', [
+                $this->storageService->storeInTransaction($this->db, $attachmentFile, $clinicId, 'finance', $id, 'attachment', [
                     'display_name' => $archiveName,
-                ]);
+                ], $undoUpload);
             }
 
             if (($hasSettlementEntries || $newReceipt) && !$this->syncFinanceSettlementStatus($id, $clinicId)) {
@@ -2453,21 +2472,22 @@ class Finance extends BaseController
             )) { throw new \RuntimeException('Failed to record expense update audit.'); }
 
             if ($this->db->transStatus() === false) {
-                $this->db->transRollback();
+                $this->rollbackFinanceUpload($undoUpload ?? null);
                 return redirect()->back()->withInput()->with('error', lang('Finance.expenseSaveFailed'));
             }
             $this->settlementRequests()->complete($requestClaim);
+            $undoUpload = null;
             if(!$this->db->transCommit())throw new \RuntimeException('Failed to commit expense update.');
 
             $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['finance', 'finance/payables', 'inventory/suppliers']);
             return $this->redirectAfterWorkflow($returnTo ?: 'finance/' . $id, ['finance', 'finance/payables', 'inventory/suppliers'])
                 ->with('success', lang('Studio.noticeExpenseUpdated'));
         } catch (\App\Services\FinanceSettlementConflict $e) {
-            $this->db->transRollback();
+            $this->rollbackFinanceUpload($undoUpload ?? null);
             if($this->request->isAJAX())return $this->settlementConflict($e);
             return redirect()->back()->withInput()->with('error',lang('Finance.settlementConflictHelp'));
         } catch (\Throwable $e) {
-            $this->db->transRollback();
+            $this->rollbackFinanceUpload($undoUpload ?? null);
             log_message('error', 'Expense update failed: ' . $e->getMessage());
             $message = $this->editFailureMessage($e);
             return redirect()->back()->withInput()->with('error', $message);

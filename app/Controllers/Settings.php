@@ -238,29 +238,23 @@ class Settings extends BaseController
         $storageService = service('storage');
 
         if ($logoFile && $logoFile->isValid() && !$logoFile->hasMoved()) {
-            // Delete old logo if exists in file_attachments
             $oldLogoPath = $this->settingsService->get('clinic_logo_path');
-            if (!empty($oldLogoPath) && strpos($oldLogoPath, 'file/download/') === 0) {
-                $oldAttachmentId = str_replace('file/download/', '', $oldLogoPath);
-                $storageService->delete($oldAttachmentId, $clinicId);
-            }
-
             // Store new logo
             $attachment = $storageService->store($logoFile, $clinicId, 'logo');
             $settingsData['clinic_logo_path'] = 'file/download/' . $attachment['id'];
             
         } elseif ($removeLogo) {
             $oldLogoPath = $this->settingsService->get('clinic_logo_path');
-            if (!empty($oldLogoPath) && strpos($oldLogoPath, 'file/download/') === 0) {
-                $oldAttachmentId = str_replace('file/download/', '', $oldLogoPath);
-                $storageService->delete($oldAttachmentId, $clinicId);
-            }
             $settingsData['clinic_logo_path'] = '';
         }
 
         log_message('info', 'Saving clinic settings: event=SETTINGS_CLINIC_SAVE clinic_id={clinic_id} keys={keys}', ['clinic_id' => (int) $clinicId, 'keys' => implode(',', array_keys($settingsData))]);
         
         if ($this->saveSettings($settingsData)) {
+            // Keep the prior logo accessible through admission and settings failure.
+            if (!empty($oldLogoPath) && str_starts_with($oldLogoPath, 'file/download/')) {
+                $storageService->delete(substr($oldLogoPath, strlen('file/download/')), $clinicId);
+            }
             $this->settingsService->reloadSettings();
             return redirect()->to('/settings')->with('success', lang('Studio.noticeClinicSaved'));
         } else {

@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use CodeIgniter\Files\File;
+use CodeIgniter\Database\BaseConnection;
 use App\Models\FileAttachmentModel;
 use App\Services\PlanGuard;
 
@@ -26,16 +26,70 @@ class StorageService
      */
     public function store($file, $clinicId, $entityType = null, $entityId = null, $purpose = null, array $options = [])
     {
+        $db = $this->exportDb;
+        if ($db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
+            throw new \RuntimeException('Standalone upload transaction unavailable.');
+        }
+        $undo = null;
+        try {
+            $this->lockUploadClinic($db, (int) $clinicId);
+            try {
+                $row = $this->storeInTransaction($db, $file, $clinicId, $entityType, $entityId, $purpose, $options, $undo);
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $denied) {
+                // Preserve a pre-move PlanGuard denial audit.
+                if (!$undo && $db->transStatus()) {
+                    $this->commitReportAdmission($db, 'upload denial');
+                }
+                throw $denied;
+            }
+            if ($db->transDepth !== 1 || !$db->transStatus()) {
+                throw new \RuntimeException('Upload publication unconfirmed.');
+            }
+            $undo = null;
+            $this->commitReportAdmission($db, 'upload');
+            return $row;
+        } finally {
+            if ($db->transDepth === 1 && $db->transRollback() && $undo) {
+                $undo();
+            }
+        }
+    }
+
+    /** Call immediately after begin, before any consistent read or child lock. */
+    public function lockUploadClinic(BaseConnection $db, int $clinic): void
+    {
+        $this->requireUploadOwner($db);
+        if (!$db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinic])->getRow()) {
+            throw new \RuntimeException('Upload clinic unavailable.');
+        }
+    }
+
+    private function requireUploadOwner(BaseConnection $db): void
+    {
+        if (!$db->connID || $db->connID !== $this->exportDb->connID || $db->transDepth !== 1
+            || $this->exportDb->transDepth !== 1 || !$db->transStatus() || !$this->exportDb->transStatus()) {
+            throw new \RuntimeException('Upload requires the owning transaction.');
+        }
+    }
+
+    /** Caller holds the clinic lock and owns commit, rollback and compensation. */
+    public function storeInTransaction(BaseConnection $db, $file, $clinicId, $entityType, $entityId, $purpose,
+        array $options, ?\Closure &$undo = null)
+    {
+        $this->requireUploadOwner($db);
         if (!$file->isValid()) {
             throw new \RuntimeException($file->getErrorString() . '(' . $file->getError() . ')');
         }
 
         if ($purpose && in_array($purpose, ['attachment', 'check_scan'], true)) {
-            $this->planGuard->assertFeature($clinicId, 'attachments.enabled', [
+            $feature = $this->planGuard->assertFeature($clinicId, 'attachments.enabled', [
                 'entity_type' => $entityType,
                 'entity_id' => $entityId
             ]);
 
+            if ($feature === false || ($feature['allowed'] ?? true) === false) {
+                throw new \RuntimeException('Attachments denied.');
+            }
             $limitMb = $this->planGuard->getLimitValue($clinicId, 'attachments_max_file_mb', 5);
             if ((int) $limitMb !== -1) {
                 if (!is_numeric($limitMb) || (int) $limitMb <= 0) {
@@ -50,11 +104,14 @@ class StorageService
         }
 
         // Enforce storage quota before persistence
-        $this->planGuard->assertQuota($clinicId, 'storage_gb', (int) $file->getSize(), [
+        $admission = $this->planGuard->assertQuota($clinicId, 'storage_gb', (int) $file->getSize(), [
             'entity_type' => $entityType,
             'entity_id' => $entityId,
         ]);
 
+        if ($admission === false || ($admission['allowed'] ?? true) === false) {
+            throw new \RuntimeException('Upload denied.');
+        }
         $tenantPath = 'clinic_' . $clinicId;
         $uploadPath = $this->exportDirectory((int) $clinicId, true);
 
@@ -66,9 +123,11 @@ class StorageService
         if (!$file->move($uploadPath, $newName)) {
             throw new \RuntimeException('Upload move failed.');
         }
+        $newName = $file->getName();
+        $path = $uploadPath . DIRECTORY_SEPARATOR . $newName;
+        $undo = $this->rollbackCleanup((int) $clinicId, $path, lstat($path));
         if (isset($options['onMoved'])) {
-            $newName = $file->getName();
-            $options['onMoved']($uploadPath . DIRECTORY_SEPARATOR . $newName);
+            $options['onMoved']($path);
         }
 
         $data = [
@@ -87,10 +146,28 @@ class StorageService
         $id = $this->attachmentModel->insert($data);
         
         $stored = $id ? $this->attachmentModel->find($id) : null;
-        if (!$stored) {
+        if (!$stored || array_diff_assoc($data, $stored)) {
             throw new \RuntimeException('Upload metadata unavailable.');
         }
         return $stored;
+    }
+
+    /** Only invoke after a confirmed rollback, before any commit attempt. */
+    private function rollbackCleanup(int $clinic, string $path, array|false $identity): \Closure
+    {
+        return function () use ($clinic, $path, $identity): void {
+            try {
+                $dir = $this->exportDirectory($clinic);
+                $current = @lstat($path);
+                if ($current && (!$identity || dirname($path) !== $dir || realpath($path) !== $path
+                    || $current['dev'] !== $identity['dev'] || $current['ino'] !== $identity['ino']
+                    || !@unlink($path))) {
+                    throw new \RuntimeException();
+                }
+            } catch (\Throwable) {
+                log_message('error', 'Private file rollback cleanup failed.');
+            }
+        };
     }
 
     /**

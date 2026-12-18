@@ -1252,7 +1252,7 @@ class Patient extends BaseController
                 function () use ($files, $patient, $clinicId, $patientId, $category, $notes, &$owned, &$attachmentIds) {
                     foreach ($files as $file) {
                         $archiveName = $this->generateAttachmentArchiveName($patient, (int) $clinicId, $category ?: null, $file);
-                        $attachment = $this->storageService->store($file, $clinicId, 'patient', $patientId, 'attachment', [
+                        $attachment = $this->storageService->storeInTransaction($this->patientModel->db, $file, $clinicId, 'patient', $patientId, 'attachment', [
                             'display_name' => $archiveName,
                             'onMoved' => static function (string $path) use (&$owned) {
                                 $owned[$path] = lstat($path);
