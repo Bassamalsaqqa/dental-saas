@@ -2,8 +2,7 @@
 
 namespace App\Controllers;
 
-use App\Services\{FinanceStatementReadService, FinanceWebMoney, FinanceSettlementRequestService};
-
+use App\Services\{FinanceStatementReadService, FinanceWebMoney, FinanceSettlementRequestService, FinanceHistoryAudit};
 use App\Models\{AppointmentModel, FinanceModel};
 use App\Models\FinancePaymentModel;
 use App\Models\FileAttachmentModel;
@@ -1401,7 +1400,8 @@ class Finance extends BaseController
             if (!$this->syncFinanceSettlementStatus($financeId, (int) $clinicId)) {
                 throw new \RuntimeException('Unable to synchronize expense settlement.');
             }
-            $audit = ['booked_currency' => $baseCurrency, 'receipt_id' => $initialReceiptId];
+            $audit = ['booked_currency' => $baseCurrency, 'receipt_id' => $initialReceiptId]
+                + ($initialReceiptId ? FinanceHistoryAudit::initialExpense($paymentData, $baseCurrency, $financeData) : []);
             if ($receipt) {
                 $audit['stock_receipt_request'] = ['receipt_id' => $receiptId, 'fingerprint' => $receiptFingerprint];
             }
@@ -2492,7 +2492,6 @@ class Finance extends BaseController
                 $this->normalizePostedDateOnly('transaction_date') ?: $before['transaction_date'], $before['paid_date']
             );
             $initialReceiptId = null;
-
             if (\App\Services\FinanceBookedCurrency::changesMoney($before, $update)
                 || $newReceipt) {
                 $this->requireBookingCurrency($clinicId, $id, $baseCurrency);
@@ -2545,7 +2544,7 @@ class Finance extends BaseController
             }
 
             $after = $this->lockOwnedFinanceRow($clinicId, $id);
-            $fields = array_flip(\App\Services\FinanceHistoryAudit::DOCUMENT_FIELDS);
+            $fields = array_flip(FinanceHistoryAudit::DOCUMENT_FIELDS);
             if (!$this->activityLogger->logFinanceActivity(
                 'update',
                 $id,
@@ -2553,6 +2552,7 @@ class Finance extends BaseController
                 ['receipt_id' => $initialReceiptId, 'booked_currency' => $initialReceiptId ? $baseCurrency : null,
                     'finance_before' => array_intersect_key($before, $fields),
                     'finance_after' => array_intersect_key($after ?? [], $fields)]
+                    + ($initialReceiptId ? FinanceHistoryAudit::initialExpense($paymentData, $baseCurrency, $update) : [])
             )) { throw new \RuntimeException('Failed to record expense update audit.'); }
 
             if ($this->db->transStatus() === false) {

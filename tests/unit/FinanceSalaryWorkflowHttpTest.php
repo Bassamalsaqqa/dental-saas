@@ -140,6 +140,70 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith(['4.11','1.14','4.10','-0.01'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['4.13','1.15','4.14','0.01'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['3.60','1.00','3.60','0.00'])]
+    public function testInitialExpenseConversionEvidence(string $entered, string $derived, string $back, string $delta): void
+    {
+        $reader = \Config\Database::connect('tests', false);
+        $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->where('clinic_id', $this->clinic)
+            ->orderBy('id')->get()->getResultArray(), ['finances','finance_payments','activity_logs','finance_settlement_requests']);
+        foreach (['create','update'] as $action) {
+            $base = ['counterparty_name'=>"Synthetic $action",'expense_category'=>'salaries','currency'=>'USD',
+                'exchange_rate'=>'3.60','amount_original'=>'100','payment_method'=>'cash','transaction_date'=>'2026-11-01'];
+            $url = '/finance/expenses/store';
+            $post = ['amount_paid'=>$entered,'payment_status'=>'partial','paid_date'=>'2026-11-03'] + $base;
+            if ($action === 'update') {
+                $this->postFinance($url, $base)->assertRedirect();
+                $id = (int)$reader->table('finances')->where(['clinic_id'=>$this->clinic,
+                    'counterparty_name'=>$base['counterparty_name']])->get()->getRow('id');
+                $wire = (new \App\Services\FinanceSettlementRequestService($this->db))
+                    ->issue($this->clinic, $this->actor, 'update', [$id]);
+                $post += array_intersect_key($wire, array_flip(['request_key','settlement_revision']));
+                $url = "/finance/$id/update";
+            }
+            $before = $snapshot();
+            $hit = false;
+            $fail = function ($query) use (&$hit) {
+                $sql = str_replace('`', '', (string)$query);
+                if (stripos($sql, 'INSERT INTO activity_logs') !== false && str_contains($sql, 'initial_expense_payment')) {
+                    $hit = $this->db->transDepth === 1;
+                    throw new \RuntimeException('Synthetic audit failure');
+                }
+            };
+            \CodeIgniter\Events\Events::on('DBQuery', $fail);
+            try {
+                $this->postFinance($url, $post)->assertRedirect();
+            } finally {
+                \CodeIgniter\Events\Events::removeListener('DBQuery', $fail);
+            }
+            self::assertTrue($hit);
+            self::assertSame($before, $snapshot());
+            $this->postFinance($url, $post)->assertRedirect();
+            $after = $snapshot();
+            self::assertCount(count($before[1])+1, $after[1]);
+            $payment = end($after[1]);
+            $bill = end($after[0]);
+            self::assertSame($entered, $payment['amount']);
+            self::assertSame($derived, $payment['amount_original']);
+            self::assertSame($entered, $bill['amount_paid']);
+            self::assertSame(number_format(360 - (float)$entered, 2, '.', ''), $bill['balance_due']);
+            $event = $reader->table('activity_logs')->where(['clinic_id'=>$this->clinic,'action'=>$action,
+                'entity_type'=>'finance','entity_id'=>$bill['id']])->get()->getRowArray();
+            $proof = json_decode($event['metadata'], true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame((int)$payment['id'], $proof['receipt_id']);
+            self::assertSame('ILS', $proof['booked_currency']);
+            self::assertSame(['entered_base_amount'=>$entered,'base_currency'=>'ILS','derived_original_amount'=>$derived,
+                'original_currency'=>'USD','exchange_rate'=>'3.600000','reconverted_base_amount'=>$back,
+                'reconverted_minus_entered_base'=>$delta], $proof['initial_expense_payment']);
+            if ($action === 'update') {
+                $this->postFinance($url, $post)->assertRedirect();
+                self::assertSame($after, $snapshot());
+            }
+        }
+        $reader->close();
+    }
+
     public function testConvertedExpenseAndItsInitialReceiptUseThePostedTaxBasis(): void
     {
         $this->postFinance('/finance/expenses/store', [
@@ -164,7 +228,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame('USD', $payments[0]['currency']);
         self::assertSame('1.14', $payments[0]['amount_original']);
         self::assertSame('3.600000', $payments[0]['exchange_rate']);
-        // The derived foreign cents do not reconstruct the booked cash. Policy remains open.
+        // The derived foreign cents do not reconstruct the booked cash. The audit records this difference.
         self::assertSame(4.10, \App\Models\FinanceModel::convertedAmount(
             (float) $payments[0]['amount_original'], (float) $payments[0]['exchange_rate']
         ));

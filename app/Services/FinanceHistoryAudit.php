@@ -20,6 +20,26 @@ final class FinanceHistoryAudit
         'payment_status', 'amount_paid', 'balance_due', 'paid_date',
     ];
 
+    /** Initial expense payments start with booked cash. The original amount is derived. */
+    public static function initialExpense(array $payment, string $baseCurrency, array $document): array
+    {
+        $entered = (float) $payment['amount'];
+        $rate = (float) $document['exchange_rate'];
+        $original = $payment['amount_original'] ?? round($entered / $rate, 2);
+        $reconverted = \App\Models\FinanceModel::convertedAmount($original, $rate);
+        $differenceCents = (int) round($reconverted * 100) - (int) round($entered * 100);
+
+        return ['initial_expense_payment' => [
+            'entered_base_amount' => FinanceWebMoney::amount($entered),
+            'base_currency' => $baseCurrency,
+            'derived_original_amount' => FinanceWebMoney::amount($original),
+            'original_currency' => $document['currency'],
+            'exchange_rate' => number_format($rate, 6, '.', ''),
+            'reconverted_base_amount' => FinanceWebMoney::amount($reconverted),
+            'reconverted_minus_entered_base' => FinanceWebMoney::amount($differenceCents / 100),
+        ]];
+    }
+
     public static function value(string $alias, string $side, string $field): string
     {
         $json = "JSON_EXTRACT(IF(JSON_VALID({$alias}.metadata), {$alias}.metadata, NULL), '$.finance_{$side}.{$field}')";
