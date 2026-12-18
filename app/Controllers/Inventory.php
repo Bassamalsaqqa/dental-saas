@@ -637,6 +637,7 @@ class Inventory extends BaseController
         $transactionCount = count($expenses);
         $lastPaymentDate = null;
         $paymentRows = $this->db->table('finance_payments fp')
+            ->select((new \App\Services\FinanceBookedCurrency($this->db))->receipt((int) $clinicId, 'fp') . ' AS booked_currency', false)
             ->select("
                 fp.id,
                 fp.finance_id,

@@ -795,6 +795,45 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $check(false,true);
     }
 
+    public function testLedgerAndSupplierUseIndependentBookedUnits(): void
+    {
+        $permission = $this->db->table('permissions')->where(['module'=>'inventory','action'=>'view'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        $this->postFinance('/finance/expenses/store', [
+            'counterparty_name'=>'Synthetic converted bill','expense_category'=>'salaries',
+            'amount_original'=>'30.00','currency'=>'USD','exchange_rate'=>'4',
+            'payment_status'=>'partial','payment_method'=>'cash','amount_paid'=>'25',
+            'transaction_date'=>'2026-11-01','paid_date'=>'2026-11-02',
+        ])->assertRedirect();
+        $bill = $this->db->table('finances')->where('clinic_id',$this->clinic)->get()->getRowArray();
+        self::assertSame('120.00',$bill['total_amount']);
+        $this->db->table('suppliers')->insert(['clinic_id'=>$this->clinic,'name'=>'Synthetic supplier','is_active'=>1]);
+        $supplier = $this->db->insertID();
+        $this->db->table('finances')->where('id',$bill['id'])->update(['supplier_id'=>$supplier,'payment_status'=>'cancelled']);
+        $this->db->table('settings')->where(['clinic_id'=>$this->clinic,'setting_key'=>'currency'])
+            ->update(['setting_value'=>'USD','updated_at'=>'2099-01-01 00:00:00']);
+        foreach (['payment'=>12,'refund'=>7] as $type=>$amount) {
+            $this->db->table('finance_payments')->insert(['clinic_id'=>$this->clinic,'finance_id'=>$bill['id'],
+                'amount'=>$amount,'type'=>$type,'payment_method'=>'cash','payment_date'=>'2026-11-03',
+                'created_at'=>'2099-01-01 00:00:00','created_by'=>$this->actor]);
+        }
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            $ledger = $this->get('/finance/getFinancesData');
+            $row = json_decode($ledger->getJSON(),true,512,JSON_THROW_ON_ERROR)['data'][0];
+            self::assertSame('-120.00 ILS',$row['amount_formatted']);
+            self::assertSame('30.00 USD',$row['amount_original_formatted']);
+            self::assertSame(4.0,(float)$row['exchange_rate']);
+            self::assertFalse($row['can_record_payment']);
+            $page = $this->get('/inventory/suppliers/'.$supplier);
+            $page->assertOK();
+            $cards = explode('class="supplier-payments">',$page->getBody())[1];
+            self::assertStringContainsString('<bdi dir="ltr">25.00 ILS</bdi>',$cards);
+            self::assertStringContainsString('<bdi dir="ltr">12.00 '.lang('Finance.providerCurrencyUnknown').'</bdi>',html_entity_decode($cards));
+            self::assertSame(2,substr_count($cards,'<article>'));
+        }
+    }
+
     public function testPaymentActionsRequireCurrentCompatibleBooking(): void
     {
         $this->postFinance('/finance/expenses/store', [
@@ -802,13 +841,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'currency'=>'ILS', 'exchange_rate'=>'1', 'transaction_date'=>'2026-11-22',
         ])->assertRedirect();
         $id = $this->db->table('finances')->where('clinic_id',$this->clinic)->get()->getRow('id');
-        $check = function (bool $allowed) use ($id) {
+        $check = function (bool $allowed, bool $unknown = false) use ($id) {
             foreach (['en','ar'] as $locale) {
                 $this->login($locale);
                 $ledger = $this->get('/finance/getFinancesData');
                 $ledger->assertOK();
                 $rows = json_decode($ledger->getJSON(),true,512,JSON_THROW_ON_ERROR)['data'];
                 self::assertSame($allowed,array_column($rows,'can_record_payment','id')[$id]);
+                self::assertSame('-120.00 '.($unknown ? lang('Finance.providerCurrencyUnknown') : 'ILS'),$rows[0]['amount_formatted']);
+                self::assertSame($unknown,$rows[0]['has_original_currency_delta']);
                 $page = $this->get("/finance/$id");
                 $page->assertOK();
                 foreach (['record-payment','paymentModal'] as $control) {
@@ -825,7 +866,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $check(true);
         $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'entity_type'=>'finance','entity_id'=>$id,'action'=>'create'])
             ->update(['metadata'=>'{}']);
-        $check(false);
+        $check(false,true);
     }
 
     public function testExpenseEvidenceOnDetailAndPrint(): void

@@ -4402,11 +4402,12 @@ class Finance extends BaseController
                 $type = (string) ($finance['transaction_type'] ?? '');
                 $isOutflow = in_array($type, ['refund', 'expense'], true);
                 $signedAmount = $isOutflow ? -$amount : $amount;
-                $originalCurrency = (string) ($finance['currency'] ?? settings()->get('currency', 'ILS'));
-                $baseCurrency = (string) settings()->get('currency', 'ILS');
-                $amountOriginal = floatval($finance['amount_original'] ?? $finance['amount'] ?? $amount);
-                $exchangeRate = floatval($finance['exchange_rate'] ?? 1);
-                $hasOriginalCurrencyDelta = strtoupper($originalCurrency) !== strtoupper($baseCurrency) || abs($exchangeRate - 1.0) > 0.000001;
+                $booked = \App\Services\ProviderCurrencySummary::currency($finance['booked_currency'] ?? null);
+                $originalCurrency = \App\Services\ProviderCurrencySummary::currency($finance['currency'] ?? null);
+                $amountOriginal = isset($finance['amount_original']) ? (float) $finance['amount_original'] : null;
+                $exchangeRate = isset($finance['exchange_rate']) ? (float) $finance['exchange_rate'] : null;
+                $hasOriginalCurrencyDelta = $amountOriginal !== null && $originalCurrency !== 'UNKNOWN'
+                    && ($originalCurrency !== $booked || ($exchangeRate !== null && $exchangeRate !== 1.0));
                 $displayName = trim(($finance['first_name'] ?? '') . ' ' . ($finance['last_name'] ?? ''));
                 if ($displayName === '') {
                     $displayName = (string) ($finance['counterparty_name'] ?? 'General');
@@ -4418,12 +4419,12 @@ class Finance extends BaseController
                     'phone' => $finance['phone'] ?? '',
                     'transaction_type' => $finance['transaction_type'] ?? '',
                     'amount' => $signedAmount,
-                    'amount_formatted' => ($signedAmount < 0 ? '-' : '') . formatCurrency(abs($signedAmount)),
+                    'amount_formatted' => \App\Services\ProviderCurrencySummary::native($signedAmount, $booked),
                     'amount_original' => $amountOriginal,
                     'amount_original_currency' => $originalCurrency,
-                    'amount_original_formatted' => number_format($amountOriginal, 2) . ' ' . $originalCurrency,
+                    'amount_original_formatted' => $hasOriginalCurrencyDelta ? number_format($amountOriginal, 2) . ' ' . $originalCurrency : null,
                     'exchange_rate' => $exchangeRate,
-                    'rate_display' => FinanceWebMoney::rate($exchangeRate),
+                    'rate_display' => $exchangeRate > 0 ? FinanceWebMoney::rate($exchangeRate) : null,
                     'has_original_currency_delta' => $hasOriginalCurrencyDelta,
                     'can_record_payment' => $type === 'expense' ? ($actions[$finance['id']] ?? false)
                         : ($type === 'invoice' && ($finance['balance_due'] ?? 0) > 0 && !in_array($finance['payment_status'], ['cancelled','void'], true)),
