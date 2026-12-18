@@ -586,6 +586,99 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->assertSame(2, array_sum(array_column($body['by_group'], 'count')));
     }
 
+    private function grantUserView(): void
+    {
+        $id = $this->db->table('permissions')->where(['module'=>'users', 'action'=>'view'])->get()->getRow('id');
+        self::assertNotEmpty($id);
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->actorRole, 'permission_id'=>$id, 'granted'=>1]);
+    }
+
+    private function page(string $path): \DOMXPath
+    {
+        $response = $this->withSession()->withHeaders([])->get($path);
+        $response->assertStatus(200);
+        self::assertSame($this->actor, (int) session('user_id'));
+        $dom = new \DOMDocument();
+        @$dom->loadHTML('<?xml encoding="UTF-8">' . $response->response()->getBody());
+        return new \DOMXPath($dom);
+    }
+
+    // These forms have one unnamed submitter, hidden inputs and single-value fields.
+    private function submission(\DOMXPath $page, string $selector, string $path, array $values, array $hidden = []): array
+    {
+        $forms = $page->query($selector);
+        self::assertSame(1, $forms->length);
+        $form = $forms->item(0);
+        self::assertSame('post', strtolower($form->getAttribute('method')));
+        self::assertSame(base_url($path), $form->getAttribute('action'));
+        self::assertSame(1, $page->query('.//button[@type="submit" and not(@disabled or @name or ancestor::fieldset[@disabled])]', $form)->length);
+        $data = [];
+        foreach ($page->query('.//*[@name]', $form) as $control) {
+            $name = $control->getAttribute('name');
+            self::assertArrayNotHasKey($name, $data);
+            self::assertFalse($page->evaluate('boolean(@disabled or ancestor::fieldset[@disabled] or @form)', $control));
+            if ($control->getAttribute('type') === 'hidden') {
+                $data[$name] = $control->getAttribute('value');
+                continue;
+            }
+            self::assertArrayHasKey($name, $values);
+            self::assertTrue($control->hasAttribute('required'));
+            if ($control->tagName === 'select') {
+                self::assertFalse($control->hasAttribute('multiple'));
+                $options = $page->query('.//option[not(@disabled or ancestor::optgroup[@disabled])]', $control);
+                $matches = [];
+                foreach ($options as $option) {
+                    if ($option->getAttribute('value') === $values[$name]) {
+                        $matches[] = $option->getAttribute('value');
+                    }
+                }
+                self::assertCount(1, $matches);
+                $data[$name] = $matches[0];
+            } else {
+                self::assertSame('input', $control->tagName);
+                self::assertContains($control->getAttribute('type'), ['email', 'password']);
+                $data[$name] = $values[$name];
+            }
+        }
+        $token = csrf_token();
+        self::assertEqualsCanonicalizing([$token, ...array_keys($values), ...array_keys($hidden)], array_keys($data));
+        self::assertNotEmpty($data[$token]);
+        foreach ($values + $hidden as $name => $value) {
+            self::assertSame($value, $data[$name]);
+        }
+        return [parse_url($form->getAttribute('action'), PHP_URL_PATH), $data];
+    }
+
+    private function submit(string $path, array $data)
+    {
+        return $this->withSession(session()->get())->withHeaders([
+            'Cookie' => config('Security')->cookieName . '=' . $data[csrf_token()],
+        ])->post($path, $data);
+    }
+
+    #[DataProvider('roleEditLocales')]
+    public function testClinicRoleEditOnlyRedirect(string $locale): void
+    {
+        session()->set('ui_locale', $locale);
+        $path = '/users/' . $this->target;
+        $role = $this->customRole('editor', $this->clinicA);
+        self::assertFalse((new PermissionService())->hasPermission($this->actor, 'users', 'view'));
+        $form = $this->roleEditForm($path, $locale, [], $role);
+        $response = $this->submit(...$this->submission($form, '//form[.//select[@name="role"]]', $path.'/update', ['role'=>(string)$role]));
+        self::assertSame($role, (int)$this->membership($this->clinicA, $this->target)['role_id']);
+        $saved = $this->confirmation($response, $locale);
+        self::assertSame((string)$role, $saved->evaluate('string(//select[@name="role"]/option[@selected]/@value)'));
+        $response->assertRedirectTo(site_url($path.'/edit'));
+    }
+
+    private function confirmation($response, string $locale): \DOMXPath
+    {
+        $response->assertStatus(302);
+        $page = $this->page(parse_url($response->getRedirectUrl(), PHP_URL_PATH));
+        self::assertSame(lang('UserRole.membershipSaved', [], $locale), trim($page->evaluate('string(//main//*[@role="status"]/p)')));
+        return $page;
+    }
+
     public static function roleEditLocales(): array
     {
         return [['en'], ['ar']];
@@ -595,6 +688,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     public function testClinicRoleEditRecoveryAndReopen(string $locale): void
     {
         session()->set('ui_locale', $locale);
+        $this->grantUserView();
         $role = $this->customRole('editor', $this->clinicA);
         $inactive = $this->customRole('inactive', $this->clinicA);
         $this->db->table('roles')->where('id', $inactive)->update(['is_active' => 0]);
@@ -620,17 +714,21 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertFalse($permissions->hasPermission($this->target, 'users', 'edit'));
         $form = $this->roleEditForm($path, $locale, $excluded, $role);
         self::assertSame((string) $this->staffRole, $form->evaluate('string(//select[@name="role"]/option[@selected]/@value)'));
-        $update = parse_url($form->evaluate('string(//form[.//select[@name="role"]]/@action)'), PHP_URL_PATH);
+        $fields = fn($page) => $this->submission($page, '//form[.//select[@name="role"]]', $path.'/update', ['role'=>(string)$role]);
+        [$update, $data] = $fields($form);
         self::assertSame($path . '/update', $update);
 
-        $this->postWithCsrf($update, ['role' => (string) $role, 'first_name' => 'Changed'])->assertStatus(302);
+        $this->submit($update, $data + ['first_name' => 'Changed'])->assertStatus(302);
         self::assertSame($original, $this->membership($this->clinicA, $this->target));
         self::assertSame($before, $snapshot());
         self::assertSame(0, $this->auditCount());
 
+        $form = $this->roleEditForm($path, $locale, $excluded, $role);
         foreach (['', ...$excluded] as $invalid) {
+            [$update, $data] = $fields($form);
+            $data['role'] = (string) $invalid; // Deliberate server-side validation probe.
             session()->set('_ci_previous_url', site_url($path . '/edit'));
-            $this->postWithCsrf($update, ['role' => (string) $invalid])->assertRedirectTo(site_url($path . '/edit'));
+            $this->submit($update, $data)->assertRedirectTo(site_url($path . '/edit'));
             $form = $this->roleEditForm($path, $locale, $excluded, $role);
             self::assertSame(1, $form->query('//select[@name="role" and @aria-invalid="true" and @aria-describedby="role-error"]')->length);
             $error = trim($form->evaluate('string(//*[@id="role-error"])'));
@@ -643,7 +741,9 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             self::assertSame($before, $snapshot());
         }
 
-        $this->postWithCsrf($update, ['role' => (string) $role])->assertRedirectTo(site_url($path));
+        $response = $this->submit(...$fields($form));
+        $response->assertRedirectTo(site_url($path));
+        $detail = $this->confirmation($response, $locale);
         $form = $this->roleEditForm($path, $locale, $excluded, $role);
         self::assertSame((string) $role, $form->evaluate('string(//select[@name="role"]/option[@selected]/@value)'));
         self::assertSame(0, $form->query('//*[@id="role-error"]')->length);
@@ -666,6 +766,16 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertFalse($permissions->hasPermission($peer, 'users', 'edit'));
         session()->set('active_clinic_id', $this->clinicB);
         self::assertFalse($permissions->hasPermission($this->target, 'users', 'edit'));
+        session()->set('active_clinic_id', $this->clinicA);
+        $inline = '//form[@data-staff-role]';
+        self::assertSame((string)$role, $detail->evaluate('string('.$inline.'//option[@selected]/@value)'));
+        $reply = $this->submit(...$this->submission($detail, $inline, $path.'/inline-update-role', ['role_id'=>(string)$this->staffRole]));
+        $reply->assertStatus(200);
+        self::assertTrue(json_decode($reply->response()->getBody(), true)['success']);
+        self::assertSame((string)$this->staffRole, $this->page($path)->evaluate('string('.$inline.'//option[@selected]/@value)'));
+        self::assertSame(2, $this->auditCount());
+        self::assertSame($before, $snapshot());
+        self::assertFalse((new PermissionService())->hasPermission($this->target, 'users', 'edit'));
     }
 
     private function roleEditForm(string $path, string $locale, array $excluded, int $role): \DOMXPath
@@ -681,7 +791,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $form = $xpath->query('//form[@method="POST" and .//select[@name="role" and @required]]')->item(0);
         self::assertNotNull($form);
         self::assertSame($locale === 'ar' ? 'rtl' : 'ltr', $xpath->evaluate('string(/html/@dir)'));
-        self::assertSame(0, $xpath->query('.//*[@name and @name!="role" and not(@type="hidden")]', $form)->length);
+        $this->submission($xpath, '//form[.//select[@name="role"]]', $path.'/update', ['role'=>(string)$role]);
         self::assertSame(1, $xpath->query('.//button[@type="submit" and not(@disabled)]', $form)->length);
         self::assertSame(1, $xpath->query('.//select[@name="role"]/option[@value="' . $role . '"]', $form)->length);
         foreach ($excluded as $id) {

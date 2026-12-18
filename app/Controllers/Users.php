@@ -467,6 +467,11 @@ class Users extends BaseController
             }
             return $redirect;
         }
+        // The detail and list routes require a separate view grant.
+        if (!has_permission('users', 'view')) {
+            return $this->redirectAfterWorkflow('users/' . (int) $id . '/edit', [], null, false)
+                ->with('success', $result['message']);
+        }
         return $this->redirectAfterWorkflow('users/' . (int) $id, ['users'])->with('success', $result['message']);
     }
 
