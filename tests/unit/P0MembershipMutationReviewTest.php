@@ -32,6 +32,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     private int $staffRole;
     private int $plan;
     private array $users = [];
+    private ?int $operator = null;
 
     protected function setUp(): void
     {
@@ -76,7 +77,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             }
         }
         if (isset($this->actor)) {
-            $this->db->table('control_plane_audits')->where('actor_user_id', $this->actor)->delete();
+            $this->db->table('control_plane_audits')->whereIn('actor_user_id', array_filter([$this->actor, $this->operator]))->delete();
         }
         if (isset($this->prefix)) {
             $ownedUsers = $this->db->table('users')->select('id')->like('email', $this->prefix . '-', 'after')->get()->getResultArray();
@@ -595,81 +596,181 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->assertSame(2, array_sum(array_column($body['by_group'], 'count')));
     }
 
-    #[DataProvider('roleEditLocales')]
-    public function testControlPlaneAdministratorHandoff(string $locale): void
+    private function platformOperator(): int
+    {
+        $operator = $this->user('operator');
+        $this->db->table('user_roles')->insert(['user_id' => $operator, 'role_id' => $this->systemRole('super_admin'),
+            'assigned_by' => $operator, 'is_active' => 1]);
+        self::assertSame(0, $this->db->table('clinic_users')->where('user_id', $operator)->countAllResults());
+        return $this->operator = $operator;
+    }
+
+    private function adminSnapshot(Connection $db, int $operator): array
+    {
+        $clinics = [$this->clinicA, $this->clinicB];
+        return [
+            'accounts' => $db->table('users')->select('id, active')->like('email', $this->prefix.'-', 'after')
+                ->orderBy('id')->get()->getResultArray(),
+            'members' => $db->table('clinic_users')->whereIn('clinic_id', $clinics)->orderBy('id')->get()->getResultArray(),
+            'settings' => $db->table('settings')->whereIn('clinic_id', $clinics)->orderBy('id')->get()->getResultArray(),
+            'events' => $db->table('control_plane_audits')->whereIn('actor_user_id', [$operator, $this->actor])
+                ->orderBy('id')->get()->getResultArray(),
+        ];
+    }
+
+    public static function handoffCases(): iterable
+    {
+        foreach (self::roleEditLocales() as [$locale]) {
+            foreach (['demote_to_staff', 'keep_role'] as $action) {
+                yield "$locale $action" => [$locale, $action];
+            }
+        }
+    }
+
+    private function administratorForm(array $session, string $operation, array $eligible, array $values): array
+    {
+        $path = '/controlplane/clinics/'.$this->clinicA;
+        $response = $this->withSession($session)->withHeaders([])->get($path);
+        $response->assertStatus(200);
+        $dom = new \DOMDocument();
+        @$dom->loadHTML('<?xml encoding="UTF-8">'.$response->response()->getBody());
+        $page = new \DOMXPath($dom);
+        $locale = $session['cp_ui_locale'];
+        self::assertSame($locale, $page->evaluate('string(/html/@lang)'));
+        self::assertSame($locale === 'ar' ? 'rtl' : 'ltr', $page->evaluate('string(/html/@dir)'));
+        $selector = "//dialog[@id='clinic-admin-$operation']/form";
+        $label = static fn(string $key) => lang('UI.clinicAdmin'.$key, [], $locale);
+        self::assertSame($label('SelectUser'), trim($page->evaluate("string($selector//label[@for='clinic-admin-$operation-user'])")));
+        self::assertSame($label('Confirm'.ucfirst($operation)), trim($page->evaluate("string($selector//button[@type='submit'])")));
+        $options = [];
+        foreach ($page->query("$selector//select[@name='user_id' and @id='clinic-admin-$operation-user']//option[@value!='']") as $option) {
+            self::assertFalse($option->hasAttribute('disabled'));
+            $options[] = (int) $option->getAttribute('value');
+        }
+        self::assertEqualsCanonicalizing($eligible, $options);
+        $hidden = [];
+        if ($operation === 'replace') {
+            $hidden['expected_admin_id'] = (string) $this->target;
+            self::assertSame($label('PreviousActionLabel'), trim($page->evaluate("string($selector//legend)")));
+            foreach (['keep_role' => 'KeepRolePrevious', 'demote_to_staff' => 'DemotePrevious',
+                'deactivate_membership' => 'DeactivateMembershipPrevious'] as $action => $key) {
+                $radio = "$selector//input[@name='previous_admin_action' and @value='$action']";
+                self::assertSame($label($key), trim($page->evaluate("string($radio/parent::label/span)")));
+            }
+        }
+        return $this->submission($page, $selector, "$path/admin/$operation", $values, $hidden);
+    }
+
+    #[DataProvider('handoffCases')]
+    public function testControlPlaneAdministratorHandoff(string $locale, string $action): void
     {
         $clinic = $this->clinicA;
         $path = '/controlplane/clinics/'.$clinic;
         $service = new ClinicAdminLifecycleService();
+        $operator = $this->platformOperator();
         $replacement = $this->user('replacement');
+        $inactive = $this->user('inactive');
+        $disabled = $this->user('disabled', 0);
         $other = $this->user('other');
-        $this->member($clinic, $replacement, $this->staffRole);
-        $this->member($clinic, $this->user('unrelated'), $this->staffRole);
+        foreach ([$replacement, $inactive, $disabled] as $candidate) {
+            $this->member($clinic, $candidate, $this->staffRole);
+        }
+        $this->db->table('clinic_users')->where(['clinic_id' => $clinic, 'user_id' => $inactive])->update(['status' => 'inactive']);
         $this->member($this->clinicB, $other, $this->staffRole);
-        $members = fn() => $this->db->table('clinic_users')->whereIn('clinic_id', [$clinic, $this->clinicB])
-            ->orderBy('id')->get()->getResultArray();
-        $before = $members();
-        $this->db->table('user_roles')->insert(['user_id' => $this->actor, 'role_id' => $this->systemRole('super_admin'),
-            'assigned_by' => $this->actor, 'is_active' => 1]);
-        $post = function (bool $global, string $operation, array $fields) use ($path, $locale) {
-            $hash = csrf_hash();
-            $session = ['identity' => $this->prefix.'-actor@example.test', 'user_id' => $this->actor,
-                'last_check' => time(), 'global_mode' => $global, 'cp_ui_locale' => $locale];
-            return $this->withSession($session)->withHeaders([
-                'Cookie' => config('Security')->cookieName.'='.$hash, 'X-CSRF-TOKEN' => $hash,
-            ])->post($path.'/admin/'.$operation, $fields + [csrf_token() => $hash]);
-        };
+        $this->member($this->clinicB, $inactive, $this->staffRole);
+        $reader = Database::connect('tests', false);
+        $snapshot = fn() => $this->adminSnapshot($reader, $operator);
+        $session = ['identity' => $this->prefix.'-operator@example.test', 'user_id' => $operator,
+            'last_check' => time(), 'global_mode' => true, 'cp_ui_locale' => $locale];
+        $tenant = ['global_mode' => true, 'cp_ui_locale' => $locale] + $this->signedIn($this->actor, $clinic);
         $message = function (string $type, string $code) use ($locale) {
             $key = 'UI.clinicAdminCode_'.$code;
             $expected = lang($key, [], $locale);
             self::assertNotSame($key, $expected);
             self::assertSame($expected, session()->getFlashdata($type));
         };
-        $assign = ['user_id' => $this->target];
-        $post(false, 'assign', $assign)->assertRedirectTo(site_url('controlplane'));
-        self::assertSame(0, $service->getDesignatedAdminUserId($clinic));
-        self::assertSame($before, $members());
-        $post(true, 'assign', $assign)->assertRedirectTo(base_url($path));
-        $message('success', 'admin_assigned');
-        self::assertSame($this->target, $service->getDesignatedAdminUserId($clinic));
         $manager = (int) $service->resolveAdminRole()['id'];
-        self::assertSame($manager, (int) $this->membership($clinic, $this->target)['role_id']);
-        $assigned = $members();
-        $replace = ['user_id' => $replacement, 'expected_admin_id' => $this->target, 'previous_admin_action' => 'demote_to_staff'];
-        $post(false, 'replace', $replace)->assertRedirectTo(site_url('controlplane'));
-        self::assertSame($assigned, $members());
-        self::assertSame($this->target, $service->getDesignatedAdminUserId($clinic));
-        foreach (['cross_clinic_forbidden' => ['user_id' => $other], 'stale_state' => ['expected_admin_id' => $replacement]] as $code => $change) {
-            $post(true, 'replace', $change + $replace)->assertRedirect();
-            $message('error', $code);
-            self::assertSame($assigned, $members());
-            self::assertSame($this->target, $service->getDesignatedAdminUserId($clinic));
-        }
-        $post(true, 'replace', $replace)->assertRedirectTo(base_url($path));
-        $message('success', 'admin_replaced');
-        self::assertSame($replacement, $service->getDesignatedAdminUserId($clinic));
-        $resolved = $service->getClinicAdministrator($clinic);
-        self::assertTrue($resolved['is_healthy']);
-        self::assertSame($replacement, (int) $resolved['admin_user']['id']);
-        $staff = (int) $service->resolveStaffRole()['id'];
-        $after = $members();
-        self::assertSame(array_column($before, 'id'), array_column($after, 'id'));
-        foreach ($before as $index => $row) {
-            if ((int) $row['clinic_id'] === $clinic && in_array((int) $row['user_id'], [$replacement, $this->target], true)) {
-                self::assertSame('active', $after[$index]['status']);
-                self::assertSame((int) $row['user_id'] === $replacement ? $manager : $staff, (int) $after[$index]['role_id']);
+        $before = $snapshot();
+        foreach (['assign' => $this->target, 'replace' => $replacement] as $operation => $candidate) {
+            $replace = $operation === 'replace';
+            $eligible = [$this->actor, $replacement];
+            $values = ['user_id' => (string) $candidate];
+            if ($replace) {
+                $values['previous_admin_action'] = $action;
             } else {
-                self::assertSame($row, $assigned[$index]);
-                self::assertSame($row, $after[$index]);
+                $eligible[] = $this->target;
             }
+            [$route, $fields] = $this->administratorForm($session, $operation, $eligible, $values);
+            $baseline = $snapshot();
+            $this->assertAdminEvent($before, $baseline, $operator, 'surface_get', $path, 'GET');
+            self::assertSame($before['members'], $baseline['members']);
+            self::assertSame($before['settings'], $baseline['settings']);
+            $post = fn(array $actor, array $changes = []) => $this->withSession($actor)->withHeaders([
+                'Cookie' => config('Security')->cookieName.'='.$fields[csrf_token()],
+            ])->post($route, $changes + $fields);
+            $post(['global_mode' => false] + $session)->assertRedirectTo(site_url('controlplane'));
+            self::assertSame($baseline, $snapshot());
+            try {
+                $post($tenant);
+                self::fail("Tenant manager reached the platform operation");
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $denial) {
+                self::assertSame(404, $denial->getCode());
+            }
+            self::assertSame($baseline, $snapshot());
+            $invalid = ['inactive_membership_forbidden' => ['user_id' => $inactive], 'user_inactive' => ['user_id' => $disabled],
+                'cross_clinic_forbidden' => ['user_id' => $other]];
+            if ($replace) {
+                $invalid['stale_state'] = ['expected_admin_id' => $replacement];
+            }
+            foreach ($invalid as $code => $change) {
+                $post($session, $change)->assertRedirect();
+                $message('error', $code);
+                self::assertSame(0, $this->db->transDepth);
+                self::assertSame($baseline, $snapshot());
+            }
+            $post($session)->assertRedirectTo(base_url($path));
+            $code = $replace ? 'admin_replaced' : 'admin_assigned';
+            $message('success', $code);
+            self::assertSame(0, $this->db->transDepth);
+            $after = $snapshot();
+            $event = $this->assertAdminEvent($baseline, $after, $operator, 'clinic_'.$code, $route, 'POST');
+            self::assertSame([$clinic, $operator, $candidate, $manager], [$event['clinic_id'], $event['actor_user_id'],
+                $event[$replace ? 'new_user_id' : 'target_user_id'], (int) $event['role_id']]);
+            if ($replace) {
+                self::assertSame([$this->target, $action], [$event['previous_user_id'], $event['previous_admin_action']]);
+            }
+            self::assertCount(1, $after['settings']);
+            self::assertSame([$clinic, ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN, (string) $candidate],
+                [(int) $after['settings'][0]['clinic_id'], $after['settings'][0]['setting_key'], $after['settings'][0]['setting_value']]);
+            $resolved = $service->getClinicAdministrator($clinic);
+            self::assertTrue($resolved['is_healthy']);
+            self::assertSame($candidate, (int) $resolved['admin_user']['id']);
+            self::assertSame(array_column($baseline['members'], 'id'), array_column($after['members'], 'id'));
+            foreach ($baseline['members'] as $index => $row) {
+                $actual = $after['members'][$index];
+                $user = (int) $row['user_id'];
+                $demoted = $replace && $action === 'demote_to_staff' && $user === $this->target;
+                if ((int) $row['clinic_id'] === $clinic && ($user === $candidate || $demoted)) {
+                    $row['role_id'] = $demoted ? (int) $service->resolveStaffRole()['id'] : $manager;
+                    $actual['role_id'] = (int) $actual['role_id'];
+                    unset($row['updated_at'], $actual['updated_at']);
+                }
+                self::assertSame($row, $actual);
+            }
+            $before = $after;
         }
-        $events = $this->db->table('control_plane_audits')->where('actor_user_id', $this->actor)
-            ->whereIn('event_type', ['clinic_admin_assigned', 'clinic_admin_replaced'])->orderBy('id')->get()->getResultArray();
-        self::assertSame(['clinic_admin_assigned', 'clinic_admin_replaced'], array_column($events, 'event_type'));
-        [$first, $second] = array_map(static fn($event) => json_decode($event['metadata_json'], true, 512, JSON_THROW_ON_ERROR), $events);
-        self::assertSame([$clinic, $this->target], [$first['clinic_id'], $first['target_user_id']]);
-        self::assertSame([$clinic, $this->target, $replacement, 'demote_to_staff'],
-            [$second['clinic_id'], $second['previous_user_id'], $second['new_user_id'], $second['previous_admin_action']]);
+        $reader->close();
+    }
+
+    private function assertAdminEvent(array $before, array $after, int $operator, string $type, string $route, string $method): array
+    {
+        self::assertSame($before['accounts'], $after['accounts']);
+        self::assertCount(count($before['events']) + 1, $after['events']);
+        $event = array_pop($after['events']);
+        self::assertSame($before['events'], $after['events']);
+        self::assertSame([$operator, $type, $route, $method],
+            [(int) $event['actor_user_id'], $event['event_type'], $event['route'], $event['method']]);
+        return json_decode($event['metadata_json'] ?? '[]', true, 512, JSON_THROW_ON_ERROR);
     }
 
     private function signedIn(int $user, int $clinic): array
@@ -1066,6 +1167,16 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $name = $control->getAttribute('name');
             if (($hidden['from'] ?? null) === 'doctors' && ($name === 'with_login'
                 || ($control->hasAttribute('disabled') && in_array($name, ['email','password','password_confirm'], true)))) {
+                continue;
+            }
+            if ($control->getAttribute('type') === 'radio') {
+                self::assertArrayHasKey($name, $values);
+                if ($control->getAttribute('value') !== $values[$name]) {
+                    continue;
+                }
+                self::assertArrayNotHasKey($name, $data);
+                self::assertFalse($page->evaluate('boolean(@disabled or ancestor::fieldset[@disabled] or @form)', $control));
+                $data[$name] = $control->getAttribute('value');
                 continue;
             }
             self::assertArrayNotHasKey($name, $data);
