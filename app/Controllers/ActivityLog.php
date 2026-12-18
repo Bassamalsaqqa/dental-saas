@@ -160,7 +160,7 @@ class ActivityLog extends BaseController
             'Description',
             'IP Address',
             'User Agent'
-        ]);
+        ], ',', '"', '');
 
         foreach ($rows as $row) {
             $userName = $this->activityActorName($row);
@@ -175,7 +175,7 @@ class ActivityLog extends BaseController
                 $row['description'],
                 $row['ip_address'],
                 $row['user_agent']
-            ]);
+            ], ',', '"', '');
         }
 
         rewind($handle);
