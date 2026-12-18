@@ -98,6 +98,76 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
         (new ExaminationModel())->update($examinationId, ['status' => 'pending']);
     }
 
+    public static function appendCases(): array
+    {
+        return [[false, false], [true, false], [true, true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('appendCases')]
+    public function testContendedAppend(bool $existing, bool $rollback): void
+    {
+        [$clinic, $exam] = $this->fixture('completed');
+        $service = new ExaminationNoteGovernanceService($this->db);
+        $signature = $service->sign($clinic, $exam, 901, 'Signer')['signature'];
+        if ($existing) {
+            $service->addAddendum($clinic, $exam, 901, 'Signer', 'Review', 'Original body');
+        }
+        $ready = tempnam(WRITEPATH, 'append');
+        $worker = null;
+        $blocked = false;
+        $listener = function ($query) use (&$worker, &$blocked, $ready, $clinic, $exam, $rollback) {
+            if ($worker || !preg_match('/^INSERT INTO .?examination_note_addenda/i', (string) $query)) {
+                return;
+            }
+            $worker = proc_open([PHP_BINARY, ROOTPATH . 'tests/_support/addendum_worker.php',
+                (string) $clinic, (string) $exam, $ready], [], $pipes, ROOTPATH);
+            if (!is_resource($worker)) {
+                throw new DomainException('Worker unavailable');
+            }
+            $expected = "SELECT id, content_hash FROM examination_note_signatures WHERE clinic_id=$clinic AND examination_id=$exam FOR UPDATE";
+            $deadline = microtime(true) + 5;
+            $matches = 0;
+            do {
+                usleep(20000);
+                $live = array_column($this->db->query('SHOW FULL PROCESSLIST')->getResultArray(), 'Info', 'Id');
+                $matches = ($live[(int) file_get_contents($ready)] ?? '') === $expected ? $matches + 1 : 0;
+                if ($matches >= 2) {
+                    $blocked = true;
+                    if ($rollback) {
+                        throw new DomainException('Injected rollback');
+                    }
+                    return;
+                }
+            } while (microtime(true) < $deadline);
+            throw new DomainException('Signature contention missing');
+        };
+        \CodeIgniter\Events\Events::on('DBQuery', $listener);
+        try {
+            $service->addAddendum($clinic, $exam, 902, 'First', 'Review', 'First body');
+            self::assertFalse($rollback);
+        } catch (DomainException $e) {
+            self::assertSame('Injected rollback', $e->getMessage());
+            self::assertTrue($rollback);
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery', $listener);
+            $exit = is_resource($worker) ? proc_close($worker) : -1;
+            unlink($ready);
+        }
+        self::assertTrue($blocked);
+        self::assertSame(0, $exit);
+        $state = $service->state($clinic, $exam);
+        self::assertSame($signature, $state['signature']);
+        self::assertSame(array_merge($existing ? [901] : [], $rollback ? [] : [902], [903]),
+            array_map('intval', array_column($state['addenda'], 'added_by_user_id')));
+        $hash = $signature['content_hash'];
+        foreach ($state['addenda'] as $row) {
+            self::assertSame($hash, $row['previous_hash']);
+            $hash = hash('sha256', implode('|', [$hash, $clinic, $exam, $row['added_by_user_id'],
+                $row['created_at'], $row['reason'], $row['body']]));
+            self::assertSame($hash, $row['content_hash']);
+        }
+    }
+
     private function fixture(string $status): array
     {
         $token = str_replace('.', '', uniqid('note', true));

@@ -196,20 +196,30 @@ class ExaminationNoteGovernanceService
             throw new DomainException('Addendum text must be between 3 and 10000 characters.');
         }
 
-        $this->db->transBegin();
+        $this->beginOwnedTransaction();
         try {
-            $state = $this->state($clinicId, $examinationId);
-            if (!$state['signed']) {
+            // Serialize even the first append, when there is no tip row to lock.
+            $signature = $this->db->query(
+                'SELECT id, content_hash FROM examination_note_signatures WHERE clinic_id=? AND examination_id=? FOR UPDATE',
+                [$clinicId, $examinationId]
+            )->getRowArray();
+            if (!$signature) {
                 throw new DomainException('Sign the clinical note before adding an addendum.');
             }
-            $signature = $state['signature'];
-            $previousHash = !empty($state['addenda'])
-                ? (string) end($state['addenda'])['content_hash']
-                : (string) $signature['content_hash'];
+            $tip = $this->db->query(
+                'SELECT content_hash, created_at FROM examination_note_addenda
+                 WHERE clinic_id=? AND examination_id=? AND signature_id=?
+                 ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE',
+                [$clinicId, $examinationId, $signature['id']]
+            )->getRowArray();
+            $previousHash = (string) ($tip ?? $signature)['content_hash'];
             $createdAt = date('Y-m-d H:i:s');
+            if ($tip && $createdAt < $tip['created_at']) {
+                throw new DomainException('Addendum time precedes the latest entry.');
+            }
             $contentHash = hash('sha256', $previousHash . '|' . $clinicId . '|' . $examinationId . '|' . $actorUserId . '|' . $createdAt . '|' . $reason . '|' . $body);
 
-            $this->db->table('examination_note_addenda')->insert([
+            $written = $this->db->table('examination_note_addenda')->insert([
                 'clinic_id' => $clinicId,
                 'examination_id' => $examinationId,
                 'signature_id' => (int) $signature['id'],
@@ -222,13 +232,20 @@ class ExaminationNoteGovernanceService
                 'created_at' => $createdAt,
             ]);
 
-            if ($this->db->transStatus() === false) {
+            $state = $this->state($clinicId, $examinationId);
+            if (!$written || (int) $this->db->transDepth !== 1 || !$this->db->transStatus()) {
                 throw new DomainException('Unable to add the clinical note addendum.');
             }
-            $this->db->transCommit();
-            return $this->state($clinicId, $examinationId);
+            if (!$this->db->transCommit()) {
+                throw new DomainException('Unable to confirm addendum commit.');
+            }
+            return $state;
         } catch (\Throwable $e) {
-            $this->db->transRollback();
+            while ((int) $this->db->transDepth > 0) {
+                if (!$this->db->transRollback()) {
+                    throw new DomainException('Unable to confirm addendum rollback.', 0, $e);
+                }
+            }
             if ($e instanceof DomainException) {
                 throw $e;
             }
