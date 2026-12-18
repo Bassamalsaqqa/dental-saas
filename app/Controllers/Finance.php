@@ -1499,13 +1499,6 @@ class Finance extends BaseController
         return redirect()->to(site_url('finance/employees'))->with('success', lang('Finance.employeeSaved'));
     }
 
-    private function retryCreate()
-    {
-        return redirect()->back()->withInput()->with('finance_create_providers',
-            \App\Services\ProviderAllocationInput::createDraft($this->request->getPost(),
-                (int) session('active_clinic_id'), $this->resolveActorUserId()));
-    }
-
     public function store()
     {
         $clinicId = session()->get('active_clinic_id');
@@ -2118,6 +2111,13 @@ class Finance extends BaseController
         ];
 
         return $this->view('finance/edit', $data);
+    }
+
+    private function retryCreate()
+    {
+        return redirect()->back()->withInput()->with('finance_create_providers',
+            \App\Services\ProviderAllocationInput::createDraft($this->request->getPost(),
+                (int) session('active_clinic_id'), $this->resolveActorUserId()));
     }
 
     private function directDraftKey(int $clinic, int $id): string

@@ -2767,6 +2767,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     #[\PHPUnit\Framework\Attributes\TestWith(['patientPaymentDrawer', 'payment'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['patientChargeDrawer_reselect', 'invoice'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['finance_create', 'payment'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['finance_create_reselect', 'invoice'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['studio_finance_transaction', 'payment'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['studio_finance_transaction_reselect', 'invoice'])]
     public function testProviderCreateRecoveryIsScopedToPickerAndSession(string $source, string $type): void
     {
@@ -3032,6 +3034,19 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($rows, $payouts());
         $this->postFinance($url, $base + $this->directEditVersions($id))->assertRedirect();
         self::assertSame([], $payouts());
+        // First addition needs no ID column. Later additions must have explicit blank slots.
+        $this->postFinance($url, $base + $split + $this->directEditVersions($id))->assertRedirect();
+        $first = $payouts();
+        self::assertCount(1, $first);
+        $mixed = ['provider_split_enabled'=>'1', 'provider_type'=>[2=>'guest',5=>'user'],
+            'provider_name_snapshot'=>[2=>'Guest'], 'provider_user_id'=>[5=>$this->providers[0]],
+            'provider_split_mode'=>[2=>'fixed',5=>'percent'], 'provider_split_value'=>[2=>'10',5=>'20'],
+            'provider_payout_id'=>[2=>$first[0]['id'],5=>'']];
+        $this->postFinance($url, $base + $mixed + $this->directEditVersions($id))->assertRedirect();
+        self::assertCount(2, $payouts());
+        $this->postFinance($url, $base + $split + ['provider_payout_id'=>[$first[0]['id']]]
+            + $this->directEditVersions($id))->assertRedirect();
+        self::assertSame([$first[0]['id']], array_column($payouts(), 'id'));
         $reader->close();
     }
 
