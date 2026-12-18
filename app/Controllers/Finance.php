@@ -1828,12 +1828,9 @@ class Finance extends BaseController
 
     private function documentScan(int $clinicId, array $finance, ?array $patient): ?array
     {
-        if (!$this->hasActorPermission('finance', 'view')) {
-            return null;
-        }
-        // FileController also requires a live patient in the active clinic for linked records.
-        if (!empty($finance['patient_id']) && (!$patient || (int) $patient['id'] !== (int) $finance['patient_id']
-            || (int) $patient['clinic_id'] !== $clinicId || $patient['deleted_at'] !== null)) {
+        $invalidPatient = !empty($finance['patient_id']) && (!$patient || (int) $patient['id'] !== (int) $finance['patient_id']
+            || (int) $patient['clinic_id'] !== $clinicId || $patient['deleted_at'] !== null);
+        if ($invalidPatient || !$this->hasActorPermission('finance', 'view')) {
             return null;
         }
         return $this->attachmentModel->where('clinic_id', $clinicId)

@@ -127,7 +127,6 @@
         $deleteLedgerLabel = service('request')->getLocale() === 'ar' ? 'حذف السجل' : 'Delete Ledger';
     }
     $isRtl = in_array(service('request')->getLocale(), ['ar', 'he', 'fa', 'ur'], true);
-    $settlementProgress = $totalAmount > 0 ? max(0, min(100, round(($paidSoFar / $totalAmount) * 100))) : 0;
     $statusTone = match ($paymentStatusKey) {
         'paid' => ['pill' => 'bg-emerald-100 text-emerald-700', 'dot' => 'bg-emerald-500', 'text' => 'text-emerald-700', 'hero_bg' => 'rgba(16,185,129,0.22)', 'hero_border' => 'rgba(167,243,208,0.4)'],
         'partial' => ['pill' => 'bg-blue-100 text-blue-700', 'dot' => 'bg-blue-500', 'text' => 'text-blue-700', 'hero_bg' => 'rgba(96,165,250,0.22)', 'hero_border' => 'rgba(191,219,254,0.4)'],
@@ -265,7 +264,7 @@
     </a>
 </section>
 <?php endif ?>
-<dl class="fr-context"><div><dt><?= esc(lang('Finance.status')) ?></dt><dd><?= esc($paymentStatusLabel) ?></dd></div><div><dt><?= esc($ui['date']) ?></dt><dd><?= !empty($finance['transaction_date'])?formatDate($finance['transaction_date']):esc(lang('Finance.unknown')) ?></dd></div><div><dt><?= esc($ui['method']) ?></dt><dd><?= esc(lang('Finance.' . $finance['payment_method'])) ?></dd></div><div><dt><?= esc(lang('Finance.currency')) ?></dt><dd><?= esc($documentUnit) ?></dd></div></dl><div class="fr-layout"><div class="fr-main">                <!-- Financial Details & Breakdown -->
+<dl class="fr-context"><div><dt><?= esc(lang('Finance.status')) ?></dt><dd><?= esc($paymentStatusLabel) ?></dd></div><div><dt><?= esc($ui['date']) ?></dt><dd><?= !empty($finance['transaction_date'])?formatDate($finance['transaction_date']):esc(lang('Finance.unknown')) ?></dd></div><div><dt><?= esc($ui['method']) ?></dt><dd><?= esc($isExpense && !$expenseRows ? lang('Finance.inventoryNoncash') : lang('Finance.' . $finance['payment_method'])) ?></dd></div><div><dt><?= esc(lang('Finance.currency')) ?></dt><dd><?= esc($documentUnit) ?></dd></div></dl><div class="fr-layout"><div class="fr-main">                <!-- Financial Details & Breakdown -->
                 <div class="fr-panel">
                     <div class="fr-panel-heading">
                         <div >

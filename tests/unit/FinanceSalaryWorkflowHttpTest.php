@@ -769,7 +769,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->db->table('plans')->where('id', $this->plan)->update([
             'features_json'=>'{"exports":{"enabled":true}}', 'limits_json'=>'{"exports":1,"storage_gb":1}',
         ]);
-        foreach (['invoice','payment','refund','adjustment','expense'] as $kind) {
+        foreach (['expense','payment','refund','adjustment','invoice'] as $kind) {
             $expense = $kind === 'expense';
             $this->db->table('finances')->insert([
                 'clinic_id'=>$this->clinic, 'patient_id'=>$this->patient, 'created_by'=>$this->actor,
@@ -834,6 +834,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $html = $this->get($url)->response()->getBody();
             self::assertStringContainsString("/file/download/$active", html_entity_decode($html));
             self::assertStringNotContainsString("/file/download/$old", html_entity_decode($html));
+            $edit = $this->withSession(session()->get())->get("/finance/$id/edit");
+            $edit->assertOK();
+            self::assertStringContainsString("/file/download/$active", html_entity_decode($edit->response()->getBody()));
             $this->withSession(session()->get())->call('HEAD', $url)->assertStatus(200);
         }
         self::assertSame($before, $this->invoiceSnapshot());
