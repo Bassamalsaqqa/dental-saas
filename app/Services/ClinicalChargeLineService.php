@@ -310,17 +310,32 @@ class ClinicalChargeLineService
             'tax_amount' => $this->decimal($payload['charge_tax_amount'] ?? 0, 0),
             'currency' => (string) ($payload['charge_currency'] ?? 'ILS'),
             'service_date' => !empty($treatment['start_date']) ? (string) $treatment['start_date'] : null,
-            'charge_date' => date('Y-m-d'),
+            'charge_date' => $existing ? $existing['charge_date'] : date('Y-m-d'),
             'status' => $status,
             'notes' => trim((string) ($payload['charge_notes'] ?? '')) ?: null,
-            'created_by' => $existing ? ($existing['created_by'] ?? $userId) : $userId,
+            'created_by' => $existing ? $existing['created_by'] : $userId,
         ];
 
         if ($existing) {
-            $ok = $this->chargeLineModel->where($scope)
-                ->where('status', $existing['status'])->update((int) $existing['id'], $data);
             $lineId = (int) $existing['id'];
+            $inputs = array_intersect_key($data, array_flip(['quantity', 'unit_price', 'discount_amount', 'tax_amount']));
+            $repriced = array_diff_assoc($inputs, $existing) !== [];
+            $data['adjustment_amount'] = $existing['adjustment_amount'];
+            // A currency label change alone does not authorize conversion or historical repair.
+            $data += $repriced ? ClinicalChargeLineModel::pricing($data) : [
+                'gross_amount' => $existing['gross_amount'],
+                'net_production_amount' => $existing['net_production_amount'],
+            ];
+            $changes = array_filter($data, static fn ($value, $key) =>
+                $value === null || $existing[$key] === null
+                    ? $value !== $existing[$key]
+                    : (string) $value !== (string) $existing[$key], ARRAY_FILTER_USE_BOTH);
+            $ok = $this->chargeLineModel->validate($data) && (!$changes ||
+                $db->table('clinical_charge_lines')->where($scope + [
+                    'id' => $lineId, 'status' => $existing['status'],
+                ])->update($changes + ['updated_at' => date('Y-m-d H:i:s')]));
         } else {
+            $data += ClinicalChargeLineModel::pricing($data);
             $ok = (bool) $this->chargeLineModel->insert($data);
             $lineId = (int) $this->chargeLineModel->getInsertID();
         }

@@ -10,7 +10,9 @@ module.exports = async function serializeTreatment(page, locale, mode = 'billed'
     } else {
         const toggle = form.locator('[data-charge-toggle]');
         assert(await toggle.isChecked());
-        await form.locator('[name="charge_unit_price"]').fill('42.00');
+        if (mode !== 'unchanged') {
+            await form.locator('[name="charge_unit_price"]').fill(({price:'60.00',floor:'1.00'})[mode] || '42.00');
+        }
         if (mode === 'void') await toggle.press('Space');
     }
     await form.locator('#description').fill('Unrelated description '+locale);

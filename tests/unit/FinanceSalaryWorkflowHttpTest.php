@@ -3261,6 +3261,52 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $probe->close();
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith(['100.00','91.00'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['105.00','96.00'])]
+    public function testTreatmentChargePricing(string $gross, string $net): void
+    {
+        $this->grantClinicalEdit();
+        [$id,$line] = $this->chargeFixture('completed',null,true);
+        $this->db->table('clinical_charge_lines')->where('id',$line)->update([
+            'quantity'=>2,'unit_price'=>50,'discount_amount'=>5,'adjustment_amount'=>7,'tax_amount'=>3,
+            'gross_amount'=>$gross,'net_production_amount'=>$net,'charge_date'=>'2024-02-29',
+        ]);
+        $probe = \Config\Database::connect('tests',false);
+        $before = $this->stockEvidence($probe);
+        foreach ([['en','unchanged',50,$gross,$net],['ar','unchanged',50,$gross,$net],
+            ['en','price',60,'120.00','111.00'],['ar','floor',1,'2.00','0.00']] as [$locale,$mode,$price,$expectedGross,$expectedNet]) {
+            $this->login($locale);
+            service('language')->setLocale($locale);
+            $html = $this->withSession(session()->get())->get("/treatment/$id/edit")->getBody();
+            $post = $this->serializedTreatment($html,$locale,$mode,[
+                'description'=>"Unrelated description $locale",'patient_id'=>$this->patient,
+                'treatment_type'=>'comprehensive_oral_evaluation','start_date'=>date('Y-m-d'),'estimated_duration'=>30,
+                'charge_enabled'=>'1','charge_quantity'=>'2','charge_status'=>'completed','charge_unit_price'=>(string)$price,
+                'charge_discount_amount'=>'5','charge_tax_amount'=>'3','charge_currency'=>'ILS','charge_procedure_name'=>'Synthetic charge',
+            ]);
+            $post = ['charge_adjustment_amount'=>'0','charge_date'=>'2030-01-01','charge_gross_amount'=>'900',
+                'charge_net_production_amount'=>'800','charge_notes'=>"Notes $locale $mode"] + $post;
+            $this->postFinance("/treatment/$id/update",$post)->assertRedirect();
+            $saved = $this->stockEvidence($probe);
+            $current = $saved['clinical_charge_lines'][1];
+            self::assertSame($post['charge_notes'],$current['notes'],(string) session()->getFlashdata('error'));
+            $expected = &$before['clinical_charge_lines'][1];
+            $expected['gross_amount'] = $expectedGross;
+            $expected['net_production_amount'] = $expectedNet;
+            $expected['unit_price'] = $price.'.00';
+            foreach (['updated_at','notes','service_date','tooth_numbers'] as $key) {
+                $expected[$key] = $current[$key];
+            }
+            unset($expected);
+            $before['treatments'][0] = $saved['treatments'][0];
+            foreach (['procedure_name','tooth_numbers','updated_by','updated_at'] as $key) {
+                $before['clinical_procedures'][0][$key] = $saved['clinical_procedures'][0][$key];
+            }
+            self::assertSame($before,$saved);
+        }
+        $probe->close();
+    }
+
     public function testOpenTreatmentChargeEditRepeatAndVoid(): void
     {
         $this->grantClinicalEdit();
