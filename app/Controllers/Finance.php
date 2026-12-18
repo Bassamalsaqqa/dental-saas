@@ -917,6 +917,7 @@ class Finance extends BaseController
                 $payoutData['provider_paid_amount'] = $actualPaid;
                 $payoutData['provider_balance_due'] = round(max(0, $payload['provider_share_amount'] - $actualPaid), 2);
                 $payoutData['status'] = $payoutData['provider_balance_due'] <= 0 ? 'paid' : ($actualPaid > 0 ? 'partial' : 'unpaid');
+                unset($payoutData['created_by']);
                 if (!$this->providerPayoutModel->update($payoutId, $payoutData)) {
                     throw new \RuntimeException('Failed to update provider allocation.');
                 }
@@ -2264,9 +2265,18 @@ class Finance extends BaseController
                 || !in_array($this->request->getPost('provider_split_enabled'), [null, '1'], true)) {
                 throw new \DomainException(lang('Finance.settlementConflictHelp'));
             }
-            if ($moneyChanged) {
-                $this->requireBookingCurrency((int) $clinicId, (int) $id, $baseCurrency);
-            } else {
+            $writeAllocations = $splitVersion !== null && ($allocations || isset($post['provider_split_enabled']))
+                && ($moneyChanged || $patientId !== (int) $before['patient_id']
+                    || !\App\Services\ProviderAllocationRoundtripPolicy::unchanged($allocations, $post, $patientId));
+            if ($moneyChanged || $writeAllocations) {
+                $unit = $this->requireBookingCurrency((int) $clinicId, (int) $id, $baseCurrency);
+                foreach ($allocations as $allocation) {
+                    if (($allocation['currency'] ?? null) !== $unit) {
+                        throw new \DomainException(lang('Finance.bookingConflict'));
+                    }
+                }
+            }
+            if (!$moneyChanged) {
                 // Keep historical tax cents out of the new posting calculation callback.
                 unset($financeData['amount'], $financeData['discount_amount'], $financeData['tax_percentage'], $financeData['tax_amount']);
             }
@@ -2286,7 +2296,7 @@ class Finance extends BaseController
                     ], $undoUpload);
                 }
 
-                if ($splitVersion !== null) {
+                if ($writeAllocations) {
                     $this->upsertProviderPayouts((int) $clinicId, (int) $id, $patientId, $totalAmount, $allocations);
                 }
 

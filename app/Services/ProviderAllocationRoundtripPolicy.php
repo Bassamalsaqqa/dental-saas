@@ -4,6 +4,32 @@ namespace App\Services;
 /** Exact no-write equivalence for protected void allocations. No rounding or FX conversion. */
 final class ProviderAllocationRoundtripPolicy
 {
+    /** Compare only editable terms. Historical derived cents must never be recomputed for this check. */
+    public static function unchanged(array $rows, array $post, int $patientId): bool
+    {
+        if (!isset($post['provider_split_enabled'])) {
+            return !$rows;
+        }
+        $remaining = array_column($rows, null, 'id');
+        foreach ($post['provider_type'] as $index => $type) {
+            $id = $post['provider_payout_id'][$index] ?? '';
+            $row = $remaining[$id] ?? null;
+            $split = self::decimal($post['provider_split_value'][$index] ?? null);
+            if (!$row || (int) $row['patient_id'] !== $patientId || $type !== $row['provider_type']
+                || (string) ($post['provider_mark_paid_now'][$index] ?? '0') !== '0'
+                || $post['provider_split_mode'][$index] !== $row['split_mode']
+                || $split === null || $split !== self::decimal($row['split_value'])
+                || trim((string) ($post['provider_split_notes'][$index] ?? '')) !== trim((string) $row['notes'])
+                || ($type === 'user'
+                    ? (string) $post['provider_user_id'][$index] !== (string) $row['provider_user_id']
+                    : trim($post['provider_name_snapshot'][$index]) !== trim((string) $row['provider_name_snapshot']))) {
+                return false;
+            }
+            unset($remaining[$id]);
+        }
+        return !$remaining;
+    }
+
     public static function assertEquivalent(array $old, array $new, mixed $rawSplitValue = null): void
     {
         $reject = static function (): never { throw new \DomainException(lang('Finance.voidProviderAllocationProtected')); };
