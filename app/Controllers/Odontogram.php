@@ -5,7 +5,6 @@ namespace App\Controllers;
 use App\Models\OdontogramModel;
 use App\Services\ChartEvidence;
 use App\Services\ClinicalHtmlArchive;
-use App\Services\PlanGuard;
 use App\Models\PatientModel;
 use App\Models\ExaminationModel;
 use CodeIgniter\Exceptions\PageNotFoundException;
@@ -281,8 +280,16 @@ class Odontogram extends BaseController
         if (!$actor || !$this->hasPermission('patients', 'view')) {
             return $this->response->setStatusCode(403);
         }
+        $active = (int) session('active_clinic_id');
+        $impersonating = session('is_impersonating') === true
+            && (int) session('impersonated_clinic_id') === $active
+            && $this->permissionService->isSuperAdmin($actor);
+        if (session('global_mode') === true || !$active
+            || (!$impersonating && !$this->permissionService->getTenantRoleId($actor, $active))) {
+            return $this->response->setStatusCode(403);
+        }
         $visitQuery = $this->request->getGet('examination_id');
-        $visitBody = $this->request->getPost('examination_id');
+        $visitBody = $this->request->is('post') ? $this->request->getPost('examination_id') : null;
         if ($visitBody !== null && $visitQuery !== null && $visitBody !== $visitQuery) {
             throw PageNotFoundException::forPageNotFound();
         }
@@ -314,7 +321,6 @@ class Odontogram extends BaseController
             return $this->printDocument($render(), $name, $clinic, 'patient', $id, $purpose);
         }
         try {
-            (new PlanGuard())->assertFeature($clinic, 'exports.enabled');
             $archive = (new ClinicalHtmlArchive($this->storageService))->deliver($key, $clinic, $actor,
                 'patient', $id, $purpose, $name, ['examination_id' => $visit], $render);
         } catch (\Throwable $error) {
@@ -322,7 +328,9 @@ class Odontogram extends BaseController
             return $response->setStatusCode(409)->setBody(esc(lang('Studio.chartOutputError')));
         }
         if ($action === 'download-pdf') {
-            return redirect()->to(base_url('file/download/' . $archive['id']));
+            return $response->download($name, $archive['html'])
+                ->setContentType('application/octet-stream')
+                ->setHeader('X-Content-Type-Options', 'nosniff')->noCache();
         }
         return $response->setBody($archive['html']);
     }

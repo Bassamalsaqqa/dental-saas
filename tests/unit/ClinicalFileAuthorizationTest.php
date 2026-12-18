@@ -35,7 +35,7 @@ use Config\Database;
  * 11. Cross-clinic parent/patient linkage fails closed (404).
  * 12. Filesystem confinement enforcement with verified physical file outside tenant path.
  * 13. Unknown entity type rejection (404).
- * 14. Generated HTML contract compatibility (download as application/octet-stream, inline denied 403).
+ * 14. Generated HTML contract compatibility (download as application/octet-stream, inline concealed 404).
  * 15. Soft-delete regression covering all seven verified tables (patients, examinations, appointments,
  *     treatments, prescriptions, contracts, finances) and soft-deleted parent patient linkage (all fail 404).
  * 16. Clinic upload directory alias rejection (symlink/junction pointing to foreign clinic directory fails 404).
@@ -161,6 +161,12 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
 
         // 2. Delete database rows in reverse foreign key order
         if ($this->db) {
+            if ($this->createdContracts) {
+                foreach (['treatment_contract_signatures','treatment_contract_odontogram_snapshots'] as $table) {
+                    $this->db->table($table)->whereIn('contract_id',$this->createdContracts)->delete();
+                }
+                $this->db->table('activity_logs')->whereIn('clinic_id',$this->createdClinics)->where('action','contract_sign')->delete();
+            }
             $this->deleteRows('file_attachments', $this->createdAttachments);
             $this->deleteRows('settings', $this->createdSettings);
             $this->deleteRows('inventory_usage', $this->createdInventoryUsage);
@@ -653,7 +659,7 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
 
         $htmlContent = "<!DOCTYPE html><html><body><h1>Treatment Contract #{$contractId}</h1><p>Patient Terms and Conditions</p></body></html>";
 
-        // Contract artifact generated as text/html by TreatmentContracts::print
+        // A draft with an unverified HTML attachment must stay concealed.
         $contractAttachmentId = $this->createPhysicalAttachment(
             $clinicId,
             'contract',
@@ -667,6 +673,24 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
 
         $session = $this->buildSession($user, $clinicId);
 
+        foreach (['download','inline'] as $mode) {
+            $this->assertRouteFailsNotFound(fn() => $this->withSession($session)->get("/file/$mode/$contractAttachmentId"));
+        }
+        $contractId = $this->createContract($clinicId, $patientId, $user['id']);
+        $svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><text x="1" y="20">Test</text></svg>';
+        $this->db->table('treatment_contract_odontogram_snapshots')->insert([
+            'clinic_id'=>$clinicId, 'contract_id'=>$contractId, 'data_snapshot_json'=>'[]',
+            'svg_snapshot'=>(new \App\Services\OdontogramSvgSnapshotService())->encode($svg),
+        ]);
+        $htmlContent = "<!doctype html><html><body>Signed synthetic agreement #$contractId</body></html>";
+        $signed = (new \App\Services\ContractSigningService())->sign($clinicId,$contractId,$patientId,'Synthetic',
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG5kAAAAASUVORK5CYII=',
+            'staff',$user['id'],'127.0.0.1','Synthetic test',fn() => $htmlContent);
+        $file = $signed['attachment'];
+        $this->createdAttachments[] = $contractAttachmentId = (int)$file['id'];
+        $this->createdPhysicalFiles[] = WRITEPATH.'uploads/'.$file['file_path'];
+        self::assertMatchesRegularExpression("/^contract_{$contractId}_[a-f0-9]{32}\\.html$/D",$file['original_name']);
+
         // Download: Available safely as application/octet-stream with nosniff
         $downloadRes = $this->withSession($session)->get('/file/download/' . $contractAttachmentId);
         $downloadRes->assertStatus(200);
@@ -675,11 +699,11 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
         $downloadRes->assertHeader('Content-Type', 'application/octet-stream; charset=UTF-8');
         $downloadRes->assertHeader('X-Content-Type-Options', 'nosniff');
         $this->assertStringContainsString('attachment', (string) $downloadRes->response()->getHeaderLine('Content-Disposition'));
-        $this->assertStringContainsString('contract_print.html', (string) $downloadRes->response()->getHeaderLine('Content-Disposition'));
-
-        // Inline: Preview denied as intentional fail-closed security behavior (403 Forbidden)
-        $inlineRes = $this->withSession($session)->get('/file/inline/' . $contractAttachmentId);
-        $inlineRes->assertStatus(403);
+        $this->assertStringContainsString($file['original_name'], $downloadRes->response()->getHeaderLine('Content-Disposition'));
+        ob_start();
+        $downloadRes->response()->sendBody();
+        self::assertSame($htmlContent,ob_get_clean());
+        $this->assertRouteFailsNotFound(fn() => $this->withSession($session)->get('/file/inline/' . $contractAttachmentId));
     }
 
     // =========================================================================

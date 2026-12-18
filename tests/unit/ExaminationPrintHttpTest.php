@@ -136,6 +136,7 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
         }
         self::assertDoesNotMatchRegularExpression('/LIVE DRIFT|<script|<form|csrf|print_request|Examination\./i',$bytes);
         self::assertSame('exam_print',$first['purpose']);
+        self::assertSame(hash('sha256',$bytes),$first['file_hash']);
         $download = $this->withSession(session()->get())->get('/file/download/'.$first['id']);
         $download->assertStatus(200);
         ob_start();
@@ -145,7 +146,8 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
         $this->login('ar');
         $expected = str_replace('</body>', '<script>window.print()</script></body>', $bytes);
         self::assertSame($expected, $this->submit($key,'examinations')->response()->getBody());
-        file_put_contents($path,'tampered');
+        file_put_contents($path,str_repeat('x',strlen($bytes)));
+        $this->missing(fn() => $this->withSession(session()->get())->get('/file/download/'.$first['id']));
         $this->submit($key)->assertStatus(409);
         file_put_contents($path,$bytes);
         $next = $this->submit(bin2hex(random_bytes(16)),'examinations');

@@ -31,7 +31,7 @@ final class AttachmentDerivativeService
     {
         if ($clinicId <= 0 || $id <= 0) { throw new \DomainException('Attachment context required.'); }
         $row=$this->db->table('file_attachments')->where('clinic_id',$clinicId)->where('id',$id)->where('deleted_at',null)->get()->getRowArray();
-        if (!$row) { throw new \DomainException('Attachment unavailable.'); }
+        if (!$row || ClinicalHtmlArchive::mandatory((string) $row['entity_type'], (string) $row['purpose'])) { throw new \DomainException('Attachment unavailable.'); }
         $path=$this->path($clinicId,$row['file_path']);
         $bytes=filesize($path);
         if($bytes===false||$bytes>config('MediaDerivatives')->maxSourceBytes)throw new \DomainException('Source exceeds derivative read bounds.');

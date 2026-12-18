@@ -15,10 +15,10 @@ class RetentionService
     protected $attachmentModel;
     protected $settingsModel;
 
-    public function __construct()
+    public function __construct(?\CodeIgniter\Database\BaseConnection $db = null)
     {
-        $this->attachmentModel = new FileAttachmentModel();
-        $this->settingsModel = new SettingsModel();
+        $this->attachmentModel = new FileAttachmentModel($db);
+        $this->settingsModel = new SettingsModel($db);
     }
 
     /**
@@ -70,7 +70,9 @@ class RetentionService
         if (count($attachments) > $n) {
             $toDelete = array_slice($attachments, $n);
             foreach ($toDelete as $att) {
-                $this->attachmentModel->delete($att['id']);
+                if (!$this->attachmentModel->delete($att['id']) && ClinicalHtmlArchive::mandatory($entityType, $purpose)) {
+                    throw new \RuntimeException('Retention failed.');
+                }
             }
         }
     }
@@ -82,13 +84,16 @@ class RetentionService
     {
         $cutoff = date('Y-m-d H:i:s', strtotime("-{$days} days"));
         
-        $this->attachmentModel
+        $deleted = $this->attachmentModel
             ->where('clinic_id', $clinicId)
             ->where('entity_type', $entityType)
             ->where('entity_id', $entityId)
             ->where('purpose', $purpose)
             ->where('created_at <', $cutoff)
             ->delete();
+        if (!$deleted && ClinicalHtmlArchive::mandatory($entityType, $purpose)) {
+            throw new \RuntimeException('Retention failed.');
+        }
     }
 
     /**

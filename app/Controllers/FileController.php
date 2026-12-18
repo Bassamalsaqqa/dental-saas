@@ -88,6 +88,17 @@ class FileController extends BaseController
         $safeFileName = basename($attachment['original_name'] ?: 'file');
         $safeFileName = str_replace(["\r", "\n", '"'], '', $safeFileName);
 
+        if (\App\Services\ClinicalHtmlArchive::mandatory($attachment['entity_type'], (string) $attachment['purpose'])) {
+            try {
+                $bytes = (new \App\Services\ClinicalHtmlArchive($this->storageService))->verifiedBytes($attachment);
+            } catch (\Throwable $error) {
+                throw new PageNotFoundException('File not found');
+            }
+            return $this->response->download($safeFileName, $bytes)
+                ->setContentType('application/octet-stream')
+                ->setHeader('X-Content-Type-Options', 'nosniff')->noCache();
+        }
+
         if (($attachment['purpose'] ?? '') === 'contract_pdf') {
             try {
                 $bytes = (new \App\Services\ContractSigningService())->signedOriginal(
@@ -348,6 +359,10 @@ class FileController extends BaseController
 
         if (($purpose === 'contract_pdf' || ($entityType === 'contract' && (int) $record['signed_attachment_id'] === $id))
             && ($entityType !== 'contract' || $purpose !== 'contract_pdf' || $mode !== 'download')) {
+            throw new PageNotFoundException('File not found');
+        }
+
+        if ($mode !== 'download' && \App\Services\ClinicalHtmlArchive::mandatory($entityType, $purpose)) {
             throw new PageNotFoundException('File not found');
         }
 

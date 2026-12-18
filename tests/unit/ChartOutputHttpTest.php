@@ -83,6 +83,136 @@ final class ChartOutputHttpTest extends \Tests\Support\PhaseBFixture
         ]);
     }
 
+    private function attachment($result, array $file, string $bytes): void
+    {
+        $result->assertStatus(200);
+        $response = $result->response();
+        $response->buildHeaders();
+        self::assertStringStartsWith('application/octet-stream', $response->getHeaderLine('Content-Type'));
+        self::assertSame('nosniff', $response->getHeaderLine('X-Content-Type-Options'));
+        self::assertStringContainsString('no-store', $response->getHeaderLine('Cache-Control'));
+        self::assertStringContainsString('attachment', $response->getHeaderLine('Content-Disposition'));
+        self::assertStringContainsString($file['original_name'], $response->getHeaderLine('Content-Disposition'));
+        ob_start();
+        $response->sendBody();
+        self::assertSame($bytes, ob_get_clean());
+    }
+
+    public function testReplacementRequiresVerifiedBytesBeforeRetention(): void
+    {
+        $url = "/odontogram/$this->patient/download-pdf";
+        $usage = fn() => (int)$this->db->table('plan_usage')->where('clinic_id',$this->clinic)->get()->getRow('metric_value');
+        $this->submit($url,bin2hex(random_bytes(16)))->assertStatus(200);
+        $first = $this->files()[0];
+        $path = WRITEPATH.'uploads/'.$first['file_path'];
+        $bytes = file_get_contents($path);
+        self::assertSame(hash('sha256',$bytes),$first['file_hash']);
+        self::assertSame(1,$usage());
+        $bad = bin2hex(random_bytes(16));
+        $fault = function ($query) use ($path, &$changed) {
+            if (preg_match('/INSERT INTO .?file_attachments/i', (string)$query)) {
+                foreach (glob(dirname($path).'/*') as $new) {
+                    if ($new !== $path) {
+                        $changed = file_put_contents($new,str_repeat('x',filesize($new)));
+                    }
+                }
+            }
+        };
+        \CodeIgniter\Events\Events::on('DBQuery',$fault);
+        try {
+            $this->submit($url,$bad)->assertStatus(409);
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery',$fault);
+        }
+        self::assertGreaterThan(0,$changed);
+        self::assertSame(2,$usage());
+        self::assertSame([$first],$this->files());
+        $this->submit($url,$bad)->assertStatus(409);
+        self::assertSame(2,$usage());
+        $this->attachment($this->get('/file/download/'.$first['id']),$first,$bytes);
+        $this->submit($url,bin2hex(random_bytes(16)))->assertStatus(200);
+        self::assertSame(3,$usage());
+        [$old,$new] = $this->files();
+        self::assertNotNull($old['deleted_at']);
+        self::assertNull($new['deleted_at']);
+        self::assertSame($bytes,file_get_contents($path));
+        $this->missing(fn() => $this->get('/file/download/'.$first['id']));
+    }
+
+    public function testBufferedDownloadLegacyAndTamper(): void
+    {
+        $url = "/odontogram/$this->patient/download-pdf";
+        $key = bin2hex(random_bytes(16));
+        $live = $this->submit($url,$key);
+        $file = $this->files()[0];
+        $id = $file['id'];
+        $path = WRITEPATH.'uploads/'.$file['file_path'];
+        $bytes = file_get_contents($path);
+        $get = $this->withSession(session()->get())->get("/file/download/$id");
+        file_put_contents($path,str_repeat('x',strlen($bytes)));
+        $this->attachment($live,$file,$bytes);
+        $this->attachment($get,$file,$bytes);
+        $this->missing(fn() => $this->withSession(session()->get())->get("/file/download/$id"));
+        $this->submit($url,$key)->assertStatus(409);
+        file_put_contents($path,$bytes);
+        foreach (['odontogram_pdf','odontogram_pdf_download','odontogram_export'] as $purpose) {
+            $file['original_name'] = 'odontogram_legacy.pdf';
+            $this->db->table('file_attachments')->where('id',$id)->update([
+                'purpose'=>$purpose,'original_name'=>$file['original_name'],'file_hash'=>md5($bytes),'mime_type'=>'application/pdf',
+            ]);
+            $this->attachment($this->get("/file/download/$id"),$file,$bytes);
+            foreach (["inline/$id","preview/$id/thumbnail","preview/$id/preview"] as $route) {
+                $this->missing(fn() => $this->get("/file/$route"));
+            }
+        }
+        foreach ([['file_hash'=>''],['file_hash'=>md5($bytes).'x'],['file_hash'=>md5($bytes),'file_size'=>1]] as $invalid) {
+            $this->db->table('file_attachments')->where('id',$id)->update($invalid);
+            $this->missing(fn() => $this->get("/file/download/$id"));
+        }
+    }
+
+    public function testChartReplayRechecksVisitPermissionAndPlan(): void
+    {
+        $url = "/odontogram/$this->patient/download-pdf";
+        $visit = ['examination_id'=>(string)$this->id];
+        $key = bin2hex(random_bytes(16));
+        $this->submit($url,$key,$visit)->assertStatus(200);
+        $this->submit($url,$key)->assertStatus(409);
+        $print = "/odontogram/$this->patient/print";
+        $printKey = bin2hex(random_bytes(16));
+        $this->submit($print,$printKey,$visit)->assertStatus(200);
+        $this->submit($print,$printKey)->assertStatus(409);
+        $this->db->table('plans')->where('id',$this->plan)->update(['features_json'=>'{"exports":{"enabled":false}}']);
+        $this->submit($url,$key,$visit)->assertStatus(409);
+        $this->submit($url,bin2hex(random_bytes(16)),$visit)->assertStatus(409);
+        $this->db->table('plans')->where('id',$this->plan)->update(['features_json'=>'{"exports":{"enabled":true}}']);
+        $this->db->table('role_permissions')->where('role_id',$this->role)->delete();
+        $this->submit($url,$key,$visit)->assertRedirect();
+        self::assertCount(2,$this->files());
+        self::assertSame(2,(int)$this->db->table('plan_usage')->where('clinic_id',$this->clinic)->get()->getRow('metric_value'));
+    }
+
+    public function testMembershipAndActorBoundReplay(): void
+    {
+        $url = "/odontogram/$this->patient/";
+        $key = bin2hex(random_bytes(16));
+        $this->submit($url.'download-pdf',$key)->assertStatus(200);
+        $this->submit($url.'print',$key)->assertStatus(200);
+        $other = $this->newUser('Second');
+        $this->membership($other,$this->clinic,$this->role);
+        $identity = $this->db->table('users')->where('id',$other)->get()->getRow('email');
+        session()->set(['user_id'=>$other,'identity'=>$identity]);
+        foreach (['print','download-pdf'] as $alias) {
+            $this->submit($url.$alias,$key)->assertStatus(409);
+        }
+        $this->login();
+        $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->actor])->delete();
+        session()->set(['is_impersonating'=>true,'impersonated_clinic_id'=>$this->clinic]);
+        $this->submit($url.'download-pdf',$key)->assertRedirect();
+        self::assertCount(2,$this->files());
+        self::assertSame(2,(int)$this->db->table('plan_usage')->where('clinic_id',$this->clinic)->get()->getRow('metric_value'));
+    }
+
     public function testChartOutput(): void
     {
         $base = "/odontogram/$this->patient";
@@ -126,7 +256,7 @@ final class ChartOutputHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame(11,substr_count($bytes,'data-condition='));
             self::assertDoesNotMatchRegularExpression('/<script|<form|print_request|<unsafe>|Studio\.|UI\.patient/',$bytes);
             if ($alias==='download-pdf') {
-                $live->assertRedirectTo('/file/download/'.$file['id']);
+                $this->attachment($live,$file,$bytes);
             } else {
                 $live->assertStatus(200);
                 self::assertSame($bytes,str_replace('<script>window.print()</script>','',$live->response()->getBody()));
@@ -136,7 +266,11 @@ final class ChartOutputHttpTest extends \Tests\Support\PhaseBFixture
             ob_start();
             $download->response()->sendBody();
             self::assertSame($bytes, ob_get_clean());
-            $this->submit($url,$key)->assertStatus($alias==='download-pdf'?302:200);
+            $retry = $this->submit($url,$key);
+            $retry->assertStatus(200);
+            if ($alias === 'download-pdf') {
+                $this->attachment($retry,$file,$bytes);
+            }
             self::assertSame($files,$this->files());
         }
         self::assertSame(4,(int)$this->db->table('plan_usage')->where('clinic_id',$this->clinic)->get()->getRow('metric_value'));

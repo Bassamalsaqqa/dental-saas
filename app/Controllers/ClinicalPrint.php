@@ -19,8 +19,15 @@ trait ClinicalPrint
         }
         $claims = session()->get('clinical_print_requests') ?? [];
         $identity = "$clinicId:$entity:$id:$key";
+        if ($purpose === 'odontogram_print') {
+            $identity = "chart:$key";
+            $context = [$clinicId, $id, (int) session('user_id'), $fileName];
+            if (isset($claims[$identity]) && $claims[$identity] !== $context) {
+                return $response->setStatusCode(409)->setBody(esc(lang('Studio.chartOutputError')));
+            }
+        }
         if (!isset($claims[$identity])) {
-            $claims[$identity] = true;
+            $claims[$identity] = $context ?? true;
             session()->set('clinical_print_requests', $claims);
             try {
                 $this->storageService->storeExport($html, $fileName, 'text/html', $clinicId, $entity, $id, $purpose);

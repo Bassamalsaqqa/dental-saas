@@ -60,9 +60,7 @@ Following independent review, schema evidence from `synthetic-schema-metadata.js
 - **Safe Downloads:** Downloads of active or untrusted types are forced to `Content-Type: application/octet-stream` with `X-Content-Type-Options: nosniff`.
 
 ### 2.5. Treatment Contracts Generated HTML Artifact Disclosure
-- **Observed Writer Behavior:** The current contract writer (`TreatmentContracts::print`) persists generated HTML views (`view('contracts/print')`, MIME `text/html`, purpose `contract_pdf`).
-- **Controller Delivery:** Under the hardened `FileController`, download is available safely as `application/octet-stream` with `nosniff`, but inline preview is rejected with HTTP 403 Forbidden.
-- **Workflow Consideration:** This download-available / inline-preview-denied posture is intentional fail-closed security behavior to prevent active HTML execution / stored XSS in the browser. Transitioning contract generation from HTML string persistence to direct binary PDF rendering (via Dompdf, print CSS, or headless Chrome) is an open workflow recommendation requiring product review.
+- ContractSigningService signs frozen evidence and links the original HTML attachment. FileController verifies the signed original before serving its buffered bytes as an octet-stream attachment with nosniff. Draft or unlinked contract_pdf downloads and all contract_pdf inline and preview requests are concealed with HTTP 404.
 
 ### 2.6. Filesystem Confinement & Clinic-Directory Alias Rejection
 - **Clinic-Specific Directory Alias Rejection:** The controller rejects native symlinks with `is_link($rawClinicDir)` and additionally requires the resolved clinic directory to equal `realpath(trusted uploads root)/clinic_N`. The comparison respects Windows case-insensitivity and POSIX case-sensitivity. The latter identity check is essential: PHP's `is_link()` did not detect the independently created Windows junction. A trusted root uploads directory may be shared or aliased, while `clinic_N` itself must not redirect to another clinic. Rejected aliases return HTTP 404.

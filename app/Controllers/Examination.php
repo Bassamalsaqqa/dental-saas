@@ -1044,7 +1044,6 @@ class Examination extends BaseController
             return $response->setStatusCode(400);
         }
         try {
-            (new PlanGuard())->assertFeature($clinic, 'exports.enabled');
             $archive = new \App\Services\ExaminationPrintArchive($this->storageService);
             $html = $archive->deliver($key, $clinic, $actor, $exam, fn() => $this->renderReport($clinic, $exam));
         } catch (\Throwable $error) {
