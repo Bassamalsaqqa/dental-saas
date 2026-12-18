@@ -2,6 +2,25 @@
 
 ## Revision B · December 17
 
+### PERF-01 F16 · December 18 · Authenticated mixed history
+
+- Measured b2d14ad5171858ebd1bd63fedd7ce196e5c04c2e with unchanged application. [Method](../tests/regression/perf-http/README.md#f16-history-v1) and [summary](../tests/regression/perf-http/history-v1-baseline/summary.json) with adjacent raw rows, scoped before/after hashes and completion inventory. One collection, no failed attempts or retries, 30 HTTP 200s per cell, no observed DB errors. Median / nearest-rank p95 milliseconds. Query count, peak allocated MiB and uncompressed body bytes constant within each cell.
+
+| History | GET | Worker | Wall | DB | Queries | MiB | Bytes |
+|---|---|---|---|---|---|---|---|
+|24|Default|Cold|247.88 / 314.98|31.43 / 36.99|87|6|268736|
+|24|Default|Warm|63.80 / 78.20|25.94 / 34.18|87|4|268736|
+|24|Timeline|Cold|245.77 / 289.32|31.05 / 39.06|87|6|268753|
+|24|Timeline|Warm|64.60 / 82.84|26.59 / 33.04|87|4|268753|
+|325|Default|Cold|318.40 / 463.64|39.60 / 51.09|87|10|1135084|
+|325|Default|Warm|136.33 / 165.96|36.11 / 51.77|87|12|1135084|
+|325|Timeline|Cold|321.98 / 412.84|37.20 / 52.11|87|10|1135101|
+|325|Timeline|Warm|164.66 / 218.02|43.99 / 54.65|87|12|1135101|
+
+- Fixed 2,000 local patients, grants and controls. Exact timeline slices 100/100/100/25, time and ID ties, clinical sections, older/latest navigation, sparse match 205 after two empty batches, malformed filters, local neighbor and foreign exclusions passed. No signed evidence, files or financial creation. Shared Linux loopback, PHP worker cold only. No JS activation, browser, field, mobile or production inference.
+- Verified owned stopped December donor digest against previous baseline, capacity, private copies/storage, PIDs, tests group on 127.0.0.1 port 3307, exact datadir and democa_dental_saas_test, events off, check-only EXISTS and sole valid marker. Scoped snapshots unchanged, independent stops and retirement, closed ports, strict summary regeneration, independent metric and privacy checks, 20 offline tests, PHP lint, guardrails and diff checks passed.
+- **Separate copy finding** · Rendered English timeline says “Showing up to 25 matching records.” alongside 100 visible entries. No copy change. PERF-01 remains open. Next isolate hidden section rendering and response cost under the same oracle before deciding on deferred loading.
+
 ### F17 · December 18 · Money row validation and drawer focus
 
 - Validate mode-specific identities and display fields before replacing the page, including local payables. Preserve guest ID zero, redacted contact and unavailable balances. On drawer close, restore a connected opener or search when focus has returned to the body. Leave moved focus alone.
