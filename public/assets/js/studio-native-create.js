@@ -48,7 +48,9 @@ document.querySelectorAll('[data-native-create-dialog]').forEach(dialog=>{
    content=document.createElement('div');content.className='studio-native-content';content.append(dialog.querySelector('template[data-native-template="'+mode+'"]').content.cloneNode(true));content.querySelector('#form-discard-dialog')?.remove();cached.set(mode,content);
   }
   body.replaceChildren(content);form=content.querySelector('form');form.id='finance-create-form';form.removeAttribute('data-unsaved-form');
-  let marker=form.elements.namedItem('source_modal');if(!marker){marker=document.createElement('input');marker.type='hidden';marker.name='source_modal';form.append(marker);}marker.value='studio_finance_'+mode;
+  let marker=form.elements.namedItem('source_modal');if(!marker){marker=document.createElement('input');marker.type='hidden';marker.name='source_modal';form.append(marker);}
+  // A redirected clinical invoice must still require a selection after remount.
+  if(mode!=='transaction'||marker.value!=='studio_finance_transaction_reselect')marker.value='studio_finance_'+mode;
   const csrfName=document.querySelector('meta[name=csrf-name]')?.content,csrfToken=document.querySelector('meta[name=csrf-token]')?.content;if(csrfName)form.querySelectorAll('input[type=hidden]').forEach(e=>{if(e.name===csrfName)e.value=csrfToken;});
   window.initFinanceCalculators?.(content);window.initStudioPatientPickers?.(content);window.initStudioFinanceEntry?.(content);window.initStudioProviderAllocations?.(content);
   const preset=url?.searchParams.get('transaction_type'),type=form.elements.namedItem('transaction_type');if(type&&transactionTypes.includes(preset)){type.value=preset;type.dispatchEvent(new Event('change',{bubbles:true}));}

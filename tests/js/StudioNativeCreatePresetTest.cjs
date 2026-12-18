@@ -105,7 +105,7 @@ class MockElement {
   reset() {}
 }
 
-function createHarness(serverCategory = '') {
+function createHarness(serverCategory = '', transactionSource = null) {
   const document = new MockElement('document');
   const body = new MockElement('body');
   document.body = body;
@@ -210,6 +210,26 @@ function createHarness(serverCategory = '') {
       return wrap;
     }
   };
+
+  if (transactionSource !== null) {
+    dialog.dataset.openOnLoad = 'true';
+    dialog.dataset.reopenMode = 'transaction';
+    const template = new MockElement('template');
+    template.dataset.nativeTemplate = 'transaction';
+    template.content = {
+      cloneNode() {
+        const form = new MockElement('form');
+        const source = new MockElement('input', 'source_modal');
+        source.type = 'hidden';
+        source.value = transactionSource;
+        form.append(source);
+        form.elements = form.children;
+        form.elements.namedItem = name => form.children.find(field => field.name === name);
+        return form;
+      }
+    };
+    dialog.append(template);
+  }
 
   dialog.append(titleEl, dialogBody, discardSection, fullpageEl, submitEl, templateExpense);
   body.append(dialog);
@@ -380,6 +400,28 @@ for (const serverCategory of ['rent', '']) {
   }
   assert.equal(dialog.querySelector('form').elements.namedItem('expense_category').value, '');
   assert.equal(new URL(fullpageEl.href).searchParams.has('category'), false);
+}
+
+// Redirected transaction templates must serialize the same source on every mount.
+for (const [initial, expected] of [
+  ['studio_finance_transaction_reselect', 'studio_finance_transaction_reselect'],
+  ['studio_finance_transaction', 'studio_finance_transaction'],
+  ['patientChargeDrawer_reselect', 'studio_finance_transaction']
+]) {
+  const { document, dialog } = createHarness('', initial);
+  for (let mount = 0; mount < 2; mount++) {
+    if (mount) {
+      const trigger = new MockElement('a');
+      trigger.href = 'https://example.test/finance/create';
+      document.dispatchEvent({ type: 'click', target: { closest: () => trigger }, button: 0, preventDefault() {} });
+    }
+    assert.equal(dialog.open, true);
+    const data = new URLSearchParams();
+    for (const field of dialog.querySelector('form').elements) data.append(field.name, field.value);
+    assert.deepEqual(data.getAll('source_modal'), [expected]);
+    dialog.close();
+    dialog.dispatchEvent({ type: 'close' });
+  }
 }
 
 console.log('StudioNativeCreatePresetTest: All targeted JS assertions passed.');
