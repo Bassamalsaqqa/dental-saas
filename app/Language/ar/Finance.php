@@ -124,6 +124,7 @@ return [
     'expenseDate' => 'تاريخ المصروف',
     'expenseDescriptionPlaceholder' => 'اكتب وصفاً واضحاً لهذا المصروف.',
     'expenseTransaction' => 'معاملة مصروف',
+    'exportFailed' => 'تعذّر التصدير. أعد تحميل التقرير وحاول مرة أخرى.',
     'exportCsv' => 'تصدير CSV',
     'failedToMarkPayoutPaid' => 'تعذر تسجيل المستحق كمدفوع.',
     'failedToRecordPayoutPayment' => 'تعذر تسجيل دفعة المستحق.',

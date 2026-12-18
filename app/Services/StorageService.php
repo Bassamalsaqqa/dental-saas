@@ -108,7 +108,7 @@ class StorageService
 
         $fileHash = md5($content);
         // A failed reprint must never truncate an earlier attachment with identical bytes.
-        $prefix = in_array($purpose, ['appointment_print', 'prescription_print', 'invoice_print'], true)
+        $prefix = in_array($purpose, ['appointment_print', 'prescription_print', 'invoice_print', 'finance_export', 'finance_ledger_export'], true)
             ? bin2hex(random_bytes(16)) : $fileHash;
         $uniqueName = $prefix . '_' . $fileName;
         $fullPath = $uploadPath . DIRECTORY_SEPARATOR . $uniqueName;

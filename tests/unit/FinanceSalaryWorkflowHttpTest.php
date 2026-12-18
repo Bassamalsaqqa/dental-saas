@@ -337,6 +337,118 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($closed ? 0.0 : 1.0, (float) $this->db->table('finances')->where('id', $id)->get()->getRow('balance_due'));
     }
 
+    public function testFinanceCsvRoutesMatchEveryAnalysisPageAndReplay(): void
+    {
+        $this->db->table('plans')->where('id', $this->plan)->update([
+            'features_json'=>'{"finance_reports":{"enabled":true},"exports":{"enabled":true}}',
+            'limits_json'=>'{"exports":10,"storage_gb":1}',
+        ]);
+        $permission = $this->db->table('permissions')->where(['module'=>'finance','action'=>'export'])->get()->getRowArray();
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission['id'],'granted'=>1]);
+        $date = '2026-11-01';
+        $filter = ['include_all_events'=>'1','start_date'=>$date,'end_date'=>$date,'event_q'=>'MATCH'];
+        $url = '/finance/export';
+        $expected = ['in'=>[], 'out'=>[]];
+        foreach (['invoice','expense'] as $kind) {
+            $ref = 'MATCH'.bin2hex(random_bytes(4));
+            $this->db->table('finances')->insert([
+                'clinic_id'=>$this->clinic,'transaction_id'=>$ref,'transaction_type'=>$kind,
+                'amount'=>100,'total_amount'=>100,'balance_due'=>100,'payment_status'=>'pending',
+                'transaction_date'=>$date,'created_at'=>'2025-01-01 09:00:00','payment_method'=>'cash',
+                'description'=>" \t=private",'created_by'=>$this->actor,
+            ]);
+            $id = $this->db->insertID();
+            foreach (array_merge(array_fill(0,26,'payment'), ['refund','void']) as $type) {
+                $this->db->table('finance_payments')->insert(['clinic_id'=>$this->clinic,'finance_id'=>$id,
+                    'amount'=>2,'type'=>$type,'payment_method'=>'cash','payment_date'=>$date,
+                    'created_at'=>'2025-01-01 09:00:00','created_by'=>$this->actor,'notes'=>" \t+SUM(1,2)"]);
+                $receipt = $this->db->insertID();
+                $direction = ($kind === 'invoice') === ($type === 'payment') ? 'in' : 'out';
+                array_unshift($expected[$direction], $ref.($kind === 'invoice' ? ' / PMT-' : ' / EXP-').$receipt);
+            }
+        }
+        $this->login();
+        $before = $this->invoiceSnapshot();
+        foreach (['GET','HEAD'] as $method) {
+            try {
+                $this->withSession(session()->get())->call($method, $url)->assertStatus(404);
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+                self::assertSame(404, $e->getCode());
+            }
+        }
+        $token = ['export_request'=>bin2hex(random_bytes(16))];
+        foreach ([['end_date'=>''],['start_date'=>'2026-02-30'],['end_date'=>'2026-10-31'],['status'=>'paid'],
+            ['event_direction'=>'both'],['event_q'=>[]],['include_all_events'=>'bad'],['ids'=>'1,2'],['all_history'=>'1']] as $bad) {
+            $this->postFinance($url, $bad+$filter+$token)->assertStatus(400);
+        }
+        self::assertSame($before, $this->invoiceSnapshot());
+        $read = function ($file): array {
+            $stream = fopen(WRITEPATH.'uploads/'.$file['file_path'], 'rb');
+            self::assertSame("\xEF\xBB\xBF", fread($stream, 3));
+            $rows = [];
+            while (($row = fgetcsv($stream, 0, ',', '"', '')) !== false) {
+                if (isset($headers)) $rows[] = array_combine($headers, $row);
+                if (in_array($row[0], ['Report Date','ID'], true)) $headers = $row;
+            }
+            fclose($stream);
+            return $rows;
+        };
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            foreach ($expected as $direction=>$references) {
+                $params = ['event_direction'=>$direction]+$filter;
+                $seen = [];
+                foreach ([1,2] as $page) {
+                    $result = $this->withSession(session()->get())->get('/finance/reports?'.http_build_query(
+                        ['event_size'=>25,'event_page'=>$page]+$params));
+                    $result->assertOK();
+                    $html = html_entity_decode($result->response()->getBody());
+                    self::assertMatchesRegularExpression('~<form method="post" action="[^"]+/finance/export">~', $html);
+                    self::assertSame(1, preg_match('/name="export_request" value="([a-f0-9]{32})"/', $html, $key));
+                    preg_match_all('~>(MATCH[a-f0-9]+ / (?:PMT|EXP)-[0-9]+)</a>~', $html, $matches);
+                    array_push($seen, ...$matches[1]);
+                }
+                self::assertSame($references, $seen);
+                $params['export_request'] = $key[1];
+                $response = $this->postFinance($url, $params);
+                $after = $this->invoiceSnapshot();
+                $file = end($after['file_attachments']);
+                self::assertIsArray($file);
+                $response->assertRedirectTo(base_url('file/download/'.$file['id']));
+                self::assertSame('finance_ledger_export', $file['purpose']);
+                self::assertSame(0, (int) $file['entity_id']);
+                $rows = $read($file);
+                self::assertSame($references, array_column($rows, 'Reference'));
+                foreach ($rows as $row) {
+                    self::assertSame('', $row['Signed Base Amount']);
+                    self::assertSame("' \t+SUM(1,2)", $row['Notes']);
+                }
+                $this->postFinance($url, $params)->assertRedirectTo(base_url('file/download/'.$file['id']));
+                self::assertSame($after, $this->invoiceSnapshot());
+            }
+        }
+        $this->withSession(session()->get())->get('/file/download/'.$file['id'])->assertStatus(200);
+        $fresh = array_replace($params, ['export_request'=>bin2hex(random_bytes(16))]);
+        $this->postFinance($url, $fresh)->assertRedirect();
+        $next = $this->invoiceSnapshot();
+        $new = end($next['file_attachments']);
+        self::assertNotSame($file['file_path'], $new['file_path']);
+        self::assertSame($read($file), $read($new));
+        self::assertSame($after['files'], array_intersect_key($next['files'], $after['files']));
+        $document = ['include_all_events'=>'0','all_history'=>'1','ids'=>(string)$id,'status'=>'pending']+$token;
+        $this->postFinance($url, $document)->assertRedirect();
+        $after = $this->invoiceSnapshot();
+        $file = end($after['file_attachments']);
+        self::assertSame('finance_export', $file['purpose']);
+        $rows = $read($file);
+        self::assertSame([(string)$id], array_column($rows, 'ID'));
+        self::assertSame("' \t=private", $rows[0]['Description']);
+        $this->db->table('role_permissions')->where('role_id', $this->role)->delete();
+        $this->login();
+        $this->postFinance($url, $document)->assertStatus(403);
+        self::assertSame($after, $this->invoiceSnapshot());
+    }
+
     public function testClinicCsvKeepsSignedAndUnknownCashAndBookedTotals(): void
     {
         $controller = (new \ReflectionClass(\App\Controllers\Finance::class))->newInstanceWithoutConstructor();
@@ -352,8 +464,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             ['event_type'=>'provider_payout_payment', 'currency'=>'EUR', 'amount_original'=>5],
         ], '', '', false);
         self::assertStringNotContainsString(lang('Finance.undatedExpenseCash'), $ledger);
-        self::assertStringContainsString(",USD,3.60,10.00,36.00,-36.00\n", $ledger);
-        self::assertStringContainsString(",EUR,,5.00,,\n", $ledger);
+        self::assertStringContainsString(",USD,3.60,10.00,36.00,-36.00,UNKNOWN\n", $ledger);
+        self::assertStringContainsString(",EUR,,5.00,,,UNKNOWN\n", $ledger);
     }
 
     public function testExpensePrintAndFinanceViewDenial(): void
@@ -1100,7 +1212,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($values, $scopedValues);
 
         foreach (['/finance/reports', '/reports', '/reports/chart-data', '/reports/detail-data',
-            '/finance/export', '/finance/statements/export?kind=salary&account='.$bill['id'], '/reports/export',
+            '/finance/statements/export?kind=salary&account='.$bill['id'], '/reports/export',
             '/finance/settlement-context?operation=payment&targets='.$bill['id']] as $route) {
             $this->withSession(session()->get())->withHeaders(['Accept'=>'application/json'])->get($route)->assertStatus(403);
         }
@@ -1379,6 +1491,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame('USD', $filtered['events'][0]['currency']);
         self::assertSame(5.0, $filtered['events'][0]['amount_original']);
         self::assertNull($filtered['events'][0]['amount_base']);
+        self::assertSame($filtered['events'], \App\Services\FinanceCashReadService::filterEvents($filtered['events'], '', 'out'));
+        self::assertSame([], \App\Services\FinanceCashReadService::filterEvents($filtered['events'], '', 'in'));
         self::assertSame([$usd], array_keys($filtered['current_settlements']));
         $csv = $this->statementCsv('kind=provider&account='.$this->providers[0].'&currency=USD');
         self::assertSame(['USD', '0.00', '15.00', '15.00'], $csv[2]);

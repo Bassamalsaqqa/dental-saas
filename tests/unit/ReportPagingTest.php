@@ -189,6 +189,9 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
         }
         $cash = new FinanceCashReadService($this->db);
         $expected = $cash::filterEvents($cash->ledger($this->clinic, $date, $date)['rows'], '', 'in');
+        self::assertCount(258, $expected);
+        // The revenue table only includes verified amounts. Analysis preserves all known directions.
+        $expected = array_values(array_filter($expected, static fn(array $row) => $row["signed_amount_base"] !== null));
         self::assertCount(255, $expected);
         self::assertNull($cash->comparisonInflow($this->clinic, $date, $date));
         $filters = ['report_type'=>'overview','start_date'=>$date,'end_date'=>$date];

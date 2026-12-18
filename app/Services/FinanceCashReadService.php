@@ -17,14 +17,8 @@ final class FinanceCashReadService
             return $rows;
         }
         return array_values(array_filter($rows, static function (array $row) use ($query, $direction): bool {
-            if ($direction !== '') {
-                $type = $row['event_type'];
-                $sign = $row['signed_amount_base'];
-                if (in_array($type, ['transfer_in', 'transfer_out', 'adjustment'], true)
-                    || ($direction === 'in' && ($sign === null || $sign <= 0))
-                    || ($direction === 'out' && $sign !== null && $sign >= 0)) {
-                    return false;
-                }
+            if ($direction !== '' && ($row['external_direction'] ?? null) !== $direction) {
+                return false;
             }
             if ($query === '') {
                 return true;
@@ -632,6 +626,11 @@ final class FinanceCashReadService
         $unknownIn = $unknownOut = false;
         foreach ($rows as &$row) {
             $sign = $row['signed_amount_base'];
+            // Conversion can be unknown even when the cash movement is certain.
+            $external = $row['event_source'] !== 'liquidity_transfer' && $row['event_type'] !== 'adjustment';
+            $payout = $row['event_source'] === 'provider_payout_payment';
+            $directionSign = $payout ? ($row['amount_original'] > 0 ? -1 : 0) : $sign;
+            $row['external_direction'] = !$external || !$directionSign ? null : ($directionSign > 0 ? 'in' : 'out');
             if ($row['base_currency'] === 'UNKNOWN' || ($account === null && $row['base_currency'] !== $baseCurrency)) {
                 $row['amount_base'] = $row['signed_amount_base'] = null;
             }

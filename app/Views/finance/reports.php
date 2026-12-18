@@ -2,7 +2,17 @@
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-money.css') ?>?v=<?= esc(asset_version('assets/css/studio-money.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
-<div class="money-workspace analysis-workspace"><header class="money-heading"><div><h1><?= esc(lang('Studio.financialAnalysis')) ?></h1><p><?= esc(formatDate($start_date).' · '.formatDate($end_date)) ?></p></div><div class="money-export-actions"><?php if(!empty($can_export_finance)&&has_permission('finance','export')): ?><a class="button secondary" href="<?= esc(base_url('finance/export?'.http_build_query(['format'=>'csv','start_date'=>$start_date,'end_date'=>$end_date,'include_all_events'=>'1','event_q'=>$event_query ?? '','event_direction'=>$event_direction ?? ''])),'attr') ?>"><?= esc(lang('Finance.exportCsv')) ?></a><?php endif; ?><button class="button secondary" type="button" data-analysis-print><?= $studioIcon('print') ?><?= esc(lang('Studio.printPage')) ?></button></div></header>
+<div class="money-workspace analysis-workspace"><header class="money-heading"><div><h1><?= esc(lang('Studio.financialAnalysis')) ?></h1><p><?= esc(formatDate($start_date).' · '.formatDate($end_date)) ?></p></div><div class="money-export-actions"><?php if(!empty($can_export_finance)&&has_permission('finance','export')): ?>
+<form method="post" action="<?= esc(base_url('finance/export'), 'attr') ?>">
+    <?= csrf_field() ?>
+    <?php foreach (['export_request'=>bin2hex(random_bytes(16)), 'format'=>'csv', 'start_date'=>$start_date,
+        'end_date'=>$end_date, 'include_all_events'=>'1', 'event_q'=>$event_query ?? '',
+        'event_direction'=>$event_direction ?? ''] as $field=>$value): ?>
+        <input type="hidden" name="<?= esc($field, 'attr') ?>" value="<?= esc($value, 'attr') ?>">
+    <?php endforeach ?>
+    <button class="button secondary" type="submit"><?= esc(lang('Finance.exportCsv')) ?></button>
+</form>
+<?php endif; ?><button class="button secondary" type="button" data-analysis-print><?= $studioIcon('print') ?><?= esc(lang('Studio.printPage')) ?></button></div></header>
 <?= view('components/studio_workflow_navigation',['workflowArea'=>'insights','can_access_finance_reports'=>true]) ?>
 <form class="analysis-period" method="get" action="<?= base_url('finance/reports') ?>"><?php foreach(['start_date'=>'startDate','end_date'=>'endDate'] as $name=>$label): ?><div class="form-field"><label for="analysis-<?= $name ?>"><?= esc(lang('Finance.'.$label)) ?></label><input type="date" name="<?= $name ?>" id="analysis-<?= $name ?>" value="<?= esc($$name,'attr') ?>" required dir="ltr"></div><?php endforeach; ?><button class="button primary" type="submit"><?= esc(lang('Finance.filter')) ?></button><a class="button secondary" href="<?= base_url('finance/reports') ?>"><?= esc(lang('Finance.reset')) ?></a></form>
 <?php

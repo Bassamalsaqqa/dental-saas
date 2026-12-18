@@ -2,6 +2,11 @@
 
 ## Revision B · December 17
 
+### FIN-05 / SEC-02 · Finance CSV and external cash · December 18
+
+- From 7aa06455. Finance export uses CSRF POST, session replay scoped by actor, clinic, purpose and filters, and separate private paths. Document requests use include_all_events=0 with a date pair or all_history=1. Cash uses 1 and paired dates. Booked units accompany amounts. Unknown amount cells stay blank. No entity-zero retention change.
+- December synthetic copy verified with owned loopback listener, datadir, 3307 schema, check-only EXISTS and independent marker. Seven focused tests / 495 assertions passed including EN/AR analysis pages versus all parsed references, unknown receipt signs, unconverted payout, download route, denied replay, fresh paths, undated warning and verified revenue subset. PHP lint, guardrails and diff checks passed. No browser layout, concurrent sessions or production checks. Next verify other artifact-producing GET routes.
+
 ### SEC-08 · Truncated diagnostics and compound GET keys · December 18
 
 - From bfd2061f. Suppress HTTPGET and httpget keys plus digit followed by Get or GET. Preserve target, budget and widget. Before interpolation, recognize an exact class-like token ending in Exception, Error, Throwable or Failure followed by `: {message}` with message context. Ordinary structured message events remain available. Arbitrary free text, unconventional class suffixes and unrelated lowercase compounds remain outside this detection rule.

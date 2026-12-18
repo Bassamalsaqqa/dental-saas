@@ -390,7 +390,7 @@ $routes->group('finance', ['filter' => ['auth', 'tenant', 'subscription']], func
     $routes->post('payouts/(:num)/mark-paid', 'Finance::markProviderPayoutPaid/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('getFinancesData', 'Finance::getFinancesData', ['filter' => 'permission:finance,view']);
     $routes->get('getFinancesData', 'Finance::getFinancesData', ['filter' => 'permission:finance,view']);
-    $routes->get('export', 'Finance::export', ['filter' => 'permission:finance,export']);
+    $routes->post('export', 'Finance::export', ['filter' => 'permission:finance,export']);
     $routes->post('bulk-mark-paid', 'Finance::bulkMarkAsPaid', ['filter' => 'permission:finance,edit']);
     $routes->post('bulk-delete', 'Finance::bulkDelete', ['filter' => 'permission:finance,delete']);
 });
