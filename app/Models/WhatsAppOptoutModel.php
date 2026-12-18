@@ -27,6 +27,38 @@ class WhatsAppOptoutModel extends TenantAwareModel
 
     protected $beforeInsert = ['setClinicId'];
 
+    /** Identity verification is not renewed consent. Keep patient and address STOPs independent. */
+    public function blocksRecipient(int $clinicId, ?int $patientId, array $identity): bool
+    {
+        $number = trim((string) ($identity['wa_number'] ?? ''));
+        $bsuid = trim((string) ($identity['bsuid'] ?? ''));
+        $parent = trim((string) ($identity['parent_bsuid'] ?? ''));
+        if ($clinicId <= 0 || ($patientId <= 0 && $number === '' && $bsuid === '' && $parent === '')) {
+            return true;
+        }
+
+        $query = $this->select('id')->where('clinic_id', $clinicId)->groupStart();
+        if ($patientId > 0) {
+            $query->orWhere('patient_id', $patientId);
+        }
+        if ($number !== '') {
+            // Patient edits store +digits, while inbound messages and transport use digits.
+            $numbers = [$number];
+            if (preg_match('/^\+?([0-9]+)$/D', $number, $match)) {
+                $numbers = [$match[1], '+' . $match[1]];
+            }
+            $query->orWhereIn('wa_number', $numbers);
+        }
+        if ($bsuid !== '') {
+            $query->orWhere('bsuid', $bsuid);
+        }
+        if ($parent !== '') {
+            $query->orWhere('parent_bsuid', $parent);
+        }
+
+        return $query->groupEnd()->first() !== null;
+    }
+
     public function getControlPlaneRecentOptouts(int $limit = 50): array
     {
         $limit = max(1, min($limit, 200));

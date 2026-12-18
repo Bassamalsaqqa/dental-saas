@@ -1,5 +1,13 @@
 # Architectural Decision Log
 
+## 2026-12-18 — Patient-linked WhatsApp STOP survives identity changes
+
+Owner decision. “Keep the patient opted out until they explicitly opt back in for the new identity (recommended).”
+
+Within the same clinic, a linked STOP continues to block that patient after any or all WhatsApp identifiers change. Independent identifier STOPs still apply. A contact edit, verified identity, message, appointment, configuration change or previous consent cannot renew consent. Preserve historical evidence and terminal notifications. Do not attribute an unlinked historical STOP to a patient retrospectively.
+
+There is no authoritative renewal record in the current schema or workflow. Keep the block until an approved mechanism records an explicit patient action for this clinic and new identity, with reliable ordering after the applicable STOP and evidence of what it supersedes. Any eventual renewal must leave unrelated STOPs intact and apply only to newly eligible work. This decision does not authorize delivery or activation.
+
 ## 2026-10-15 — Clinic membership owns tenant authority and access
 
 `clinic_users.role_id` is the sole tenant role binding after validating active account, clinic, membership and role scope. Historical global tenant `user_roles` and unscoped direct permission rows remain stored for review but confer no tenant authority. Platform privilege requires a genuine active/unexpired global `super_admin` assignment; authentication groups are not platform authority.

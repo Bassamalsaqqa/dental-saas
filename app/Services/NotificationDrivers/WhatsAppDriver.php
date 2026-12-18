@@ -51,7 +51,8 @@ class WhatsAppDriver
             ];
         }
 
-        if ($this->isOptedOut($clinicId, $recipient['wa_number'], $recipient['bsuid'], $recipient['parent_bsuid'] ?? null)) {
+        $patientId = $notification['recipient_type'] === 'patient' ? (int) $notification['recipient_id'] : null;
+        if ($this->optoutModel->blocksRecipient($clinicId, $patientId, $recipient)) {
             return $this->blocked('WHATSAPP_RECIPIENT_OPTOUT', 'Recipient has opted out of WhatsApp messaging.');
         }
 
@@ -272,41 +273,6 @@ class WhatsAppDriver
             'error_code' => 'WA_USER_NOT_CONFIGURED',
             'error_message' => 'WhatsApp user recipient resolution is not implemented yet.',
         ];
-    }
-
-    private function isOptedOut(int $clinicId, ?string $waNumber, ?string $bsuid, ?string $parentBsuid = null): bool
-    {
-        $builder = $this->optoutModel->where('clinic_id', $clinicId);
-
-        $hasLookup = false;
-        $builder->groupStart();
-        if (!empty($waNumber)) {
-            $builder->where('wa_number', $waNumber);
-            $hasLookup = true;
-        }
-        if (!empty($bsuid)) {
-            if ($hasLookup) {
-                $builder->orWhere('bsuid', $bsuid);
-            } else {
-                $builder->where('bsuid', $bsuid);
-                $hasLookup = true;
-            }
-        }
-        if (!empty($parentBsuid)) {
-            if ($hasLookup) {
-                $builder->orWhere('parent_bsuid', $parentBsuid);
-            } else {
-                $builder->where('parent_bsuid', $parentBsuid);
-                $hasLookup = true;
-            }
-        }
-        $builder->groupEnd();
-
-        if (!$hasLookup) {
-            return false;
-        }
-
-        return $builder->first() !== null;
     }
 
     private function normalizeWhatsAppAddress(string $value): ?array

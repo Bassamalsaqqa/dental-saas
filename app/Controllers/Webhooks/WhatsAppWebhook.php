@@ -437,41 +437,32 @@ class WhatsAppWebhook extends BaseController
             return false;
         }
 
-        $patientRow = $this->patientWhatsAppModel
+        $matches = $this->patientWhatsAppModel
             ->withoutTenantScope()
             ->where('clinic_id', $clinicId)
-            ->where('wa_number', $waNumber)
-            ->first();
-
-        $optoutModel = $this->optoutModel->withoutTenantScope();
-        $exists = $optoutModel
-            ->where('clinic_id', $clinicId)
-            ->groupStart()
-            ->where('wa_number', $waNumber);
-        if (!empty($identity['bsuid'])) {
-            $exists->orWhere('bsuid', $identity['bsuid']);
-        }
-        if (!empty($identity['parent_bsuid'])) {
-            $exists->orWhere('parent_bsuid', $identity['parent_bsuid']);
-        }
-        $exists = $exists->groupEnd()
-            ->first();
-
-        if ($exists) {
-            return false;
-        }
-
-        $optoutModel->insert([
+            ->whereIn('wa_number', [$waNumber, '+' . $waNumber])
+            ->findAll(2);
+        // A shared number alone does not identify a patient.
+        $patientRow = count($matches) === 1 ? $matches[0] : null;
+        $snapshot = [
             'clinic_id' => $clinicId,
             'patient_id' => $patientRow['patient_id'] ?? null,
             'wa_number' => $waNumber,
             'bsuid' => $identity['bsuid'] ?? ($patientRow['bsuid'] ?? null),
             'parent_bsuid' => $identity['parent_bsuid'] ?? ($patientRow['parent_bsuid'] ?? null),
+        ];
+
+        // A new linked STOP must not be swallowed by an older address-only record.
+        $optoutModel = $this->optoutModel->withoutTenantScope();
+        $exists = $optoutModel->where($snapshot)->first();
+        if ($exists) {
+            return false;
+        }
+
+        return $optoutModel->insert($snapshot + [
             'source' => 'webhook',
             'created_at' => date('Y-m-d H:i:s'),
-        ]);
-
-        return true;
+        ]) !== false;
     }
 
     private function processIdentityUpdateEvent(array $event): bool

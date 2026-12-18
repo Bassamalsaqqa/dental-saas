@@ -54,22 +54,6 @@ $patientCity = !empty($patient['city']) ? $patient['city'] : lang('UI.patientNot
 $patientWhatsApp = $patient_whatsapp ?? null;
 $patientWhatsAppOptout = !empty($patient_whatsapp_optout);
 $patientWhatsAppNumber = !empty($patientWhatsApp['wa_number']) ? (string) $patientWhatsApp['wa_number'] : '';
-$patientWhatsAppChipLabel = lang('UI.patientWhatsAppNotSet');
-$patientWhatsAppChipClass = 'patient-meta-chip-whatsapp-idle';
-$patientWhatsAppChipValue = $patientWhatsAppNumber !== '' ? $patientWhatsAppNumber : lang('UI.patientWhatsAppNotSet');
-
-if ($patientWhatsAppOptout) {
-    $patientWhatsAppChipLabel = lang('UI.patientWhatsAppOptedOut');
-    $patientWhatsAppChipClass = 'patient-meta-chip-whatsapp-blocked';
-    $patientWhatsAppChipValue = 'STOP';
-} elseif ($patientWhatsAppNumber !== '') {
-    $patientWhatsAppChipLabel = lang('UI.patientWhatsAppReady');
-    $patientWhatsAppChipClass = 'patient-meta-chip-whatsapp-ready';
-    $patientWhatsAppChipValue = 'OK';
-} else {
-    $patientWhatsAppChipValue = lang('UI.patientAddShort');
-}
-
 $patientGenderInitialMap = [
     'male' => 'M',
     'female' => 'F',
@@ -639,6 +623,10 @@ $heroInfoCapsules = [
     ['label' => lang('UI.patientGender'), 'display_label' => '', 'value' => $patientGenderChipValue, 'icon' => 'fas fa-user-tag', 'class' => ''],
     ['label' => lang('UI.patientCity'), 'display_label' => '', 'value' => $patientCityChipValue, 'icon' => 'fas fa-location-dot', 'class' => ''],
 ];
+
+if ($patientWhatsAppOptout) {
+    $heroInfoCapsules[] = ['label' => lang('UI.patientWhatsAppOptedOut'), 'value' => 'STOP'];
+}
 
 $patientHeaderSnapshotCards = [
     [

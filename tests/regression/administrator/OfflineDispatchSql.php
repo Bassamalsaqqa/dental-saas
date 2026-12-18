@@ -85,7 +85,16 @@ final class OfflineChannel
             'validated' => (int) ($clinic !== self::$unvalidatedClinic),
         ];
     }
-    public function getConfig(): array { return ['offline' => true]; }
+    public function findAll(): array
+    {
+        if ($this->filters !== ['channel_type' => 'whatsapp']) {
+            throw new LogicException('Expected webhook channel lookup');
+        }
+        $this->filters = [];
+        return [['clinic_id' => 1]];
+    }
+
+    public function getConfig(): array { return ['offline' => true, 'phone_number_id' => 'offline-channel']; }
 }
 
 final class OfflineDispatchSql extends CIUnitTestCase
@@ -290,7 +299,10 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $amend(12);
         $current = $queue(12);
         self::assertTrue($identities->upsertForPatient(1, $patient, $address(12)));
-        $optout($foreign, $address(12));
+        $stops = new App\Models\WhatsAppOptoutModel();
+        $status = static fn() => $stops->blocksRecipient(1, $patient, $identities->findByPatient(1, $patient));
+        $optout($foreign, ['patient_id' => $patient] + $address(12));
+        self::assertFalse($status());
         $dispatch($current, 'sent', null, $address(12));
 
         // Exercise each current identifier independently, without a patient link.
@@ -300,21 +312,56 @@ final class OfflineDispatchSql extends CIUnitTestCase
             $next = $address($revision);
             self::assertTrue($identities->upsertForPatient(1, $patient, $next));
             $optout(1, [$field => $next[$field]]);
+            self::assertTrue($status());
             $dispatch($current, 'blocked', 'WHATSAPP_RECIPIENT_OPTOUT');
         }
 
         $amend(16);
         self::assertTrue($identities->upsertForPatient(1, $patient, $address(16)));
         $current = $queue(16);
-        $optout(1, ['patient_id' => $patient] + $address(16));
+        // A new STOP after identity association must append evidence even with an old unlinked match.
+        $number = $address(16)['wa_number'];
+        $optout(1, ['wa_number' => $number]);
+        $originalStop = $db->table('whatsapp_optouts')->where('id', $db->insertID())->get()->getRowArray();
+        self::assertTrue($identities->upsertForPatient(1, $patient, ['wa_number' => '+' . $number]));
+        self::assertTrue($status());
+        $webhook = new App\Controllers\Webhooks\WhatsAppWebhook();
+        $inbound = new ReflectionMethod($webhook, 'processInboundMessageEvent');
+        $message = static fn(string $from, string $text) => $inbound->invoke($webhook, ['payload' => [
+            'metadata' => ['phone_number_id' => 'offline-channel'],
+            'message' => ['from' => $from, 'text' => ['body' => $text]],
+        ]]);
+        self::assertTrue($message($number, 'STOP'));
+        self::assertFalse($message($number, 'STOP'));
+        self::assertSame($originalStop, $db->table('whatsapp_optouts')->where('id', $originalStop['id'])->get()->getRowArray());
+        self::assertTrue($status());
         $dispatch($current, 'blocked', 'WHATSAPP_RECIPIENT_OPTOUT');
 
         $amend(17);
         $current = $queue(17);
         self::assertTrue($identities->upsertForPatient(1, $patient, $address(17)));
         self::assertSame(1, $db->table('whatsapp_optouts')->where('clinic_id', 1)->where('patient_id', $patient)->countAllResults());
-        // Characterization only. No documented transfer rule for a STOP on the old identifiers.
-        $dispatch($current, 'sent', null, $address(17));
+        self::assertTrue($status());
+        $dispatch($current, 'blocked', 'WHATSAPP_RECIPIENT_OPTOUT');
+        $current17 = $current;
+        $terminal = $ledger($current);
+        // Inbound activity and successful verification are not affirmative consent.
+        self::assertFalse($message($address(17)['wa_number'], 'Hello'));
+        self::assertSame('verified', $identities->findByPatient(1, $patient)['resolution_status']);
+        self::assertTrue($status());
+        $driver = new App\Services\NotificationDrivers\WhatsAppDriver();
+        foreach ([
+            ['recipient_type' => 'patient', 'recipient_id' => $patient],
+            ['recipient_type' => 'external', 'recipient_address' => '+' . $number],
+            ['recipient_type' => 'external', 'recipient_address' => $address(14)['bsuid']],
+        ] as $recipient) {
+            $result = $driver->send($recipient + ['payload_json' => '{"message":"Offline"}'], 1, ['config' => ['offline' => true]]);
+            self::assertSame('WHATSAPP_RECIPIENT_OPTOUT', $result['failure_reason']);
+            self::assertFalse($result['retryable']);
+            self::assertSame($calls, RecordingTransport::$calls);
+        }
+        self::assertSame(0, $dispatcher->dispatchPendingForClinic(1, 'whatsapp')['processed']);
+        self::assertSame($terminal, $ledger($current));
 
         // A different, resolvable patient must never receive the appointment confirmation.
         self::assertTrue($db->table('patients')->insert([
@@ -324,11 +371,30 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $other = (int) $db->insertID();
         self::assertNotSame($patient, $other);
         self::assertTrue($db->table('patient_whatsapp')->insert(['clinic_id' => 1, 'patient_id' => $other] + $address(18)));
+        self::assertFalse($stops->blocksRecipient(1, $other, $address(18)));
         $amend(18);
         $current = $queue(18);
         self::assertTrue($db->table('notifications')->where('clinic_id', 1)->where('id', $current['id'])
             ->update(['recipient_id' => $other]));
         $current['recipient_id'] = $other;
         $dispatch($current, 'rejected', 'WORKFLOW_STALE_OR_INVALID');
+
+        $amend(19);
+        $dispatch($queue(19), 'blocked', 'WHATSAPP_RECIPIENT_OPTOUT');
+        self::assertSame($terminal, $ledger($current17));
+
+        // A fresh STOP for a shared number remains address-only. Never choose a patient by row order.
+        $shared = $address(20)['wa_number'];
+        foreach ([$patient, $other] as $person) {
+            self::assertTrue($identities->upsertForPatient(1, $person, ['wa_number' => $shared]));
+        }
+        self::assertTrue($message($shared, 'STOP'));
+        self::assertFalse($message($shared, 'STOP'));
+        $sharedStops = $db->table('whatsapp_optouts')->where('clinic_id', 1)->where('wa_number', $shared)->get()->getResultArray();
+        self::assertCount(1, $sharedStops);
+        self::assertNull($sharedStops[0]['patient_id']);
+        self::assertTrue($stops->blocksRecipient(1, $other, ['wa_number' => '+' . $shared]));
+        self::assertFalse($stops->blocksRecipient(1, $other, $address(18)));
+        self::assertSame($calls, RecordingTransport::$calls);
     }
 }

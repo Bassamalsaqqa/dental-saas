@@ -983,6 +983,7 @@ class Patient extends BaseController
         if ($chartInvalid) {
             $odontogram = [];
         }
+        $whatsAppIdentity = $this->patientWhatsAppModel->findByPatient((int) $clinicId, (int) $id);
         $data = [
             'title' => 'Patient Details - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'clinic_today' => $clinicToday,
@@ -1026,12 +1027,12 @@ class Patient extends BaseController
             'contracts_enabled' => $contractsEnabled,
             'contracts' => $contracts,
             'odontogram_snapshots' => $odontogramSnapshots,
-            'patient_whatsapp' => $this->patientWhatsAppModel->findByPatient((int) $clinicId, (int) $id),
-            'patient_whatsapp_optout' => $this->whatsAppOptoutModel
-                ->where('clinic_id', $clinicId)
-                ->where('patient_id', $id)
-                ->orderBy('id', 'DESC')
-                ->first(),
+            'patient_whatsapp' => $whatsAppIdentity,
+            'patient_whatsapp_optout' => $this->whatsAppOptoutModel->blocksRecipient(
+                (int) $clinicId,
+                (int) $id,
+                $whatsAppIdentity ?? []
+            ),
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'patients')
                 ?? $this->sanitizeInternalReturnTo(
                 $this->request->getGet('return_to'),
