@@ -4,10 +4,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Treatment Contract - <?= esc($patient['first_name'] . ' ' . $patient['last_name']) ?></title>
+<?php if (!empty($interactivePrint)): helper('asset'); ?>
+    <link rel="stylesheet" href="<?= esc(base_url('assets/css/tailwind.css')) ?>?v=<?= esc(asset_version('assets/css/tailwind.css')) ?>">
+<?php else: // Preserve the document header used by the signing renderer. ?>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Arabic:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
+<?php endif; ?>
     <style>
         @page {
             margin: 0.5in;
@@ -35,7 +39,7 @@
 </head>
 <body class="bg-white text-gray-900">
 <?php if (!empty($regenerated)): ?>
-<p><strong><?= esc(lang('Kiosk.copy')) ?></strong></p>
+<p dir="auto"><strong><?= esc(lang('Kiosk.copy')) ?></strong></p>
 <?php endif; ?>
     <?php
     $snapshotRows = [];

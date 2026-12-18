@@ -726,6 +726,7 @@ class TreatmentContracts extends BaseController
             'clinic' => $this->clinicModel->find($clinicId),
             'items' => $items,
             'snapshot' => $snapshot,
+            'interactivePrint' => true,
             'regenerated' => $contract['status'] === 'signed',
             'signature' => $signature
         ]);
