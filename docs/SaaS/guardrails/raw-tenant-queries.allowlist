@@ -9,11 +9,11 @@ app/Controllers/Api/Finance.php:162:                if (!$db->table('finances')-
 app/Controllers/Api/Finance.php:168:            if (!$db->table('activity_logs')->insert([
 
 # Authenticated global identity plus canonical tenant role, scoped attachment/entity/finance/patient/settings, entity permissions and path confinement.
-app/Controllers/FileController.php:241:        $userRow = $db->table('users')->where('id', $userId)->where('active', 1)->get()->getRowArray();
-app/Controllers/FileController.php:276:            $query = $db->table($config['table'])
-app/Controllers/FileController.php:302:                $record = $db->table('finances')
-app/Controllers/FileController.php:341:            $setting = $db->table('settings')
-app/Controllers/FileController.php:430:        return $db->table('patients')
+app/Controllers/FileController.php:246:        $userRow = $db->table('users')->where('id', $userId)->where('active', 1)->get()->getRowArray();
+app/Controllers/FileController.php:281:            $query = $db->table($config['table'])
+app/Controllers/FileController.php:307:                $record = $db->table('finances')
+app/Controllers/FileController.php:346:            $setting = $db->table('settings')
+app/Controllers/FileController.php:442:        return $db->table('patients')
 
 # Scoped report/history projections and clinic-id-bound settlement locks/updates under routed finance view/edit authority and checked transactions.
 app/Controllers/Finance.php:1930:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')
@@ -26,7 +26,7 @@ app/Controllers/Finance.php:4250:        return (bool) $this->db->table('finance
 # Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
 app/Controllers/Inventory.php:485:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
 app/Controllers/Inventory.php:491:                $history = $this->db->query(
-app/Controllers/Inventory.php:639:        $paymentRows = $this->db->table('finance_payments fp')
+app/Controllers/Inventory.php:638:        $paymentRows = $this->db->table('finance_payments fp')
 
 # Settings authority; canonical active clinic roster and clinic-scoped profiles.
 
