@@ -2054,12 +2054,23 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             $this->assertEquals(['clinic_email' => ''] + $profile, $recovery['draft']);
             $this->assertArrayHasKey('clinic_email', $recovery['errors']);
             $session[$key] = $recovery;
-            $session["__ci_vars"][$key] = "new";
+            $session['__ci_vars'][$key] = 'new';
+            $system = ['timezone' => 'Asia/Tokyo', 'date_format' => 'invalid', 'time_format' => '12', 'ui_language' => 'ar'];
+            $this->postWithCsrf('/settings/updateSystem', $system + ['rendered_clinic_id' => (string) $first,
+                'reason' => 'Secret', 'redirect_tab' => 'clinic'], $session)->assertRedirectTo('/settings?tab=system');
+            $systemKey = "settings_{$actor}_{$first}_system";
+            $session[$systemKey] = session()->getFlashdata($systemKey);
+            $session['__ci_vars'][$systemKey] = 'new';
+            $this->assertSame($system, $session[$systemKey]['draft']);
+            $this->assertArrayHasKey('date_format', $session[$systemKey]['errors']);
             $session['_ci_old_input'] = ['post' => ['reason' => 'Secret', 'clinic_name' => 'Secret', 'timezone' => 'Secret']];
             foreach ($forms as $tab => $_) {
                 $page = $this->withSession($session)->get('/settings?tab=' . $tab);
                 $this->assertStringContainsString('name="rendered_clinic_id" value="' . $first . '"', $page->getBody());
                 $this->assertStringNotContainsString('Secret', $page->getBody());
+                if ($tab === 'system') {
+                    $this->assertStringContainsString('value="Asia/Tokyo" selected', $page->getBody());
+                }
                 if ($tab === 'clinic') {
                     $this->assertStringContainsString('Private draft', $page->getBody());
                 } else {
@@ -2069,7 +2080,8 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             $this->postWithCsrf($route, ['clinic_id' => (string) $second], $session)
                 ->assertStatus($locale === 'en' ? 302 : 200);
             $this->assertSame($second, (int) session('active_clinic_id'));
-            $current = session()->get();
+            // Keep A's recovery data present even if a real switch consumes one-request flash.
+            $current = session()->get() + $session;
             $before = [$snapshot($first), $snapshot($second)];
             foreach ($forms as $tab => [$action, $input]) {
                 $url = '/settings?tab=' . $tab;
@@ -2081,6 +2093,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
                     $this->assertNull(session()->getFlashdata("settings_{$actor}_{$second}_{$tab}"));
                 }
                 $page = $this->withSession($current + ['error' => lang('UI.settingsClinicChanged', [], $locale)])->get($url);
+                $this->assertStringNotContainsString('value="Asia/Tokyo" selected', $page->getBody());
                 $this->assertStringContainsString('name="rendered_clinic_id" value="' . $second . '"', $page->getBody());
                 $this->assertStringNotContainsString('Private draft', $page->getBody());
                 $this->assertStringNotContainsString('Secret', $page->getBody());
