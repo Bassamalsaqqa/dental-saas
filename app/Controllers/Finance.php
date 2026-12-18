@@ -2827,6 +2827,10 @@ class Finance extends BaseController
 
         $asOfDate = $this->normalizeDateOnly($this->request->getGet('as_of')) ?? date('Y-m-d');
         $rows = $this->financeModel->getAccountsPayableAgingDetailByClinic((int) $clinicId, $asOfDate, 500);
+        $actions = (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, array_column($rows, 'id'));
+        foreach ($rows as $key => $row) {
+            $rows[$key]['can_record_payment'] = $actions[$row['id']] ?? false;
+        }
         $agingSummary = $this->financeModel->getAccountsPayableAgingSummaryByClinic((int) $clinicId, $asOfDate);
 
         $summary = [
@@ -4387,7 +4391,8 @@ class Finance extends BaseController
             // Get data
             $finances = $this->financeModel->getFinancesByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir);
 
-            // Format data
+            $expenses = array_filter($finances, static fn($row) => $row['transaction_type'] === 'expense');
+            $actions = (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, array_column($expenses, 'id'));
             $data = [];
             foreach ($finances as $finance) {
                 $amount = floatval($finance['total_amount'] ?? ($finance['amount'] - ($finance['discount_amount'] ?? 0) + ($finance['tax_amount'] ?? 0)));
@@ -4417,6 +4422,8 @@ class Finance extends BaseController
                     'exchange_rate' => $exchangeRate,
                     'rate_display' => FinanceWebMoney::rate($exchangeRate),
                     'has_original_currency_delta' => $hasOriginalCurrencyDelta,
+                    'can_record_payment' => $type === 'expense' ? ($actions[$finance['id']] ?? false)
+                        : ($type === 'invoice' && ($finance['balance_due'] ?? 0) > 0 && !in_array($finance['payment_status'], ['cancelled','void'], true)),
                     'balance_due' => isset($finance['balance_due']) ? (float) $finance['balance_due'] : null,
                     'payment_status' => $finance['payment_status'] ?? '',
                     'description' => $finance['description'] ?? '',

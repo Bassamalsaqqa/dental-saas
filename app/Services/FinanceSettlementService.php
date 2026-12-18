@@ -21,6 +21,12 @@ class FinanceSettlementService
         $this->requests = $requests ?? new FinanceSettlementRequestService($this->db);
     }
 
+    public static function openWithoutReceipts(array $row): bool
+    {
+        return round((float) ($row['amount_paid'] ?? 0), 2) == 0.0
+            && in_array($row['payment_status'] ?? 'pending', ['pending', 'overdue', 'unpaid'], true);
+    }
+
     private function table(string $name): string
     {
         return $this->db->escapeIdentifiers($this->db->prefixTable($name));
@@ -175,7 +181,7 @@ class FinanceSettlementService
             ];
         }
 
-        if ($cachedPaid == 0.0 && in_array($cachedStatus, ['pending', 'overdue', 'unpaid'], true)) {
+        if (self::openWithoutReceipts($row)) {
             return [
                 'total_amount' => $totalAmount,
                 'ledger_settled' => 0.0,

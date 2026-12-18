@@ -69,7 +69,7 @@ final class FinanceObligationReadService
             WHERE fp.clinic_id={$clinic} AND fp.finance_id=f.id AND fp.payment_date<={$date} AND fp.amount<>0
                 AND NOT ({$paidCurrency} <=> {$bookedCurrency}))";
         return "SELECT f.id, f.transaction_id, f.supplier_id, f.counterparty_name, f.expense_category,
-                    f.due_date, f.transaction_date, f.created_at, f.updated_at, f.payment_status,
+                    f.due_date, f.transaction_date, f.created_at, f.updated_at, f.payment_status, f.amount_paid, p.n receipt_count,
                     {$bookedCurrency} booked_currency,
                     {$gross} gross, ({$settled}) settled_total, p.last_activity, GREATEST(0, {$gross} - ({$settled})) remaining,
                     (f.audit_unknown OR {$currencyGap} OR COALESCE(p.invalid,0)>0 OR {$gross} IS NULL OR {$gross}<0 OR ({$settled})<0 OR ({$settled})>{$gross}
@@ -134,6 +134,26 @@ final class FinanceObligationReadService
                         THEN updated_at IS NULL OR updated_at>{$cutoff}
                         ELSE COALESCE(invalid,1) END history_unknown
                 FROM ({$sql}) q";
+    }
+
+    /** Current action eligibility is separate from dated reporting and legacy display. */
+    public function payableActions(int $clinic, array $ids): array
+    {
+        $actions = [];
+        if (!$ids) {
+            return $actions;
+        }
+        $positions = $this->payableProjection($clinic, "'9999-12-31'", true);
+        foreach (array_chunk($ids, 500) as $batch) {
+            $keys = implode(',', array_map('intval', $batch));
+            $rows = $this->db->query("SELECT id, payment_status, amount_paid, receipt_count, invalid, remaining
+                FROM ({$positions}) bills WHERE id IN ({$keys})")->getResultArray();
+            foreach ($rows as $row) {
+                $actions[$row['id']] = !$row['invalid'] && $row['payment_status'] !== 'cancelled'
+                    && $row['remaining'] > 0 && ($row['receipt_count'] || FinanceSettlementService::openWithoutReceipts($row));
+            }
+        }
+        return $actions;
     }
 
     /** All posted bills, using the same cutoff as statement settlement actions. */

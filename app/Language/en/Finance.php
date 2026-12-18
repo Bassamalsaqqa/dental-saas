@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'reconcileExpense' => 'This expense has a payment history without matching receipts. Reconcile it before recording another payment.',
     'chargeCurrencyMismatch' => 'The currency must match the selected charges. Review the charges and exchange rate.',
     'allHistory' => 'All dates',
     'balanceAsOf' => 'As of {date}',

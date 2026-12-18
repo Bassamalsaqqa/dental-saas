@@ -399,6 +399,10 @@ final class FinanceStatementReadService
             $current = $this->db->query("SELECT * FROM ({$posted}) posted WHERE id IN ({$ids})")->getResultArray();
             $result['current_settlements'] = $this->settlementAmounts($current, $kind, $baseCurrency);
         }
+        if ($result['current_settlements'] && !in_array($kind, ['provider', 'patient'], true)) {
+            $actions = (new FinanceObligationReadService($this->db))->payableActions($clinic, array_keys($result['current_settlements']));
+            $result['current_settlements'] = array_intersect_key($result['current_settlements'], array_filter($actions));
+        }
         return $result;
     }
 

@@ -86,6 +86,12 @@
     modal.showModal();
     document.body.classList.add('overflow-hidden');
     if (task.baseline === null || rebase) task.baseline = snapshot(form);
+    if (form.hidden) {
+      delete form.dataset.settlementUrl;
+      for (const key of ['request_key','settlement_revision']) form.elements.namedItem(key)?.remove();
+      task.baseline = snapshot(form);
+      return;
+    }
     task.phase = 'context_loading';
     const contextVersion = ++task.contextVersion;
     const controls=Array.from(modal.querySelectorAll('input,select,textarea,button')).filter(field=>!field.matches('[data-close],[data-finance-close]')).map(field=>[field,field.disabled]);

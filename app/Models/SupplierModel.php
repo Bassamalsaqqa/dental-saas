@@ -55,7 +55,7 @@ class SupplierModel extends TenantAwareModel
     {
         $bills = (new \App\Services\FinanceObligationReadService($this->db))->currentSupplierBills($clinicId);
         return $this->db->table('finances f')
-            ->select('f.*, b.gross, b.settled_total, b.open_balance, b.unavailable, b.last_activity')
+            ->select('f.*, b.receipt_count, b.gross, b.settled_total, b.open_balance, b.unavailable, b.last_activity')
             ->join("({$bills}) b", 'b.id = f.id AND b.supplier_id = f.supplier_id', 'inner', false)
             ->where('f.clinic_id', $clinicId)
             ->where('f.supplier_id', $supplierId)

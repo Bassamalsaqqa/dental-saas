@@ -662,7 +662,8 @@ class Inventory extends BaseController
         $unknownTotals = false;
         $unknownBalance = false;
         foreach ($expenses as &$expense) {
-            $expense['can_record_payment'] = !$expense['unavailable'] && $expense['open_balance'] > 0;
+            $expense['can_record_payment'] = !$expense['unavailable'] && $expense['open_balance'] > 0
+                && ($expense['receipt_count'] || \App\Services\FinanceSettlementService::openWithoutReceipts($expense));
             $lastPaymentDate = max($lastPaymentDate, $expense['last_activity']);
             if ($expense['payment_status'] !== 'cancelled') {
                 $unknownTotals = $unknownTotals || $expense['unavailable'];

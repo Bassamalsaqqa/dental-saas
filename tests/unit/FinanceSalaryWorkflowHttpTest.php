@@ -803,11 +803,25 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
         $this->db->table('finances')->where('id',$id)->update(['amount_paid'=>40,'balance_due'=>60]);
         $verify(['40.00 ILS','60.00 ILS','Finance.unknown']);
+        $actions = new \App\Services\FinanceObligationReadService($this->db);
+        foreach ([null,'2026-11-01'] as $date) {
+            $this->db->table('finances')->where('id',$id)->update(['paid_date'=>$date]);
+            self::assertFalse($actions->payableActions($this->clinic,[$id])[$id]);
+            foreach (['en','ar'] as $locale) {
+                $this->login($locale);
+                $body = $this->get("/finance/$id")->response()->getBody();
+                self::assertStringContainsString(lang('Finance.reconcileExpense'),$body);
+                self::assertStringNotContainsString('id="record-payment"',$body);
+                self::assertStringNotContainsString('id="paymentModal"',$body);
+            }
+        }
         foreach (['payment'=>40,'refund'=>5] as $type=>$amount) {
             $this->db->table('finance_payments')->insert(['clinic_id'=>$this->clinic,'finance_id'=>$id,
                 'amount'=>$amount,'type'=>$type,'payment_method'=>'cash','payment_date'=>'2026-11-02',
                 'created_at'=>'2026-11-02 09:00:00','created_by'=>$this->actor]);
             if ($type === 'refund') {
+                self::assertTrue($actions->payableActions($this->clinic,[$id])[$id]);
+                self::assertStringContainsString('id="record-payment"',$this->get("/finance/$id")->response()->getBody());
                 $verify(['-40.00 ILS','+5.00 ILS','Finance.vendorRefund','35.00 ILS','65.00 ILS'], ['60.00 ILS']);
             }
         }

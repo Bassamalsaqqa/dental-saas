@@ -57,7 +57,11 @@
     }
     $showSettlementSummary = $isInvoice || $expenseRows;
     $dueText = $isExpense ? ($expenseRows['balanceDueLabel'] ?? lang('Finance.inventoryNoncash')) : number_format($balanceDue, 2) . ' ' . $documentUnit;
-    $showFinanceForms = $v4Can('finance', 'edit') && $showSettlementSummary && $balanceDue !== null;
+    $needsReconciliation = $isExpense && $expenseRows && empty($payments)
+        && ($finance['payment_status'] ?? '') !== 'cancelled' && $balanceDue !== 0 && $balanceDue !== 0.0
+        && !\App\Services\FinanceSettlementService::openWithoutReceipts($finance);
+    $showFinanceForms = $v4Can('finance', 'edit') && $showSettlementSummary && $balanceDue !== null
+        && (!$isExpense || (!$needsReconciliation && $balanceDue > 0 && ($finance['payment_status'] ?? '') !== 'cancelled'));
     $showProviderPayoutForms = $v4Can('finance', 'edit') && !empty($provider_payouts);
     $billedClinicalChargeLines = $billed_clinical_charge_lines ?? [];
     $billedInventoryUsageRows = $billed_inventory_usage_rows ?? [];
@@ -706,6 +710,7 @@
     <div><dt><?= esc(lang('Finance.balanceDue')) ?></dt><dd dir="ltr"><?= esc($dueText) ?></dd></div>
 <?php endif ?>
 </dl><div class="fr-actions fr-actions--stack">
+<?php if ($needsReconciliation): ?><p class="form-notice"><?= esc(lang('Finance.reconcileExpense')) ?></p><?php endif ?>
 <?php if($showFinanceForms && $showSettlementSummary && ($finance['payment_status'] ?? '') !== 'cancelled' && $balanceDue > 0): ?><button type="button" id="record-payment" class="button primary" data-finance-open="paymentModal"><?= esc($ui['recordPayment']) ?></button><?php endif; ?>
 <?php if($showFinanceForms && $isInvoice && ($refundable_cash ?? 0) > 0): ?><button type="button" class="button secondary" data-finance-open="refundModal"><?= esc($ui['recordRefund']) ?></button><?php endif; ?>
 <a class="button secondary" href="<?= workflow_context_url('finance/'.$finance['id'].'/edit',$return_to??null) ?>"><?= esc($ui['edit']) ?></a>

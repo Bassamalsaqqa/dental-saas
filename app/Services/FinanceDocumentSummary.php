@@ -61,7 +61,7 @@ final class FinanceDocumentSummary
         if (!$payments) {
             $paid = (int) round(($row['amount_paid'] ?? 0) * 100);
             $due = (int) round(($row['balance_due'] ?? 0) * 100);
-            $unpaid = in_array($row['payment_status'] ?? '', ['pending', 'overdue'], true);
+            $unpaid = FinanceSettlementService::openWithoutReceipts($row);
             if (($gross > 0 && !$paid && !$unpaid) || ($paid + $due !== $gross && !(!$paid && !$due && $unpaid))) {
                 return $unknown;
             }
