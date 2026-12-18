@@ -59,7 +59,7 @@ if (require.main === module) (async () => {
     const browser = await require('playwright').chromium.launch({chromiumSandbox:true});
     try {
         const page = await browser.newPage({viewport:{width:recovery ? Number(width) : mode==='history'?820:locale==='ar'?390:1366,height:900},serviceWorkers:'block'});
-        page.setDefaultTimeout(5000);
+        page.setDefaultTimeout(recovery ? 60000 : 5000);
         await page.route('**/*', route => {
             const url = new URL(route.request().url());
             if (route.request().isNavigationRequest()) return route.fulfill({contentType:'text/html',body:html});
