@@ -1,6 +1,14 @@
 # Work program
 
 ## Revision B · December 17
+### FIN / FIN-05 / SEC-02 · Expense evidence and finance export replay · December 18
+
+- From f28fb5b9. 7ed7bffe and 44609700 share expense settlement across detail, dialog and print. Signed receipt evidence supersedes stale totals. Positive paid/partial zero pairs stay unknown, pending/overdue zero pairs show full due, coherent legacy amounts retain missing dates, inventory usage has no settlement. Edit requires finance view to disclose scans. Original ledger and booking evidence unchanged.
+- 4ba5739e and 2f4fb282 keep authorized same-session export retries on their existing attachment, concealed denial or 409 conflict. Monthly admission survives storage denial. Both CSV purposes use checked private snapshot storage with entity ID zero and separate files. Only reports reuse paths. No change to clinical publication or retention.
+- Verified nonroot December synthetic copy, loopback listener PIDs, live copied datadir, port 3307, tests schema, check-only EXISTS, independent marker and private writable. Finance and file checks passed 16 tests / 4,401 assertions. Report paging, reuse and concurrent admission passed 7 / 128. EN/AR rendered routes, edit with and without view, native form fields and randomized CSRF through CI feature requests, special query, denial retries, interrupted staging, fresh paths, prior bytes, authorization and confinement covered. The copy lacks the adjustment enum so both expense views used synthetic adjustment rows directly. No browser layout verification or concurrent finance sessions.
+- Document CSV used descending ID batches of 100 under repeatable read. Parsed all 1,601 IDs in order with protected formula text and unknown units. 13,324,747 output bytes and 7,592,136 bytes incremental PHP peak on this fixture. PHP lint, diff and guardrails passed. Owned listeners stopped, ports closed and scratch removed. No migration, activation or publication.
+- Next bound the cash reader separately. CSV encoding streams, but the shared ledger still loads the full window before filtering. Preserve event ordering, undated uncertainty and signed totals against the analysis pages.
+
 ### Clinical · CLN-04 / PERF-04 and examination print follow-up · December 18
 
 - From 45f27a98. 3efbe976 verifies clinic-scoped addenda through either examination or signature and requires both to agree before print and append. Printed user IDs are digest-bound. Recorded signer and author names are labelled outside v1. No evidence repair. 3160cf49 checks canonical clinic directories for export and replay, uses exclusive fresh export paths, renews standalone print keys on deliberate submission and translates draft/signed plans.
