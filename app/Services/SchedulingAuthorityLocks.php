@@ -9,7 +9,7 @@ use RuntimeException;
 /** Ordered global authority locks after the caller acquires the clinic mutex. */
 final class SchedulingAuthorityLocks
 {
-    public static function acquire(BaseConnection $db, int $clinicId, ?array $userIds = null, array $extraUsers = [], bool $platform = false): void
+    public static function acquire(BaseConnection $db, int $clinicId, ?array $userIds = null, array $extraUsers = [], bool $platform = false, bool $definitions = false): void
     {
         if ($clinicId <= 0 || $db->transDepth !== 1) {
             throw new RuntimeException('Owned clinic-first scheduling transaction required.');
@@ -41,8 +41,15 @@ final class SchedulingAuthorityLocks
         foreach ($roles as $id) {
             $db->query('SELECT id FROM roles WHERE id = ? FOR UPDATE', [$id])->getRowArray();
         }
+        $permissions = [];
         foreach ($roles as $id) {
-            $db->query('SELECT id FROM role_permissions WHERE role_id = ? ORDER BY id FOR UPDATE', [$id])->getResultArray();
+            $rows = $db->query('SELECT id, permission_id FROM role_permissions WHERE role_id = ? ORDER BY id FOR UPDATE', [$id])->getResultArray();
+            if ($definitions) {
+                $permissions = array_merge($permissions, array_column($rows, 'permission_id'));
+            }
+        }
+        foreach (self::ids($permissions) as $id) {
+            $db->query('SELECT id FROM permissions WHERE id = ? FOR UPDATE', [$id])->getRowArray();
         }
     }
 

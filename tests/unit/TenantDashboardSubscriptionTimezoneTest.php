@@ -1001,6 +1001,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         $actorId = (int) $this->operator['id'];
 
+        session()->set(["global_mode" => true, "user_id" => $actorId]);
         // 1. startSubscription
         $startBaselineCount = $this->db->table('clinic_subscriptions')->where('clinic_id', $fixture['clinic_id'])->countAllResults();
         $startAuditCount = $this->db->table('control_plane_audits')->where('event_type', 'subscription_start')->countAllResults();
@@ -1451,6 +1452,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         $baselineAuditCount = $this->db->table('control_plane_audits')->countAllResults();
 
+        session()->set(["global_mode" => true, "user_id" => (int) $this->operator["id"]]);
         // Fail transaction AFTER audit insert via beforeCommitHook
         $service->beforeCommitHook = function (\CodeIgniter\Database\ConnectionInterface $db) {
             $db->query('SELECT * FROM non_existent_table_for_status_failure');
@@ -2019,5 +2021,84 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $metadata = json_decode($audit['meta_json'], true);
         $this->assertSame((int) $request['id'], $metadata['request_id']);
         $this->assertSame('ترقية', $metadata['reason']);
+    }
+
+    public function testPlanRequestLockedAuthorityAndCompetingStart(): void
+    {
+        $fixture = $this->createFixtureClinic();
+        $clinic = $fixture['clinic_id'];
+        $actor = (int) $this->operator['id'];
+        $plan = (int) $this->db->table('plans')->where('status', 'active')->get()->getRow()->id;
+        session()->set(['global_mode' => true, 'user_id' => $actor]);
+        $service = new ControlPlaneSubscriptionService();
+        $id = $service->createPlanRequest($clinic, $plan, 'monthly')['request_id'];
+        $closed = $service->createPlanRequest($clinic, $plan, 'monthly')['request_id'];
+        $this->assertTrue($service->rejectPlanRequest($closed, 'review')['success']);
+        $reader = Database::connect('tests', false);
+        $snapshot = static function () use ($reader, $clinic) {
+            $rows = [];
+            foreach (['clinic_subscriptions', 'plan_requests', 'plan_audits'] as $table) {
+                $rows[] = $reader->table($table)->where('clinic_id', $clinic)->orderBy('id')->get()->getResultArray();
+            }
+            $rows[] = $reader->table('control_plane_audits')->countAllResults();
+            return $rows;
+        };
+        $original = $snapshot();
+        session()->set('active_clinic_id', $clinic);
+        $this->assertFalse($service->createPlanRequest($clinic, $plan, 'monthly')['success']);
+        session()->remove('active_clinic_id');
+        foreach (['tenant', 'create', 'reject', 'delete', 'start', 'approve', 'create', 'approve'] as $index => $operation) {
+            $competing = $index >= 6;
+            $user = $operation === 'tenant' ? $fixture['user_id'] : $actor;
+            $process = proc_open([PHP_BINARY, ROOTPATH . 'tests/_support/subscription_worker.php'],
+                [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes, ROOTPATH);
+            $this->assertIsResource($process);
+            $barrier = function () use ($pipes, $operation, $user, $clinic, $plan, $closed, $id, $reader) {
+                fwrite($pipes[0], json_encode([$operation, $user, $clinic, $plan, $operation === 'delete' ? $closed : $id]));
+                fclose($pipes[0]);
+                $connection = (int) fgets($pipes[1]);
+                $deadline = microtime(true) + 4;
+                do {
+                    $sql = $reader->query('SELECT INFO FROM information_schema.PROCESSLIST WHERE ID = ?', [$connection])->getRow()->INFO ?? '';
+                    if (preg_match('/FROM clinics WHERE id = .* FOR UPDATE/i', $sql)) {
+                        return;
+                    }
+                    usleep(10000);
+                } while (microtime(true) < $deadline);
+                throw new \RuntimeException('Worker did not reach clinic lock: ' . $operation);
+            };
+            try {
+                if ($competing) {
+                    $service->beforeCommitHook = $barrier;
+                    $this->assertTrue($service->startSubscription($clinic, $plan, 'yearly', $actor)['success']);
+                } else {
+                    $this->db->transBegin();
+                    $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinic]);
+                    $barrier();
+                    $this->db->table('users')->where('id', $user)->update(['active' => 0]);
+                    $this->assertTrue($this->db->transCommit());
+                }
+                $result = stream_get_contents($pipes[1]);
+                $this->assertSame('', stream_get_contents($pipes[2]));
+                $this->assertSame($competing, json_decode($result, true, 512, JSON_THROW_ON_ERROR)['success'], $operation);
+                if (!$competing) {
+                    $this->assertSame($original, $snapshot());
+                } else {
+                    $this->assertSame(1, $reader->table('clinic_subscriptions')->where(['clinic_id' => $clinic, 'status' => 'active'])->countAllResults());
+                }
+            } finally {
+                if ($this->db->transDepth) {
+                    $this->db->transRollback();
+                }
+                foreach ($pipes as $pipe) {
+                    if (is_resource($pipe)) fclose($pipe);
+                }
+                proc_close($process);
+                if (!$competing) {
+                    $this->db->table('users')->where('id', $user)->update(['active' => 1]);
+                }
+            }
+        }
+        $reader->close();
     }
 }

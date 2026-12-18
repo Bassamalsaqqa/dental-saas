@@ -84,58 +84,13 @@ class ControlPlaneSubscriptionService
             return ['success' => false, 'code' => 'invalid_plan'];
         }
 
-        $plan = $this->planModel->where('status', 'active')->find($planId);
-        if (!$plan) {
-            return ['success' => false, 'code' => 'invalid_plan'];
-        }
-
-        if (!in_array($duration, ['monthly', 'yearly', 'lifetime'], true)) {
-            return ['success' => false, 'code' => 'invalid_duration'];
-        }
-
-        $startAt = ClinicSubscriptionModel::nowUtc();
-        $endAt = ClinicSubscriptionModel::resolveEndAt($duration, $startAt);
-        if ($endAt === false) {
-            return ['success' => false, 'code' => 'invalid_duration'];
-        }
-
-        // Owned transaction contract
-        if ($this->db->transDepth !== 0) {
-            log_message('error', 'startSubscription rejected: caller has active transaction.');
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'error' => 'TRANSACTION_FAILED: Subscription workflow requires an independent transaction.',
-            ];
-        }
-
-        if (!$this->db->transBegin()) {
-            log_message('error', 'startSubscription failed: could not begin transaction.');
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'error' => 'TRANSACTION_FAILED: Could not begin transaction.',
-            ];
-        }
-
-        try {
-            // Lock clinic record
-            $clinicRow = $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
-            if (!$clinicRow) {
-                throw new \RuntimeException('CLINIC_NOT_FOUND: Clinic not found.');
+        return $this->requestTransaction($actorUserId, true, function () use ($clinicId, $planId, $duration, $actorUserId, $route) {
+            $activeSubs = $this->lockReplacement($clinicId, $planId, $duration, $actorUserId);
+            $startAt = ClinicSubscriptionModel::nowUtc();
+            $endAt = ClinicSubscriptionModel::resolveEndAt($duration, $startAt);
+            if ($endAt === false) {
+                throw new \RuntimeException('INVALID_DURATION');
             }
-
-            // Re-validate plan under lock to guard concurrent plan deactivation
-            $lockedPlan = $this->db->query('SELECT id, status FROM plans WHERE id = ? FOR UPDATE', [$planId])->getRowArray();
-            if (!$lockedPlan || ($lockedPlan['status'] ?? '') !== 'active') {
-                throw new \RuntimeException('INVALID_PLAN: Plan is no longer active.');
-            }
-
-            // Lock existing active/paused subscriptions
-            $activeSubs = $this->db->query(
-                "SELECT id, status FROM clinic_subscriptions WHERE clinic_id = ? AND status IN ('active', 'paused') FOR UPDATE",
-                [$clinicId]
-            )->getResultArray();
 
             foreach ($activeSubs as $currentSub) {
                 $canceled = $this->subscriptionModel->update($currentSub['id'], [
@@ -175,30 +130,8 @@ class ControlPlaneSubscriptionService
                 throw new \RuntimeException('AUDIT_LOG_FAILED: Failed to record subscription audit.');
             }
 
-            if ($this->beforeCommitHook !== null) {
-                ($this->beforeCommitHook)($this->db);
-            }
-
-            if ($this->db->transStatus() === false || !$this->db->transCommit()) {
-                throw new \RuntimeException('TRANSACTION_FAILED: Database commit failed.');
-            }
-
-            return [
-                'success' => true,
-                'code' => 'started',
-                'subscription_id' => (int) $newSubId,
-            ];
-        } catch (\Throwable $e) {
-            if ($this->db->transDepth > 0) {
-                $this->db->transRollback();
-            }
-            log_message('error', 'CONTROL_PLANE_SUBSCRIPTION_START_FAILED');
-            return [
-                'success' => false,
-                'code' => $this->resolveErrorCode($e),
-                'error' => $e->getMessage(),
-            ];
-        }
+            return ['success' => true, 'code' => 'started', 'subscription_id' => (int) $newSubId];
+        });
     }
 
     /**
@@ -580,18 +513,13 @@ class ControlPlaneSubscriptionService
 
             $duration = $lockedReq['requested_duration'];
             $clinicId = (int) $lockedReq['clinic_id'];
-            $this->lockRequestTarget($expectedPlanId, $clinicId, $duration);
+            $activeSubs = $this->lockReplacement($clinicId, $expectedPlanId, $duration, $actorUserId);
 
             $startAt = ClinicSubscriptionModel::nowUtc();
             $endAt = ClinicSubscriptionModel::resolveEndAt($duration, $startAt);
             if ($endAt === false) {
                 throw new \RuntimeException('INVALID_DURATION: Failed to resolve end date.');
             }
-
-            $activeSubs = $this->db->query(
-                "SELECT id, status FROM clinic_subscriptions WHERE clinic_id = ? AND status IN ('active', 'paused') FOR UPDATE",
-                [$clinicId]
-            )->getResultArray();
 
             foreach ($activeSubs as $currentSub) {
                 $canceled = $this->subscriptionModel->update($currentSub['id'], [
@@ -668,6 +596,8 @@ class ControlPlaneSubscriptionService
         $actor = self::positiveId(session()->get('user_id'));
         return $this->requestTransaction($actor, $global, function () use ($global, $clinic, $plan, $duration, $reason, $actor) {
             $this->lockRequestTarget($plan, $clinic, $duration);
+            $this->db->query('SELECT id FROM clinic_subscriptions WHERE clinic_id = ? ORDER BY id FOR UPDATE', [$clinic])->getResultArray();
+            $this->authorizeLocked($clinic, $actor, $global);
             $subscriptions = $global ? $this->subscriptionModel : new ClinicSubscriptionModel($this->db);
             $current = $subscriptions->getCurrentSubscription($clinic);
             if (!$global && !ClinicSubscriptionModel::evaluateStanding($current)['is_valid']) {
@@ -711,6 +641,9 @@ class ControlPlaneSubscriptionService
                 throw new \RuntimeException('INVALID_DECISION_REASON');
             }
             $request = $this->lockRequest($id, ['pending']);
+            $clinic = (int) $request['clinic_id'];
+            $this->lockClinic($clinic);
+            $this->authorizeLocked($clinic, $actor, true);
             if (!$this->planRequestModel->where('status', 'pending')->update($id, [
                 'status' => 'rejected', 'reviewed_by' => $actor,
                 'reviewed_at' => ClinicSubscriptionModel::nowUtc(), 'decision_reason' => trim($reason),
@@ -727,6 +660,9 @@ class ControlPlaneSubscriptionService
         $actor = self::positiveId(session()->get('user_id'));
         return $this->requestTransaction($actor, true, function () use ($id, $actor) {
             $request = $this->lockRequest($id, ['approved', 'rejected']);
+            $clinic = (int) $request['clinic_id'];
+            $this->lockClinic($clinic);
+            $this->authorizeLocked($clinic, $actor, true);
             if (!$this->planRequestModel->where('status', $request['status'])->delete($id)
                 || $this->db->affectedRows() !== 1) {
                 throw new \RuntimeException('REQUEST_DELETE_FAILED');
@@ -761,10 +697,36 @@ class ControlPlaneSubscriptionService
         if (!in_array($duration, ['monthly', 'yearly', 'lifetime'], true)) {
             throw new \RuntimeException('INVALID_DURATION');
         }
+        $this->lockClinic($clinic);
         $row = $this->db->query('SELECT status FROM plans WHERE id = ? FOR UPDATE', [$plan])->getRowArray();
         if ($plan <= 0 || ($row['status'] ?? null) !== 'active') {
             throw new \RuntimeException('INVALID_PLAN');
         }
+    }
+
+    private function lockReplacement(int $clinic, int $plan, string $duration, int $actor): array
+    {
+        $this->lockRequestTarget($plan, $clinic, $duration);
+        $rows = $this->db->query(
+            "SELECT id, end_at FROM clinic_subscriptions WHERE clinic_id = ? AND status IN ('active', 'paused') ORDER BY id FOR UPDATE",
+            [$clinic]
+        )->getResultArray();
+        $this->authorizeLocked($clinic, $actor, true);
+        return $rows;
+    }
+
+    private function authorizeLocked(int $clinic, int $actor, bool $global): void
+    {
+        // No consistent reads inside the transaction until every authority row is locked.
+        SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor], platform: true, definitions: !$global);
+        if ((!$global && self::positiveId(session()->get('active_clinic_id')) !== $clinic)
+            || !$this->mayWriteRequest($actor, $global)) {
+            throw new \RuntimeException('AUTHORITY_CHANGED');
+        }
+    }
+
+    private function lockClinic(int $clinic): void
+    {
         if ($clinic <= 0 || !$this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinic])->getRowArray()) {
             throw new \RuntimeException('CLINIC_NOT_FOUND');
         }
@@ -774,17 +736,32 @@ class ControlPlaneSubscriptionService
     {
         if (ApiRuntimeContext::getUserId() !== null || ApiRuntimeContext::getClinicId() !== null
             || $actor <= 0 || self::positiveId(session()->get('user_id')) !== $actor
-            || (session()->get('global_mode') ?? false) !== $global) {
+            || session()->get('global_mode') !== $global) {
             return false;
         }
 
         $permissions = new PermissionService($this->db);
+        $impersonating = session()->get('is_impersonating') ?? false;
+        $target = session()->get('impersonated_clinic_id');
+        $clinic = session()->get('active_clinic_id');
+        if ($impersonating === true) {
+            return !$global && self::positiveId($clinic) > 0
+                && self::positiveId($target) === self::positiveId($clinic)
+                && $permissions->isSuperAdmin($actor)
+                && $permissions->hasPermission($actor, 'settings', 'edit');
+        }
+        if ($impersonating !== false || $target !== null) {
+            return false;
+        }
         if (!$global) {
-            return self::positiveId(session()->get('active_clinic_id')) > 0
+            return self::positiveId($clinic) > 0
                 && $permissions->hasPermission($actor, 'settings', 'edit');
         }
 
-        return $permissions->isSuperAdmin($actor)
+        return $clinic === null
+            && session()->get('active_clinic_role_id') === null
+            && session()->get('active_clinic_membership_id') === null
+            && $permissions->isSuperAdmin($actor)
             && $this->planRequestModel->db === $this->db
             && $this->subscriptionModel->db === $this->db
             && $this->auditService->getAuditModel()->db === $this->db;
