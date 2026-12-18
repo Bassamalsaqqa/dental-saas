@@ -25,8 +25,9 @@ $_GET = $_POST = ['key' => 'PRIVATE_REQUEST'];
 Boot::preload($paths); // No dotenv, routes or application boot.
 
 $logger = service('logger');
+$fresh = Services::logger(false);
 if (!$logger instanceof SanitizingLogger || $logger !== Services::logger()
-    || $logger === Services::logger(false) || config(Config\Logger::class)->threshold !== 4) {
+    || !$fresh instanceof SanitizingLogger || $logger === $fresh || config(Config\Logger::class)->threshold !== 4) {
     throw new LogicException('Unexpected logger service');
 }
 
@@ -66,8 +67,11 @@ $context = [
 $template = ": {message}\n{routeInfo}\nin {exFile} on line {exLine}.\n{trace}";
 $query = "{message}\nin {exFile} on line {exLine}.\n{trace}";
 $private = new class implements Stringable {
+    public int $conversions = 0;
+
     public function __toString(): string
     {
+        ++$this->conversions;
         throw new RuntimeException('Private context was interpolated');
     }
 };
@@ -76,12 +80,15 @@ log_message('error', '{get_vars} {post_vars}');
 log_message('warning', 'PRIVATE_WARNING');
 foreach (['error', 'critical', 'alert', 'emergency'] as $level) {
     log_message($level, 'event=SAFE target={id} budget=2 widget=3 TARGET=4 exception={exception}', ['id' => 1, 'exception' => 'LogicException']);
+    log_message($level, 'event=STATUS detail={message}', ['message' => 'ready']);
+    log_message($level, 'CustomFailure: {message}', ['message' => 'PRIVATE']);
+    log_message($level, 'CustomFailure: {message}', ['message' => $private]);
     log_message($level, 'TypeError' . $template, $context);
     log_message($level, '[Caused by] Error: ' . $query, $context);
     log_message($level, "PRIVATE\0" . $template, ['exFile' => 'APPPATH/PRIVATE.php'] + $context);
     log_message($level, 'PRIVATE: {message}', ['trace' => [], 'message' => 'PRIVATE']);
     log_message($level, 'RuntimeException' . $template, ['exLine' => str_repeat('9', 4096)] + $context);
-    foreach (['GET', 'http_get', 'httpGet', 'access_token', 'apiKey', 'patient_name', 'session_id', 'sessionId', 'patientName', 'userPassword'] as $key) {
+    foreach (['GET', 'http_get', 'httpGet', 'HTTPGET', 'httpget', 'v2Get', 'access_token', 'apiKey', 'patient_name', 'session_id', 'sessionId', 'patientName', 'userPassword'] as $key) {
         log_message($level, $key . '=PRIVATE');
     }
 }
@@ -90,3 +97,7 @@ log_message('error', $query, $db);
 log_message('critical', 'mysqli_sql_exception' . $template, $db);
 log_message('error', $query, ['exLine' => str_repeat('9', 4096)] + $db);
 log_message('error', '{message}', ['message' => $context['message']]);
+
+if ($private->conversions !== 0) {
+    throw new LogicException('Diagnostic context reached string conversion');
+}

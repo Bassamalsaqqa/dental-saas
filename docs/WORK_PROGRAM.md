@@ -2,6 +2,11 @@
 
 ## Revision B · December 17
 
+### SEC-08 · Truncated diagnostics and compound GET keys · December 18
+
+- From bfd2061f. Suppress HTTPGET and httpget keys plus digit followed by Get or GET. Preserve target, budget and widget. Before interpolation, recognize an exact class-like token ending in Exception, Error, Throwable or Failure followed by `: {message}` with message context. Ordinary structured message events remain available. Arbitrary free text, unconventional class suffixes and unrelated lowercase compounds remain outside this detection rule.
+- SanitizingFileHandlerTest and DiagnosticContainmentTest passed 14 tests / 175 assertions with private writable storage. Synthetic production CLI subprocess verified fresh and shared sanitizing loggers, zero diagnostic Stringable conversions, four severities, safe events and no private markers in test output files. PHP lint, guardrails and diff checks passed. Removed scratch. No live logs, traffic or database access. Next inventory remaining free-text producers for fixed events.
+
 ### FIN / SEC-02 · Five finance print types · December 18
 
 - From ab64d1bc. Localized invoice, expense, payment, refund and adjustment previews separate recorded dates, parties, inventory usage source, category, details and amounts. Only invoice patients get Bill To. Removed unsupported terms and service fallback. Active scan link is live only, hidden on paper. Passive archive keeps the numeric reference. Existing finance view and invoice_print scope unchanged.

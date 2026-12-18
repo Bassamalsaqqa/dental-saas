@@ -41,6 +41,13 @@ final class SanitizingLogger extends Logger
                 return 'event=FRAMEWORK_DB_QUERY_FAILED';
             }
 
+            // A lone message can also be ordinary event data. Recognize the truncated
+            // class prefix only for conventional diagnostic suffixes, including Failure.
+            if (array_key_exists('message', $context)
+                && preg_match('/\A[\w\\\\]*(?:Exception|Error|Throwable|Failure): \{message\}\z/', $message)) {
+                return 'event=FRAMEWORK_EXCEPTION_FAILED cause=0 exception=other';
+            }
+
             // Truncated templates and malformed context must never expand private fields.
             if ($cause || array_intersect_key($context, array_flip(['exFile', 'exLine', 'routeInfo', 'trace']))
                 || preg_match('/\{(?:post_vars|get_vars|session_vars|env:[^}]+)\}/', $message)) {

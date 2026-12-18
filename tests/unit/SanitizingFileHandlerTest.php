@@ -93,6 +93,7 @@ final class SanitizingFileHandlerTest extends CIUnitTestCase
         self::assertMatchesRegularExpression('~cause=1 exception=other source=APPPATH/Libraries/DiagnosticAccess.php:[1-9][0-9]*~', $disk);
         foreach (['ERROR', 'CRITICAL', 'ALERT', 'EMERGENCY'] as $level) {
             foreach ([
+                'event=STATUS detail=ready',
                 'event=SAFE target=1 budget=2 widget=3 TARGET=4 exception=LogicException',
                 'event=FRAMEWORK_EXCEPTION_FAILED cause=0 exception=TypeError source=APPPATH/Controllers/Dashboard.php:42',
                 'event=FRAMEWORK_EXCEPTION_FAILED cause=1 exception=Error source=APPPATH/Controllers/Dashboard.php:42',

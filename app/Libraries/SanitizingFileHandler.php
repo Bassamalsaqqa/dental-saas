@@ -71,9 +71,9 @@ class SanitizingFileHandler extends FileHandler
                     . ' exception=' . (in_array($class, $known, true) ? $class : 'other');
             }
 
-            // GET may be a separate key or camel-case suffix. A case-insensitive
-            // suffix alone also matches benign keys such as target and budget.
-            if (preg_match('~://|(?:authorization|cookie|password|passwd|pwd|secret|token|api[_-]?key|session(?:[_-]?id)?|email|phone|patient(?:[_-]?name)?|diagnosis|request|payload|csrf|query|body|headers?|post|(?<![a-z0-9])get|(?-i:(?<=[a-z])G(?:et|ET))|address|notes?)["\x27]?\s*[:=]|\bBearer\s+|Stack trace:|#\d+\s+~i', $message) !== 0) {
+            // Cover standalone GET, HTTPGET and camel-case or versioned keys. A
+            // case-insensitive GET suffix alone also matches target and budget.
+            if (preg_match('~://|(?:authorization|cookie|password|passwd|pwd|secret|token|api[_-]?key|session(?:[_-]?id)?|email|phone|patient(?:[_-]?name)?|diagnosis|request|payload|csrf|query|body|headers?|post|(?<![a-z0-9])get|httpget|(?-i:(?<=[a-z0-9])G(?:et|ET))|address|notes?)["\x27]?\s*[:=]|\bBearer\s+|Stack trace:|#\d+\s+~i', $message) !== 0) {
                 return 'event=SENSITIVE_DIAGNOSTIC_SUPPRESSED';
             }
         }
