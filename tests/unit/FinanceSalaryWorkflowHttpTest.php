@@ -2026,6 +2026,35 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->clinic, 'supplier', $supplier, '2026-10-01', '2026-10-31', 'ILS'
         );
         self::assertSame(190.0, $statement['totals']['ILS']['closing']);
+        $legacy = $bills[1]['id'];
+        $open = $bills[2]['id'];
+        $this->db->table('finances')->where('id',$legacy)->update([
+            'payment_status'=>'partial','amount_paid'=>40,'balance_due'=>70,'paid_date'=>'2026-10-26',
+        ]);
+        $this->db->table('finances')->where('id',$open)->update(['balance_due'=>0]);
+        $check = function (bool $eligible) use ($legacy,$open,$supplier) {
+            $ledger = $this->get('/finance/getFinancesData');
+            $ledger->assertOK();
+            $rows = json_decode($ledger->getJSON(),true,512,JSON_THROW_ON_ERROR)['data'];
+            $actions = array_column($rows,'can_record_payment','id');
+            self::assertSame($eligible,$actions[$legacy]);
+            self::assertTrue($actions[$open]);
+            foreach (['2026-10-31','9999-12-31'] as $end) {
+                $statement = (new \App\Services\FinanceStatementReadService($this->db))->statement(
+                    $this->clinic,'supplier',$supplier,'2026-10-01',$end,'ILS',true
+                );
+                self::assertSame(150.0,$statement['totals']['ILS']['closing']);
+                self::assertSame($eligible,isset($statement['current_settlements'][$legacy]));
+                self::assertArrayHasKey($open,$statement['current_settlements']);
+            }
+        };
+        $check(false);
+        $this->db->table('finances')->where('id',$legacy)->update(['payment_status'=>'paid','amount_paid'=>110,'balance_due'=>0]);
+        $this->db->table('finance_payments')->insert(['clinic_id'=>$this->clinic,'finance_id'=>$legacy,
+            'amount'=>40,'type'=>'payment','payment_method'=>'cash','payment_date'=>'2026-10-26',
+            'created_at'=>'2026-10-26 09:00:00','created_by'=>$this->actor]);
+        $check(true);
+
     }
 
     public function testStatementPickerBrowsesAndFindsFullNamesBeyondTheFirstHundred(): void
