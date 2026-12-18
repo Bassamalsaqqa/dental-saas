@@ -266,14 +266,104 @@ class RoleModel extends Model
         return array_column($result->getResultArray(), 'permission_id');
     }
 
-    /** A later sync preserves omissions, so never publish a partially initialized role. */
-    public function createWithDefaults(array $role, array $ids): void
+    // A nullable clinic_id does not make global slugs unique. Serialize even empty bootstrap
+    // on the writing connection, before opening a transaction or taking a read snapshot.
+    public function withGlobalRole(string $slug, callable $write)
     {
-        if ($this->db->transDepth !== 0 || !$this->db->transBegin()) {
-            throw new \RuntimeException('Could not start role initialization.');
+        $db = $this->db;
+        if ($db->DBDriver !== 'MySQLi' || $db->transDepth !== 0) {
+            throw new \RuntimeException('Global role writes require an independent MySQL transaction.');
         }
+        $lock = 'denta.global-role-writes';
         try {
-            $roleId = $this->insert($role);
+            $result = $db->query('SELECT GET_LOCK(?, 5) AS acquired', [$lock]);
+            if (!$result || (int) $result->getRowArray()['acquired'] !== 1) {
+                throw new \RuntimeException('Could not lock global roles.');
+            }
+        } catch (\Throwable $error) {
+            $db->close();
+            throw $error;
+        }
+
+        try {
+            if (!$db->transBegin()) {
+                throw new \RuntimeException('Could not start role transaction.');
+            }
+            $value = $write($this->lockedGlobalRole($slug));
+            if ($value === false) {
+                if (!$db->transRollback()) {
+                    throw new \RuntimeException('Could not cancel role write.');
+                }
+                return false;
+            }
+            if ($db->transDepth !== 1 || !$db->transStatus() || !$db->transCommit()) {
+                throw new \RuntimeException('Could not commit role write.');
+            }
+            return $value;
+        } catch (\Throwable $error) {
+            if ($db->transDepth > 0 && !$db->transRollback()) {
+                throw new \RuntimeException('Could not roll back role write.', 0, $error);
+            }
+            throw $error;
+        } finally {
+            if ($db->transDepth !== 0) {
+                $db->close();
+            } else {
+                try {
+                    $result = $db->query('SELECT RELEASE_LOCK(?) AS released', [$lock]);
+                    if (!$result || (int) $result->getRowArray()['released'] !== 1) {
+                        throw new \RuntimeException('Could not release global role lock.');
+                    }
+                } catch (\Throwable $error) {
+                    $db->close();
+                    throw $error;
+                }
+            }
+        }
+    }
+
+    private function lockedGlobalRole(string $slug): ?array
+    {
+        $result = $this->db->query(
+            'SELECT * FROM roles WHERE clinic_id IS NULL AND slug = ? LIMIT 2 FOR UPDATE', [$slug]
+        );
+        if (!$result) {
+            throw new \RuntimeException('Could not read global role.');
+        }
+        $rows = $result->getResultArray();
+        if (count($rows) > 1 || ($rows && $rows[0]['slug'] !== $slug)) {
+            throw new \RuntimeException('Ambiguous global role identifier.');
+        }
+        return $rows[0] ?? null;
+    }
+
+    private function insertGlobalRole(array $role)
+    {
+        $id = $this->insert($role);
+        if (!$id) {
+            return false;
+        }
+        if ((int) ($this->lockedGlobalRole($role['slug'])['id'] ?? 0) !== (int) $id) {
+            throw new \RuntimeException("Could not create role {$role['slug']}.");
+        }
+        return $id;
+    }
+
+    /** Null means created. Existing roles report omissions without filling them. */
+    public function syncGlobalRole(array $role, array $ids): ?int
+    {
+        $role['clinic_id'] = null;
+        return $this->withGlobalRole($role['slug'], function ($existing) use ($role, $ids) {
+            if ($existing) {
+                $metadata = ['is_system' => $role['is_system'], 'is_medical' => $role['is_medical']];
+                $changes = array_diff_assoc($metadata, $existing);
+                if ($changes && !$this->update($existing['id'], $changes)) {
+                    throw new \RuntimeException('Could not update role metadata.');
+                }
+                return count(array_diff($ids, $this->assignedPermissionIds($existing['id'])));
+            }
+
+            $roleId = $this->insertGlobalRole($role);
             if (!$roleId) {
                 throw new \RuntimeException("Could not create role {$role['slug']}.");
             }
@@ -282,15 +372,8 @@ class RoleModel extends Model
                     throw new \RuntimeException("Could not assign permission {$id} to role {$roleId}.");
                 }
             }
-            if ($this->db->transDepth !== 1 || !$this->db->transStatus() || !$this->db->transCommit()) {
-                throw new \RuntimeException('Could not commit role initialization.');
-            }
-        } catch (\Throwable $error) {
-            if ($this->db->transDepth > 0 && !$this->db->transRollback()) {
-                throw new \RuntimeException('Could not roll back role initialization.', 0, $error);
-            }
-            throw $error;
-        }
+            return null;
+        });
     }
 
     /** Only used when initializing a new role. Explicit edits use assignPermission(). */
@@ -539,6 +622,19 @@ class RoleModel extends Model
      */
     public function createWithPermissions($roleData, $permissions = [])
     {
+        if ($roleData['clinic_id'] === null) {
+            return $this->withGlobalRole($roleData['slug'], function ($existing) use ($roleData, $permissions) {
+                if ($existing) {
+                    return false;
+                }
+                $id = $this->insertGlobalRole($roleData);
+                if (!$id || ($permissions && !$this->assignPermissions($id, $permissions))) {
+                    return false;
+                }
+                return $id;
+            });
+        }
+
         $this->db->transStart();
 
         // Create role
@@ -557,11 +653,27 @@ class RoleModel extends Model
     /**
      * Update role with permissions
      */
-    public function updateWithPermissions($id, $roleData, $permissions = [])
+    public function updateWithPermissions($id, $roleData, $permissions, array $expected)
     {
+        if ($expected['clinic_id'] === null) {
+            return $this->withGlobalRole($roleData['slug'], function ($target) use ($id, $roleData, $permissions, $expected) {
+                $current = $this->lockedGlobalRole($expected['slug']);
+                if (!$current || (int) $current['id'] !== (int) $id || $current['slug'] === 'super_admin'
+                    || ($target && (int) $target['id'] !== (int) $id)) {
+                    return false;
+                }
+                try {
+                    $this->skipValidation(true);
+                    return $this->update($id, $roleData) && (!$permissions || $this->assignPermissions($id, $permissions));
+                } finally {
+                    $this->skipValidation(false);
+                }
+            });
+        }
+
         $role = $this->find($id);
         
-        if (!$role) {
+        if (!$role || $role['clinic_id'] !== $expected['clinic_id']) {
             return false;
         }
 

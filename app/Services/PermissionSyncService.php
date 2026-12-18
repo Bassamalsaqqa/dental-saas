@@ -41,35 +41,20 @@ class PermissionSyncService
         $medicalRoles = ['senior_doctor', 'doctor', 'dental_assistant'];
 
         foreach ($configRoles as $slug => $roleData) {
-            // Check if role exists
-            $existingRole = $this->roleModel->getBySlug($slug, null);
-            
-            $isMedical = in_array($slug, $medicalRoles) ? 1 : 0;
-
             $ids = $this->defaultPermissionIds($roleData['permissions']);
-            if (!$existingRole) {
-                $this->roleModel->createWithDefaults([
-                    'name' => $roleData['name'],
-                    'slug' => $slug,
-                    'description' => $roleData['description'],
-                    'is_system' => 1,
-                    'is_medical' => $isMedical,
-                    'is_active' => 1,
-                    'clinic_id' => null,
-                    'created_by' => 1 // Super admin
-                ], $ids);
+            $missing = $this->roleModel->syncGlobalRole([
+                'name' => $roleData['name'],
+                'slug' => $slug,
+                'description' => $roleData['description'],
+                'is_system' => 1,
+                'is_medical' => in_array($slug, $medicalRoles, true) ? 1 : 0,
+                'is_active' => 1,
+                'created_by' => 1
+            ], $ids);
+            if ($missing === null) {
                 $syncedCount++;
             } else {
-                if ($existingRole['slug'] !== $slug) {
-                    throw new \RuntimeException("Role identifier mismatch for {$slug}.");
-                }
-                $roleId = $existingRole['id'];
-                $missingDefaults += count(array_diff($ids, $this->roleModel->assignedPermissionIds($roleId)));
-                $metadata = ['is_system' => 1, 'is_medical' => $isMedical];
-                $changes = array_diff_assoc($metadata, $existingRole);
-                if ($changes && !$this->roleModel->update($roleId, $changes)) {
-                    throw new \RuntimeException("Could not update role {$slug}.");
-                }
+                $missingDefaults += $missing;
             }
         }
 
@@ -171,9 +156,8 @@ class PermissionSyncService
      */
     public function updateRolePermissions($roleSlug, $permissions)
     {
-        $role = $this->roleModel->getBySlug($roleSlug, null);
-        
-        if (!$role) {
+        $expected = $this->roleModel->getBySlug($roleSlug, null);
+        if (!$expected || $expected['slug'] !== $roleSlug) {
             return false;
         }
 
@@ -197,7 +181,9 @@ class PermissionSyncService
         }
 
         // Update role permissions
-        return $this->roleModel->assignPermissions($role['id'], $permissionIds);
+        return $this->roleModel->withGlobalRole($roleSlug, function ($role) use ($expected, $permissionIds) {
+            return $role && $role['id'] === $expected['id'] ? $this->roleModel->assignPermissions($role['id'], $permissionIds) : false;
+        });
     }
 
     /**

@@ -358,7 +358,7 @@ class RoleController extends BaseController
 
         $permissions = $this->request->getPost('permissions') ?? [];
 
-        $success = $this->roleModel->updateWithPermissions($id, $roleData, $permissions);
+        $success = $this->roleModel->updateWithPermissions($id, $roleData, $permissions, $role);
 
         if ($success) {
             return $this->redirectAfterWorkflow($this->getRolesRoute(), ['roles', 'controlplane/roles'])

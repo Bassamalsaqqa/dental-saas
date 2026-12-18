@@ -182,6 +182,7 @@ final class PermissionSyncServiceTest extends TestCase
         self::assertSame(0, $this->roles->rows[2]['is_active']);
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith(['status'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['commit'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['wildcard'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['named'])]
@@ -211,20 +212,101 @@ final class PermissionSyncServiceTest extends TestCase
 
     public function testCompetingCreatorOwnsItsAssignmentsEvenAfterRetry(): void
     {
-        $this->roles->failure = 'staleLookup';
-        $this->links->rows[1] = [9999=>0];
-        try {
-            $this->service->fullSync();
-            self::fail('A lost insert must stop initialization');
-        } catch (\RuntimeException $error) {
-            self::assertSame('Could not create role super_admin.', $error->getMessage());
-        }
-        self::assertSame(0, $this->links->writes);
+        $winner = $this->roles->rows[1] + ['name'=>'Independent creator'];
+        unset($this->roles->rows[1]);
+        $this->links->beforeLock = function () use ($winner) {
+            $this->roles->rows[1] = $winner;
+            $this->links->rows[1] = [9999=>0];
+        };
+        self::assertGreaterThan(0, $this->service->fullSync()['missing_defaults']);
+        self::assertSame($winner, $this->roles->rows[1]);
+        self::assertSame([9999=>0], $this->links->rows[1]);
         self::assertSame(0, $this->links->transDepth);
         self::assertGreaterThan(0, $this->service->fullSync()['missing_defaults']);
         self::assertSame([9999=>0], $this->links->rows[1]);
         self::assertTrue($this->service->updateRolePermissions('super_admin', ['dashboard'=>['view']]));
         self::assertSame(1, $this->roles->replacements);
+    }
+
+    public function testExplicitEditCannotFollowSlugToAnotherRole(): void
+    {
+        $this->service->syncPermissions();
+        $this->links->beforeLock = function () {
+            $this->roles->rows[2]['slug'] = 'renamed';
+            $this->roles->rows[4] = ['id'=>4, 'slug'=>'practice_manager', 'clinic_id'=>null];
+        };
+        self::assertFalse($this->service->updateRolePermissions('practice_manager', ['dashboard'=>['view']]));
+        self::assertSame(0, $this->roles->replacements);
+    }
+
+    public function testDuplicateAfterInsertValidationStopsDefaults(): void
+    {
+        $this->roles->rows = [];
+        $this->roles->failure = 'lateDuplicate';
+        try {
+            $this->service->fullSync();
+            self::fail('Duplicate must stop initialization');
+        } catch (\RuntimeException $error) {
+            self::assertSame('Ambiguous global role identifier.', $error->getMessage());
+            self::assertSame(0, $this->links->writes);
+            self::assertSame([42], array_keys($this->roles->rows));
+            self::assertSame([9999=>0], $this->links->rows[42]);
+        }
+    }
+
+    public function testCompetingRenameAfterValidationBlocksStoreAndPreservesWinner(): void
+    {
+        $expected = $this->roles->rows[2];
+        $data = ['slug'=>'new_slug', 'name'=>'New role', 'clinic_id'=>null];
+        self::assertNull($this->roles->getBySlug('new_slug'));
+        $this->links->beforeLock = function () {
+            $this->roles->rows[2]['slug'] = 'new_slug';
+        };
+        self::assertFalse($this->roles->createWithPermissions($data, [12]));
+        self::assertFalse($this->roles->updateWithPermissions(2, ['slug'=>'free'], [12], $expected));
+        self::assertSame('new_slug', $this->roles->rows[2]['slug']);
+        self::assertSame(0, $this->roles->replacements);
+        self::assertCount(3, $this->roles->rows);
+    }
+
+    public function testCompetingStoreBlocksRenameAndSuccessfulEditStillWorks(): void
+    {
+        $expected = $this->roles->rows[2];
+        $this->links->beforeLock = function () {
+            $this->roles->rows[4] = ['id'=>4, 'slug'=>'taken', 'clinic_id'=>null];
+        };
+        self::assertFalse($this->roles->updateWithPermissions(2, ['slug'=>'taken'], [12], $expected));
+        self::assertSame($expected, $this->roles->rows[2]);
+        self::assertSame(0, $this->roles->replacements);
+        self::assertTrue($this->roles->updateWithPermissions(2, ['slug'=>'free'], [12], $expected));
+        self::assertSame(1, $this->roles->replacements);
+        self::assertFalse($this->links->locked);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['ambiguous'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['wrongId'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['timeout'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['release'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['rollback'])]
+    public function testUncertainIdentityOrLockFailureStopsSync(string $mode): void
+    {
+        $this->links->failure = $mode;
+        if ($mode === 'ambiguous') {
+            $this->roles->rows[4] = ['id'=>4] + $this->roles->rows[1];
+        } elseif ($mode === 'wrongId' || $mode === 'rollback') {
+            $this->roles->rows = [];
+            $this->roles->failure = 'wrongId';
+        }
+        $before = $this->roles->rows;
+        try {
+            $this->service->fullSync();
+            self::fail('Expected failure');
+        } catch (\RuntimeException $error) {
+            self::assertSame(0, $this->links->writes);
+            self::assertSame($before, $this->roles->rows);
+            self::assertFalse($this->links->locked);
+            self::assertSame(in_array($mode, ['timeout','release','rollback'], true), $this->links->closed);
+        }
     }
 
     public function testConcurrentDenialWins(): void
@@ -364,10 +446,6 @@ final class MemoryRoles extends RoleModel
 
     public function getBySlug($slug, $clinicId = null)
     {
-        if ($this->failure === 'staleLookup') {
-            $this->failure = '';
-            return null;
-        }
         foreach ($this->rows as $row) {
             if ($row['slug'] === $slug && $row['clinic_id'] === $clinicId) {
                 return $row;
@@ -383,12 +461,17 @@ final class MemoryRoles extends RoleModel
 
     public function insert($row = null, bool $returnID = true)
     {
-        if ($this->failure === 'insert' || in_array($row['slug'],array_column($this->rows,'slug'),true)) {
+        // Model validation can reject tenant collisions. SQL alone permits duplicate NULL scopes.
+        $tenant = array_filter($this->rows, static fn ($r) => $r['clinic_id'] !== null);
+        if ($this->failure === 'insert' || in_array($row['slug'], array_column($tenant, 'slug'), true)) {
             return false;
+        }
+        if ($this->failure === 'lateDuplicate') {
+            $this->db->commitCompetitor(['id'=>42, 'name'=>'Other creator'] + $row);
         }
         $id = count($this->rows) + 1;
         $this->rows[$id] = ['id'=>$id] + $row;
-        return $id;
+        return $this->failure === 'wrongId' ? 42 : $id;
     }
 
     public function update($id = null, $row = null): bool
@@ -412,13 +495,60 @@ final class MemoryAssignments
     public int $transDepth = 0;
     private array $snapshot;
 
+    public string $DBDriver = 'MySQLi';
+    public bool $locked = false;
+    public bool $closed = false;
+    public ?\Closure $beforeLock = null;
+
+    public function query($sql, $args)
+    {
+        if (str_contains($sql, '_LOCK(') && $args !== ['denta.global-role-writes']) {
+            throw new \LogicException('Unexpected lock name');
+        }
+        if ($sql === 'SELECT GET_LOCK(?, 5) AS acquired' && !$this->locked && !$this->transDepth) {
+            $before = $this->beforeLock;
+            $this->beforeLock = null;
+            if ($before) $before();
+            $this->locked = $this->failure !== 'timeout';
+            $rows = [['acquired'=>(int) $this->locked]];
+        } elseif ($sql === 'SELECT RELEASE_LOCK(?) AS released' && $this->locked && !$this->transDepth) {
+            $this->locked = false;
+            $rows = [['released'=>(int) ($this->failure !== 'release')]];
+        } elseif ($sql === 'SELECT * FROM roles WHERE clinic_id IS NULL AND slug = ? LIMIT 2 FOR UPDATE'
+            && $this->locked && $this->transDepth === 1) {
+            $rows = array_values(array_filter($this->roles->rows,
+                static fn ($r) => $r['clinic_id'] === null && strcasecmp($r['slug'], $args[0]) === 0));
+        } else {
+            throw new \LogicException('Unexpected query or transaction order');
+        }
+        return new class($rows) {
+            public function __construct(private array $rows) {}
+            public function getRowArray() { return $this->rows[0]; }
+            public function getResultArray() { return $this->rows; }
+        };
+    }
+
+    public function close()
+    {
+        if ($this->transDepth) [$this->rows, $this->roles->rows] = $this->snapshot;
+        $this->closed = true;
+        $this->locked = false;
+    }
+
+    public function commitCompetitor(array $role): void
+    {
+        // This independent commit survives rollback of the caller.
+        $this->snapshot[1][42] = $this->roles->rows[42] = $role;
+        $this->snapshot[0][42] = $this->rows[42] = [9999=>0];
+    }
+
     public function transBegin()
     {
         $this->snapshot = [$this->rows, $this->roles->rows];
         $this->transDepth = 1;
         return true;
     }
-    public function transStatus() { return true; }
+    public function transStatus() { return $this->failure !== 'status'; }
     public function transCommit()
     {
         if ($this->failure === 'commit') return false;
@@ -427,6 +557,7 @@ final class MemoryAssignments
     }
     public function transRollback()
     {
+        if ($this->failure === 'rollback') return false;
         [$this->rows, $this->roles->rows] = $this->snapshot;
         $this->transDepth = 0;
         return true;
