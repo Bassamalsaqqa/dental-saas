@@ -42,7 +42,25 @@ use Config\Database;
  */
 final class ClinicalFileAuthorizationTest extends CIUnitTestCase
 {
-    use FeatureTestTrait;
+    use FeatureTestTrait {
+        setupRequest as private frameworkRequest;
+    }
+
+    private array $uploads = [];
+
+    protected function setupRequest(string $method, ?string $path = null): \CodeIgniter\HTTP\IncomingRequest
+    {
+        $request = $this->frameworkRequest($method, $path);
+        if ($this->uploads) {
+            $files = new \CodeIgniter\HTTP\Files\FileCollection();
+            self::setPrivateProperty($files, 'files', [
+                'attachment' => count($this->uploads) === 1 ? $this->uploads[0] : $this->uploads,
+            ]);
+            self::setPrivateProperty($request, 'files', $files);
+            $this->uploads = [];
+        }
+        return $request;
+    }
 
     protected $db;
     public const APPROVED_TEST_DATABASE = 'democa_dental_saas_test';
@@ -188,6 +206,148 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
         }
 
         parent::tearDown();
+    }
+
+    /** Replace only PHP HTTP upload provenance and movement in CLI. */
+    private function uploadFile(string $name, string $bytes, bool $fail = false): \CodeIgniter\HTTP\Files\UploadedFile
+    {
+        $tmp = tempnam(WRITEPATH . 'cache', 'upload');
+        $this->createdPhysicalFiles[] = $tmp;
+        self::assertSame(strlen($bytes), file_put_contents($tmp, $bytes));
+        $file = new class($tmp, $name, null, strlen($bytes), UPLOAD_ERR_OK) extends \CodeIgniter\HTTP\Files\UploadedFile {
+            public bool $failMove = false;
+            public bool $attempted = false;
+
+            public function isValid(): bool
+            {
+                return !$this->hasMoved && is_file($this->path);
+            }
+
+            public function move(string $targetPath, ?string $name = null, bool $overwrite = false)
+            {
+                $this->attempted = true;
+                $target = $targetPath . DIRECTORY_SEPARATOR . $name;
+                if ($this->failMove || !$name || file_exists($target) || !rename($this->path, $target)) {
+                    return false;
+                }
+                $this->name = $name;
+                return $this->hasMoved = true;
+            }
+        };
+        $file->failMove = $fail;
+        return $file;
+    }
+
+    private function attachmentPost(array $session, string $route, array $files = []): \CodeIgniter\Test\TestResponse
+    {
+        $this->uploads = $files;
+        $hash = service('security')->getHash();
+        $config = config('Security');
+        return $this->withSession($session)->withHeaders([
+            'Cookie' => $config->cookieName . '=' . $hash,
+            'X-CSRF-TOKEN' => $hash,
+            'X-Requested-With' => 'XMLHttpRequest',
+        ])->post($route, [$config->tokenName => $hash, 'notes' => 'Synthetic']);
+    }
+
+    public function testPatientUploadAdmissionRollbackRetryAndRetention(): void
+    {
+        if (!function_exists('verifyProviderCopy')) {
+            self::markTestSkipped('Requires the private administrator supervisor bootstrap.');
+        }
+        \verifyProviderCopy();
+        self::assertFalse(config('MediaDerivatives')->enabled);
+        [$user, $clinic] = $this->createTenantUserWithPermissions(['patients' => ['view', 'edit']]);
+        [$other, $foreign] = $this->createTenantUserWithPermissions(['patients' => ['view', 'edit']]);
+        [$reader] = $this->createTenantUserWithPermissions(['patients' => ['view']], $clinic);
+        $patient = $this->createPatient($clinic, $user['id']);
+        $second = $this->createPatient($clinic, $user['id']);
+        $foreignPatient = $this->createPatient($foreign, $other['id']);
+        $session = $this->buildSession($user, $clinic);
+        $png = fn() => $this->uploadFile('image.png', self::SYNTHETIC_PNG_BYTES);
+        $pdf = fn(bool $fail = false) => $this->uploadFile('scan.pdf', self::SYNTHETIC_PDF_BYTES, $fail);
+        $limit = strlen(self::SYNTHETIC_PNG_BYTES) * 2 + strlen(self::SYNTHETIC_PDF_BYTES);
+        $this->db->table('plans')->insert([
+            'name' => 'Upload ' . bin2hex(random_bytes(4)), 'status' => 'active',
+            'features_json' => '{"attachments":{"enabled":true}}',
+            'limits_json' => json_encode(['attachments_max_file_mb' => 1, 'storage_gb' => $limit / 1073741824]),
+            'created_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $plan = $this->createdPlans[] = (int) $this->db->insertID();
+        $this->db->table('clinic_subscriptions')->whereIn('clinic_id', [$clinic, $foreign])->update(['plan_id' => $plan]);
+        $route = "/patient/$patient/attachments/upload";
+        $rows = fn(int $id) => $this->db->table('file_attachments')->where('clinic_id', $id)->orderBy('id')->get()->getResultArray();
+        $audit = fn(string $action) => $this->db->table('activity_logs')->where([
+            'clinic_id' => $clinic, 'entity_type' => 'patient', 'entity_id' => $patient,
+            'user_id' => $user['id'], 'action' => $action,
+        ])->countAllResults();
+        $storage = new \App\Models\FileAttachmentModel($this->db);
+        $dir = WRITEPATH . "uploads/clinic_$clinic";
+        $this->assertRouteFailsNotFound(fn() => $this->attachmentPost($session, "/patients/$foreignPatient/attachments/upload", [$png()]));
+        $this->attachmentPost($this->buildSession($reader, $clinic), $route, [$png()])->assertStatus(403);
+        $this->buildSession($user, $clinic);
+        $this->db->table('plans')->where('id', $plan)->update(['features_json' => '{"attachments":{"enabled":false}}']);
+        $this->assertRouteFailsNotFound(fn() => $this->attachmentPost($session, $route, [$png()]));
+        $this->db->table('plans')->where('id', $plan)->update(['features_json' => '{"attachments":{"enabled":true}}']);
+        foreach (['plain text', str_pad(self::SYNTHETIC_PDF_BYTES, 1048577)] as $invalid) {
+            $first = $png();
+            $this->attachmentPost($session, $route, [$first, $this->uploadFile('scan.pdf', $invalid)])->assertStatus(400);
+            self::assertFalse($first->attempted);
+        }
+        self::assertSame([], $rows($clinic));
+        self::assertSame([], $rows($foreign));
+        $this->attachmentPost($session, $route, [$png()])->assertStatus(200);
+        [$prior] = $rows($clinic);
+        $before = scandir($dir);
+        // Each PDF fits on its own. Reject both together before the first move.
+        $candidate = $pdf();
+        $this->assertRouteFailsNotFound(fn() => $this->attachmentPost($session, $route, [$candidate, $pdf()]));
+        self::assertFalse($candidate->attempted);
+        $first = $png();
+        $last = $pdf(true);
+        $this->attachmentPost($session, $route, [$first, $last])->assertStatus(400);
+        self::assertTrue($first->hasMoved());
+        self::assertTrue($last->attempted);
+        self::assertSame($before, scandir($dir));
+        self::assertSame([$prior], $rows($clinic));
+        self::assertSame(1, $audit('attachment_upload'));
+        self::assertSame(strlen(self::SYNTHETIC_PNG_BYTES), $storage->getTotalSizeByClinic($clinic));
+
+        $this->attachmentPost($session, "/patients/$patient/attachments/upload", [$png(), $pdf()])->assertStatus(200);
+        $saved = $rows($clinic);
+        self::assertCount(3, $saved);
+        self::assertSame(3, $audit('attachment_upload'));
+        self::assertSame($prior, $saved[0]);
+        $id = $saved[2]['id'];
+        $this->assertRouteFailsNotFound(fn() => $this->attachmentPost($session, "/patient/$second/attachments/$id/delete"));
+        $this->attachmentPost($session, "/patients/$patient/attachments/$id/delete")->assertStatus(200);
+        self::assertSame(1, $audit('attachment_delete'));
+        self::assertNotNull($rows($clinic)[2]['deleted_at']);
+        self::assertSame($limit, $storage->getTotalSizeByClinic($clinic));
+        $this->assertRouteFailsNotFound(fn() => $this->attachmentPost($session, $route, [$png()]));
+        self::assertSame(2, $this->db->table('plan_audits')->where([
+            'clinic_id' => $clinic, 'reason_code' => 'PLAN_QUOTA_EXCEEDED',
+        ])->countAllResults());
+        $this->assertRouteFailsNotFound(fn() => $this->withSession($session)->get("/file/download/$id"));
+        foreach ($saved as $index => $row) {
+            $bytes = $index === 2 ? self::SYNTHETIC_PDF_BYTES : self::SYNTHETIC_PNG_BYTES;
+            self::assertSame('patient', $row['entity_type']);
+            self::assertSame('attachment', $row['purpose']);
+            self::assertSame($patient, (int) $row['entity_id']);
+            self::assertSame($user['id'], (int) $row['created_by']);
+            self::assertSame('Synthetic', $row['notes']);
+            self::assertSame(strlen($bytes), (int) $row['file_size']);
+            self::assertSame(hash('sha256', $bytes), hash_file('sha256', $dir . '/' . $row['file_name']));
+        }
+        $this->attachmentPost($this->buildSession($other, $foreign), "/patient/$foreignPatient/attachments/upload", [$pdf()])->assertStatus(200);
+        $foreignRow = $rows($foreign)[0];
+        self::assertSame($foreignPatient, (int) $foreignRow['entity_id']);
+        self::assertSame(hash('sha256', self::SYNTHETIC_PDF_BYTES),
+            hash_file('sha256', WRITEPATH . "uploads/clinic_$foreign/" . $foreignRow['file_name']));
+        $this->assertRouteFailsNotFound(fn() => $this->attachmentPost($this->buildSession($user, $clinic),
+            "/patient/$patient/attachments/{$foreignRow['id']}/delete"));
+        self::assertSame([$foreignRow], $rows($foreign));
+        self::assertCount(3, $rows($clinic));
     }
 
     // =========================================================================

@@ -11,6 +11,9 @@ here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent/'perf-http'))
 import isolate
 
+if sys.argv[1:] not in ([], ['--clinical-files']):
+    raise SystemExit('Usage: run.py [--clinical-files]')
+
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
 os.umask(0o077)
@@ -29,6 +32,8 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                '--fail-on-skipped', '--no-coverage', '--no-logging', '--do-not-cache-result',
                '--filter', 'testProfileDesignation|testAdministrator(Contention|TransactionBoundary|AuditRollback)|testControlPlaneAdministrator(Handoff|Restore|DisabledRestore)',
                'tests/unit/P0MembershipMutationReviewTest.php']
+    if sys.argv[1:] == ['--clinical-files']:
+        command = command[:command.index('--filter')] + ['tests/unit/ClinicalFileAuthorizationTest.php']
     # Keep descendants inside the run's own process group, including on a PHPUnit timeout.
     with subprocess.Popen(command, cwd=isolate.repo, env=env, start_new_session=True) as suite:
         try:
