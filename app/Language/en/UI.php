@@ -937,6 +937,7 @@ return [
     'checkoutRecordPayment' => 'Record payment',
     'checkoutMixedCurrencies' => 'Open charges use different currencies. Review and invoice them separately in Finance.',
     'checkoutContextualLinkNote' => 'Clinical records are matched by patient and visit date. Confirm they belong to this appointment.',
+    'checkoutReviewRequired' => 'Review the visit before completing it. Acknowledge any open items and give a reason (10–500 characters).',
     'checkoutCompletionNeedsReview' => 'Review these items before completing the visit',
     'checkoutCompletionAcknowledge' => 'Complete the visit with these items intentionally left open.',
     'checkoutCompletionReason' => 'Reason for completing now',

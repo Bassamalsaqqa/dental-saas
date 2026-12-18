@@ -27,6 +27,11 @@ class TestableAppointment extends Appointment
     public ?array $mockCompletionDecision = null;
     public ?\Throwable $mockCompletionException = null;
 
+    protected function canViewCheckoutFinance(): bool
+    {
+        return false;
+    }
+
     protected function assessCheckoutCompletion(int $clinicId, int $id): array
     {
         return $this->mockAssessment ?? parent::assessCheckoutCompletion($clinicId, $id);
@@ -500,7 +505,8 @@ final class AppointmentTransitionTest extends CIUnitTestCase
 
         $this->assertFalse($body['success']);
         $this->assertTrue($body['requires_override']);
-        $this->assertSame(['balance_due'], $body['checkout_issues']);
+        $this->assertSame([], $body['checkout_issues']);
+        $this->assertSame(lang('UI.checkoutReviewRequired'), $body['message']);
         $this->assertTrue($this->mockDb->transRolledBack);
     }
 

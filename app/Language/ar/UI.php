@@ -1044,6 +1044,7 @@ return [
     'checkoutRecordPayment' => 'تسجيل دفعة',
     'checkoutMixedCurrencies' => 'تستخدم المطالبات المفتوحة عملات مختلفة. راجعها وأنشئ فواتيرها بشكل منفصل في المالية.',
     'checkoutContextualLinkNote' => 'تمت مطابقة السجلات السريرية حسب المريض وتاريخ الزيارة. تأكد من أنها تخص هذا الموعد.',
+    'checkoutReviewRequired' => 'راجع الزيارة قبل إنهائها. أكّد اطلاعك على البنود المفتوحة واكتب السبب (من 10 إلى 500 حرف).',
     'checkoutCompletionNeedsReview' => 'راجع هذه البنود قبل إنهاء الزيارة',
     'checkoutCompletionAcknowledge' => 'إنهاء الزيارة مع إبقاء هذه البنود مفتوحة بشكل مقصود.',
     'checkoutCompletionReason' => 'سبب إنهاء الزيارة الآن',

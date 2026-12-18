@@ -481,16 +481,19 @@ class Appointment extends BaseController
             $linkedExaminations
         )));
 
-        $liquidityOptions = [
-            'safe_cash' => 'Safe Cash',
-            'bank' => 'Bank',
-            'undeposited_checks' => 'Checks on Hand',
-        ];
-        foreach ($liquidityOptions as $key => $fallback) {
-            $translated = lang('Finance.liquidityAccount.' . $key);
-            $liquidityOptions[$key] = is_string($translated) && $translated !== 'Finance.liquidityAccount.' . $key
-                ? $translated
-                : $fallback;
+        $canViewFinance = $this->canViewCheckoutFinance();
+        $presentation = ['clinical_state' => $checkout['clinical_state']];
+        if ($canViewFinance) {
+            $presentation += array_intersect_key($checkout, array_flip([
+                'billing_state', 'settlement_state', 'has_mixed_invoiceable_currencies',
+            ]));
+        }
+        if (has_permission('finance', 'create')) {
+            $quote = \App\Services\ClinicalChargeLineService::invoiceQuote($checkout['invoiceable_charge_lines']);
+            if ($quote) {
+                $presentation['quote'] = $quote;
+                $presentation['invoiceable_charge_line_ids'] = $checkout['invoiceable_charge_line_ids'];
+            }
         }
 
         $inventoryItems = (new InventoryModel())->where('status', 'active')
@@ -534,13 +537,12 @@ class Appointment extends BaseController
             'appointment_linked_treatments' => $linkedTreatments,
             'deletion_protected' => $linkedExaminations || $linkedTreatments
                 || (new \App\Services\AppointmentEffectiveSchedule($this->db))->deletionProtected((int) $clinicId, (int) $id),
-            'appointment_checkout' => $checkout,
-            'appointment_checkout_completion' => $checkoutCompletion,
-            'appointment_money_summary' => $checkout['summary'],
-            'appointment_invoiceable_charge_lines' => $checkout['invoiceable_charge_lines'],
-            'appointment_finance_base_currency' => settings()->get('currency', 'ILS'),
-            'appointment_finance_currency_options' => ['ILS', 'USD', 'JOD', 'EUR', 'GBP'],
-            'appointment_finance_liquidity_options' => $liquidityOptions,
+            'appointment_checkout' => $presentation,
+            'appointment_checkout_completion' => [
+                'requires_override' => $checkoutCompletion['requires_override'],
+                'issue_codes' => $canViewFinance ? $checkoutCompletion['issue_codes'] : [],
+            ],
+            'appointment_money_summary' => $canViewFinance ? $checkout['summary'] : [],
             'treatment_types' => TreatmentCatalog::forSelection(),
             'inventory_items' => $inventoryItems,
             'clinic_providers' => (new ClinicUserModel())->getActiveUserDirectoryByClinic((int) $clinicId),
@@ -953,16 +955,19 @@ class Appointment extends BaseController
                     );
                 } catch (\DomainException $e) {
                     $db->transRollback();
+                    $canViewFinance = $this->canViewCheckoutFinance();
+                    $issues = $canViewFinance ? $assessment['issue_codes'] : [];
+                    $message = $canViewFinance ? $e->getMessage() : lang('UI.checkoutReviewRequired');
                     if (!$this->request->isAJAX()) {
                         return redirect()->back()
                             ->withInput()
-                            ->with('checkout_completion_issues', $assessment['issue_codes'])
-                            ->with('error', $e->getMessage());
+                            ->with('checkout_completion_issues', $issues)
+                            ->with('error', $message);
                     }
                     return $this->response->setStatusCode(422)->setJSON([
                         'success' => false,
-                        'message' => $e->getMessage(),
-                        'checkout_issues' => $assessment['issue_codes'],
+                        'message' => $message,
+                        'checkout_issues' => $issues,
                         'requires_override' => true,
                         'csrf_token' => csrf_hash(),
                     ]);
@@ -1351,6 +1356,11 @@ class Appointment extends BaseController
                 'events' => []
             ]);
         }
+    }
+
+    protected function canViewCheckoutFinance(): bool
+    {
+        return has_permission('finance', 'view');
     }
 
     protected function assessCheckoutCompletion(int $clinicId, int $id): array
