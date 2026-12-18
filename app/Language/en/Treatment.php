@@ -144,6 +144,7 @@ return [
     'no_id' => 'No ID',
     'no_cost' => 'No cost',
     'em_dash' => '—',
+    'invoiced_charge' => 'Invoiced charge',
     'capture_patient_charge' => 'Capture Patient Charge',
     'capture_patient_charge_hint' => 'Optional: link this treatment to the patient money trail.',
     'charge_procedure_name' => 'Charge Label',

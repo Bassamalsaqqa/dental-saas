@@ -3117,6 +3117,40 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         return (int) $this->db->insertID();
     }
 
+    public function testInvoicedTreatmentEditKeepsChargeReadOnly(): void
+    {
+        $this->grantClinicalEdit();
+        $probe = \Config\Database::connect('tests',false);
+        [$invoice] = $this->siblingPayouts();
+        $id = $this->legacyTreatment();
+        $this->db->table('treatments')->where('id',$id)->update(['start_date'=>date('Y-m-d'),'estimated_duration'=>30]);
+        $this->db->table('clinical_charge_lines')->insert(['clinic_id'=>$this->clinic,'patient_id'=>$this->patient,
+            'treatment_id'=>$id,'procedure_name'=>'Synthetic charge','currency'=>'ILS','net_production_amount'=>100,
+            'finance_id'=>$invoice['id'],'charge_date'=>date('Y-m-d'),'status'=>'invoiced','source_entity_type'=>'treatment']);
+        $before = $this->stockEvidence($probe);
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            service('language')->setLocale($locale);
+            $result = $this->withSession(session()->get())->get("/treatment/$id/edit");
+            $result->assertOK();
+            $html = $result->getBody();
+            self::assertStringContainsString(lang('Treatment.invoiced_charge',[],$locale),html_entity_decode($html));
+            self::assertStringContainsString('Synthetic charge',$html);
+            self::assertStringNotContainsString('name="charge_', $html);
+            $post = ['description'=>"Unrelated description $locale",'patient_id'=>$this->patient,
+                'treatment_type'=>'comprehensive_oral_evaluation','start_date'=>date('Y-m-d'),'estimated_duration'=>30];
+            $this->postFinance("/treatment/$id/update",$post)->assertRedirect();
+            $saved = $this->stockEvidence($probe);
+            self::assertSame($post['description'],$saved['treatments'][0]['treatment_description']);
+            self::assertSame($before['clinical_charge_lines'],$saved['clinical_charge_lines']);
+            self::assertSame($before['finances'],$saved['finances']);
+            $forged = ['description'=>'Must roll back','charge_enabled'=>'1','charge_quantity'=>'1',
+                'charge_unit_price'=>'20','charge_currency'=>'ILS'] + $post;
+            $this->postFinance("/treatment/$id/update",$forged)->assertRedirect();
+            self::assertSame($saved,$this->stockEvidence($probe));
+        }
+    }
+
     public function testLegacyTreatmentPatientFollowsBilledAndUsageEvidence(): void
     {
         $this->grantClinicalEdit();

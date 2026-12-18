@@ -1,6 +1,14 @@
 <?php
 $validation = $validation ?? null;
 $chargeLine = $charge_line ?? null;
+if (($chargeLine['status'] ?? '') === 'invoiced' || !empty($chargeLine['finance_id'])): ?>
+    <header class="clinical-details-heading">
+        <div>
+            <h2><?= esc(lang('Treatment.invoiced_charge')) ?></h2>
+            <p><?= esc($chargeLine['procedure_name'] ?? '') ?> · <bdi><?= esc($chargeLine['net_production_amount'] ?? '—') ?> <?= esc($chargeLine['currency'] ?? '') ?></bdi></p>
+        </div>
+    </header>
+<?php return; endif;
 $idPrefix = preg_replace('/[^a-zA-Z0-9_\\-]/', '', (string) ($id_prefix ?? 'treatment_charge'));
 $inputClass = $input_class ?? '';
 $chargeEnabled = old('charge_enabled') || (!empty($chargeLine) && ($chargeLine['status'] ?? '') !== 'voided');
