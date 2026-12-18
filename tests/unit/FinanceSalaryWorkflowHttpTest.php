@@ -3307,6 +3307,67 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $probe->close();
     }
 
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    #[\PHPUnit\Framework\Attributes\TestWith(['en'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['ar'])]
+    public function testWorkspaceChargeEligibilityAndOrdering(string $locale): void
+    {
+        [$invoice] = $this->siblingPayouts();
+        [$id,$linked] = $this->chargeFixture('completed',(int)$invoice['id'],false);
+        $today = date('Y-m-d');
+        $db = $this->db;
+        $base = $db->table('clinical_charge_lines')->where('id',$linked)->get()->getRowArray();
+        unset($base['id']);
+        $charge = function (string $status, ?int $finance, int $amount, ?int $target = null) use ($base,$db,$today): array {
+            $target ??= $this->legacyTreatment();
+            $db->table('treatments')->where('id',$target)->update(['start_date'=>$today]);
+            self::assertTrue($db->table('clinical_charge_lines')->insert([
+                'status'=>$status,'finance_id'=>$finance,'treatment_id'=>$target,'source_entity_id'=>$target,
+                'net_production_amount'=>$amount,
+            ] + $base));
+            return [$target,(int)$db->insertID()];
+        };
+        $charge('invoiced',null,20);
+        $charge('completed',null,0);
+        $charge('invoiced',(int)$invoice['id'],40);
+        [$mixed,$open] = $charge('accepted',null,30,$id);
+        [$other,$second] = $charge('completed',null,10);
+        $charge('voided',(int)$invoice['id'],90,$mixed);
+        [$reverse] = $charge('planned',null,70);
+        $charge('completed',(int)$invoice['id'],60,$reverse);
+        $probe = \Config\Database::connect('tests',false);
+        $before = $this->stockEvidence($probe);
+        $history = new \App\Services\PatientWorkspaceHistoryService($probe,true);
+        $billing = $history->summary($this->clinic,$this->patient,$today)['clinical_billing'];
+        // The fixture's separate planned sibling contributes 100, the manual neighbor contributes nothing.
+        self::assertSame(3,$billing['open_count']);
+        self::assertSame(140.0,$billing['open_amount']);
+        self::assertSame(1,$billing['paid_count'] + $billing['unpaid_count']);
+        self::assertSame(160.0,$history->sameDay($this->clinic,$this->patient,[$today])[$today]['captured_amount']);
+        $keys = $history->keys($this->clinic,$this->patient,100,null,false,false,[],'treatment')['items'];
+        $positions = array_flip(array_column($keys,'id'));
+        self::assertLessThan($positions[$mixed],$positions[$other]);
+        $restricted = new \App\Services\PatientWorkspaceHistoryService($probe,false);
+        self::assertSame(0,$restricted->summary($this->clinic,$this->patient,$today)['clinical_billing']['open_count']);
+        self::assertArrayNotHasKey('clinical_charge_line_id',$restricted->clinicalRows($this->clinic,$this->patient,$keys)['treatments'][0]);
+        $this->login($locale);
+        service('language')->setLocale($locale);
+        $response = $this->withSession(session()->get())->get('/patient/'.$this->patient);
+        $response->assertOK();
+        $html = html_entity_decode($response->getBody());
+        preg_match_all('/data-patient-charge-line-open data-charge-line-id="(\d+)"/',$html,$matches);
+        self::assertCount(3,$matches[1]);
+        self::assertContains((string)$open,$matches[1]);
+        self::assertContains((string)$second,$matches[1]);
+        self::assertStringContainsString($invoice['transaction_id'],$html);
+        $ready = lang('UI.patientReadyToBill',[],$locale);
+        self::assertSame(3,substr_count($html,"<span>$ready</span>"));
+        self::assertSame(3,substr_count($html,"<small>$ready</small>"));
+        self::assertSame($before,$this->stockEvidence($probe));
+        $probe->close();
+    }
+
     public function testOpenTreatmentChargeEditRepeatAndVoid(): void
     {
         $this->grantClinicalEdit();

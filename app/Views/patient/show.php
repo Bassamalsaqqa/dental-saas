@@ -286,12 +286,18 @@ $treatmentBillingMeta = static function (array $treatmentRow) use ($financeStatu
             'paid_text' => '',
             'balance_amount' => 0.0,
             'balance_text' => '',
+            'is_open' => false,
             'is_billed' => false,
             'is_paid' => false,
             'has_balance' => false,
         ];
     }
 
+    $isOpen = $amount > 0 && array_key_exists('clinical_charge_finance_id', $treatmentRow)
+        && \App\Models\ClinicalChargeLineModel::isOpen([
+            'status' => $treatmentRow['clinical_charge_status'] ?? null,
+            'finance_id' => $treatmentRow['clinical_charge_finance_id'],
+        ]);
     $isBilled = $status === 'invoiced' && $financeId > 0;
     $isPaid = $isBilled && $invoiceBalance <= 0.009 && in_array($invoiceStatus, ['paid', 'partial', 'pending', 'overdue'], true);
     $hasBalance = $isBilled && $invoiceBalance > 0.009;
@@ -307,7 +313,9 @@ $treatmentBillingMeta = static function (array $treatmentRow) use ($financeStatu
         'amount_text' => trim(($currency !== '' ? $currency . ' ' : '') . number_format($amount, 2)),
         'amount_raw' => $amount,
         'charge_line_id' => $chargeId,
-        'status_text' => $isBilled ? lang('UI.patientBilled') : lang('UI.patientReadyToBill'),
+        'is_open' => $isOpen,
+        'status_text' => $isOpen ? lang('UI.patientReadyToBill')
+            : ($financeId > 0 || $status === 'invoiced' ? lang('UI.patientBilled') : lang('UI.patientNotBilledYet')),
         'status_class' => $isBilled ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700',
         'finance_id' => $financeId,
         'invoice_number' => $invoiceNumber,

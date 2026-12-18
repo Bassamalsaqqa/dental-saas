@@ -218,7 +218,14 @@ final class PatientWorkspaceHistoryService
             $active->where('p.deleted_at', null);
         }
         $activeCount = $active->countAllResults();
-        $row = !$this->includeFinance ? [] : $this->clinicalQuery($clinicId, $patientId, 'treatment', "SUM(CASE WHEN NOT(COALESCE(ccl.status,'')='invoiced' AND COALESCE(ccl.finance_id,0)>0) AND ccl.net_production_amount>0 THEN 1 ELSE 0 END) AS open_count,SUM(CASE WHEN NOT(COALESCE(ccl.status,'')='invoiced' AND COALESCE(ccl.finance_id,0)>0) AND ccl.net_production_amount>0 THEN ccl.net_production_amount ELSE 0 END) AS open_amount,SUM(CASE WHEN ccl.status='invoiced' AND ccl.finance_id>0 AND COALESCE(f.balance_due,0)>0.009 THEN 1 ELSE 0 END) AS unpaid_count,SUM(CASE WHEN ccl.status='invoiced' AND ccl.finance_id>0 AND COALESCE(f.balance_due,0)<=0.009 THEN 1 ELSE 0 END) AS paid_count")->get()->getRowArray();
+        $statuses = implode(',', array_map($this->db->escape(...), \App\Models\ClinicalChargeLineModel::OPEN_STATUSES));
+        $open = "ccl.status IN ($statuses) AND ccl.finance_id IS NULL AND ccl.net_production_amount > 0";
+        $row = !$this->includeFinance ? [] : $this->clinicalQuery($clinicId, $patientId, 'treatment', "
+            SUM(CASE WHEN $open THEN 1 ELSE 0 END) AS open_count,
+            SUM(CASE WHEN $open THEN ccl.net_production_amount ELSE 0 END) AS open_amount,
+            SUM(CASE WHEN ccl.status='invoiced' AND ccl.finance_id>0 AND COALESCE(f.balance_due,0)>0.009 THEN 1 ELSE 0 END) AS unpaid_count,
+            SUM(CASE WHEN ccl.status='invoiced' AND ccl.finance_id>0 AND COALESCE(f.balance_due,0)<=0.009 THEN 1 ELSE 0 END) AS paid_count
+        ")->get()->getRowArray();
         return ['counts' => $counts,'latest' => $latest,'next_appointment' => $next,'active_treatments' => $activeCount,'clinical_billing' => ['open_count' => (int)($row['open_count'] ?? 0),'open_amount' => (float)($row['open_amount'] ?? 0),'paid_count' => (int)($row['paid_count'] ?? 0),'unpaid_count' => (int)($row['unpaid_count'] ?? 0)]];
     }
 

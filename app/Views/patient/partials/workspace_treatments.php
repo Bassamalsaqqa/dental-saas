@@ -45,9 +45,8 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
                                             $billTreatmentFromPatientUrl = '';
                                             if (
                                                 $v4Can('finance', 'create')
-                                                && !$rowBilling['is_billed']
+                                                && $canViewFinance && $rowBilling['is_open']
                                                 && (int) ($rowBilling['charge_line_id'] ?? 0) > 0
-                                                && (float) ($rowBilling['amount_raw'] ?? 0) > 0
                                             ) {
                                                 $billTreatmentFromPatientUrl = workflow_context_url(
                                                     'finance/create?' . http_build_query([
