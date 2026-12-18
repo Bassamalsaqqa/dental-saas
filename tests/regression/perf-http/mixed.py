@@ -46,3 +46,11 @@ def check(client, origin, unique):
     client.mixed(start=-1)
     for term in ('partner00000','Partner00001 Clinical','Partner00001 Supplier','ForeignSentinel'):
         client.mixed(search=term)
+
+
+def check_history(timeline):
+    # Newest first, the payout and its invoice occupy two of the 100 slots.
+    nodes = timeline.split('class="patient-timeline-node"')[1:]
+    assert 'Partner00000 Clinical' in nodes[0] and 'PERF0I0' in nodes[0]
+    assert all('/finance/' in node for node in nodes[:2])
+    assert all('VisitPerf' in node for node in nodes[2:])

@@ -133,9 +133,14 @@ class Client:
             assert 'Focus0' in body
             timeline = body.split('id="timeline-content"',1)[1].split('</ul>',1)[0]
             actual = list(map(int,re.findall(r'VisitPerf(\d+)', timeline)))
-            assert actual == list(range(offset,min(offset+100,self.fixture['visits'])))
+            limit = 100
+            if self.env.get('PERF_WORKLOAD') == 'mixed-v1':
+                assert route == 'patient' and offset == 0
+                mixed.check_history(timeline)
+                limit -= 2
+            assert actual == list(range(offset,min(offset+limit,self.fixture['visits'])))
             match = re.search(r'history_before=([A-Za-z0-9_-]+)', timeline)
-            assert bool(match) == (offset+100 < self.fixture['visits'])
+            assert bool(match) == (offset+limit < self.fixture['visits'])
             if match and route == 'timeline' and offset >= 0 and self.checking:
                 self.probe(route, offset+100, '&history_before='+match[1])
         return dict(stats, ok=True)

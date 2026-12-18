@@ -35,3 +35,13 @@ class MixedTest(unittest.TestCase):
         snapshot['counts']['finance_payments'][1] = 1
         with self.assertRaises(AssertionError):
             collect.validate_snapshot(snapshot,100,True)
+
+    def test_history(self):
+        node = 'class="patient-timeline-node"'
+        payout = node+'/finance/7 Partner00000 Clinical PERF0I0'
+        invoice = node+'/finance/7'
+        visits = node+'VisitPerf0'
+        mixed.check_history(payout+invoice+visits)
+        for bad in (invoice+payout+visits,payout+visits,payout+invoice+invoice+visits):
+            with self.assertRaises(AssertionError):
+                mixed.check_history(bad)
