@@ -236,7 +236,7 @@ class Examination extends BaseController
                     return $this->activityLogger->logExaminationActivity(
                         'create',
                         $examinationId,
-                        "New {$examinationData['examination_type']} examination created for {$patientName} - Chief Complaint: " . substr($examinationData['chief_complaint'], 0, 50) . "..."
+                        "New {$examinationData['examination_type']} examination created for {$patientName} - Chief Complaint: " . mb_substr($examinationData['chief_complaint'], 0, 50, 'UTF-8') . "..."
                     );
                 }
             );

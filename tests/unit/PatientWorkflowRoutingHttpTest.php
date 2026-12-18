@@ -616,7 +616,7 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         $this->grantPermission('examinations','create');
         $this->login();
         $data = ['patient_id'=>(string)$this->patient,'examination_date'=>'2026-12-01',
-            'examination_type'=>'initial','chief_complaint'=>'Synthetic examination','treating_user_id'=>(string)$this->providers[0]];
+            'examination_type'=>'initial','chief_complaint'=>'A'.str_repeat('أ', 55),'treating_user_id'=>(string)$this->providers[0]];
         $this->postWithCsrf('/examination/store', $data)->assertRedirect();
         $rows = fn() => $this->db->table('examinations')->where('clinic_id', $this->clinic)->get()->getResultArray();
         $before = $rows();
