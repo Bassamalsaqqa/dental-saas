@@ -89,7 +89,7 @@ final class OfflineChannel
 
 final class OfflineDispatchSql extends CIUnitTestCase
 {
-    public function testRevisionAndLateOptout(): void
+    public static function installDoubles(): void
     {
         self::assertSame('1', getenv('OFFLINE_DISPATCH'));
         verifyProviderCopy();
@@ -102,7 +102,58 @@ final class OfflineDispatchSql extends CIUnitTestCase
             self::assertTrue(class_alias($fake, $target));
             self::assertSame($fake, (new ReflectionClass($target))->getName());
         }
+    }
 
+    private static function contend($db, $reader, string $provider, string $status, string $table, Closure $inspect): void
+    {
+        $id = static fn($conn) => (int) $conn->query('SELECT CONNECTION_ID() id')->getRow('id');
+        $blocker = $id($db);
+        $observer = $id($reader);
+        self::assertNotSame($blocker, $observer);
+        self::assertSame(1, $db->transDepth);
+        $process = proc_open([PHP_BINARY, __DIR__ . '/receipt-waiter.php'],
+            [['pipe', 'r'], ['pipe', 'w'], STDERR], $pipes, ROOTPATH);
+        self::assertIsResource($process);
+        try {
+            fwrite($pipes[0], json_encode([$provider, $status]) . PHP_EOL);
+            fclose($pipes[0]);
+            stream_set_timeout($pipes[1], 8);
+            $waiter = (int) fgets($pipes[1]);
+            self::assertGreaterThan(0, $waiter);
+            self::assertNotContains($waiter, [$observer, $blocker]);
+            $deadline = hrtime(true) + 5_000_000_000;
+            do {
+                // Return only the match flag. Never include the SQL payload in diagnostics.
+                $waiting = $reader->query('SELECT r.trx_query LIKE ? AS matched
+                    FROM information_schema.INNODB_LOCK_WAITS w
+                    JOIN information_schema.INNODB_TRX r ON r.trx_id = w.requesting_trx_id
+                    JOIN information_schema.INNODB_TRX b ON b.trx_id = w.blocking_trx_id
+                    WHERE r.trx_mysql_thread_id = ? AND b.trx_mysql_thread_id = ?',
+                    ["UPDATE `$table`%", $waiter, $blocker])->getRow('matched');
+                if ($waiting !== null) {
+                    break;
+                }
+                usleep(150000);
+            } while (hrtime(true) < $deadline);
+            self::assertSame(1, (int) $waiting);
+            $inspect();
+            self::assertTrue($db->transCommit());
+            self::assertSame([$waiter, true, 0, true, 0], json_decode((string) fgets($pipes[1]), true));
+            self::assertSame($observer, $id($reader));
+            self::assertSame($blocker, $id($db));
+        } finally {
+            if ($db->transDepth) {
+                $db->transRollback();
+            }
+            fclose($pipes[1]);
+            $exit = proc_close($process);
+        }
+        self::assertSame(0, $exit);
+    }
+
+    public function testRevisionAndLateOptout(): void
+    {
+        self::installDoubles();
         $db = Config\Database::connect();
         $server = $db->query('SELECT VERSION() AS version, @@port AS port')->getRowArray();
         fwrite(STDERR, sprintf("Verified disposable server %s on loopback port %d\n", $server['version'], $server['port']));
@@ -378,7 +429,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
             self::assertSame(1, (int) $row['clinic_id']);
             return $row;
         };
-        $deny = static function (array $parent, int $clinic, string $exception) use ($service, $actor, $db, $usage, $ledger): void {
+        $deny = static function (array $parent, int $clinic, string $exception, ?string $reason = null) use ($service, $actor, $db, $usage, $ledger): void {
             $state = static fn() => [$ledger($parent), $usage(1), $usage($clinic), RecordingTransport::$calls,
                 $db->table('notifications')->countAllResults(), $db->table('notification_attempts')->countAllResults()];
             $initial = $state();
@@ -389,6 +440,9 @@ final class OfflineDispatchSql extends CIUnitTestCase
                 $denial = $error;
             }
             self::assertInstanceOf($exception, $denial);
+            if ($reason !== null) {
+                self::assertSame($reason, $denial->getMessage());
+            }
             self::assertSame($initial, $state());
         };
         self::assertCount(1, $usage(1));
@@ -716,6 +770,89 @@ final class OfflineDispatchSql extends CIUnitTestCase
             self::assertSame(['read', 'read'], [$result[0]['status'], $result[1][0]['status']]);
             self::assertCount(1, $result[1]);
             $deny($receipts['read'], 1, RuntimeException::class);
+        }
+        $reader = Config\Database::connect('tests', false);
+        $db->query('SET SESSION innodb_lock_wait_timeout = 12');
+        $observe = static function () use ($reader, $read): array {
+            $parent = $reader->table('notifications')->where('id', $read[0]['id'])->get()->getRowArray();
+            $rows = $reader->table('notification_attempts')->where('notification_id', $read[0]['id'])->get()->getResultArray();
+            self::assertCount(1, $rows);
+            self::assertSame($read[1][0]['id'], $rows[0]['id']);
+            return [$parent['status'], $rows[0]['status'], $parent['locked_by'], $parent['locked_at']];
+        };
+        // Digest complete ordered rows, including unscoped audit entries, without printing them.
+        $snapshot = static fn() => array_map(static fn($table) => hash('sha256', serialize(
+            $reader->table($table)->orderBy('id')->get()->getResultArray()
+        )), ['activity_logs', 'job_audits', 'whatsapp_delivery_events', 'plan_usage']);
+        $counts = static fn() => [$reader->table('notifications')->countAllResults(),
+            $reader->table('notification_attempts')->countAllResults()];
+        $initialCounts = $counts();
+        $baseline = $snapshot();
+        $reset = static function (array $parent) use ($db, $read): void {
+            self::assertTrue($db->table('notifications')->where('id', $read[0]['id'])->update($parent));
+            self::assertTrue($db->table('notification_attempts')->where('id', $read[1][0]['id'])->update([
+                'status' => 'sent', 'error_code' => null, 'error_message' => null,
+            ]));
+        };
+        $verify = static function () use ($deny, $receipts, $observe, $snapshot, $baseline, $calls, $counts, $initialCounts): void {
+            self::assertSame(['read', 'read', null, null], $observe());
+            $deny($receipts['read'], 1, RuntimeException::class, 'Cannot retry notification with status: read');
+            self::assertSame($initialCounts, $counts());
+            self::assertSame($baseline, $snapshot());
+            self::assertSame($calls, RecordingTransport::$calls);
+        };
+        try {
+            // Positive control. Holding the parent alone must allow a genuine failure to finish.
+            $reset($released);
+            self::assertTrue($db->transBegin());
+            $db->query('SELECT id FROM notifications WHERE clinic_id = 1 AND id = ? FOR UPDATE', [$read[0]['id']]);
+            self::contend($db, $reader, $provider, 'failed', 'notifications',
+                static fn() => self::assertSame(['sent', 'failed_permanent', null, null], $observe()));
+            self::assertSame(['failed', 'failed_permanent', null, null], $observe());
+            self::assertSame($baseline, $snapshot());
+            self::assertTrue($db->table('notifications')->where('id', $read[0]['id'])->update([
+                'failure_reason' => $read[0]['failure_reason'],
+            ]));
+
+            // A failure sees sent, then waits on the read attempt. Keep the parent write paused
+            // until the failure has finished, so a transient downgrade cannot hide behind repair.
+            $reset($released);
+            self::assertTrue($db->transBegin());
+            $model->pause = true;
+            $advance = new Fiber(static fn() => $callback($provider, 'read'));
+            self::assertSame('parent', $advance->start());
+            self::contend($db, $reader, $provider, 'failed', 'notification_attempts',
+                static fn() => self::assertSame(['sent', 'sent', null, null], $observe()));
+            self::assertSame(['sent', 'read', null, null], $observe());
+            $advance->resume();
+            self::assertTrue($advance->getReturn());
+            $verify();
+
+            // Failure has committed only its attempt. Read must survive an in-flight release
+            // after observing the original claim, and the delayed failure must stay harmless.
+            $reset($claim);
+            $attempts->pauseBefore = false;
+            $late = new Fiber(static fn() => (new ReflectionMethod($failureHook, 'processStatusEvent'))
+                ->invoke($failureHook, ['payload' => [
+                    'metadata' => ['phone_number_id' => 'offline-channel'],
+                    'status' => ['id' => $provider, 'status' => 'undelivered'],
+                ]]));
+            self::assertSame('after', $late->start());
+            self::assertSame(1, $attempts->changed);
+            self::assertTrue($db->transBegin());
+            self::assertTrue($db->table('notifications')->where('id', $read[0]['id'])->update($released));
+            self::assertSame(1, $db->affectedRows());
+            self::contend($db, $reader, $provider, 'read', 'notifications',
+                static fn() => self::assertSame(['processing', 'read', $claim['locked_by'], $claim['locked_at']], $observe()));
+            self::assertSame(['read', 'read', null, null], $observe());
+            $late->resume();
+            self::assertTrue($late->getReturn());
+            $verify();
+        } finally {
+            if ($db->transDepth) {
+                $db->transRollback();
+            }
+            $reader->close();
         }
         // Restore the synthetic receipt for the independent stale recovery checks.
         self::assertTrue($db->table('notification_attempts')->where('id', $read[1][0]['id'])->update([
