@@ -4536,8 +4536,12 @@ class Finance extends BaseController
             $input['status'] ?? '', $input['ids'] ?? '', $input['export_request']]));
         // Session locking serializes retries. Never retry an ambiguous storage failure.
         $claims = session()->get('finance_exports') ?? [];
-        if (isset($claims[$identity])) {
-            return $claims[$identity] ? redirect()->to(base_url('file/download/' . $claims[$identity]))
+        if (array_key_exists($identity, $claims)) {
+            $claim = $claims[$identity];
+            if ($claim === 'denied') {
+                throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            }
+            return is_int($claim) && $claim > 0 ? redirect()->to(base_url('file/download/' . $claim))
                 : $this->response->setStatusCode(409)->setBody(lang('Finance.exportFailed'));
         }
 
@@ -4572,12 +4576,12 @@ class Finance extends BaseController
             session()->set('finance_exports', $claims);
             return redirect()->to(base_url('file/download/' . $file['id']));
         } catch (\CodeIgniter\Exceptions\PageNotFoundException $denied) {
-            unset($claims[$identity]);
+            $claims[$identity] = 'denied';
             session()->set('finance_exports', $claims);
-            throw $denied;
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         } catch (\Throwable) {
             log_message('error', 'FINANCE_EXPORT_FAILED');
-            return redirect()->to(base_url('finance'))->with('error', lang('Finance.exportFailed'));
+            return $this->response->setStatusCode(409)->setBody(lang('Finance.exportFailed'));
         }
     }
 

@@ -337,6 +337,105 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($closed ? 0.0 : 1.0, (float) $this->db->table('finances')->where('id', $id)->get()->getRow('balance_due'));
     }
 
+    private function renderedExport(string $html): array
+    {
+        $dom = new \DOMDocument();
+        $dom->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new \DOMXPath($dom);
+        $forms = $xpath->query('//form[@method="post" and @action="'.base_url('finance/export').'"]');
+        self::assertCount(1, $forms);
+        $fields = [];
+        foreach ($xpath->query('.//input[@type="hidden"]', $forms->item(0)) as $input) {
+            $key = $input->getAttribute('name');
+            self::assertArrayNotHasKey($key, $fields);
+            $fields[$key] = $input->getAttribute('value');
+        }
+        self::assertNotEmpty($fields[csrf_token()]);
+        self::assertMatchesRegularExpression('/^[a-f0-9]{32}$/D', $fields['export_request']);
+        return $fields;
+    }
+
+    private function submitExport(array $fields)
+    {
+        // CI randomizes each hidden token. Its underlying cookie stays stable for this session.
+        $cookie = (new \ReflectionProperty(service('security'), 'cookie'))->getValue(service('security'));
+        try {
+            return $this->withSession(session()->get())->withHeaders([
+                'Cookie'=>$cookie->getName().'='.$cookie->getValue(),
+                'Content-Type'=>'application/x-www-form-urlencoded',
+            ])->withBody(http_build_query($fields))->post('/finance/export', $fields);
+        } finally {
+            $this->withBody('')->withHeaders([]);
+        }
+    }
+
+    public function testFinanceCsvNativeDenialReplay(): void
+    {
+        $limits = function (int $monthly, float $gb): void {
+            $this->db->table('plans')->where('id',$this->plan)->update([
+                'features_json'=>'{"finance_reports":{"enabled":true},"exports":{"enabled":true}}',
+                'limits_json'=>json_encode(['exports'=>$monthly,'storage_gb'=>$gb]),
+            ]);
+        };
+        $limits(5, 1);
+        $permission = $this->db->table('permissions')->where(['module'=>'finance','action'=>'export'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        $this->login('ar');
+        $query = ['start_date'=>'2026-11-01','end_date'=>'2026-11-02','event_q'=>'A+B & "س" <x> = %20','event_direction'=>'out'];
+        $form = function () use ($query): array {
+            $page = $this->withSession(session()->get())->get('/finance/reports?'.http_build_query($query));
+            $page->assertOK();
+            $fields = $this->renderedExport($page->response()->getBody());
+            foreach ($query as $key=>$value) self::assertSame($value, $fields[$key]);
+            return $fields;
+        };
+        $usage = fn() => (int) $this->db->table('plan_usage')->where([
+            'clinic_id'=>$this->clinic,'metric_key'=>'exports',
+        ])->get()->getRow('metric_value');
+        $blocked = $form();
+        $path = WRITEPATH.'uploads/clinic_'.$this->clinic;
+        self::assertFileDoesNotExist($path);
+        $sentinel = fopen($path, 'xb');
+        self::assertIsResource($sentinel);
+        fclose($sentinel);
+        try {
+            $this->submitExport($blocked)->assertStatus(409);
+        } finally {
+            unlink($path);
+        }
+        $failedUsage = $usage();
+        $failed = $this->invoiceSnapshot();
+        $this->submitExport($blocked)->assertStatus(409);
+        self::assertSame($failed, $this->invoiceSnapshot());
+        $first = $form();
+        $this->submitExport($first)->assertRedirect();
+        $saved = $this->invoiceSnapshot();
+        self::assertCount(1, $saved['file_attachments']);
+        $this->submitExport($first)->assertRedirectTo(base_url('file/download/'.$saved['file_attachments'][0]['id']));
+        self::assertSame($saved, $this->invoiceSnapshot());
+        $this->submitExport($form())->assertRedirect();
+        $prior = $this->invoiceSnapshot();
+        self::assertCount(2, $prior['files']);
+        self::assertSame(2 + $failedUsage, $usage());
+        foreach ([[5,1/1073741824],[3 + $failedUsage,1]] as [$monthly,$gb]) {
+            $limits($monthly, $gb);
+            $fields = $form();
+            foreach ([1,2] as $attempt) {
+                try {
+                    $this->submitExport($fields)->assertStatus(404);
+                } catch (\CodeIgniter\Exceptions\PageNotFoundException $error) {
+                    self::assertSame(404, $error->getCode());
+                }
+                self::assertSame(3 + $failedUsage, $usage());
+                $state = $this->invoiceSnapshot();
+                self::assertSame($prior['files'], $state['files']);
+                self::assertSame($prior['file_attachments'], $state['file_attachments']);
+                if ($attempt === 1) $denied = $state;
+                else self::assertSame($denied, $state);
+            }
+        }
+    }
+
     public function testFinanceCsvRoutesMatchEveryAnalysisPageAndReplay(): void
     {
         $this->db->table('plans')->where('id', $this->plan)->update([
@@ -422,8 +521,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                     array_push($seen, ...$matches[1]);
                 }
                 self::assertSame($references, $seen);
-                $params['export_request'] = $key[1];
-                $response = $this->postFinance($url, $params);
+                $params = $this->renderedExport($result->response()->getBody());
+                self::assertSame($direction, $params['event_direction']);
+                $response = $this->submitExport($params);
                 $after = $this->invoiceSnapshot();
                 $file = end($after['file_attachments']);
                 self::assertIsArray($file);
@@ -436,7 +536,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                     self::assertSame('', $row['Signed Base Amount']);
                     self::assertSame("' \t+SUM(1,2)", $row['Notes']);
                 }
-                $this->postFinance($url, $params)->assertRedirectTo(base_url('file/download/'.$file['id']));
+                $this->submitExport($params)->assertRedirectTo(base_url('file/download/'.$file['id']));
                 self::assertSame($after, $this->invoiceSnapshot());
             }
         }
