@@ -593,6 +593,106 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->assertSame(2, array_sum(array_column($body['by_group'], 'count')));
     }
 
+    private function signedIn(int $user, int $clinic): array
+    {
+        $membership = $this->membership($clinic, $user);
+        return [
+            'identity' => $this->db->table('users')->where('id', $user)->get()->getRow('email'),
+            'user_id' => $user, 'last_check' => time(), 'global_mode' => false,
+            'active_clinic_id' => $clinic, 'active_clinic_role_id' => (int) $membership['role_id'],
+            'active_clinic_membership_id' => (int) $membership['id'],
+        ];
+    }
+
+    private function patientFixture(int $clinic): int
+    {
+        $this->db->table('patients')->insert(['clinic_id' => $clinic, 'patient_id' => bin2hex(random_bytes(9)),
+            'first_name' => 'Synthetic', 'last_name' => 'Patient', 'gender' => 'other',
+            'status' => 'active', 'created_by' => $this->target]);
+        return (int) $this->db->insertID();
+    }
+
+    private function assertPatientAccess(array $snapshot, int $patient, ?string $denial = null): void
+    {
+        $row = fn() => $this->db->table('patients')->where('id', $patient)->get()->getRowArray();
+        $before = $row();
+        self::assertSame($snapshot['active_clinic_id'], (int) $before['clinic_id']);
+        foreach (['/app-api/v1/patients/'.$patient, '/api/search/patients'] as $path) {
+            $reply = $this->withSession($snapshot)->withHeaders([])->get($path);
+            $reply->assertStatus(match ($denial) {
+                null => 200, 'unauthenticated' => 401, default => 403,
+            });
+            self::assertFalse($reply->response()->hasHeader('Location'));
+            $body = $reply->response()->getBody();
+            $json = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+            if ($denial !== null) {
+                self::assertSame($denial, $json['error']['code']);
+                self::assertStringNotContainsString($before['patient_id'], $body);
+            } elseif (str_starts_with($path, '/app-api/')) {
+                self::assertStringContainsString($before['patient_id'], $body);
+            }
+        }
+        $web = $this->withSession($snapshot)->withHeaders([])->get('/patients');
+        if ($denial === null) {
+            $web->assertStatus(200);
+        } else {
+            $web->assertRedirectTo(site_url(match ($denial) {
+                'unauthenticated' => 'auth/login', 'tenant_context_forbidden' => 'clinic/select', default => '/',
+            }));
+        }
+        self::assertSame($before, $row());
+        $this->login();
+    }
+
+    public function testSignedInSharedMemberRoleAndDeparture(): void
+    {
+        $this->grantSearchPermissions();
+        $a = $this->clinicA;
+        $b = $this->clinicB;
+        $permission = $this->db->table('permissions')->where(['module'=>'patients','action'=>'view'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->staffRole, 'permission_id'=>$permission]);
+        $restricted = $this->customRole('restricted', $a);
+        $local = $this->signedIn($this->target, $a);
+        $other = $this->signedIn($this->target, $b);
+        $foreign = $this->membership($b, $this->target);
+        $patient = $this->patientFixture($a);
+        $control = $this->patientFixture($b);
+        $this->assertPatientAccess($local, $patient);
+        $this->withSession($local)->withHeaders([])->get('/api/v1/patients')->assertStatus(401);
+        $this->login();
+        $service = $this->service();
+        self::assertTrue($service->replaceRole($a, $this->target, $restricted, $this->actor)['success']);
+        $this->assertPatientAccess($local, $patient, 'forbidden');
+        $this->assertPatientAccess($other, $control);
+        self::assertTrue($service->replaceRole($a, $this->target, $this->staffRole, $this->actor)['success']);
+        $this->assertPatientAccess($local, $patient);
+        self::assertTrue($service->removeMembership($a, $this->target, $this->actor)['success']);
+        $this->assertPatientAccess($local, $patient, 'tenant_context_forbidden');
+        $this->assertPatientAccess($other, $control);
+        self::assertSame($foreign, $this->membership($b, $this->target));
+    }
+
+    public function testSignedInLocalDoctorSuspensionAndRecovery(): void
+    {
+        $this->grantSearchPermissions();
+        $clinic = $this->clinicA;
+        $doctor = $this->user('local');
+        $this->db->table('roles')->where('id', $this->staffRole)->update(['is_doctor'=>1]);
+        $permission = $this->db->table('permissions')->where(['module'=>'patients','action'=>'view'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->staffRole, 'permission_id'=>$permission]);
+        $this->member($clinic, $doctor, $this->staffRole);
+        $patient = $this->patientFixture($clinic);
+        $local = $this->signedIn($doctor, $clinic);
+        $this->assertPatientAccess($local, $patient);
+        $service = $this->service();
+        self::assertTrue($service->manageDoctor($clinic, $doctor, $this->actor, 'disable', [])['success']);
+        $this->assertPatientAccess($local, $patient, 'unauthenticated');
+        self::assertNotNull((new \App\Services\ProviderDirectoryService())->findBookable($clinic, $doctor));
+        $this->assertPatientAccess($this->signedIn($this->actor, $clinic), $patient);
+        self::assertTrue($service->manageDoctor($clinic, $doctor, $this->actor, 'resume', [])['success']);
+        $this->assertPatientAccess($this->signedIn($doctor, $clinic), $patient);
+    }
+
     private function membershipAction(int $id, string $method, bool $allowed = true): array
     {
         $path = '/users/'.$id;
