@@ -39,6 +39,43 @@ final class DiagnosticContainmentTest extends CIUnitTestCase
         self::assertStringContainsString('Settings::testWhatsAppChannel', $routes);
     }
 
+    public function testDiagnosticGuardExecutesInIsolatedCliProcesses(): void
+    {
+        // Load the actual guard and framework exception, with only a translation stub.
+        // No application boot, environment file, database extensions or inherited settings.
+        $probe = <<<'CODE'
+        function service($name, ...$args) {
+            if ($name !== 'language') throw new LogicException('Unexpected service');
+            return new class {
+                public function getLine($line, $args) { return $line; }
+            };
+        }
+        foreach (['ExceptionInterface','HTTPExceptionInterface','RuntimeException','DebugTraceableTrait','PageNotFoundException'] as $type) {
+            require $argv[1] . "Exceptions/$type.php";
+        }
+        require $argv[2];
+        if ($argv[3] !== 'undefined') define('ENVIRONMENT', $argv[3]);
+        try {
+            \App\Libraries\DiagnosticAccess::requireTestProcess();
+            echo 'allowed';
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            echo 'denied-' . $e->getCode();
+        }
+        CODE;
+        foreach (['testing'=>'allowed', 'development'=>'denied-404', 'undefined'=>'denied-404'] as $mode=>$expected) {
+            $process = proc_open([PHP_BINARY, '-n', '-r', $probe, '--', SYSTEMPATH,
+                APPPATH . 'Libraries/DiagnosticAccess.php', $mode],
+                [1=>['pipe','w'], 2=>['pipe','w']], $pipes, SYSTEMPATH, []);
+            self::assertIsResource($process);
+            $output = stream_get_contents($pipes[1]);
+            $errors = stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            self::assertSame(0, proc_close($process), $errors);
+            self::assertSame($expected, $output);
+        }
+    }
+
     public function testRoutineFailureLogsUseFixedEvents(): void
     {
         foreach ([
