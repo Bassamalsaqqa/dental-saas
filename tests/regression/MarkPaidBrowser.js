@@ -21,6 +21,47 @@
     let release;
     sessionStorage.removeItem('markPaidProbe');
     try {
+        const go = confirm.querySelector('[data-money-confirm-go]');
+        const error = confirm.querySelector('[data-money-confirm-error]');
+        const openConfirmation = async index => {
+            rows[index].click();
+            await tick();
+            button().click();
+            await tick();
+            check(confirm.open && confirm.textContent.includes('TEST-' + (index + 1)), 'Missing confirmation');
+        };
+        window.StudioSettlement.forUrl = async url => context(url.includes('/1/') ? 1 : 2);
+        for (const success of [true,false]) {
+            const pending = [];
+            window.fetch = (url,options) => new Promise(resolve => {
+                check(options.method === 'POST' && url.endsWith('/' + (pending.length + 1) + '/mark-paid'),
+                    'Unexpected submission or retry');
+                pending.push(result => resolve(Response.json(result)));
+            });
+            await openConfirmation(0);
+            go.click();
+            confirm.close();
+            await tick();
+            await openConfirmation(1);
+            go.click();
+            check(pending.length === 2 && go.disabled, 'Beta is not pending');
+            if (!success) {
+                pending[1]({success:false,message:'Beta failure'});
+                await tick();
+            }
+            pending[0]({success,message:'Alpha failure'});
+            await tick();
+            check(confirm.open && confirm.textContent.includes('TEST-2') && go.disabled === success
+                && (success ? error.hidden : error.textContent === 'Beta failure' && !error.hidden),
+                'Late Alpha submission displaced Beta');
+            if (success) {
+                pending[1]({success:false,message:'Beta failure'});
+                await tick();
+            }
+            check(pending.length === 2 && !go.disabled, 'Beta did not recover independently');
+            confirm.close();
+            await tick();
+        }
         window.StudioSettlement.forUrl = async url => {
             if (url.endsWith('/1/mark-paid')) return new Promise(resolve => { release = resolve; });
             return context(url.includes('/1/') ? 1 : 2);

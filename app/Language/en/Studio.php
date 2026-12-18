@@ -366,6 +366,8 @@ return [
     'paidInHistory' => 'Paid in history',
     'amountOwedNow' => 'Currently outstanding',
     'financialContext' => 'Financial context',
+    'previousPaid' => 'Payment recorded. Review payment history for',
+    'previousUnconfirmed' => 'Payment outcome unconfirmed. Check the payment history before trying again for',
     'payoutCashConfirmation' => 'Record the remaining {amount} as a cash payment? This records money leaving the clinic.',
     'payoutReviewHelp' => 'Review the original invoice, historical share and recorded payments before paying.',
     'supplierQuickHelp' => 'Add a contact to the supplier directory. This does not create a bill or payment.',

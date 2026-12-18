@@ -20,7 +20,28 @@ fragment.append(tr);}if(!rows.length){const row=element('tr'),td=element('td',L.
 async function load(){if(c.mode==='payables'){const q=search.value.trim().toLocaleLowerCase(),filtered=(c.localRows||[]).filter(row=>!q||[row.supplier_name,row.counterparty_name,row.transaction_id,row.expense_category,c.expenseCategories?.[row.expense_category]].some(v=>String(v??'').toLocaleLowerCase().includes(q)));total=filtered.length;page=Math.min(page,Math.max(0,Math.ceil(total/Number(length.value))-1));rows=filtered.slice(page*Number(length.value),(page+1)*Number(length.value));render();feedback.hidden=true;return;}readAbort?.abort();stopLoading();readAbort=new AbortController();const controller=readAbort,expiry=setTimeout(()=>controller.abort(),12000),requestVersion=++version,params=new URLSearchParams({draw:String(requestVersion),start:String(page*Number(length.value)),length:length.value,'search[value]':search.value});if(c.mode==='partners')params.set('type',filter);if(c.mode==='payouts')params.set('status',document.getElementById('money-status').value);if(c.mode==='ledger'){const[col,dir]=document.getElementById('money-order').value.split(':');params.set('order[0][column]',col);params.set('order[0][dir]',dir);}stopLoading=window.StudioLoading.begin(body,{initial:!hasLoaded,columns:body.closest('table').tHead.rows[0].cells.length});feedback.textContent=L.loading+(hasLoaded?' '+L.previousResults:'');feedback.dataset.error='false';feedback.hidden=false;retry.hidden=true;body.closest('table').setAttribute('aria-busy','true');try{const data=await request(c.dataUrl,params,'POST',controller.signal);if(requestVersion!==version)return;if(data.error||!Array.isArray(data.data))throw Error();stopLoading();hasLoaded=true;rows=data.data;total=Number(data.recordsFiltered)||0;if(page>0&&page*Number(length.value)>=total){page=Math.max(0,Math.ceil(total/Number(length.value))-1);load();return;}render();feedback.hidden=true;}catch(error){if(requestVersion!==version)return;if(error.denied){rows=[];hasLoaded=false;render();}feedback.textContent=error.denied?L.denied:L.failed+(hasLoaded?' '+L.previousResults:'');feedback.dataset.error='true';retry.hidden=false;}finally{clearTimeout(expiry);if(requestVersion===version){stopLoading();body.closest('table').removeAttribute('aria-busy');}}}
 async function stats(){if(!c.statsUrl||statsPending)return;statsPending=true;const error=document.querySelector('.money-stats-feedback'),button=document.querySelector('.money-stats-retry');button.hidden=true;error.textContent=L.loading;try{const data=await request(c.statsUrl,null,'GET',AbortSignal.timeout(12000));document.querySelectorAll('[data-money-stat]').forEach(node=>node.textContent=data[node.dataset.moneyStat]??'—');error.textContent='';}catch{error.textContent=L.statsFailed;document.querySelectorAll('[data-money-stat]').forEach(node=>node.textContent='—');button.hidden=false;}finally{statsPending=false;}}
 const facts=(label,value,money=false)=>{const div=element('div');div.append(element('dt',label),(money?moneyText:element)('dd',value??'—'));drawer.querySelector('.money-record-facts').append(div);},action=(label,url,kind='secondary')=>{const a=element('a',label,'button '+kind);a.href=url;drawer.querySelector('.money-record-actions').append(a);},actionButton=(label,fn,kind='secondary')=>{const button=element('button',label,'button '+kind);button.type='button';button.addEventListener('click',fn);drawer.querySelector('.money-record-actions').append(button);return button;};
-async function ask(button,message,fn,valid=()=>true){if(drawer.matches('[data-finance-modal-root]')&&drawer.open){await window.StudioFinanceTask?.requestClose(drawer.id);if(drawer.open)return;}if(!valid())return;confirmOpener=button.getClientRects().length?button:opener;confirmAction=fn;confirm.querySelector('[data-money-confirm-message]').textContent=message;confirm.querySelector('[data-money-confirm-error]').hidden=true;confirm.querySelector('[data-money-confirm-go]').disabled=false;confirm.showModal();}confirm.addEventListener('close',()=>confirmOpener?.focus());confirm.querySelector('[data-money-confirm-go]').addEventListener('click',async event=>{const button=event.currentTarget,error=confirm.querySelector('[data-money-confirm-error]');button.disabled=true;error.hidden=true;try{if(!confirm.open||!confirmAction||await confirmAction()===false)return;confirm.close();drawer.close();if(['payouts','payables'].includes(c.mode)){location.reload();return;}await load();await stats();}catch(e){error.textContent=e.message||L.failed;error.hidden=false;button.disabled=false;}});
+async function ask(button,message,fn,valid=()=>true,onLate=null){if(drawer.matches('[data-finance-modal-root]')&&drawer.open){await window.StudioFinanceTask?.requestClose(drawer.id);if(drawer.open)return;}if(!valid())return;confirmOpener=button.getClientRects().length?button:opener;confirmAction={fn,valid,onLate};confirm.querySelector('[data-money-confirm-message]').textContent=message;confirm.querySelector('[data-money-confirm-error]').hidden=true;confirm.querySelector('[data-money-confirm-go]').disabled=false;confirm.showModal();}confirm.addEventListener('close',()=>confirmOpener?.focus());confirm.querySelector('[data-money-confirm-go]').addEventListener('click',async event=>{
+    const operation=confirmAction,button=event.currentTarget,error=confirm.querySelector('[data-money-confirm-error]');
+    const active=()=>confirm.open&&confirmAction===operation&&operation.valid();
+    if(!operation||button.disabled||!active())return;
+    button.disabled=true;
+    error.hidden=true;
+    try{
+        if(await operation.fn()===false)return;
+    }catch(e){
+        if(!active()){operation.onLate?.(false);return;}
+        error.textContent=e.message||L.failed;
+        error.hidden=false;
+        button.disabled=false;
+        return;
+    }
+    if(!active()){operation.onLate?.(true);return;}
+    confirm.close();
+    drawer.close();
+    if(['payouts','payables'].includes(c.mode)){location.reload();return;}
+    await load();
+    await stats();
+});
 function printInvoice(id){
     const form=document.getElementById('money-invoice-print').content.firstElementChild.cloneNode(true);
     form.action=c.base+'/'+id+'/invoice/print';
@@ -51,7 +72,15 @@ async function markPaid(row,button){
             const fields=window.StudioSettlement.fields(new URLSearchParams({payment_method:'cash'}),context);
             const data=await request(url,fields);
             if(!data.success)throw Error(data.message||L.failed);
-        },valid);
+        },valid,success=>{
+            // Keep the previous outcome visible after the newer dialog is dismissed.
+            const notice=element('p',success?L.previousPaid:L.previousUnconfirmed,'money-feedback');
+            notice.setAttribute('role','status');
+            const link=element('a',row.transaction_id||'#'+row.finance_id);
+            link.href=c.base+'/'+row.finance_id+'#provider-payouts';
+            notice.append(' ',link);
+            feedback.before(notice);
+        });
     }catch{
         if(valid()&&drawer.open)window.StudioDialogs?.notice(window.StudioSettlement?.labels.settlementConflictHelp);
     }
