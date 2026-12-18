@@ -2,6 +2,23 @@
 
 ## Revision B · December 17
 
+### PERF-01 F17 · December 18 · Page before presentation
+
+- Private diagnostic copy of 0e2c8767, one authenticated large POST. Allocated MiB before supplier query 14, buffered 14, hydrated 18, clinical buffered 20, hydrated 30, grouped 34, summarized 76, after model return 76, presented 84, sort/slice peak 86, serialized peak 86. Allocator observations are cumulative. No row, statement or credential capture.
+- Measured 9cc2e51cb69487eb427c9c268972dcc0b1876c5b. Fetch clinical rows directly into the same groups, release the result, sort resolved names keyed by integer supplier offsets and prefixed clinical identities, slice before currency summaries and presentation. Same first allocation, SQL, permission gates, negative offsets, stable supplier-first ties and public response. Still reads all matching sources and retains allocation groups.
+- [Prior](../tests/regression/perf-http/mixed-v1-current/summary.json) → [candidate](../tests/regression/perf-http/mixed-v1-page/summary.json), adjacent samples, manifests and completion inventory. Single collection, 30 successful requests per cell. Client wall median / nearest-rank p95 ms, peak allocated MiB, unchanged queries and uncompressed bytes.
+
+| Per kind | PHP | Wall before | Wall after | Peak before → after | Queries | Bytes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100 | cold | 246.3 / 287.4 | 164.4 / 225.2 | 6 → 6 | 20 | 37,764 |
+| 100 | warm | 47.6 / 63.8 | 32.3 / 41.1 | 4 → 4 | 20 | 37,764 |
+| 10,000 | cold | 1884.2 / 2369.6 | 631.9 / 910.0 | 88 → 38 | 20 | 37,968 |
+| 10,000 | warm | 1278.5 / 1737.8 | 494.9 / 575.3 | 86 → 36 | 20 | 37,968 |
+
+- Matched donor, harness, platform, schema/index/migration identity and counts. Passed collector validation, scoped snapshots, 18 offline checks, focused directory PHPUnit (4 assertions), PHP lint, guardrails, evidence privacy and diff checks. Stopped December donor copies, capacity, private storage, loopback PIDs, exact tests datadir and schema on 3307, events off, check-only EXISTS and sole valid marker verified. Clean independent shutdown and closed ports. Shared host, PHP worker cold only, no field or browser inference.
+- Separate unmeasured parity.py passed. Strict nullable dated supplier reference against current bills, decimal amounts, receipt conflict, reassignment, null supplier, mixed certainty and mixed guest units. After snapshot verification, separate real logins with CSRF and private cookie jars checked inventory-only, finance-only and finance plus users:view, list/type filters, stats, supplier statement scope, unavailable vs zero, payout access, denial and recovery.
+- **Staff link finding** · Finance-only receives show_link and a staff URL but navigation redirects to root. The same profile loads with users:view. Both can open payouts. No permission or link changes. Next verify bilingual role-aware drawer behavior and address link visibility separately. PERF-01 remains open.
+
 ### F17 · December 18 · Providers recovery
 
 - Local change `b668366d` separates directory and totals failures from genuine empty results and zeros. Exceptions return localized HTTP 500 JSON. Independent 12-second deadlines, retry focus, retained rows and page tracking, stale response and token protection, and immediate totals refresh after supplier creation. Successful provider responses, permissions, calculations, SQL and recorded samples unchanged. The mixed benchmark's empty activity log snapshots cover only rows with `entity_type = finance`.

@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'perf-http'))
 import collect
 import isolate
 import mixed
+import roles
 
 
 def history(timeline, invoice):
@@ -77,6 +78,7 @@ def run():
             labels(page['data'])
         stats, body = client.request('/snapshot')
         assert stats['status'] == 200 and json.loads(body, object_pairs_hook=collect.unique) == client.fixture
+        roles.check(directory, env, client)
 
 
 if __name__ == '__main__':
