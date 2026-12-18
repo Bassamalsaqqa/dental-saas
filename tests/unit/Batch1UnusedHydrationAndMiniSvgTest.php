@@ -608,6 +608,9 @@ $directory = new class extends \App\Controllers\Providers {
         $response = $this->getData();
         $json = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
         foreach ($json['data'] as $row) {
+            if ($row['type'] === 'clinical_provider' && ($row['show_link'] !== false || $row['link'] !== null)) {
+                throw new RuntimeException('Unexpected staff profile link');
+            }
             if ($row['type'] === 'supplier' && !in_array('finance', $GLOBALS['allowed'], true)) {
                 if ($row['outstanding'] !== null || $row['outstanding_label'] !== '—' || $row['activity_count'] !== 0) {
                     throw new RuntimeException('Inventory-only balance disclosure');
@@ -637,7 +640,7 @@ PHP);
             [[200, 1, 0, 0], $permissions, [['doctors', 7]]],
             [[200, 0, 0, 0], $permissions, []],
             [[200, 0, 0, 0], $permissions, []],
-            [[200, 1, 1, 1], $permissions, [['doctors', 7]]],
+            [[200, 1, 1, 1], [...$permissions, ['users', 'view']], [['doctors', 7]]],
             [[200, 101, 101, 5], $permissions, [['suppliers', 7, true], ['doctors', 7]]],
             [['supplier', 100, 10], ['clinical_provider', 2, 0]],
             [['clinical_provider', 2, 0]],
