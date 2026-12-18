@@ -71,6 +71,7 @@ namespace App\Models {
     {
         public function logActivity(...$args)
         {
+            check(\App\Libraries\ApiRuntimeContext::$clinic === 2, 'Audit clinic');
             $GLOBALS['audit'] = $args;
             failOperation();
         }
@@ -89,9 +90,10 @@ namespace App\Libraries {
     class ApiRuntimeContext
     {
         public static ?int $clinic = null;
+        public static ?int $user = 19;
         public static function setClinicId($id) { self::$clinic = $id; }
-        public static function clear() { self::$clinic = null; }
-        public static function getUserId() { return 7; }
+        public static function clear() { self::$clinic = self::$user = null; }
+        public static function getUserId() { return self::$user; }
     }
     class IonAuth
     {
@@ -104,8 +106,8 @@ namespace App\Libraries {
 namespace App\Services {
     class PermissionService
     {
-        public function getUserPermissions() { failOperation(); }
-        public function hasPermission() { failOperation(); }
+        public function getUserPermissions(...$args) { $GLOBALS['summaryArgs'] = $args; failOperation(); }
+        public function hasPermission(...$args) { $GLOBALS['checks'][] = $args; failOperation(); }
     }
 }
 
@@ -129,7 +131,7 @@ namespace {
     (new ReflectionMethod($auth, 'logPasswordResetIssue'))->invoke($auth, 2, 7, 'SMTP_SEND_FAILED');
     check($audit === [7, 'password_reset_failed', 'auth', 7, 'Password reset email blocked: SMTP_SEND_FAILED',
         ['reason'=>'SMTP_SEND_FAILED']], 'Audit evidence');
-    check(ApiRuntimeContext::$clinic === null, 'Runtime cleanup');
+    check(ApiRuntimeContext::$clinic === null && ApiRuntimeContext::$user === null, 'Runtime cleanup');
     check((new ClinicNotificationChannelModel())->getConfig(2, 'test') === null, 'Decryption fallback');
 
     $api = (new ReflectionClass(Foundation::class))->newInstanceWithoutConstructor();
@@ -137,14 +139,22 @@ namespace {
     check((new ReflectionMethod($api, 'permissionSummary'))->invoke($api, 7, false, 'tenant_ready') === [], 'Permissions');
     check((new ReflectionMethod($api, 'featureSummary'))->invoke($api, 2, 'tenant_ready') === [], 'Features');
 
-    foreach ([new AppApiPermission(), new PermissionFilter()] as $filter) {
-        $response = $filter->before(new RequestInterface('/api/v1/example'), ['example:view']);
+    check($summaryArgs === [7], 'Summary actor');
+    ApiRuntimeContext::$user = 19;
+    foreach (['/app-api/v1/example'=>new AppApiPermission(), '/api/v1/example'=>new PermissionFilter()] as $path=>$filter) {
+        $response = $filter->before(new RequestInterface($path), ['example:view']);
         check($response->status === 403 && $response->json['error']['code'] === 'forbidden', 'JSON denial');
         check(!str_contains(serialize($response), MARKER), 'Response privacy');
     }
     $web = (new PermissionFilter())->before(new RequestInterface('/example'), ['example:view']);
     check($web === ['/', 'error', 'System error during permission check.'], 'Web denial');
     check(has_permission('example', 'view') === false, 'Helper denial');
+    check($checks === [
+        [7, 'example', 'view'],
+        [19, 'example', 'view'],
+        [7, 'example', 'view'],
+        [7, 'example', 'view'],
+    ], 'Session, Bearer, web and helper permission arguments');
     check($events === [
         ['error', 'password_reset_audit_write_failed'],
         ['error', 'clinic_notification_config_decrypt_failed'],
