@@ -55,7 +55,7 @@ class SyncController extends BaseController
                 $result['permissions_synced'], $result['roles_synced'],
             ]));
         } catch (\Exception $e) {
-            log_message('error', 'Permission sync failed: ' . $e->getMessage());
+            log_message('error', 'PERMISSION_SYNC_FAILED');
             return redirect()->to('/rbac/setup')->with('error', lang('Studio.maintenanceWriteFailed'));
         }
     }
@@ -79,7 +79,7 @@ class SyncController extends BaseController
             ]);
             
         } catch (\Exception $e) {
-            log_message('error', 'Permission status failed: ' . $e->getMessage());
+            log_message('error', 'PERMISSION_STATUS_FAILED');
             return $this->response->setStatusCode(500)->setJSON([
                 'error' => lang('Studio.maintenanceFailed')
             ]);
@@ -101,7 +101,7 @@ class SyncController extends BaseController
             $roles = $syncService->syncRoles();
             return redirect()->to('/rbac/setup')->with('success', lang('Studio.maintenanceInitDone', [$permissions, $roles]));
         } catch (\Exception $e) {
-            log_message('error', 'RBAC initialization failed: ' . $e->getMessage());
+            log_message('error', 'RBAC_INITIALIZATION_FAILED');
             return redirect()->to('/rbac/setup')->with('error', lang('Studio.maintenanceWriteFailed'));
         }
     }

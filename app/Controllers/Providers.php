@@ -94,7 +94,7 @@ class Providers extends BaseController
                 'data' => $pageData,
             ]);
         } catch (\Throwable $e) {
-            log_message('error', 'Providers::getData error: ' . $e->getMessage());
+            log_message('error', 'PROVIDER_LIST_FAILED');
 
             return $this->response->setJSON([
                 'draw' => (int) $this->request->getPost('draw'),
@@ -216,7 +216,7 @@ class Providers extends BaseController
                 'total_combined' => ($canViewInventory ? $supplierStats['total'] : 0) + ($canViewFinance ? $providerStats['total'] : 0),
             ]);
         } catch (\Throwable $e) {
-            log_message('error', 'Providers::getStatistics error: ' . $e->getMessage());
+            log_message('error', 'PROVIDER_STATS_FAILED');
 
             return $this->response->setJSON([
                 'total_suppliers' => 0,

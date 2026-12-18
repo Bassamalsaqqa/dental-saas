@@ -113,7 +113,7 @@ class Notifications extends BaseController
             
             return $activities;
         } catch (\Exception $e) {
-            log_message('error', 'Failed to fetch activity logs: ' . $e->getMessage());
+            log_message('error', 'NOTIFICATIONS_ACTIVITY_FETCH_FAILED');
             return [];
         }
     }

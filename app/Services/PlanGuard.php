@@ -325,7 +325,7 @@ class PlanGuard
         try {
             $plan = $this->getClinicPlan($clinicId);
         } catch (\Throwable $e) {
-            log_message('error', "PlanGuard::isFeatureEnabled storage/context failure for clinic {$clinicId}: {message}", ['message' => $e->getMessage()]);
+            log_message('error', 'PLAN_FEATURE_LOOKUP_FAILED');
             return false;
         }
 

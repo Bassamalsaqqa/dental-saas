@@ -42,7 +42,7 @@ class ControlPlaneAuditService
 
             return true;
         } catch (\Throwable $e) {
-            log_message('error', 'ControlPlaneAuditService failure: {message}', ['message' => $e->getMessage()]);
+            log_message('error', 'CONTROL_PLANE_AUDIT_WRITE_FAILED');
             if ($failClosed) {
                 throw $e;
             }

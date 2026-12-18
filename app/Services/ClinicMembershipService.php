@@ -142,7 +142,7 @@ class ClinicMembershipService
             if ($db->transDepth > 0) {
                 $db->transRollback();
             }
-            log_message('error', 'ClinicMembershipService transaction failed: {message}', ['message' => $e->getMessage()]);
+            log_message('error', 'CLINIC_MEMBERSHIP_TRANSACTION_FAILED');
             return [
                 'success' => false,
                 'code' => 'transaction_error',

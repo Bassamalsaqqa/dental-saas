@@ -681,7 +681,7 @@ class ClinicAdminLifecycleService
             ];
         } catch (\Throwable $e) {
             $db->transRollback();
-            log_message('error', "Failed to assign clinic admin for clinic {$clinicId}: " . $e->getMessage(), ['exception' => $e]);
+            log_message('error', 'CLINIC_ADMIN_ASSIGN_FAILED');
             return [
                 'success' => false,
                 'code' => 'system_error',
@@ -875,7 +875,7 @@ class ClinicAdminLifecycleService
             ];
         } catch (\Throwable $e) {
             $db->transRollback();
-            log_message('error', "Failed to replace clinic admin for clinic {$clinicId}: " . $e->getMessage(), ['exception' => $e]);
+            log_message('error', 'CLINIC_ADMIN_REPLACE_FAILED');
             return [
                 'success' => false,
                 'code' => 'system_error',
@@ -1038,7 +1038,7 @@ class ClinicAdminLifecycleService
             ];
         } catch (\Throwable $e) {
             $db->transRollback();
-            log_message('error', "Failed to restore clinic admin for clinic {$clinicId}: " . $e->getMessage(), ['exception' => $e]);
+            log_message('error', 'CLINIC_ADMIN_RESTORE_FAILED');
             return [
                 'success' => false,
                 'code' => 'system_error',

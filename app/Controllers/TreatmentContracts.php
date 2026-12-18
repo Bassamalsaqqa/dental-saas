@@ -674,7 +674,7 @@ class TreatmentContracts extends BaseController
                 return redirect()->back()->with('error', 'Contract has inconsistent signed state. Please contact support.');
             }
             // Fail closed for all other signing errors
-            log_message('error', 'ContractSigningService::sign failed: ' . $e->getMessage());
+            log_message('error', 'TREATMENT_CONTRACT_SIGN_FAILED');
             return redirect()->back()->with('error', 'Contract signing failed. Please try again or contact support.');
         }
 

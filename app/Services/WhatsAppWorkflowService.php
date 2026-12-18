@@ -394,12 +394,7 @@ class WhatsAppWorkflowService
                 'result' => $result,
             ];
         } catch (\Throwable $e) {
-            log_message('warning', 'WhatsApp workflow enqueue skipped for clinic_id={clinic_id} patient_id={patient_id} trigger={trigger}: {message}', [
-                'clinic_id' => $clinicId,
-                'patient_id' => $patientId,
-                'trigger' => $triggerKey,
-                'message' => substr($e->getMessage(), 0, 255),
-            ]);
+            log_message('warning', 'WHATSAPP_WORKFLOW_ENQUEUE_FAILED');
 
             return $this->skipped('ENQUEUE_EXCEPTION');
         }

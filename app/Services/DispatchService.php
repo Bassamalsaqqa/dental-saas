@@ -156,20 +156,13 @@ class DispatchService
                 $summary[$bucket]++;
                 $summary['channels'][$noteChannel][$bucket]++;
             } catch (\Throwable $e) {
-                log_message('error', 'DispatchService unexpected failure for notification_id={notification_id} clinic_id={clinic_id}: {message}', [
-                    'notification_id' => (int) ($note['id'] ?? 0),
-                    'clinic_id' => $clinicId,
-                    'message' => substr($e->getMessage(), 0, 255),
-                ]);
+                log_message('error', 'NOTIFICATION_DISPATCH_FAILED');
 
                 if (!$finalized) {
                     try {
                         $this->finalizeNotification((int) $note['id'], 'failed', 'DISPATCH_RUNTIME_EXCEPTION');
                     } catch (\Throwable $finalizeError) {
-                        log_message('critical', 'DispatchService failed to release lock for notification_id={notification_id}: {message}', [
-                            'notification_id' => (int) ($note['id'] ?? 0),
-                            'message' => substr($finalizeError->getMessage(), 0, 255),
-                        ]);
+                        log_message('critical', 'NOTIFICATION_LOCK_RELEASE_FAILED');
                     }
                 }
 
@@ -291,10 +284,7 @@ class DispatchService
         ]);
 
         if (!$attemptId) {
-            log_message('error', 'Failed to create notification_attempt for notification_id={id}: {errors}', [
-                'id' => $note['id'] ?? 0,
-                'errors' => json_encode($this->attemptModel->errors()),
-            ]);
+            log_message('error', 'NOTIFICATION_ATTEMPT_INSERT_FAILED');
             return null;
         }
 

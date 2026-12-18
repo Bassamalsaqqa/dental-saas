@@ -71,10 +71,7 @@ class PlatformSecretModel extends Model
             $encrypter = \Config\Services::encrypter();
             return (string) $encrypter->decrypt(base64_decode($row['secret_encrypted']));
         } catch (\Throwable $e) {
-            log_message('error', 'Failed to decrypt platform secret {key}: {message}', [
-                'key' => $secretKey,
-                'message' => $e->getMessage(),
-            ]);
+            log_message('error', 'PLATFORM_SECRET_DECRYPT_FAILED');
             return null;
         }
     }

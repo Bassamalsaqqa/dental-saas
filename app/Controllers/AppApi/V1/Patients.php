@@ -197,7 +197,7 @@ class Patients extends Controller
 
         $id = $model->insert($payload);
         if (! $id) {
-            log_message('error', 'App API patient create failed: ' . json_encode($model->errors()));
+            log_message('error', 'APP_API_PATIENT_CREATE_FAILED');
             return $this->error('server_error', 'Unable to create patient.', 500);
         }
 
@@ -249,7 +249,7 @@ class Patients extends Controller
         $model->skipValidation(true);
 
         if (! $model->withoutTenantScope()->where('clinic_id', $clinicId)->where('id', $patientId)->set($payload)->update()) {
-            log_message('error', 'App API patient update failed: ' . json_encode($model->errors()));
+            log_message('error', 'APP_API_PATIENT_UPDATE_FAILED');
             return $this->error('server_error', 'Unable to update patient.', 500);
         }
 
@@ -738,7 +738,7 @@ class Patients extends Controller
         try {
             $this->activityLogger->logPatientActivity($action, $patientId, $description);
         } catch (\Throwable $e) {
-            log_message('error', 'App API patient activity logging failed: ' . $e->getMessage());
+            log_message('error', 'APP_API_PATIENT_ACTIVITY_FAILED');
         }
     }
 

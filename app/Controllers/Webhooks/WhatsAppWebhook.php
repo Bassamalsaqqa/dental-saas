@@ -123,11 +123,7 @@ class WhatsAppWebhook extends BaseController
                 $summary['processed']++;
             } catch (\Throwable $e) {
                 $summary['errors']++;
-                log_message('error', 'WhatsApp webhook event processing failed type={type} provider_event_id={provider_event_id}: {message}', [
-                    'type' => $event['event_type'],
-                    'provider_event_id' => $event['provider_event_id'],
-                    'message' => substr($e->getMessage(), 0, 255),
-                ]);
+                log_message('error', 'WHATSAPP_WEBHOOK_EVENT_FAILED');
             }
         }
 

@@ -331,7 +331,7 @@ class Clinics extends BaseController
             $invoiceStats['revenue_month'] = round($invoiceStats['revenue_month'], 2);
         } catch (\Throwable $e) {
             $invoiceDataAvailable = false;
-            log_message('error', sprintf('ControlPlane Clinics::show failed to load invoices for clinic %d [%s]: %s', $id, get_class($e), $e->getMessage()));
+            log_message('error', 'CONTROL_PLANE_CLINIC_INVOICES_FAILED');
         }
 
         $settingsModel = new SettingsModel();

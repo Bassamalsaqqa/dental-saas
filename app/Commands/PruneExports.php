@@ -24,7 +24,7 @@ class PruneExports extends BaseCommand
             log_message('info', "CLI exports:prune completed. Removed {$count} files.");
         } catch (\Exception $e) {
             CLI::error("ERROR during pruning: " . $e->getMessage());
-            log_message('error', "CLI exports:prune failed: " . $e->getMessage());
+            log_message('error', 'CLI_PRUNE_EXPORTS_FAILED');
         }
     }
 }

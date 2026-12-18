@@ -49,7 +49,7 @@ class RoleController extends BaseController
             }
             return $this->permissionService->canManageRoles($user->id);
         } catch (\Throwable $e) {
-            log_message('error', 'canManageRoles error: ' . $e->getMessage());
+            log_message('error', 'ROLE_MANAGEMENT_CHECK_FAILED');
             return false;
         }
     }
@@ -68,7 +68,7 @@ class RoleController extends BaseController
                 $isSuperAdmin = $this->permissionService->isSuperAdmin($user->id);
             }
         } catch (\Throwable $e) {
-            log_message('error', 'ensureControlPlane error: ' . $e->getMessage());
+            log_message('error', 'ROLE_CONTROL_PLANE_CHECK_FAILED');
             $isSuperAdmin = false;
         }
 

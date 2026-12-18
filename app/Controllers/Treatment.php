@@ -89,7 +89,7 @@ class Treatment extends BaseController
 
             return $this->view('treatment/index', $data);
         } catch (\Exception $e) {
-            log_message('error', 'Treatment index error: ' . $e->getMessage());
+            log_message('error', 'TREATMENT_INDEX_FAILED');
             
             $data = [
                 'title' => 'Treatment Management',
@@ -200,7 +200,7 @@ class Treatment extends BaseController
             ]);
             
         } catch (\Exception $e) {
-            log_message('error', 'Treatment DataTables error: ' . $e->getMessage());
+            log_message('error', 'TREATMENT_TABLE_FAILED');
             return $this->response->setJSON([
                 'draw' => 1,
                 'recordsTotal' => 0,
@@ -453,7 +453,7 @@ class Treatment extends BaseController
                 return $treatmentId;
             }, true);
         } catch (Throwable $e) {
-            log_message('error', 'Treatment workflow creation failed: ' . $e->getMessage());
+            log_message('error', 'TREATMENT_CREATE_FAILED');
 
             $fallback = $this->request->getPost('source_modal') === 'treatment_quick_create'
                 ? ($this->sanitizeInternalReturnTo(
@@ -738,7 +738,7 @@ class Treatment extends BaseController
                 );
             }, true);
         } catch (Throwable $e) {
-            log_message('error', 'Treatment workflow update failed: ' . $e->getMessage());
+            log_message('error', 'TREATMENT_UPDATE_FAILED');
             return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
 

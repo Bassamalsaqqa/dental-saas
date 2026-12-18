@@ -172,7 +172,7 @@ class SettingsService
             // No tenant context yet (e.g., auth/clinic selection). Use global settings without tenant scoping.
             $this->settings = $this->settingsModel->withoutTenantScope()->getGlobalSettings();
         } catch (\Exception $e) {
-            log_message('error', 'Error loading settings: ' . $e->getMessage());
+            log_message('error', 'SETTINGS_LOAD_FAILED');
             $this->settings = [];
         }
     }
@@ -236,7 +236,7 @@ class SettingsService
 
             return $this->normalizeToLatinDigits($date->format($format));
         } catch (\Exception $e) {
-            log_message('error', 'Error formatting date: ' . $e->getMessage() . ' for date: ' . $date);
+            log_message('error', 'SETTINGS_DATE_FORMAT_FAILED');
             return $date; // Return original value if formatting fails
         }
     }
@@ -272,7 +272,7 @@ class SettingsService
 
             return $this->normalizeToLatinDigits($time->format($formatToUse));
         } catch (\Exception $e) {
-            log_message('error', 'Error formatting time: ' . $e->getMessage() . ' for time: ' . $time);
+            log_message('error', 'SETTINGS_TIME_FORMAT_FAILED');
             return $time; // Return original value if formatting fails
         }
     }
@@ -292,7 +292,7 @@ class SettingsService
 
             return $this->normalizeToLatinDigits($dateFormatted . ' ' . $timeFormatted);
         } catch (\Exception $e) {
-            log_message('error', 'Error formatting datetime: ' . $e->getMessage() . ' for datetime: ' . $datetime);
+            log_message('error', 'SETTINGS_DATETIME_FORMAT_FAILED');
             return $datetime; // Return original value if formatting fails
         }
     }
@@ -338,7 +338,7 @@ class SettingsService
             
             return $datetime;
         } catch (\Exception $e) {
-            log_message('error', 'Timezone conversion error: ' . $e->getMessage());
+            log_message('error', 'SETTINGS_TIMEZONE_CONVERSION_FAILED');
             return $datetime;
         }
     }

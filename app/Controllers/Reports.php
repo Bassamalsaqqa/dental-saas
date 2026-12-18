@@ -614,7 +614,7 @@ class Reports extends BaseController
             return $this->view('reports/index', $data);
         } catch (\Exception $e) {
             // Log the error and show a simplified reports page
-            log_message('error', 'Reports error: ' . $e->getMessage());
+            log_message('error', 'REPORT_LOAD_FAILED');
             
             $data = [
                 'title' => lang('TenantMisc.reportsAnalyticsTitle'),
@@ -672,7 +672,7 @@ class Reports extends BaseController
             $data['_filters'] = $filters;
             return $this->response->setJSON($data);
         } catch (\Exception $e) {
-            log_message('error', 'Chart data error: ' . $e->getMessage());
+            log_message('error', 'REPORT_CHART_FAILED');
             return $this->response->setJSON(['error' => lang('TenantMisc.failedFetchChartData')]);
         }
     }
@@ -732,7 +732,7 @@ class Reports extends BaseController
                 ],
             ]);
         } catch (\Throwable $e) {
-            log_message('error', 'Reports detail-data error: ' . $e->getMessage());
+            log_message('error', 'REPORT_DETAIL_FAILED');
             return $this->response->setStatusCode(500)->setJSON(['error' => 'REPORT_DETAIL_FETCH_FAILED']);
         }
     }
@@ -781,7 +781,7 @@ class Reports extends BaseController
         } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
             throw $e;
         } catch (\Throwable $e) {
-            log_message('error', 'Export error: ' . $e->getMessage());
+            log_message('error', 'REPORT_EXPORT_FAILED');
             
             // Return a simple error response
             $this->response->setStatusCode(500);
@@ -1176,7 +1176,7 @@ class Reports extends BaseController
             
             return $ageGroups;
         } catch (\Exception $e) {
-            log_message('error', 'Age group data error: ' . $e->getMessage());
+            log_message('error', 'REPORT_AGE_GROUP_FAILED');
             return [
                 '0-18' => 0,
                 '19-35' => 0,
@@ -1751,7 +1751,7 @@ class Reports extends BaseController
                 ]
             ];
         } catch (\Exception $e) {
-            log_message('error', 'Basic reports error: ' . $e->getMessage());
+            log_message('error', 'REPORT_BASIC_FAILED');
             return [
                 'summary' => [
                     'total_patients' => 0,

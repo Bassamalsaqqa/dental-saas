@@ -109,7 +109,7 @@ class Odontogram extends BaseController
             
         } catch (\Exception $e) {
             // Log the error for debugging
-            log_message('error', 'Odontogram getPatientsData error: ' . $e->getMessage());
+            log_message('error', 'ODONTOGRAM_PATIENT_LIST_FAILED');
             
             return $this->response->setJSON([
                 'draw' => 1,

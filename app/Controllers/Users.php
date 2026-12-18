@@ -131,7 +131,7 @@ class Users extends BaseController
             return $this->view('users/index', $data);
         } catch (\Exception $e) {
             // Log the error
-            log_message('error', 'Users index error: ' . $e->getMessage());
+            log_message('error', 'USER_INDEX_FAILED');
             
             // Return a simplified version
             $data = [

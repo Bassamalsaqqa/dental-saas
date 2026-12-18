@@ -204,7 +204,7 @@ class NotificationService
                 $result[$status]++;
             } else {
                 $result['failed']++;
-                log_message('error', 'Failed to write notification ledger: ' . json_encode($this->notificationModel->errors()));
+                log_message('error', 'NOTIFICATION_LEDGER_INSERT_FAILED');
             }
         }
 

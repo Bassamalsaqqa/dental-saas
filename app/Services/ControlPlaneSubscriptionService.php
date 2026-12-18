@@ -190,7 +190,7 @@ class ControlPlaneSubscriptionService
             if ($this->db->transDepth > 0) {
                 $this->db->transRollback();
             }
-            log_message('error', 'startSubscription failed: {message}', ['message' => $e->getMessage()]);
+            log_message('error', 'CONTROL_PLANE_SUBSCRIPTION_START_FAILED');
             return [
                 'success' => false,
                 'code' => $this->resolveErrorCode($e),
@@ -306,7 +306,7 @@ class ControlPlaneSubscriptionService
             if ($this->db->transDepth > 0) {
                 $this->db->transRollback();
             }
-            log_message('error', 'extendSubscription failed: {message}', ['message' => $e->getMessage()]);
+            log_message('error', 'CONTROL_PLANE_SUBSCRIPTION_EXTEND_FAILED');
             return [
                 'success' => false,
                 'code' => $this->resolveErrorCode($e),
@@ -407,7 +407,7 @@ class ControlPlaneSubscriptionService
             if ($this->db->transDepth > 0) {
                 $this->db->transRollback();
             }
-            log_message('error', 'cancelSubscription failed: {message}', ['message' => $e->getMessage()]);
+            log_message('error', 'CONTROL_PLANE_SUBSCRIPTION_CANCEL_FAILED');
             return [
                 'success' => false,
                 'code' => $this->resolveErrorCode($e),
@@ -542,7 +542,7 @@ class ControlPlaneSubscriptionService
             if ($this->db->transDepth > 0) {
                 $this->db->transRollback();
             }
-            log_message('error', 'updateSubscriptionDates failed: {message}', ['message' => $e->getMessage()]);
+            log_message('error', 'CONTROL_PLANE_SUBSCRIPTION_DATES_FAILED');
             return [
                 'success' => false,
                 'code' => $this->resolveErrorCode($e),
@@ -701,7 +701,7 @@ class ControlPlaneSubscriptionService
             if ($this->db->transDepth > 0) {
                 $this->db->transRollback();
             }
-            log_message('error', 'approvePlanRequest failed: {message}', ['message' => $e->getMessage()]);
+            log_message('error', 'CONTROL_PLANE_PLAN_REQUEST_APPROVAL_FAILED');
             return [
                 'success' => false,
                 'code' => $this->resolveErrorCode($e),

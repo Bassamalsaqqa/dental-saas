@@ -82,7 +82,7 @@ class RunTenantJob extends BaseCommand
         } catch (\Exception $e) {
             CLI::error("Job failed: " . $e->getMessage());
             $auditModel->finishAudit($auditId, 'fail', $e->getMessage());
-            log_message('error', "CLI Job {$jobName} failed for clinic {$clinicId}: " . $e->getMessage());
+            log_message('error', 'CLI_TENANT_JOB_FAILED');
             exit(1);
         }
     }

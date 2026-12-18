@@ -285,7 +285,7 @@ class InventoryModel extends TenantAwareModel
             (new \App\Services\InventoryStockService())->adjust($clinicId, $id, $adjustment, (string) $type, 'Manual adjustment', (int) session()->get('user_id') ?: null);
             return true;
         } catch (\Throwable $e) {
-            log_message('error', 'Inventory adjustment failed: ' . $e->getMessage());
+            log_message('error', 'INVENTORY_ADJUSTMENT_FAILED');
             return false;
         }
     }

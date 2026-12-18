@@ -110,7 +110,7 @@ class Onboarding extends BaseController
                 'route'    => '/controlplane/onboarding/clinic/create',
                 'metadata' => ['reason_code' => $reasonCode],
             ]);
-            log_message('error', '[Onboarding] Failed with reason {reason}.', ['reason' => $reasonCode]);
+            log_message('error', 'CONTROL_PLANE_ONBOARDING_FAILED');
 
             // Surface a user-safe message; never expose raw stack traces
             $key = match ($reasonCode) {
@@ -179,7 +179,7 @@ class Onboarding extends BaseController
                 'in_current_clinic' => false,
             ]);
         } catch (\Throwable $e) {
-            log_message('error', 'Control-plane onboarding email check failed: {message}', ['message' => $e->getMessage()]);
+            log_message('error', 'CONTROL_PLANE_ONBOARDING_EMAIL_CHECK_FAILED');
             return $this->response->setStatusCode(503)->setJSON(['error' => ['code' => 'email_check_unavailable', 'message' => lang('UI.onboardingFailed')]]);
         }
     }

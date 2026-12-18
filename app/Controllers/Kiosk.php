@@ -563,7 +563,7 @@ class Kiosk extends BaseController
             }
             // Idempotent retry: already signed returns existing result (no error thrown)
             // All other failures: fail closed
-            log_message('error', 'Kiosk::signContract ContractSigningService failed: ' . $e->getMessage());
+            log_message('error', 'KIOSK_CONTRACT_SIGN_FAILED');
             return $this->respondKioskError($clinic, $this->tr('msgContractSignFailed'));
         }
 
