@@ -26,6 +26,8 @@ use App\Libraries\ApiRuntimeContext;
 
 class Finance extends BaseController
 {
+    use ClinicalPrint;
+
     protected $financeModel;
     protected $financePaymentModel;
     protected $attachmentModel;
@@ -4240,14 +4242,20 @@ class Finance extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $finance = $this->financeModel->findByClinic($clinicId, $id);
+        $finance = $this->financeModel
+            ->select('finances.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
+            ->join('users', 'users.id = finances.created_by', 'left')
+            ->where('finances.clinic_id', $clinicId)
+            ->where('finances.id', $id)
+            ->first();
 
         if (!$finance) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found');
         }
 
         $finance = $this->financeModel->withInvoiceCorrectionBalances([$finance], (int) $clinicId)[0];
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id']);
+        $patient = !empty($finance['patient_id'])
+            ? $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id']) : null;
         $examination = $finance['examination_id'] ? $this->examinationModel->where('clinic_id', $clinicId)->find($finance['examination_id']) : null;
         $payments = [];
         $paidTotal = 0;
@@ -4285,31 +4293,9 @@ class Finance extends BaseController
                 ->first()
         ];
 
-        $html = view('finance/invoice', $data);
-        
-        // Persist artifact (best-effort; do not block invoice view on plan limits)
-        $fileName = 'invoice_' . $finance['transaction_id'] . '.html';
-        try {
-            $this->storageService->storeExport(
-                $html, 
-                $fileName, 
-                'text/html', 
-                $clinicId, 
-                'finance', 
-                $id, 
-                'invoice_print'
-            );
-        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
-            log_message('warning', 'Finance invoice export blocked: ' . $e->getMessage());
-        } catch (\Exception $e) {
-            log_message('error', 'Finance invoice export failed: ' . $e->getMessage());
-        }
-
-        // Stream the response (standard print behavior)
-        return $this->response
-            ->setHeader('Content-Type', 'text/html')
-            ->setHeader('Content-Disposition', 'inline; filename="' . $fileName . '"')
-            ->setBody($html);
+        $reference = preg_replace('/[^A-Za-z0-9_-]/', '_', (string) $finance['transaction_id']);
+        return $this->printDocument(view('finance/invoice', $data), "invoice_{$reference}.html",
+            (int) $clinicId, 'finance', (int) $finance['id'], 'invoice_print');
     }
 
     public function testFinancesData()

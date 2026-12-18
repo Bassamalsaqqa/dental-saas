@@ -4,7 +4,7 @@ namespace App\Controllers;
 
 trait ClinicalPrint
 {
-    private function printDocument(string $html, string $fileName, int $clinicId, string $entity, int $id)
+    private function printDocument(string $html, string $fileName, int $clinicId, string $entity, int $id, string $purpose)
     {
         $response = $this->response->noCache()->setContentType('text/html');
         if (!$this->request->is('post')) {
@@ -22,7 +22,7 @@ trait ClinicalPrint
             $claims[$identity] = true;
             session()->set('clinical_print_requests', $claims);
             try {
-                $this->storageService->storeExport($html, $fileName, 'text/html', $clinicId, $entity, $id, $entity . '_print');
+                $this->storageService->storeExport($html, $fileName, 'text/html', $clinicId, $entity, $id, $purpose);
             } catch (\Throwable $error) {
                 log_message('warning', 'Clinical print archive failed: event={event} id={id} exception={exception}', [
                     'event' => strtoupper($entity) . '_PRINT_EXPORT_' . ($error instanceof \CodeIgniter\Exceptions\PageNotFoundException ? 'BLOCKED' : 'FAILED'),

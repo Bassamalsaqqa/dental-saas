@@ -18,3 +18,6 @@ $moneyConfig['detailsLabel']=lang('Finance.transactionDetails');
 $moneyConfig['permissions']['supplier']=$v4Can('inventory','view');
 ?>
 <script type="application/json" id="money-workspace-config"><?= json_encode($moneyConfig,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?></script>
+<?php if ($moneyMode === 'ledger' && $v4Can('finance', 'view')): ?>
+<template id="money-invoice-print"><?= view('components/clinical_print', ['printPath' => 'finance/0/invoice']) ?></template>
+<?php endif ?>

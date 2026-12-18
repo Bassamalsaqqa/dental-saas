@@ -145,7 +145,6 @@
             'recordRefund' => 'إضافة استرداد',
             'back' => 'رجوع',
             'edit' => 'تعديل',
-            'exportPdf' => 'تصدير PDF',
             'details' => 'التفاصيل',
             'patient' => 'المريض',
             'paymentInfo' => 'بيانات الدفع',
@@ -175,7 +174,6 @@
             'recordRefund' => 'Add Refund',
             'back' => 'Back',
             'edit' => 'Edit',
-            'exportPdf' => 'Export PDF',
             'details' => 'Details',
             'patient' => 'Patient',
             'paymentInfo' => 'Payment Info',
@@ -703,7 +701,7 @@
 <?php if (!empty($stock_receipt)): ?>
 <a class="button secondary" href="<?= esc(site_url('inventory/' . (int) $stock_receipt['inventory_id'] . '?received=' . (int) $stock_receipt['id']), 'attr') ?>"><?= esc(lang('Finance.receiptBillContext', ['id' => $stock_receipt['id'], 'item' => $stock_receipt['item_name'], 'quantity' => $stock_receipt['quantity_change']])) ?></a>
 <?php endif ?>
-<a class="button secondary" href="<?= base_url('finance/'.$finance['id'].'/invoice') ?>"><?= esc($ui['exportPdf']) ?></a></div></section>                    <?php if ($patient): ?>
+<?= view('components/clinical_print', ['printPath' => 'finance/' . (int) $finance['id'] . '/invoice']) ?></div></section>                    <?php if ($patient): ?>
                     <div class="fr-panel">
                         <h2 >
 
@@ -829,10 +827,7 @@
                     <span >
                         <?= count($payments ?? []) ?> <?= lang('Finance.settlement') ?>
                     </span>
-                    <a href="<?= base_url('finance/' . $finance['id'] . '/invoice') ?>" >
-
-                        <?= esc($ui['exportPdf']) ?>
-                    </a>
+                    <?= view('components/clinical_print', ['printPath' => 'finance/' . (int) $finance['id'] . '/invoice']) ?>
                 </div>
             </div>
             <div >

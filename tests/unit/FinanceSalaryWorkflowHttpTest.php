@@ -37,7 +37,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     protected function tearDown(): void
     {
         if (isset($this->clinic)) {
-            foreach (['finance_employee_payees','clinic_doctor_employees','clinic_employees','finance_settlement_requests','provider_payout_payments','provider_payouts','finance_liquidity_transfers','invoice_corrections','finance_payments','clinical_procedure_status_history','clinical_procedures','clinical_charge_lines','finances','inventory_stock_movements','inventory_usage','inventory','suppliers','plan_audits','plan_usage'] as $table) {
+            foreach ($this->db->table('file_attachments')->where('clinic_id', $this->clinic)->get()->getResultArray() as $file) {
+                $path = WRITEPATH . 'uploads/clinic_' . $this->clinic . '/' . basename($file['file_name']);
+                if (is_file($path)) unlink($path);
+            }
+            foreach (['file_attachments','invoice_credit_application_reversals','invoice_credit_applications',
+                'invoice_replacement_links','invoice_correction_lines','finance_employee_payees','clinic_doctor_employees','clinic_employees','finance_settlement_requests','provider_payout_payments','provider_payouts','finance_liquidity_transfers','invoice_corrections','finance_payments','clinical_procedure_status_history','clinical_procedures','clinical_charge_lines','finances','inventory_stock_movements','inventory_usage','inventory','suppliers','plan_audits','plan_usage'] as $table) {
                 if ($this->db->tableExists($table) && $this->db->fieldExists('clinic_id',$table)) $this->db->table($table)->whereIn('clinic_id',[$this->clinic,$this->otherClinic])->delete();
             }
         }
@@ -351,6 +356,168 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringContainsString(",EUR,,5.00,,\n", $ledger);
     }
 
+    public function testExpensePrintAndFinanceViewDenial(): void
+    {
+        $this->db->table('plans')->where('id', $this->plan)->update([
+            'features_json'=>'{"exports":{"enabled":true}}', 'limits_json'=>'{"exports":3,"storage_gb":1}',
+        ]);
+        $this->db->table('finances')->insert([
+            'clinic_id'=>$this->clinic, 'transaction_id'=>'EXP'.bin2hex(random_bytes(6)), 'transaction_type'=>'expense',
+            'amount'=>12,'amount_original'=>12,'total_amount'=>12,'balance_due'=>12,'payment_status'=>'pending',
+            'counterparty_name'=>'Synthetic <Vendor>', 'currency'=>'ILS','exchange_rate'=>1,'payment_method'=>'cash',
+            'transaction_date'=>'2026-11-01','created_at'=>'2026-11-01 10:00:00','created_by'=>$this->actor,
+        ]);
+        $id = $this->db->insertID();
+        $url = "/finance/$id/invoice";
+        $before = $this->invoiceSnapshot();
+        $preview = $this->get($url);
+        $preview->assertStatus(200);
+        self::assertStringContainsString('Synthetic &lt;Vendor&gt;', $preview->response()->getBody());
+        self::assertSame($before, $this->invoiceSnapshot());
+        $this->postFinance($url.'/print', ['print_request'=>bin2hex(random_bytes(16))])->assertStatus(200);
+        $saved = $this->invoiceSnapshot();
+        self::assertCount(1, $saved['file_attachments']);
+        $this->db->table('role_permissions')->where('role_id', $this->role)->delete();
+        $this->login();
+        $this->get($url)->assertRedirect();
+        $this->postFinance($url.'/print', ['print_request'=>bin2hex(random_bytes(16))])->assertStatus(403);
+        self::assertSame($saved, $this->invoiceSnapshot());
+    }
+
+    private function invoiceSnapshot(): array
+    {
+        $state = [];
+        foreach (['finances','finance_payments','invoice_corrections','invoice_correction_lines','invoice_replacement_links',
+            'invoice_credit_applications','invoice_credit_application_reversals','file_attachments','plan_usage','plan_audits','activity_logs'] as $table) {
+            $state[$table] = $this->db->table($table)->where('clinic_id', $this->clinic)->orderBy('id')->get()->getResultArray();
+        }
+        foreach (glob(WRITEPATH . 'uploads/clinic_' . $this->clinic . '/*') ?: [] as $path) {
+            $state['files'][$path] = hash_file('sha256', $path);
+        }
+        return $state;
+    }
+
+    public function testHistoricalCreditRoutesAndDeliberateInvoicePrint(): void
+    {
+        self::assertFalse(config('InvoiceCorrections')->enabled);
+        $this->db->table('plans')->where('id', $this->plan)->update([
+            'features_json'=>'{"exports":{"enabled":true}}', 'limits_json'=>'{"exports":2,"storage_gb":1}',
+        ]);
+        $insert = function (string $table, array $row): int {
+            $this->db->table($table)->insert(['clinic_id'=>$this->clinic] + $row);
+            return (int) $this->db->insertID();
+        };
+        $actor = ['created_by'=>$this->actor, 'created_at'=>'2026-11-02 10:00:00'];
+        $owner = ['patient_id'=>$this->patient, 'currency'=>'ILS'] + $actor;
+        $invoice = fn (int $amount, bool $paid) => $insert('finances', [
+            'transaction_id'=>'DOC'.bin2hex(random_bytes(6)), 'transaction_type'=>'invoice',
+            'amount'=>$amount, 'amount_original'=>$amount, 'exchange_rate'=>1, 'total_amount'=>$amount,
+            'amount_paid'=>$paid ? $amount : 0, 'balance_due'=>$paid ? 0 : $amount,
+            'payment_status'=>$paid ? 'paid' : 'pending', 'payment_method'=>'cash',
+            'description'=>'Evidence <script>bad()</script>', 'transaction_date'=>'2026-11-02',
+        ] + $owner);
+        $source = $invoice(100, true);
+        $target = $invoice(80, false);
+        $legacy = $invoice(100, true);
+        $insert('finance_payments', ['finance_id'=>$source, 'type'=>'payment','amount'=>100,
+            'amount_original'=>100,'currency'=>'ILS','exchange_rate'=>1,'payment_method'=>'cash','payment_date'=>'2026-11-02'] + $actor);
+        $request = static fn () => ['idempotency_key'=>bin2hex(random_bytes(16)), 'request_hash'=>bin2hex(random_bytes(32))];
+        $correction = $insert('invoice_corrections', [
+            'finance_id'=>$source,'document_number'=>'C-'.$this->prefix,'amount_base'=>40,'amount_original'=>40,
+            'exchange_rate'=>1,'reason'=>'Synthetic credit','source_hash'=>str_repeat('b',64),'snapshot_json'=>'{}',
+            'document_mode'=>'internal','issued_at'=>$actor['created_at'],
+        ] + $request() + $owner);
+        $insert('invoice_correction_lines', ['correction_id'=>$correction,'description'=>'Synthetic line',
+            'amount_base'=>40,'amount_original'=>40,'created_at'=>$actor['created_at']]);
+        $link = ['source_finance_id'=>$source, 'target_finance_id'=>$target] + $owner;
+        $insert('invoice_replacement_links', $link);
+        $application = $insert('invoice_credit_applications', ['correction_id'=>$correction,
+            'amount_base'=>30,'amount_original'=>30,'exchange_rate'=>1] + $request() + $link);
+        $reader = new \App\Services\InvoiceCorrectionReadService($this->db);
+        foreach ([30, 0] as $applied) {
+            if (!$applied) {
+                $insert('invoice_credit_application_reversals', ['application_id'=>$application,
+                    'reason'=>'Synthetic return','created_at'=>'2026-11-03 10:00:00'] + $request() + $actor);
+            }
+            $before = $this->invoiceSnapshot();
+            $positions = $reader->positions($this->clinic, [$source,$target,$legacy]);
+            self::assertArrayNotHasKey($legacy, $positions);
+            self::assertSame((80-$applied)*100, $positions[$target]['remaining_base_cents']);
+            self::assertSame((40-$applied)*100, $positions[$source]['patient_credit_base_cents']);
+            foreach (['en','ar'] as $locale) {
+                $this->login($locale);
+                foreach ([$source,$target,$legacy] as $id) {
+                    foreach (['','/invoice'] as $suffix) {
+                        $url = "/finance/$id$suffix";
+                        $result = $this->withSession(session()->get())->get($url);
+                        $result->assertStatus(200);
+                        $html = $result->response()->getBody();
+                        self::assertStringContainsString('lang="'.$locale.'"', substr($html,0,500));
+                        self::assertStringNotContainsString("/$id/corrections", $html);
+                        $text = preg_replace('/\s+/u',' ',strip_tags($html));
+                        $expected = [
+                            'netCashReceived'=>$id === $legacy ? null : ($id === $source ? 100 : 0),
+                            'totalSettled'=>$id === $target ? 0 : 100,
+                            ($suffix ? 'balanceDueLabel' : 'balanceDue')=>$id === $target ? 80-$applied : 0,
+                        ];
+                        if ($id !== $legacy) {
+                            $expected += ['invoiceCredits'=>$id === $source ? 40 : 0,
+                                'correctedCharge'=>$id === $source ? 60 : 80,
+                                'creditAppliedHere'=>$id === $target ? $applied : 0,
+                                'creditAppliedElsewhere'=>$id === $source ? $applied : 0,
+                                'settledAfterTransfers'=>$id === $source ? 100-$applied : $applied,
+                                'remainingPatientCredit'=>$id === $source ? 40-$applied : 0];
+                        }
+                        foreach ($expected as $key=>$amount) {
+                            $value = $amount === null ? lang('Finance.unknown') : "$amount.00 ILS";
+                            self::assertTrue((bool) preg_match('~'.preg_quote(lang('Finance.'.$key),'~').':?\s*'.preg_quote($value,'~').'~u',$text), "$locale $url $key $value");
+                        }
+                        if ($suffix) {
+                            self::assertDoesNotMatchRegularExpression('/<script|csrf|print_request|<form/i', $html);
+                            self::assertStringContainsString('no-store', $result->response()->getHeaderLine('Cache-Control'));
+                            $this->withSession(session()->get())->call('HEAD',$url)->assertStatus(200);
+                        } else {
+                            self::assertStringContainsString('data-clinical-print', $html);
+                        }
+                    }
+                }
+            }
+            self::assertSame($before, $this->invoiceSnapshot());
+        }
+
+        $url = "/finance/$source/invoice/print";
+        $this->postFinance($url, ['print_request'=>'bad'])->assertStatus(400);
+        self::assertSame($before, $this->invoiceSnapshot());
+        foreach (['en','ar'] as $index=>$locale) {
+            $this->login($locale);
+            $body = ['print_request'=>bin2hex(random_bytes(16))];
+            $live = $this->postFinance($url, $body);
+            $live->assertStatus(200);
+            $saved = $this->invoiceSnapshot();
+            self::assertSame($index+1, (int) $saved['plan_usage'][0]['metric_value']);
+            $file = end($saved['file_attachments']);
+            self::assertSame('finance', $file['entity_type']);
+            self::assertSame($source, (int) $file['entity_id']);
+            self::assertSame('invoice_print', $file['purpose']);
+            $archive = file_get_contents(WRITEPATH.'uploads/'.$file['file_path']);
+            self::assertDoesNotMatchRegularExpression('/<script|csrf|print_request|<form/i', $archive);
+            self::assertStringContainsString('lang="'.$locale.'"', $archive);
+            self::assertStringContainsString('&lt;script&gt;', $archive);
+            self::assertSame(str_replace('</body>', '<script>window.print()</script></body>', $archive), $live->response()->getBody());
+            $this->postFinance($url, $body)->assertStatus(200);
+            $this->withSession(session()->get())->get("/finance/$source/invoice")->assertStatus(200);
+            $this->withSession(session()->get())->call('HEAD',"/finance/$source/invoice")->assertStatus(200);
+            self::assertSame($saved, $this->invoiceSnapshot());
+        }
+        $blocked = $this->postFinance($url, ['print_request'=>bin2hex(random_bytes(16))]);
+        self::assertStringContainsString('window.print()', $blocked->response()->getBody());
+        $after = $this->invoiceSnapshot();
+        self::assertGreaterThan(count($saved['plan_audits']), count($after['plan_audits']));
+        $saved['plan_audits'] = $after['plan_audits'];
+        self::assertSame($saved, $after);
+        self::assertFalse(config('InvoiceCorrections')->enabled);
+    }
+
     public function testCorrectedInvoiceDocumentsWithWritesOff(): void
     {
         self::assertFalse(config('InvoiceCorrections')->enabled);
@@ -444,7 +611,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $db->table('inventory_usage')->insert($usage);
         $usageId = $db->insertID();
         $detail = fn () => $this->withSession(session()->get())->get('/finance/'.$id)->response()->getBody();
-        self::assertStringContainsString('16.00 '.lang('Finance.providerCurrencyUnknown'),$detail());
+        $initial = $detail();
+        self::assertStringContainsString('16.00 '.lang('Finance.providerCurrencyUnknown'), $initial);
         (new \App\Services\FinanceLedgerService())->upsertInventoryUsageCogsExpense(
             $this->clinic,$usageId,$usage,$this->patient,$this->actor
         );

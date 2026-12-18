@@ -610,7 +610,7 @@ class Prescription extends BaseController
         $html = view('prescription/print', $data);
         
         $fileName = 'prescription_' . str_pad($prescription['id'], 6, '0', STR_PAD_LEFT) . '.html';
-        return $this->printDocument($html, $fileName, (int) $clinicId, 'prescription', (int) $id);
+        return $this->printDocument($html, $fileName, (int) $clinicId, 'prescription', (int) $id, 'prescription_print');
     }
 
     public function getPrescriptionStats()

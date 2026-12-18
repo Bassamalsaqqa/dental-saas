@@ -1224,7 +1224,7 @@ class Appointment extends BaseController
         $html = view('appointment/print', $data);
         
         $fileName = 'appointment_' . ($appointment['appointment_id'] ?? $id) . '.html';
-        return $this->printDocument($html, $fileName, (int) $clinicId, 'appointment', (int) $id);
+        return $this->printDocument($html, $fileName, (int) $clinicId, 'appointment', (int) $id, 'appointment_print');
     }
 
     public function calendar()
