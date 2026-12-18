@@ -416,10 +416,21 @@ class WhatsAppWebhook extends BaseController
         }
 
         if ($update !== null) {
-            // Leave a replacement claim intact. Stale recovery can use the attempt receipt.
+            // Dispatch may have released the observed claim with a weaker success.
+            // Keep the rank and tenant predicates outside both ownership branches.
+            $allowReleased = $current === 'processing' && isset(self::RECEIPT_RANK[$targetStatus]);
+            if ($allowReleased) {
+                $notificationModel->groupStart()->groupStart();
+            }
+            $notificationModel->where('locked_at', $notification['locked_at'] ?? null)
+                ->where('locked_by', $notification['locked_by'] ?? null);
+            if ($allowReleased) {
+                $notificationModel->groupEnd()->orGroupStart()
+                    ->where('locked_at', null)->where('locked_by', null)
+                    ->whereIn('status', array_keys(self::RECEIPT_RANK))
+                    ->groupEnd()->groupEnd();
+            }
             $notificationModel->where('channel_type', 'whatsapp')
-                ->where('locked_at', $notification['locked_at'] ?? null)
-                ->where('locked_by', $notification['locked_by'] ?? null)
                 ->where('clinic_id', $clinicId)->update($notificationId, $update);
         }
     }

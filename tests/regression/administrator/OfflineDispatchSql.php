@@ -650,6 +650,13 @@ final class OfflineDispatchSql extends CIUnitTestCase
         };
         (new ReflectionProperty($webhook, 'notificationModel'))->setValue($webhook, $model);
         $claim = ['status' => 'processing', 'locked_by' => 'original', 'locked_at' => '2001-01-01 00:00:00'];
+        // Dispatch finishes between the webhook's parent read and guarded write.
+        $model->replacement = ['status' => 'sent', 'locked_by' => null, 'locked_at' => null];
+        self::assertTrue($db->table('notifications')->where('id', $read[0]['id'])->update($claim));
+        self::assertTrue($callback($read[1][0]['provider_message_id'], 'read'));
+        self::assertSame($read, $ledger($receipts['read']));
+        $deny($receipts['read'], 1, RuntimeException::class);
+
         foreach ([
             ['locked_by' => 'replacement'],
             ['locked_at' => '2001-01-02 00:00:00'],
