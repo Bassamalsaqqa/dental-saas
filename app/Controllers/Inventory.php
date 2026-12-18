@@ -1415,8 +1415,13 @@ class Inventory extends BaseController
         // Apply search filter
         if (!empty($searchValue)) {
             $baseBuilder->groupStart()
-                ->like('treatments.treatment_id', $searchValue)
-                ->orLike('treatments.treatment_name', $searchValue)
+                ->groupStart()
+                    ->where('patients.id IS NOT NULL')
+                    ->groupStart()
+                        ->like('treatments.treatment_id', $searchValue)
+                        ->orLike('treatments.treatment_name', $searchValue)
+                    ->groupEnd()
+                ->groupEnd()
                 ->orLike('patients.first_name', $searchValue)
                 ->orLike('patients.last_name', $searchValue)
                 ->orLike('users.first_name', $searchValue)

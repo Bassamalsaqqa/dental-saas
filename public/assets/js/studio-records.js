@@ -78,7 +78,13 @@ const catalogue=document.getElementById('catalogue-import');if(catalogue){let se
 document.querySelectorAll('[data-records-select]').forEach(b=>b.addEventListener('click',()=>{const rows=tables[0]?tables[0].rows({search:'applied'}).nodes().toArray():[catalogue];rows.forEach(row=>row.querySelectorAll('input[type=checkbox]').forEach(e=>e.checked=b.dataset.recordsSelect==='all'));synchronize();}));catalogue.addEventListener('change',synchronize);catalogue.addEventListener('submit',()=>{if(!tables[0])return;tables[0].rows().nodes().toArray().forEach(row=>row.querySelectorAll('input[name="template_ids[]"]:checked').forEach(e=>{if(catalogue.contains(e))return;const copy=document.createElement('input');copy.type='hidden';copy.name=e.name;copy.value=e.value;catalogue.append(copy);}));});}
 const usage=document.getElementById('usage-config');if(usage){const config=JSON.parse(usage.textContent),dialog=document.getElementById('usage-details');let generation=0;document.addEventListener('click',async e=>{const button=e.target.closest('[data-usage-id]');if(!button)return;const id=Number(button.dataset.usageId);if(!Number.isSafeInteger(id)||id<=0)return;const version=++generation,message=dialog.querySelector('[data-usage-message]'),facts=dialog.querySelector('[data-usage-facts]'),links=dialog.querySelector('[data-usage-links]');facts.replaceChildren();links.replaceChildren();message.textContent=config.loading;dialog.showModal();try{const response=await fetch(config.url+id,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}}),data=await response.json();if(!response.ok||!data.success||!data.usage)throw Error(config.failed);if(version!==generation||!dialog.open)return;message.textContent='';
 const unit=data.usage.cost_currency||config.unknownUnit;
-const cost=value=>value==null||value===''||!Number.isFinite(Number(value))?'—':Number(value).toFixed(2)+' '+unit;
+function numeric(value){
+    if(value==null)return null;
+    if((typeof value==='number'||(typeof value==='string'&&/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())))&&Number.isFinite(Number(value)))return value;
+    message.textContent=config.warning;
+    return null;
+}
+const cost=value=>numeric(value)===null?'—':Number(value).toFixed(2)+' '+unit;
 function fact(label,value){
     const pair=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');
     dt.textContent=label;dd.textContent=value;pair.append(dt,dd);facts.append(pair);
@@ -89,7 +95,9 @@ try{items=JSON.parse(data.usage.items_used);}catch{items=null;}
 if(!Array.isArray(items)||!items.length)message.textContent=config.warning;
 else items.forEach(item=>{
     if(!item||typeof item!=='object'||Array.isArray(item)){message.textContent=config.warning;return;}
-    fact(item.item_name||config.itemsLabel,config.quantityLabel+': '+String(item.quantity_used??item.quantity??'—')+' · '+config.unitCostLabel+': '+cost(item.unit_cost)+' · '+config.totalLabel+': '+cost(item.total_cost));
+    const name=typeof item.item_name==='string'&&item.item_name.trim();
+    if(!name)message.textContent=config.warning;
+    fact(name||config.itemsLabel,config.quantityLabel+': '+String(numeric(item.quantity_used??item.quantity)??'—')+' · '+config.unitCostLabel+': '+cost(item.unit_cost)+' · '+config.totalLabel+': '+cost(item.total_cost));
 });
 links.append(usagePrint(id));
 if(config.canFinance&&Number(data.usage.finance_entry_id)>0){const finance=document.createElement('a');finance.className='button secondary';finance.href=config.finance+Number(data.usage.finance_entry_id);finance.textContent=config.financeLabel;links.append(finance);}}catch(error){message.textContent=error.message||config.failed;}});dialog.addEventListener('close',()=>generation++);}

@@ -202,6 +202,29 @@ final class RecordPrintHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame([], $this->files());
     }
 
+    public function testConcealedSearchAndMalformedItems(): void
+    {
+        $this->db->table('inventory_usage')->where('id',$this->usage)->update([
+            'items_used'=>'[{"item_name":"Mixed","quantity_used":[],"unit_cost":false,"total_cost":" "},{"item_name":"Zero","quantity":0,"unit_cost":"0"}]',
+        ]);
+        foreach ([null,'2026-11-02 00:00:00'] as $retired) {
+            $this->db->table('patients')->where('id',$this->patient)->update(['deleted_at'=>$retired]);
+            foreach (['Historical',$this->prefix] as $term) {
+                $response = $this->submit('/inventory/getUsageHistoryData','',['search'=>['value'=>$term]]);
+                $data = json_decode($response->getJSON(),true,512,JSON_THROW_ON_ERROR);
+                self::assertSame($retired ? 0 : 1,(int)$data['recordsFiltered']);
+                self::assertCount($retired ? 0 : 1,$data['data']);
+            }
+        }
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            $html = $this->get("/inventory/usage-print/$this->usage")->response()->getBody();
+            self::assertStringContainsString(lang('Inventory.unreadableItems'),$html);
+            self::assertSame(1,substr_count($html,'>0.00 '));
+            self::assertStringContainsString('>0<',$html);
+        }
+    }
+
     public function testStandaloneCurrencyAndFailedStorageReplay(): void
     {
         $this->db->table('inventory_usage')->where('id',$this->usage)->update(['treatment_id'=>null]);

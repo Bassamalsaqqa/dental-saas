@@ -1,6 +1,12 @@
 <?php
 $unit = $usage['cost_currency'] ?? lang('Finance.providerCurrencyUnknown');
-$cost = static fn($value) => is_numeric($value) && is_finite((float) $value)
+$warning = false;
+$number = static function ($value) use (&$warning) {
+    if (is_numeric($value) && is_finite((float) $value)) return $value;
+    if ($value !== null) $warning = true;
+    return null;
+};
+$cost = static fn($value) => $number($value) !== null
     ? number_format((float) $value, 2) . ' ' . $unit : '—';
 $sections = [
     [lang('Inventory.usageHistory'), [
@@ -14,14 +20,14 @@ $sections = [
     ]],
 ];
 $items = json_decode((string) $usage['items_used']);
-$warning = !is_array($items) || !$items;
+$warning = $warning || !is_array($items) || !$items;
 foreach (is_array($items) ? $items : [] as $item) {
-    if (!is_object($item) || !is_string($item->item_name ?? null)) {
+    if (!is_object($item) || !is_string($item->item_name ?? null) || trim($item->item_name) === '') {
         $warning = true;
         if (!is_object($item)) continue;
     }
-    $sections[] = [is_string($item->item_name ?? null) ? $item->item_name : lang('Inventory.itemsUsed'), [
-        'Inventory.quantity' => $item->quantity_used ?? $item->quantity ?? '',
+    $sections[] = [is_string($item->item_name ?? null) && trim($item->item_name) !== '' ? $item->item_name : lang('Inventory.itemsUsed'), [
+        'Inventory.quantity' => $number($item->quantity_used ?? $item->quantity ?? null) ?? '—',
         'Inventory.unitCost' => $cost($item->unit_cost ?? null),
         'Inventory.totalCost' => $cost($item->total_cost ?? null),
     ]];
