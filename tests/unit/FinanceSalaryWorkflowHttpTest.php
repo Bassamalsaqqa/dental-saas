@@ -795,6 +795,43 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $check(false,true);
     }
 
+    public function testLegacyExpenseAndSupplierPaymentDate(): void
+    {
+        $permission = $this->db->table('permissions')->where(['module'=>'inventory','action'=>'view'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        $this->db->table('suppliers')->insert(['clinic_id'=>$this->clinic,'name'=>'Synthetic legacy','is_active'=>1]);
+        $supplier = $this->db->insertID();
+        $this->db->table('finances')->insert([
+            'clinic_id'=>$this->clinic,'transaction_type'=>'expense','transaction_id'=>'EXP'.bin2hex(random_bytes(6)),
+            'supplier_id'=>$supplier,'amount'=>120,'total_amount'=>120,'balance_due'=>120,'currency'=>'ILS',
+            'payment_status'=>'unpaid','transaction_date'=>'2026-11-01','payment_method'=>'cash',
+            'created_at'=>'2026-11-01 10:00:00','created_by'=>$this->actor,
+        ]);
+        $bill = $this->db->insertID();
+        $this->db->table('settings')->where(['clinic_id'=>$this->clinic,'setting_key'=>'currency'])
+            ->update(['setting_value'=>'USD','updated_at'=>'2099-01-01 00:00:00']);
+        foreach (['—','2026-11-02'] as $date) {
+            foreach (['en','ar'] as $locale) {
+                $this->login($locale);
+                $row = json_decode($this->get('/finance/getFinancesData')->getJSON(),true,512,JSON_THROW_ON_ERROR)['data'][0];
+                self::assertSame('-120.00 '.lang('Finance.providerCurrencyUnknown'),$row['amount_formatted']);
+                self::assertNull($row['amount_original_formatted']);
+                $page = $this->get('/inventory/suppliers/'.$supplier);
+                self::assertStringContainsString(lang('Inventory.lastPaymentDate').': '.$date,html_entity_decode($page->getBody()));
+            }
+            if ($date === '—') {
+                foreach (['payment'=>'2026-11-02','refund'=>'2026-11-03'] as $type=>$day) {
+                    $this->db->table('finance_payments')->insert(['clinic_id'=>$this->clinic,'finance_id'=>$bill,
+                        'amount'=>$type==='payment'?25:5,'type'=>$type,'payment_method'=>'cash','payment_date'=>$day,
+                        'created_at'=>$day.' 10:00:00','created_by'=>$this->actor]);
+                }
+            }
+        }
+        $this->db->table('finances')->where('id',$bill)->update(['amount'=>0,'total_amount'=>0,'balance_due'=>0]);
+        $row = json_decode($this->get('/finance/getFinancesData')->getJSON(),true,512,JSON_THROW_ON_ERROR)['data'][0];
+        self::assertSame('0.00 ILS',$row['amount_original_formatted']);
+    }
+
     public function testLedgerAndSupplierUseIndependentBookedUnits(): void
     {
         $permission = $this->db->table('permissions')->where(['module'=>'inventory','action'=>'view'])->get()->getRow('id');
