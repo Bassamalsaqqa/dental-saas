@@ -645,6 +645,7 @@ class WhatsAppWebhook extends BaseController
             ->where('channel_type', 'whatsapp')
             ->findAll();
 
+        $owner = 0;
         foreach ($rows as $row) {
             $clinicId = (int) ($row['clinic_id'] ?? 0);
             if ($clinicId <= 0) {
@@ -658,10 +659,13 @@ class WhatsAppWebhook extends BaseController
 
             $configured = trim((string) ($config['phone_number_id'] ?? $config['wa_phone_number_id'] ?? $config['whatsapp_phone_number_id'] ?? ''));
             if ($configured !== '' && hash_equals($configured, $phoneNumberId)) {
-                return $clinicId;
+                if ($owner !== 0 && $owner !== $clinicId) {
+                    return 0;
+                }
+                $owner = $clinicId;
             }
         }
 
-        return 0;
+        return $owner;
     }
 }

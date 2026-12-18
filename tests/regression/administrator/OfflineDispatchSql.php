@@ -48,6 +48,7 @@ final class OfflineRegistry
 
 final class OfflineChannel
 {
+    public static array $owners = [1];
     public static ?int $disabledClinic = null;
     public static ?int $unconfiguredClinic = null;
     public static ?int $unvalidatedClinic = null;
@@ -80,7 +81,7 @@ final class OfflineChannel
             throw new LogicException('Expected webhook channel lookup');
         }
         $this->filters = [];
-        return [['clinic_id' => 1]];
+        return array_map(static fn(int $id) => ['clinic_id' => $id], self::$owners);
     }
 
     public function getConfig(): array { return ['offline' => true, 'phone_number_id' => 'offline-channel']; }
@@ -630,6 +631,17 @@ final class OfflineDispatchSql extends CIUnitTestCase
             'status' => 'sent', 'provider_message_id' => $message, 'idempotency_key' => 'offline-other',
         ]));
         $otherLedger = $ledger($otherNote);
+        // A shared phone cannot establish ownership even with a unique receipt.
+        foreach ([[1, $foreign], [$foreign, 1]] as $owners) {
+            OfflineChannel::$owners = $owners;
+            self::assertFalse($callback($message, 'read'));
+            self::assertFalse($callback($read[1][0]['provider_message_id'], 'failed'));
+            self::assertSame($read, $ledger($receipts['read']));
+            self::assertSame($delivered, $ledger($receipts['delivered']));
+            self::assertSame($otherLedger, $ledger($otherNote));
+        }
+        OfflineChannel::$owners = [1];
+        self::assertTrue($callback($read[1][0]['provider_message_id'], 'read', []));
         self::assertFalse($callback($message, 'read', []));
         self::assertFalse($callback($message, 'read', ['phone_number_id' => 'offline-unknown']));
         self::assertTrue($callback($message, 'sent'));
