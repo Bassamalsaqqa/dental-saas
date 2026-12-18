@@ -164,7 +164,16 @@ final class FinanceObligationReadService
     /** All posted bills, using the same cutoff as statement settlement actions. */
     public function currentSupplierBills(int $clinic): string
     {
-        $positions = $this->projection($clinic, '9999-12-31', false);
+        if ($clinic <= 0) {
+            throw new \DomainException('Invalid obligation report scope.');
+        }
+        // No audit timestamp can follow this cutoff. Using current terms keeps
+        // supplier_id numeric so the grouped directory join can use a key.
+        $asOf = '9999-12-31';
+        $positions = $this->withHistory(
+            $this->payableProjection($clinic, $this->db->escape($asOf), true),
+            $asOf
+        );
         $base = $this->db->escape(ProviderCurrencySummary::currency(settings()->get('currency', 'ILS')));
         return "SELECT p.*, (history_unknown OR NOT (booked_currency <=> {$base})) unavailable,
                     CASE WHEN payment_status='cancelled' THEN 0
