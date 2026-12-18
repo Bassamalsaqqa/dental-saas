@@ -60,6 +60,12 @@ class FinanceMutationService
         return $this->db->query('SELECT * FROM ' . $this->table('finances') . ' WHERE clinic_id = ? AND id = ? FOR UPDATE', [$clinicId, $financeId])->getRowArray();
     }
 
+    public static function allocationVersion(array $rows): string
+    {
+        // Both the edit reader and the locking reader return full rows in ID order.
+        return hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR));
+    }
+
     /** Caller must already own the finance parent lock and transaction. */
     public function lockPayouts(int $clinicId, int $financeId): array
     {

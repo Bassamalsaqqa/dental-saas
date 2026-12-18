@@ -2739,6 +2739,103 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    private function directEditVersions(int $id): array
+    {
+        $page = $this->withSession(session()->get())->get('/finance/'.$id.'/edit');
+        $page->assertOK();
+        $versions = [];
+        foreach (['parent_version', 'provider_split_version'] as $name) {
+            self::assertSame(1, preg_match('/name="'.$name.'" value="([a-f0-9]{64})"/', (string) $page->getBody(), $match));
+            $versions[$name] = $match[1];
+        }
+        return $versions;
+    }
+
+    public function testDirectPaymentLocksRenderedBookingAndAllocations(): void
+    {
+        $base = ['patient_id'=>$this->patient, 'transaction_type'=>'payment', 'amount_original'=>'100.00',
+            'currency'=>'USD', 'payment_method'=>'cash', 'service_type'=>'treatment', 'transaction_date'=>'2026-11-01'];
+        $this->postFinance('/finance/store', $base + ['paid_date'=>'2026-11-02', 'exchange_rate'=>'3.46',
+            'provider_split_enabled'=>'1', 'provider_type'=>['guest'], 'provider_name_snapshot'=>['Synthetic guest'],
+            'provider_split_mode'=>['fixed'], 'provider_split_value'=>['10']])->assertRedirect();
+        $scope = ['clinic_id'=>$this->clinic];
+        $find = fn () => $this->db->table('finances')->where($scope)->get()->getRowArray();
+        self::assertNotEmpty($find());
+        $id = (int) $find()['id'];
+        $url = '/finance/'.$id.'/update';
+        $rows = fn ($table) => $this->db->table($table)->where($scope)->orderBy('id')->get()->getResultArray();
+        $snapshot = fn () => [$find(), $rows('provider_payouts'), $rows('provider_payout_payments'),
+            $this->db->table('activity_logs')->where($scope + ['entity_type'=>'finance','entity_id'=>$id,'action'=>'update'])
+                ->orderBy('id')->get()->getResultArray()];
+        self::assertCount(1, $snapshot()[1]);
+        $this->db->table('finances')->where($scope + ['id'=>$id])->update(['exchange_rate'=>'3.459999']);
+        $original = $snapshot();
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            $render = $this->withSession(session()->get())->get('/finance/'.$id.'/edit');
+            $render->assertOK();
+            $render->assertSeeInField('exchange_rate', '');
+            self::assertStringNotContainsString('value="3.459999"', (string) $render->getBody());
+        }
+        $versions = $this->directEditVersions($id);
+        $input = $base + ['exchange_rate'=>'', 'notes'=>'Fresh note'];
+        $other = \Config\Database::connect('tests', false);
+        $changed = false;
+        $intervene = function ($query) use ($other, $id, $scope, &$changed, $original) {
+            if (!$changed && !$this->db->transDepth && preg_match('/SELECT .*FROM .?finances.?\s/is', (string) $query)) {
+                $changed = true;
+                $other->transBegin();
+                $other->table('finances')->where($scope + ['id'=>$id])->update([
+                    'exchange_rate'=>'3.459998', 'updated_at'=>$original[0]['updated_at'],
+                ]);
+                $other->transCommit();
+            }
+        };
+        \CodeIgniter\Events\Events::on('DBQuery', $intervene);
+        try {
+            $this->postFinance($url, $input + $versions)->assertRedirect();
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery', $intervene);
+            $other->close();
+        }
+        self::assertTrue($changed);
+        $original[0]['exchange_rate'] = '3.459998';
+        self::assertSame($original, $snapshot());
+        $this->postFinance($url, $input + $versions)->assertRedirect();
+        self::assertSame($original, $snapshot());
+        $this->postFinance($url, $input)->assertRedirect();
+        self::assertSame($original, $snapshot());
+        $versions = $this->directEditVersions($id);
+        $this->db->table('provider_payouts')->where($scope + ['finance_id'=>$id])->update(['notes'=>'New allocation']);
+        $latest = $snapshot();
+        $this->postFinance($url, $input + $versions)->assertRedirect();
+        self::assertSame($latest, $snapshot());
+        $this->postFinance($url, $input + ['parent_version'=>$versions['parent_version']])->assertRedirect();
+        $saved = $snapshot();
+        self::assertSame('Fresh note', $saved[0]['notes'], (string) session()->getFlashdata('error'));
+        self::assertSame('3.459998', $saved[0]['exchange_rate']);
+        self::assertSame($latest[1], $saved[1]);
+        self::assertCount(1, $saved[3]);
+        $this->postFinance($url, $input + $this->directEditVersions($id))->assertRedirect();
+        self::assertSame([], $snapshot()[1]);
+        $this->postFinance($url, ['exchange_rate'=>'3.50'] + $base + $this->directEditVersions($id))->assertRedirect();
+        self::assertSame('350.00', $find()['amount_paid'], (string) session()->getFlashdata('error'));
+        self::assertSame('3.500000', $find()['exchange_rate']);
+        $allocation = ['provider_split_enabled'=>'1', 'provider_type'=>['guest'],
+            'provider_name_snapshot'=>['Synthetic guest'], 'provider_split_mode'=>['fixed'],
+            'provider_split_value'=>['10'], 'provider_mark_paid_now'=>['1'], 'provider_paid_amount'=>['5']];
+        $current = ['exchange_rate'=>'3.50'] + $base;
+        $this->postFinance($url, $current + $allocation + $this->directEditVersions($id))->assertRedirect();
+        $updated = $snapshot();
+        self::assertCount(1, $updated[2]);
+        $this->postFinance($url, $current + ['notes'=>'Cannot remove'] + $this->directEditVersions($id))->assertRedirect();
+        self::assertSame($updated, $snapshot());
+        $this->changeBaseToUsd();
+        $this->postFinance($url, ['exchange_rate'=>'1.00'] + $base + $this->directEditVersions($id))->assertRedirect();
+        self::assertSame(lang('Finance.bookingConflict'), session()->getFlashdata('error'));
+        self::assertSame($updated, $snapshot());
+    }
+
     public function testDirectPaymentEditPreservesHistoricalTaxAndDate(): void
     {
         $base = ['patient_id' => $this->patient, 'transaction_type' => 'payment', 'amount_original' => '17.15',
@@ -2751,7 +2848,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->db->table('finances')->where(['clinic_id' => $this->clinic, 'id' => $id])
             ->update(['tax_amount' => '1.71', 'total_amount' => '18.86', 'amount_paid' => '18.86']);
         unset($base['transaction_date']);
-        $this->postFinance('/finance/' . $id . '/update', $base + ['notes' => 'Historical'])->assertRedirect();
+        $this->postFinance('/finance/' . $id . '/update', $base + ['notes' => 'Historical'] + $this->directEditVersions($id))->assertRedirect();
         $after = $find();
         self::assertSame('Historical', $after['notes'], (string) session()->getFlashdata('error'));
         self::assertSame('2026-11-02', $after['paid_date']);

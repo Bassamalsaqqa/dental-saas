@@ -360,6 +360,11 @@ class MockNode {
   switchTo('ILS');
   assert.equal(edit.total.value, '18.86');
 
+  edit.form.dataset.bookedRate = '';
+  switchTo('ILS');
+  assert.equal(edit.rate.value, '');
+  assert.equal(edit.total.value, '18.86');
+
   const legacy = runFinanceCalc('expense');
   assert.equal(legacy.amount.value, '82.35');
   assert.equal(legacy.amount.readOnly, true);

@@ -146,7 +146,8 @@
         }
         rateInput.required = requiresRate;
         if (!requiresRate) {
-          rateInput.value = '1.00';
+          // A former foreign currency may now be the clinic default.
+          rateInput.value = booking.bookedCurrency === currency ? booking.bookedRate : '1.00';
         }
       }
     };

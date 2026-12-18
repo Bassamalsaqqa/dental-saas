@@ -2,7 +2,7 @@
 
 namespace App\Controllers;
 
-use App\Services\{FinanceStatementReadService, FinanceWebMoney};
+use App\Services\{FinanceStatementReadService, FinanceWebMoney, FinanceSettlementRequestService};
 
 use App\Models\{AppointmentModel, FinanceModel};
 use App\Models\FinancePaymentModel;
@@ -793,11 +793,11 @@ class Finance extends BaseController
         return $payloads;
     }
 
-    private function upsertProviderPayouts(int $clinicId, int $financeId, int $patientId, float $grossAmount): void
+    private function upsertProviderPayouts(int $clinicId, int $financeId, int $patientId, float $grossAmount, ?array $lockedRows = null): void
     {
         $payloads = $this->normalizeProviderSplitPayloads($clinicId, $grossAmount);
         // Cooperate with same parent -> payout ordering, locking current payment rows
-        $existingRows = $this->financeMutationService->lockPayouts($clinicId, $financeId);
+        $existingRows = $lockedRows ?? $this->financeMutationService->lockPayouts($clinicId, $financeId);
         $existingById = [];
         foreach ($existingRows as $row) {
             $existingById[(int) $row['id']] = $row;
@@ -2173,62 +2173,11 @@ class Finance extends BaseController
         $amountOriginal = floatval($this->request->getPost('amount_original'));
         $currency = $this->request->getPost('currency') ?: settings()->get('currency', 'ILS');
         $baseCurrency = settings()->get('currency', 'ILS');
-        try {
-            [$amountOriginal, $exchangeRate, $amount, $discountAmount, $taxPercentage, $taxAmount, $totalAmount]
-                = $this->editedTotals($finance, $amountOriginal, $currency, $baseCurrency);
-        } catch (\DomainException | \InvalidArgumentException $e) {
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
-        }
         $requestedType = (string) $this->request->getPost('transaction_type');
         $currentType = (string) ($finance['transaction_type'] ?? '');
         if ($requestedType !== $currentType) {
             return redirect()->back()->withInput()->with('error', 'Transaction type cannot be changed after creation.');
         }
-
-        $amountPaid = floatval($finance['amount_paid'] ?? 0);
-        $paymentStatus = (string) ($finance['payment_status'] ?? 'pending');
-        $dueDate = $this->normalizePostedDateOnly('due_date');
-        $paidDate = $this->normalizePostedDateOnly('paid_date');
-        $transactionDate = $this->resolveFinanceTransactionDate(
-            $this->normalizePostedDateOnly('transaction_date') ?: ($finance['transaction_date'] ?? null),
-            $paidDate ?: ($finance['paid_date'] ?? null)
-        );
-        if ($currentType !== 'invoice') {
-            $amountPaid = $totalAmount;
-            $paymentStatus = 'paid';
-            $paidDate = $paidDate ?: ($finance['paid_date'] ?? null);
-            $dueDate = null;
-            $transactionDate = $this->resolveFinanceTransactionDate($transactionDate, $paidDate);
-        }
-
-        if ($currentType === 'invoice' && $amountPaid > $totalAmount) {
-            return redirect()->back()->withInput()->with('error', 'Invoice total cannot be less than the amount already paid.');
-        }
-
-        $financeData = [
-            'patient_id' => $this->request->getPost('patient_id'),
-            'examination_id' => $this->request->getPost('examination_id'),
-            'transaction_type' => $currentType,
-            'amount' => $amount,
-            'currency' => $currency,
-            'amount_original' => $amountOriginal,
-            'exchange_rate' => $exchangeRate,
-            'payment_method' => $this->request->getPost('payment_method'),
-            'liquidity_account' => $this->resolveDirectFinanceLiquidityAccount((string) $currentType, (string) $this->request->getPost('payment_method')),
-            'payment_status' => $paymentStatus,
-            'description' => $this->request->getPost('description'),
-            'service_type' => $this->request->getPost('service_type'),
-            'service_details' => $this->request->getPost('service_details'),
-            'discount_amount' => $discountAmount,
-            'tax_percentage' => $taxPercentage,
-            'tax_amount' => $taxAmount,
-            'amount_paid' => $amountPaid,
-            'balance_due' => max(0, $totalAmount - $amountPaid),
-            'due_date' => $dueDate,
-            'paid_date' => $paidDate,
-            'transaction_date' => $transactionDate,
-            'notes' => $this->request->getPost('notes')
-        ];
 
         try {
             if (!$this->isTransactionContextSafe() || !$this->db->transBegin()) {
@@ -2237,10 +2186,57 @@ class Finance extends BaseController
 
             $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
             $before = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
-            if (!$before || $before['transaction_type'] !== $currentType) {
+            $version = FinanceSettlementRequestService::parentVersion($finance);
+            if (!$before || $version !== FinanceSettlementRequestService::parentVersion($before)
+                || $this->request->getPost('parent_version') !== $version) {
                 throw new \DomainException(lang('Finance.settlementConflictHelp'));
             }
-            if (\App\Services\FinanceBookedCurrency::changesMoney($before, $financeData)) {
+
+            [$amountOriginal, $exchangeRate, $amount, $discountAmount, $taxPercentage, $taxAmount, $totalAmount]
+                = $this->editedTotals($before, $amountOriginal, $currency, $baseCurrency);
+            $paidDate = $this->normalizePostedDateOnly('paid_date') ?: $before['paid_date'];
+            $transactionDate = $this->resolveFinanceTransactionDate(
+                $this->normalizePostedDateOnly('transaction_date') ?: $before['transaction_date'], $paidDate
+            );
+            $financeData = [
+                'patient_id' => $this->request->getPost('patient_id'),
+                'examination_id' => $this->request->getPost('examination_id'),
+                'transaction_type' => $currentType,
+                'amount' => $amount,
+                'currency' => $currency,
+                'amount_original' => $amountOriginal,
+                'exchange_rate' => $exchangeRate,
+                'payment_method' => $this->request->getPost('payment_method'),
+                'liquidity_account' => $this->resolveDirectFinanceLiquidityAccount((string) $currentType, (string) $this->request->getPost('payment_method')),
+                'payment_status' => 'paid',
+                'description' => $this->request->getPost('description'),
+                'service_type' => $this->request->getPost('service_type'),
+                'service_details' => $this->request->getPost('service_details'),
+                'discount_amount' => $discountAmount,
+                'tax_percentage' => $taxPercentage,
+                'tax_amount' => $taxAmount,
+                'amount_paid' => $totalAmount,
+                'balance_due' => 0.0,
+                'due_date' => null,
+                'paid_date' => $paidDate,
+                'transaction_date' => $transactionDate,
+                'notes' => $this->request->getPost('notes')
+            ];
+
+            $moneyChanged = \App\Services\FinanceBookedCurrency::changesMoney($before, $financeData);
+            $allocations = $this->financeMutationService->lockPayouts((int) $clinicId, (int) $id);
+            $splitVersion = $this->request->getPost('provider_split_version');
+            if ($splitVersion === null) {
+                // A partial submission cannot remove shares or silently change their basis.
+                if ($this->request->getPost('provider_split_enabled') !== null
+                    || ($allocations && ($moneyChanged || $patientId !== (int) $before['patient_id']))) {
+                    throw new \DomainException(lang('Finance.settlementConflictHelp'));
+                }
+            } elseif ($splitVersion !== FinanceMutationService::allocationVersion($allocations)
+                || !in_array($this->request->getPost('provider_split_enabled'), [null, '1'], true)) {
+                throw new \DomainException(lang('Finance.settlementConflictHelp'));
+            }
+            if ($moneyChanged) {
                 $this->requireBookingCurrency((int) $clinicId, (int) $id, $baseCurrency);
             } else {
                 // Keep historical tax cents out of the new posting calculation callback.
@@ -2262,16 +2258,9 @@ class Finance extends BaseController
                     ], $undoUpload);
                 }
 
-                if ($financeData['transaction_type'] === 'invoice') {
-                    $this->syncInvoicePaymentStatus($id, $clinicId);
+                if ($splitVersion !== null) {
+                    $this->upsertProviderPayouts((int) $clinicId, (int) $id, $patientId, $totalAmount, $allocations);
                 }
-
-                $this->upsertProviderPayouts(
-                    (int) $clinicId,
-                    (int) $id,
-                    (int) $financeData['patient_id'],
-                    (float) $totalAmount
-                );
 
                 // Get patient name for the activity log (scoped)
                 $patient = $this->patientModel->where('clinic_id', $clinicId)->find($financeData['patient_id']);
@@ -2311,6 +2300,9 @@ class Finance extends BaseController
             $this->rollbackFinanceUpload($undoUpload ?? null);
             log_message('error', 'FINANCE_UPDATE_WITH_SPLIT_FAILED');
             $message = $this->editFailureMessage($e);
+            if ($message === lang('Finance.settlementConflictHelp')) {
+                return redirect()->back()->with('error', $message);
+            }
             return redirect()->back()->withInput()->with('error', $message);
         }
     }
