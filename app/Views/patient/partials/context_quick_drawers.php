@@ -20,7 +20,7 @@ $attachmentCategoryOptions = $attachment_category_options ?? [];
 $maxFileMb = $attachments_max_file_mb ?? null;
 
 $fullUrl = static function (string $path) use ($patientId, $returnTo): string {
-    return workflow_context_url($path . '?patient_id=' . $patientId, $returnTo);
+    return workflow_context_url($path . (str_contains($path, '?') ? '&' : '?') . 'patient_id=' . $patientId, $returnTo);
 };
 $buttonClass = 'patient-command-action button secondary';
 $primaryButtonClass = 'patient-command-action button primary';
@@ -175,6 +175,18 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
         <?php
         [$type, $title] = $config;
         $financeFormId = $drawerId . 'Form';
+        $lines = $type === 'invoice' ? $clinicalChargeLines : [];
+        $drawerPicker = \App\Services\InvoicePickerState::resolve(
+            $drawerId, $patientId, $type, $lines, [], session('_ci_old_input')['post'] ?? []
+        );
+        if ($drawerPicker['blocked']): ?>
+            <p class="booking-warning" role="alert">
+                <?= esc(lang('Finance.chargeSelectionUnavailable')) ?>
+                <button type="button" class="button secondary" data-app-drawer-open="patientChargeDrawer"><?= esc(lang('Finance.billClinicalWork')) ?></button>
+                <a href="<?= esc($fullUrl('finance/create?transaction_type=invoice'), 'attr') ?>"><?= esc(lang('Finance.startManualInvoice')) ?></a>
+            </p>
+        <?php endif;
+
         $body = $formWrap($financeFormId, base_url('finance/store'), view('finance/partials/form_fields', [
             'contextual' => true,
             'id_prefix' => $drawerId,
@@ -186,7 +198,8 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
             'currency_options' => $currencyOptions,
             'liquidity_account_options' => $liquidityOptions,
             'clinic_providers' => $clinicProviders,
-            'clinical_charge_lines' => $type === 'invoice' ? $clinicalChargeLines : [],
+            'clinical_charge_lines' => $lines,
+            'drawer_picker' => $drawerPicker,
             'is_rtl' => $isRtl,
         ]), $returnTo, true, 'data-finance-calc data-provider-split data-base-currency="' . esc($baseCurrency) . '"');
         ?>

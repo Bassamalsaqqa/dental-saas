@@ -1,17 +1,24 @@
 <?php
 $chargeLines = $clinical_charge_lines ?? [];
-$selectedIds = \App\Services\ClinicalChargeLineService::selectionIds(
-    old('clinical_charge_line_ids', $selected_clinical_charge_line_ids ?? [], false)
-) ?? [];
-$isRtl = !empty($is_rtl);
+$selectedIds = $picker['ids'];
+$quote = $picker['quote'];
 ?>
-<?php if (!empty($chargeLines)): ?>
-    <div class="context-charge-picker" data-clinical-charge-picker data-currency-error="<?= esc(lang('Finance.chargeCurrencyMismatch'), 'attr') ?>">
+<input type="hidden" name="source_modal" value="<?= esc($picker['source'], 'attr') ?>">
+<?php if ($picker['blocked'] || $chargeLines): ?>
+    <div class="context-charge-picker" data-clinical-charge-picker data-reselect="<?= (int) $picker['blocked'] ?>" data-currency-error="<?= esc(lang('Finance.chargeSelectionUnavailable'), 'attr') ?>">
+        <?php if ($picker['blocked']): ?>
+            <p role="alert" class="booking-warning" data-charge-warning>
+                <?= esc(lang('Finance.chargeSelectionUnavailable')) ?>
+                <a href="<?= esc(base_url('finance/create?' . http_build_query([
+                    'patient_id' => (int) $patientId, 'transaction_type' => 'invoice', 'return_to' => $return_to ?? null,
+                ])), 'attr') ?>"><?= esc(lang('Finance.startManualInvoice')) ?></a>
+            </p>
+        <?php endif; ?>
         <div >
             <div>
                 <p ><?= esc(lang('Finance.billClinicalWork')) ?></p>
             </div>
-            <span  data-clinical-charge-total>0.00</span>
+            <span  data-clinical-charge-total><?= $quote ? esc($quote['currency'] . ' ' . number_format($quote['total'], 2, '.', '')) : '' ?></span>
         </div>
         <div class="context-field-stack">
             <?php foreach ($chargeLines as $line): ?>

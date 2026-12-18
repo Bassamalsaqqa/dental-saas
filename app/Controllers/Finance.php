@@ -1520,6 +1520,10 @@ class Finance extends BaseController
         if ($selectedChargeLineIds === null) {
             return $this->response->setStatusCode(422)->setBody(esc(lang('Finance.checkoutInvalid')));
         }
+        if ($this->request->getPost('transaction_type') === 'invoice' && !$selectedChargeLineIds
+            && in_array($this->request->getPost('source_modal'), ['finance_create_reselect', 'patientChargeDrawer_reselect'], true)) {
+            return redirect()->back()->withInput()->with('error', lang('Finance.chargeSelectionUnavailable'));
+        }
         $usingClinicalChargeLines = $this->request->getPost('transaction_type') === 'invoice' && $selectedChargeLineIds !== [];
         $rules = [
             'patient_id' => 'required|integer',

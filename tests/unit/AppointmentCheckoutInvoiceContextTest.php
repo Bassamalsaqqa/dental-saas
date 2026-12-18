@@ -277,6 +277,39 @@ final class AppointmentCheckoutInvoiceContextTest extends CIUnitTestCase
         self::assertSame('patient/263', $controller->capturedView['data']['return_to']);
     }
 
+    public function testRecoveryUsesTheWholeSelectionAndOnlyTheSubmittingForm(): void
+    {
+        $lines = [
+            ['id'=>1, 'currency'=>'ILS', 'net_production_amount'=>100],
+            ['id'=>2, 'currency'=>'ILS', 'net_production_amount'=>-5],
+            ['id'=>3, 'currency'=>'CAD', 'net_production_amount'=>10],
+            ['id'=>4, 'currency'=>'USD', 'net_production_amount'=>10],
+        ];
+        $resolve = static fn(array $ids, array $post = [], string $form = 'finance_create') =>
+            \App\Services\InvoicePickerState::resolve($form, 263, 'invoice', $lines, $ids, $post);
+        foreach ([[99], [1,99], [1,3], [1,4], [2]] as $invalid) {
+            $state = $resolve($invalid);
+            self::assertTrue($state['blocked']);
+            self::assertNull($state['quote']);
+            self::assertSame([], $state['ids']);
+        }
+        $post = ['source_modal'=>'finance_create','patient_id'=>'263','transaction_type'=>'invoice'];
+        self::assertFalse($resolve([99], $post)['blocked']);
+        self::assertSame([], $resolve([1], $post)['ids']);
+        $valid = $resolve([99], ['clinical_charge_line_ids'=>['2','1']] + $post);
+        self::assertSame([2,1], $valid['ids']);
+        self::assertSame(100.0, $valid['quote']['total']);
+        $retry = ['source_modal'=>'finance_create_reselect'] + $post;
+        self::assertTrue($resolve([], $retry)['blocked']);
+        self::assertFalse($resolve([], ['transaction_type'=>'payment'] + $retry)['blocked']);
+        $drawer = ['source_modal'=>'patientChargeDrawer','clinical_charge_line_ids'=>['1','99']] + $post;
+        self::assertFalse($resolve([], $drawer)['restore']);
+        self::assertTrue($resolve([], $drawer, 'patientChargeDrawer')['blocked']);
+        foreach ([['patient_id'=>'264'], ['transaction_type'=>'payment']] as $other) {
+            self::assertFalse($resolve([], $other + $drawer, 'patientChargeDrawer')['restore']);
+        }
+    }
+
     public function testAppointmentShowAndFinancePartialTemplatesPreserveCheckoutInvoiceContext(): void
     {
         $appointmentShowSource = file_get_contents(APPPATH . 'Views/appointment/show.php');
@@ -288,6 +321,11 @@ final class AppointmentCheckoutInvoiceContextTest extends CIUnitTestCase
         // Render studio_transaction_form + studio_charge_picker DB-free in an isolated subprocess
         $script = <<<'PHP'
 define('APPPATH', $argv[1]);
+spl_autoload_register(static function (string $class): void {
+    if (str_starts_with($class, 'App\\')) {
+        require APPPATH . str_replace('\\', '/', substr($class, 4)) . '.php';
+    }
+});
 $locale = 'en';
 $translations = [];
 foreach (['Finance', 'Studio', 'Treatment', 'UI'] as $group) {
@@ -351,8 +389,20 @@ PHP;
         self::assertNotFalse($tmpScript);
         file_put_contents($tmpScript, "<?php\n" . $script);
         try {
-            $invoiceHtml = shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tmpScript) . ' ' . escapeshellarg(APPPATH) . ' invoice');
-            $blankHtml = shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tmpScript) . ' ' . escapeshellarg(APPPATH) . ' blank');
+            $render = static function (string $mode) use ($tmpScript): string {
+                $process = proc_open([PHP_BINARY, '-d', 'display_errors=stderr', $tmpScript, APPPATH, $mode],
+                    [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+                self::assertIsResource($process);
+                $html = stream_get_contents($pipes[1]);
+                $errors = stream_get_contents($pipes[2]);
+                fclose($pipes[1]);
+                fclose($pipes[2]);
+                self::assertSame(0, proc_close($process), $errors);
+                self::assertSame('', $errors);
+                return $html;
+            };
+            $invoiceHtml = $render('invoice');
+            $blankHtml = $render('blank');
         } finally {
             @unlink($tmpScript);
         }

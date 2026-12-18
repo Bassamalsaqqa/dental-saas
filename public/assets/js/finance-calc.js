@@ -216,16 +216,24 @@
       const currencies = new Set(selected.map(checkbox => checkbox.dataset.currency));
       const unit = selected[0]?.dataset.currency;
       chargeCurrency = currencies.size === 1 && unit && currencyOptions.some(option => option.value === unit) ? unit : null;
-      invalidSelection = selected.length > 0 && !chargeCurrency;
-      if (invalidSelection) selected[0].setCustomValidity(chargePicker.dataset.currencyError);
-      const total = chargeCurrency
-        ? money(selected.reduce((sum, checkbox) => sum + scaled(checkbox.dataset.amount, 2), 0n))
-        : '';
+      const sum = selected.reduce((value, checkbox) => value + scaled(checkbox.dataset.amount, 2), 0n);
+      if (sum <= 0n) chargeCurrency = null;
+      const needsSelection = isInvoice && chargePicker?.dataset.reselect === '1' && !selected.length;
+      invalidSelection = needsSelection || (selected.length > 0 && !chargeCurrency);
+      if (invalidSelection && selected.length) selected[0].setCustomValidity(chargePicker.dataset.currencyError);
+      if (chargePicker?.dataset.reselect === '1') {
+        amountInput.setCustomValidity(needsSelection ? chargePicker.dataset.currencyError : '');
+        amountInput.required = !needsSelection;
+        const warning = field('[data-charge-warning]');
+        if (warning) warning.hidden = !needsSelection;
+        if (needsSelection) amountInput.value = '';
+      }
+      const total = chargeCurrency ? money(sum) : '';
       currencyOptions.forEach(option => {
         option.disabled = chargeCurrency !== null && option.value !== chargeCurrency;
       });
       if (chargeTotal) {
-        chargeTotal.textContent = invalidSelection ? chargePicker.dataset.currencyError
+        chargeTotal.textContent = needsSelection ? '' : invalidSelection ? chargePicker.dataset.currencyError
           : chargeCurrency ? chargeCurrency + ' ' + total : '0.00';
       }
 

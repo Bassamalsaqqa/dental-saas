@@ -562,13 +562,13 @@
     document.addEventListener('click', function(event) {
         const chargeLineTrigger = event.target.closest('[data-patient-charge-line-open]');
         if (chargeLineTrigger) {
-            event.preventDefault();
-            event.stopPropagation();
-
             const chargeLineId = chargeLineTrigger.getAttribute('data-charge-line-id');
             const drawer = document.getElementById('patientChargeDrawer');
             const form = document.getElementById('patientChargeDrawerForm');
-            if (drawer && form && chargeLineId) {
+            const choices = Array.from(form?.querySelectorAll('[data-clinical-charge-line]') ?? []);
+            if (drawer && form && window.AppDrawer?.open && choices.some(box => !box.disabled && box.value === chargeLineId)) {
+                event.preventDefault();
+                event.stopPropagation();
                 form.querySelectorAll('[data-clinical-charge-line]').forEach((checkbox) => {
                     checkbox.checked = checkbox.value === chargeLineId;
                     checkbox.dispatchEvent(new Event('change', { bubbles: true }));
