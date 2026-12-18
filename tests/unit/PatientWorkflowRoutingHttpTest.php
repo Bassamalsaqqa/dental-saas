@@ -330,6 +330,11 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         $edit = $this->withSession(session()->get())->get('/patient/'.$this->patient.'/edit');
         $edit->assertOK();
         self::assertStringContainsString('name="edit_alerts"', $edit->getBody());
+        $revision = static function ($page) {
+            self::assertSame(1,preg_match('/name="alert_revision" value="([a-f0-9]{64})"/',$page->getBody(),$matches));
+            return $matches[1];
+        };
+        $stale = $revision($edit);
         $this->postWithCsrf('/patient/'.$this->patient.'/update', $data)->assertRedirect();
         self::assertSame($legacy, array_intersect_key($row(), $legacy));
         $clinical = $legacy + ['alert_pregnant'=>1, 'alert_pregnancy_details'=>'retain',
@@ -342,8 +347,14 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         $this->postWithCsrf('/patient/'.$this->patient.'/update', $data + ['alert_diabetes'=>'0'])->assertRedirect();
         self::assertSame($data['phone'], $row()['phone']);
         self::assertEquals($clinical, array_intersect_key($row(), $clinical));
+        $before = $row();
+        $this->postWithCsrf('/patient/'.$this->patient.'/update', ['phone'=>'0592222222','edit_alerts'=>'1',
+            'alert_revision'=>$stale,'alert_diabetes'=>'0'] + $data)->assertRedirect();
+        self::assertSame($before,$row());
+        $load = fn() => $revision($this->withSession(session()->get())->get('/patient/'.$this->patient.'/edit'));
+        $otherEditor = $load();
         foreach (["concurrent $locale", 'changed', null] as $detail) {
-            $this->postWithCsrf('/patients/'.$this->patient.'/update', $data + ['edit_alerts'=>'1',
+            $this->postWithCsrf('/patients/'.$this->patient.'/update', $data + ['edit_alerts'=>'1','alert_revision'=>$load(),
                 'alert_taking_medications'=>'1', 'alert_medications_details'=>"  one\r\ntwo ",
                 'alert_high_blood_pressure'=>'1', 'alert_blood_pressure_details'=>'AB',
                 'alert_heart_condition'=>'0',
@@ -354,6 +365,9 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             }
             self::assertEquals($clinical, array_intersect_key($row(), $clinical));
         }
+        $this->postWithCsrf('/patient/'.$this->patient.'/update', $data + ['edit_alerts'=>'1',
+            'alert_revision'=>$otherEditor,'alert_diabetes'=>'1','alert_diabetes_details'=>'stale'])->assertRedirect();
+        self::assertEquals($clinical, array_intersect_key($row(), $clinical));
         self::assertSame(5, $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
             'entity_type'=>'patient','entity_id'=>$this->patient,'action'=>'update'])->countAllResults());
     }

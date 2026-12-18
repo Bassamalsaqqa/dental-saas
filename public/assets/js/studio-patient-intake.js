@@ -127,14 +127,11 @@ window.initPatientCreateForms = function (root) {
 
             item.classList.add('hidden');
             if (toggle) {
-                toggle.checked = false;
                 toggle.disabled = true;
-                syncMedicalAlertToggle(toggle);
             }
             hiddenInputs.forEach(function (input) { input.disabled = true; });
             detailInputs.forEach(function (input) {
                 input.disabled = true;
-                input.value = '';
             });
         });
     }

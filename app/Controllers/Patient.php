@@ -1474,6 +1474,7 @@ class Patient extends BaseController
         }
 
         $data = [
+            'alert_revision' => $this->alertRevision($patient),
             'title' => 'Edit Patient - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'patient' => $patient,
             'validation' => \Config\Services::validation(),
@@ -1540,6 +1541,10 @@ class Patient extends BaseController
                 function () use ($clinicId, $id, $patientData, $validationData) {
                     if (($validationData['edit_alerts'] ?? null) === '1') {
                         $current = $this->patientModel->findByClinic($clinicId, $id);
+                        $revision = $validationData['alert_revision'] ?? null;
+                        if (!is_string($revision) || !hash_equals($this->alertRevision($current), $revision)) {
+                            throw new \App\Services\PatientAlertsChanged();
+                        }
                         $patientData += $this->alertChanges($current, $validationData);
                     }
                     return $this->patientModel->where('clinic_id', $clinicId)->update($id, $patientData)
@@ -1560,6 +1565,8 @@ class Patient extends BaseController
             
             return $this->redirectAfterWorkflow('patient/' . $id, ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations'])
                 ->with('success', lang('Studio.noticePatientUpdated'));
+        } catch (\App\Services\PatientAlertsChanged $e) {
+            return redirect()->to('patient/' . (int) $id . '/edit')->with('error', lang('UI.patientAlertsChanged'));
         } catch (\Throwable $e) {
             $rawErrors = $this->patientModel->errors();
             $errors = is_array($rawErrors) ? $rawErrors : [];
@@ -1569,6 +1576,19 @@ class Patient extends BaseController
             ]);
             return redirect()->back()->withInput()->with('error', lang('UI.patientSaveFailed'));
         }
+    }
+
+    private function alertRevision(array $patient): string
+    {
+        $key = session()->get('patient_alert_key');
+        if (!$key) {
+            $key = bin2hex(random_bytes(32));
+            session()->set('patient_alert_key', $key);
+        }
+        $state = array_filter($patient, static fn($field) => str_starts_with($field, 'alert_')
+            || in_array($field, ['clinic_id', 'id', 'medical_history', 'allergies'], true), ARRAY_FILTER_USE_KEY);
+        ksort($state);
+        return hash_hmac('sha256', serialize($state), $key);
     }
 
     private function alertChanges(array $current, array $post): array

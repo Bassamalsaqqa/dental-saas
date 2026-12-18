@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'patientAlertsChanged' => 'The clinical alerts changed while you were editing. Nothing was saved. Review the current alerts and enter your changes again.',
     'patientLinkedRecords' => 'This patient has linked records and cannot be deleted.',
     'onboardingCreated' => 'Clinic created successfully (ID: {0}).',
     'onboardingInvalidPlan' => 'Select an active plan and try again.',
