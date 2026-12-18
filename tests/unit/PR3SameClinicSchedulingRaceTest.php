@@ -5,15 +5,24 @@ namespace Tests\Unit;
 
 use CodeIgniter\I18n\Time;
 use Tests\Support\ScheduleImpactFixture;
+use Tests\Support\SchedulingWorkerCleanup;
 use App\Services\AppointmentSchedulingService;
 use App\Services\AppointmentEffectiveSchedule;
 
 /** A booking queued behind a schedule apply must see the committed new hours. */
 final class PR3SameClinicSchedulingRaceTest extends ScheduleImpactFixture
 {
+    private array $unconfirmedWorkers = [];
+    private bool $rollbackFailed = false;
+
     protected function tearDown(): void
     {
-        while ($this->db->transDepth > 0) { $this->db->transRollback(); }
+        if ($this->unconfirmedWorkers || $this->rollbackFailed) {
+            // Preserve the lock and fixture on inconclusive cleanup. The queue already reported the failure.
+            Time::setTestNow();
+            return;
+        }
+        SchedulingWorkerCleanup::rollback($this->db);
         $this->db->table('control_plane_audits')->whereIn('actor_user_id', $this->users)->delete();
         $this->db->table(AppointmentEffectiveSchedule::TABLE)->where('clinic_id', $this->clinic)->delete();
         Time::setTestNow();
@@ -200,6 +209,7 @@ final class PR3SameClinicSchedulingRaceTest extends ScheduleImpactFixture
         $open ??= proc_open(...);
         $directory = sys_get_temp_dir() . '/pr3-same-clinic-' . bin2hex(random_bytes(12));
         self::assertTrue(mkdir($directory, 0700));
+        $primary = null;
         $processes = $pipes = $waiting = [];
         $expected = [
             "SELECT id FROM roles WHERE id = {$this->role} FOR UPDATE",
@@ -227,7 +237,7 @@ final class PR3SameClinicSchedulingRaceTest extends ScheduleImpactFixture
                 do {
                     clearstatcache();
                     $status = proc_get_status($processes[$i]);
-                    if (!$status['running']) {
+                    if (!SchedulingWorkerCleanup::running($status)) {
                         throw new \RuntimeException('Worker exited before deterministic barrier: '
                             . file_get_contents($directory . '/stderr' . $i) . ' ' . file_get_contents($directory . '/stdout' . $i));
                     }
@@ -268,7 +278,7 @@ final class PR3SameClinicSchedulingRaceTest extends ScheduleImpactFixture
                 $deadline = microtime(true) + 15;
                 do {
                     $status = proc_get_status($process);
-                    if (!$status['running']) { break; }
+                    if (!SchedulingWorkerCleanup::running($status)) { break; }
                     usleep(10000);
                 } while (microtime(true) < $deadline);
                 $this->assertFalse($status['running'], 'Scheduling worker exceeded finite deadline.');
@@ -280,23 +290,22 @@ final class PR3SameClinicSchedulingRaceTest extends ScheduleImpactFixture
                 $this->assertIsArray($results[$i], $err . ' ' . $out);
             }
             return $results;
+        } catch (\Throwable $error) {
+            $primary = $error;
+            throw $error;
         } finally {
-            try {
-                // Stop blocked writers before releasing the parent lock on failure.
-                foreach ($processes as $process) {
-                    try {
-                        proc_terminate($process);
-                    } finally {
-                        proc_close($process);
-                    }
+            $errors = SchedulingWorkerCleanup::finish($processes, $this->db, static function () use ($directory): void {
+                foreach (glob($directory . '/*') ?: [] as $path) {
+                    if (is_file($path)) unlink($path);
                 }
-            } finally {
-                try {
-                    while ($this->db->transDepth > 0) { $this->db->transRollback(); }
-                } finally {
-                    foreach (glob($directory . '/*') ?: [] as $path) { if (is_file($path)) { unlink($path); } }
-                    rmdir($directory);
-                }
+                rmdir($directory);
+            });
+            $this->unconfirmedWorkers = $processes;
+            $this->rollbackFailed = $this->db->transDepth > 0;
+            if ($errors) {
+                $message = implode("\n", $errors);
+                if ($primary === null) throw new \RuntimeException($message);
+                fwrite(STDERR, "Scheduling cleanup failed: $message\n");
             }
         }
     }
