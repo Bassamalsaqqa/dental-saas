@@ -65,8 +65,10 @@ $loginDisabled = !empty($is_globally_disabled) && empty($credentiallessDoctor);
 <section class="form-section">
 <header><h2><?= esc(lang('UserRole.statusRequired')) ?></h2></header>
 <p class="staff-badge <?= $membershipActive?'':'inactive' ?>"><?= esc(lang('UserRole.'.($membershipActive?'activeMembership':'inactiveMembership'))) ?></p>
-<?php if($loginDisabled): ?><p><?= esc(lang('UserRole.globallyDisabled')) ?></p><?php endif; ?>
-<button type="button" class="button secondary" data-management-action data-url="<?= base_url('users/'.(int)$edited_user->id.'/toggle-status') ?>" data-method="POST" data-confirm="<?= esc(lang('UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $loginDisabled && !$membershipActive?'disabled':'' ?>><?= esc(lang('UserRole.'.($membershipActive?'deactivate':'activate'))) ?></button>
+<?php if ($loginDisabled): ?>
+<p id="login-prerequisite"><?= esc(lang($membershipActive ? 'UserRole.globallyDisabled' : 'UserRole.globallyDisabledWarning')) ?></p>
+<?php endif; ?>
+<button type="button" class="button secondary" data-management-action data-url="<?= base_url('users/'.(int)$edited_user->id.'/toggle-status') ?>" data-method="POST" data-confirm="<?= esc(lang('UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $loginDisabled && !$membershipActive ? 'disabled aria-describedby="login-prerequisite"' : '' ?>><?= esc(lang('UserRole.'.($membershipActive?'deactivate':'activate'))) ?></button>
 </section>
 <?= view('users/partials/studio_action_dialog') ?>
 <script src="<?= base_url('assets/js/studio-management.js') ?>?v=<?= esc(asset_version('assets/js/studio-management.js')) ?>" defer></script>

@@ -100,7 +100,11 @@
 <button class="button secondary" type="button" data-dialog="staff-role-dialog">
 <?= esc(lang('Studio.editRole')) ?>
 </button>
-<button class="button secondary" type="button" data-management-action data-url="<?= base_url('users/'.(int)$viewedUser->id.'/toggle-status') ?>" data-method="POST" data-confirm="<?= esc(lang('UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $globallyDisabled && $viewedUser->email && !$membershipActive ? 'disabled' : '' ?>>
+<?php $blockedReturn = $globallyDisabled && $viewedUser->email && !$membershipActive; ?>
+<?php if ($blockedReturn): ?>
+<p id="login-prerequisite"><?= esc(lang('UserRole.globallyDisabledWarning')) ?></p>
+<?php endif; ?>
+<button class="button secondary" type="button" data-management-action data-url="<?= base_url('users/'.(int)$viewedUser->id.'/toggle-status') ?>" data-method="POST" data-confirm="<?= esc(lang('UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $blockedReturn ? 'disabled aria-describedby="login-prerequisite"' : '' ?>>
 <?= esc(lang('UserRole.'.($membershipActive?'deactivate':'activate'))) ?>
 </button>
 <?php else: ?>

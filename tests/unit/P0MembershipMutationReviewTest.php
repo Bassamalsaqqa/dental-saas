@@ -761,8 +761,17 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         return $body;
     }
 
-    #[DataProvider('roleEditLocales')]
-    public function testDoctorLoginRosterQuotaAndDeparture(string $locale): void
+    public static function doctorDepartures(): iterable
+    {
+        foreach (self::roleEditLocales() as [$locale]) {
+            foreach ([null, 'POST', 'DELETE'] as $suspendedDeparture) {
+                yield [$locale, $suspendedDeparture];
+            }
+        }
+    }
+
+    #[DataProvider('doctorDepartures')]
+    public function testDoctorLoginRosterQuotaAndDeparture(string $locale, ?string $suspendedDeparture): void
     {
         session()->set('ui_locale', $locale);
         $this->grantUserView();
@@ -883,6 +892,41 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertSame($initialExpiry, $expiry());
         self::assertSame($before, $state());
         $check(true, true);
+        if ($suspendedDeparture !== null) {
+            $fields = $this->submission($this->page($profile), '//form[.//input[@name="doctor_action" and @value="disable"]]',
+                $path.'/doctor', [], ['doctor_action'=>'disable']);
+            $this->submit(...$fields)->assertRedirectTo(site_url($profile));
+            $check(true, false);
+            self::assertSame(0, (int) $account()['active']);
+            self::assertNotNull($expiry()[0]['expires_at']);
+            $auth = [$account(), $groups(), $expiry()];
+            $this->membershipAction($id, $suspendedDeparture);
+            $check(false, false);
+            self::assertSame($auth, [$account(), $groups(), $expiry()]);
+            $departed = $state();
+            foreach ([$profile, $path.'/edit'] as $url) {
+                $page = $this->page($url);
+                self::assertSame(1, $page->query('//button[@data-management-action and @data-method="POST" and @disabled and @aria-describedby="login-prerequisite"]')->length);
+                self::assertSame(lang('UserRole.globallyDisabledWarning', [], $locale),
+                    trim($page->evaluate('string(//*[@id="login-prerequisite"])')));
+                self::assertSame(0, $page->query('//input[@name="doctor_action" and @value="resume"]')->length);
+            }
+            $token = csrf_hash();
+            $return = $this->withSession(session()->get())->withHeaders([
+                'Cookie'=>config('Security')->cookieName.'='.$token, 'X-CSRF-TOKEN'=>$token, 'X-Requested-With'=>'XMLHttpRequest',
+            ])->post($path.'/toggle-status', [csrf_token()=>$token]);
+            $return->assertStatus(422);
+            self::assertSame(lang('UserRole.globalUserInactive', [], $locale),
+                json_decode($return->response()->getBody(), true, 512, JSON_THROW_ON_ERROR)['message']);
+            self::assertSame($departed, $state());
+            $this->postWithCsrf($path.'/doctor', ['doctor_action'=>'resume'])->assertRedirectTo(site_url($profile));
+            self::assertSame(lang('UserRole.membershipOperationDenied', [], $locale), session('error'));
+            self::assertSame($departed, $state());
+            self::assertSame($auth, [$account(), $groups(), $expiry()]);
+            self::assertSame($original, $history());
+            $check(false, false);
+            return;
+        }
         self::assertSame('inactive', $this->membershipAction($id, 'POST')['new_status']);
         $check(false, false);
         $peer = $this->user('peer');
