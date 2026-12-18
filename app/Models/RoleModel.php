@@ -256,6 +256,38 @@ class RoleModel extends Model
         return $builder->get()->getRowArray();
     }
 
+    /** Sync fills gaps only. Explicit role edits still use assignPermission(). */
+    public function ensureDefaultPermission(int $roleId, int $permissionId): bool
+    {
+        $key = ['role_id' => $roleId, 'permission_id' => $permissionId];
+        $exists = function () use ($key): bool {
+            $result = $this->db->table('role_permissions')->where($key)->get();
+            if (!$result) {
+                throw new \RuntimeException('Could not read role permission.');
+            }
+            return $result->getRowArray() !== null;
+        };
+
+        if ($exists()) {
+            return true;
+        }
+
+        // unique_role_permission arbitrates concurrent inserts. Never retry as an update.
+        try {
+            if ($this->db->table('role_permissions')->insert($key + ['granted' => 1])) {
+                return true;
+            }
+            $code = (int) $this->db->error()['code'];
+        } catch (\CodeIgniter\Database\Exceptions\DatabaseException $e) {
+            if ($e->getCode() !== 1062) {
+                throw $e;
+            }
+            $code = $e->getCode();
+        }
+
+        return $code === 1062 && $exists();
+    }
+
     /**
      * Assign permission to role
      */

@@ -1,0 +1,239 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Unit;
+
+use App\Models\RoleModel;
+use App\Services\PermissionSyncService;
+use CodeIgniter\Database\Exceptions\DatabaseException;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/../../app/Config/Permissions.php';
+require_once __DIR__ . '/../../app/Models/RoleModel.php';
+require_once __DIR__ . '/../../app/Services/PermissionSyncService.php';
+
+// No CI bootstrap, model constructor, query engine or connection.
+final class PermissionSyncServiceTest extends TestCase
+{
+    private PermissionSyncService $service;
+    private MemoryPermissions $permissions;
+    private MemoryRoles $roles;
+    private MemoryAssignments $links;
+
+    protected function setUp(): void
+    {
+        $this->permissions = new MemoryPermissions();
+        $this->links = new MemoryAssignments();
+        $this->roles = new MemoryRoles($this->links);
+        $this->service = new class($this->permissions, $this->roles) extends PermissionSyncService {
+            public function __construct($permissions, $roles)
+            {
+                $this->permissionModel = $permissions;
+                $this->roleModel = $roles;
+            }
+        };
+    }
+
+    public function testBothPathsPreserveDenialsAndRepeatWithoutWrites(): void
+    {
+        $this->service->syncPermissions();
+        $view = $this->permissions->rows['dashboard.view']['id'];
+        $this->links->rows = [1 => [$view => 0], 2 => [$view => '0']];
+        $tenant = $this->roles->rows[3];
+        $result = $this->service->fullSync();
+        self::assertSame(0, $result['admin_assigned']);
+        self::assertSame(0, $this->links->rows[1][$view]);
+        self::assertSame('0', $this->links->rows[2][$view]);
+        self::assertSame(1, $this->links->rows[1][9999]);
+        self::assertArrayNotHasKey(9999, $this->links->rows[2]);
+        self::assertSame(1, $this->links->rows[2][$this->permissions->rows['patients.view']['id']]);
+        self::assertSame(0, $this->roles->rows[2]['is_active']);
+        self::assertSame($tenant, $this->roles->rows[3]);
+        self::assertArrayNotHasKey(3, $this->links->rows);
+        self::assertSame(0, $this->roles->updates);
+        $writes = $this->links->writes;
+        self::assertSame(['permissions_synced'=>0, 'roles_synced'=>0, 'admin_assigned'=>0], $this->service->fullSync());
+        self::assertSame($writes, $this->links->writes);
+        self::assertSame(0, $this->roles->updates);
+    }
+
+    public function testChangedMetadataIsRepairedOnlyOnce(): void
+    {
+        $this->roles->rows[2]['is_medical'] = '1';
+        $this->service->fullSync();
+        $this->service->fullSync();
+        self::assertSame(1, $this->roles->updates);
+        self::assertSame(0, $this->roles->rows[2]['is_medical']);
+        self::assertSame(0, $this->roles->rows[2]['is_active']);
+    }
+
+    public function testConcurrentDenialWins(): void
+    {
+        foreach (['duplicate', 'exception'] as $index => $mode) {
+            $this->links->failure = $mode;
+            $id = $index + 1;
+            self::assertTrue($this->roles->ensureDefaultPermission(1, $id));
+            self::assertSame('0', $this->links->rows[1][$id]);
+        }
+    }
+
+    public function testEqualCountsWithDifferentKeys(): void
+    {
+        $this->service->fullSync();
+        $initial = $this->service->getSyncStatus();
+        self::assertTrue($initial['permissions_synced']);
+        self::assertTrue($initial['roles_synced']);
+        $this->permissions->rows['dashboard.view']['action'] = 'other';
+        $this->roles->rows[2]['slug'] = 'other';
+        $status = $this->service->getSyncStatus();
+        self::assertSame($status['config_permissions'], $status['db_permissions']);
+        self::assertFalse($status['permissions_synced']);
+        self::assertSame(['dashboard.view'], $status['missing_permissions']);
+        self::assertSame(['dashboard.other'], $status['extra_permissions']);
+        self::assertFalse($status['roles_synced']);
+        self::assertSame(['practice_manager'], $status['missing_roles']);
+        self::assertSame(['other'], $status['extra_roles']);
+    }
+
+    public static function failures(): iterable
+    {
+        foreach (['permission', 'module', 'insert', 'update', 'named', 'wildcard'] as $mode) {
+            yield $mode => [$mode];
+        }
+    }
+
+    #[DataProvider('failures')]
+    public function testWriteFailureStopsSuccess(string $mode): void
+    {
+        $this->permissions->fail = in_array($mode, ['permission', 'module'], true);
+        $this->roles->failure = $this->links->failure = $mode;
+        $this->roles->rows[2]['is_system'] = 0;
+        $this->expectException(\RuntimeException::class);
+        if ($mode === 'module') {
+            $this->service->syncModulePermissions('example', ['view'=>'View']);
+            return;
+        }
+        $this->service->fullSync();
+    }
+}
+
+final class MemoryPermissions
+{
+    public array $rows = [];
+    public bool $fail = false;
+
+    public function exists($module, $action) { return isset($this->rows["$module.$action"]); }
+    public function getByModuleAction($module, $action) { return $this->rows["$module.$action"] ?? null; }
+    public function getSystemPermissions() { return array_values($this->rows); }
+    public function findAll() { return [...$this->getSystemPermissions(), ['id'=>9999]]; }
+
+    public function createIfNotExists($module, $action, ...$rest)
+    {
+        if ($this->fail) {
+            return false;
+        }
+        $id = count($this->rows) + 1;
+        $this->rows["$module.$action"] = compact('module', 'action', 'id');
+        return $id;
+    }
+}
+
+final class MemoryRoles extends RoleModel
+{
+    public int $updates = 0;
+    public string $failure = '';
+    public array $rows = [];
+
+    public function __construct(MemoryAssignments $links)
+    {
+        $this->db = $links;
+        $base = ['is_system'=>'1', 'is_medical'=>'0', 'is_active'=>0, 'clinic_id'=>null];
+        $this->rows = [
+            1 => ['id'=>1, 'slug'=>'super_admin'] + $base,
+            2 => ['id'=>2, 'slug'=>'practice_manager'] + $base,
+            3 => ['id'=>3, 'slug'=>'doctor', 'clinic_id'=>42] + $base,
+        ];
+    }
+
+    public function getBySlug($slug, $clinicId = null)
+    {
+        foreach ($this->rows as $row) {
+            if ($row['slug'] === $slug && $row['clinic_id'] === $clinicId) {
+                return $row;
+            }
+        }
+        return null;
+    }
+
+    public function getSystemRoles()
+    {
+        return array_filter($this->rows, static fn ($row) => $row['clinic_id'] === null && $row['is_system']);
+    }
+
+    public function insert($row = null, bool $returnID = true)
+    {
+        if ($this->failure === 'insert') {
+            return false;
+        }
+        $id = count($this->rows) + 1;
+        $this->rows[$id] = ['id'=>$id] + $row;
+        return $id;
+    }
+
+    public function update($id = null, $row = null): bool
+    {
+        $this->updates++;
+        if ($this->failure === 'update') {
+            return false;
+        }
+        $this->rows[$id] = $row + $this->rows[$id];
+        return true;
+    }
+}
+
+final class MemoryAssignments
+{
+    public array $rows = [];
+    public int $writes = 0;
+    public string $failure = '';
+    private array $key;
+
+    public function table($table)
+    {
+        if ($table !== 'role_permissions') {
+            throw new \LogicException('Unexpected table');
+        }
+        return $this;
+    }
+
+    public function where($key) { $this->key = $key; return $this; }
+    public function get() { return $this; }
+    public function error() { return ['code'=>$this->failure === 'duplicate' ? 1062 : 1205]; }
+
+    public function getRowArray()
+    {
+        $value = $this->rows[$this->key['role_id']][$this->key['permission_id']] ?? null;
+        return $value === null ? null : ['granted'=>$value];
+    }
+
+    public function insert($row)
+    {
+        $this->writes++;
+        $role = $row['role_id'];
+        $permission = $row['permission_id'];
+        if ($this->failure === 'duplicate' || $this->failure === 'exception') {
+            $this->rows[$role][$permission] = '0';
+            if ($this->failure === 'exception') {
+                throw new DatabaseException('Duplicate', 1062);
+            }
+            return false;
+        }
+        if (($role === 1 && $this->failure === 'wildcard') || ($role === 2 && $this->failure === 'named')) {
+            return false;
+        }
+        $this->rows[$role][$permission] = $row['granted'];
+        return true;
+    }
+}
