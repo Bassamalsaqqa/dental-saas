@@ -2762,6 +2762,134 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         return $versions;
     }
 
+    public function testDirectPaymentDraftVersionsSurviveOnlyTheirOwnEdit(): void
+    {
+        $base = ['patient_id'=>$this->patient, 'transaction_type'=>'payment', 'amount_original'=>'100',
+            'currency'=>'ILS', 'exchange_rate'=>'1', 'payment_method'=>'cash', 'service_type'=>'treatment'];
+        foreach (['First', 'Second'] as $name) {
+            $this->postFinance('/finance/store', $base + ['description'=>$name])->assertRedirect();
+        }
+        $reader = \Config\Database::connect('tests', false);
+        $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->where('clinic_id', $this->clinic)
+            ->orderBy('id')->get()->getResultArray(), ['finances','provider_payouts','provider_payout_payments','activity_logs']);
+        $initial = $snapshot();
+        [$first, $second] = array_column($initial[0], 'id');
+        $url = "/finance/$first/update";
+        $versions = $this->directEditVersions((int) $first);
+        $invalid = ['amount_original'=>'', 'notes'=>'Private draft', 'provider_split_enabled'=>'1',
+            'provider_type'=>[2=>'guest'], 'provider_name_snapshot'=>[2=>'Guest & partner'],
+            'provider_split_mode'=>[2=>'fixed'], 'provider_split_value'=>[2=>'15']] + $base + $versions;
+        foreach (['parent_version','provider_split_version'] as $field) {
+            foreach ([null, [], 'broken', str_repeat('a', 64)] as $bad) {
+                $attempt = $invalid;
+                if ($bad === null) {
+                    unset($attempt[$field]);
+                } else {
+                    $attempt[$field] = $bad;
+                }
+                $this->postFinance($url, $attempt)->assertRedirect();
+                self::assertSame(lang('Finance.settlementConflictHelp'), session('error'));
+                self::assertArrayNotHasKey('_ci_old_input', session()->getFlashdata());
+                $page = $this->withSession()->get("/finance/$first/edit");
+                self::assertStringNotContainsString('Private draft', (string) $page->getBody());
+                self::assertSame($initial, $snapshot());
+            }
+        }
+        $this->postFinance($url, $invalid)->assertRedirect();
+        $state = $_SESSION;
+        $state['_ci_old_input'] = ['post'=>['parent_version'=>'wrong', 'notes'=>'Unrelated']];
+        $other = $this->withSession($state)->get("/finance/$second/edit");
+        self::assertStringNotContainsString('Private draft', (string) $other->getBody());
+        self::assertStringNotContainsString('Unrelated', (string) $other->getBody());
+        $reader->table('finances')->where('id', $first)->update(['notes'=>'Concurrent note',
+            'updated_at'=>$initial[0][0]['updated_at']]);
+        $latest = $snapshot();
+        $html = (string) $this->withSession($state)->get("/finance/$first/edit")->getBody();
+        self::assertStringContainsString('Private draft', $html);
+        $dom = new \DOMDocument();
+        $dom->loadHTML($html, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+        $data = (new \DOMXPath($dom))->evaluate('string(//*[@data-provider-rows]/@data-provider-rows)');
+        $rows = json_decode($data, true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame('Guest & partner', $rows[0]['provider_name_snapshot']);
+        foreach ($versions as $name=>$version) {
+            self::assertStringContainsString('name="'.$name.'" value="'.$version.'"', $html);
+        }
+        $this->postFinance($url, $base + $invalid)->assertRedirect();
+        self::assertSame($latest, $snapshot());
+        $reader->close();
+    }
+
+    public function testDirectPaymentMixedPayoutAuthorityAndUnits(): void
+    {
+        $base = ['patient_id'=>$this->patient, 'transaction_type'=>'payment', 'amount_original'=>'100',
+            'currency'=>'ILS', 'exchange_rate'=>'1', 'payment_method'=>'cash', 'service_type'=>'treatment'];
+        $split = ['provider_split_enabled'=>'1', 'provider_type'=>[1=>'guest',3=>'user'],
+            'provider_name_snapshot'=>[1=>'Guest'], 'provider_user_id'=>[3=>$this->providers[0]],
+            'provider_split_mode'=>[1=>'fixed',3=>'percent'], 'provider_split_value'=>[1=>'15',3=>'20']];
+        $permissions = new \App\Services\PermissionService($this->db);
+        $this->db->table('user_roles')->insert(['role_id'=>$permissions->getSuperAdminRoleId(),'user_id'=>$this->actor,
+            'assigned_by'=>$this->actor,'assigned_at'=>date('Y-m-d H:i:s'),'is_active'=>1]);
+        session()->set(['is_impersonating'=>true,'impersonated_clinic_id'=>$this->clinic]);
+        $reader = \Config\Database::connect('tests', false);
+        $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->where('clinic_id', $this->clinic)
+            ->orderBy('id')->get()->getResultArray(), ['finances','provider_payouts','provider_payout_payments','activity_logs']);
+        $this->postFinance('/finance/store', $base + $split)->assertRedirect();
+        $initial = $snapshot();
+        self::assertCount(2, $initial[1]);
+        $id = (int) $initial[0][0]['id'];
+        $url = "/finance/$id/update";
+        $versions = $this->directEditVersions($id);
+        $ids = array_combine([1,3], array_column($initial[1], 'id'));
+        $edit = $base + $split + ['provider_payout_id'=>$ids];
+        $pay = ['provider_mark_paid_now'=>[1=>'0',3=>'1'], 'provider_paid_amount'=>[3=>'3.25']];
+        $deny = function ($url, $attempt) use ($snapshot) {
+            $before = $snapshot();
+            $this->postFinance($url, $attempt);
+            self::assertSame($before, $snapshot());
+        };
+        foreach (['mismatch','expired'] as $reason) {
+            session()->set('impersonated_clinic_id', $reason === 'mismatch' ? $this->otherClinic : $this->clinic);
+            if ($reason === 'expired') {
+                $reader->table('user_roles')->where('user_id',$this->actor)->update(['expires_at'=>'2020-01-01 00:00:00']);
+                self::assertTrue($permissions->hasPermission($this->actor,'finance','edit'));
+            }
+            $deny('/finance/store', $base + $split);
+            $deny($url, $edit + $pay + $versions);
+            $deny($url, $base + $versions);
+        }
+        session()->set(['is_impersonating'=>false,'impersonated_clinic_id'=>null]);
+        foreach ([
+            ['provider_user_id'=>[0=>$this->providers[0]]], ['provider_type'=>[1=>['guest'],3=>'user']],
+            ['provider_mark_paid_now'=>[3=>'yes']], ['provider_payout_id'=>[1=>$ids[1],3=>$ids[1]]],
+            ['provider_payout_id'=>[1=>$ids[1].'x',3=>$ids[3]]], ['provider_payout_id'=>[1=>$ids[1],3=>'2147483647']],
+        ] as $bad) {
+            $deny($url, $bad + $edit + $versions);
+        }
+        $row = fn () => $reader->table('provider_payouts')->where('id', $ids[1]);
+        $row()->update(['currency'=>'USD','updated_at'=>$initial[1][0]['updated_at']]);
+        $deny($url, $edit + $pay + $versions);
+        $deny($url, $edit + $pay + $this->directEditVersions($id));
+        $deny($url, $base + $this->directEditVersions($id));
+        $row()->update(['currency'=>'ILS']);
+        $this->postFinance($url, $edit + $pay + $this->directEditVersions($id))->assertRedirect();
+        $saved = $snapshot();
+        self::assertSame([$ids[3]], array_column($saved[2], 'provider_payout_id'));
+        $this->changeBaseToUsd();
+        $row()->update(['clinic_share_amount'=>'64.99','created_by'=>$this->providers[0]]);
+        $history = $snapshot();
+        $this->postFinance($url, ['notes'=>'Parent only'] + $edit + $this->directEditVersions($id))->assertRedirect();
+        $after = $snapshot();
+        self::assertSame('Parent only', $after[0][0]['notes']);
+        self::assertSame($history[1], $after[1]);
+        self::assertSame($history[2], $after[2]);
+        $versions = $this->directEditVersions($id);
+        foreach ([$pay, ['provider_split_notes'=>[1=>'Change']], ['provider_split_value'=>[1=>'16',3=>'20']],
+            ['provider_name_snapshot'=>[1=>'Other']], ['provider_split_mode'=>[1=>'percent',3=>'percent']]] as $change) {
+            $deny($url, $change + $edit + $versions);
+        }
+        $reader->close();
+    }
+
     public function testDirectPaymentLocksRenderedBookingAndAllocations(): void
     {
         $base = ['patient_id'=>$this->patient, 'transaction_type'=>'payment', 'amount_original'=>'100.00',

@@ -1,7 +1,7 @@
 <?php
 namespace App\Services;
 
-/** Exact no-write equivalence for protected void allocations. No rounding or FX conversion. */
+/** Exact no-write equivalence for provider allocations. No rounding or FX conversion. */
 final class ProviderAllocationRoundtripPolicy
 {
     /** Compare only editable terms. Historical derived cents must never be recomputed for this check. */
@@ -18,6 +18,7 @@ final class ProviderAllocationRoundtripPolicy
             if (!$row || (int) $row['patient_id'] !== $patientId || $type !== $row['provider_type']
                 || (string) ($post['provider_mark_paid_now'][$index] ?? '0') !== '0'
                 || $post['provider_split_mode'][$index] !== $row['split_mode']
+                || ($row['split_mode'] === 'fixed' && !FinanceWebMoney::valid($post['provider_split_value'][$index]))
                 || $split === null || $split !== self::decimal($row['split_value'])
                 || trim((string) ($post['provider_split_notes'][$index] ?? '')) !== trim((string) $row['notes'])
                 || ($type === 'user'

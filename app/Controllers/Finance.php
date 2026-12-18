@@ -2189,6 +2189,7 @@ class Finance extends BaseController
         if (!\App\Services\ProviderAllocationInput::validShape($post)) {
             return redirect()->back()->with('error', lang('Finance.settlementConflictHelp'));
         }
+        unset($post[config('Security')->tokenName]);
         $retry = fn () => redirect()->back()->with($this->directDraftKey((int) $clinicId, (int) $id), $post);
 
         if (!$this->validate($rules)) {
@@ -2267,6 +2268,13 @@ class Finance extends BaseController
             } elseif ($splitVersion !== FinanceMutationService::allocationVersion($allocations)
                 || !in_array($this->request->getPost('provider_split_enabled'), [null, '1'], true)) {
                 throw new \DomainException(lang('Finance.settlementConflictHelp'));
+            }
+            // Unchecked forms still submit their row IDs. They must belong to this locked set too.
+            $lockedIds = array_column($allocations, null, 'id');
+            foreach ($post['provider_payout_id'] ?? [] as $postedId) {
+                if ($postedId !== '' && !isset($lockedIds[$postedId])) {
+                    throw new \DomainException(lang('Finance.settlementConflictHelp'));
+                }
             }
             $writeAllocations = $splitVersion !== null && ($allocations || isset($post['provider_split_enabled']))
                 && ($moneyChanged || $patientId !== (int) $before['patient_id']
