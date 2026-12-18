@@ -34,6 +34,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     private int $plan;
     private array $users = [];
     private ?int $operator = null;
+    private ?int $waitingOperator = null;
 
     protected function setUp(): void
     {
@@ -78,7 +79,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             }
         }
         if (isset($this->actor)) {
-            $this->db->table('control_plane_audits')->whereIn('actor_user_id', array_filter([$this->actor, $this->operator]))->delete();
+            $this->db->table('control_plane_audits')->whereIn('actor_user_id', array_filter([$this->actor, $this->operator, $this->waitingOperator]))->delete();
         }
         if (isset($this->prefix)) {
             $ownedUsers = $this->db->table('users')->select('id')->like('email', $this->prefix . '-', 'after')->get()->getResultArray();
@@ -300,6 +301,149 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 $driverClass = $driverType === 'Builder' ? \CodeIgniter\Database\MySQLi\Builder::class : \CodeIgniter\Database\MySQLi\Result::class;
                 class_alias($driverClass, $alias);
             }
+        }
+    }
+
+    public static function designationRaces(): iterable
+    {
+        foreach (['assign', 'replace', 'restore'] as $operation) {
+            yield "$operation commit" => [$operation, true];
+            yield "$operation rollback" => [$operation, false];
+        }
+    }
+
+    #[DataProvider('designationRaces')]
+    public function testAdministratorContention(string $operation, bool $commit): void
+    {
+        if (getenv('PERF_WORKLOAD') !== 'administrator') {
+            self::markTestSkipped('Requires administrator/run.py and an owned lock observer');
+        }
+        verifyProviderCopy();
+        $clinic = $this->clinicA;
+        $operator = $this->platformOperator();
+        session()->remove(['active_clinic_id', 'active_clinic_role_id', 'active_clinic_membership_id']);
+        session()->set(['global_mode' => true, 'user_id' => $operator, 'identity' => $this->prefix.'-operator@example.test']);
+        $second = $this->waitingOperator = $this->user('waiting-operator');
+        $this->db->table('user_roles')->insert(['user_id' => $second, 'role_id' => $this->systemRole('super_admin'),
+            'assigned_by' => $operator, 'is_active' => 1]);
+        $permissions = new PermissionService();
+        self::assertTrue($permissions->isSuperAdmin($operator));
+        self::assertTrue($permissions->isSuperAdmin($second));
+        $candidate = $this->user('first');
+        $this->member($clinic, $candidate, $this->staffRole);
+        $waiting = $this->target;
+        $replace = $operation !== 'assign';
+        if ($replace) {
+            $this->designateMember($this->target);
+            if ($operation === 'restore') {
+                $this->prepareRestoreMembership($this->target, 'inactive');
+            } else {
+                $this->db->table('clinic_users')->where(['clinic_id' => $clinic, 'user_id' => $this->target])
+                    ->update(['role_id' => $this->systemRole('practice_manager')]);
+                $waiting = $this->user('waiting');
+                $this->member($clinic, $waiting, $this->staffRole);
+            }
+        }
+        $reader = Database::connect('tests', false);
+        $id = static fn(Connection $db) => (int) $db->query('SELECT CONNECTION_ID() id')->getRow('id');
+        $blocker = $id($this->db);
+        $observer = $id($reader);
+        self::assertNotSame($observer, $blocker);
+        $before = $this->adminSnapshot($reader, $operator);
+        $quota = new ClinicUserModel($reader);
+        $seats = $quota->countActiveByClinic($clinic);
+        self::assertSame(['assign' => 3, 'replace' => 4, 'restore' => 2][$operation], $seats);
+        $service = new class extends ClinicAdminLifecycleService {
+            public function __construct()
+            {
+                parent::__construct();
+                $this->auditService = new class extends ControlPlaneAuditService {
+                    public function logEvent(string $eventType, array $context = [], bool $failClosed = false): bool
+                    {
+                        return $failClosed && parent::logEvent($eventType, $context, true) && \Fiber::suspend('audited');
+                    }
+                };
+            }
+        };
+        $first = new \Fiber(fn() => $replace
+            ? $service->replaceAdministrator($clinic, $candidate, $operator, 'keep_role', 'first', $this->target)
+            : $service->assignAdministrator($clinic, $candidate, $operator, 'first'));
+        $worker = null;
+        try {
+            self::assertSame('audited', $first->start());
+            self::assertSame(1, $this->db->transDepth);
+            $pending = $this->adminSnapshot($this->db, $operator);
+            $worker = proc_open([PHP_BINARY, ROOTPATH.'tests/regression/administrator/waiter.php'],
+                [['pipe', 'r'], ['pipe', 'w'], STDERR], $pipes, ROOTPATH);
+            self::assertIsResource($worker);
+            fwrite($pipes[0], json_encode([$operation, $clinic, $waiting, $second, $this->target])."\n");
+            fclose($pipes[0]);
+            stream_set_timeout($pipes[1], 8);
+            $waiter = (int) fgets($pipes[1]);
+            self::assertGreaterThan(0, $waiter);
+            self::assertNotContains($waiter, [$observer, $blocker]);
+            $deadline = hrtime(true) + 5_000_000_000;
+            do {
+                $sql = $reader->query('SELECT r.trx_query AS statement_text
+                    FROM information_schema.INNODB_LOCK_WAITS w
+                    JOIN information_schema.INNODB_TRX r ON r.trx_id = w.requesting_trx_id
+                    JOIN information_schema.INNODB_TRX b ON b.trx_id = w.blocking_trx_id
+                    WHERE r.trx_mysql_thread_id = ? AND b.trx_mysql_thread_id = ?', [$waiter, $blocker])
+                    ->getRow('statement_text');
+                if ($sql !== null) {
+                    break;
+                }
+                usleep(150000);
+            } while (hrtime(true) < $deadline);
+            self::assertSame("SELECT id FROM clinics WHERE id = $clinic FOR UPDATE", $sql);
+            self::assertSame($before, $this->adminSnapshot($reader, $operator));
+            $first->resume($commit);
+            $result = $first->getReturn();
+            $success = $replace ? 'admin_replaced' : 'admin_assigned';
+            self::assertSame([$commit, $commit ? $success : 'system_error'], [$result['success'], $result['code']]);
+            $denial = ['assign' => 'already_assigned', 'replace' => 'stale_state', 'restore' => 'target_mismatch'];
+            $code = $commit ? $denial[$operation] : ($operation === 'restore' ? 'admin_restored' : $success);
+            self::assertSame([$waiter, 1, 0, true, !$commit, $code], json_decode((string) fgets($pipes[1]), true));
+            self::assertSame('', stream_get_contents($pipes[1]));
+            self::assertSame(0, proc_close($worker));
+            self::assertSame(0, $this->db->transDepth);
+            $after = $this->adminSnapshot($reader, $operator);
+            self::assertSame($after, $this->adminSnapshot($this->db, $operator));
+            self::assertSame($seats + (int) (!$commit && $operation === 'restore'), $quota->countActiveByClinic($clinic));
+            if ($commit) {
+                self::assertSame($pending, $after);
+            }
+            $winner = $commit ? $candidate : $waiting;
+            $actor = $commit ? $operator : $second;
+            $action = $commit && $replace ? 'replace' : $operation;
+            $type = ['assign' => 'assigned', 'replace' => 'replaced', 'restore' => 'restored'][$action];
+            $event = $this->assertAdminEvent($before, $after, $actor, "clinic_admin_$type",
+                "/controlplane/clinics/$clinic/admin/$action", 'POST');
+            $manager = $this->systemRole('practice_manager');
+            self::assertSame([$clinic, $actor, $winner, $manager], [$event['clinic_id'], $event['actor_user_id'],
+                $event[$action === 'replace' ? 'new_user_id' : 'target_user_id'], (int) $event['role_id']]);
+            $this->assertAdminMetadata($event, $winner, $commit ? 'first' : 'waiting');
+            $roles = [$winner => $manager];
+            if ($action === 'replace') {
+                self::assertSame([$this->target, $commit ? 'keep_role' : 'demote_to_staff'],
+                    [$event['previous_user_id'], $event['previous_admin_action']]);
+                if (!$commit) {
+                    $roles[$this->target] = (int) $service->resolveStaffRole()['id'];
+                }
+            }
+            if ($action === 'restore') {
+                self::assertSame($before['settings'], $after['settings']);
+            }
+            $this->assertAdministratorRows($before, $after, $winner, $roles, $action === 'restore' ? 'inactive' : 'active');
+        } finally {
+            if (is_resource($worker)) {
+                proc_terminate($worker, 9);
+                proc_close($worker);
+            }
+            if ($first->isSuspended()) {
+                $first->resume(false);
+            }
+            $reader->close();
         }
     }
 
@@ -833,7 +977,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 ->like('u.email', $this->prefix.'-', 'after')->orderBy('ur.id')->get()->getResultArray(),
             'members' => $db->table('clinic_users')->whereIn('clinic_id', $clinics)->orderBy('id')->get()->getResultArray(),
             'settings' => $db->table('settings')->whereIn('clinic_id', $clinics)->orderBy('id')->get()->getResultArray(),
-            'events' => $db->table('control_plane_audits')->whereIn('actor_user_id', [$operator, $this->actor])
+            'events' => $db->table('control_plane_audits')->whereIn('actor_user_id', array_filter([$operator, $this->actor, $this->waitingOperator]))
                 ->orderBy('id')->get()->getResultArray(),
         ];
     }

@@ -166,7 +166,7 @@ def copy_data(source, data):
 
 
 @contextlib.contextmanager
-def profile(n, workload="legacy"):
+def profile(n, workload="legacy", *, start_web=True):
     capacity()
     src = Path.home()/'.denta-dec12-perf-profile-cSjbt1dM'
     base = Path(os.environ['MARIADB_BASE']).resolve(strict=True)
@@ -195,7 +195,8 @@ def profile(n, workload="legacy"):
         result = subprocess.run(['php','scripts/safe_test_runner.php','--check-only'], cwd=repo,
                                 env=env, capture_output=True, text=True, timeout=20, check=True)
         assert 'Target Database Status:   EXISTS' in result.stdout and 'Target database exists and is verified' in result.stdout
-        web(env)
+        if start_web:
+            web(env)
         yield w, env, digest
     finally:
         try:
