@@ -92,6 +92,13 @@ foreach (['en','ar'] as $locale) {
     $recheck=view('settings/schedule_impact_report',$data); $xp=dom($recheck);
     check($xp->query('//form[contains(@action,"apply-schedule-impact")]')->length===0,'Current report never applies changes');
     check($xp->query('//form[contains(@action,"preview-schedule-impact")]')->length===1,'Current report can start explicit review');
+    $review = $xp->query('//div[contains(concat(" ",normalize-space(@class)," ")," impact-workspace ")]'
+        . '/form[contains(concat(" ",normalize-space(@class)," ")," form-section ")]'
+        . '/button[@type="submit" and contains(concat(" ",normalize-space(@class)," ")," primary ")]');
+    check($review->length === 1 && trim($review->item(0)->textContent) === lang('DoctorScheduleSettings.reviewCurrent'),
+        'Current schedule review uses the scoped wrapping button');
+    check(preg_match('/\.impact-workspace\s*>\s*form\.form-section\s*>\s*button\.primary\s*\{[^}]*white-space:\s*normal\b/',
+        file_get_contents($root.'/public/assets/css/studio-settings.css')) === 1, 'Review label can wrap on narrow screens');
     check(!str_contains($recheck,'OUTSIDE_CLINIC_HOURS') && !preg_match('/\?{2,}/',$recheck),'Readable current report');
     foreach (['clinic_hours'=>'DoctorScheduleSettings.clinicHours', 'provider_profile'=>'DoctorScheduleSettings.doctorAvailability',
         'room_retirement'=>'ClinicRooms.retirement'] as $type=>$key) {
