@@ -1,4 +1,8 @@
 """Serial loopback collector. No redirects, replay or external subrequests."""
+import hashlib
+import platform
+import secrets
+import subprocess
 import http.client
 import http.cookiejar
 import json
@@ -27,6 +31,13 @@ def summarize(rows):
             values = sorted(row[key] for row in good)
             result[key] = [statistics.median(values), values[math.ceil(.95*len(values))-1], values[-1]]
     return result
+
+
+def navigation(path, form, status, locations):
+    if path == '/auth/login' and form:
+        assert status in (302,303) and locations in (['/dashboard'],[origin+'/dashboard'])
+    else:
+        assert not locations
 
 
 class Client:
@@ -61,20 +72,22 @@ class Client:
             payload = response.read()
             end = time.perf_counter_ns()
             self.jar.extract_cookies(response, req)
-            if path == '/auth/login' and form:
-                assert response.getheader('Location','').endswith('/dashboard')
+            navigation(path, form, response.status, response.headers.get_all('Location', []))
         finally:
             conn.close()
         stats = dict(ttfb_ms=(first-start)/1e6, wall_ms=(end-start)/1e6, bytes=len(payload), status=response.status)
         if path not in ('/fixture','/snapshot'):
-            stats.update(json.loads(self.sample.read_text()))
+            metrics = json.loads(self.sample.read_text(), object_pairs_hook=unique)
+            assert metrics.keys() == set(fields) - {'wall_ms','ttfb_ms','bytes'}
+            stats.update(metrics)
             self.sample.unlink()
         return stats, payload.decode()
 
     def setup(self):
         stats, data = self.request('/fixture', {})
         assert stats['status'] == 200
-        self.fixture = json.loads(data)
+        self.fixture = json.loads(data, object_pairs_hook=unique)
+        validate_snapshot(self.fixture, int(self.env["PERF_SIZE"]))
         self.patient = '/patient/'+str(self.fixture['focus'])
         stats, login = self.request("/auth/login")
         assert stats["status"] == 200
@@ -113,24 +126,155 @@ class Client:
 
     def check(self):
         self.checking = True
+
+        def session():
+            values = [c.value for c in self.jar if c.name == 'ci_session_saas']
+            assert len(values) == 1 and values[0]
+            return values[0]
+
+        original = session()
         stats, body = self.request('/patient/'+str(self.fixture['other']))
-        assert stats['status'] in (302,303,403,404) and 'ForeignSentinel' not in body
-        for route in ('patient','timeline','providers','data'):
+        assert stats['status'] == 404 and 'ForeignSentinel' not in body
+        assert session() == original
+        self.probe('patient')
+        assert session() == original
+        for route in ('timeline','providers','data'):
             self.probe(route)
         self.probe('data',self.n-100)
         self.checking = False
 
 
+sizes = {100: 24, 10000: 305}
+routes = ('patient', 'timeline', 'providers', 'data')
+modes = ('cold', 'warm')
+cells = {f'{n}-{route}-{mode}.json' for n in sizes for route in routes for mode in modes}
+files = cells | {f'{n}-verified.json' for n in sizes}
+
+
+def source():
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=host.repo, text=True).strip()
+
+    assert not git('status', '--porcelain', '--untracked-files=all', '--', 'app', 'system', 'composer.lock',
+                   'scripts', 'tests/regression/perf-http', 'tests/regression/provider-live/check.php')
+    inputs = [host.here/name for name in ('collect.py','isolate.py','router.php','fixture.php')]
+    inputs.append(host.here.parent/'provider-live/check.php')
+    return dict(commit=git('rev-parse', 'HEAD'), tree=git('rev-parse', 'HEAD^{tree}'),
+                harness=hashlib.sha256(b''.join(hashlib.sha256(p.read_bytes()).digest() for p in inputs)).hexdigest(),
+                python=platform.python_version(), system=platform.system(), machine=platform.machine())
+
+
+def write(path, value):
+    temp = path.with_suffix('.tmp')
+    raw = json.dumps(value, indent=2, allow_nan=False).encode()
+    with temp.open('xb') as stream:
+        stream.write(raw)
+    if path.name in ('complete.json','summary.json') or path.name.endswith('-verified.json'):
+        host.checkpoint()
+    temp.replace(path)
+    return hashlib.sha256(raw).hexdigest()
+
+
+def unique(pairs):
+    result = dict(pairs)
+    assert len(result) == len(pairs)
+    return result
+
+
+def digest(value):
+    assert re.fullmatch('[0-9a-f]{64}', value)
+
+
+def validate_row(row):
+    assert row.keys() == set(fields) | {'ok','status'} and row['ok'] is True
+    assert type(row['status']) is int and row['status'] == 200
+    for key in fields:
+        value = row[key]
+        if key.endswith('_ms'):
+            assert type(value) in (float,int) and math.isfinite(value) and value >= 0
+        else:
+            assert type(value) is int and value >= 0
+    assert row['queries'] and row['bytes'] and row['peak_bytes'] and not row['errors']
+    assert row['ttfb_ms'] <= row['wall_ms']
+
+
+def validate_snapshot(snapshot, n):
+    assert snapshot.keys() == {'focus','other','visits','counts','hashes','identity'}
+    for key in ('focus','other','visits'):
+        assert type(snapshot[key]) is int and snapshot[key] > 0
+    assert snapshot['focus'] != snapshot['other'] and snapshot['visits'] == sizes[n]
+    expected = dict(patients=[n,1], suppliers=[n,1], appointments=[sizes[n],0],
+                    finances=[0,0], provider_payouts=[0,0], finance_payments=[0,0], provider_payout_payments=[0,0])
+    assert snapshot['counts'] == expected and snapshot['hashes'].keys() == expected.keys()
+    for table in expected:
+        assert all(type(v) is int for v in snapshot['counts'][table])
+        pair = snapshot['hashes'][table]
+        assert isinstance(pair,list) and len(pair) == 2
+        for value in pair:
+            digest(value)
+    identity = snapshot['identity']
+    assert identity.keys() == {'schema','indexes','migrations','php','database'}
+    for key in ('schema','indexes','migrations'):
+        digest(identity[key])
+    for key in ('php','database'):
+        assert re.fullmatch(r'[0-9]+(?:\.[0-9]+)+[\w.+~-]*',identity[key])
+
+
+def accept(out, record):
+    assert record.keys() == {'run','inventory'} and record['inventory'].keys() == files
+    assert re.fullmatch('[0-9a-f]{32}',record['run'])
+    assert all(p.is_file() and not p.is_symlink() for p in out.iterdir())
+    assert {p.name for p in out.iterdir()} - {'complete.json','summary.json'} == files
+    summary = {}
+    common = None
+    for name in sorted(files):
+        raw = (out/name).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == record['inventory'][name], name
+        data = json.loads(raw, object_pairs_hook=unique)
+        assert data['run'] == record['run'] and data['file'] == name
+        if name in cells:
+            assert data.keys() == {'run','file','rows'}
+            assert isinstance(data['rows'],list) and len(data['rows']) == 30
+            for row in data['rows']:
+                validate_row(row)
+            summary[name[:-5]] = summarize(data['rows'])
+        else:
+            assert data.keys() == {'run','file','before','after','donor','source'}
+            for phase in ('before','after'):
+                validate_snapshot(data[phase], int(name.split('-')[0]))
+            assert data['before'] == data['after']
+            digest(data['donor'])
+            src = data['source']
+            assert src.keys() == {'commit','tree','harness','system','machine','python'}
+            digest(src['harness'])
+            for key in ('commit','tree'):
+                assert re.fullmatch('[0-9a-f]{40}',src[key])
+            for key in ('system','machine','python'):
+                assert re.fullmatch(r'[\w.-]+',src[key])
+            provenance = (src,data['donor'],data['before']['identity'])
+            assert common is None or provenance == common
+            common = provenance
+    return summary
+
+
 def run(out):
-    for n in (100,10000):
-        with host.profile(n) as (directory, env):
+    run_id = secrets.token_hex(16)
+    candidate = source()
+    inventory = {}
+
+    def save(name, **data):
+        path = out/name
+        inventory[name] = write(path, dict(run=run_id,file=name,**data))
+
+    for n in sizes:
+        with host.profile(n) as (directory, env, donor):
             client = Client(directory, env)
             client.setup()
             client.check()
-            print(n, 'correctness passed', flush=True)
-            for route in ('patient','timeline','providers','data'):
-                for mode in ('cold','warm'):
+            for route in routes:
+                for mode in modes:
                     rows = []
+                    name = f'{n}-{route}-{mode}.json'
                     if mode == 'warm':
                         client.probe(route)
                     for _ in range(30):
@@ -138,34 +282,48 @@ def run(out):
                             host.stop(host.web_port)
                             host.web(env)
                         try:
-                            rows.append(client.probe(route))
-                        except Exception:
-                            rows.append(dict(ok=False))
+                            row = client.probe(route)
+                            validate_row(row)
+                            rows.append(row)
+                        except Exception as error:
+                            rows.append(dict(ok=False,error=type(error).__name__))
                             raise
                         finally:
-                            with (out/f'{n}-{route}-{mode}.json').open('w') as file:
-                                json.dump(rows,file,indent=1)
-                    print(n, route, mode, summarize(rows)['wall_ms'], flush=True)
-            assert json.loads(client.request('/snapshot')[1]) == client.fixture
-            (out/f'{n}-verified.json').write_text(json.dumps(dict(hashes=client.fixture['hashes'],
-                patients=n, suppliers=n, visits=client.fixture['visits']), indent=2))
+                            save(name,rows=rows)
+            stats, body = client.request('/snapshot')
+            assert stats['status'] == 200
+            after = json.loads(body, object_pairs_hook=unique)
+            assert after == client.fixture
+        host.checkpoint()
+        assert source() == candidate
+        save(f'{n}-verified.json',before=client.fixture,after=after,donor=donor,source=candidate)
+    record = dict(run=run_id,inventory=inventory)
+    summary = accept(out,record)
+    host.checkpoint()
+    write(out/'complete.json',record)
+    write(out/'summary.json',summary)
 
 
 def report(out):
-    cells = {p.stem:summarize(json.loads(p.read_text())) for p in sorted(out.glob('*-*-*.json'))}
-    (out/'summary.json').write_text(json.dumps(cells,indent=2))
+    record = json.loads((out/'complete.json').read_bytes(), object_pairs_hook=unique)
+    summary = accept(out,record)
+    host.checkpoint()
+    write(out/'summary.json',summary)
+
+
+def main(args):
+    if len(args) not in (1,2) or not args[0] or args[0].startswith('-') or args[1:] not in ([],['--summary']):
+        raise SystemExit('usage: collect.py NEW_DIRECTORY | EXISTING_DIRECTORY --summary')
+    target = host.Path(args[0])
+    if len(args) == 2:
+        report(target)
+    else:
+        target.mkdir()
+        run(target)
 
 
 if __name__ == '__main__':
     os.umask(0o077)
     for sig in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP):
         signal.signal(sig,host.cancel)
-    target = host.Path(sys.argv[1])
-    if len(sys.argv) == 3 and sys.argv[2] == '--summary':
-        report(target)
-    else:
-        target.mkdir()
-        try:
-            run(target)
-        finally:
-            report(target)
+    main(sys.argv[1:])

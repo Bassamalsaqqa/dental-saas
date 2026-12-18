@@ -84,14 +84,28 @@ if ($path === '/fixture') {
 } else {
     ['ids'=>$ids,'focus'=>$focus,'other'=>$other] = json_decode(file_get_contents($dir.'/ids'), true);
 }
-$hashes = [];
+$hashes = $counts = [];
 foreach (['patients'=>$n,'suppliers'=>$n,'appointments'=>$visits,'finances'=>0,'provider_payouts'=>0,
     'finance_payments'=>0,'provider_payout_payments'=>0] as $table=>$expected) {
     foreach ($ids as $index=>$cid) {
         $rows = $db->table($table)->where('clinic_id',$cid)->orderBy('id')->get()->getResultArray();
+        $counts[$table][] = count($rows);
         need(count($rows) === ($index ? (int)in_array($table,['patients','suppliers'],true) : $expected));
         $hashes[$table][] = hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR));
         unset($rows);
     }
 }
-echo json_encode(compact('focus','other','hashes','visits'));
+// Exclude mutable cardinalities and auto-increment counters.
+$identity = ['php'=>PHP_VERSION, 'database'=>$db->query('SELECT VERSION() AS version')->getRow('version')];
+foreach ([
+    'schema'=>'SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA, COLLATION_NAME
+        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME, ORDINAL_POSITION',
+    'indexes'=>'SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, COLUMN_NAME, SUB_PART, COLLATION, INDEX_TYPE
+        FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX',
+    'migrations'=>'SELECT * FROM migrations ORDER BY id',
+] as $key=>$sql) {
+    $rows = $db->query($sql)->getResultArray();
+    need(count($rows) > 0);
+    $identity[$key] = hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR));
+}
+echo json_encode(compact('focus','other','hashes','counts','visits','identity'), JSON_THROW_ON_ERROR);

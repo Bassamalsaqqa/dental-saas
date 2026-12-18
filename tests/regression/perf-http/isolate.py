@@ -1,5 +1,6 @@
 """Single-worker disposable profile supervisor. Run only on a quiet Linux host."""
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -132,12 +133,36 @@ def shutdown():
         except Exception as error:
             failures.append(error)
     if failures:
-        raise RuntimeError('Shutdown uncertain') from failures[0]
+        raise RuntimeError('Shutdown uncertain') from ExceptionGroup('stop failures', failures)
 
 
 def web(env):
     identity(db_port)
+    assert env['PERF_PID'] == str(children[db_port].pid)
+    env = dict(env, PROVIDER_DB_PID=env['PERF_PID'])
     launch(web_port, ['php','-d','opcache.enable_cli=0','-S','127.0.0.1:57591','-t','public',here/'router.php'], env)
+
+
+def fingerprint(root):
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob('*')):
+        checkpoint()
+        assert not path.is_symlink()
+        digest.update(path.relative_to(root).as_posix().encode() + b'\0')
+        if path.is_dir():
+            digest.update(b'D')
+        else:
+            assert path.is_file()
+            with path.open('rb') as stream:
+                digest.update(b'F' + hashlib.file_digest(stream, 'sha256').digest())
+    return digest.hexdigest()
+
+
+def copy_data(source, data):
+    before = fingerprint(source)
+    shutil.copytree(source, data)
+    assert before == fingerprint(data) == fingerprint(source)
+    return before
 
 
 @contextlib.contextmanager
@@ -156,7 +181,7 @@ def profile(n):
         env.update({'session.savePath': str(w/'runtime/session'), 'database.tests.port': '3307',
                     'app.baseURL': 'http://127.0.0.1:57591/'})
         assert 'PHP_CLI_SERVER_WORKERS' not in env
-        shutil.copytree(src/'data', data)
+        digest = copy_data(src/'data', data)
         for folder in ('session','uploads','logs','cache'):
             (w/'runtime'/folder).mkdir(parents=True)
         capacity()
@@ -171,7 +196,7 @@ def profile(n):
                                 env=env, capture_output=True, text=True, timeout=20, check=True)
         assert 'Target Database Status:   EXISTS' in result.stdout and 'Target database exists and is verified' in result.stdout
         web(env)
-        yield w, env
+        yield w, env, digest
     finally:
         try:
             shutdown()
