@@ -3,14 +3,83 @@ declare(strict_types=1);
 $bootstrap=getopt('',['bootstrap:'])['bootstrap']??'';if(PHP_SAPI!=='cli'||!is_file($bootstrap))exit(2);require$bootstrap;
 if($db->hostname!=='127.0.0.1'||(int)$db->port!==3307||$db->database!=='m2c_finance_acceptance'||$db->username!=='m2c_test')throw new RuntimeException('Disposable synthetic fixture only');$i=$db->query('SELECT @@datadir datadir,@@port port')->getRowArray();if((int)$i['port']!==3307||!str_contains(str_replace('\\','/',$i['datadir']),'denta-m2c-20261021/disposable-mariadb/data'))throw new RuntimeException('Physical owner identity required');
 $shared=Config\Database::connect();$shared->initialize();$j=$shared->query('SELECT DATABASE() db,@@datadir datadir,@@port port')->getRowArray();if($j['db']!==$db->database||(int)$j['port']!==3307||!str_contains(str_replace('\\','/',$j['datadir']),'denta-m2c-20261021/disposable-mariadb/data'))throw new RuntimeException('Shared default connection must be the same owned synthetic instance');$db=$shared;
-class SyntheticExportPlan{public function assertFeature(...$args){}public function assertQuota(...$args){}}
-function storage($db,$base,$model=null){$s=(new ReflectionClass(App\Services\StorageService::class))->newInstanceWithoutConstructor();foreach(['attachmentModel'=>$model??new App\Models\FileAttachmentModel($db),'basePath'=>$base,'planGuard'=>new SyntheticExportPlan()]as$k=>$v)(new ReflectionProperty($s,$k))->setValue($s,$v);return$s;}
-$n=0;function ck($v,$why){global$n;if(!$v)throw new RuntimeException($why);$n++;}function fail($f,$why){try{$f();}catch(Throwable$e){ck(true,$why);return;}throw new RuntimeException($why);}
-$run=bin2hex(random_bytes(8));$base=sys_get_temp_dir().'/denta-m2c-export-test-'.$run;if(file_exists($base))throw new RuntimeException('Scratchcollision');mkdir($base,0700);$s=storage($db,$base);$scope='export_test_'.$run;$before=$db->table('file_attachments')->orderBy('id')->get()->getResultArray();$settingsBefore=$db->table('settings')->orderBy('id')->get()->getResultArray();
-// Settings changes are confined to one rolled-back synthetic transaction. Files
-// and an evidence manifest remain in a dedicated new scratch directory.
-$db->transBegin();foreach(['retention_mode'=>'keep_last_n','retention_last_n'=>'2']as$k=>$v){$old=$db->table('settings')->where('clinic_id',null)->where('setting_key',$k)->get()->getRowArray();if($old)$db->table('settings')->where('id',$old['id'])->update(['setting_value'=>$v]);else$db->table('settings')->insert(['clinic_id'=>null,'setting_key'=>$k,'setting_value'=>$v,'setting_type'=>'string']);}
-$a=$s->storeExport('synthetic-one','one.txt','text/plain',1,$scope,1,$scope);$b=$s->storeExport('synthetic-two','two.txt','text/plain',1,$scope,1,$scope);ck($a&&$b,'Actual exports persisted');$rows=$db->table('file_attachments')->where('entity_type',$scope)->where('deleted_at',null)->get()->getResultArray();ck(count($rows)===2,'Keep last2 retains previous export');$c=$s->storeExport('synthetic-three','three.txt','text/plain',1,$scope,1,$scope);$rows=$db->table('file_attachments')->where('entity_type',$scope)->orderBy('id')->get()->getResultArray();ck(count($rows)===3&&$rows[0]['deleted_at']!==null&&$rows[1]['deleted_at']===null&&$rows[2]['deleted_at']===null,'Only oldest softretired after third publish');foreach([$a,$b,$c]as$r)ck(file_get_contents($base.'/'.$r['file_path'])===['one.txt'=>'synthetic-one','two.txt'=>'synthetic-two','three.txt'=>'synthetic-three'][$r['original_name']],'Every physical artifact preserved');
-$snapshot=$db->table('file_attachments')->where('entity_type',$scope)->orderBy('id')->get()->getResultArray();$badBase=$base.'/not-a-directory';file_put_contents($badBase,'sentinel');$bad=storage($db,$badBase);fail(fn()=>$bad->storeExport('failed-write','bad.txt','text/plain',1,$scope,1,$scope),'Failed write rejects');ck($snapshot===$db->table('file_attachments')->where('entity_type',$scope)->orderBy('id')->get()->getResultArray(),'Write failure never hides prior metadata');
-$badModel=new class($db)extends App\Models\FileAttachmentModel{public function insert($row=null,bool$returnID=true){return false;}};$bad=storage($db,$base,$badModel);fail(fn()=>$bad->storeExport('failed-metadata','badmeta.txt','text/plain',1,$scope,1,$scope),'Failed metadata rejects');ck($snapshot===$db->table('file_attachments')->where('entity_type',$scope)->orderBy('id')->get()->getResultArray(),'Metadata failure never hides prior exports');
-$db->transRollback();ck($before===$db->table('file_attachments')->orderBy('id')->get()->getResultArray(),'Prior attachment rows intact');ck($settingsBefore===$db->table('settings')->orderBy('id')->get()->getResultArray(),'Synthetic settings restored by rollback');$out=['status'=>'PASS','checks'=>$n,'scratch'=>$base,'existing_files_modified'=>false,'physical_artifacts_retained'=>true,'seams'=>'Plan limitsstubbed; actual storage, model, settings andretentionexecuted'];file_put_contents($base.'/evidence.json',json_encode($out,JSON_PRETTY_PRINT));echo json_encode($out,JSON_PRETTY_PRINT),PHP_EOL;
+
+require_once dirname(__DIR__).'/_support/ExportRetentionFixture.php';
+
+class SyntheticExportPlan
+{
+    public function assertFeature(...$args) {}
+    public function assertQuota(...$args) {}
+}
+
+function storage($db, $base, $model = null)
+{
+    $service = new App\Services\StorageService();
+    foreach (['attachmentModel'=>$model ?? new App\Models\FileAttachmentModel($db),
+        'basePath'=>$base, 'planGuard'=>new SyntheticExportPlan()] as $key=>$value) {
+        (new ReflectionProperty($service,$key))->setValue($service,$value);
+    }
+    return $service;
+}
+
+$n = 0;
+function ck($value, $reason)
+{
+    global $n;
+    if (!$value) throw new RuntimeException($reason);
+    $n++;
+}
+
+$run = bin2hex(random_bytes(8));
+$base = sys_get_temp_dir().'/denta-m2c-export-test-'.$run;
+if (file_exists($base) || !mkdir($base,0700)) throw new RuntimeException('Scratch collision');
+$scope = 'export_test_'.$run;
+$all = fn($table) => $db->table($table)->orderBy('id')->get()->getResultArray();
+$rows = fn() => $db->table('file_attachments')->where(['clinic_id'=>1,'entity_type'=>$scope,'purpose'=>$scope])
+    ->orderBy('id')->get()->getResultArray();
+$before = $all('file_attachments');
+$settingsBefore = $all('settings');
+if ($rows()) throw new RuntimeException('Scope collision');
+
+try {
+    \Tests\Support\ExportRetentionFixture::keepTwo($db, function () use ($db,$rows,$base,$scope) {
+        $service = storage($db,$base);
+        foreach (['one','two','three'] as $name) {
+            $saved[$name] = $service->storeExport('synthetic-'.$name,$name.'.txt','text/plain',1,$scope,1,$scope);
+            if ($name === 'two') {
+                ck(array_column($rows(),'deleted_at') === [null,null], 'First two exports active');
+            }
+        }
+        $snapshot = $rows();
+        ck(array_map(fn($row)=>!empty($row['deleted_at']),$snapshot) === [true,false,false], 'Only oldest retired');
+        foreach ($saved as $name=>$row) {
+            ck(file_get_contents($base.'/'.$row['file_path']) === 'synthetic-'.$name, 'Physical evidence retained');
+        }
+
+        $badBase = $base.'/not-a-directory';
+        file_put_contents($badBase,'sentinel');
+        $badModel = new class($db) extends App\Models\FileAttachmentModel {
+            public function insert($row=null,bool $returnID=true) { return false; }
+        };
+        foreach ([storage($db,$badBase),storage($db,$base,$badModel)] as $index=>$bad) {
+            try {
+                $bad->storeExport('failed','bad.txt','text/plain',1,$scope,1,$scope);
+                throw new LogicException('Failed publication accepted');
+            } catch (RuntimeException $error) {
+                ck($error->getMessage() === ($index ? 'Export metadata could not be persisted.' : 'Export directory unavailable.'),
+                    'Unexpected publication failure');
+            }
+            ck($snapshot === $rows(), 'Prior metadata changed');
+            ck(count(glob($base.'/clinic_1/*')) === 3, 'Unexpected artifact after rollback');
+        }
+        ck(file_get_contents($badBase) === 'sentinel', 'Sentinel changed');
+    });
+} finally {
+    $db->table('file_attachments')->where(['clinic_id'=>1,'entity_type'=>$scope,'purpose'=>$scope])->delete();
+}
+ck($before === $all('file_attachments'), 'Prior attachment rows changed');
+ck($settingsBefore === $all('settings'), 'Synthetic settings changed');
+$out = ['status'=>'PASS','checks'=>$n,'scratch'=>$base,'existing_files_modified'=>false,
+    'physical_artifacts_retained'=>true,'seams'=>'Plan limits stubbed. Real storage, model, settings and retention.'];
+file_put_contents($base.'/evidence.json',json_encode($out,JSON_PRETTY_PRINT));
+echo json_encode($out,JSON_PRETTY_PRINT),PHP_EOL;

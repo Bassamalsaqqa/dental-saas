@@ -11,6 +11,99 @@ require_once dirname(__DIR__, 2).'/scripts/TestDatabasePreflight.php';
 final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
 {
 
+    public function testGenericRetentionAndFailedPublication(): void
+    {
+        require_once dirname(__DIR__).'/_support/ExportRetentionFixture.php';
+        $this->db->table('plans')->where('id',$this->plan)->update([
+            'features_json'=>'{"exports":{"enabled":true}}','limits_json'=>'{"exports":10,"storage_gb":1}',
+        ]);
+        $storage = new \App\Services\StorageService();
+        (new \ReflectionProperty($storage,'basePath'))->setValue($storage,$this->root);
+        $settings = fn() => $this->db->table('settings')->where('clinic_id',null)->orderBy('id')->get()->getResultArray();
+        $before = $settings();
+        $dir = $storage->exportDirectory($this->clinic,true);
+        \Tests\Support\ExportRetentionFixture::keepTwo($this->db,function () use ($storage,$dir) {
+            $save = fn($name) => $storage->storeExport($name,$name.'.txt','text/plain',$this->clinic,'inventory_usage',1,'usage_print');
+            foreach (['one','two','three'] as $name) {
+                $files[$name] = $save($name);
+            }
+            $rows = fn() => $this->db->table('file_attachments')->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
+            $prior = $rows();
+            self::assertSame([true,false,false],array_map(fn($r)=>!empty($r['deleted_at']),$prior));
+            $model = new class($this->db) extends \App\Models\FileAttachmentModel {
+                public ?string $dir = null;
+                public function insert($row=null,bool $returnID=true) {
+                    if ($this->dir) {
+                        $path = $this->dir.'/'.$row['file_name'];
+                        unlink($path);
+                        file_put_contents($path,'replacement');
+                    }
+                    return false;
+                }
+            };
+            (new \ReflectionProperty($storage,'attachmentModel'))->setValue($storage,$model);
+            foreach ([null,$dir] as $swap) {
+                $model->dir = $swap;
+                try {
+                    $save('failed');
+                    self::fail('Metadata refusal accepted');
+                } catch (\RuntimeException $error) {
+                    self::assertSame('Export metadata could not be persisted.',$error->getMessage());
+                }
+                self::assertSame($prior,$rows());
+                self::assertCount($swap ? 4 : 3,glob($dir.'/*'));
+            }
+            self::assertSame('replacement',file_get_contents(glob($dir.'/*_failed.txt')[0]));
+            foreach ($files as $name=>$row) {
+                self::assertSame($name,file_get_contents($storage->getAbsolutePath($row)));
+            }
+        });
+        self::assertSame($before,$settings());
+        self::assertSame(5,(int)$this->db->table('plan_usage')->where('clinic_id',$this->clinic)->get()->getRow('metric_value'));
+    }
+
+    public function testUnconfirmedPublicationPreservesBytes(): void
+    {
+        $this->db->table('plans')->where('id',$this->plan)->update([
+            'features_json'=>'{"exports":{"enabled":true}}','limits_json'=>'{"exports":10,"storage_gb":1}',
+        ]);
+        $db = $this->db;
+        foreach (['commit','rollback'] as $stage) {
+            $storage = new \App\Services\StorageService();
+            (new \ReflectionProperty($storage,'basePath'))->setValue($storage,$this->root);
+            $proxy = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+            $proxy->method('__get')->willReturnCallback(fn($name) => $db->$name);
+            foreach (['transBegin','transStatus','query'] as $method) {
+                $proxy->method($method)->willReturnCallback(fn(...$args) => $db->$method(...$args));
+            }
+            $commits = 0;
+            $proxy->method('transCommit')->willReturnCallback(function () use ($db,&$commits) {
+                self::assertTrue($db->transCommit());
+                if (++$commits === 2) throw new \RuntimeException('Commit acknowledgement lost');
+                return true;
+            });
+            $proxy->method('transRollback')->willReturnCallback(function () use ($db) {
+                self::assertTrue($db->transRollback());
+                return false;
+            });
+            (new \ReflectionProperty($storage,'exportDb'))->setValue($storage,$proxy);
+            if ($stage === 'rollback') {
+                $model = new class($db) extends \App\Models\FileAttachmentModel {
+                    public function find($id=null) { return null; }
+                };
+                (new \ReflectionProperty($storage,'attachmentModel'))->setValue($storage,$model);
+            }
+            try {
+                $storage->storeExport($stage,$stage.'.txt','text/plain',$this->clinic);
+                self::fail('Unconfirmed write reported success');
+            } catch (\RuntimeException $error) {
+                self::assertSame($stage === 'commit' ? 'Commit acknowledgement lost' : 'Export rollback unconfirmed.',$error->getMessage());
+            }
+            self::assertSame($stage,file_get_contents(glob($storage->exportDirectory($this->clinic).'/*_'.$stage.'.txt')[0]));
+            self::assertSame(1,$db->table('file_attachments')->where('clinic_id',$this->clinic)->countAllResults());
+        }
+    }
+
     protected function setUp(): void
     {
         $config = config('Database');

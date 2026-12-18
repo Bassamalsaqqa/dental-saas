@@ -155,11 +155,15 @@ class StorageService
     /** Only invoke after a confirmed rollback, before any commit attempt. */
     private function rollbackCleanup(int $clinic, string $path, array|false $identity): \Closure
     {
-        return function () use ($clinic, $path, $identity): void {
+        // Pin the inode so unlink/recreate cannot recycle its number before rollback.
+        $handle = @fopen($path, 'rb');
+        return function () use ($clinic, $path, $identity, $handle): void {
             try {
                 $dir = $this->exportDirectory($clinic);
                 $current = @lstat($path);
-                if ($current && (!$identity || dirname($path) !== $dir || realpath($path) !== $path
+                $pinned = is_resource($handle) ? fstat($handle) : false;
+                if ($current && (!$identity || !$pinned || $pinned['dev'] !== $identity['dev']
+                    || $pinned['ino'] !== $identity['ino'] || dirname($path) !== $dir || realpath($path) !== $path
                     || $current['dev'] !== $identity['dev'] || $current['ino'] !== $identity['ino']
                     || !@unlink($path))) {
                     throw new \RuntimeException();
@@ -209,21 +213,28 @@ class StorageService
         $this->beginReportAdmission($db, $clinicId, 'storage_gb', strlen($content), [
             'entity_type' => $entityType, 'entity_id' => $entityId, 'purpose' => $purpose,
         ]);
+        $undo = null;
         try {
-            $row = $this->writeExport($content, $fileName, $mimeType, $clinicId, $entityType, $entityId, $purpose, $clinical);
+            $row = $this->writeExport($content, $fileName, $mimeType, $clinicId, $entityType, $entityId, $purpose, $clinical, $undo);
             if ($db->transDepth !== 1 || !$db->transStatus()) {
                 throw new \RuntimeException('Export publication unconfirmed.');
             }
+            $undo = null; // Never remove bytes after an attempted commit.
             $this->commitReportAdmission($db, 'publication');
             return $row;
         } finally {
-            if ($db->transDepth > 0 && !$db->transRollback()) {
-                throw new \RuntimeException('Export rollback unconfirmed.');
+            if ($db->transDepth > 0) {
+                if ($db->transDepth !== 1 || !$db->transRollback()) {
+                    throw new \RuntimeException('Export rollback unconfirmed.');
+                }
+                if ($undo) {
+                    $undo();
+                }
             }
         }
     }
 
-    private function writeExport($content, $fileName, $mimeType, $clinicId, $entityType, $entityId, $purpose, bool $clinical)
+    private function writeExport($content, $fileName, $mimeType, $clinicId, $entityType, $entityId, $purpose, bool $clinical, ?\Closure &$undo)
     {
         $tenantPath = 'clinic_' . $clinicId;
         $uploadPath = $this->exportDirectory((int) $clinicId, true);
@@ -247,6 +258,7 @@ class StorageService
             throw new \RuntimeException('Export creation failed.');
         }
         try {
+            $undo = $this->rollbackCleanup((int) $clinicId, $fullPath, fstat($stream));
             if (fwrite($stream, $content) !== strlen($content) || !fflush($stream)) {
                 throw new \RuntimeException('Export artifact could not be fully persisted.');
             }

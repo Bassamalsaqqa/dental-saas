@@ -113,12 +113,20 @@ final class ChartOutputHttpTest extends \Tests\Support\PhaseBFixture
         $neighbor = random_bytes(32);
         file_put_contents($sentinel, $neighbor);
         $replacement = null;
-        $fault = function ($query) use ($path, $first, &$replacement, &$changed) {
-            if ($replacement !== null || !preg_match('/INSERT INTO .?file_attachments/i', (string)$query)) {
+        $inserted = null;
+        $fault = function ($query) use ($path, $first, &$replacement, &$changed, &$inserted) {
+            if (preg_match('/INSERT INTO .?file_attachments/i', (string)$query)) {
+                $inserted = (int)$this->db->insertID();
                 return;
             }
+            // Wait for the model to return the ID and issue its verification read.
+            if (!$inserted || !preg_match('/SELECT .*FROM .?file_attachments.*\bid`?\s*=\s*\'?'.$inserted.'\b/is', (string)$query)) {
+                return;
+            }
+            $id = $inserted;
+            $inserted = null;
             $row = $this->db->table('file_attachments')->where([
-                'id' => $this->db->insertID(), 'clinic_id' => $this->clinic, 'entity_id' => $this->patient,
+                'id' => $id, 'clinic_id' => $this->clinic, 'entity_id' => $this->patient,
                 'entity_type' => 'patient', 'purpose' => $first['purpose'], 'original_name' => $first['original_name'],
             ])->get()->getRowArray();
             if (!$row || $row['id'] <= $first['id'] || $row['file_name'] === $first['file_name']
@@ -134,6 +142,7 @@ final class ChartOutputHttpTest extends \Tests\Support\PhaseBFixture
         try {
             $this->submit($url,$bad)->assertStatus(409);
             self::assertGreaterThan(0,$changed);
+            self::assertFileDoesNotExist($replacement);
             self::assertSame($neighbor, file_get_contents($sentinel));
         } finally {
             \CodeIgniter\Events\Events::removeListener('DBQuery',$fault);
