@@ -703,6 +703,28 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
         $this->assertRouteFailsNotFound(function () use ($session, $confinementAttachmentId) {
             return $this->withSession($session)->get('/file/inline/' . $confinementAttachmentId);
         });
+        $this->assertLogged('critical', 'CLINICAL_FILE_CONFINEMENT_FAILED');
+    }
+
+    public function testTrustedRootAliasOnlyForOriginalDelivery(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            self::markTestSkipped('POSIX symlink fixture.');
+        }
+        [$user, $clinic] = $this->createTenantUserWithPermissions(['patients' => ['view']]);
+        $patient = $this->createPatient($clinic, $user['id']);
+        $id = $this->createPhysicalAttachment($clinic, 'patient', $patient, 'scan.pdf', 'application/pdf', 'attachment', $user['id']);
+        $row = $this->db->table('file_attachments')->where('id', $id)->get()->getRowArray();
+        $alias = WRITEPATH . 'cache/root-' . bin2hex(random_bytes(8));
+        self::assertTrue(symlink(WRITEPATH . 'uploads', $alias));
+        $this->createdDirectoryAliases[] = $alias;
+        $path = \App\Services\AttachmentPath::originalForDelivery($alias, $clinic, $row);
+        self::assertSame(realpath(end($this->createdPhysicalFiles)), $path);
+        self::assertSame(self::SYNTHETIC_PDF_BYTES, file_get_contents($path));
+
+        // Derivative source resolution must still reject the same root.
+        $this->expectException(\DomainException::class);
+        \App\Services\AttachmentPath::original($alias, $clinic, $row);
     }
 
     // =========================================================================

@@ -5,6 +5,17 @@ namespace App\Services;
 /** Match the private layouts written by StorageService and the derivative builder. */
 final class AttachmentPath
 {
+    /** Only authorized delivery may follow the configured uploads root alias. */
+    public static function originalForDelivery(string $root, int $clinic, array $row): string
+    {
+        clearstatcache(true);
+        $base = realpath($root);
+        if ($base === false) {
+            throw new \DomainException('Private storage unavailable.');
+        }
+        return self::original($base, $clinic, $row);
+    }
+
     public static function original(string $root, int $clinic, array $row): string
     {
         $name = (string) ($row['file_name'] ?? '');

@@ -384,8 +384,9 @@ class FileController extends BaseController
 
         // 8. Filesystem Confinement
         try {
-            $realFilePath = \App\Services\AttachmentPath::original(WRITEPATH . 'uploads', $clinicId, $attachment);
+            $realFilePath = \App\Services\AttachmentPath::originalForDelivery(WRITEPATH . 'uploads', $clinicId, $attachment);
         } catch (\DomainException $error) {
+            log_message('critical', 'CLINICAL_FILE_CONFINEMENT_FAILED');
             throw new PageNotFoundException('File not found');
         }
 
