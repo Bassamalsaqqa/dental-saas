@@ -155,9 +155,12 @@ function showReview(record){
 }
 if(reviews){
     c.reviews.forEach(showReview);
+    drawer.addEventListener('finance:denied',()=>retire(true));
+    drawer.addEventListener('finance:context-error',validateScope);
     if(c.reviewScope){
         window.addEventListener('focus',validateScope);
         document.addEventListener('visibilitychange',()=>{
+            if(retired)return;
             if(document.hidden){scopeVersion++;conceal();}
             else validateScope();
         });

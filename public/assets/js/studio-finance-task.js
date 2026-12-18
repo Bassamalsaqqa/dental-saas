@@ -119,6 +119,7 @@
     } catch {
       if (task.contextVersion !== contextVersion || !modal.open) return;
       task.phase='context_error';
+      modal.dispatchEvent(new Event('finance:context-error'));
       feedback(form,'financeRequestFailed',true);
       form.querySelector('.finance-task-feedback p').textContent=window.StudioSettlement?.labels.settlementConflictHelp||labels.financeRequestFailed;
     } finally {if (task.contextVersion === contextVersion) form.removeAttribute('aria-busy');}
@@ -170,7 +171,9 @@
     feedback(form, 'financePending');
     try {
       const {response, result} = await post(url, data, csrfToken);
+      if (!form.isConnected) return;
       if (result === null) {
+        form.closest('dialog')?.dispatchEvent(new Event('finance:denied'));
         task.phase = 'denied';
         feedback(form, 'financeDenied', true);
         return;
