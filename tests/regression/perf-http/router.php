@@ -7,7 +7,7 @@ if (PHP_SAPI !== 'cli-server' || !$dir || $_SERVER['REMOTE_ADDR'] !== '127.0.0.1
     || $_SERVER['HTTP_HOST'] !== '127.0.0.1:57591'
     || !getenv('PERF_KEY') || !hash_equals(getenv('PERF_KEY'), $_SERVER['HTTP_X_PERF'] ?? '')
     || !($clinical ? match ($_SERVER['REQUEST_METHOD']) {
-        'GET' => $path === '/auth/login' || preg_match('#^/file/download/[1-9][0-9]*$#D', $path),
+        'GET' => $path === '/auth/login' || preg_match('#^/(?:patient|file/download)/[1-9][0-9]*$#D', $path),
         'POST' => $path === '/auth/login' || preg_match('#^/patient/[1-9][0-9]*/attachments/upload$#D', $path),
         default => false,
     } : match ($_SERVER['REQUEST_METHOD']) {

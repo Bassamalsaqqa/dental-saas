@@ -11,8 +11,8 @@ here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent/'perf-http'))
 import isolate
 
-if sys.argv[1:] not in ([], ['--clinical-files']):
-    raise SystemExit('Usage: run.py [--clinical-files]')
+if sys.argv[1:] not in ([], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--clinical-files|--clinical-browser]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
@@ -32,11 +32,13 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                '--fail-on-skipped', '--no-coverage', '--no-logging', '--do-not-cache-result',
                '--filter', 'testProfileDesignation|testAdministrator(Contention|TransactionBoundary|AuditRollback)|testControlPlaneAdministrator(Handoff|Restore|DisabledRestore)',
                'tests/unit/P0MembershipMutationReviewTest.php']
-    if sys.argv[1:] == ['--clinical-files']:
+    if sys.argv[1:]:
         env['CLINICAL_HTTP'] = '1'
         isolate.web(env)
         isolate.identity(isolate.web_port)
         command = command[:command.index('--filter')] + ['tests/unit/ClinicalFileAuthorizationTest.php']
+        if sys.argv[1] == '--clinical-browser':
+            env.update(CLINICAL_BROWSER='1', NODE_PATH=os.environ['NODE_PATH'], CHROMIUM=os.environ['CHROMIUM'])
     # Keep descendants inside the run's own process group, including on a PHPUnit timeout.
     with subprocess.Popen(command, cwd=isolate.repo, env=env, start_new_session=True) as suite:
         try:

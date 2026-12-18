@@ -250,7 +250,21 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
         ])->post($route, [$config->tokenName => $hash, 'notes' => 'Synthetic']);
     }
 
-    public function testMultipartUploadCommitRecovery(): void
+    public static function uploadModes(): array
+    {
+        $modes = ['ajax' => [null, null]];
+        if (getenv('CLINICAL_BROWSER') === '1') {
+            foreach (['en', 'ar'] as $locale) {
+                foreach ([390, 768, 1280] as $width) {
+                    $modes["$locale-$width"] = [$locale, $width];
+                }
+            }
+        }
+        return $modes;
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('uploadModes')]
+    public function testMultipartUploadCommitRecovery(?string $locale, ?int $width): void
     {
         if (!function_exists('verifyProviderCopy') || getenv('CLINICAL_HTTP') !== '1') {
             self::markTestSkipped('Requires administrator/run.py --clinical-files');
@@ -325,12 +339,34 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
             self::assertSame([$prior], $rows());
             self::assertSame(1, $audit());
             self::assertSame(strlen($png), $storage->getTotalSizeByClinic($clinic));
-            $response = json_decode($upload($payload, 409, $fault), true);
-            self::assertFalse($response['success']);
+            $ids = file(WRITEPATH . 'upload-ids', FILE_IGNORE_NEW_LINES);
+            if ($locale === null) {
+                $response = json_decode($upload($payload, 409, $fault), true);
+                self::assertFalse($response['success']);
+            } else {
+                $process = proc_open(['node', ROOTPATH . 'tests/regression/administrator/upload.cjs'],
+                    [['pipe', 'r'], ['pipe', 'w'], STDERR], $pipes);
+                fwrite($pipes[0], json_encode([
+                    'patient' => $patient, 'locale' => $locale, 'width' => $width, 'fault' => $fault,
+                    'cookies' => curl_getinfo($client, CURLINFO_COOKIELIST),
+                    'payload' => base64_encode($payload), 'prior' => $prior['id'],
+                ], JSON_THROW_ON_ERROR));
+                fclose($pipes[0]);
+                $output = stream_get_contents($pipes[1]);
+                fclose($pipes[1]);
+                self::assertSame(0, proc_close($process));
+                $response = json_decode($output, true, 512, JSON_THROW_ON_ERROR);
+            }
             self::assertSame(1, preg_match('/\b[a-f0-9]{24}\b/', $response['message'], $reference));
             $logs = implode('', array_map('file_get_contents', glob(WRITEPATH . 'logs/log-*')));
             self::assertSame(1, preg_match_all('/PATIENT_UPLOAD_UNCONFIRMED reference=' . $reference[0] . ' attachments=(\d+)/', $logs, $matches));
             $id = (int) $matches[1][0];
+            self::assertGreaterThan(0, $id);
+            self::assertSame([...$ids, (string) $id], file(WRITEPATH . 'upload-ids', FILE_IGNORE_NEW_LINES));
+            if ($locale !== null) {
+                self::assertSame(lang('UI.patientUploadUnconfirmed', [$reference[0]], $locale), $response['message']);
+                self::assertEqualsCanonicalizing(array_map('intval', array_column($rows(), 'id')), $response['downloads']);
+            }
             $after = scandir($dir);
             $new = array_values(array_diff($after, $before));
             self::assertCount(1, $new);

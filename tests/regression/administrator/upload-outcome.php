@@ -16,6 +16,9 @@ final class UploadConnection extends \CodeIgniter\Database\MySQLi\Connection
     public function query(string $sql, $binds = null, bool $setEscapeFlags = true, string $queryClass = '')
     {
         $result = parent::query($sql, $binds, $setEscapeFlags, $queryClass);
+        if ($result && $this->transDepth === 1 && preg_match('/^INSERT INTO `?file_attachments`?/i', $sql)) {
+            file_put_contents(WRITEPATH . 'upload-ids', $this->insertID() . PHP_EOL, FILE_APPEND | LOCK_EX);
+        }
         if ($result && $this->transDepth === 1 && preg_match('/^INSERT INTO `?activity_logs`?/i', $sql)) {
             $this->auditInserted = true;
             if ($_SERVER['HTTP_X_UPLOAD_OUTCOME'] === 'precommit') {
