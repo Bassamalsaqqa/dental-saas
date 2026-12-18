@@ -460,8 +460,14 @@ $clinicEnd=static function($label,$disabled=false){echo '<footer>
 <?= $cl('Close') ?>
 </button>
 </header>
-<?php $clinicForm($clinicRoute.'/admin/assign',esc($clinic['name'])); ?>
-<?php $candidates=$eligible_admin_users??[]; ?>
+<?php $clinicForm($clinicRoute.'/admin/assign',$restoreLabel); ?>
+<?php $candidates=$eligible_admin_users??[];
+$fallbackId=!empty($admin_info['is_fallback'])?(int)($admin_info['admin_user']['id']??0):0;
+if ($fallbackId) {
+    // The service requires replacement intent for anyone else.
+    $candidates = array_filter($candidates, static fn($eu) => (int)$eu['id'] === $fallbackId);
+}
+?>
 <?php if(!empty($candidates)): ?>
 <div class="form-field">
 <label for="clinic-admin-assign-user">
@@ -471,9 +477,11 @@ $clinicEnd=static function($label,$disabled=false){echo '<footer>
 <option value="">
 <?= esc(lang('UI.clinicAdminSelectUserPlaceholder')) ?>
 </option>
-<?php foreach($candidates as $eu): ?>
-<option value="<?= (int)$eu['id'] ?>" <?= (!empty($admin_info['is_fallback'])&&(int)($admin_info['admin_user']['id']??0)===(int)$eu['id'])?'selected':'' ?>>
-<?= esc(!empty($eu['name'])?$eu['name']:(!empty($eu['email'])?$eu['email']:'User #'.$eu['id'])) ?> (<?= esc($eu['email']??'') ?>) [<?= esc($eu['clinic_role_title']??'Staff') ?>]</option>
+<?php foreach($candidates as $eu):
+    $candidateLabel = clinic_review_label((int)$eu['id'], ($eu['name']??'') ?: ($eu['email']??''));
+?>
+<option data-admin-label="<?= esc($candidateLabel, 'attr') ?>" value="<?= (int)$eu['id'] ?>" <?= $fallbackId ? 'selected' : '' ?>>
+<?= esc($candidateLabel) ?> (<?= esc($eu['email']??'') ?>) [<?= esc($eu['clinic_role_title']??'Staff') ?>]</option>
 <?php endforeach; ?>
 </select>
 </div>
@@ -493,7 +501,8 @@ $clinicEnd=static function($label,$disabled=false){echo '<footer>
 <?= $cl('Close') ?>
 </button>
 </header>
-<?php $clinicForm($clinicRoute.'/admin/replace',esc($clinic['name'])); ?>
+<?php $clinicForm($clinicRoute.'/admin/replace',$restoreLabel); ?>
+<p><?= esc(lang('UI.currentAdministratorLabel')) ?> <span data-outgoing><?= esc(clinic_review_label((int)($admin_info['admin_user']['id']??0), $admin_info['admin_name']??$admin_info['admin_email']??'')) ?></span></p>
 <input type="hidden" name="expected_admin_id" value="<?= (int)($admin_info['admin_user']['id']??0) ?>">
 <?php $currentAdminId=(int)($admin_info['admin_user']['id']??0);$candidates=array_filter($eligible_admin_users??[],static fn($eu)=>(int)$eu['id']!==$currentAdminId); ?>
 <?php if(!empty($candidates)): ?>
@@ -505,9 +514,11 @@ $clinicEnd=static function($label,$disabled=false){echo '<footer>
 <option value="">
 <?= esc(lang('UI.clinicAdminSelectUserPlaceholder')) ?>
 </option>
-<?php foreach($candidates as $eu): ?>
-<option value="<?= (int)$eu['id'] ?>" >
-<?= esc(!empty($eu['name'])?$eu['name']:(!empty($eu['email'])?$eu['email']:'User #'.$eu['id'])) ?> (<?= esc($eu['email']??'') ?>) [<?= esc($eu['clinic_role_title']??'Staff') ?>]</option>
+<?php foreach($candidates as $eu):
+    $candidateLabel = clinic_review_label((int)$eu['id'], ($eu['name']??'') ?: ($eu['email']??''));
+?>
+<option data-admin-label="<?= esc($candidateLabel, 'attr') ?>" value="<?= (int)$eu['id'] ?>" >
+<?= esc($candidateLabel) ?> (<?= esc($eu['email']??'') ?>) [<?= esc($eu['clinic_role_title']??'Staff') ?>]</option>
 <?php endforeach; ?>
 </select>
 </div>
@@ -597,6 +608,7 @@ $clinicEnd=static function($label,$disabled=false){echo '<footer>
 </button>
 </footer>
 </dialog>
+<?php $reviewFallback=$fallbackId; include APPPATH.'Views/control_plane/admin_review.php'; ?>
 <script id="clinic-ui" type="application/json">
 <?= json_encode(['hidden'=>lang('Studio.pcHiddenPassword'),'yes'=>lang('Studio.pcYes'),'no'=>lang('Studio.pcNo')],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?>
 </script>

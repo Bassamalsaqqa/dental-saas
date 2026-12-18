@@ -248,7 +248,7 @@ $repair = $accountActive && !empty($membership['is_designated_admin']) && empty(
 <?php elseif($designated): ?>
 <?php $restoreForm($clinicId); ?>
 <?php else: ?>
-<form class="studio-form" action="<?= base_url('controlplane/users/'.$accountId.'/admin/designate') ?>" method="post" data-account-confirm="<?= esc(lang($fallback?'UI.confirmDesignation':($replacement?'UI.clinicAdminConfirmReplace':'UI.clinicAdminConfirmAssign')),'attr') ?>">
+<form class="studio-form" action="<?= base_url('controlplane/users/'.$accountId.'/admin/designate') ?>" method="post" data-fallback="<?= (int)$fallback ?>" data-account-confirm="<?= esc(lang($fallback?'UI.confirmDesignation':($replacement?'UI.clinicAdminConfirmReplace':'UI.clinicAdminConfirmAssign')),'attr') ?>">
 <?= csrf_field() ?>
 <input type="hidden" name="clinic_id" value="<?= $clinicId ?>">
 <input type="hidden" name="expected_admin_id" value="<?= $replacement?$currentAdmin:'' ?>">
@@ -258,7 +258,7 @@ $repair = $accountActive && !empty($membership['is_designated_admin']) && empty(
 <?= esc(lang('UI.currentAdministratorLabel')) ?>
 </strong>
 <p>
-<?= esc($adminInfo['admin_name']??'') ?> · <?= esc($adminInfo['admin_email']??'') ?>
+<span data-outgoing><?= esc(clinic_review_label($currentAdmin, $adminInfo['admin_name']??$adminInfo['admin_email']??'')) ?></span> · <?= esc($adminInfo['admin_email']??'') ?>
 </p>
 </div>
 <fieldset class="platform-previous-admin">
@@ -395,6 +395,7 @@ $repair = $accountActive && !empty($membership['is_designated_admin']) && empty(
 </button>
 </footer>
 </dialog>
+<?php $reviewAccount=clinic_review_label($accountId,$accountName); include APPPATH.'Views/control_plane/admin_review.php'; ?>
 <script id="platform-account-config" type="application/json">
 <?= json_encode(['roles'=>array_map(static fn($roles)=>array_map(static fn($role)=>['id'=>(int)$role['id'],'name'=>$role['name']],$roles),$roleOptions),'choose'=>lang('Studio.chooseOption'),'account'=>$accountName,'labels'=>['account'=>lang('Studio.platformAccountIdentity'),'clinic_id'=>lang('Studio.platformClinic'),'role_id'=>lang('Studio.platformClinicRole'),'previous_admin_action'=>lang('Studio.platformPreviousAdminAction'),'reason'=>lang('UI.clinicAdminReason')]],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?>
 </script>
