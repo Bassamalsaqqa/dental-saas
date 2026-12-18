@@ -2088,6 +2088,7 @@ class Finance extends BaseController
             'patients' => $patient ? [$patient] : [],
             'examinations' => $examination ? [$examination] : [],
             'clinic_providers' => $this->getClinicProviders((int) $clinicId),
+            'directDraft' => session()->getFlashdata($this->directDraftKey((int) $clinicId, (int) $id)) ?? [],
             'provider_payouts' => $this->providerPayoutModel->getRowsByFinanceId((int) $clinicId, (int) $id),
             'validation' => \Config\Services::validation(),
             'loadSelect2' => true,
@@ -2100,6 +2101,11 @@ class Finance extends BaseController
         ];
 
         return $this->view('finance/edit', $data);
+    }
+
+    private function directDraftKey(int $clinic, int $id): string
+    {
+        return 'finance_edit_' . $clinic . '_' . $this->resolveActorUserId() . '_' . $id;
     }
 
     public function update($id)
@@ -2159,15 +2165,28 @@ class Finance extends BaseController
             return $this->updateExpense((int) $id, (int) $clinicId);
         }
 
+        // Never attach fresh versions to an unversioned or stale draft on redirect.
+        $post = $this->request->getPost();
+        $splitVersion = $post['provider_split_version'] ?? null;
+        $providerFields = array_filter(array_keys($post), static fn ($key) => str_starts_with((string) $key, 'provider_'));
+        if (($post['parent_version'] ?? null) !== FinanceSettlementRequestService::parentVersion($finance)
+            || ($providerFields && (!is_string($splitVersion)
+                || $splitVersion !== FinanceMutationService::allocationVersion(
+                    $this->providerPayoutModel->getRowsByFinanceId((int) $clinicId, (int) $id)
+                )))) {
+            return redirect()->back()->with('error', lang('Finance.settlementConflictHelp'));
+        }
+        $retry = fn () => redirect()->back()->with($this->directDraftKey((int) $clinicId, (int) $id), $post);
+
         if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+            return $retry()->with('errors', $this->validator->getErrors());
         }
 
         $patientId = intval($this->request->getPost('patient_id') ?? 0);
         $examId = intval($this->request->getPost('examination_id') ?? 0);
         $ownershipError = $this->validateOwnedFinanceReferences((int) $clinicId, $patientId ?: null, $examId ?: null);
         if ($ownershipError !== null) {
-            return redirect()->back()->withInput()->with('error', $ownershipError);
+            return $retry()->with('error', $ownershipError);
         }
 
         $amountOriginal = floatval($this->request->getPost('amount_original'));
@@ -2176,12 +2195,12 @@ class Finance extends BaseController
         $requestedType = (string) $this->request->getPost('transaction_type');
         $currentType = (string) ($finance['transaction_type'] ?? '');
         if ($requestedType !== $currentType) {
-            return redirect()->back()->withInput()->with('error', 'Transaction type cannot be changed after creation.');
+            return $retry()->with('error', 'Transaction type cannot be changed after creation.');
         }
 
         try {
             if (!$this->isTransactionContextSafe() || !$this->db->transBegin()) {
-                return redirect()->back()->withInput()->with('error', lang('Finance.updateFailed'));
+                return $retry()->with('error', lang('Finance.updateFailed'));
             }
 
             $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
@@ -2248,7 +2267,7 @@ class Finance extends BaseController
                     $validation = $this->validateCheckScan($checkFile);
                     if ($validation !== null) {
                         $this->db->transRollback();
-                        return redirect()->back()->withInput()->with('error', $validation);
+                        return $retry()->with('error', $validation);
                     }
                     $financeRecord = $this->financeModel->find($id) ?: ['id' => $id, 'paid_date' => $paidDate];
                     $archiveName = $this->generateFinanceArchiveName($financeRecord, (int) $clinicId, 'check_scan', $checkFile);
@@ -2277,7 +2296,7 @@ class Finance extends BaseController
 
                 if ($this->db->transStatus() === false) {
                     $this->rollbackFinanceUpload($undoUpload ?? null);
-                    return redirect()->back()->withInput()->with('error', 'Failed to update financial transaction.');
+                    return $retry()->with('error', 'Failed to update financial transaction.');
                 }
                 $undoUpload = null;
                 if (!$this->db->transCommit()) {
@@ -2295,7 +2314,7 @@ class Finance extends BaseController
             }
 
             $this->rollbackFinanceUpload($undoUpload ?? null);
-            return redirect()->back()->withInput()->with('error', 'Failed to update financial transaction. Please check your input and try again.');
+            return $retry()->with('error', 'Failed to update financial transaction. Please check your input and try again.');
         } catch (\Throwable $e) {
             $this->rollbackFinanceUpload($undoUpload ?? null);
             log_message('error', 'FINANCE_UPDATE_WITH_SPLIT_FAILED');
@@ -2303,7 +2322,7 @@ class Finance extends BaseController
             if ($message === lang('Finance.settlementConflictHelp')) {
                 return redirect()->back()->with('error', $message);
             }
-            return redirect()->back()->withInput()->with('error', $message);
+            return $retry()->with('error', $message);
         }
     }
 
