@@ -988,6 +988,25 @@ class ClinicAdminLifecycleService
                 [$clinicId, $userId]
             )->getRowArray();
 
+            // A role-only repair already occupies a seat. Check new seats under the clinic lock.
+            if (($membership['status'] ?? null) !== 'active') {
+                try {
+                    $decision = (new PlanGuard($db))->assertQuota($clinicId, 'users_max', 1, [
+                        'action' => $membership ? 'user_activate' : 'user_add_membership',
+                    ]);
+                } catch (\CodeIgniter\Exceptions\PageNotFoundException $denial) {
+                    $decision = ['allowed' => false];
+                }
+                if (is_array($decision) && ($decision['allowed'] ?? false) !== true) {
+                    $db->transRollback();
+                    return [
+                        'success' => false,
+                        'code' => 'plan_quota_exceeded',
+                        'message' => lang('UserRole.membershipQuotaExceeded'),
+                    ];
+                }
+            }
+
             if ($membership) {
                 $updatedMem = $this->clinicUserModel->update($membership['id'], [
                     'role_id' => $adminRole['id'],
