@@ -2,6 +2,12 @@
 
 ## Revision B · December 17
 
+### Global role initialization · December 18 · Local verification
+
+- e97f045a from clean 48bc3a2f. The nullable clinic and slug index allows duplicate global slugs. Control Plane create and rename, sync and explicit edits by slug share a five-second MySQLi advisory lock on the writing connection before the transaction, including empty bootstrap. Locked reads reject ambiguous identities. Only the verified new role gets defaults. Existing omissions and denials survive metadata repair.
+- PermissionSyncServiceTest without configuration passed 33 tests / 188 assertions with database-free doubles covering independent creation after validation, stale rename and edit, wrong insert ID, duplicate globals, failed transaction status, rollback, commit, lock timeout and release. Four PHP files linted, serial SaaS guardrails and diff checks passed. No database, actual sync, initialization, DDL or deployment. Real connection concurrency remains unverified. The lock coordinates cooperating writers on one server and applies per role. A release failure can surface after commit.
+- Next bounded task · PERF-01 F16/F17 authenticated baseline on an isolated synthetic fixture.
+
 ### Live provider recovery and historical FX · December 18 · Local verification
 
 Clean start 80ae9e6b on release/production-20261017. Tests and register only. No application, activation or release changes.
