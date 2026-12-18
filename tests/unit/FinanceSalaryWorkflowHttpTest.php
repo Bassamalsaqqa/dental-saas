@@ -2991,6 +2991,208 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertNull($mixed['events'][0]['exchange_rate']);
     }
 
+    private function stockEvidence($probe): array
+    {
+        $evidence = [];
+        foreach (['inventory','inventory_stock_movements','inventory_usage','treatments','finances',
+            'clinical_charge_lines','clinical_procedures','clinical_procedure_status_history'] as $table) {
+            $evidence[$table] = $probe->table($table)->whereIn('clinic_id', [$this->clinic, $this->otherClinic])
+                ->orderBy('id')->get()->getResultArray();
+        }
+        return $evidence;
+    }
+
+    public function testStockCostsAndUnconfirmedCommit(): void
+    {
+        $db = $this->db;
+        $probe = \Config\Database::connect('tests', false);
+        $this->setting('finance_auto_post_inventory_cogs', 1);
+        \Config\Services::resetSingle('settings');
+        $db->table('inventory')->insert(['clinic_id'=>$this->clinic,'item_name'=>'Cost boundary','category'=>'supplies',
+            'quantity'=>3,'unit'=>'pieces','min_quantity'=>1,'unit_price'=>0,'status'=>'active','created_by'=>$this->actor]);
+        $item = (int) $db->insertID();
+        $payload = ['usage_date'=>date('Y-m-d'), 'items'=>[['item_id'=>$item,'quantity'=>1]]];
+        $usage = new \App\Services\InventoryUsageService($db);
+        self::assertTrue($usage->record($this->clinic, $payload, $this->actor)['success']);
+        $this->setting('finance_auto_post_inventory_cogs', 0);
+        \Config\Services::resetSingle('settings');
+        $db->table('inventory')->where('id', $item)->update(['unit_price'=>'9.99']);
+        self::assertTrue($usage->record($this->clinic, $payload, $this->actor)['success']);
+        $before = $this->stockEvidence($probe);
+        self::assertSame(['0.00','9.99'], array_column($before['inventory_usage'], 'total_cost'));
+        self::assertSame([], $before['finances']);
+        foreach ([[1,0,1,null], [1,0,2,0], [-1,0,-1,1], [1,0,1,INF], [101,0,101,99999999.99]] as [$delta,$from,$to,$cost]) {
+            try {
+                (new \App\Services\InventoryMovementService())->record($this->clinic, $item, 'manual_adjust_in',
+                    $delta, $from, $to, $cost, 'inventory_adjustment', $item, 'Invalid', $this->actor);
+                self::fail('Invalid movement accepted');
+            } catch (\DomainException) {
+                self::assertSame($before, $this->stockEvidence($probe));
+            }
+        }
+        $proxy = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $proxy->method('__get')->willReturnCallback(fn($key) => $db->$key);
+        foreach (['transBegin','transStatus'] as $method) {
+            $proxy->method($method)->willReturnCallback(fn() => $db->$method());
+        }
+        $proxy->expects(self::once())->method('transCommit')->willReturnCallback(function () use ($db) {
+            self::assertTrue($db->transCommit());
+            return false;
+        });
+        try {
+            \App\Services\ClinicalWriteTransaction::run($proxy, function () use ($usage, $payload) {
+                self::assertTrue($usage->record($this->clinic, $payload, $this->actor)['success']);
+            });
+            self::fail('Missing commit acknowledgement accepted');
+        } catch (\App\Services\PatientWriteUnconfirmed $e) {
+            self::assertSame(lang('Inventory.saveUnconfirmed'), $e->getMessage());
+        }
+        self::assertSame(0, $db->transDepth);
+        self::assertCount(3, $this->stockEvidence($probe)['inventory_usage']);
+    }
+
+    public function testClinicalStockRollbackAtRealWriteBoundaries(): void
+    {
+        $db = $this->db;
+        $probe = \Config\Database::connect('tests', false);
+        $probe->initialize();
+        self::assertNotSame($db->connID, $probe->connID);
+        foreach (['create','edit'] as $action) {
+            $permission = $db->table('permissions')->where(['module'=>'treatments','action'=>$action])->get()->getRow('id');
+            $db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        }
+        $this->setting('finance_auto_post_inventory_cogs', 1);
+        $this->login();
+        $items = [];
+        foreach (['A','B'] as $name) {
+            $db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Synthetic '.$name, 'category'=>'supplies',
+                'quantity'=>5, 'unit'=>'pieces', 'min_quantity'=>1, 'unit_price'=>'8.12', 'status'=>'active', 'created_by'=>$this->actor]);
+            $items[] = ['item_id'=>(int) $db->insertID(), 'quantity'=>2];
+        }
+        $post = [
+            'patient_id'=>$this->patient, 'treating_user_id'=>$this->providers[0], 'treatment_type'=>'comprehensive_oral_evaluation',
+            'description'=>'Synthetic clinical workflow', 'start_date'=>date('Y-m-d'), 'estimated_duration'=>30,
+            'procedure_intent'=>'start_now', 'usage_enabled'=>1, 'usage_date'=>date('Y-m-d'),
+            'usage_items'=>$items, 'charge_enabled'=>1, 'charge_quantity'=>'1',
+            'charge_unit_price'=>'100', 'charge_currency'=>'ILS', 'charge_status'=>'accepted','charge_provider_type'=>'none',
+        ];
+        $path = '/treatment/store';
+        $fail = function (string $sql, int $occurrence = 1) use ($db, $probe, &$path, &$post) {
+            $before = $this->stockEvidence($probe);
+            $listener = static function ($query) use ($sql, &$occurrence) {
+                $statement = preg_replace('/\s+/', ' ', str_replace(chr(96), '', (string) $query));
+                if (preg_match($sql, $statement) && --$occurrence === 0) {
+                    throw new \RuntimeException('Injected after SQL');
+                }
+            };
+            \CodeIgniter\Events\Events::on('DBQuery', $listener);
+            try {
+                $this->postFinance($path, $post)->assertRedirect();
+            } finally {
+                \CodeIgniter\Events\Events::removeListener('DBQuery', $listener);
+            }
+            self::assertSame(0, $occurrence, $sql.' '.session()->getFlashdata('error'));
+            self::assertSame(0, $db->transDepth);
+            self::assertSame($before, $this->stockEvidence($probe));
+        };
+        $fail('/^INSERT INTO inventory_stock_movements /i');
+        $fail('/^INSERT INTO finances /i');
+        $fail('/^INSERT INTO clinical_procedures /i');
+        $fail('/^INSERT INTO clinical_procedure_status_history /i', 3);
+        $this->postFinance($path, $post)->assertRedirect();
+        $saved = $this->stockEvidence($probe);
+        self::assertCount(2, $saved['inventory_stock_movements']);
+        self::assertCount(3, $saved['clinical_procedure_status_history']);
+        self::assertSame('32.48', $saved['finances'][0]['amount']);
+        $id = $saved['treatments'][0]['id'];
+        $path = '/treatment/'.$id.'/update';
+        unset($post['treating_user_id']);
+        $post['charge_enabled'] = '0';
+        $post['description'] = 'Changed clinical workflow';
+        $fail('/^UPDATE clinical_charge_lines /i');
+        $fail('/^SELECT .* FROM clinical_charge_lines WHERE /i', 2);
+        $fail('/^UPDATE clinical_procedures /i');
+
+        $service = new \App\Services\InventoryUsageService();
+        $payload = ['usage_date'=>date('Y-m-d'), 'items'=>$items];
+        $record = fn(array $extra) => $service->record($this->clinic, $extra + $payload, $this->actor);
+        foreach ([0, '0', -1, 'abc'] as $invalid) {
+            self::assertFalse($record(['treatment_id'=>$invalid])['success']);
+        }
+        self::assertFalse($service->record($this->clinic, $payload, $this->actor + 1)['success']);
+        foreach (['patients'=>$this->patient, 'treatments'=>$id] as $table=>$key) {
+            self::assertTrue($db->transBegin());
+            try {
+                $db->table($table)->where('id', $key)->update(['deleted_at'=>date('Y-m-d H:i:s')]);
+                self::assertFalse($record(['treatment_id'=>$id])['success']);
+                self::assertSame(1, $db->transDepth);
+            } finally {
+                $db->transRollback();
+            }
+        }
+        foreach (['patients'=>$this->patient, 'treatments'=>$id, 'inventory'=>$items[1]['item_id']] as $table=>$key) {
+            $probe->transBegin();
+            try {
+                $probe->query("SELECT id FROM $table WHERE id = ? FOR UPDATE", [$key]);
+                self::assertFalse($record(['treatment_id'=>$id])['success']);
+                self::assertSame(0, $db->transDepth);
+            } finally {
+                $probe->transRollback();
+                $db->resetTransStatus();
+            }
+        }
+        self::assertSame($saved, $this->stockEvidence($probe));
+        self::assertTrue($db->transBegin());
+        self::assertTrue($record(['treatment_id'=>$id])['success']);
+        self::assertSame(1, $db->transDepth);
+        self::assertTrue($db->transRollback());
+        self::assertSame($saved, $this->stockEvidence($probe));
+        // Hold the successful usage open until a second connection queues on the clinic.
+        self::assertTrue($db->transBegin());
+        self::assertTrue($record(['treatment_id'=>''])['success']);
+        $worker = proc_open([PHP_BINARY, dirname(__DIR__).'/_support/inventory_waiting_writer.php',
+            (string) $this->clinic, (string) $this->actor, (string) $items[0]['item_id']], [1=>['pipe','w']], $pipes);
+        try {
+            stream_set_timeout($pipes[1], 5);
+            $thread = (int) fgets($pipes[1]);
+            self::assertGreaterThan(0, $thread);
+            $deadline = microtime(true) + 5;
+            do {
+                $sql = $probe->query('SELECT INFO FROM information_schema.PROCESSLIST WHERE ID = ?', [$thread])->getRow('INFO');
+                if (preg_match('/FROM .?clinics.? WHERE id = .* FOR UPDATE/i', (string) $sql)) {
+                    break;
+                }
+                usleep(10000);
+            } while (microtime(true) < $deadline);
+            self::assertMatchesRegularExpression('/FROM .?clinics.? WHERE id = .* FOR UPDATE/i', (string) $sql);
+            self::assertTrue($db->transCommit());
+        } finally {
+            if ($db->transDepth) $db->transRollback();
+            fclose($pipes[1]);
+            $exit = proc_close($worker);
+        }
+        self::assertSame(0, $exit);
+        $winner = $this->stockEvidence($probe);
+        self::assertSame([1,1], array_map('intval', array_column($winner['inventory'], 'quantity')));
+        self::assertCount(2, $winner['inventory_usage']);
+        self::assertCount(4, $winner['inventory_stock_movements']);
+        self::assertCount(2, $winner['finances']);
+        $source = $winner['inventory_usage'][1];
+        $ledger = new \App\Services\FinanceLedgerService($db);
+        self::assertSame((int) $winner['finances'][1]['id'], $ledger->upsertInventoryUsageCogsExpense(
+            $this->clinic, (int) $source['id'], $source, null, $this->actor
+        ));
+        $source['total_cost'] = '31.00';
+        try {
+            $ledger->upsertInventoryUsageCogsExpense($this->clinic, (int) $source['id'], $source, null, $this->actor);
+            self::fail('Changed COGS reused');
+        } catch (\DomainException) {
+            self::assertSame(0, $db->transDepth);
+        }
+        self::assertFalse($record([])['success']);
+        self::assertSame($winner, $this->stockEvidence($probe));
+    }
+
     public function testDoctorVisitStockInvoiceAndReceiptShareSourceRecords(): void
     {
         $db = $this->db;

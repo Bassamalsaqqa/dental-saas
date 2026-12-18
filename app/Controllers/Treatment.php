@@ -9,6 +9,7 @@ use App\Models\InventoryUsageModel;
 use App\Models\ClinicUserModel;
 use App\Libraries\TreatmentCatalog;
 use App\Services\ActivityLogger;
+use App\Services\ClinicalWriteTransaction;
 use App\Services\ClinicalChargeLineService;
 use App\Services\ClinicalAppointmentContextService;
 use App\Services\InventoryUsageService;
@@ -34,13 +35,13 @@ class Treatment extends BaseController
 
     public function __construct()
     {
-        $this->treatmentModel = new TreatmentModel();
+        $this->db = \Config\Database::connect();
+        $this->treatmentModel = new TreatmentModel($this->db);
         $this->patientModel = new PatientModel();
         $this->inventoryModel = new InventoryModel();
         $this->activityLogger = new ActivityLogger();
-        $this->db = \Config\Database::connect();
         $this->storageService = new StorageService();
-        $this->chargeLineService = new ClinicalChargeLineService();
+        $this->chargeLineService = new ClinicalChargeLineService(new \App\Models\ClinicalChargeLineModel($this->db));
         $this->treatmentProcedureService = new TreatmentProcedureIntegrationService($this->db);
         $this->appointmentContextService = new ClinicalAppointmentContextService($this->db);
     }
@@ -404,56 +405,54 @@ class Treatment extends BaseController
             'created_by' => $currentUserId,
         ];
 
-        $this->db->transBegin();
         try {
-            // Shared inventory/finance parent order before the first clinical write.
-            (new \App\Services\FinanceCreationGuard($this->db))->validateAndLock([
-                'clinic_id' => (int) $clinicId,
-                'patient_id' => $treatmentData['patient_id'],
-                'examination_id' => $treatmentData['examination_id'],
-            ], (int) $clinicId);
-            $treatmentData += $this->appointmentContextService->attribution(
-                (int) $clinicId, (int) $treatmentData['patient_id'], $appointmentContext, $this->request->getPost()
-            );
-            if (!$this->treatmentModel->insert($treatmentData)) {
-                throw new RuntimeException('Failed to create treatment. Please check your input and try again.');
-            }
+            $treatmentId = ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $treatmentData, $currentUserId, $appointmentContext) {
+                ClinicalWriteTransaction::lockParents(
+                    $this->db, (int) $clinicId, $treatmentData['patient_id'],
+                    $treatmentData['examination_id']
+                );
+                $treatmentData += $this->appointmentContextService->attribution(
+                    (int) $clinicId, (int) $treatmentData['patient_id'], $appointmentContext, $this->request->getPost()
+                );
+                if (!$this->treatmentModel->insert($treatmentData)) {
+                    throw new RuntimeException('Failed to create treatment. Please check your input and try again.');
+                }
 
-            $treatmentId = $this->treatmentModel->getInsertID();
-            $usageResult = $this->recordInventoryUsage($clinicId, $treatmentId);
-            if ($usageResult && !$usageResult['success']) {
-                throw new RuntimeException((string) $usageResult['message']);
-            }
+                $treatmentId = (int) $this->treatmentModel->getInsertID();
+                if ($treatmentId < 1) {
+                    throw new RuntimeException('Missing treatment identity.');
+                }
+                $usageResult = $this->recordInventoryUsage($clinicId, $treatmentId);
+                if ($usageResult && !$usageResult['success']) {
+                    throw new RuntimeException((string) $usageResult['message']);
+                }
 
-            $treatmentForCharge = array_merge($treatmentData, [
-                'id' => $treatmentId,
-                'clinic_id' => (int) $clinicId,
-            ]);
-            $chargeResult = $this->chargeLineService->syncTreatmentChargeLine(
-                (int) $clinicId,
-                $treatmentForCharge,
-                $this->request->getPost(),
-                $currentUserId
-            );
-            if (!$chargeResult['success']) {
-                throw new RuntimeException((string) $chargeResult['message']);
-            }
+                $treatmentForCharge = array_merge($treatmentData, [
+                    'id' => $treatmentId,
+                    'clinic_id' => (int) $clinicId,
+                ]);
+                $chargeResult = $this->chargeLineService->syncTreatmentChargeLine(
+                    (int) $clinicId,
+                    $treatmentForCharge,
+                    $this->request->getPost(),
+                    $currentUserId
+                );
+                if (!$chargeResult['success']) {
+                    throw new RuntimeException((string) $chargeResult['message']);
+                }
 
-            $this->treatmentProcedureService->createForTreatment(
-                (int) $clinicId,
-                $treatmentForCharge,
-                (string) ($this->request->getPost('procedure_intent') ?: 'planned'),
-                $currentUserId,
-                $chargeResult['line'] ?? null,
-                isset($appointmentContext['id']) ? (int) $appointmentContext['id'] : null
-            );
+                $this->treatmentProcedureService->createForTreatment(
+                    (int) $clinicId,
+                    $treatmentForCharge,
+                    (string) ($this->request->getPost('procedure_intent') ?: 'planned'),
+                    $currentUserId,
+                    $chargeResult['line'] ?? null,
+                    isset($appointmentContext['id']) ? (int) $appointmentContext['id'] : null
+                );
 
-            if (!$this->db->transStatus()) {
-                throw new RuntimeException('Treatment workflow could not be completed.');
-            }
-            $this->db->transCommit();
+                return $treatmentId;
+            }, true);
         } catch (Throwable $e) {
-            $this->db->transRollback();
             log_message('error', 'Treatment workflow creation failed: ' . $e->getMessage());
 
             $fallback = $this->request->getPost('source_modal') === 'treatment_quick_create'
@@ -699,62 +698,57 @@ class Treatment extends BaseController
             return redirect()->back()->withInput()->with('error', 'Authenticated user context is required.');
         }
 
-        $this->db->transBegin();
         try {
-            (new \App\Services\FinanceCreationGuard($this->db))->validateAndLock([
-                'clinic_id' => (int) $clinicId,
-                'patient_id' => $treatmentData['patient_id'],
-                'examination_id' => $treatment['examination_id'] ?? null,
-            ], (int) $clinicId);
-            $lockedQuery = $this->db->query(
-                'SELECT id, patient_id, examination_id, treatment_type, treating_user_id FROM ' . $this->db->escapeIdentifiers($this->db->prefixTable('treatments'))
-                . ' WHERE clinic_id = ? AND id = ? FOR UPDATE NOWAIT', [(int) $clinicId, (int) $id]
-            );
-            $lockedTreatment = $lockedQuery === false ? null : $lockedQuery->getRowArray();
-            if (!$lockedTreatment || (int) $lockedTreatment['patient_id'] !== (int) $treatment['patient_id']
-                || (int) ($lockedTreatment['examination_id'] ?? 0) !== (int) ($treatment['examination_id'] ?? 0)
-                || $lockedTreatment['treatment_type'] !== $treatment['treatment_type']) {
-                throw new RuntimeException('Treatment changed or is busy. Refresh and retry.');
-            }
-            $treatmentData += $this->appointmentContextService->correction((int) $clinicId, 'treatment', (int) $id, $lockedTreatment, $this->request->getPost());
-            if (!$this->treatmentModel->update($id, $treatmentData)) {
-                throw new RuntimeException('Failed to update treatment. Please check your input and try again.');
-            }
+            ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $treatmentData, $currentUserId, $id, $treatment) {
+                ClinicalWriteTransaction::lockParents(
+                    $this->db, (int) $clinicId, $treatmentData['patient_id'],
+                    $treatment['examination_id'], (int) $treatment['patient_id']
+                );
+                $lockedQuery = $this->db->query(
+                    'SELECT id, patient_id, examination_id, treatment_type, treating_user_id FROM ' . $this->db->escapeIdentifiers($this->db->prefixTable('treatments'))
+                    . ' WHERE clinic_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE NOWAIT', [(int) $clinicId, (int) $id]
+                );
+                $lockedTreatment = $lockedQuery === false ? null : $lockedQuery->getRowArray();
+                if (!$lockedTreatment || (int) $lockedTreatment['patient_id'] !== (int) $treatment['patient_id']
+                    || (int) ($lockedTreatment['examination_id'] ?? 0) !== (int) ($treatment['examination_id'] ?? 0)
+                    || (int) $lockedTreatment['treating_user_id'] !== (int) $treatment['treating_user_id']
+                    || $lockedTreatment['treatment_type'] !== $treatment['treatment_type']) {
+                    throw new RuntimeException('Treatment changed or is busy. Refresh and retry.');
+                }
+                $treatmentData += $this->appointmentContextService->correction((int) $clinicId, 'treatment', (int) $id, $lockedTreatment, $this->request->getPost());
+                if (!$this->treatmentModel->update($id, $treatmentData)) {
+                    throw new RuntimeException('Failed to update treatment. Please check your input and try again.');
+                }
 
-            $usageResult = $this->recordInventoryUsage($clinicId, $id);
-            if ($usageResult && !$usageResult['success']) {
-                throw new RuntimeException((string) $usageResult['message']);
-            }
+                $usageResult = $this->recordInventoryUsage($clinicId, $id);
+                if ($usageResult && !$usageResult['success']) {
+                    throw new RuntimeException((string) $usageResult['message']);
+                }
 
-            $treatmentForCharge = array_merge($treatment, $treatmentData, ['id' => (int) $id, 'clinic_id' => (int) $clinicId]);
-            $chargeResult = $this->chargeLineService->syncTreatmentChargeLine(
-                (int) $clinicId,
-                $treatmentForCharge,
-                $this->request->getPost(),
-                $currentUserId
-            );
-            if (!$chargeResult['success']) {
-                throw new RuntimeException((string) $chargeResult['message']);
-            }
+                $treatmentForCharge = array_merge($treatment, $treatmentData, ['id' => (int) $id, 'clinic_id' => (int) $clinicId]);
+                $chargeResult = $this->chargeLineService->syncTreatmentChargeLine(
+                    (int) $clinicId,
+                    $treatmentForCharge,
+                    $this->request->getPost(),
+                    $currentUserId
+                );
+                if (!$chargeResult['success']) {
+                    throw new RuntimeException((string) $chargeResult['message']);
+                }
 
-            $this->treatmentProcedureService->syncTreatment(
-                (int) $clinicId,
-                $treatmentForCharge,
-                $currentUserId
-            );
-            $this->treatmentProcedureService->linkChargeLine(
-                (int) $clinicId,
-                (int) $id,
-                $chargeResult['line'] ?? null,
-                $currentUserId
-            );
-
-            if (!$this->db->transStatus()) {
-                throw new RuntimeException('Treatment workflow could not be updated.');
-            }
-            $this->db->transCommit();
+                $this->treatmentProcedureService->syncTreatment(
+                    (int) $clinicId,
+                    $treatmentForCharge,
+                    $currentUserId
+                );
+                $this->treatmentProcedureService->linkChargeLine(
+                    (int) $clinicId,
+                    (int) $id,
+                    $chargeResult['line'] ?? null,
+                    $currentUserId
+                );
+            }, true);
         } catch (Throwable $e) {
-            $this->db->transRollback();
             log_message('error', 'Treatment workflow update failed: ' . $e->getMessage());
             return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
@@ -941,7 +935,7 @@ class Treatment extends BaseController
             return ['success' => false, 'message' => 'Please select at least one inventory item to record usage.'];
         }
 
-        return (new InventoryUsageService())->record(
+        return (new InventoryUsageService($this->db))->record(
             $clinicId,
             [
                 'treatment_id' => $treatmentId,

@@ -154,29 +154,35 @@ final class ClinicalProcedureLifecycleService
             'updated_at' => $timestamp,
         ];
 
-        $this->db->transStart();
-        $this->db->table('clinical_procedures')->insert($row);
-        $procedureId = (int) $this->db->insertID();
-        $this->db->table('clinical_procedure_status_history')->insert([
-            'clinic_id' => $clinicId,
-            'procedure_id' => $procedureId,
-            'from_status' => null,
-            'to_status' => 'proposed',
-            'reason' => null,
-            'changed_by' => $actorId,
-            'created_at' => $timestamp,
-        ]);
-        $this->db->transComplete();
+        return ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $actorId, $timestamp, $row): array {
+            $ok = $this->db->table('clinical_procedures')->insert($row);
+            $procedureId = (int) $this->db->insertID();
+            if (!$ok || $procedureId < 1) {
+                throw new RuntimeException('Procedure insert failed.');
+            }
+            $history = $this->db->table('clinical_procedure_status_history')->insert([
+                'clinic_id' => $clinicId,
+                'procedure_id' => $procedureId,
+                'from_status' => null,
+                'to_status' => 'proposed',
+                'reason' => null,
+                'changed_by' => $actorId,
+                'created_at' => $timestamp,
+            ]);
+            if (!$history || (int) $this->db->insertID() < 1) {
+                throw new RuntimeException('Procedure history insert failed.');
+            }
 
-        if (!$this->db->transStatus() || $procedureId <= 0) {
-            throw new RuntimeException('Procedure could not be created.');
-        }
-
-        return $this->db->table('clinical_procedures')
-            ->where('clinic_id', $clinicId)
-            ->where('id', $procedureId)
-            ->get()
-            ->getRowArray();
+            $saved = $this->db->table('clinical_procedures')
+                ->where('clinic_id', $clinicId)
+                ->where('id', $procedureId)
+                ->get()
+                ->getRowArray();
+            if (!$saved || $saved['status'] !== 'proposed') {
+                throw new RuntimeException('Procedure save could not be verified.');
+            }
+            return $saved;
+        });
     }
 
     public function transition(
@@ -223,38 +229,40 @@ final class ClinicalProcedureLifecycleService
             self::TIMESTAMP_FIELDS[$toStatus] => $timestamp,
         ];
 
-        $this->db->transStart();
-        $this->db->table('clinical_procedures')
-            ->where('clinic_id', $clinicId)
-            ->where('id', $procedureId)
-            ->where('status', $fromStatus)
-            ->update($update);
+        return ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $actorId, $timestamp, $procedureId, $fromStatus, $toStatus, $reason, $update): array {
+            $ok = $this->db->table('clinical_procedures')
+                ->where('clinic_id', $clinicId)
+                ->where('id', $procedureId)
+                ->where('status', $fromStatus)
+                ->update($update);
 
-        if ($this->db->affectedRows() !== 1) {
-            $this->db->transRollback();
-            throw new RuntimeException('Procedure changed concurrently; reload and try again.');
-        }
+            if (!$ok || $this->db->affectedRows() !== 1) {
+                throw new RuntimeException('Procedure changed concurrently; reload and try again.');
+            }
 
-        $this->db->table('clinical_procedure_status_history')->insert([
-            'clinic_id' => $clinicId,
-            'procedure_id' => $procedureId,
-            'from_status' => $fromStatus,
-            'to_status' => $toStatus,
-            'reason' => $reason !== '' ? $reason : null,
-            'changed_by' => $actorId,
-            'created_at' => $timestamp,
-        ]);
-        $this->db->transComplete();
+            $history = $this->db->table('clinical_procedure_status_history')->insert([
+                'clinic_id' => $clinicId,
+                'procedure_id' => $procedureId,
+                'from_status' => $fromStatus,
+                'to_status' => $toStatus,
+                'reason' => $reason !== '' ? $reason : null,
+                'changed_by' => $actorId,
+                'created_at' => $timestamp,
+            ]);
+            if (!$history || (int) $this->db->insertID() < 1) {
+                throw new RuntimeException('Procedure history insert failed.');
+            }
 
-        if (!$this->db->transStatus()) {
-            throw new RuntimeException('Procedure transition could not be saved.');
-        }
-
-        return $this->db->table('clinical_procedures')
-            ->where('clinic_id', $clinicId)
-            ->where('id', $procedureId)
-            ->get()
-            ->getRowArray();
+            $saved = $this->db->table('clinical_procedures')
+                ->where('clinic_id', $clinicId)
+                ->where('id', $procedureId)
+                ->get()
+                ->getRowArray();
+            if (!$saved || $saved['status'] !== $toStatus) {
+                throw new RuntimeException('Procedure save could not be verified.');
+            }
+            return $saved;
+        });
     }
 
     private function assertPatientLink(

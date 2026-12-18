@@ -97,6 +97,9 @@ final class ClinicalFinanceBridgeTest extends CIUnitTestCase
         $voided = $this->db->table('clinical_charge_lines')->where('id', $line['id'])->get()->getRowArray();
         $this->assertSame('voided', $voided['status']);
         $this->assertSame(654, (int) $voided['voided_by']);
+        foreach (['quantity','unit_price','net_production_amount','provider_type','source_entity_type','charge_date'] as $field) {
+            self::assertSame($line[$field], $voided[$field]);
+        }
 
         $secondLine = $this->captureTreatmentCharge($service, $clinicId, $treatmentId, 175.00);
         $financeId = $this->createInvoice($clinicId, (int) $secondLine['patient_id'], 175.00);

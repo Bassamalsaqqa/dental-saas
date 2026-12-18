@@ -157,6 +157,9 @@ class Inventory extends BaseController
         }
 
         $currentUserId = (int) (session()->get('user_id') ?? 0);
+        if ($currentUserId < 1) {
+            return redirect()->back()->with('error', lang('Inventory.stockOperationFailed'));
+        }
         $imported = 0;
         $skipped = 0;
 
@@ -166,7 +169,9 @@ class Inventory extends BaseController
                 ->where('item_name', $tpl['name'])
                 ->where('category', $tpl['category'])
                 ->first();
-            if ($exists) {
+            if ($exists || !is_numeric($tpl['default_unit_price'] ?? null)
+                || !is_finite((float) $tpl['default_unit_price']) || (float) $tpl['default_unit_price'] < 0
+                || (float) $tpl['default_unit_price'] > 99999999.99) {
                 $skipped++;
                 continue;
             }
@@ -178,7 +183,7 @@ class Inventory extends BaseController
                 'description' => $tpl['description'] ?? null,
                 'quantity' => 0,
                 'min_quantity' => (int) ($tpl['default_min_quantity'] ?? 0),
-                'unit_price' => (float) ($tpl['default_unit_price'] ?? 0),
+                'unit_price' => (float) $tpl['default_unit_price'],
                 'unit' => $tpl['unit'] ?: 'pieces',
                 'supplier' => null,
                 'supplier_id' => null,
@@ -187,11 +192,11 @@ class Inventory extends BaseController
                 'location' => null,
                 'notes' => 'Imported from starter template catalog.',
                 'status' => 'active',
-                'created_by' => $currentUserId ?: null,
+                'created_by' => $currentUserId,
                 'created_at' => date('Y-m-d H:i:s'),
             ];
 
-            if ($this->inventoryModel->insert($payload)) {
+            if ($this->inventoryModel->insert($payload) && (int) $this->inventoryModel->getInsertID() > 0) {
                 $inventoryId = (int) $this->inventoryModel->getInsertID();
                 $imported++;
                 $this->activityLogger->logInventoryActivity(
@@ -282,6 +287,7 @@ class Inventory extends BaseController
         try {
             $stock = new \App\Services\InventoryStockService();
             $stock->transaction($clinicId,function () use ($clinicId,$inventoryData,$supplierId,$currentUserId) {
+                \App\Services\InventoryStockService::unitCost($inventoryData['unit_price']);
                 $initialQty = \App\Services\InventoryStockService::integer($inventoryData['quantity'],true);
                 if (!$this->inventoryModel->insert($inventoryData)) {
                     $rawErrors = $this->inventoryModel->errors();
@@ -291,7 +297,7 @@ class Inventory extends BaseController
                     ]);
                     throw new \RuntimeException('Failed to add item.');
                 }
-                $inventoryId = (int)$this->inventoryModel->getInsertID();
+                $inventoryId = \App\Services\InventoryStockService::integer($this->inventoryModel->getInsertID());
                 $this->upsertSupplierLinkFromRequest($clinicId,$inventoryId,$supplierId,$currentUserId);
                 if ($initialQty > 0) {
                     (new InventoryMovementService())->record($clinicId,$inventoryId,'initial_stock',$initialQty,0,$initialQty,(float)$inventoryData['unit_price'],'inventory_item',$inventoryId,'Initial quantity on item creation',$currentUserId);
@@ -437,6 +443,7 @@ class Inventory extends BaseController
         try {
             $stock = new \App\Services\InventoryStockService();
             $stock->transaction((int)$clinicId,function () use ($stock,$clinicId,$id,$inventoryData,$supplierId) {
+                \App\Services\InventoryStockService::unitCost($inventoryData['unit_price']);
                 $itemId = \App\Services\InventoryStockService::integer($id);
                 $row = $stock->lockRow((int)$clinicId,$itemId);
                 $quantity = \App\Services\InventoryStockService::integer($inventoryData['quantity'],true);
@@ -1070,7 +1077,7 @@ class Inventory extends BaseController
                         ]);
                         throw new \RuntimeException('Failed to record received batch.');
                     }
-                    $batchId = (int)$this->batchModel->getInsertID();
+                    $batchId = \App\Services\InventoryStockService::integer($this->batchModel->getInsertID());
                     if (!(new InventoryStockMovementModel())->where('clinic_id',$clinicId)->update($movement,['batch_id'=>$batchId])) {
                         throw new \RuntimeException('Failed to link receipt movement to batch.');
                     }
@@ -1140,7 +1147,7 @@ class Inventory extends BaseController
             $result = $this->usageService->record(
                 $clinicId,
                 [
-                    'treatment_id' => $this->request->getPost('treatment_id') ?: null,
+                    'treatment_id' => $this->request->getPost('treatment_id'),
                     'usage_date' => $this->request->getPost('usage_date'),
                     'notes' => $this->request->getPost('notes'),
                     'items' => $this->request->getPost('items'),
@@ -1759,8 +1766,7 @@ class Inventory extends BaseController
             return (object)['id' => $userId];
         }
         
-        // Fallback to a default user ID if no session
-        return (object)['id' => 1];
+        return null;
     }
 
     private function upsertSupplierLinkFromRequest(int $clinicId, int $inventoryId, ?int $supplierId, ?int $createdBy = null): void

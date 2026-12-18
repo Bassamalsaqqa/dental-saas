@@ -9,9 +9,9 @@ class FinanceLedgerService
 {
     private FinanceModel $financeModel;
 
-    public function __construct()
+    public function __construct(?\CodeIgniter\Database\BaseConnection $db = null)
     {
-        $this->financeModel = new FinanceModel();
+        $this->financeModel = new FinanceModel($db);
     }
 
     /**
@@ -88,24 +88,7 @@ class FinanceLedgerService
         if ($db->fieldExists('transaction_date', 'finances')) {
             $payload['transaction_date'] = $usageDate;
         }
-        $hasCallerTx = ((int) $db->transDepth >= 1);
-        $ownsTx = false;
-
-        if ($hasCallerTx) {
-            if ($db->transStatus() === false) {
-                throw new \RuntimeException('Cannot join unhealthy caller transaction.');
-            }
-        } else {
-            if ((int) $db->transDepth !== 0 || $db->transStatus() === false) {
-                throw new \RuntimeException('Cannot start COGS transaction in unhealthy context.');
-            }
-            if (!$db->transBegin()) {
-                throw new \RuntimeException('Failed to start COGS transaction.');
-            }
-            $ownsTx = true;
-        }
-
-        try {
+        return ClinicalWriteTransaction::run($db, function () use ($db, $payload, $clinicId, $usageId): int {
             // Reusable parent lock order BEFORE querying or locking finance:
             // Clinic row FOR UPDATE -> Patient row FOR UPDATE (if patientId present)
             $guard = new FinanceCreationGuard($db);
@@ -131,12 +114,6 @@ class FinanceLedgerService
             if ($existing) {
                 // Existing COGS row is immutable. Verify exact semantic payload match.
                 $this->assertCogsPayloadMatchesExisting($existing, $payload);
-                if ($ownsTx) {
-                    if (!$db->transStatus() || !$db->transCommit()) {
-                        throw new \RuntimeException('Unable to commit COGS transaction.');
-                    }
-                    $ownsTx = false;
-                }
                 return (int) $existing['id'];
             }
 
@@ -150,21 +127,12 @@ class FinanceLedgerService
             }
 
             $id = (int) $this->financeModel->getInsertID();
-
-            if ($ownsTx) {
-                if (!$db->transStatus() || !$db->transCommit()) {
-                    throw new \RuntimeException('Unable to commit inventory COGS expense creation.');
-                }
-                $ownsTx = false;
+            if ($id < 1) {
+                throw new \RuntimeException('Missing inventory expense identity.');
             }
 
             return $id;
-        } catch (\Throwable $e) {
-            if ($ownsTx && (int) $db->transDepth > 0) {
-                $db->transRollback();
-            }
-            throw $e;
-        }
+        });
     }
 
     private function assertCogsPayloadMatchesExisting(array $existing, array $payload): void

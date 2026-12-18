@@ -10,9 +10,9 @@ class InventoryStockService
 {
     private \CodeIgniter\Database\BaseConnection $db;
 
-    public function __construct()
+    public function __construct(?\CodeIgniter\Database\BaseConnection $db = null)
     {
-        $this->db = Database::connect();
+        $this->db = $db ?? Database::connect();
     }
 
     public static function integer($value, bool $allowZero = false): int
@@ -30,6 +30,9 @@ class InventoryStockService
         log_message('error', 'Inventory operation failed: event=INVENTORY_OPERATION_FAILED exception={exception}', [
             'exception' => get_class($error),
         ]);
+        if ($error instanceof PatientWriteUnconfirmed) {
+            return lang('Inventory.saveUnconfirmed');
+        }
         if ($error instanceof \DomainException) {
             $message = $error->getMessage();
             if ($message !== '' && !self::looksLikeDatabaseDiagnostic($message)) {
@@ -50,29 +53,25 @@ class InventoryStockService
         if ($clinicId <= 0 || $clinicId !== $active) {
             throw new \DomainException('Inventory clinic does not match the active context.');
         }
-        if (!$this->db->transStatus()) {
-            throw new \RuntimeException('Inventory requires a healthy transaction.');
-        }
-        $owns = (int) $this->db->transDepth === 0;
-        if ($owns && !$this->db->transBegin()) {
-            throw new \RuntimeException('Cannot start inventory transaction.');
-        }
-        try {
+        self::actor();
+        return ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $operation) {
             (new FinanceCreationGuard($this->db))->lockParents($clinicId);
-            $result = $operation();
-            if (!$this->db->transStatus()) {
-                throw new \RuntimeException('Inventory transaction failed. Roll back and retry.');
-            }
-            if ($owns && !$this->db->transCommit()) {
-                throw new \RuntimeException('Cannot commit inventory transaction.');
-            }
-            return $result;
-        } catch (\Throwable $e) {
-            if ($owns && (int) $this->db->transDepth > 0) {
-                $this->db->transRollback();
-            }
-            throw $e;
+            return $operation();
+        });
+    }
+
+    public static function actor(): int
+    {
+        return self::integer(ApiRuntimeContext::getClinicId() !== null
+            ? ApiRuntimeContext::getUserId() : session()->get('user_id'));
+    }
+
+    public static function unitCost(mixed $cost): float
+    {
+        if (!is_numeric($cost) || !is_finite((float) $cost) || (float) $cost < 0 || (float) $cost > 99999999.99) {
+            throw new \DomainException('Invalid inventory unit cost.');
         }
+        return round((float) $cost, 2);
     }
 
     /** Caller holds the clinic lock. NOWAIT avoids child-first legacy writer cycles. */
@@ -118,7 +117,7 @@ class InventoryStockService
                 throw new \DomainException('Insufficient stock or quantity exceeds the supported range.');
             }
             $this->writeQuantity($clinicId,$row,$after);
-            (new InventoryMovementService())->record($clinicId,$id,$type==='add'?'manual_adjust_in':'manual_adjust_out',$delta,$before,$after,(float)$row['unit_price'],'inventory_adjustment',$id,$reason,$actor);
+            (new InventoryMovementService($this->db))->record($clinicId,$id,$type==='add'?'manual_adjust_in':'manual_adjust_out',$delta,$before,$after,self::unitCost($row['unit_price'] ?? null),'inventory_adjustment',$id,$reason,$actor);
             return $after;
         });
     }

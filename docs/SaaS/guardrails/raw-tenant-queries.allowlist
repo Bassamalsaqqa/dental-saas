@@ -24,11 +24,11 @@ app/Controllers/Finance.php:3923:            $finance = $this->db->query(
 app/Controllers/Finance.php:4264:        return (bool) $this->db->table('finances')
 
 # Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
-app/Controllers/Inventory.php:485:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
-app/Controllers/Inventory.php:491:                $history = $this->db->query(
-app/Controllers/Inventory.php:638:        $paymentRows = $this->db->table('finance_payments fp')
+app/Controllers/Inventory.php:492:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
+app/Controllers/Inventory.php:498:                $history = $this->db->query(
+app/Controllers/Inventory.php:645:        $paymentRows = $this->db->table('finance_payments fp')
 
 # Settings authority; canonical active clinic roster and clinic-scoped profiles.
 
 # Treatments-edit authority; checked parent-lock transaction and clinic/id-bound NOWAIT current identity validation.
-app/Controllers/Treatment.php:709:            $lockedQuery = $this->db->query(
+app/Controllers/Treatment.php:707:                $lockedQuery = $this->db->query(

@@ -8,9 +8,9 @@ class InventoryMovementService
 {
     private InventoryStockMovementModel $movementModel;
 
-    public function __construct()
+    public function __construct(?\CodeIgniter\Database\BaseConnection $db = null)
     {
-        $this->movementModel = new InventoryStockMovementModel();
+        $this->movementModel = new InventoryStockMovementModel($db);
     }
 
     public function record(
@@ -27,8 +27,16 @@ class InventoryMovementService
         ?int $createdBy = null,
         ?int $batchId = null
     ): int {
-        $unitCost = $unitCost !== null ? round($unitCost, 2) : null;
-        $totalCost = $unitCost !== null ? round(abs($quantityChange) * $unitCost, 2) : null;
+        if ($createdBy !== InventoryStockService::actor() || $clinicId < 1 || $inventoryId < 1
+            || $quantityChange === 0 || $quantityBefore + $quantityChange !== $quantityAfter
+            || min($quantityBefore, $quantityAfter) < 0 || max($quantityBefore, $quantityAfter) > 2147483647) {
+            throw new \DomainException('Invalid inventory movement.');
+        }
+        $unitCost = InventoryStockService::unitCost($unitCost);
+        $totalCost = round(abs($quantityChange) * $unitCost, 2);
+        if ($totalCost > 9999999999.99) {
+            throw new \DomainException('Inventory movement cost exceeds the supported range.');
+        }
 
         $payload = [
             'clinic_id' => $clinicId,
@@ -55,6 +63,6 @@ class InventoryMovementService
             throw new \RuntimeException('Failed to record inventory movement.');
         }
 
-        return (int) $this->movementModel->getInsertID();
+        return InventoryStockService::integer($this->movementModel->getInsertID());
     }
 }

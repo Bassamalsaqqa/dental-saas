@@ -169,11 +169,21 @@ class ClinicalChargeLineService
 
         if (!$enabled) {
             if ($existing && !in_array((string) ($existing['status'] ?? ''), ['invoiced', 'voided'], true)) {
-                $this->chargeLineModel->update((int) $existing['id'], [
+                $void = [
                     'status' => 'voided',
                     'voided_by' => $userId,
                     'voided_at' => date('Y-m-d H:i:s'),
-                ]);
+                ];
+                $id = (int) $existing['id'];
+                // The model's full-line normalizer would reset price and provider on a partial void.
+                $db = $this->chargeLineModel->db;
+                if (!$db->table('clinical_charge_lines')->where([
+                    'clinic_id' => $clinicId, 'treatment_id' => $treatmentId, 'id' => $id,
+                    'source_entity_type' => 'treatment', 'status' => $existing['status'], 'finance_id' => null,
+                ])->update($void + ['updated_at' => $void['voided_at']]) || $db->affectedRows() !== 1
+                    || !$this->verifiedLine($clinicId, $id, $void + ['treatment_id' => $treatmentId])) {
+                    return ['success' => false, 'message' => 'Could not verify charge cancellation.'];
+                }
             }
 
             return ['success' => true, 'line' => null];
@@ -249,7 +259,8 @@ class ClinicalChargeLineService
         ];
 
         if ($existing) {
-            $ok = $this->chargeLineModel->update((int) $existing['id'], $data);
+            $ok = $this->chargeLineModel->where('clinic_id', $clinicId)->where('treatment_id', $treatmentId)
+                ->where('status', $existing['status'])->update((int) $existing['id'], $data);
             $lineId = (int) $existing['id'];
         } else {
             $ok = (bool) $this->chargeLineModel->insert($data);
@@ -264,10 +275,20 @@ class ClinicalChargeLineService
             ];
         }
 
-        return [
-            'success' => true,
-            'line' => $this->chargeLineModel->where('clinic_id', $clinicId)->find($lineId),
-        ];
+        $line = $this->verifiedLine($clinicId, $lineId, $data);
+        return $line ? ['success' => true, 'line' => $line]
+            : ['success' => false, 'message' => 'Could not verify treatment charge.'];
+    }
+
+    private function verifiedLine(int $clinicId, int $id, array $expected): ?array
+    {
+        $line = $id > 0 ? $this->chargeLineModel->where('clinic_id', $clinicId)->find($id) : null;
+        foreach ($expected + ['id' => $id] as $field => $value) {
+            if (!$line || !array_key_exists($field, $line) || (string) $line[$field] !== (string) $value) {
+                return null;
+            }
+        }
+        return $line;
     }
 
     private function truthy($value): bool
