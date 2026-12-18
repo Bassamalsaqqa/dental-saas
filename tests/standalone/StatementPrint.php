@@ -1,0 +1,194 @@
+<?php
+declare(strict_types=1);
+
+// Fresh CLI process. No framework boot, database, or file delivery.
+namespace CodeIgniter { class Controller {} }
+namespace CodeIgniter\Filters { interface FilterInterface {} }
+namespace CodeIgniter\Exceptions {
+    class PageNotFoundException extends \RuntimeException {
+        public static function forPageNotFound(): self { return new self(); }
+    }
+}
+namespace CodeIgniter\HTTP {
+    interface RequestInterface {}
+    class DownloadResponse {
+        public string $body;
+        public bool $private = false;
+        public function setFilePath($path): void { $this->body = file_get_contents($path); }
+        public function setContentType($type): self { check($type === 'text/html', 'HTML'); return $this; }
+        public function noCache(): self { $this->private = true; return $this; }
+        public function inline(): void { check($this->private, 'no cache'); }
+    }
+}
+namespace App\Libraries {
+    class ApiRuntimeContext { public static function getUserId() { return null; } }
+    class IonAuth {
+        public function loggedIn(): bool { return session()->actor > 0; }
+        public function getUserId(): int { return session()->actor; }
+    }
+}
+namespace App\Services {
+    class FinanceEmployeePayees {
+        public function ready(): bool { return false; }
+        public function writable(): bool { return false; }
+    }
+    class FinanceStatementReadService {
+        public const PAGE_SIZE = 100;
+        public function accounts(...$args): array { session()->reads++; return []; }
+        public function selectedStatement($clinic, $kind, $id, $anchor, $start, $end, $edit, $page,
+            $eventPage, $currency, $emit, $tag): array
+        {
+            session()->reads++;
+            check($clinic === session()->clinic && !$edit, 'session scope and read only');
+            $directory = [31 => [42 => 'Synthetic & تجربة', 44 => 'Empty'], 99 => [43 => 'Other clinic']];
+            if (!isset($directory[$clinic][$id])) return [];
+            $account = ['id'=>$id, 'name'=>$directory[$clinic][$id]];
+            $scope = $id;
+            $base = 'ILS';
+            if ($id === 44) {
+                check([$kind,$start,$end,$currency] === ['patient','','9999-12-31',''], 'all history default');
+                $statement = ['totals'=>[], 'rows_count'=>0, 'events_count'=>0, 'undated_expense_cash'=>false];
+                return compact('account','scope','base','statement');
+            }
+            check([$kind,$start,$end,$currency] === ['provider','2026-01-01','2026-01-31','USD'], 'selection');
+            $amounts = ['opening'=>15, 'movement'=>-5, 'closing'=>10];
+            $rows = [
+                ['id'=>1, 'finance_id'=>1, 'reference'=>'DOC-A', 'document_date'=>'2025-12-01', 'currency'=>'USD'] + $amounts,
+                ['id'=>2, 'finance_id'=>2, 'reference'=>'DOC-B', 'document_date'=>'2026-01-02', 'currency'=>'USD',
+                    'opening'=>0, 'movement'=>2.25, 'closing'=>2.25],
+            ];
+            $events = [['reference'=>'PAY-A', 'report_date'=>'2026-01-04', 'event_type'=>'provider_payout_payment',
+                'signed_amount_base'=>-18, 'base_currency'=>$base, 'amount_original'=>5, 'currency'=>'USD',
+                'finance_id'=>1, 'provider_payout_id'=>1]];
+            $statement = ['totals'=>['USD'=>['opening'=>15, 'movement'=>-2.75, 'closing'=>12.25]],
+                'rows_count'=>2, 'events_count'=>1, 'undated_expense_cash'=>false];
+            if ($emit) {
+                check($page === null, 'unpaged print');
+                foreach ($rows as $row) $emit('rows', [$row]);
+                $emit('events', $events);
+            } else {
+                $statement += compact('rows','events');
+            }
+            return compact('account','scope','base','statement');
+        }
+    }
+}
+namespace {
+    use CodeIgniter\Exceptions\PageNotFoundException;
+    if (PHP_SAPI !== 'cli') exit(1);
+    const APPPATH = __DIR__ . '/../../app/';
+    foreach (['Controllers/BaseController','Controllers/ClinicalPrint','Controllers/Finance',
+        'Filters/PermissionFilter','Services/FinanceStatementPrint'] as $file) require APPPATH . $file . '.php';
+    function check(bool $ok, string $case): void { if (!$ok) throw new RuntimeException($case); }
+    function session() { return $GLOBALS['fixture']; }
+    function service($name) { return session(); }
+    function redirect() { return session(); }
+    function log_message($level, $message) { check($level !== 'error', 'unexpected error'); }
+    function esc($s) { return htmlspecialchars((string)$s); }
+    function site_url($path) { return '/' . $path; }
+    function base_url($path) { return site_url($path); }
+    function workflow_context_url($path, $return) { return site_url($path); }
+    function helper($name) {}
+    function asset_version($name) { return 1; }
+    function lang($key) {
+        [$group,$name] = explode('.', $key);
+        return $GLOBALS['labels'][$group][$name];
+    }
+    function view($name, $data) {
+        if ($name === 'components/studio_workflow_navigation') return '';
+        check($name === 'finance/partials/statement_results', 'partial');
+        extract($data);
+        require APPPATH . 'Views/finance/partials/statement_results.php';
+    }
+    final class Fixture implements CodeIgniter\HTTP\RequestInterface {
+        public int $actor = 7, $clinic = 31, $reads = 0;
+        public string $permission = 'view';
+        public array $query = [];
+        public function getLocale() { return $GLOBALS['locale']; }
+        public function get($key) { return ['active_clinic_id'=>$this->clinic,'user_id'=>$this->actor][$key]; }
+        public function getGet($key) { return $this->query[$key] ?? null; }
+        public function getFlashdata($key) { return null; }
+        public function getUri() { return $this; }
+        public function getPath() { return 'finance/statements/print'; }
+        public function hasHeader($key) { return false; }
+        public function to($path) { check($path === '/', 'denial destination'); return $this; }
+        public function with($key,$message) { return $this; }
+        public function hasPermission($actor,$module,$action) {
+            return [$actor,$module,$action] === [7,'finance',$this->permission];
+        }
+        public function isFeatureEnabled(...$args) { return false; }
+    }
+    final class Screen extends App\Controllers\Finance {
+        private array $data;
+        public function __construct() { $this->request = $this->permissionService = $this->planGuard = session(); }
+        public function extend($name) {}
+        public function section($name) {}
+        public function endSection() {}
+        public function getData() { return $this->data; }
+        protected function view(string $name, array $data = [], array $options = []): string {
+            check($name === 'finance/statements', 'screen');
+            $this->data = $data;
+            extract($data);
+            ob_start();
+            require APPPATH . 'Views/finance/statements.php';
+            return ob_get_clean();
+        }
+    }
+    $locale = ($argv[1] ?? '') === 'ar' ? 'ar' : 'en';
+    foreach (['Finance','Studio'] as $group) $labels[$group] = require APPPATH . "Language/$locale/$group.php";
+    $fixture = new Fixture();
+    $controller = new Screen();
+    $filter = new App\Filters\PermissionFilter();
+    $gate = fn() => $filter->before($fixture, ['finance','view']);
+    $deny = function () use ($controller) {
+        try {
+            $controller->printStatement();
+            throw new RuntimeException('expected concealment');
+        } catch (PageNotFoundException) {}
+    };
+    $filters = ['kind'=>'provider','account'=>'42','q'=>'Test & تجربة','start_date'=>'2026-01-01',
+        'end_date'=>'2026-01-31','currency'=>'USD'];
+    $fixture->query = $filters + ['page'=>'2','event_page'=>'3','clinic_id'=>'99'];
+    $fixture->permission = 'export';
+    check($gate() === $fixture, 'export alone denied');
+    $deny();
+    $fixture->permission = 'view';
+    $fixture->actor = 0;
+    $deny();
+    $fixture->actor = 7;
+    $fixture->clinic = 0;
+    $deny();
+    check(!$fixture->reads, 'no reads before authorization');
+    $fixture->clinic = 99;
+    $deny();
+    $fixture->clinic = 31;
+    $fixture->query['account'] = '43';
+    $deny();
+    unset($fixture->query['account']);
+    $deny();
+    check(!str_contains($controller->statements(), '/statements/print'), 'no selection');
+    $fixture->query['account'] = '42';
+    check($gate() === null, 'view allowed');
+    $screen = $controller->statements();
+    check(!str_contains($screen, '/statements/export'), 'no export');
+    check(preg_match('~href="/finance/statements/print\?([^"]+)"~', $screen, $match) === 1, 'print link');
+    parse_str(html_entity_decode($match[1]), $fixture->query);
+    check($fixture->query === $filters, 'link scope without page or clinic');
+    $print = $controller->printStatement()->body;
+    foreach ([$screen,$print] as $html) {
+        foreach (['Synthetic &amp; تجربة','DOC-A','DOC-B','PAY-A','15.00','-2.75','12.25','-18.00 ILS','5.00','USD',
+            '2026-01-01','2026-01-31',lang('Finance.statementTotals')] as $value) check(str_contains($html,$value), $value);
+    }
+    check(!preg_match('~<(a |form|button|script)~', $print), 'read-only print');
+    $fixture->query = ['account'=>'44'];
+    $empty = $controller->printStatement()->body;
+    foreach (['allHistory','statementEmpty','statementNoEvents'] as $key) {
+        check(str_contains($empty, lang('Finance.' . $key)), $key);
+    }
+    $fixture->query = $filters;
+    $fixture->permission = '';
+    $deny();
+    echo match ($argv[2] ?? '') {
+        'screen'=>$screen, 'print'=>$print, default=>"Statement print passed ($locale)\n",
+    };
+}
