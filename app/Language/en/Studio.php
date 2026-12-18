@@ -1,5 +1,7 @@
 <?php
 return [
+    'dashboardChartUnavailable' => 'Chart data is unavailable.',
+    'dashboardChartRetry' => 'Try loading the dashboard again.',
     'activateAccount' => 'Activate account',
     'activateConfirm' => 'Confirm that you want to activate this account.',
     'copyExam' => 'Copy examination',

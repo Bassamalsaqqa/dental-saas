@@ -76,6 +76,57 @@ final class DiagnosticContainmentTest extends CIUnitTestCase
         }
     }
 
+    public function testDashboardChartFailureKeepsExceptionDetailsOutOfJsonAndLogs(): void
+    {
+        $marker = 'synthetic-private-' . bin2hex(random_bytes(8));
+        $language = service('language');
+        $previousLocale = $language->getLocale();
+        $previousClinic = session('active_clinic_id');
+        try {
+            session()->set('active_clinic_id', 17);
+            foreach (['en','ar'] as $locale) {
+                $language->setLocale($locale);
+                $models = new class($marker) {
+                    public function __construct(private string $marker) {}
+                    public function getMonthlyRevenueByClinic() { throw new \RuntimeException($this->marker); }
+                    public function getTreatmentTypesStatsByClinic() { throw new \RuntimeException($this->marker); }
+                };
+                $response = new class(config('App')) extends \CodeIgniter\HTTP\Response {
+                    public string $marker;
+                    public function setJSON($body, bool $unencoded = false)
+                    {
+                        if ($body['success'] ?? false) throw new \RuntimeException($this->marker);
+                        return parent::setJSON($body, $unencoded);
+                    }
+                };
+                $response->marker = $marker;
+                $dashboard = new class($models, $response) extends \App\Controllers\Dashboard {
+                    public function __construct($models, $response)
+                    {
+                        $this->financeModel = $this->treatmentModel = $models;
+                        $this->response = $response;
+                    }
+                };
+                $result = $dashboard->getChartData();
+                self::assertSame(200, $result->getStatusCode());
+                self::assertStringNotContainsString($marker, $result->getBody());
+                self::assertSame([
+                    'error'=>lang('Studio.dashboardChartUnavailable', [], $locale),
+                    'message'=>lang('Studio.dashboardChartRetry', [], $locale),
+                    'success'=>false,
+                ], json_decode($result->getBody(), true, flags: JSON_THROW_ON_ERROR));
+                foreach (['DASHBOARD_CHART_FAILED','DASHBOARD_REVENUE_CHART_FAILED','DASHBOARD_TREATMENT_CHART_FAILED'] as $event) {
+                    self::assertTrue(\CodeIgniter\Test\TestLogger::didLog('error', "event=$event"));
+                }
+                self::assertFalse(\CodeIgniter\Test\TestLogger::didLog('error', $marker, false));
+            }
+        } finally {
+            $language->setLocale($previousLocale);
+            if ($previousClinic === null) session()->remove('active_clinic_id');
+            else session()->set('active_clinic_id', $previousClinic);
+        }
+    }
+
     public function testRoutineFailureLogsUseFixedEvents(): void
     {
         foreach ([

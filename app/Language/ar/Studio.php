@@ -1,5 +1,7 @@
 <?php
 return [
+    'dashboardChartUnavailable' => 'بيانات الرسم البياني غير متاحة.',
+    'dashboardChartRetry' => 'حاول تحميل لوحة المعلومات مرة أخرى.',
     'activateAccount' => 'تفعيل الحساب',
     'activateConfirm' => 'أكّد رغبتك في تفعيل هذا الحساب.',
     'copyExam' => 'نسخ الفحص',

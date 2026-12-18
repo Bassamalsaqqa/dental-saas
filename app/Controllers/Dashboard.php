@@ -181,11 +181,11 @@ class Dashboard extends BaseController
             ];
             
             return $this->response->setJSON($data);
-        } catch (\Exception $e) {
-            log_message('error', 'Chart data error: ' . $e->getMessage());
+        } catch (\Exception) {
+            log_message('error', 'event=DASHBOARD_CHART_FAILED');
             return $this->response->setJSON([
-                'error' => 'Failed to fetch chart data',
-                'message' => $e->getMessage(),
+                'error' => lang('Studio.dashboardChartUnavailable'),
+                'message' => lang('Studio.dashboardChartRetry'),
                 'success' => false
             ]);
         }
@@ -213,8 +213,8 @@ class Dashboard extends BaseController
             }
             
             return $revenueData;
-        } catch (\Exception $e) {
-            log_message('error', 'Monthly revenue chart error: ' . $e->getMessage());
+        } catch (\Exception) {
+            log_message('error', 'event=DASHBOARD_REVENUE_CHART_FAILED');
             return [];
         }
     }
@@ -249,8 +249,8 @@ class Dashboard extends BaseController
             }
             
             return $chartData;
-        } catch (\Exception $e) {
-            log_message('error', 'Treatment types chart error: ' . $e->getMessage());
+        } catch (\Exception) {
+            log_message('error', 'event=DASHBOARD_TREATMENT_CHART_FAILED');
             return [];
         }
     }
