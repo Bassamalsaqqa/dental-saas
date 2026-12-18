@@ -282,6 +282,59 @@ final class RecordPrintHttpTest extends \Tests\Support\PhaseBFixture
         self::assertCount(3,$this->files());
     }
 
+    public function testHistoricalAccessAndDisguisedArchives(): void
+    {
+        $urls = ["/inventory/usage-print/$this->usage", "/treatment/$this->id/print"];
+        foreach ($urls as $i=>$url) {
+            $this->submit($url,$keys[$i] = bin2hex(random_bytes(16)))->assertStatus(200);
+        }
+        $this->db->table('patients')->where('id',$this->patient)->update(['status'=>'inactive']);
+        foreach ($urls as $i=>$url) {
+            $this->withSession(session()->get())->get($url)->assertStatus(200);
+            $this->get("/file/download/".$this->files()[$i]["id"])->assertStatus(200);
+            $this->submit($url,$keys[$i])->assertStatus(200);
+            $this->submit($url,bin2hex(random_bytes(16)))->assertStatus(200);
+        }
+        $files = $this->files();
+        self::assertCount(4,$files);
+        $files = array_slice($files,2);
+        foreach ($files as $row) {
+            $this->withSession(session()->get())->get('/file/download/'.$row['id'])->assertStatus(200);
+        }
+        $this->db->table('inventory_usage')->where('id',$this->usage)->update(['treatment_id'=>null]);
+        foreach (['inventory_usage','inventory','treatment'] as $entity) {
+            $row = $files[(int)($entity === 'treatment')];
+            $id = $row['id'];
+            $path = WRITEPATH.'uploads/'.$row['file_path'];
+            $bytes = file_get_contents($path);
+            $name = 'ordinary-'.$id.'.pdf';
+            $renamed = dirname($path).'/'.$name;
+            self::assertTrue(rename($path,$renamed));
+            $update = fn($data) => $this->db->table('file_attachments')->where('id',$id)->update($data);
+            $update(['entity_type'=>$entity,'original_name'=>$name,'file_name'=>$name,
+                'file_path'=>dirname($row['file_path']).'/'.$name,'mime_type'=>'application/pdf']);
+            foreach ([null,'other',$entity === 'treatment' ? 'usage_print' : 'treatment_print','attachment'] as $purpose) {
+                $update(['purpose'=>$purpose]);
+                $this->missing(fn() => $this->get("/file/download/$id"));
+            }
+            foreach ([$bytes, "<!doctype html><html>Legacy</html>"] as $html) {
+                file_put_contents($renamed,$html);
+                $update(['file_hash'=>md5($html),'file_size'=>strlen($html)]);
+                foreach (["download/$id","inline/$id","preview/$id/thumbnail","preview/$id/preview"] as $route) {
+                    $this->missing(fn() => $this->get('/file/'.$route));
+                }
+            }
+            file_put_contents($renamed,"%PDF-1.4\n%%EOF\n");
+            $update(['purpose'=>' ATTACHMENT ']);
+            $this->get("/file/download/$id")->assertStatus(200);
+            $this->get("/file/inline/$id")->assertStatus(200);
+            rename($renamed,$path);
+            file_put_contents($path,$bytes);
+            unset($row['id']);
+            $update($row);
+        }
+    }
+
     public function testOriginalLinkAndVerifiedArchive(): void
     {
         $usage = "/inventory/usage-print/$this->usage";

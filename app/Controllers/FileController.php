@@ -428,6 +428,19 @@ class FileController extends BaseController
             throw new PageNotFoundException('File not found');
         }
 
+        // A changed purpose must not turn historical HTML into a generic download.
+        // Check the confined original before allowing even a derived preview.
+        if ($scope === null && in_array($entityType, ['treatment', 'inventory_usage', 'inventory'], true)) {
+            $detected = (new \finfo(FILEINFO_MIME_TYPE))->file($realFilePath);
+            if (strtolower(trim($purpose)) !== 'attachment'
+                || in_array(strtolower(trim((string) $attachment['mime_type'])), self::ACTIVE_OR_UNTRUSTED_MIMES, true)
+                || !in_array($detected, [...self::ALLOWED_INLINE_MIMES, 'application/zip',
+                    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'], true)) {
+                throw new PageNotFoundException('File not found');
+            }
+        }
+
         return [
             'record_scope' => $scope,
             'attachment' => $attachment,
