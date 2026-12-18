@@ -55,7 +55,7 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |Finding|Disposition and evidence boundary|
 |---|---|
 |F01|E · SEC-02 global POST conversion at 5101d1ce, remaining GET/HEAD map open.|
-|F02|E · PERF-02 legacy imports removed at cf2d4c0c. Runtime waterfall open.|
+|F02|E · PERF-02 legacy imports removed at cf2d4c0c. Offline fragment requests checked at ca87ed26. Full waterfall open.|
 |F03|E · FIN-06 statement batches at 4de4ea33 and follow-ups, full-history scaling open.|
 |F04|E · FIN-01 decimal cases and December 17 Owner precision decision, preserve historical rates.|
 |F05|E · SEC-01 CI 4.7.7 at f3031454, release compatibility open.|
@@ -1126,3 +1126,16 @@ Follow [isolated setup](DEVELOPER_ONBOARDING.md#4-test-tiers--execution-rules) a
 - [Offline runner](../tests/regression/administrator/OfflineDispatchSql.php) passed 1 test / 734 assertions. Historical revision 7 is now 17. After all three identifiers changed, 17 blocked with a permanent attempt, zero fake calls and no replay. Fresh 19 blocked after inbound verification. Covered foreign clinic, unrelated patient, independent identifiers, external and patient text, repeated STOP, shared number, unchanged prior evidence, fake template success controls and terminal ledgers. EN/AR header fragments rendered blocked and clear. PHP lint, guardrails, whitespace, added-line privacy and 136/27 indexes passed.
 - Verified private donor digest, loopback PID, tests DB, datadir, events off, private writable path, check-only EXISTS, sole disposable marker and fake client alias before construction. Owned database stopped, ports closed and scratch retired. No real sends, activation, DDL or production work. Inbound handler exercised directly, without HTTP signature, concurrent event or full browser/RTL coverage.
 - **Next bounded P0 · ENG-03.** Check invoice reminder current-debt eligibility after queueing with the verified fake transport, including paid-before-claim, unrelated clinic and terminal replay controls. Keep renewal and activation gated.
+
+### ENG-03 / F15 · December 18 · Shared inbound identity correction · GATED
+
+- The prior address-only STOP check missed an earlier identity write. A full two-row comparison failed on the original webhook. At 609546d3 the [webhook](../app/Controllers/Webhooks/WhatsAppWebhook.php) resolves the union of clinic-scoped number variants, BSUID and parent matches before writing. Only one matching row permits verification or patient attribution. The identity-change handler also checks previous and current identifiers.
+- [Offline dispatch](../tests/regression/administrator/OfflineDispatchSql.php) passed 1 test / 758 assertions. Shared Hello, STOP, unsubscribe and identity change left both full records identical including verification fields. One unlinked STOP retained all three inbound identifiers and blocked each independently. Conflicting number and BSUID left both rows unchanged. A unique plus-prefixed match updated and verified, linked a fresh STOP and preserved the shared evidence.
+- Verified donor digest, private writable copy, owned loopback PID, tests database and datadir, disabled events, check-only EXISTS, disposable marker and fake client before dispatch. Supervisor retired its scratch and both ports were clear. Direct handlers only. No signature or concurrency proof, real send, activation or renewal.
+
+### SEC-06 / PERF-02 · F02 · December 18 · Offline browser follow-up · IN_PROGRESS
+
+- ca87ed26 [browser runner](../tests/regression/LayoutAssetsOffline.cjs) passed 30 fresh sandboxed Chromium pages at 390, 768 and 1280 in EN and AR RTL. PHP rendered tracked asset fragments for tenant and control defaults, explicit Select2 and tenant quick-create flags. Checked computed direction, exact local script and style requests with SHA-256 query versions, Google Fonts CSS, jQuery 3.7.1 and Select2 4.1.0-rc.0 CSS/JS requests. No removed vendor requests or uncaught page exceptions.
+- On synthetic controls, tenant AppModal moved focus inside on Enter and restored it after Escape. Independently exercised Studio current-page handlers via keyboard with intercepted print and downloaded CSV filename, BOM, header and escaped EN transaction or AR supplier name. Layout source 46, asset versions 88, polling six, standalone money handlers, PHP and Node syntax, guardrails, added-line privacy, whitespace and 136/27 reconciliation passed.
+- No trusted vendor copies established. Offline routing aborted all remote requests and excluded preconnects. No Select2 interaction, font rendering, authenticated full pages, visual acceptance, print output, timing, deployment CSP or edge proof. No application asset or policy change.
+- **Next bounded P0 · ENG-03.** Verify invoice reminder debt after queueing with isolated fake transport, including paid-before-claim, unrelated clinic and terminal replay. Keep activation and renewal gated.
