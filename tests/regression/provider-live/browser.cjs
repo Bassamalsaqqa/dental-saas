@@ -12,7 +12,7 @@ async function verify(step) {
 }
 
 (async () => {
-    const {locale,width,password,email,patient,alternate,line,csrf} = JSON.parse((await input.next()).value);
+    const {locale,width,password,email,patient,alternate,line,manual,csrf} = JSON.parse((await input.next()).value);
     const browser = await require('playwright').chromium.launch({chromiumSandbox:true});
     try {
         const page = await browser.newPage({viewport:{width,height:900},serviceWorkers:'block'});
@@ -46,14 +46,16 @@ async function verify(step) {
         await page.goto(origin+'/finance/create?patient_id='+patient);
         await checks();
         await verify('start');
-        for (const scenario of ['interrupt','drawerMethod','date','paymentOff','splitOff','studioMethod','type','patient']) {
-            const studio = ['studioMethod','type','patient'].includes(scenario);
-            const clinical = scenario === 'interrupt';
+        await recovery.install(page, 'interrupt');
+        for (const scenario of ['interrupt','studioInterrupt','drawerMethod','date','paymentOff','splitOff','studioMethod','type','patient']) {
+            const studio = ['studioInterrupt','studioMethod','type','patient'].includes(scenario);
+            const clinical = scenario === 'interrupt' || scenario === 'studioInterrupt';
+            const lineId = studio ? manual : line;
             const method = scenario.endsWith('Method');
             const source = studio ? 'finance_create' : clinical ? 'patientChargeDrawer' : 'patientPaymentDrawer';
             const url = studio ? '/finance/create?patient_id='+patient : '/patient/'+patient;
             await page.goto(origin+url);
-            if (clinical) await recovery.install(page, 'interrupt');
+            if (clinical || scenario==='date') await page.evaluate(()=>sessionStorage.removeItem('providerInterrupted'));
             const post = {patient_id:patient,transaction_type:clinical?'invoice':'payment',source_modal:source,
                 amount_original:'',currency:'ILS',exchange_rate:'1',payment_method:'cash',service_type:'treatment',
                 provider_split_enabled:'1',provider_type:['guest','guest'],provider_name_snapshot:['First','Second'],
@@ -62,11 +64,11 @@ async function verify(step) {
             async function send(data, step) {
                 const [response,request] = await Promise.all([page.waitForNavigation(),
                     page.waitForRequest(r=>r.method()==='POST' && r.url()===origin+'/finance/store'),
-                    step ? recovery.serialize(page,locale,step,true) : page.evaluate(({data,csrf})=>{
+                    step ? recovery.serialize(page,locale,step,true,lineId) : page.evaluate(({data,csrf})=>{
                         const form = document.createElement('form');
                         form.method='post';
                         form.action='/finance/store';
-                        const entries = typeof data==='string' ? new URLSearchParams(data) : Object.entries(data);
+                        const entries = Object.entries(data);
                         for (const [name,value] of entries) {
                             if (name===csrf) continue;
                             for (const v of [].concat(value)) {
@@ -116,9 +118,10 @@ async function verify(step) {
                 await verify('reject');
                 continue;
             }
-            if (clinical) {
-                const partial = await send(null,'interrupt');
-                assert.equal(partial.get('clinical_charge_line_ids[]'),String(line));
+            if (clinical || scenario==='date') {
+                const partial = await send(null,clinical?'interrupt':'paymentInterrupt');
+                if (clinical) assert.equal(partial.get('clinical_charge_line_ids[]'),String(lineId));
+                else assert.equal(partial.get('amount_original'),'100');
                 assert(partial.get('provider_recovery_pending'));
                 assert(![...partial.keys()].some(k=>k.startsWith('provider_type')));
                 await verify('reject');

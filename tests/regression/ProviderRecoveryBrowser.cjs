@@ -22,7 +22,7 @@ exports.install = async (page, scenario) => {
     }, scenario === 'interrupt');
 };
 
-exports.serialize = async (page, locale, scenario, live = false) => page.evaluate(({locale, scenario, live}) => {
+exports.serialize = async (page, locale, scenario, live = false, lineId = null) => page.evaluate(({locale, scenario, live, lineId}) => {
     const check = (ok, message) => { if (!ok) throw new Error(scenario + ' ' + message); };
     check(document.documentElement.dir === (locale === 'ar' ? 'rtl' : 'ltr'), 'direction');
     const form = document.querySelector('[name="provider_recovery_pending"]')?.form;
@@ -42,11 +42,16 @@ exports.serialize = async (page, locale, scenario, live = false) => page.evaluat
         if (!live) e.preventDefault();
     });
     const rows = form.querySelectorAll('.provider-allocation-row');
-    const line = field('[data-clinical-charge-line][data-amount="100.00"]');
-    if (scenario === 'interrupt') {
+    const line = field(lineId ? '[data-clinical-charge-line][value="'+lineId+'"]'
+        : '[data-clinical-charge-line][data-amount="100.00"]');
+    if (scenario === 'interrupt' || scenario === 'paymentInterrupt') {
         check(window.secondCloneFailed && rows.length === 1, 'fault');
-        line.click();
-        check(line.checked && field('[data-clinical-charge-picker]').dataset.reselect === '1', 'clinical selection');
+        if (scenario === 'paymentInterrupt') {
+            input(field('[name="amount_original"]'), '100');
+        } else {
+            line.click();
+            check(line.checked && field('[data-clinical-charge-picker]').dataset.reselect === '1', 'clinical selection');
+        }
     } else {
         check(rows.length === 2, 'both rows');
         if (scenario === 'retry') {
@@ -78,4 +83,4 @@ exports.serialize = async (page, locale, scenario, live = false) => page.evaluat
     form.requestSubmit();
     check(sent, 'submit failed ' + [...form.querySelectorAll(':invalid')].map(el => el.name));
     return sent;
-}, {locale, scenario, live});
+}, {locale, scenario, live, lineId});

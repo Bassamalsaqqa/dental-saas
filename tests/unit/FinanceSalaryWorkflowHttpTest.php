@@ -3766,7 +3766,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         if (!getenv('DENTA_LIVE')) self::markTestSkipped('Requires provider-live/run.py');
         $this->setting('date_format', 'd/m/Y');
         $this->setting('ui_language', $locale);
-        [, $line] = $this->chargeFixture('completed', null, false);
+        [, $line, $manual] = $this->chargeFixture('completed', null, false);
         $password = bin2hex(random_bytes(18));
         $this->db->table('users')->where('id',$this->actor)->update(['password'=>password_hash($password,PASSWORD_BCRYPT)]);
         $this->db->table('patients')->insert(['clinic_id'=>$this->clinic,'patient_id'=>$this->prefix.'C',
@@ -3780,7 +3780,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             [['pipe','r'],['pipe','w'],STDERR], $pipes, ROOTPATH,
             array_intersect_key(getenv(), array_flip(['HOME','TMPDIR','PATH','NODE_PATH','PLAYWRIGHT_BROWSERS_PATH','DENTA_LIVE'])));
         try {
-            fwrite($pipes[0], json_encode(compact('locale','width','password','line','alternate') +
+            fwrite($pipes[0], json_encode(compact('locale','width','password','line','manual','alternate') +
                 ['patient'=>$this->patient,'email'=>$this->email,'csrf'=>config('Security')->tokenName])."\n");
             while (($step = fgets($pipes[1])) !== false) {
                 $reply = [];
@@ -3801,9 +3801,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                     $paid = !in_array($step, ['paymentOff','splitOff'], true);
                     self::assertSame('100.00', $bill['total_amount']);
                     self::assertSame((string)$this->patient, (string)$bill['patient_id']);
-                    self::assertSame($step === 'interrupt' ? 'invoice' : 'payment', $bill['transaction_type']);
-                    if ($step === 'interrupt') self::assertSame($bill['id'], array_column($after[4],'finance_id','id')[$line]);
-                    else self::assertSame($before[4], $after[4]);
+                    $selected = ['interrupt'=>$line,'studioInterrupt'=>$manual][$step] ?? null;
+                    self::assertSame($selected ? 'invoice' : 'payment', $bill['transaction_type']);
+                    foreach ($before[4] as $index=>$charge) {
+                        if ((int)$charge['id'] === $selected) {
+                            self::assertSame([$bill['id'],'invoiced'],[$after[4][$index]['finance_id'],$after[4][$index]['status']]);
+                        } else {
+                            self::assertSame($charge,$after[4][$index]);
+                        }
+                    }
                     self::assertCount(count($before[2])+(int)$paid, $after[2]);
                     if ($step === 'splitOff') self::assertSame([], $rows);
                     else {
