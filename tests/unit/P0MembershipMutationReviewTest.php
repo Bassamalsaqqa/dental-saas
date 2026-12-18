@@ -686,7 +686,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     private function patientFixture(int $clinic): int
     {
         $this->db->table('patients')->insert(['clinic_id' => $clinic, 'patient_id' => bin2hex(random_bytes(9)),
-            'first_name' => 'Synthetic', 'last_name' => 'Patient' . bin2hex(random_bytes(5)), 'gender' => 'other',
+            'first_name' => 'Synthetic' . bin2hex(random_bytes(5)), 'last_name' => 'Patient' . bin2hex(random_bytes(5)), 'gender' => 'other',
             'status' => 'active', 'created_by' => $this->target]);
         return (int) $this->db->insertID();
     }
@@ -706,9 +706,13 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $json = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
             if ($denial !== null) {
                 self::assertSame($denial, $json['error']['code']);
-                self::assertStringNotContainsString($before['patient_id'], $body);
+                $this->assertPatientAbsent($before, $body);
             } elseif (str_starts_with($path, '/app-api/')) {
-                self::assertStringContainsString($before['patient_id'], $body);
+                $detail = $json['data']['patient'];
+                self::assertSame($patient, $detail['id']);
+                self::assertSame($before['patient_id'], $detail['patient_number']);
+                self::assertSame($before['first_name'], $detail['first_name']);
+                self::assertSame($before['last_name'], $detail['last_name']);
             } else {
                 self::assertSame([$patient], array_map('intval', array_column($json['results'], 'id')));
                 self::assertStringContainsString($before['last_name'], $json['results'][0]['text']);
@@ -756,6 +760,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     {
         if ($patient !== null) {
             self::assertStringNotContainsString($patient['patient_id'], $body);
+            self::assertStringNotContainsString($patient['first_name'], $body);
             self::assertStringNotContainsString($patient['last_name'], $body);
         }
     }
@@ -808,15 +813,19 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->db->table('role_permissions')->insert(['role_id'=>$this->staffRole, 'permission_id'=>$permission]);
         $this->member($clinic, $doctor, $this->staffRole);
         $patient = $this->patientFixture($clinic);
+        $row = fn() => $this->db->table('patients')->where('id', $patient)->get()->getRowArray();
+        $original = $row();
         $local = $this->signedIn($doctor, $clinic);
         $this->assertPatientAccess($local, $patient);
         $service = $this->service();
         self::assertTrue($service->manageDoctor($clinic, $doctor, $this->actor, 'disable', [])['success']);
         $this->assertPatientAccess($local, $patient, 'unauthenticated');
+        self::assertSame($original, $row());
         self::assertNotNull((new \App\Services\ProviderDirectoryService())->findBookable($clinic, $doctor));
         $this->assertPatientAccess($this->signedIn($this->actor, $clinic), $patient);
         self::assertTrue($service->manageDoctor($clinic, $doctor, $this->actor, 'resume', [])['success']);
         $this->assertPatientAccess($this->signedIn($doctor, $clinic), $patient);
+        self::assertSame($original, $row());
     }
 
     private function membershipAction(int $id, string $method, bool $allowed = true, bool $edit = false): array

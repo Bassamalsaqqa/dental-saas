@@ -111,6 +111,11 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 - ADM-01 suspended doctor follow-up. Profile and edit now associate the existing localized global login prerequisite with the disabled membership return button. EN/AR suspension left booking available until status deactivation or removal. After each departure the UI offered no resume, direct membership return failed with 422 and resume returned a denial. Account, groups, inert token expiry, appointments and procedures stayed unchanged after departure and denied attempts. Credentialless return still passed. No change to authority. Any exception awaits Owner decision.
 - Combined membership checks passed 10 tests / 2,167 assertions on another verified private copy with the same preflight, shutdown and retirement checks. Rendered DOM and simulated sessions only. No browser, live login or assistive technology verification.
 
+### ADM-01 / SEC-05 · December 18 · Patient assertion follow-up
+
+- [Signed-in tests](../tests/unit/P0MembershipMutationReviewTest.php) now compare exact App API patient ID, number and both names. Unique synthetic first names allow independent local denial and foreign absence checks. The original patient row matched after local doctor suspension and recovery. Simulated sessions only. No changes to permissions or the pending suspended doctor return decision.
+- Combined with the ADM-06 handoff below on a fresh copy under the same preflight and shutdown checks, 4 tests / 518 assertions passed. Lint, guardrails, whitespace and the 136 task / 27 finding index comparison passed.
+
 ### ADM-06 · December 18 · Existing administrator handoff · IN_PROGRESS
 
 - [Control Plane regression](../tests/unit/P0MembershipMutationReviewTest.php) from 419d9b98. EN/AR simulated global operator POSTs designated an active shared member, then replaced that administrator with explicit demotion to the resolved staff role. Verified the healthy successor, unchanged membership IDs, unrelated local and foreign rows and both actor-scoped audit events. Without global mode both operations returned to the entry gate. Foreign candidate and stale designation errors preserved membership and designation. Initial Arabic fixture used the tenant locale key. Using cp_ui_locale confirmed localized messages. No application defect found in this slice.
