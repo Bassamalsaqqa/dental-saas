@@ -1,11 +1,18 @@
 // Synthetic edit page only. Return successful controls for a routed fixture POST.
 const assert = require('node:assert/strict');
 
-module.exports = async function serializeTreatment(page, locale) {
+module.exports = async function serializeTreatment(page, locale, mode = 'billed') {
     const form = page.locator('#treatment-form');
     assert.equal(await page.locator('html').getAttribute('dir'),locale==='ar'?'rtl':'ltr');
-    assert.equal(await form.locator('[name^="charge_"]').count(),0);
-    await form.getByText('Synthetic charge',{exact:false}).waitFor();
+    if (mode === 'billed') {
+        assert.equal(await form.locator('[name^="charge_"]').count(),0);
+        await form.getByText('Synthetic charge',{exact:false}).waitFor();
+    } else {
+        const toggle = form.locator('[data-charge-toggle]');
+        assert(await toggle.isChecked());
+        await form.locator('[name="charge_unit_price"]').fill('42.00');
+        if (mode === 'void') await toggle.press('Space');
+    }
     await form.locator('#description').fill('Unrelated description '+locale);
     const usage = form.locator('#usageEnabled');
     await usage.press('Space');
@@ -15,3 +22,33 @@ module.exports = async function serializeTreatment(page, locale) {
     assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
     return form.evaluate(form=>new URLSearchParams(new FormData(form)).toString());
 };
+
+// Optional safe-runner bridge. Never send fixture HTML or cookies to a server.
+if (require.main === module) (async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const [locale, mode] = process.argv.slice(2);
+    const cache = process.env.DENTA_CHARGE_BROWSER;
+    const map = JSON.parse(fs.readFileSync(path.join(cache,'static-map.json')));
+    const html = fs.readFileSync(0,'utf8');
+    const browser = await require('playwright').chromium.launch({chromiumSandbox:true});
+    try {
+        const page = await browser.newPage({viewport:{width:locale==='ar'?390:1366,height:900},serviceWorkers:'block'});
+        page.setDefaultTimeout(5000);
+        await page.route('**/*', route => {
+            const url = new URL(route.request().url());
+            if (route.request().isNavigationRequest()) return route.fulfill({contentType:'text/html',body:html});
+            const asset = map[url.href];
+            if (asset) return route.fulfill({path:path.join(cache,'static-cache',path.basename(asset))});
+            if (/^\/assets\/[\w./-]+\.(css|js|woff2?|png|svg)$/.test(url.pathname)) {
+                const file = path.join(process.cwd(),'public',url.pathname);
+                if (fs.existsSync(file)) return route.fulfill({path:file});
+            }
+            return route.abort();
+        });
+        await page.goto('http://127.0.0.1:57591/treatment/edit');
+        process.stdout.write(await module.exports(page,locale,mode));
+    } finally {
+        await browser.close();
+    }
+})().catch(error => { console.error(error); process.exitCode = 1; });

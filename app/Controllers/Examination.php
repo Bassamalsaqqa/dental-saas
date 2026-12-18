@@ -331,7 +331,7 @@ class Examination extends BaseController
         }
         $invoiceableChargeLines = array_values(array_filter(
             $moneyTrail['charge_lines'] ?? [],
-            static fn(array $row): bool => !in_array(strtolower((string) ($row['status'] ?? 'planned')), ['invoiced', 'voided'], true)
+            static fn(array $row): bool => \App\Models\ClinicalChargeLineModel::isOpen($row)
         ));
 
         $liquidityOptions = [

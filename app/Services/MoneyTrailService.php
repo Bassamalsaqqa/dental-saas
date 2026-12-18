@@ -344,7 +344,7 @@ class MoneyTrailService
             if ($status !== 'voided') {
                 $summary['captured_charges'] += max(0, (float) ($row['net_production_amount'] ?? 0));
             }
-            if (!in_array($status, ['invoiced', 'voided'], true)) {
+            if (\App\Models\ClinicalChargeLineModel::isOpen($row)) {
                 $summary['open_charge_lines']++;
                 $summary['open_charge_amount'] += max(0, (float) ($row['net_production_amount'] ?? 0));
             }

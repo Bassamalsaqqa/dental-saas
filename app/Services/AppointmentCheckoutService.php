@@ -143,11 +143,7 @@ final class AppointmentCheckoutService
         $trail = $this->moneyTrail->forChargeLines($clinicId, $chargeLineIds, 'appointment_checkout');
         $invoiceableChargeLines = array_values(array_filter(
             $trail['charge_lines'] ?? [],
-            static fn(array $row): bool => !in_array(
-                strtolower((string) ($row['status'] ?? 'planned')),
-                ['invoiced', 'voided'],
-                true
-            )
+            static fn(array $row): bool => \App\Models\ClinicalChargeLineModel::isOpen($row)
         ));
         $currencies = array_values(array_unique(array_filter(array_map(
             static fn(array $row): string => strtoupper(trim((string) ($row['currency'] ?? ''))),

@@ -4,6 +4,14 @@ namespace App\Models;
 
 class ClinicalChargeLineModel extends TenantAwareModel
 {
+    public const OPEN_STATUSES = ['planned', 'accepted', 'completed'];
+
+    public static function isOpen(array $line): bool
+    {
+        return in_array($line['status'] ?? null, self::OPEN_STATUSES, true)
+            && array_key_exists('finance_id', $line) && $line['finance_id'] === null;
+    }
+
     protected $table = 'clinical_charge_lines';
     protected $primaryKey = 'id';
     protected $useAutoIncrement = true;
@@ -129,7 +137,7 @@ class ClinicalChargeLineModel extends TenantAwareModel
             if (array_key_exists($status, $summary)) {
                 $summary[$status] += $amount;
             }
-            if (!in_array($status, ['invoiced', 'voided'], true)) {
+            if (self::isOpen($row)) {
                 $summary['open_net_production'] += $amount;
             }
         }

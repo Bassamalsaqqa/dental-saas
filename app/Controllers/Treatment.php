@@ -719,7 +719,7 @@ class Treatment extends BaseController
                     (int) $clinicId,
                     $treatmentForCharge,
                     $this->request->getPost(),
-                    $currentUserId
+                    $currentUserId, (int) $lockedTreatment['patient_id']
                 );
                 if (!$chargeResult['success']) {
                     throw new RuntimeException((string) $chargeResult['message']);

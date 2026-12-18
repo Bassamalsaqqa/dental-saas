@@ -29,7 +29,8 @@ class ClinicalChargeLineService
         return $this->chargeLineModel
             ->where('clinic_id', $clinicId)
             ->where('patient_id', $patientId)
-            ->whereNotIn('status', ['invoiced', 'voided'])
+            ->whereIn('status', ClinicalChargeLineModel::OPEN_STATUSES)
+            ->where('finance_id', null)
             ->orderBy('service_date', 'ASC')
             ->orderBy('id', 'ASC')
             ->findAll();
@@ -61,7 +62,8 @@ class ClinicalChargeLineService
             ->where('clinic_id', $clinicId)
             ->where('patient_id', $patientId)
             ->whereIn('id', $ids)
-            ->whereNotIn('status', ['invoiced', 'voided'])
+            ->whereIn('status', ClinicalChargeLineModel::OPEN_STATUSES)
+            ->where('finance_id', null)
             ->findAll();
 
         if (count($rows) !== count($ids)) {
@@ -141,8 +143,7 @@ class ClinicalChargeLineService
         }
         foreach ($rows as $row) {
             if ((int) $row['patient_id'] !== (int) $invoice['patient_id']
-                || !in_array($row['status'], ['planned', 'accepted', 'completed'], true)
-                || !empty($row['finance_id'])) { return false; }
+                || !ClinicalChargeLineModel::isOpen($row)) { return false; }
             if ($expectedRows !== null) {
                 $expected = $expectedById[(int) $row['id']] ?? null;
                 if ($expected === null) { return false; }
@@ -152,23 +153,66 @@ class ClinicalChargeLineService
         }
         return (bool) $db->table('clinical_charge_lines')->where('clinic_id', $clinicId)
             ->where('patient_id', (int) $invoice['patient_id'])->whereIn('id', $ids)
-            ->whereIn('status', ['planned', 'accepted', 'completed'])->where('finance_id', null)
+            ->whereIn('status', ClinicalChargeLineModel::OPEN_STATUSES)->where('finance_id', null)
             ->update(['finance_id' => $financeId, 'status' => 'invoiced', 'updated_at' => date('Y-m-d H:i:s')])
             && $db->affectedRows() === count($ids);
     }
 
-    public function syncTreatmentChargeLine(int $clinicId, array $treatment, array $payload, ?int $userId = null): array
+    public function syncTreatmentChargeLine(int $clinicId, array $treatment, array $payload, ?int $userId = null, ?int $previousPatient = null): array
     {
         $treatmentId = (int) ($treatment['id'] ?? 0);
         if ($treatmentId <= 0 || (int) ($treatment['clinic_id'] ?? 0) !== $clinicId) {
             return ['success' => false, 'message' => 'Invalid treatment context for charge capture.'];
         }
 
-        $existing = $this->getActiveForTreatment($clinicId, $treatmentId);
+        $db = $this->chargeLineModel->db;
+        $previousPatient ??= (int) ($treatment['patient_id'] ?? 0);
+        return ClinicalWriteTransaction::run($db, function () use (
+            $db, $clinicId, $treatment, $treatmentId, $payload, $userId, $previousPatient
+        ) {
+            // Standalone captures also need the parent locks held by routed edits.
+            ClinicalWriteTransaction::lockParents($db, $clinicId, $treatment['patient_id'], $treatment['examination_id'] ?? null, $previousPatient);
+            $table = $db->escapeIdentifiers($db->prefixTable('treatments'));
+            $parent = $db->query("SELECT patient_id, examination_id FROM $table WHERE clinic_id = ? AND id = ?
+                AND deleted_at IS NULL FOR UPDATE NOWAIT", [$clinicId, $treatmentId]);
+            $row = $parent ? $parent->getRowArray() : null;
+            if (!$row || (int) $row['patient_id'] !== (int) $treatment['patient_id']
+                || (int) $row['examination_id'] !== (int) ($treatment['examination_id'] ?? 0)) {
+                throw new \DomainException('Invalid treatment context for charge capture.');
+            }
+            return $this->syncLocked($clinicId, $treatmentId, $treatment, $payload, $userId, $previousPatient);
+        });
+    }
+
+    private function syncLocked(int $clinicId, int $treatmentId, array $treatment, array $payload, ?int $userId, int $previousPatient): array
+    {
+        $db = $this->chargeLineModel->db;
+        $table = $db->escapeIdentifiers($db->prefixTable('clinical_charge_lines'));
+        $query = $db->query("SELECT * FROM $table WHERE clinic_id = ? AND treatment_id = ?
+            AND source_entity_type = 'treatment' AND status != 'voided' ORDER BY id DESC LIMIT 1 FOR UPDATE NOWAIT",
+            [$clinicId, $treatmentId]);
+        if (!$query) {
+            throw new \RuntimeException('Could not lock treatment charge.');
+        }
+        $existing = $query->getRowArray();
         $enabled = $this->truthy($payload['charge_enabled'] ?? null);
 
+        if ($existing && !ClinicalChargeLineModel::isOpen($existing)) {
+            return $enabled
+                ? ['success' => false, 'message' => 'This treatment charge is already invoiced. Use the finance workflow for adjustments.']
+                : ['success' => true, 'line' => null];
+        }
+        $scope = [
+            'clinic_id' => $clinicId, 'treatment_id' => $treatmentId, 'source_entity_type' => 'treatment',
+            'source_entity_id' => $treatmentId, 'finance_id' => null, 'patient_id' => $previousPatient,
+        ];
+        if ($existing && ((int) $existing['source_entity_id'] !== $treatmentId
+            || (int) $existing['patient_id'] !== $previousPatient || $existing['source_entity_type'] !== 'treatment')) {
+            return ['success' => false, 'message' => 'Invalid treatment context for charge capture.'];
+        }
+
         if (!$enabled) {
-            if ($existing && !in_array((string) ($existing['status'] ?? ''), ['invoiced', 'voided'], true)) {
+            if ($existing) {
                 $void = [
                     'status' => 'voided',
                     'voided_by' => $userId,
@@ -176,24 +220,15 @@ class ClinicalChargeLineService
                 ];
                 $id = (int) $existing['id'];
                 // The model's full-line normalizer would reset price and provider on a partial void.
-                $db = $this->chargeLineModel->db;
-                if (!$db->table('clinical_charge_lines')->where([
-                    'clinic_id' => $clinicId, 'treatment_id' => $treatmentId, 'id' => $id,
-                    'source_entity_type' => 'treatment', 'status' => $existing['status'], 'finance_id' => null,
+                if (!$db->table('clinical_charge_lines')->where($scope + [
+                    'id' => $id, 'status' => $existing['status'],
                 ])->update($void + ['updated_at' => $void['voided_at']]) || $db->affectedRows() !== 1
-                    || !$this->verifiedLine($clinicId, $id, $void + ['treatment_id' => $treatmentId])) {
-                    return ['success' => false, 'message' => 'Could not verify charge cancellation.'];
+                    || !$this->verifiedLine($clinicId, $id, $void + $scope)) {
+                    throw new \RuntimeException('Could not verify charge cancellation.');
                 }
             }
 
             return ['success' => true, 'line' => null];
-        }
-
-        if ($existing && (string) ($existing['status'] ?? '') === 'invoiced') {
-            return [
-                'success' => false,
-                'message' => 'This treatment charge is already invoiced. Use the finance workflow for adjustments.',
-            ];
         }
 
         $providerType = (string) ($payload['charge_provider_type'] ?? 'none');
@@ -205,7 +240,7 @@ class ClinicalChargeLineService
         $providerSnapshot = trim((string) ($payload['charge_provider_name_snapshot'] ?? ''));
         if ($providerType === 'user') {
             $providerUserId = ClinicSchedulingSettings::positiveInt($payload['charge_provider_user_id'] ?? null);
-            if (!$providerUserId || !(new \App\Models\ClinicUserModel())->findActiveMembershipByClinicAndUser($clinicId, $providerUserId)) {
+            if (!$providerUserId || !(new \App\Models\ClinicUserModel($db))->findActiveMembershipByClinicAndUser($clinicId, $providerUserId)) {
                 return ['success' => false, 'message' => lang('DoctorScheduleSettings.invalidDoctor')];
             }
             $providerSnapshot = null;
@@ -224,7 +259,7 @@ class ClinicalChargeLineService
             ? (!empty($payload['appointment_id']) ? (int) $payload['appointment_id'] : null)
             : (!empty($existing['appointment_id']) ? (int) $existing['appointment_id'] : null);
         try {
-            (new ClinicalAppointmentContextService())->resolve(
+            (new ClinicalAppointmentContextService($db))->resolve(
                 $clinicId,
                 (int) ($treatment['patient_id'] ?? 0),
                 $appointmentId
@@ -259,7 +294,7 @@ class ClinicalChargeLineService
         ];
 
         if ($existing) {
-            $ok = $this->chargeLineModel->where('clinic_id', $clinicId)->where('treatment_id', $treatmentId)
+            $ok = $this->chargeLineModel->where($scope)
                 ->where('status', $existing['status'])->update((int) $existing['id'], $data);
             $lineId = (int) $existing['id'];
         } else {
@@ -275,16 +310,22 @@ class ClinicalChargeLineService
             ];
         }
 
-        $line = $this->verifiedLine($clinicId, $lineId, $data);
-        return $line ? ['success' => true, 'line' => $line]
-            : ['success' => false, 'message' => 'Could not verify treatment charge.'];
+        $line = $this->verifiedLine($clinicId, $lineId, $data + $scope);
+        if (!$line) {
+            throw new \RuntimeException('Could not verify treatment charge.');
+        }
+        return ['success' => true, 'line' => $line];
     }
 
     private function verifiedLine(int $clinicId, int $id, array $expected): ?array
     {
-        $line = $id > 0 ? $this->chargeLineModel->where('clinic_id', $clinicId)->find($id) : null;
+        $db = $this->chargeLineModel->db;
+        $table = $db->escapeIdentifiers($db->prefixTable('clinical_charge_lines'));
+        $query = $db->query("SELECT * FROM $table WHERE clinic_id = ? AND id = ? FOR UPDATE NOWAIT", [$clinicId, $id]);
+        $line = $query ? $query->getRowArray() : null;
         foreach ($expected + ['id' => $id] as $field => $value) {
-            if (!$line || !array_key_exists($field, $line) || (string) $line[$field] !== (string) $value) {
+            if (!$line || !array_key_exists($field, $line)
+                || ($value === null ? $line[$field] !== null : (string) $line[$field] !== (string) $value)) {
                 return null;
             }
         }

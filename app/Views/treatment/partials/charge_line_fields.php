@@ -1,7 +1,7 @@
 <?php
 $validation = $validation ?? null;
 $chargeLine = $charge_line ?? null;
-if (($chargeLine['status'] ?? '') === 'invoiced' || !empty($chargeLine['finance_id'])): ?>
+if ($chargeLine && !\App\Models\ClinicalChargeLineModel::isOpen($chargeLine)): ?>
     <header class="clinical-details-heading">
         <div>
             <h2><?= esc(lang('Treatment.invoiced_charge')) ?></h2>

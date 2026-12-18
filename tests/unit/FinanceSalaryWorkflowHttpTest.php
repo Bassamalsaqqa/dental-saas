@@ -3117,20 +3117,84 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         return (int) $this->db->insertID();
     }
 
-    public function testInvoicedTreatmentEditKeepsChargeReadOnly(): void
+    private function serializedTreatment(string $html, string $locale, string $mode, array $fallback): array
+    {
+        if (!getenv('DENTA_CHARGE_BROWSER')) {
+            return $fallback;
+        }
+        $process = proc_open(['node', 'tests/regression/InvoicedTreatmentBrowser.cjs', $locale, $mode],
+            [['pipe','r'], ['pipe','w'], STDERR], $pipes, ROOTPATH, [
+                'HOME'=>getenv('HOME'), 'PATH'=>getenv('PATH'), 'NODE_PATH'=>getenv('NODE_PATH'),
+                'DENTA_CHARGE_BROWSER'=>getenv('DENTA_CHARGE_BROWSER'),
+            ]);
+        fwrite($pipes[0], $html);
+        fclose($pipes[0]);
+        parse_str(stream_get_contents($pipes[1]), $post);
+        fclose($pipes[1]);
+        self::assertSame(0, proc_close($process));
+        unset($post[config('Security')->tokenName]);
+        self::assertSame("Unrelated description $locale", $post['description']);
+        return $post;
+    }
+
+    public static function billedStates(): iterable
+    {
+        foreach ([['completed',true],['invoiced',true],['invoiced',false]] as [$status,$finance]) {
+            foreach ([false,true] as $linked) {
+                yield [$status,$finance,$linked];
+            }
+        }
+    }
+
+    private function chargeFixture(string $status, ?int $invoice, bool $linked): array
+    {
+        $db = $this->db;
+        $id = $this->legacyTreatment();
+        $db->table('treatments')->where('id',$id)->update(['start_date'=>date('Y-m-d'),'estimated_duration'=>30]);
+        $treatment = $db->table('treatments')->where('id',$id)->get()->getRowArray();
+        $base = ['clinic_id'=>$this->clinic,'patient_id'=>$this->patient,'treatment_id'=>$id,
+            'procedure_name'=>'Synthetic charge','currency'=>'ILS','net_production_amount'=>100,'unit_price'=>100,
+            'charge_date'=>date('Y-m-d'),'source_entity_type'=>'treatment','source_entity_id'=>$id];
+        $insert = function (array $fields) use ($db,$base): int {
+            self::assertTrue($db->table('clinical_charge_lines')->insert($fields + $base));
+            return (int) $db->insertID();
+        };
+        $insert(['status'=>'voided']);
+        $line = $insert(['status'=>$status,'finance_id'=>$invoice]);
+        $manual = $insert(['source_entity_type'=>'manual','source_entity_id'=>null,'status'=>'accepted']);
+        $sibling = $this->legacyTreatment();
+        $insert(['treatment_id'=>$sibling,'source_entity_id'=>$sibling,'status'=>'planned']);
+        $db->table('patients')->insert(['clinic_id'=>$this->otherClinic,'patient_id'=>$this->prefix.'B',
+            'first_name'=>'Synthetic','last_name'=>'Foreign','gender'=>'other','status'=>'active','created_by'=>$this->actor]);
+        $insert(['clinic_id'=>$this->otherClinic,'patient_id'=>$db->insertID(),'treatment_id'=>null,
+            'source_entity_type'=>'manual','source_entity_id'=>null,'status'=>'completed']);
+        (new \App\Services\TreatmentProcedureIntegrationService($db))->createForTreatment(
+            $this->clinic,$treatment,'planned',$this->actor,$linked ? ['id'=>$line] : null);
+        return [$id,$line,$manual];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('billedStates')]
+    public function testInvoicedTreatmentEditKeepsChargeReadOnly(string $status, bool $finance, bool $linked): void
     {
         $this->grantClinicalEdit();
+        $permission = $this->db->table('permissions')->where(['module'=>'treatments','action'=>'view'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
         $probe = \Config\Database::connect('tests',false);
         [$invoice] = $this->siblingPayouts();
-        $id = $this->legacyTreatment();
-        $this->db->table('treatments')->where('id',$id)->update(['start_date'=>date('Y-m-d'),'estimated_duration'=>30]);
-        $this->db->table('clinical_charge_lines')->insert(['clinic_id'=>$this->clinic,'patient_id'=>$this->patient,
-            'treatment_id'=>$id,'procedure_name'=>'Synthetic charge','currency'=>'ILS','net_production_amount'=>100,
-            'finance_id'=>$invoice['id'],'charge_date'=>date('Y-m-d'),'status'=>'invoiced','source_entity_type'=>'treatment']);
+        [$id,$line] = $this->chargeFixture($status,$finance ? (int) $invoice['id'] : null,$linked);
+        $service = new \App\Services\ClinicalChargeLineService();
+        self::assertNotContains($line,array_map('intval',array_column($service->getInvoiceableForPatient($this->clinic,$this->patient),'id')));
+        self::assertFalse($service->prepareInvoiceSelection($this->clinic,$this->patient,[$line])['success']);
         $before = $this->stockEvidence($probe);
+        self::assertSame($linked ? $line : 0,(int) $before['clinical_procedures'][0]['clinical_charge_line_id']);
+        self::assertNotEmpty($before['clinical_procedure_status_history']);
         foreach (['en','ar'] as $locale) {
             $this->login($locale);
             service('language')->setLocale($locale);
+            $show = $this->withSession(session()->get())->get("/treatment/$id");
+            $show->assertOK();
+            self::assertStringContainsString(lang('Treatment.already_billed',[],$locale),html_entity_decode($show->getBody()));
+            self::assertStringNotContainsString(lang('Treatment.create_invoice_from_treatment',[],$locale),html_entity_decode($show->getBody()));
             $result = $this->withSession(session()->get())->get("/treatment/$id/edit");
             $result->assertOK();
             $html = $result->getBody();
@@ -3139,16 +3203,211 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertStringNotContainsString('name="charge_', $html);
             $post = ['description'=>"Unrelated description $locale",'patient_id'=>$this->patient,
                 'treatment_type'=>'comprehensive_oral_evaluation','start_date'=>date('Y-m-d'),'estimated_duration'=>30];
-            $this->postFinance("/treatment/$id/update",$post)->assertRedirect();
-            $saved = $this->stockEvidence($probe);
-            self::assertSame($post['description'],$saved['treatments'][0]['treatment_description']);
-            self::assertSame($before['clinical_charge_lines'],$saved['clinical_charge_lines']);
-            self::assertSame($before['finances'],$saved['finances']);
+            $post = $this->serializedTreatment($html,$locale,'billed',$post);
+            self::assertArrayNotHasKey('charge_enabled',$post);
+            foreach ([$post,['charge_enabled'=>'0','description'=>"Disabled $locale"] + $post] as $fields) {
+                $this->postFinance("/treatment/$id/update",$fields)->assertRedirect();
+                $saved = $this->stockEvidence($probe);
+                self::assertSame($fields['description'],$saved['treatments'][0]['treatment_description'],(string) session()->getFlashdata('error'));
+                $expected = $before;
+                $expected['treatments'][0] = $saved['treatments'][0];
+                // Normal treatment sync refreshes the catalog label and modification metadata.
+                self::assertSame($saved['treatments'][0]['treatment_name'],$saved['clinical_procedures'][0]['procedure_name']);
+                self::assertSame($this->actor,(int) $saved['clinical_procedures'][0]['updated_by']);
+                foreach (['procedure_name','tooth_numbers','updated_by','updated_at'] as $field) {
+                    $expected['clinical_procedures'][0][$field] = $saved['clinical_procedures'][0][$field];
+                }
+                self::assertSame($expected,$saved);
+            }
             $forged = ['description'=>'Must roll back','charge_enabled'=>'1','charge_quantity'=>'1',
                 'charge_unit_price'=>'20','charge_currency'=>'ILS'] + $post;
             $this->postFinance("/treatment/$id/update",$forged)->assertRedirect();
+            self::assertStringContainsString('already invoiced',(string) session()->getFlashdata('error'));
             self::assertSame($saved,$this->stockEvidence($probe));
         }
+        $probe->close();
+    }
+
+    public function testOpenTreatmentChargeEditRepeatAndVoid(): void
+    {
+        $this->grantClinicalEdit();
+        [$id,$line] = $this->chargeFixture('completed',null,true);
+        $probe = \Config\Database::connect('tests',false);
+        $before = $this->stockEvidence($probe);
+        foreach (['en'=>'edit','ar'=>'repeat','en-void'=>'void'] as $language=>$mode) {
+            $locale = substr($language,0,2);
+            $this->login($locale);
+            service('language')->setLocale($locale);
+            $html = $this->withSession(session()->get())->get("/treatment/$id/edit")->getBody();
+            self::assertStringContainsString('name="charge_enabled"', $html);
+            $post = $this->serializedTreatment($html,$locale,$mode,[
+                'description'=>"Unrelated description $locale",'patient_id'=>$this->patient,
+                'treatment_type'=>'comprehensive_oral_evaluation','start_date'=>date('Y-m-d'),'estimated_duration'=>30,
+                'charge_enabled'=>$mode === 'void' ? '0' : '1','charge_quantity'=>'1','charge_status'=>'completed',
+                'charge_unit_price'=>'42','charge_currency'=>'ILS','charge_procedure_name'=>'Synthetic charge',
+            ]);
+            $this->postFinance("/treatment/$id/update",$post)->assertRedirect();
+            $saved = $this->stockEvidence($probe);
+            self::assertSame($post['description'],$saved['treatments'][0]['treatment_description'],(string) session()->getFlashdata('error'));
+            $current = $saved['clinical_charge_lines'][1];
+            self::assertSame($line,(int) $current['id']);
+            self::assertNull($current['finance_id']);
+            self::assertSame('42.00',$current['net_production_amount']);
+            self::assertSame($mode === 'void' ? 'voided' : 'completed',$current['status']);
+            if ($mode !== 'edit') {
+                $allowed = array_flip(['updated_at','status','voided_by','voided_at']);
+                self::assertSame(array_diff_key($previous,$allowed),array_diff_key($current,$allowed));
+            }
+            $previous = $current;
+            $before['clinical_charge_lines'][1] = $current;
+            $before['treatments'][0] = $saved['treatments'][0];
+            self::assertSame($line,(int) $saved['clinical_procedures'][0]['clinical_charge_line_id']);
+            foreach (['procedure_name','tooth_numbers','updated_by','updated_at'] as $field) {
+                $before['clinical_procedures'][0][$field] = $saved['clinical_procedures'][0][$field];
+            }
+            self::assertSame($before,$saved);
+        }
+        $probe->close();
+    }
+
+    public function testTreatmentChargeIdentityAndReadbackRollback(): void
+    {
+        $this->grantClinicalEdit();
+        [$id,$line] = $this->chargeFixture('completed',null,false);
+        $db = $this->db;
+        $probe = \Config\Database::connect('tests',false);
+        $post = ['description'=>'Must roll back','patient_id'=>$this->patient,
+            'treatment_type'=>'comprehensive_oral_evaluation','start_date'=>date('Y-m-d'),'estimated_duration'=>30,
+            'charge_quantity'=>'1','charge_unit_price'=>'42','charge_currency'=>'ILS'];
+        foreach (['before','after'] as $when) {
+            $db->table('clinical_charge_lines')->where('id',$line)->update(['source_entity_id'=>$when === 'before' ? null : $id]);
+            $before = $this->stockEvidence($probe);
+            foreach (['0','1'] as $enabled) {
+                $hit = false;
+                $listener = static function ($query) use (&$hit,$db,$line,$when) {
+                    if ($when === 'after' && !$hit && preg_match('/^UPDATE .?clinical_charge_lines/i',(string) $query)) {
+                        $hit = true;
+                        $db->table('clinical_charge_lines')->where('id',$line)->update(['source_entity_id'=>null]);
+                    }
+                };
+                \CodeIgniter\Events\Events::on('DBQuery',$listener);
+                try {
+                    $this->postFinance("/treatment/$id/update",['charge_enabled'=>$enabled] + $post)->assertRedirect();
+                } finally {
+                    \CodeIgniter\Events\Events::removeListener('DBQuery',$listener);
+                }
+                self::assertSame($when === 'after',$hit);
+                self::assertSame($before,$this->stockEvidence($probe));
+            }
+        }
+        $probe->close();
+    }
+
+    public function testTreatmentChargeClaimBarriers(): void
+    {
+        $this->grantClinicalEdit();
+        [$invoice] = $this->siblingPayouts();
+        [$id,$line,$manual] = $this->chargeFixture('completed',null,false);
+        $db = $this->db;
+        $probe = \Config\Database::connect('tests',false);
+        $billing = \Config\Database::connect('tests',false);
+        $service = new \App\Services\ClinicalChargeLineService(new \App\Models\ClinicalChargeLineModel($billing));
+        $selection = fn() => $service->prepareInvoiceSelection($this->clinic,$this->patient,[$manual,$line])['rows'];
+        $claim = fn($rows) => $service->markInvoiced($this->clinic,[$manual,$line],(int) $invoice['id'],$rows);
+        $stale = $selection();
+        self::assertCount(2,$stale);
+        $before = $this->stockEvidence($probe);
+        self::assertNotSame($db->connID,$billing->connID);
+        self::assertNotSame($probe->connID,$billing->connID);
+        $post = ['description'=>'Changed after preparation','patient_id'=>$this->patient,
+            'treatment_type'=>'comprehensive_oral_evaluation','start_date'=>date('Y-m-d'),'estimated_duration'=>30,
+            'charge_enabled'=>'1','charge_quantity'=>'1','charge_unit_price'=>'42','charge_currency'=>'ILS'];
+        $route = "/treatment/$id/update";
+
+        // Billing holds both rows while the routed edit reaches its NOWAIT lock.
+        self::assertTrue($billing->transBegin());
+        try {
+            self::assertTrue($claim($stale));
+            $this->postFinance($route,$post)->assertRedirect();
+            self::assertSame($before,$this->stockEvidence($probe));
+        } finally {
+            $billing->transRollback();
+            $db->resetTransStatus();
+        }
+        self::assertSame($before,$this->stockEvidence($probe));
+
+        // Pause the edit immediately after its charge lock, before the update.
+        $blocked = null;
+        $listener = static function ($query) use (&$blocked,$billing,$claim,$stale) {
+            if ($blocked !== null || !preg_match('/SELECT .* FROM .?clinical_charge_lines.? WHERE .*source_entity_type.*LIMIT 1 FOR UPDATE NOWAIT/is',(string) $query)) {
+                return;
+            }
+            $blocked = false;
+            $billing->transBegin();
+            try {
+                $blocked = !$claim($stale) && (int) $billing->error()['code'] === 1205;
+            } finally {
+                $billing->transRollback();
+                $billing->resetTransStatus();
+            }
+        };
+        \CodeIgniter\Events\Events::on('DBQuery',$listener);
+        try {
+            $this->postFinance($route,$post)->assertRedirect();
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery',$listener);
+        }
+        self::assertTrue($blocked);
+        $edited = $this->stockEvidence($probe);
+        self::assertSame('42.00',$edited['clinical_charge_lines'][1]['unit_price']);
+        self::assertSame($line,(int) $edited['clinical_procedures'][0]['clinical_charge_line_id']);
+        self::assertTrue($billing->transBegin());
+        self::assertFalse($claim($stale));
+        self::assertTrue($billing->transRollback());
+        self::assertSame($edited,$this->stockEvidence($probe));
+        // Establish a pre-claim consistent read on the treatment connection.
+        self::assertTrue($db->transBegin());
+        $treatment = $db->table('treatments')->where('id',$id)->get()->getRowArray();
+        $editor = new \App\Services\ClinicalChargeLineService(new \App\Models\ClinicalChargeLineModel($db));
+        self::assertNull($editor->getActiveForTreatment($this->clinic,$id)['finance_id']);
+        $fresh = $selection();
+        self::assertTrue($billing->transBegin());
+        self::assertTrue($claim($fresh));
+        self::assertTrue($billing->transCommit());
+        $billed = $this->stockEvidence($probe);
+        try {
+            self::assertSame(['success'=>true,'line'=>null],
+                $editor->syncTreatmentChargeLine($this->clinic,$treatment,[],$this->actor));
+        } catch (\RuntimeException $e) {
+            // MariaDB can reject a locking read after a consistent read with ER_CHECKREAD.
+            self::assertSame(1020,(int) $db->error()['code']);
+            self::assertSame('Could not lock treatment charge.',$e->getMessage());
+        } finally {
+            $db->transRollback();
+            $db->resetTransStatus();
+        }
+        self::assertSame($billed,$this->stockEvidence($probe));
+        self::assertSame(['success'=>true,'line'=>null],
+            $editor->syncTreatmentChargeLine($this->clinic,$treatment,[],$this->actor));
+        $result = $editor->syncTreatmentChargeLine($this->clinic,$treatment,$post,$this->actor);
+        self::assertFalse($result['success']);
+        self::assertStringContainsString('already invoiced',$result['message']);
+        foreach ([1,2] as $index) {
+            $row = $billed['clinical_charge_lines'][$index];
+            self::assertSame($invoice['id'],$row['finance_id']);
+            self::assertSame('invoiced',$row['status']);
+            foreach (['finance_id','status','updated_at'] as $key) {
+                $edited['clinical_charge_lines'][$index][$key] = $row[$key];
+            }
+        }
+        self::assertSame($edited,$billed);
+        self::assertTrue($billing->transBegin());
+        self::assertFalse($claim($fresh));
+        self::assertTrue($billing->transRollback());
+        $this->postFinance($route,['description'=>'Must roll back'] + $post)->assertRedirect();
+        self::assertSame($billed,$this->stockEvidence($probe));
+        $billing->close();
+        $probe->close();
     }
 
     public function testLegacyTreatmentPatientFollowsBilledAndUsageEvidence(): void

@@ -13,10 +13,9 @@ $typeKey=(string)($treatment['treatment_type']??'');
 $typeLabel = \App\Libraries\TreatmentCatalog::displayName($typeKey);
 $chargeLine = $charge_line ?? null;
 $chargeLineId = (int) ($chargeLine['id'] ?? 0);
-$chargeLineStatus = (string) ($chargeLine['status'] ?? '');
 $chargeLineAmount = (float) ($chargeLine['net_production_amount'] ?? 0);
 $chargeLineCurrency = (string) ($chargeLine['currency'] ?? 'ILS');
-$chargeLineIsOpen = $chargeLineId > 0 && !in_array($chargeLineStatus, ['invoiced', 'voided'], true);
+$chargeLineIsOpen = $chargeLineId > 0 && \App\Models\ClinicalChargeLineModel::isOpen($chargeLine);
 $treatmentReturnTarget = 'treatment/' . (int) ($treatment['id'] ?? 0);
 $billThisTreatmentUrl = $chargeLineIsOpen && !empty($treatment['patient_id'])
     ? workflow_context_url('finance/create?patient_id=' . (int) $treatment['patient_id'] . '&transaction_type=invoice&clinical_charge_line_ids[]=' . $chargeLineId, $treatmentReturnTarget)
