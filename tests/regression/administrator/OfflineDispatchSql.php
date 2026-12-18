@@ -230,6 +230,15 @@ final class OfflineDispatchSql extends CIUnitTestCase
         ]));
         $foreign = (int) $db->insertID();
         self::assertGreaterThan(1, $foreign);
+        self::assertTrue($db->table('patients')->insert([
+            'clinic_id' => 1, 'patient_id' => 'OfflineOther', 'first_name' => 'Other', 'last_name' => 'Fixture',
+            'gender' => 'other', 'status' => 'active', 'created_by' => $actor,
+        ]));
+        $other = (int) $db->insertID();
+        self::assertNotSame($patient, $other);
+        self::assertTrue($db->table('patient_whatsapp')->insert([
+            'clinic_id' => 1, 'patient_id' => $other, 'bsuid' => 'offline_other',
+        ]));
         $invoiceNote = static function (int $invoice, string $generation) use ($workflow, $actor, $db, $foreign, $dispatcher): array {
             $result = $workflow->queueInvoicePaymentReminder(1, $invoice, $actor, $generation);
             self::assertSame(1, $result['result']['pending'] ?? $result['reason'] ?? null);
@@ -278,11 +287,31 @@ final class OfflineDispatchSql extends CIUnitTestCase
             $snapshot = $history();
             $dispatch($queued, 'rejected', 'INVOICE_REMINDER_STALE_OR_INVALID');
             if ($scenario === 'partial') {
+                $wrong = $invoiceNote($invoice, 'wrong-patient');
+                $wrong['recipient_id'] = $other;
+                self::assertTrue($db->table('notifications')->where('id', $wrong['id'])->update(['recipient_id' => $other]));
+                $dispatch($wrong, 'rejected', 'INVOICE_REMINDER_STALE_OR_INVALID');
+
+                $mixed = $invoiceNote($invoice, 'obsolete-component');
+                $body = json_decode($mixed['payload_json'], true, flags: JSON_THROW_ON_ERROR);
+                $old = json_decode($queued['payload_json'], true, flags: JSON_THROW_ON_ERROR);
+                self::assertNotSame($old['template_vars']['amount'], $body['template_vars']['amount']);
+                $body['template_components'][0]['parameters'][0]['text'] = $old['template_vars']['amount'];
+                $mixed['payload_json'] = json_encode($body, JSON_THROW_ON_ERROR);
+                self::assertTrue($db->table('notifications')->where('id', $mixed['id'])->update(['payload_json' => $mixed['payload_json']]));
+                $dispatch($mixed, 'rejected', 'INVOICE_REMINDER_STALE_OR_INVALID');
+
                 $current = $invoiceNote($invoice, 'after');
                 $payload = json_decode($current['payload_json'], true, flags: JSON_THROW_ON_ERROR);
                 self::assertSame((new App\Services\InvoiceReminderFormatter($db))->formatAmount(1, 60), $payload['template_vars']['amount']);
                 self::assertSame($payload['template_vars']['amount'], $payload['template_components'][0]['parameters'][0]['text']);
                 $dispatch($current, 'sent', null, $recipient);
+                $format = new App\Services\InvoiceReminderFormatter($db);
+                self::assertSame([['type' => 'body', 'parameters' => [
+                    ['type' => 'text', 'text' => $format->formatAmount(1, 60)],
+                    ['type' => 'text', 'text' => $format->formatDueDate(1, $appointment['appointment_date'])],
+                    ['type' => 'text', 'text' => 'QA-partial'],
+                ]]], end(RecordingTransport::$calls)[4]);
             }
             self::assertSame($snapshot, $history());
         }
@@ -425,13 +454,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
         self::assertSame($terminal, $ledger($current));
 
         // A different, resolvable patient must never receive the appointment confirmation.
-        self::assertTrue($db->table('patients')->insert([
-            'clinic_id' => 1, 'patient_id' => 'OfflineOther', 'first_name' => 'Other', 'last_name' => 'Fixture',
-            'gender' => 'other', 'status' => 'active', 'created_by' => $actor,
-        ]));
-        $other = (int) $db->insertID();
-        self::assertNotSame($patient, $other);
-        self::assertTrue($db->table('patient_whatsapp')->insert(['clinic_id' => 1, 'patient_id' => $other] + $address(18)));
+        self::assertTrue($db->table('patient_whatsapp')->where(['clinic_id' => 1, 'patient_id' => $other])->update($address(18)));
         self::assertFalse($stops->blocksRecipient(1, $other, $address(18)));
         $amend(18);
         $current = $queue(18);

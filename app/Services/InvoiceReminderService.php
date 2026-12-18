@@ -93,10 +93,10 @@ final class InvoiceReminderService
             || round((float) $finance['balance_due'], 2) <= 0
             || ($note['recipient_type'] ?? '') !== 'patient'
             || (int) ($note['recipient_id'] ?? 0) !== (int) ($finance['patient_id'] ?? 0)) { return false; }
-        $patient = $this->query('SELECT id FROM ' . $this->table('patients') . ' WHERE id = ? AND clinic_id = ?', [(int) $finance['patient_id'], $clinicId])->getRowArray();
+        $patient = $this->query('SELECT id, first_name, last_name FROM ' . $this->table('patients') . ' WHERE id = ? AND clinic_id = ?', [(int) $finance['patient_id'], $clinicId])->getRowArray();
         if (!$patient) { return false; }
-        $vars = $this->payload($note)['template_vars'] ?? null;
-        if (!is_array($vars)) { return false; }
+        $payload = $this->payload($note);
+        if (($payload['workflow_trigger'] ?? null) !== 'payment_reminder') { return false; }
         try {
             $formatter = new InvoiceReminderFormatter($this->db);
             $expectedAmount = $formatter->formatAmount($clinicId, (float) $finance['balance_due']);
@@ -104,9 +104,22 @@ final class InvoiceReminderService
         } catch (\Throwable $e) {
             return false;
         }
-        return ($vars['amount'] ?? null) === $expectedAmount
-            && ($vars['due_date'] ?? null) === $expectedDueDate
-            && ($vars['invoice_number'] ?? null) === (string) ($finance['transaction_id'] ?? ('INV-' . $finance['id']));
+        $clinicVars = ['clinic_name' => '', 'clinic_phone' => '', 'clinic_address' => ''];
+        $rows = $this->db->table('settings')->select('setting_key, setting_value')
+            ->where('clinic_id', $clinicId)->whereIn('setting_key', array_keys($clinicVars))->get()->getResultArray();
+        foreach ($rows as $row) {
+            $clinicVars[$row['setting_key']] = trim((string) $row['setting_value']);
+        }
+        if ($clinicVars['clinic_name'] === '') {
+            $clinicVars['clinic_name'] = trim((string) $this->db->table('clinics')->where('id', $clinicId)->get()->getRow('name'));
+        }
+        $config = (new WhatsAppTemplateRegistryService())->getGlobalTriggerTemplates()['payment_reminder'] ?? [];
+        return WorkflowTemplatePayload::matches($payload, $config, [
+            'patient_name' => trim($patient['first_name'] . ' ' . $patient['last_name']),
+            'amount' => $expectedAmount,
+            'due_date' => $expectedDueDate,
+            'invoice_number' => (string) ($finance['transaction_id'] ?? ('INV-' . $finance['id'])),
+        ] + $clinicVars);
     }
     /** Returns the exact claimed current row, or false. Caller must not own a transaction. */
     public function claim(array $discovered, int $clinicId, string $dispatcherId, string $channelType, int $staleMinutes): array|false
