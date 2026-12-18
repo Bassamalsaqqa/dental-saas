@@ -4,7 +4,6 @@ namespace App\Controllers\ControlPlane;
 
 use App\Controllers\BaseController;
 use App\Models\ClinicModel;
-use App\Models\ClinicSubscriptionModel;
 use App\Models\PlanModel;
 use App\Models\PlanRequestModel;
 use App\Services\ControlPlaneAuditService;
@@ -37,6 +36,9 @@ class PlanRequests extends BaseController
      */
     public function index()
     {
+        if (session()->get('global_mode') !== true) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
         $this->auditService->logEvent('surface_get', [
             'route' => '/controlplane/plan-requests',
         ]);
@@ -97,61 +99,41 @@ class PlanRequests extends BaseController
      */
     public function store()
     {
-        $request = service('request');
-        $post = $request ? $request->getPost() : [];
-
-        $planRequestModel = (new PlanRequestModel())->withoutTenantScope();
-        $clinicId = (int) ($post['clinic_id'] ?? 0);
-        $requestedPlanId = (int) ($post['requested_plan_id'] ?? 0);
-        $duration = $post['requested_duration'] ?? 'monthly';
-
-        $subscriptionModel = (new ClinicSubscriptionModel())->withoutTenantScope();
-        $current = $subscriptionModel->getNormalizedSubscription($clinicId);
-
-        $planRequestModel->insert([
-            'clinic_id' => $clinicId,
-            'current_plan_id' => $current['plan_id'] ?? null,
-            'requested_plan_id' => $requestedPlanId,
-            'requested_duration' => in_array($duration, ['monthly', 'yearly', 'lifetime'], true) ? $duration : 'monthly',
-            'status' => 'pending',
-            'requested_by' => session()->get('user_id') ?? null,
-        ]);
-
-        $this->auditService->logEvent('plan_request_create', [
-            'route' => '/controlplane/plan-requests',
-            'method' => 'POST',
-            'metadata' => ['clinic_id' => $clinicId, 'requested_plan_id' => $requestedPlanId],
-        ]);
-
-        return redirect()->to(base_url('controlplane/plans'))->with('success', 'Plan request created.');
+        return $this->outcome($this->subscriptionService->createPlanRequest(
+            $this->request->getPost('clinic_id'),
+            $this->request->getPost('requested_plan_id'),
+            $this->request->getPost('requested_duration') ?? 'monthly'
+        ));
     }
 
-    /**
-     * POST /controlplane/plan-requests/{id}/approve
-     */
     public function approve(int $id)
     {
-        $expectedPlanId = $this->request->getPost('expected_requested_plan_id') !== null && $this->request->getPost('expected_requested_plan_id') !== ''
-            ? (int) $this->request->getPost('expected_requested_plan_id')
-            : null;
-        $expectedDuration = $this->request->getPost('expected_requested_duration') !== null && $this->request->getPost('expected_requested_duration') !== ''
-            ? (string) $this->request->getPost('expected_requested_duration')
-            : null;
-        $actorUserId = (int) (session()->get('user_id') ?? 0);
-
-        $result = $this->subscriptionService->approvePlanRequest(
+        $duration = $this->request->getPost('expected_requested_duration');
+        return $this->outcome($this->subscriptionService->approvePlanRequest(
             $id,
-            $actorUserId,
-            $expectedPlanId,
-            $expectedDuration,
+            ControlPlaneSubscriptionService::positiveId(session()->get('user_id')),
+            ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_requested_plan_id')),
+            is_string($duration) ? $duration : null,
             '/controlplane/plan-requests/' . $id . '/approve'
+        ));
+    }
+
+    public function reject(int $id)
+    {
+        return $this->outcome($this->subscriptionService->rejectPlanRequest($id, $this->request->getPost('decision_reason')));
+    }
+
+    public function delete(int $id)
+    {
+        return $this->outcome($this->subscriptionService->deletePlanRequest($id), 'controlplane/plan-requests');
+    }
+
+    private function outcome(array $result, string $path = 'controlplane/plans')
+    {
+        return redirect()->to(base_url($path))->with(
+            $result['success'] ? 'success' : 'error',
+            $this->formatLocalizedMessage($result['code'], lang('UI.subscriptionCode_system_error'))
         );
-
-        if (!$result['success']) {
-            return redirect()->to(base_url('controlplane/plans'))->with('error', $this->formatLocalizedMessage($result['code'], 'Failed to approve plan request.'));
-        }
-
-        return redirect()->to(base_url('controlplane/plans'))->with('success', $this->formatLocalizedMessage('plan_request_approved', 'Plan request approved.'));
     }
 
     private function formatLocalizedMessage(string $code, string $defaultFallback): string
@@ -160,65 +142,5 @@ class PlanRequests extends BaseController
         $locale = $this->request ? $this->request->getLocale() : (service('request') ? service('request')->getLocale() : null);
         $translated = lang($langKey, [], $locale);
         return ($translated !== $langKey && !empty($translated)) ? $translated : $defaultFallback;
-    }
-
-    /**
-     * POST /controlplane/plan-requests/{id}/reject
-     */
-    public function reject(int $id)
-    {
-        $planRequestModel = (new PlanRequestModel())->withoutTenantScope();
-        $request = $planRequestModel->find($id);
-        if (!$request || ($request['status'] ?? '') !== 'pending') {
-            return redirect()->to(base_url('controlplane/plans'))->with('error', 'Request not found or already handled.');
-        }
-
-        $reason = trim((string) $this->request->getPost('decision_reason'));
-
-        $planRequestModel->update($id, [
-            'status' => 'rejected',
-            'reviewed_by' => session()->get('user_id') ?? null,
-            'reviewed_at' => date('Y-m-d H:i:s'),
-            'decision_reason' => $reason !== '' ? $reason : null,
-        ]);
-
-        $this->auditService->logEvent('plan_request_reject', [
-            'route' => '/controlplane/plan-requests/' . $id . '/reject',
-            'method' => 'POST',
-            'metadata' => ['request_id' => $id, 'clinic_id' => $request['clinic_id']],
-        ]);
-
-        return redirect()->to(base_url('controlplane/plans'))->with('success', 'Plan request rejected.');
-    }
-
-    /**
-     * POST /controlplane/plan-requests/{id}/delete
-     */
-    public function delete(int $id)
-    {
-        $planRequestModel = (new PlanRequestModel())->withoutTenantScope();
-        $request = $planRequestModel->find($id);
-        if (!$request) {
-            return redirect()->to(base_url('controlplane/plan-requests'))->with('error', 'Request not found.');
-        }
-
-        if (($request['status'] ?? '') === 'pending') {
-            return redirect()->to(base_url('controlplane/plan-requests'))->with('error', 'Cannot delete a pending request. Approve or reject it first.');
-        }
-
-        $planRequestModel->delete($id);
-
-        $this->auditService->logEvent('plan_request_delete', [
-            'route' => '/controlplane/plan-requests/' . $id . '/delete',
-            'method' => 'POST',
-            'metadata' => ['request_id' => $id, 'clinic_id' => $request['clinic_id'] ?? null],
-        ]);
-
-        return redirect()->to(base_url('controlplane/plan-requests'))->with('success', 'Plan request deleted.');
-    }
-
-    private function resolveEndAt(string $duration, ?string $startAt): string|false|null
-    {
-        return ClinicSubscriptionModel::resolveEndAt($duration, $startAt);
     }
 }

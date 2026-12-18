@@ -101,7 +101,7 @@
 <?= esc($row['requested_plan_name']??lang('ActivityLog.notAvailable')) ?>
 </strong>
 <small>
-<?= esc(lang('Studio.platformFromPlan')) ?>: <?= esc($row['current_plan_name']??lang('ActivityLog.notAvailable')) ?> · <?= esc(lang('Studio.'.(($row['requested_duration']??'monthly')==='yearly'?'yearly':'monthly'))) ?>
+<?= esc(lang('Studio.platformFromPlan')) ?>: <?= esc($row['current_plan_name']??lang('ActivityLog.notAvailable')) ?> · <?= esc(lang('Studio.'.(in_array($row['requested_duration']??null,['yearly','lifetime'],true)?$row['requested_duration']:'monthly'))) ?>
 </small>
 </td>
 <td>
@@ -150,7 +150,7 @@
 <label for="request-reason-<?= (int)$row['id'] ?>">
 <?= esc(lang('Studio.platformDecisionReason')) ?>
 </label>
-<textarea id="request-reason-<?= (int)$row['id'] ?>" name="decision_reason" required rows="3">
+<textarea id="request-reason-<?= (int)$row['id'] ?>" name="decision_reason" maxlength="255" required rows="3">
 </textarea>
 </div>
 <button class="button destructive" type="submit">
@@ -246,7 +246,7 @@
 </form>
 </dialog>
 <script id="platform-requests-config" type="application/json">
-<?= json_encode(['rows'=>array_map(static fn($row)=>array_intersect_key($row,array_flip(['id','clinic_name','current_plan_name','requested_plan_name','requested_duration','created_at','status','decision_reason'])),$planRequests),'labels'=>['clinic'=>lang('Studio.platformClinic'),'current_plan_name'=>lang('Studio.platformFromPlan'),'requested_plan_name'=>lang('Studio.platformTargetPlan'),'requested_duration'=>lang('Studio.platformDuration'),'created_at'=>lang('Studio.platformRequestedAt'),'status'=>lang('Studio.status'),'decision_reason'=>lang('Studio.platformDecisionReason')],'status'=>array_combine(['pending','approved','rejected'],array_map($requestStatus,['pending','approved','rejected'])),'monthly'=>lang('Studio.monthly'),'yearly'=>lang('Studio.yearly'),'approve'=>lang('Studio.platformApproveRequest'),'approveHelp'=>lang('Studio.platformApproveHelp'),'delete'=>lang('Studio.platformDeleteRequest'),'deleteHelp'=>lang('Studio.platformDeleteHelp')],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?>
+<?= json_encode(['rows'=>array_map(static fn($row)=>array_intersect_key($row,array_flip(['id','clinic_name','current_plan_name','requested_plan_name','requested_duration','created_at','status','decision_reason'])),$planRequests),'labels'=>['clinic'=>lang('Studio.platformClinic'),'current_plan_name'=>lang('Studio.platformFromPlan'),'requested_plan_name'=>lang('Studio.platformTargetPlan'),'requested_duration'=>lang('Studio.platformDuration'),'created_at'=>lang('Studio.platformRequestedAt'),'status'=>lang('Studio.status'),'decision_reason'=>lang('Studio.platformDecisionReason')],'status'=>array_combine(['pending','approved','rejected'],array_map($requestStatus,['pending','approved','rejected'])),'monthly'=>lang('Studio.monthly'),'yearly'=>lang('Studio.yearly'),'lifetime'=>lang('Studio.lifetime'),'approve'=>lang('Studio.platformApproveRequest'),'approveHelp'=>lang('Studio.platformApproveHelp'),'delete'=>lang('Studio.platformDeleteRequest'),'deleteHelp'=>lang('Studio.platformDeleteHelp')],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?>
 </script>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>

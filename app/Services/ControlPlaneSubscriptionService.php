@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\Libraries\ApiRuntimeContext;
 use App\Models\ClinicModel;
 use App\Models\ClinicSubscriptionModel;
 use App\Models\ControlPlaneAuditModel;
+use App\Models\PlanAuditModel;
 use App\Models\PlanModel;
 use App\Models\PlanRequestModel;
 use CodeIgniter\Database\ConnectionInterface;
@@ -566,38 +568,8 @@ class ControlPlaneSubscriptionService
             return ['success' => false, 'code' => 'missing_concurrency_token'];
         }
 
-        $initialReq = $this->planRequestModel->find($requestId);
-        if (!$initialReq || ($initialReq['status'] ?? '') !== 'pending') {
-            return ['success' => false, 'code' => 'not_found'];
-        }
-
-        if ($this->db->transDepth !== 0) {
-            log_message('error', 'approvePlanRequest rejected: caller has active transaction.');
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'error' => 'TRANSACTION_FAILED: Subscription workflow requires an independent transaction.',
-            ];
-        }
-
-        if (!$this->db->transBegin()) {
-            log_message('error', 'approvePlanRequest failed: could not begin transaction.');
-            return [
-                'success' => false,
-                'code' => 'system_error',
-                'error' => 'TRANSACTION_FAILED: Could not begin transaction.',
-            ];
-        }
-
-        try {
-            $lockedReq = $this->db->query(
-                'SELECT id, status, clinic_id, requested_plan_id, requested_duration, updated_at FROM plan_requests WHERE id = ? FOR UPDATE',
-                [$requestId]
-            )->getRowArray();
-
-            if (!$lockedReq || ($lockedReq['status'] ?? '') !== 'pending') {
-                throw new \RuntimeException('REQUEST_NOT_PENDING: Plan request was already processed.');
-            }
+        return $this->requestTransaction($actorUserId, true, function () use ($requestId, $actorUserId, $expectedPlanId, $expectedDuration, $route) {
+            $lockedReq = $this->lockRequest($requestId, ['pending']);
 
             if ((int) $lockedReq['requested_plan_id'] !== $expectedPlanId) {
                 throw new \RuntimeException('STALE_STATE: Plan request plan changed concurrently.');
@@ -606,31 +578,14 @@ class ControlPlaneSubscriptionService
                 throw new \RuntimeException('STALE_STATE: Plan request duration changed concurrently.');
             }
 
-            // Re-validate requested plan under lock
-            $lockedPlan = $this->db->query(
-                'SELECT id, status FROM plans WHERE id = ? FOR UPDATE',
-                [(int) $lockedReq['requested_plan_id']]
-            )->getRowArray();
-
-            if (!$lockedPlan || ($lockedPlan['status'] ?? '') !== 'active') {
-                throw new \RuntimeException('INVALID_PLAN: Requested plan is no longer active.');
-            }
-
-            $duration = (string) ($lockedReq['requested_duration'] ?? 'monthly');
-            if (!in_array($duration, ['monthly', 'yearly', 'lifetime'], true)) {
-                throw new \RuntimeException('INVALID_DURATION: Invalid requested duration.');
-            }
+            $duration = $lockedReq['requested_duration'];
+            $clinicId = (int) $lockedReq['clinic_id'];
+            $this->lockRequestTarget($expectedPlanId, $clinicId, $duration);
 
             $startAt = ClinicSubscriptionModel::nowUtc();
             $endAt = ClinicSubscriptionModel::resolveEndAt($duration, $startAt);
             if ($endAt === false) {
                 throw new \RuntimeException('INVALID_DURATION: Failed to resolve end date.');
-            }
-
-            $clinicId = (int) $lockedReq['clinic_id'];
-            $clinicRow = $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
-            if (!$clinicRow) {
-                throw new \RuntimeException('CLINIC_NOT_FOUND: Clinic not found.');
             }
 
             $activeSubs = $this->db->query(
@@ -645,7 +600,7 @@ class ControlPlaneSubscriptionService
                     'end_at' => $startAt,
                     'canceled_reason' => 'plan_change',
                 ]);
-                if ($canceled === false) {
+                if (!$canceled || $this->db->affectedRows() !== 1) {
                     throw new \RuntimeException('SUBSCRIPTION_UPDATE_FAILED: Failed to cancel existing subscription.');
                 }
             }
@@ -657,16 +612,16 @@ class ControlPlaneSubscriptionService
                 'start_at' => $startAt,
                 'end_at' => $endAt,
             ]);
-            if (!$newSubId) {
+            if (!$newSubId || $this->db->affectedRows() !== 1) {
                 throw new \RuntimeException('SUBSCRIPTION_INSERT_FAILED: Failed to insert approved subscription.');
             }
 
-            $reqUpdated = $this->planRequestModel->update($requestId, [
+            $reqUpdated = $this->planRequestModel->where('status', 'pending')->update($requestId, [
                 'status' => 'approved',
                 'reviewed_by' => $actorUserId,
                 'reviewed_at' => $startAt,
             ]);
-            if ($reqUpdated === false) {
+            if (!$reqUpdated || $this->db->affectedRows() !== 1) {
                 throw new \RuntimeException('REQUEST_UPDATE_FAILED: Failed to update plan request status.');
             }
 
@@ -684,30 +639,197 @@ class ControlPlaneSubscriptionService
                 throw new \RuntimeException('AUDIT_LOG_FAILED: Failed to record approval audit.');
             }
 
+            return ['success' => true, 'code' => 'plan_request_approved', 'subscription_id' => (int) $newSubId];
+        });
+    }
+
+    public static function positiveId(mixed $value): int
+    {
+        if (!is_int($value) && !is_string($value)) {
+            return 0;
+        }
+        $id = (int) $value;
+        return $id > 0 && (string) $id === (string) $value ? $id : 0;
+    }
+
+    public function createPlanRequest(mixed $clinic, mixed $plan, mixed $duration): array
+    {
+        return $this->queueRequest(true, self::positiveId($clinic), self::positiveId($plan), $duration, null);
+    }
+
+    public function requestTenantPlan(mixed $plan, mixed $duration, mixed $reason): array
+    {
+        $clinic = self::positiveId(session()->get('active_clinic_id'));
+        return $this->queueRequest(false, $clinic, self::positiveId($plan), $duration, $reason);
+    }
+
+    private function queueRequest(bool $global, int $clinic, int $plan, mixed $duration, mixed $reason): array
+    {
+        $actor = self::positiveId(session()->get('user_id'));
+        return $this->requestTransaction($actor, $global, function () use ($global, $clinic, $plan, $duration, $reason, $actor) {
+            $this->lockRequestTarget($plan, $clinic, $duration);
+            $subscriptions = $global ? $this->subscriptionModel : new ClinicSubscriptionModel($this->db);
+            $current = $subscriptions->getCurrentSubscription($clinic);
+            if (!$global && !ClinicSubscriptionModel::evaluateStanding($current)['is_valid']) {
+                throw new \RuntimeException('NO_ACTIVE_SUBSCRIPTION');
+            }
+            $requests = $global ? $this->planRequestModel : new PlanRequestModel($this->db);
+            $id = $requests->insert([
+                'clinic_id' => $clinic, 'current_plan_id' => $current['plan_id'] ?? null,
+                'requested_plan_id' => $plan, 'requested_duration' => $duration,
+                'status' => 'pending', 'requested_by' => $actor,
+            ]);
+            if (!$id || $this->db->affectedRows() !== 1) {
+                throw new \RuntimeException('REQUEST_INSERT_FAILED');
+            }
+            $metadata = ['request_id' => (int) $id, 'clinic_id' => $clinic, 'requested_plan_id' => $plan, 'duration' => $duration];
+            if ($global) {
+                $this->auditRequest('create', $actor, $metadata);
+            } else {
+                if ($reason !== null && !is_string($reason)) {
+                    throw new \RuntimeException('INVALID_REASON');
+                }
+                $metadata['reason'] = trim($reason ?? '');
+                $audit = (new PlanAuditModel($this->db))->insert([
+                    'clinic_id' => $clinic, 'actor_user_id' => $actor, 'action_key' => 'plan_request',
+                    'reason_code' => 'PLAN_REQUEST', 'created_at' => ClinicSubscriptionModel::nowUtc(),
+                    'meta_json' => json_encode($metadata, JSON_THROW_ON_ERROR),
+                ]);
+                if (!$audit || $this->db->affectedRows() !== 1) {
+                    throw new \RuntimeException('AUDIT_LOG_FAILED');
+                }
+            }
+            return ['success' => true, 'code' => 'plan_request_created', 'request_id' => (int) $id];
+        });
+    }
+
+    public function rejectPlanRequest(int $id, mixed $reason): array
+    {
+        $actor = self::positiveId(session()->get('user_id'));
+        return $this->requestTransaction($actor, true, function () use ($id, $actor, $reason) {
+            if (!is_string($reason) || trim($reason) === '' || mb_strlen(trim($reason)) > 255) {
+                throw new \RuntimeException('INVALID_DECISION_REASON');
+            }
+            $request = $this->lockRequest($id, ['pending']);
+            if (!$this->planRequestModel->where('status', 'pending')->update($id, [
+                'status' => 'rejected', 'reviewed_by' => $actor,
+                'reviewed_at' => ClinicSubscriptionModel::nowUtc(), 'decision_reason' => trim($reason),
+            ]) || $this->db->affectedRows() !== 1) {
+                throw new \RuntimeException('REQUEST_UPDATE_FAILED');
+            }
+            $this->auditRequest('reject', $actor, ['request_id' => $id, 'clinic_id' => $request['clinic_id']]);
+            return ['success' => true, 'code' => 'plan_request_rejected'];
+        });
+    }
+
+    public function deletePlanRequest(int $id): array
+    {
+        $actor = self::positiveId(session()->get('user_id'));
+        return $this->requestTransaction($actor, true, function () use ($id, $actor) {
+            $request = $this->lockRequest($id, ['approved', 'rejected']);
+            if (!$this->planRequestModel->where('status', $request['status'])->delete($id)
+                || $this->db->affectedRows() !== 1) {
+                throw new \RuntimeException('REQUEST_DELETE_FAILED');
+            }
+            $this->auditRequest('delete', $actor, ['request_id' => $id, 'clinic_id' => $request['clinic_id'], 'status' => $request['status']]);
+            return ['success' => true, 'code' => 'plan_request_deleted'];
+        });
+    }
+
+    private function auditRequest(string $action, int $actor, array $metadata): void
+    {
+        $suffix = $action === 'create' ? '' : '/' . $metadata['request_id'] . '/' . $action;
+        if (!$this->auditService->logEvent('plan_request_' . $action, [
+            'actor_user_id' => $actor, 'route' => '/controlplane/plan-requests' . $suffix,
+            'method' => 'POST', 'metadata' => $metadata,
+        ], true)) {
+            throw new \RuntimeException('AUDIT_LOG_FAILED');
+        }
+    }
+
+    private function lockRequest(int $id, array $allowed): array
+    {
+        $row = $this->db->query('SELECT id, status, clinic_id, requested_plan_id, requested_duration FROM plan_requests WHERE id = ? FOR UPDATE', [$id])->getRowArray();
+        if (!$row || !in_array($row['status'], $allowed, true)) {
+            throw new \RuntimeException('REQUEST_NOT_PENDING');
+        }
+        return $row;
+    }
+
+    private function lockRequestTarget(int $plan, int $clinic, mixed $duration): void
+    {
+        if (!in_array($duration, ['monthly', 'yearly', 'lifetime'], true)) {
+            throw new \RuntimeException('INVALID_DURATION');
+        }
+        $row = $this->db->query('SELECT status FROM plans WHERE id = ? FOR UPDATE', [$plan])->getRowArray();
+        if ($plan <= 0 || ($row['status'] ?? null) !== 'active') {
+            throw new \RuntimeException('INVALID_PLAN');
+        }
+        if ($clinic <= 0 || !$this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinic])->getRowArray()) {
+            throw new \RuntimeException('CLINIC_NOT_FOUND');
+        }
+    }
+
+    private function mayWriteRequest(int $actor, bool $global): bool
+    {
+        if (ApiRuntimeContext::getUserId() !== null || ApiRuntimeContext::getClinicId() !== null
+            || $actor <= 0 || self::positiveId(session()->get('user_id')) !== $actor
+            || (session()->get('global_mode') ?? false) !== $global) {
+            return false;
+        }
+
+        $permissions = new PermissionService($this->db);
+        if (!$global) {
+            return self::positiveId(session()->get('active_clinic_id')) > 0
+                && $permissions->hasPermission($actor, 'settings', 'edit');
+        }
+
+        return $permissions->isSuperAdmin($actor)
+            && $this->planRequestModel->db === $this->db
+            && $this->subscriptionModel->db === $this->db
+            && $this->auditService->getAuditModel()->db === $this->db;
+    }
+
+    private function requestTransaction(int $actor, bool $global, callable $write): array
+    {
+        $owned = $committing = false;
+        try {
+            if ($this->db->transDepth !== 0 || !$this->db->transStatus()
+                || !$this->mayWriteRequest($actor, $global) || !$this->db->transBegin()) {
+                return ['success' => false, 'code' => 'system_error'];
+            }
+            $owned = true;
+            $result = $write();
             if ($this->beforeCommitHook !== null) {
                 ($this->beforeCommitHook)($this->db);
             }
-
-            if ($this->db->transStatus() === false || !$this->db->transCommit()) {
-                throw new \RuntimeException('TRANSACTION_FAILED: Database commit failed.');
+            if (!$this->db->transStatus() || $this->db->transDepth !== 1) {
+                throw new \RuntimeException('TRANSACTION_FAILED');
             }
-
-            return [
-                'success' => true,
-                'code' => 'plan_request_approved',
-                'subscription_id' => (int) $newSubId,
-            ];
+            // A failed acknowledgement cannot tell us whether the server committed.
+            $committing = true;
+            if (!$this->commitPlanRequest()) {
+                throw new \RuntimeException('COMMIT_FAILED');
+            }
+            return $result;
         } catch (\Throwable $e) {
-            if ($this->db->transDepth > 0) {
-                $this->db->transRollback();
+            if ($owned && $this->db->transDepth > 0) {
+                try {
+                    if (!$this->db->transRollback() || $this->db->transDepth !== 0) {
+                        $this->db->close();
+                    }
+                } catch (\Throwable) {
+                    $this->db->close();
+                }
             }
-            log_message('error', 'CONTROL_PLANE_PLAN_REQUEST_APPROVAL_FAILED');
-            return [
-                'success' => false,
-                'code' => $this->resolveErrorCode($e),
-                'error' => $e->getMessage(),
-            ];
+            log_message('error', $committing ? 'PLAN_REQUEST_COMMIT_UNCERTAIN' : 'PLAN_REQUEST_FAILED');
+            return ['success' => false, 'code' => $committing ? 'commit_uncertain' : $this->resolveErrorCode($e)];
         }
+    }
+
+    protected function commitPlanRequest(): bool
+    {
+        return $this->db->transCommit();
     }
 
     /**
@@ -721,6 +843,9 @@ class ControlPlaneSubscriptionService
         }
         if (str_starts_with($msg, 'STALE_STATE')) {
             return 'stale_state';
+        }
+        if ($msg === 'INVALID_DECISION_REASON') {
+            return 'invalid_decision_reason';
         }
         if (str_starts_with($msg, 'INVALID_PLAN')) {
             return 'invalid_plan';

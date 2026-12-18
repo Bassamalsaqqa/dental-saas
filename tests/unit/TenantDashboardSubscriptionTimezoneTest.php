@@ -1071,6 +1071,8 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $this->assertSame($datesAuditCount, $this->db->table('control_plane_audits')->where('event_type', 'subscription_dates_update')->countAllResults());
 
         // 5. approvePlanRequest
+        session()->set(['global_mode' => true, 'user_id' => $actorId]);
+        $this->db->resetTransStatus();
         $reqModel = (new \App\Models\PlanRequestModel())->withoutTenantScope();
         $reqId = (int) $reqModel->insert([
             'clinic_id' => $fixture['clinic_id'],
@@ -1866,5 +1868,156 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             $this->assertSame($action === 'extend', ClinicSubscriptionModel::evaluateStanding($committed)['is_valid']);
         }
         $other->close();
+    }
+
+    public function testPlanRequestRoutesInBothLocales(): void
+    {
+        $clinic = $this->createFixtureClinic()['clinic_id'];
+        $plan = (int) $this->db->table('plans')->where('status', 'active')->get()->getRow()->id;
+        $path = '/controlplane/plan-requests';
+        foreach (['en', 'ar'] as $locale) {
+            $session = ['identity' => $this->operator['email'], 'email' => $this->operator['email'],
+                'user_id' => (int) $this->operator['id'], 'last_check' => time(), 'logged_in' => true,
+                'global_mode' => true, 'cp_ui_locale' => $locale];
+            $this->postWithCsrf($path, ['clinic_id' => $clinic, 'requested_plan_id' => $plan,
+                'requested_duration' => 'lifetime'], $session)->assertStatus(302);
+            $this->assertSame(lang('UI.subscriptionCode_plan_request_created', [], $locale), session()->getFlashdata('success'));
+            $id = $this->db->table('plan_requests')->where('clinic_id', $clinic)->get()->getRow()->id;
+            $page = $this->withSession($session)->get($path);
+            $page->assertStatus(200);
+            $page->assertSee(lang('Studio.lifetime', [], $locale));
+            $this->assertStringContainsString('name="decision_reason" maxlength="255" required', $page->getBody());
+            $this->postWithCsrf("$path/$id/reject", ['decision_reason' => ' '], $session)->assertStatus(302);
+            $this->assertSame(lang('UI.subscriptionCode_invalid_decision_reason', [], $locale), session()->getFlashdata('error'));
+            $this->postWithCsrf("$path/$id/reject", ['decision_reason' => 'مراجعة'], $session)->assertStatus(302);
+            $this->assertSame(lang('UI.subscriptionCode_plan_request_rejected', [], $locale), session()->getFlashdata('success'));
+            $this->postWithCsrf("$path/$id/delete", [], $session)->assertStatus(302);
+            $this->assertSame(lang('UI.subscriptionCode_plan_request_deleted', [], $locale), session()->getFlashdata('success'));
+        }
+    }
+
+    public function testPlanRequestDecisionsContendOnSameRowInBothDirections(): void
+    {
+        $actor = (int) $this->operator['id'];
+        session()->set(['global_mode' => true, 'user_id' => $actor]);
+        $plan = (int) $this->db->table('plans')->where('status', 'active')->get()->getRow()->id;
+        foreach ([true, false] as $approveFirst) {
+            $clinic = $this->createFixtureClinic()['clinic_id'];
+            $winner = new ControlPlaneSubscriptionService();
+            $id = $winner->createPlanRequest($clinic, $plan, 'monthly')['request_id'];
+            $this->assertFalse($winner->deletePlanRequest($id)['success']);
+            $this->assertFalse($winner->rejectPlanRequest($id, '  ')['success']);
+            $this->assertFalse($winner->rejectPlanRequest($id, str_repeat('ر', 256))['success']);
+            $other = Database::connect('tests', false);
+            $other->query('SET SESSION innodb_lock_wait_timeout = 1');
+            $second = new ControlPlaneSubscriptionService($other);
+            $decide = static fn ($service, $approve) => $approve
+                ? $service->approvePlanRequest($id, $actor, $plan, 'monthly')
+                : $service->rejectPlanRequest($id, 'مرفوض');
+            $blocked = null;
+            $winner->beforeCommitHook = static function () use ($decide, $second, $approveFirst, &$blocked) {
+                $blocked = $decide($second, !$approveFirst);
+            };
+            $this->assertTrue($decide($winner, $approveFirst)['success']);
+            $this->assertSame('system_error', $blocked['code']);
+            $this->assertStringContainsString('FOR UPDATE', (string) $other->getLastQuery());
+            $other->resetTransStatus();
+            $this->assertSame('not_found', $decide($second, !$approveFirst)['code']);
+            $this->assertSame('not_found', $decide($second, $approveFirst)['code']);
+            $row = $other->table('plan_requests')->where('id', $id)->get()->getRowArray();
+            $this->assertSame($approveFirst ? 'approved' : 'rejected', $row['status']);
+            $this->assertSame($approveFirst ? null : 'مرفوض', $row['decision_reason']);
+            $subscriptions = fn () => $other->table('clinic_subscriptions')->where('clinic_id', $clinic)->get()->getResultArray();
+            $before = $subscriptions();
+            $this->assertCount($approveFirst ? 2 : 1, $before);
+            $this->assertTrue($second->deletePlanRequest($id)['success']);
+            $this->assertFalse($second->deletePlanRequest($id)['success']);
+            $this->assertSame($before, $subscriptions());
+            $events = $other->table('control_plane_audits')->select('event_type')
+                ->where("JSON_VALUE(metadata_json, '$.request_id') =", $id)
+                ->like('event_type', 'plan_request_', 'after')->orderBy('id')->get()->getResultArray();
+            $this->assertSame(['plan_request_create', $approveFirst ? 'plan_request_approve' : 'plan_request_reject', 'plan_request_delete'], array_column($events, 'event_type'));
+            $other->close();
+        }
+    }
+
+    public function testPlanRequestAuditFailureAndLostCommitAcknowledgement(): void
+    {
+        $fixture = $this->createFixtureClinic();
+        $clinic = $fixture['clinic_id'];
+        $plan = (int) $this->db->table('plans')->where('status', 'active')->get()->getRow()->id;
+        $actor = (int) $this->operator['id'];
+        $service = new ControlPlaneSubscriptionService();
+        foreach ([[1, $actor], [true, true], [true, $fixture['user_id']], [true, $actor . 'bad']] as [$mode, $user]) {
+            session()->set(['global_mode' => $mode, 'user_id' => $user]);
+            $this->assertFalse($service->createPlanRequest($clinic, $plan, 'monthly')['success']);
+        }
+        session()->set(['global_mode' => true, 'user_id' => $actor]);
+        $this->assertTrue($this->db->transBegin());
+        $this->assertFalse($service->createPlanRequest($clinic, $plan, 'monthly')['success']);
+        $this->assertSame(1, $this->db->transDepth);
+        $this->assertTrue($this->db->transRollback());
+        $failure = new ControlPlaneSubscriptionService(auditService: new class extends \App\Services\ControlPlaneAuditService {
+            public function logEvent(string $eventType, array $context = [], bool $failClosed = false): bool
+            {
+                return false;
+            }
+        });
+        $this->assertFalse($failure->createPlanRequest($clinic, $plan, 'monthly')['success']);
+        $this->assertSame(0, $this->db->table('plan_requests')->where('clinic_id', $clinic)->countAllResults());
+        $id = $service->createPlanRequest($clinic, $plan, 'monthly')['request_id'];
+        $this->assertFalse($service->approvePlanRequest($id, $fixture['user_id'], $plan, 'monthly')['success']);
+        $this->assertFalse($failure->rejectPlanRequest($id, 'reason')['success']);
+        $connection = Database::connect('tests', false);
+        $uncertain = new class($connection) extends ControlPlaneSubscriptionService {
+            protected function commitPlanRequest(): bool
+            {
+                if (parent::commitPlanRequest()) {
+                    throw new \RuntimeException('Lost acknowledgement');
+                }
+                return false;
+            }
+        };
+        $this->assertSame('commit_uncertain', $uncertain->rejectPlanRequest($id, 'reason')['code']);
+        $this->assertFalse($failure->deletePlanRequest($id)['success']);
+        $this->assertSame('rejected', $this->db->table('plan_requests')->where('id', $id)->get()->getRow()->status);
+        foreach (['en', 'ar'] as $locale) {
+            $this->assertStringContainsString($locale === 'ar' ? 'الاشتراك' : 'subscription', lang('UI.subscriptionCode_commit_uncertain', [], $locale));
+        }
+        $connection->close();
+    }
+
+    public function testTenantPlanRequestUsesSessionAndRollsBackBothWrites(): void
+    {
+        $fixture = $this->createFixtureClinic();
+        $foreign = $this->createFixtureClinic();
+        $clinic = $fixture['clinic_id'];
+        $plan = (int) $this->db->table('plans')->where('status', 'active')->get()->getRow()->id;
+        $session = ['user_id' => $fixture['user_id'], 'identity' => $fixture['email'], 'email' => $fixture['email'],
+            'last_check' => time(), 'logged_in' => true, 'global_mode' => false, 'active_clinic_id' => $clinic];
+        session()->set($session);
+        $service = new ControlPlaneSubscriptionService();
+        session()->set('active_clinic_id', $foreign['clinic_id']);
+        $this->assertFalse($service->requestTenantPlan($plan, 'monthly', null)['success']);
+        session()->set($session);
+        $this->assertSame('invalid_duration', $service->requestTenantPlan($plan, 'days', null)['code']);
+        $this->assertSame('invalid_plan', $service->requestTenantPlan([$plan], 'monthly', null)['code']);
+        $service->beforeCommitHook = static function () {
+            throw new \RuntimeException('After audit');
+        };
+        $this->assertFalse($service->requestTenantPlan($plan, 'monthly', null)['success']);
+        foreach (['plan_requests', 'plan_audits'] as $table) {
+            $this->assertSame(0, $this->db->table($table)->whereIn('clinic_id', [$clinic, $foreign['clinic_id']])->countAllResults());
+        }
+        $this->postWithCsrf('/settings/plan-request', ['plan_id' => $plan, 'duration' => 'lifetime', 'reason' => 'ترقية',
+            'clinic_id' => $foreign['clinic_id'], 'requested_by' => $foreign['user_id']], $session)->assertStatus(302);
+        $this->assertSame(lang('Studio.noticePlanRequested'), session()->getFlashdata('success'));
+        $request = $this->db->table('plan_requests')->where('clinic_id', $clinic)->get()->getRowArray();
+        $audit = $this->db->table('plan_audits')->where('clinic_id', $clinic)->get()->getRowArray();
+        $this->assertSame($fixture['user_id'], (int) $request['requested_by']);
+        $this->assertSame($fixture['user_id'], (int) $audit['actor_user_id']);
+        $metadata = json_decode($audit['meta_json'], true);
+        $this->assertSame((int) $request['id'], $metadata['request_id']);
+        $this->assertSame('ترقية', $metadata['reason']);
     }
 }

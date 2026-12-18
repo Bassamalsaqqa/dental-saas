@@ -5,7 +5,7 @@ namespace App\Controllers;
 use App\Models\ClinicModel;
 use App\Models\ClinicSubscriptionModel;
 use App\Models\PlatformSecretModel;
-use App\Models\PlanAuditModel;
+use App\Services\ControlPlaneSubscriptionService;
 use App\Models\PlanModel;
 use App\Models\PlanRequestModel;
 use App\Models\SettingsModel;
@@ -173,34 +173,14 @@ class Settings extends BaseController
 
     public function requestPlan()
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) return redirect()->back()->with('error', 'Clinic context required');
-
-        $planId = $this->request->getPost('plan_id');
-        $duration = $this->request->getPost('duration') ?: 'monthly';
-
-        $requestModel = new PlanRequestModel();
-        $requestModel->insert([
-            'clinic_id' => $clinicId,
-            'requested_plan_id' => $planId,
-            'requested_duration' => $duration,
-            'status' => 'pending',
-            'created_at' => date('Y-m-d H:i:s'),
-            'updated_at' => date('Y-m-d H:i:s'),
-        ]);
-
-        // Audit log
-        $auditModel = new PlanAuditModel();
-        $auditModel->saveAudit([
-            'clinic_id' => $clinicId,
-            'action' => 'plan_request',
-            'details' => [
-                'clinic_id' => $clinicId,
-                'requested_plan_id' => $planId,
-                'duration' => $duration,
-            ],
-        ]);
-
+        $result = (new ControlPlaneSubscriptionService())->requestTenantPlan(
+            $this->request->getPost('plan_id'),
+            $this->request->getPost('duration') ?? 'monthly',
+            $this->request->getPost('reason')
+        );
+        if (!$result['success']) {
+            return redirect()->to('/settings')->with('error', lang('UI.subscriptionCode_' . $result['code']));
+        }
         return redirect()->to('/settings')->with('success', lang('Studio.noticePlanRequested'));
     }
 
