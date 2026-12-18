@@ -78,6 +78,32 @@ if (diagnosticViolations($probe) !== [4, 5, 8, 9, 12]) {
 }
 
 chdir(dirname(__DIR__, 2));
+// The audited reason comes through preg_match output, beyond the simple alias scan.
+function fixedOnboardingDiagnostic(string $source): bool
+{
+    $nodes = (new ParserFactory())->createForNewestSupportedVersion()->parse($source);
+    $finder = new NodeFinder();
+    $method = $finder->findFirst($nodes, static fn ($node) =>
+        $node instanceof PhpParser\Node\Stmt\ClassMethod && $node->name->toString() === 'processCreateClinic');
+    if (!$method) {
+        return false;
+    }
+    $logs = $finder->find($method->stmts, static fn ($node) =>
+        $node instanceof Expr\FuncCall && $node->name instanceof Name
+        && strtolower($node->name->getLast()) === 'log_message');
+    return count($logs) === 1 && count($logs[0]->args) === 2
+        && $logs[0]->args[0]->value instanceof PhpParser\Node\Scalar\String_
+        && $logs[0]->args[0]->value->value === 'error'
+        && $logs[0]->args[1]->value instanceof PhpParser\Node\Scalar\String_
+        && $logs[0]->args[1]->value->value === 'CONTROL_PLANE_ONBOARDING_FAILED';
+}
+
+$onboarding = file_get_contents('app/Controllers/ControlPlane/Onboarding.php');
+$withReason = str_replace("'CONTROL_PLANE_ONBOARDING_FAILED'", "'CONTROL_PLANE_ONBOARDING_FAILED', ['reason' => \$reasonCode]", $onboarding);
+if (!fixedOnboardingDiagnostic($onboarding) || fixedOnboardingDiagnostic($withReason)) {
+    throw new RuntimeException('Onboarding failure must log only the fixed event without context');
+}
+
 exec("git ls-files -- 'app/*.php' ':!app/Database/Migrations/**'", $paths, $status);
 if ($status !== 0 || !$paths) {
     throw new RuntimeException('Cannot enumerate tracked application PHP');
