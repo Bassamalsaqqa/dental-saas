@@ -2,6 +2,12 @@
 
 ## Revision B · December 17
 
+### SEC-08 · Framework exception logging · December 18
+
+- Local 4e6329a5 from 0dbd0f51. App logger intercepts CI4 primary, previous and DB templates before interpolation. Retained cause, allowlisted class and bounded integer line for canonical existing APPPATH/SYSTEMPATH PHP files, otherwise unknown source. Handler bounds legacy DB lines and distinguishes GET from target, budget and widget. No framework edits.
+- SanitizingFileHandlerTest and DiagnosticContainmentTest passed 14 tests / 171 assertions with private temporary writable storage. Production CLI preload without dotenv exercised shared and fresh logger services, real exception chain through DiagnosticAccess, all four severities, malformed context, forged frames, request placeholders, compound keys, 4096-digit lines and DB diagnostics. No private markers on disk. Includes EN/AR dashboard failure checks. PHP lint, guardrails and diff checks passed. Scratch removed. No DB, network, activation or deployment.
+- Attribution relies on the CI4 template and separate context. Legacy flattened DB summaries remain compatibility heuristics. Arbitrary single-line free text is still outside this guarantee. Next SEC-08 task is to inventory remaining exception-message producers and replace unsafe interpolation with fixed events. Separate next FIN task is five-type localized print accuracy and live-only scoped scan access with replay, retention and quota regression evidence.
+
 ### SEC-02 / FIN · Invoice reads and deliberate printing · December 18
 
 - Local 72723e29 from 32993734. Finance view permission and clinic scope cover GET/HEAD invoice preview and POST invoice/print. Both detail actions and the ledger drawer submit the native CSRF form to a new tab. Passive clinical HTML retains booked amounts, receipt history, charge lines, exam, tax and the protected scan reference. The live response alone adds window.print(). Archives use finance ID, invoice_print, distinct paths, existing retention and session replay claims. No remote logo fetch.
