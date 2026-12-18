@@ -27,13 +27,16 @@ final class RecordingTransport
 
 final class OfflineRegistry
 {
-    public function isGlobalTriggerEnabled(string $trigger): bool { return $trigger === 'appointment_confirmation'; }
+    public function isGlobalTriggerEnabled(string $trigger): bool { return isset($this->getGlobalTriggerTemplates()[$trigger]); }
 
     public function getGlobalTriggerTemplates(): array
     {
         return ['appointment_confirmation' => [
             'name' => 'offline_confirmation', 'language' => 'ar',
             'body_param_keys' => ['appointment_date', 'appointment_time'],
+        ], 'payment_reminder' => [
+            'name' => 'offline_payment', 'language' => 'ar',
+            'body_param_keys' => ['amount', 'due_date', 'invoice_number'],
         ]];
     }
 }
@@ -206,7 +209,8 @@ final class OfflineDispatchSql extends CIUnitTestCase
             }
             if ($status === 'sent') {
                 $payload = json_decode($note['payload_json'], true, flags: JSON_THROW_ON_ERROR);
-                $calls[] = [1, ['ok' => true] + $destination, 'offline_confirmation', 'ar', $payload['template_components']];
+                $calls[] = [1, ['ok' => true] + $destination,
+                    $payload['workflow_trigger'] === 'payment_reminder' ? 'offline_payment' : 'offline_confirmation', 'ar', $payload['template_components']];
             }
             self::assertSame($calls, RecordingTransport::$calls);
             self::assertSame(0, $dispatcher->dispatchPendingForClinic(1, 'whatsapp')['processed']);
@@ -226,6 +230,63 @@ final class OfflineDispatchSql extends CIUnitTestCase
         ]));
         $foreign = (int) $db->insertID();
         self::assertGreaterThan(1, $foreign);
+        $invoiceNote = static function (int $invoice, string $generation) use ($workflow, $actor, $db, $foreign, $dispatcher): array {
+            $result = $workflow->queueInvoicePaymentReminder(1, $invoice, $actor, $generation);
+            self::assertSame(1, $result['result']['pending'] ?? $result['reason'] ?? null);
+            $noteId = (int) $result['result']['notification_ids'][0];
+            $read = static fn() => $db->table('notifications')->where('id', $noteId)->get()->getRowArray();
+            $note = $read();
+            self::assertFalse($dispatcher->claimNotification($noteId, $foreign, 'offline', 'whatsapp'));
+            self::assertSame($note, $read());
+            return $note;
+        };
+        $recipient = ['wa_number' => null, 'bsuid' => 'offline_subject', 'parent_bsuid' => null];
+        foreach (['paid', 'partial', 'ledger-only', 'open', 'unproven'] as $scenario) {
+            $gross = $scenario === 'unproven' ? 140 : 100;
+            self::assertTrue($db->table('finances')->insert([
+                'clinic_id' => 1, 'patient_id' => $patient, 'transaction_id' => 'QA-' . $scenario,
+                'transaction_type' => 'invoice', 'amount' => $gross, 'total_amount' => $gross,
+                'amount_paid' => $gross - 100, 'balance_due' => 100,
+                'payment_status' => $scenario === 'unproven' ? 'partial' : 'pending',
+                'due_date' => $appointment['appointment_date'], 'created_at' => date('Y-m-d H:i:s'),
+            ]));
+            $invoice = (int) $db->insertID();
+            $queued = $invoiceNote($invoice, 'before');
+            if ($scenario === 'open') {
+                $dispatch($queued, 'sent', null, $recipient);
+                continue;
+            }
+            if ($scenario === 'unproven') {
+                // A matching cached balance alone cannot substantiate partial settlement.
+                $dispatch($queued, 'rejected', 'INVOICE_REMINDER_STALE_OR_INVALID');
+                continue;
+            }
+            $paid = $scenario === 'partial' ? 40 : 100;
+            self::assertTrue($db->table('finance_payments')->insert([
+                'clinic_id' => 1, 'finance_id' => $invoice, 'amount' => $paid, 'type' => 'payment',
+                'payment_method' => 'cash', 'payment_date' => date('Y-m-d'), 'created_at' => date('Y-m-d H:i:s'),
+            ]));
+            if ($scenario !== 'ledger-only') {
+                self::assertTrue($db->table('finances')->where(['clinic_id' => 1, 'id' => $invoice])->update([
+                    'payment_status' => $scenario, 'amount_paid' => $paid, 'balance_due' => 100 - $paid,
+                ]));
+            }
+            $history = static fn() => [
+                $db->table('finances')->where('id', $invoice)->get()->getRowArray(),
+                $db->table('finance_payments')->where('finance_id', $invoice)->get()->getResultArray(),
+            ];
+            $snapshot = $history();
+            $dispatch($queued, 'rejected', 'INVOICE_REMINDER_STALE_OR_INVALID');
+            if ($scenario === 'partial') {
+                $current = $invoiceNote($invoice, 'after');
+                $payload = json_decode($current['payload_json'], true, flags: JSON_THROW_ON_ERROR);
+                self::assertSame((new App\Services\InvoiceReminderFormatter($db))->formatAmount(1, 60), $payload['template_vars']['amount']);
+                self::assertSame($payload['template_vars']['amount'], $payload['template_components'][0]['parameters'][0]['text']);
+                $dispatch($current, 'sent', null, $recipient);
+            }
+            self::assertSame($snapshot, $history());
+        }
+
         $identities = new App\Models\PatientWhatsAppModel();
         $address = static fn(int $n) => [
             'wa_number' => str_repeat('0', 8) . $n, 'bsuid' => "offline_subject_$n", 'parent_bsuid' => "offline_parent_$n",

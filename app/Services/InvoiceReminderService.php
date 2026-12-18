@@ -116,13 +116,22 @@ final class InvoiceReminderService
         }
         try {
             $financeId = $this->financeId($discovered);
-            $finance = $financeId === null ? null : $this->query('SELECT id, clinic_id, patient_id, transaction_type, payment_status, balance_due, due_date, transaction_id FROM ' . $this->table('finances') . ' WHERE clinic_id = ? AND id = ? FOR UPDATE', [$clinicId, $financeId])->getRowArray();
-            if ($finance !== null && ($finance['payment_status'] ?? '') !== 'cancelled') {
-                $service = new InvoiceCorrectionService($this->db);
-                if (($finance['transaction_type'] ?? '') === 'invoice' && $service->hasEffects($clinicId, (int) $finance['id'], true)) {
-                    $position = $service->position($clinicId, (int) $finance['id'], true);
-                    $finance['balance_due'] = $position['remaining_base'];
-                    $finance['payment_status'] = (float) $position['remaining_base'] <= 0 ? 'paid' : 'pending';
+            $settlements = new FinanceSettlementService($this->db);
+            $finance = $financeId === null ? null : $settlements->lockFinance($clinicId, $financeId);
+            if (($finance['transaction_type'] ?? '') === 'invoice' && ($finance['payment_status'] ?? '') !== 'cancelled') {
+                try {
+                    $position = $settlements->getLockedSettlementState($clinicId, $finance);
+                    // Only correction projections intentionally supersede the issued invoice cache.
+                    if (isset($position['corrections'])) {
+                        $finance['balance_due'] = $position['remaining_base'];
+                        $finance['payment_status'] = (float) $position['remaining_base'] <= 0 ? 'paid' : 'pending';
+                    } elseif (!is_numeric($finance['balance_due'] ?? null)
+                        || round((float) $finance['balance_due'], 2) !== $position['remaining_base']) {
+                        $finance = null;
+                    }
+                } catch (\DomainException) {
+                    // Unreconciled history cannot authorize a reminder. Database errors still roll back.
+                    $finance = null;
                 }
             }
             $note = $this->query('SELECT *, (locked_at IS NULL OR locked_at < DATE_SUB(NOW(), INTERVAL ' . max(1, $staleMinutes) . ' MINUTE)) AS claim_lock_available FROM ' . $this->table('notifications') . ' WHERE id = ? AND clinic_id = ? AND channel_type = ? FOR UPDATE', [(int) $discovered['id'], $clinicId, $channelType])->getRowArray();
