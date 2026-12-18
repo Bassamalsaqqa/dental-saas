@@ -180,6 +180,13 @@ final class ChartOutputHttpTest extends \Tests\Support\PhaseBFixture
                 $this->missing(fn() => $this->get("/file/$route"));
             }
         }
+        $this->db->table('file_attachments')->where('id',$id)->update([
+            'entity_type'=>' Patient ', 'purpose'=>' Odontogram_Export ', 'mime_type'=>'image/png',
+        ]);
+        $this->attachment($this->get("/file/download/$id"),$file,$bytes);
+        foreach (["inline/$id","preview/$id/thumbnail","preview/$id/preview"] as $route) {
+            $this->missing(fn() => $this->get("/file/$route"));
+        }
         foreach ([['file_hash'=>''],['file_hash'=>md5($bytes).'x'],['file_hash'=>md5($bytes),'file_size'=>1]] as $invalid) {
             $this->db->table('file_attachments')->where('id',$id)->update($invalid);
             $this->missing(fn() => $this->get("/file/download/$id"));

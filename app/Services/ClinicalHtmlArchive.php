@@ -11,6 +11,9 @@ final class ClinicalHtmlArchive
 
     public static function mandatory(string $entity, string $purpose): bool
     {
+        // Authorization and delivery must classify historical metadata identically.
+        $entity = strtolower(trim($entity));
+        $purpose = strtolower(trim($purpose));
         return ($entity === 'examination' && $purpose === 'exam_print')
             || ($entity === 'patient' && in_array($purpose, ['odontogram_export', 'odontogram_pdf', 'odontogram_pdf_download'], true));
     }
