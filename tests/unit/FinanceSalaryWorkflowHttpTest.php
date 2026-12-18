@@ -2898,6 +2898,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->postFinance($url, $attempt);
             self::assertSame($before, $snapshot());
         };
+        foreach ([[], ['provider_payout_id'=>[1=>$ids[1]]], ['provider_payout_id'=>[0=>$ids[1],3=>$ids[3]]]] as $column) {
+            foreach (['100', ''] as $amount) {
+                $deny($url, ['amount_original'=>$amount, 'notes'=>'Malformed draft'] + $column + $base + $split + $versions);
+                self::assertNull(session()->getFlashdata("finance_edit_{$this->clinic}_{$this->actor}_$id"));
+            }
+        }
         foreach (['mismatch','expired'] as $reason) {
             session()->set('impersonated_clinic_id', $reason === 'mismatch' ? $this->otherClinic : $this->clinic);
             if ($reason === 'expired') {

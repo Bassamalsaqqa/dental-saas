@@ -36,6 +36,22 @@ final class ProviderAllocationInput
         return $draft === $expected ? ($draft['fields'] ?? []) : [];
     }
 
+    public static function validEdit(array $post, array $allocations): bool
+    {
+        if (!self::validShape($post)
+            || ($allocations && isset($post['provider_split_enabled']) && !isset($post['provider_payout_id']))) {
+            return false;
+        }
+        // validShape checks exact keys when the column exists. Blank IDs are explicit additions.
+        $existing = array_column($allocations, null, 'id');
+        foreach ($post['provider_payout_id'] ?? [] as $id) {
+            if ($id !== '' && !isset($existing[$id])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static function validShape(array $post): bool
     {
         $enabled = $post['provider_split_enabled'] ?? null;
