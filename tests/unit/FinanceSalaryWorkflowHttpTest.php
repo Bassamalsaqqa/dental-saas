@@ -208,6 +208,50 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $reader->close();
     }
 
+    public function testHistoricalRateFirstExpensePaymentOnEditAndReplay(): void
+    {
+        $base = ['counterparty_name'=>'Historical first receipt','expense_category'=>'salaries',
+            'currency'=>'USD','amount_original'=>'100.00','payment_method'=>'cash','transaction_date'=>'2026-11-01'];
+        $this->postFinance('/finance/expenses/store', $base + ['exchange_rate'=>'3.46'])->assertRedirect();
+        $reader = \Config\Database::connect('tests', false);
+        $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->where('clinic_id', $this->clinic)
+            ->orderBy('id')->get()->getResultArray(), ['finances','finance_payments','activity_logs','finance_settlement_requests']);
+        $id = (int)$snapshot()[0][0]['id'];
+        $this->db->table('finances')->where(['clinic_id'=>$this->clinic,'id'=>$id])->update([
+            'exchange_rate'=>'3.456789','amount'=>'345.68','total_amount'=>'345.68','balance_due'=>'345.68']);
+        $wire = (new \App\Services\FinanceSettlementRequestService($this->db))->issue($this->clinic,$this->actor,'update',[$id]);
+        $post = $base + ['exchange_rate'=>'','amount_paid'=>'4.13','payment_status'=>'partial','paid_date'=>'2026-11-03']
+            + array_intersect_key($wire,array_flip(['request_key','settlement_revision']));
+        $before = $snapshot();
+        self::assertSame([], $before[1]);
+        self::assertSame('0.00', $before[0][0]['amount_paid']);
+        $this->postFinance("/finance/$id/update", $post)->assertRedirect();
+        $after = $snapshot();
+        self::assertCount(1, $after[1]);
+        $bill = $after[0][0];
+        $receipt = $after[1][0];
+        self::assertSame(['3.456789','345.68','4.13','341.55'],
+            [$bill['exchange_rate'],$bill['total_amount'],$bill['amount_paid'],$bill['balance_due']]);
+        self::assertSame([$id,'3.456789','4.13','1.19'],
+            [(int)$receipt['finance_id'],$receipt['exchange_rate'],$receipt['amount'],$receipt['amount_original']]);
+        // Integer cents and millionths, independent of the application's floating-point conversion.
+        $original = intdiv(413 * 1000000 + intdiv(3456789, 2), 3456789);
+        $back = intdiv($original * 3456789 + 500000, 1000000);
+        self::assertSame([119,411,-2], [$original,$back,$back-413]);
+        self::assertCount(count($before[2])+1, $after[2]);
+        $audit = end($after[2]);
+        self::assertSame(['update','finance',$id], [$audit['action'],$audit['entity_type'],(int)$audit['entity_id']]);
+        $proof = json_decode($audit['metadata'],true,flags:JSON_THROW_ON_ERROR);
+        self::assertSame((int)$receipt['id'], $proof['receipt_id']);
+        self::assertSame(['entered_base_amount'=>'4.13','base_currency'=>'ILS','derived_original_amount'=>'1.19',
+            'original_currency'=>'USD','exchange_rate'=>'3.456789','reconverted_base_amount'=>'4.11',
+            'reconverted_minus_entered_base'=>'-0.02'], $proof['initial_expense_payment']);
+        $this->postFinance("/finance/$id/update", $post)->assertRedirect();
+        self::assertSame(lang('Finance.settlementReplay'), session()->getFlashdata('success'));
+        self::assertSame($after, $snapshot());
+        $reader->close();
+    }
+
     public function testConvertedExpenseAndItsInitialReceiptUseThePostedTaxBasis(): void
     {
         $this->postFinance('/finance/expenses/store', [
