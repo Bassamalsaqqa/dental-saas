@@ -107,14 +107,9 @@ final class WhatsAppWebhookTest extends CIUnitTestCase
                 return $this;
             }
 
-            public function orderBy(?string $orderBy = null, string $direction = '', ?bool $escape = null)
+            public function findAll(?int $limit = null, int $offset = 0)
             {
-                return $this;
-            }
-
-            public function first()
-            {
-                return $this->row;
+                return [$this->row];
             }
 
             public function update($id = null, $row = null): bool
@@ -197,14 +192,9 @@ final class WhatsAppWebhookTest extends CIUnitTestCase
                 return $this;
             }
 
-            public function orderBy(?string $orderBy = null, string $direction = '', ?bool $escape = null)
+            public function findAll(?int $limit = null, int $offset = 0)
             {
-                return $this;
-            }
-
-            public function first()
-            {
-                return $this->row;
+                return [$this->row];
             }
 
             public function update($id = null, $row = null): bool

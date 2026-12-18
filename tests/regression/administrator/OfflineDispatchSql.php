@@ -597,10 +597,82 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $dispatch($retry($denied), 'rejected', 'WORKFLOW_STALE_OR_INVALID');
         self::assertSame($terminal, $ledger($denied));
 
+        $receipts = [];
         foreach ([12 => ['attemptModel', 'delivered'], 13 => ['notificationModel', 'read']] as $revision => [$model, $advance]) {
             $amend($revision);
-            $receiptFault($queue($revision), $model, false, $advance);
+            $receipts[$advance] = $queue($revision);
+            $receiptFault($receipts[$advance], $model, false, $advance);
         }
+
+        $webhook = new App\Controllers\Webhooks\WhatsAppWebhook();
+        $callback = static fn(string $id, string $status, array $metadata = ['phone_number_id' => 'offline-channel']) =>
+            (new ReflectionMethod($webhook, 'processStatusEvent'))->invoke($webhook, ['payload' => [
+                'metadata' => $metadata, 'status' => ['id' => $id, 'status' => $status],
+            ]]);
+        $read = $ledger($receipts['read']);
+        $delivered = $ledger($receipts['delivered']);
+        $message = $delivered[1][0]['provider_message_id'];
+        $charged = $usage(1);
+        foreach (['read', 'delivered', 'sent', 'sent'] as $late) {
+            self::assertTrue($callback($read[1][0]['provider_message_id'], $late));
+            self::assertSame($read, $ledger($receipts['read']));
+            self::assertSame($delivered, $ledger($receipts['delivered']));
+        }
+
+        // A later foreign attempt with the same provider ID must never win by insertion order.
+        self::assertTrue($db->table('notifications')->insert([
+            'clinic_id' => $foreign, 'channel_type' => 'whatsapp', 'recipient_type' => 'patient',
+            'recipient_id' => null, 'recipient_address' => 'offline', 'payload_json' => '{}', 'status' => 'sent',
+        ]));
+        $otherNote = ['id' => $db->insertID()];
+        self::assertTrue($db->table('notification_attempts')->insert([
+            'clinic_id' => $foreign, 'notification_id' => $otherNote['id'], 'channel_type' => 'whatsapp',
+            'status' => 'sent', 'provider_message_id' => $message, 'idempotency_key' => 'offline-other',
+        ]));
+        $otherLedger = $ledger($otherNote);
+        self::assertFalse($callback($message, 'read', []));
+        self::assertFalse($callback($message, 'read', ['phone_number_id' => 'offline-unknown']));
+        self::assertTrue($callback($message, 'sent'));
+        self::assertSame($delivered, $ledger($receipts['delivered']));
+        self::assertSame($otherLedger, $ledger($otherNote));
+
+        // Replace the claim between the real scoped SELECT and UPDATE.
+        $model = new class extends App\Models\NotificationModel {
+            public array $replacement = [];
+
+            public function update($id = null, $row = null): bool
+            {
+                if ($this->replacement) {
+                    $this->db->table('notifications')->where('id', $id)->update($this->replacement);
+                }
+                return parent::update($id, $row);
+            }
+        };
+        (new ReflectionProperty($webhook, 'notificationModel'))->setValue($webhook, $model);
+        $claim = ['status' => 'processing', 'locked_by' => 'original', 'locked_at' => '2001-01-01 00:00:00'];
+        foreach ([
+            ['locked_by' => 'replacement'],
+            ['locked_at' => '2001-01-02 00:00:00'],
+            [], // Unchanged owner. A delayed sent should release it using the stored read.
+        ] as $index => $change) {
+            $model->replacement = $change;
+            self::assertTrue($db->table('notifications')->where('id', $delivered[0]['id'])->update($claim));
+            self::assertTrue($callback($message, $index === 0 ? 'read' : 'sent'));
+            $delivered[1][0]['status'] = 'read';
+            if ($change) {
+                $replacement = array_replace($delivered[0], $claim, $change);
+                self::assertSame([$replacement, $delivered[1]], $ledger($receipts['delivered']));
+                $recovery = $dispatcher->dispatchPendingForClinic(1, 'whatsapp');
+                self::assertSame([1, 0, 0], [$recovery['skipped_claim'], $recovery['sent'], $recovery['attempts_created']]);
+            }
+            $delivered[0]['status'] = 'read';
+            self::assertSame($delivered, $ledger($receipts['delivered']));
+        }
+        self::assertSame($otherLedger, $ledger($otherNote));
+        self::assertSame(0, $dispatcher->dispatchPendingForClinic(1, 'whatsapp')['processed']);
+        self::assertSame($calls, RecordingTransport::$calls);
+        self::assertSame($charged, $usage(1));
+        self::assertSame($before, $audit());
 
         // Change all identifiers after queueing. Only the foreign clinic has a matching STOP.
         $amend(14);

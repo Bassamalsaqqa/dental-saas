@@ -13,6 +13,8 @@ use App\Models\WhatsAppOptoutModel;
 
 class WhatsAppWebhook extends BaseController
 {
+    private const RECEIPT_RANK = ['sent' => 2, 'delivered' => 3, 'read' => 4];
+
     protected PlatformSecretModel $platformSecretModel;
     protected WhatsAppDeliveryEventModel $eventModel;
     protected NotificationAttemptModel $attemptModel;
@@ -296,29 +298,29 @@ class WhatsAppWebhook extends BaseController
             return false;
         }
 
-        $this->upsertPatientIdentityFromWebhookPayload(
-            $this->resolveClinicIdByWebhookMetadata($event['payload']['metadata'] ?? []),
-            $this->extractIdentitySnapshot($event['payload'])
-        );
-
         $providerMessageId = (string) ($statusPayload['id'] ?? '');
         $status = strtolower((string) ($statusPayload['status'] ?? ''));
         if ($providerMessageId === '' || $status === '') {
             return false;
         }
 
-        $attemptModel = $this->attemptModel->withoutTenantScope();
-        $attempt = $attemptModel
-            ->where('provider_message_id', $providerMessageId)
-            ->orderBy('id', 'DESC')
-            ->first();
-
-        if (!$attempt) {
-            log_message('warning', 'WhatsApp webhook status ignored: no notification_attempt found for provider_message_id={id}', [
-                'id' => $providerMessageId,
-            ]);
+        $metadata = $event['payload']['metadata'] ?? [];
+        $channelClinic = $this->resolveClinicIdByWebhookMetadata($metadata);
+        if (!is_array($metadata) || (array_key_exists('phone_number_id', $metadata) && $channelClinic <= 0)) {
             return false;
         }
+
+        // Older callbacks may omit metadata. Never choose between ambiguous receipts.
+        $attemptModel = $this->attemptModel->withoutTenantScope();
+        if ($channelClinic > 0) {
+            $attemptModel->where('clinic_id', $channelClinic);
+        }
+        $matches = $attemptModel->where('channel_type', 'whatsapp')
+            ->where('provider_message_id', $providerMessageId)->findAll(2);
+        if (count($matches) !== 1 || $matches[0]['provider_message_id'] !== $providerMessageId) {
+            return false;
+        }
+        $attempt = $matches[0];
 
         $attemptId = (int) $attempt['id'];
         $clinicId = (int) ($attempt['clinic_id'] ?? 0);
@@ -353,13 +355,30 @@ class WhatsAppWebhook extends BaseController
                 return false;
         }
 
-        $attemptModel->update($attemptId, $attemptUpdate);
+        $this->upsertPatientIdentityFromWebhookPayload($channelClinic, $this->extractIdentitySnapshot($event['payload']));
+        $current = $attempt['status'];
+        if (isset(self::RECEIPT_RANK[$status]) && (self::RECEIPT_RANK[$current] ?? 0) >= self::RECEIPT_RANK[$status]) {
+            // A delayed success can still repair a parent left processing.
+            $notificationTargetStatus = $current;
+        } else {
+            if (isset(self::RECEIPT_RANK[$status])) {
+                $attemptModel->whereNotIn('status', self::receiptsAtOrAbove($status));
+            }
+            $attemptModel->where('clinic_id', $clinicId)->where('notification_id', $notificationId)
+                ->where('channel_type', 'whatsapp')->where('provider_message_id', $providerMessageId)
+                ->update($attemptId, $attemptUpdate);
+        }
 
         if ($notificationId > 0 && $clinicId > 0) {
             $this->applyParentNotificationWebhookStatus($clinicId, $notificationId, $notificationTargetStatus, $attemptUpdate['error_code'] ?? null);
         }
 
         return true;
+    }
+
+    private static function receiptsAtOrAbove(string $status): array
+    {
+        return array_keys(array_filter(self::RECEIPT_RANK, static fn(int $rank): bool => $rank >= self::RECEIPT_RANK[$status]));
     }
 
     private function applyParentNotificationWebhookStatus(int $clinicId, int $notificationId, ?string $targetStatus, ?string $errorCode = null): void
@@ -381,22 +400,9 @@ class WhatsAppWebhook extends BaseController
         $current = (string) ($notification['status'] ?? '');
         $update = null;
 
-        if (in_array($targetStatus, ['sent', 'delivered', 'read'], true)) {
-            $rank = [
-                'pending' => 0,
-                'processing' => 1,
-                'sent' => 2,
-                'delivered' => 3,
-                'read' => 4,
-            ];
-            $currentRank = $rank[$current] ?? -1;
-            $targetRank = $rank[$targetStatus] ?? -1;
-            if ($targetRank > $currentRank) {
-                // A receipt can arrive before dispatch finalizes its processing claim.
-                // Release the claim with the advance, without regressing a newer callback.
-                $notificationModel->whereNotIn('status', array_keys(array_filter(
-                    $rank, static fn(int $value): bool => $value >= $targetRank
-                )));
+        if (isset(self::RECEIPT_RANK[$targetStatus])) {
+            if (self::RECEIPT_RANK[$targetStatus] > (self::RECEIPT_RANK[$current] ?? 0)) {
+                $notificationModel->whereNotIn('status', self::receiptsAtOrAbove($targetStatus));
                 $update = ['status' => $targetStatus, 'locked_at' => null, 'locked_by' => null];
             }
         } elseif ($targetStatus === 'failed') {
@@ -410,7 +416,11 @@ class WhatsAppWebhook extends BaseController
         }
 
         if ($update !== null) {
-            $notificationModel->where('clinic_id', $clinicId)->update($notificationId, $update);
+            // Leave a replacement claim intact. Stale recovery can use the attempt receipt.
+            $notificationModel->where('channel_type', 'whatsapp')
+                ->where('locked_at', $notification['locked_at'] ?? null)
+                ->where('locked_by', $notification['locked_by'] ?? null)
+                ->where('clinic_id', $clinicId)->update($notificationId, $update);
         }
     }
 
