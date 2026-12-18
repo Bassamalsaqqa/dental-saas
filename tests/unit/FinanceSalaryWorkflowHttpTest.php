@@ -2870,6 +2870,52 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $reader->close();
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith(['en'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['ar'])]
+    public function testDirectPaymentHistoricalStaffRecovery(string $locale): void
+    {
+        $staff = $this->providers[0];
+        $base = ['patient_id'=>$this->patient, 'transaction_type'=>'payment', 'amount_original'=>'100',
+            'currency'=>'ILS', 'exchange_rate'=>'1', 'payment_method'=>'cash', 'service_type'=>'treatment',
+            'provider_split_enabled'=>'1', 'provider_type'=>['guest','user'], 'provider_name_snapshot'=>['Guest'],
+            'provider_user_id'=>[1=>$staff], 'provider_split_mode'=>['fixed','percent'], 'provider_split_value'=>['15','20']];
+        $this->postFinance('/finance/store', $base)->assertRedirect();
+        $reader = \Config\Database::connect('tests', false);
+        $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->where('clinic_id', $this->clinic)
+            ->orderBy('id')->get()->getResultArray(), ['finances','provider_payouts','provider_payout_payments']);
+        $initial = $snapshot();
+        self::assertCount(2, $initial[1]);
+        $id = $initial[0][0]['id'];
+        $url = "/finance/$id/update";
+        $reader->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$staff])->update(['status'=>'inactive']);
+        $edit = $base + ['provider_payout_id'=>array_column($initial[1], 'id')] + $this->directEditVersions((int) $id);
+        $this->postFinance($url, ['provider_split_value'=>['15','21']] + $edit)->assertRedirect();
+        self::assertSame($initial, $snapshot());
+        $this->changeBaseToUsd();
+        $this->login($locale);
+        service('language')->setLocale($locale);
+        $this->postFinance($url, ['amount_original'=>'', 'provider_user_id'=>[1=>$this->providers[1]]] + $edit)->assertRedirect();
+        $page = $this->withSession($_SESSION)->get("/finance/$id/edit");
+        self::assertStringNotContainsString('historicalLabel', $page->getBody());
+        $this->postFinance($url, ['amount_original'=>''] + $edit)->assertRedirect();
+        $page = $this->withSession($_SESSION)->get("/finance/$id/edit");
+        $dom = new \DOMDocument();
+        $dom->loadHTML($page->getBody(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+        $xpath = new \DOMXPath($dom);
+        $rows = json_decode($xpath->evaluate('string(//*[@data-provider-rows]/@data-provider-rows)'), true);
+        self::assertArrayNotHasKey('historicalLabel', $rows[0]);
+        self::assertSame(lang('Finance.previousProvider', [$staff], $locale), $rows[1]['historicalLabel']);
+        self::assertSame(0, $xpath->query("//template//select[@name='provider_user_id[]']/option[@value='$staff']")->length);
+        self::assertSame(1, $xpath->query("//input[@name='provider_split_version' and @disabled]")->length);
+        self::assertSame($initial, $snapshot());
+        $this->postFinance($url, ['notes'=>'Parent only'] + $edit)->assertRedirect();
+        $after = $snapshot();
+        self::assertSame('Parent only', $after[0][0]['notes']);
+        self::assertSame($initial[1], $after[1]);
+        self::assertSame($initial[2], $after[2]);
+        $reader->close();
+    }
+
     public function testDirectPaymentMixedPayoutAuthorityAndUnits(): void
     {
         $base = ['patient_id'=>$this->patient, 'transaction_type'=>'payment', 'amount_original'=>'100',

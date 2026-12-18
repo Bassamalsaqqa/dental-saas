@@ -199,6 +199,19 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
 
     const addRow = (row = {}) => {
         const element = rowTemplate.content.firstElementChild.cloneNode(true);
+        if (row.historicalLabel) {
+            const select = element.querySelector('.provider-user-select');
+            const option = new Option(row.historicalLabel, String(row.provider_user_id));
+            select.add(option);
+            const discardHistory = () => {
+                if (!option.selected || element.querySelector('.provider-type-select').value !== 'user') {
+                    option.remove();
+                }
+            };
+            select.addEventListener('change', discardHistory);
+            element.querySelector('.provider-type-select').addEventListener('change', discardHistory);
+            if (window.jQuery) window.jQuery(select).on('change', discardHistory);
+        }
         const values = {
             provider_payout_id: row.id || '',
             provider_type: ['user', 'guest'].includes(row.provider_type) ? row.provider_type : 'user',
@@ -259,6 +272,11 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
     });
     form.addEventListener('finance:totalsUpdated', updateSummary);
     syncSplitToggleState();
+    // A version without enabled rows means intentional removal. Only arm it after hydration.
+    const version = section.querySelector('[name="provider_split_version"]');
+    if (version && initialRows.length && allocationsList.children.length === initialRows.length) {
+        version.disabled = false;
+    }
 });};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>window.initStudioProviderAllocations());else window.initStudioProviderAllocations();
 })();

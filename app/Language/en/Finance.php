@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'previousProvider' => 'Previously recorded #{0}',
     'reconcileExpense' => 'This expense has a payment history without matching receipts. Reconcile it before recording another payment.',
     'startManualInvoice' => 'Start a manual invoice',
     'chargeSelectionUnavailable' => 'The selected work cannot be invoiced together. Select available work again or start a new manual invoice.',
