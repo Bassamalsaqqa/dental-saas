@@ -374,6 +374,18 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $uncertain = in_array($fault, ['commit', 'lost'], true);
             self::assertFalse($result['success']);
             self::assertSame($uncertain ? 'commit_uncertain' : 'system_error', $result['code']);
+            if ($uncertain) {
+                $language = service('language');
+                $originalLocale = $language->getLocale();
+                try {
+                    foreach (['en' => 'audit history', 'ar' => 'سجل التدقيق'] as $locale => $recovery) {
+                        $language->setLocale($locale);
+                        self::assertStringContainsString($recovery, $service->formatLocalizedMessage($result));
+                    }
+                } finally {
+                    $language->setLocale($originalLocale);
+                }
+            }
             self::assertSame(match ($fault) {
                 'caller', 'foreign' => [],
                 'begin' => ['transBegin'],
@@ -992,14 +1004,21 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $subs->insert(['end_at' => gmdate('Y-m-d H:i:s', $start + 59)] + $row);
         self::assertTrue($this->db->transBegin());
         try {
-            foreach (['UTC', 'Asia/Jerusalem', 'America/Los_Angeles', 'Pacific/Kiritimati'] as $zone) {
-                self::assertTrue(date_default_timezone_set($zone));
-                $current = $model->lockCurrentSubscription($this->clinicA);
-                self::assertSame($winner, (int) $current['id']);
-                self::assertSame($winner, (int) $model->getCurrentSubscription($this->clinicA)['id']);
-                foreach ([-1 => 'NOT_STARTED', 0 => 'ACTIVE', 59 => 'ACTIVE', 60 => 'EXPIRED'] as $offset => $reason) {
-                    self::assertSame(['is_valid' => $reason === 'ACTIVE', 'reason' => $reason],
-                        $model::evaluateStanding($current, $start + $offset));
+            $settings = new \App\Models\SettingsModel();
+            foreach (['UTC' => 'Asia/Jerusalem', 'America/Los_Angeles' => 'Pacific/Kiritimati'] as $server => $clinic) {
+                self::assertTrue(date_default_timezone_set($server));
+                $settings->setSetting('timezone', $clinic);
+                $configured = (new \App\Services\SettingsService())->getTimezone();
+                self::assertSame($clinic, $configured);
+                foreach ([$server, $configured] as $zone) {
+                    self::assertTrue(date_default_timezone_set($zone));
+                    $current = $model->lockCurrentSubscription($this->clinicA);
+                    self::assertSame($winner, (int) $current['id']);
+                    self::assertSame($winner, (int) $model->getCurrentSubscription($this->clinicA)['id']);
+                    foreach ([-1 => 'NOT_STARTED', 0 => 'ACTIVE', 59 => 'ACTIVE', 60 => 'EXPIRED'] as $offset => $reason) {
+                        self::assertSame(['is_valid' => $reason === 'ACTIVE', 'reason' => $reason],
+                            $model::evaluateStanding($current, $start + $offset));
+                    }
                 }
             }
         } finally {
