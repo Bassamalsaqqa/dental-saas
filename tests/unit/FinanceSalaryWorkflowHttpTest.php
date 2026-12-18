@@ -437,6 +437,30 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame([$path], glob(dirname($path).'/*'));
         self::assertSame($file['file_hash'], md5_file($path));
         self::assertSame(1, $this->db->table('file_attachments')->where('clinic_id',$this->clinic)->countAllResults());
+        $this->db->table('finances')->insert(['clinic_id'=>$this->otherClinic,'transaction_id'=>$prefix.'foreign',
+            'transaction_type'=>'expense','payment_method'=>'cash','payment_status'=>'pending','amount'=>1,
+            'transaction_date'=>'2026-11-01','created_by'=>$this->actor]);
+        $foreign = $this->db->insertID();
+        $chosen = array_slice($ids,0,601);
+        $raw = array_merge(array_reverse($chosen),range($foreign,$foreign+9000),$chosen);
+        $selected = ['ids'=>implode(',', $raw),'export_request'=>bin2hex(random_bytes(16)),
+            'start_date'=>'2026-11-01','end_date'=>'2026-11-01','status'=>'pending','include_all_events'=>'0',csrf_token()=>csrf_hash()];
+        foreach (['0','01','1,','1,,2','-1','1x',PHP_INT_MAX.'0'] as $bad) {
+            $this->submitExport(['ids'=>$bad]+$selected)->assertStatus(400);
+        }
+        $this->submitExport($selected)->assertRedirect();
+        $this->submitExport($selected)->assertRedirect();
+        $this->submitExport(['ids'=>implode(',',array_reverse($raw))]+$selected)->assertRedirect();
+        $files = $this->db->table('file_attachments')->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
+        self::assertCount(3,$files);
+        $stream = fopen(WRITEPATH.'uploads/'.$files[1]['file_path'],'rb');
+        $actual = [];
+        while (($line = fgetcsv($stream,0,',','"','')) !== false) {
+            if (ctype_digit($line[0] ?? '')) $actual[] = $line[0];
+        }
+        fclose($stream);
+        self::assertSame($chosen,$actual);
+
     }
 
     public function testFinanceCsvNativeDenialReplay(): void

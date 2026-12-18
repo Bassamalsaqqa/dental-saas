@@ -4487,12 +4487,8 @@ class Finance extends BaseController
             || (isset($input['status']) && !in_array($input['status'], ['pending','paid','partial','overdue','cancelled'], true))) {
             return false;
         }
-        if (isset($input['ids'])) {
-            foreach (explode(',', $input['ids']) as $id) {
-                if ((int) $id <= 0 || (string) (int) $id !== $id) {
-                    return false;
-                }
-            }
+        if (isset($input['ids']) && !\App\Services\FinanceExportSelection::valid($input['ids'])) {
+            return false;
         }
         if (isset($input['all_history'])) {
             return $input['all_history'] === '1' && !isset($input['start_date']) && !isset($input['end_date']);
@@ -4567,6 +4563,7 @@ class Finance extends BaseController
         $unit = (new \App\Services\FinanceBookedCurrency($this->db))->document($clinic, 'finances.id', 'finances.created_at');
         $before = null;
         $batchSize = 100;
+        $selection = isset($input['ids']) ? \App\Services\FinanceExportSelection::batches($input['ids'], $batchSize) : null;
         do {
             $documents = $this->financeModel->forClinic($clinic)
                 ->select('finances.*, patients.first_name, patients.last_name')
@@ -4578,8 +4575,9 @@ class Finance extends BaseController
             if (isset($input['status'])) {
                 $documents->where('finances.payment_status', $input['status']);
             }
-            if (isset($input['ids'])) {
-                $documents->whereIn('finances.id', explode(',', $input['ids']));
+            if ($selection) {
+                $documents->whereIn('finances.id', $selection->current());
+                $selection->next();
             }
             if ($before !== null) {
                 $documents->where('finances.id <', $before);
@@ -4589,7 +4587,7 @@ class Finance extends BaseController
                 $before = $row['id'];
                 yield $row;
             }
-            $full = count($batch) === $batchSize;
+            $full = $selection ? $selection->valid() : count($batch) === $batchSize;
             unset($batch);
         } while ($full);
     }
