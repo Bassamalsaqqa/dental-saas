@@ -1068,9 +1068,10 @@ class Finance extends BaseController
         if (!$returnTo && $patientId && $this->hasActorPermission('patients', 'view')) {
             $returnTo = 'patient/' . $patientId;
         }
-        $selectedChargeLineIds = $this->normalizeClinicalChargeLineIdList(
-            $this->request->getGet('clinical_charge_line_ids') ?? []
-        );
+        $selectedChargeLineIds = $this->selectedClinicalChargeLineIds($this->request->getGet());
+        if ($selectedChargeLineIds === null) {
+            return $this->response->setStatusCode(422)->setBody(esc(lang('Finance.checkoutInvalid')));
+        }
         $clinicalChargeLines = $patientId
             ? $this->chargeLineService->getInvoiceableForPatient((int) $clinicId, (int) $patientId)
             : [];
@@ -1515,7 +1516,10 @@ class Finance extends BaseController
             return $this->response->setStatusCode(403)->setBody(esc(lang('Finance.checkoutUnavailable')));
         }
 
-        $selectedChargeLineIds = $this->selectedClinicalChargeLineIds();
+        $selectedChargeLineIds = $this->selectedClinicalChargeLineIds($this->request->getPost());
+        if ($selectedChargeLineIds === null) {
+            return $this->response->setStatusCode(422)->setBody(esc(lang('Finance.checkoutInvalid')));
+        }
         $usingClinicalChargeLines = $this->request->getPost('transaction_type') === 'invoice' && $selectedChargeLineIds !== [];
         $rules = [
             'patient_id' => 'required|integer',
@@ -1812,18 +1816,12 @@ class Finance extends BaseController
         );
     }
 
-    private function selectedClinicalChargeLineIds(): array
+    private function selectedClinicalChargeLineIds(array $input): ?array
     {
-        return $this->normalizeClinicalChargeLineIdList($this->request->getPost('clinical_charge_line_ids') ?? []);
-    }
-
-    private function normalizeClinicalChargeLineIdList($ids): array
-    {
-        if (!is_array($ids)) {
+        if (!array_key_exists('clinical_charge_line_ids', $input)) {
             return [];
         }
-
-        return array_values(array_unique(array_filter(array_map('intval', $ids), static fn (int $id): bool => $id > 0)));
+        return ClinicalChargeLineService::selectionIds($input['clinical_charge_line_ids']) ?: null;
     }
 
     private function documentPayments(int $clinicId, int $id): array

@@ -3368,6 +3368,40 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $probe->close();
     }
 
+    public function testStrictClinicalSelectionsBeforeInvoiceFallback(): void
+    {
+        [, $line] = $this->chargeFixture('completed',null,false);
+        $service = new \App\Services\ClinicalChargeLineService();
+        $probe = \Config\Database::connect('tests',false);
+        $snapshot = fn() => array_map(fn($table) => $probe->table($table)->where('clinic_id',$this->clinic)
+            ->orderBy('id')->get()->getResultArray(), ['finances','finance_payments','finance_checkout_requests','activity_logs','clinical_charge_lines']);
+        $before = $snapshot();
+        $terms = ['patient_id'=>$this->patient,'transaction_type'=>'invoice','currency'=>'ILS','exchange_rate'=>'1',
+            'amount_original'=>'18','service_type'=>'treatment','payment_method'=>'cash','transaction_date'=>date('Y-m-d')];
+        foreach ([(string)$line, [], [$line.'junk'], ['0'.$line], ['2147483648'], [$line,'42junk'], [[$line]], ['key'=>$line], [true], [1.5]] as $bad) {
+            $this->postFinance('/finance/store',['clinical_charge_line_ids'=>$bad]+$terms)->assertStatus(422);
+            if (is_array($bad) && $bad) {
+                self::assertFalse($service->prepareInvoiceSelection($this->clinic,$this->patient,$bad)['success']);
+            }
+            self::assertSame($before,$snapshot());
+        }
+        self::assertSame([42,2147483647],$service::selectionIds([42,'42','2147483647']));
+        self::assertNull($service::selectionIds(['042']));
+        self::assertTrue($service->prepareInvoiceSelection($this->clinic,$this->patient,[])['success']);
+        $this->withSession(session()->get())->get('/finance/create?clinical_charge_line_ids%5B%5D=42junk')->assertStatus(422);
+        $post = ['clinical_charge_line_ids'=>[$line,(string)$line]]+$terms;
+        $this->postFinance('/finance/store',$post)->assertRedirect();
+        $after = $snapshot();
+        self::assertCount(1,$after[0],(string)session()->getFlashdata('error'));
+        self::assertSame(100.0,(float)$after[0][0]['total_amount']);
+        self::assertSame($after[0][0]['id'],$after[4][1]['finance_id']);
+        $this->postFinance('/finance/store',$post)->assertRedirect();
+        self::assertSame($after,$snapshot());
+        $this->postFinance('/finance/store',$terms)->assertRedirect();
+        self::assertCount(2,$snapshot()[0]);
+        $probe->close();
+    }
+
     public function testHistoricalChargeCurrencyIsReadOnly(): void
     {
         $this->grantClinicalEdit();

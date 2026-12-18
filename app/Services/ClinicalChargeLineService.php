@@ -75,9 +75,41 @@ class ClinicalChargeLineService
             ->findAll();
     }
 
+    public static function selectionIds(mixed $raw): ?array
+    {
+        if (!is_array($raw) || !array_is_list($raw)) {
+            return null;
+        }
+        $ids = [];
+        foreach ($raw as $value) {
+            $id = ClinicSchedulingSettings::positiveInt($value);
+            if ($id === null) {
+                return null;
+            }
+            $ids[] = $id;
+        }
+        return array_values(array_unique($ids));
+    }
+
+    public static function invoiceCurrency(array $rows): ?string
+    {
+        $currency = null;
+        foreach ($rows as $row) {
+            $unit = $row['currency'] ?? null;
+            if (!in_array($unit, self::CURRENCIES, true) || ($currency !== null && $unit !== $currency)) {
+                return null;
+            }
+            $currency = $unit;
+        }
+        return $currency;
+    }
+
     public function prepareInvoiceSelection(int $clinicId, int $patientId, array $ids): array
     {
-        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn (int $id): bool => $id > 0)));
+        $ids = self::selectionIds($ids);
+        if ($ids === null) {
+            return ['success' => false, 'message' => lang('Finance.checkoutInvalid')];
+        }
         if ($ids === []) {
             return ['success' => true, 'rows' => [], 'total' => 0.0, 'currency' => null, 'service_details' => '', 'examination_id' => null];
         }
@@ -94,9 +126,9 @@ class ClinicalChargeLineService
             return ['success' => false, 'message' => 'One or more selected clinical charge lines are no longer available.'];
         }
 
-        $currencies = array_values(array_unique(array_map(static fn (array $row): string => (string) ($row['currency'] ?? 'ILS'), $rows)));
-        if (count($currencies) !== 1) {
-            return ['success' => false, 'message' => 'Selected clinical charge lines must use the same currency.'];
+        $currency = self::invoiceCurrency($rows);
+        if ($currency === null) {
+            return ['success' => false, 'message' => lang('Finance.chargeCurrencyMismatch')];
         }
 
         $total = 0.0;
@@ -106,7 +138,7 @@ class ClinicalChargeLineService
             $amount = max(0, (float) ($row['net_production_amount'] ?? 0));
             $total += $amount;
             $label = (string) ($row['procedure_name'] ?? 'Clinical charge');
-            $details[] = $label . ' - ' . number_format($amount, 2) . ' ' . $currencies[0];
+            $details[] = $label . ' - ' . number_format($amount, 2) . ' ' . $currency;
             if (!empty($row['examination_id'])) {
                 $examinationIds[] = (int) $row['examination_id'];
             }
@@ -122,7 +154,7 @@ class ClinicalChargeLineService
             'success' => true,
             'rows' => $rows,
             'total' => round($total, 2),
-            'currency' => $currencies[0],
+            'currency' => $currency,
             'service_details' => implode("\n", $details),
             'examination_id' => count($examinationIds) === 1 ? $examinationIds[0] : null,
         ];
@@ -135,13 +167,8 @@ class ClinicalChargeLineService
         if ((int) $db->transDepth !== 1 || $db->transStatus() === false || $clinicId <= 0 || $financeId <= 0) {
             throw new \DomainException('Clinical charge claiming requires one healthy invoice transaction.');
         }
-        foreach ($ids as $id) {
-            if ((!is_int($id) && !is_string($id)) || !preg_match('/^[1-9][0-9]*$/D', (string) $id)
-                || strlen((string) $id) > 10 || (float) $id > 2147483647) {
-                return false;
-            }
-        }
-        $ids = array_values(array_unique(array_map('intval', $ids)));
+        $ids = self::selectionIds($ids);
+        if ($ids === null) { return false; }
         sort($ids, SORT_NUMERIC);
         if ($ids === []) { return true; }
         $table = static fn (string $name): string => $db->escapeIdentifiers($db->prefixTable($name));
@@ -160,7 +187,7 @@ class ClinicalChargeLineService
         $expectedById = [];
         if ($expectedRows !== null) {
             foreach ($expectedRows as $expected) {
-                if (!is_array($expected) || !isset($expected['id']) || isset($expectedById[(int) $expected['id']])) { return false; }
+                if (!is_array($expected) || ClinicSchedulingSettings::positiveInt($expected['id'] ?? null) === null || isset($expectedById[(int) $expected['id']])) { return false; }
                 $expectedById[(int) $expected['id']] = $expected;
             }
             if (count($expectedById) !== count($ids)) { return false; }

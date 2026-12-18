@@ -1,7 +1,8 @@
 <?php
 $chargeLines = $clinical_charge_lines ?? [];
-$selectedIds = (array) old('clinical_charge_line_ids', $selected_clinical_charge_line_ids ?? []);
-$selectedIds = array_map('strval', $selectedIds);
+$selectedIds = \App\Services\ClinicalChargeLineService::selectionIds(
+    old('clinical_charge_line_ids', $selected_clinical_charge_line_ids ?? [], false)
+) ?? [];
 $isRtl = !empty($is_rtl);
 ?>
 <?php if (!empty($chargeLines)): ?>
@@ -34,7 +35,7 @@ $isRtl = !empty($is_rtl);
                            data-amount="<?= esc(number_format($amount, 2, '.', '')) ?>"
                            data-currency="<?= esc($currency) ?>"
                            data-label="<?= esc($label, 'attr') ?>"
-                           <?= in_array((string) $lineId, $selectedIds, true) ? 'checked' : '' ?>>
+                           <?= in_array($lineId, $selectedIds, true) ? 'checked' : '' ?>>
                     <span >
                         <span ><?= esc($label) ?></span>
                         <?php if ($meta): ?>
