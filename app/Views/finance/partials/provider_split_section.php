@@ -1,20 +1,21 @@
 <?php
 $providerRows = [];
-$oldTypes = old('provider_type', null, false);
+$draftValue = static fn ($key, $default = null) => $providerDraft[$key] ?? $default;
+$oldTypes = $draftValue('provider_type');
 if (is_array($oldTypes)) {
     foreach ($oldTypes as $index => $type) {
         $providerRows[] = [
-            'id' => old('provider_payout_id', null, false)[$index] ?? '',
+            'id' => $draftValue('provider_payout_id')[$index] ?? '',
             'provider_type' => $type ?: 'user',
-            'provider_user_id' => old('provider_user_id', null, false)[$index] ?? '',
-            'provider_name_snapshot' => old('provider_name_snapshot', null, false)[$index] ?? '',
-            'split_mode' => old('provider_split_mode', null, false)[$index] ?? 'percent',
-            'split_value' => old('provider_split_value', null, false)[$index] ?? '',
-            'notes' => old('provider_split_notes', null, false)[$index] ?? '',
-            'mark_paid_now' => (old('provider_mark_paid_now', null, false)[$index] ?? '0') === '1',
-            'provider_paid_amount' => old('provider_paid_amount', null, false)[$index] ?? '',
-            'provider_paid_method' => old('provider_paid_method', null, false)[$index] ?? 'cash',
-            'provider_paid_date' => old('provider_paid_date', null, false)[$index] ?? date('Y-m-d'),
+            'provider_user_id' => $draftValue('provider_user_id')[$index] ?? '',
+            'provider_name_snapshot' => $draftValue('provider_name_snapshot')[$index] ?? '',
+            'split_mode' => $draftValue('provider_split_mode')[$index] ?? 'percent',
+            'split_value' => $draftValue('provider_split_value')[$index] ?? '',
+            'notes' => $draftValue('provider_split_notes')[$index] ?? '',
+            'mark_paid_now' => ($draftValue('provider_mark_paid_now')[$index] ?? '0') === '1',
+            'provider_paid_amount' => $draftValue('provider_paid_amount')[$index] ?? '',
+            'provider_paid_method' => $draftValue('provider_paid_method')[$index] ?? 'cash',
+            'provider_paid_date' => $draftValue('provider_paid_date')[$index] ?? date('Y-m-d'),
         ];
     }
 } elseif (!empty($provider_payouts)) {
@@ -51,7 +52,7 @@ if (empty($providerRows)) {
     ];
 }
 
-$splitEnabled = old('provider_split_enabled', !empty($provider_payouts) ? '1' : '');
+$splitEnabled = $draftValue('provider_split_enabled', !$draftValue('provider_split_version') && !empty($provider_payouts) ? '1' : '');
 $idPrefix = preg_replace('/[^A-Za-z0-9_-]/', '', (string) ($id_prefix ?? ''));
 $fieldId = static function (string $id) use ($idPrefix): string {
     return $idPrefix !== '' ? $idPrefix . '_' . $id : $id;

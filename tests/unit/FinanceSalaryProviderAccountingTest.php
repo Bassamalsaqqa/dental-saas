@@ -689,6 +689,7 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $this->mockRequestWithSiteUri('finance', $oldInput);
 
         $htmlOldInput = view('finance/partials/studio_provider_allocations', [
+            'providerDraft' => $oldInput,
             'clinic_providers' => [
                 ['id' => 12, 'first_name' => 'Doctor', 'last_name' => 'One'],
             ],

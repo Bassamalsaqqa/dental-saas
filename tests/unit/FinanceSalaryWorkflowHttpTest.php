@@ -2762,6 +2762,57 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         return $versions;
     }
 
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    #[\PHPUnit\Framework\Attributes\TestWith(['patientPaymentDrawer', 'payment'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['patientChargeDrawer_reselect', 'invoice'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['finance_create', 'payment'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['studio_finance_transaction_reselect', 'invoice'])]
+    public function testProviderCreateRecoveryIsScopedToPickerAndSession(string $source, string $type): void
+    {
+        $fields = ['patient_id'=>(string) $this->patient, 'amount_original'=>'', 'provider_split_enabled'=>'1',
+            'provider_type'=>['guest'], 'provider_name_snapshot'=>['Private Provider'], 'provider_split_mode'=>['fixed'],
+            'provider_split_value'=>['12'], 'provider_split_notes'=>['Private terms'], 'provider_mark_paid_now'=>['1'],
+            'provider_paid_amount'=>['4'], 'provider_paid_method'=>['card'], 'provider_paid_date'=>['2026-02-01']];
+        $reader = \Config\Database::connect('tests', false);
+        $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->where('clinic_id', $this->clinic)
+            ->orderBy('id')->get()->getResultArray(), ['finances','provider_payouts','provider_payout_payments']);
+        $before = $snapshot();
+        $post = ['source_modal'=>$source, 'transaction_type'=>$type] + $fields;
+        $this->postFinance('/finance/store', $post)->assertRedirect();
+        $state = $_SESSION;
+        foreach (['user_id','active_clinic_id'] as $key) {
+            session()->set($key, $state[$key]+1);
+            self::assertSame([], \App\Services\ProviderAllocationInput::restoredCreateDraft(['restore'=>true]));
+            session()->set($key, $state[$key]);
+        }
+        $other = \App\Services\InvoicePickerState::resolve(str_replace('_reselect','',$source),
+            $this->patient+1, $type, [], [], $post);
+        self::assertSame([], \App\Services\ProviderAllocationInput::restoredCreateDraft($other));
+        foreach (['patient'=>"/patient/$this->patient", 'finance_create'=>"/finance/create?patient_id=$this->patient",
+            'studio_finance_transaction'=>'/finance'] as $target=>$url) {
+            $page = $this->withSession($state)->get($url);
+            $page->assertOK();
+            $dom = new \DOMDocument();
+            $dom->loadHTML($page->getBody(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+            $xpath = new \DOMXPath($dom);
+            $nodes = $xpath->query('//*[@data-context-split-rows or @data-provider-rows]');
+            self::assertCount($target === 'patient' ? 2 : 1, $nodes, $url);
+            foreach ($nodes as $node) {
+                $form = $target === 'patient' ? substr($xpath->evaluate('string(ancestor::form/@id)', $node), 0, -4) : $target;
+                $restore = $form === str_replace('_reselect','',$source);
+                $rows = json_decode($node->getAttribute('data-context-split-rows') ?: $node->getAttribute('data-provider-rows'), true);
+                self::assertSame($restore, (bool) $xpath->evaluate('boolean(.//input[@name="provider_split_enabled"]/@checked)', $node));
+                self::assertSame($restore ? 'Private Provider' : '', $rows[0]['provider_name_snapshot']);
+                self::assertSame($restore ? 'Private terms' : '', $rows[0]['notes']);
+                self::assertSame($restore, $rows[0]['mark_paid_now']);
+                self::assertSame($restore ? '4' : '', $rows[0]['provider_paid_amount']);
+            }
+        }
+        self::assertSame($before, $snapshot());
+        $reader->close();
+    }
+
     public function testDirectPaymentDraftVersionsSurviveOnlyTheirOwnEdit(): void
     {
         $base = ['patient_id'=>$this->patient, 'transaction_type'=>'payment', 'amount_original'=>'100',

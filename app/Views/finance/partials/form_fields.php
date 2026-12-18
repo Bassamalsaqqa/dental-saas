@@ -167,7 +167,7 @@ $showOptionalDetails = $previous('examination_id') !== null
         <textarea name="service_details" rows="3" class="<?= esc($inputClass) ?>" placeholder="<?= esc(lang('Finance.serviceDetailsPlaceholder')) ?>"><?= $previous('service_details') ?></textarea>
     </div>
 
-    <?php $advancedDetailsBody = static function () use ($previous, $fieldId, $inputClass, $baseCurrency, $clinic_providers, $isRtlPartial, $idPrefix): string {
+    <?php $advancedDetailsBody = static function () use ($picker, $previous, $fieldId, $inputClass, $baseCurrency, $clinic_providers, $isRtlPartial, $idPrefix): string {
         ob_start();
         ?>
         <div class="context-field-stack">
@@ -193,6 +193,7 @@ $showOptionalDetails = $previous('examination_id') !== null
             <?= view('finance/partials/provider_split_section', [
                 'clinic_providers' => $clinic_providers ?? [],
                 'provider_payouts' => [],
+                'providerDraft' => \App\Services\ProviderAllocationInput::restoredCreateDraft($picker),
                 'is_rtl' => $isRtlPartial,
                 'id_prefix' => $idPrefix,
             ]) ?>

@@ -5,6 +5,37 @@ namespace App\Services;
 /** Validate parallel form columns without rewriting the raw checkout request. */
 final class ProviderAllocationInput
 {
+    private const CREATE_FIELDS = [
+        'provider_split_enabled', 'provider_type', 'provider_user_id', 'provider_name_snapshot',
+        'provider_split_mode', 'provider_split_value', 'provider_split_notes', 'provider_mark_paid_now',
+        'provider_paid_amount', 'provider_paid_method', 'provider_paid_date',
+    ];
+
+    public static function createDraft(array $post, int $clinic, int $actor): array
+    {
+        $patient = $post['patient_id'] ?? null;
+        if ($clinic <= 0 || $actor <= 0 || !is_scalar($patient) || !self::positiveId((string) $patient)
+            || !is_string($post['source_modal'] ?? null) || !is_string($post['transaction_type'] ?? null)
+            || !self::validShape($post)) {
+            return [];
+        }
+        return [
+            'scope' => [$clinic, $actor, (string) $patient, $post['source_modal'], $post['transaction_type']],
+            'fields' => array_intersect_key($post, array_flip(self::CREATE_FIELDS)),
+        ];
+    }
+
+    public static function restoredCreateDraft(array $picker): array
+    {
+        if (!$picker['restore']) {
+            return [];
+        }
+        $draft = session()->getFlashdata('finance_create_providers');
+        $expected = self::createDraft(session('_ci_old_input')['post'] ?? [],
+            (int) session('active_clinic_id'), (int) session('user_id'));
+        return $draft === $expected ? ($draft['fields'] ?? []) : [];
+    }
+
     public static function validShape(array $post): bool
     {
         $enabled = $post['provider_split_enabled'] ?? null;
@@ -17,9 +48,7 @@ final class ProviderAllocationInput
                 || in_array($key, ['provider_split_enabled', 'provider_split_version'], true)) {
                 continue;
             }
-            if (!in_array($key, ['provider_type', 'provider_payout_id', 'provider_user_id', 'provider_name_snapshot',
-                'provider_split_mode', 'provider_split_value', 'provider_split_notes', 'provider_mark_paid_now',
-                'provider_paid_amount', 'provider_paid_method', 'provider_paid_date'], true)
+            if ((!in_array($key, self::CREATE_FIELDS, true) && $key !== 'provider_payout_id')
                 || !is_array($column) || array_diff_key($column, $types)
                 || (in_array($key, ['provider_payout_id', 'provider_mark_paid_now'], true) && array_diff_key($types, $column))) {
                 return false;

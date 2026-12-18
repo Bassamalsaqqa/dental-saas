@@ -30,6 +30,7 @@ $clinic_providers = [
     ['id' => 42, 'first_name' => "\u{0637}\u{0628}\u{064a}\u{0628}", 'last_name' => 'Two'],
 ];
 $is_rtl = $locale === 'ar'; $id_prefix = 'acceptance';
+$providerDraft = $oldValues;
 $view = $options['baseline'] ?? __DIR__ . '/../../app/Views/finance/partials/provider_split_section.php';
 if (!is_file($view)) { throw new RuntimeException('View missing'); }
 ?>

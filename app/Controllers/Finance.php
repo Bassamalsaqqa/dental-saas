@@ -1499,6 +1499,13 @@ class Finance extends BaseController
         return redirect()->to(site_url('finance/employees'))->with('success', lang('Finance.employeeSaved'));
     }
 
+    private function retryCreate()
+    {
+        return redirect()->back()->withInput()->with('finance_create_providers',
+            \App\Services\ProviderAllocationInput::createDraft($this->request->getPost(),
+                (int) session('active_clinic_id'), $this->resolveActorUserId()));
+    }
+
     public function store()
     {
         $clinicId = session()->get('active_clinic_id');
@@ -1526,7 +1533,7 @@ class Finance extends BaseController
         }
         if ($this->request->getPost('transaction_type') === 'invoice' && !$selectedChargeLineIds
             && in_array($this->request->getPost('source_modal'), ['finance_create_reselect', 'patientChargeDrawer_reselect', 'studio_finance_transaction_reselect'], true)) {
-            return redirect()->back()->withInput()->with('error', lang('Finance.chargeSelectionUnavailable'));
+            return $this->retryCreate()->with('error', lang('Finance.chargeSelectionUnavailable'));
         }
         $usingClinicalChargeLines = $this->request->getPost('transaction_type') === 'invoice' && $selectedChargeLineIds !== [];
         $rules = [
@@ -1548,14 +1555,14 @@ class Finance extends BaseController
                     ->with('errors', $this->validator->getErrors())
                     ->with('error', 'Please review the highlighted fields.');
             }
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+            return $this->retryCreate()->with('errors', $this->validator->getErrors());
         }
 
         $patientId = intval($this->request->getPost('patient_id') ?? 0);
         $examId = intval($this->request->getPost('examination_id') ?? 0);
         $ownershipError = $this->validateOwnedFinanceReferences((int) $clinicId, $patientId ?: null, $examId ?: null);
         if ($ownershipError !== null) {
-            return redirect()->back()->withInput()->with('error', $ownershipError);
+            return $this->retryCreate()->with('error', $ownershipError);
         }
 
         $transactionStarted = false;
@@ -1606,12 +1613,12 @@ class Finance extends BaseController
         if ($usingClinicalChargeLines) {
             $clinicalChargeSelection = $this->chargeLineService->prepareInvoiceSelection((int) $clinicId, $patientId, $selectedChargeLineIds);
             if (!$clinicalChargeSelection['success']) {
-                return redirect()->back()->withInput()->with('error', $clinicalChargeSelection['message']);
+                return $this->retryCreate()->with('error', $clinicalChargeSelection['message']);
             }
             // Completed checkout retries have already returned above. A fresh
             // quote is valid only for the currency the operator reviewed.
             if ($this->request->getPost('currency') !== $clinicalChargeSelection['currency']) {
-                return redirect()->back()->withInput()->with('error', lang('Finance.chargeCurrencyMismatch'));
+                return $this->retryCreate()->with('error', lang('Finance.chargeCurrencyMismatch'));
             }
         }
 
@@ -1627,7 +1634,7 @@ class Finance extends BaseController
             [$amountOriginal, $exchangeRate, $amount, $discountAmount, $taxPercentage, $taxAmount, $totalAmount]
                 = $this->documentTotals($amountOriginal, $currency === $baseCurrency);
         } catch (\DomainException | \InvalidArgumentException $e) {
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
+            return $this->retryCreate()->with('error', $e->getMessage());
         }
         $transactionType = $this->request->getPost('transaction_type');
         $dueDate = $this->normalizePostedDateOnly('due_date');
@@ -1713,7 +1720,7 @@ class Finance extends BaseController
                 if ($validation !== null) {
                     $this->db->transRollback();
                     $transactionStarted = false;
-                    return redirect()->back()->withInput()->with('error', $validation);
+                    return $this->retryCreate()->with('error', $validation);
                 }
                 $financeRecord = $this->financeModel->find($financeId) ?: ['id' => $financeId, 'paid_date' => $paidDate];
                 $archiveName = $this->generateFinanceArchiveName($financeRecord, (int) $clinicId, 'check_scan', $checkFile);
@@ -1748,7 +1755,7 @@ class Finance extends BaseController
             if ($usingClinicalChargeLines && !$this->chargeLineService->markInvoiced((int) $clinicId, $selectedChargeLineIds, (int) $financeId, $clinicalChargeSelection['rows'])) {
                 $this->rollbackFinanceUpload($undoUpload ?? null);
                 $transactionStarted = false;
-                return redirect()->back()->withInput()->with('error', 'Failed to link selected clinical charge lines to this invoice.');
+                return $this->retryCreate()->with('error', 'Failed to link selected clinical charge lines to this invoice.');
             }
 
             $this->upsertProviderPayouts(
@@ -1775,7 +1782,7 @@ class Finance extends BaseController
             if ($this->db->transStatus() === false) {
                 $this->rollbackFinanceUpload($undoUpload ?? null);
                 $transactionStarted = false;
-                return redirect()->back()->withInput()->with('error', 'Failed to create financial transaction.');
+                return $this->retryCreate()->with('error', 'Failed to create financial transaction.');
             }
             $undoUpload = null;
             $committed = $this->db->transCommit();
@@ -1797,14 +1804,14 @@ class Finance extends BaseController
                 // Validation details can echo submitted values. Keep one fixed event
                 // for this rejection, including when the transaction type is invalid.
                 log_message('error', 'FINANCE_INSERT_FAILED');
-                return redirect()->back()->withInput()->with('error', 'Failed to create financial transaction. Please check your input and try again.');
+                return $this->retryCreate()->with('error', 'Failed to create financial transaction. Please check your input and try again.');
             }
         } catch (\Throwable $e) {
             if ($transactionStarted && (int) $this->db->transDepth > 0) {
                 $this->rollbackFinanceUpload($undoUpload ?? null);
             }
             log_message('error', 'FINANCE_CREATE_WITH_SPLIT_FAILED');
-            return redirect()->back()->withInput()->with('error', $checkoutRequested && !($e instanceof \DomainException) ? lang('Finance.checkoutFailed') : $e->getMessage());
+            return $this->retryCreate()->with('error', $checkoutRequested && !($e instanceof \DomainException) ? lang('Finance.checkoutFailed') : $e->getMessage());
         } finally {
             if ($transactionStarted && (int) $this->db->transDepth > 0) {
                 $this->rollbackFinanceUpload($undoUpload ?? null);

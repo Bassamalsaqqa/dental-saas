@@ -1,8 +1,6 @@
 <?php
 $providerRows = [];
-$draftValue = !empty($versionedEdit)
-    ? static fn ($key, $default = null) => $directDraft[$key] ?? $default
-    : static fn ($key, $default = null) => old($key, $default, false);
+$draftValue = static fn ($key, $default = null) => $providerDraft[$key] ?? $default;
 $oldTypes = $draftValue('provider_type');
 if (is_array($oldTypes)) {
     foreach ($oldTypes as $index => $type) {
