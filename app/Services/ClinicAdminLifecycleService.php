@@ -1081,16 +1081,16 @@ class ClinicAdminLifecycleService
                 [$clinicId, $userId]
             )->getRowArray();
 
-            if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $userId)) {
-                return $denial;
-            }
-
             // A role-only repair already occupies a seat. Check new seats under the clinic lock.
             if (($membership['status'] ?? null) !== 'active') {
                 $denial = (new PlanGuard($db))->administratorSeatDenial($clinicId);
                 if ($denial !== null) {
                     return ['success' => false, 'code' => $denial];
                 }
+            }
+
+            if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $userId)) {
+                return $denial;
             }
 
             if ($membership) {

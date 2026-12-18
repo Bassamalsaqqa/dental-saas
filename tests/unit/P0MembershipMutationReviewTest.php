@@ -307,6 +307,9 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     public static function designationRaces(): iterable
     {
         foreach (['assign', 'replace', 'restore'] as $operation) {
+            if ($operation === 'restore') {
+                yield 'restore expiry during seat wait' => [$operation, true, 'seat_wait'];
+            }
             yield "$operation commit" => [$operation, true];
             yield "$operation rollback" => [$operation, false];
             foreach (['disabled', 'grant', 'revoke', 'operator_disabled', 'expired', 'inactive', 'expiry_wait'] as $race) {
@@ -356,7 +359,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 'assigned_by' => $operator, 'is_active' => (int) ($race === 'expired'),
                 'expires_at' => $race === 'expired' ? '2001-01-01 00:00:00' : null]);
         }
-        if ($race === 'expiry_wait') {
+        if (in_array($race, ['expiry_wait', 'seat_wait'], true)) {
             $this->db->query('UPDATE user_roles SET expires_at = NOW() + INTERVAL 3 SECOND WHERE user_id = ?', [$second]);
         }
         $reader = Database::connect('tests', false);
@@ -391,6 +394,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                         ->where('id', $race === 'disabled' ? $waiting : $second)->update(['active' => 0]),
                     'grant', 'revoke' => $this->db->table('user_roles')
                         ->where('user_id', $race === 'grant' ? $waiting : $second)->update(['is_active' => (int) ($race === 'grant')]),
+                    'seat_wait' => $this->db->query('SELECT id FROM plans WHERE id = ? FOR UPDATE', [$this->plan]),
                     'expiry_wait' => $this->db->query('SELECT id FROM user_roles WHERE user_id = ? FOR UPDATE', [$second]),
                     default => $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinic]),
                 };
@@ -424,7 +428,9 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 }
                 usleep(150000);
             } while (hrtime(true) < $deadline);
-            if ($assignmentWait) {
+            if ($race === 'seat_wait') {
+                self::assertStringStartsWith('SELECT id, limits_json FROM plans', (string) $sql);
+            } elseif ($assignmentWait) {
                 self::assertStringStartsWith('SELECT ur.id FROM user_roles ur', (string) $sql);
             } elseif (in_array($race, ['disabled', 'operator_disabled'], true)) {
                 self::assertStringStartsWith('SELECT id, active, email FROM users', (string) $sql);
@@ -432,7 +438,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 self::assertSame("SELECT id FROM clinics WHERE id = $clinic FOR UPDATE", $sql);
             }
             self::assertSame($before, $this->adminSnapshot($reader, $operator));
-            if ($race === 'expiry_wait') {
+            if (in_array($race, ['expiry_wait', 'seat_wait'], true)) {
                 do {
                     usleep(100000);
                     $expired = $reader->query('SELECT expires_at <= NOW() expired FROM user_roles WHERE user_id = ?', [$second])->getRow('expired');
@@ -510,7 +516,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 'rollback_false', 'rollback_throw', 'denial_false', 'denial_throw', 'commit_rollback_throw', 'commit_throw', 'unhealthy', 'clinic_missing'] as $fault) {
                 yield "$operation $fault" => [$operation, $fault];
             }
-            for ($lock = 1; $lock <= ($operation === 'replace' ? 7 : 6); $lock++) {
+            for ($lock = 1; $lock <= ['assign' => 6, 'replace' => 7, 'restore' => 9][$operation]; $lock++) {
                 foreach (['false', 'throw'] as $failure) {
                     yield "$operation lock $lock $failure" => [$operation, "lock-$lock-$failure"];
                 }
@@ -544,7 +550,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             &$queries, &$locks, &$failedAt, $writer, $fault
         ) {
             $queries[] = $args[0];
-            if (preg_match('/\bFROM\s+(\w+)\b.*\bFOR\s+UPDATE\s*$/is', $args[0], $match)) {
+            if (preg_match('/\bFROM\s+`?(\w+)\b.*\bFOR\s+UPDATE\s*$/is', $args[0], $match)) {
                 $locks[] = $match[1];
                 $index = count($locks);
                 if ($fault === "lock-$index-false" || $fault === "lock-$index-throw") {
@@ -674,7 +680,9 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $lockFailure = str_starts_with($fault, 'lock-') || $fault === 'clinic_missing';
             if ($lockFailure) {
                 $sequence = ['clinics', 'settings', 'users', 'clinic_users',
-                    ...($operation === 'replace' ? ['clinic_users'] : []), 'user_roles', 'user_roles'];
+                    ...($operation === 'replace' ? ['clinic_users'] : []),
+                    ...($operation === 'restore' ? ['plans', 'clinic_subscriptions', 'clinic_users'] : []),
+                    'user_roles', 'user_roles'];
                 self::assertSame(array_slice($sequence, 0, $fault === 'clinic_missing' ? 1 : (int) explode('-', $fault)[1]), $locks);
                 self::assertSame($failedAt, count($queries));
             }
