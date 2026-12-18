@@ -10,7 +10,7 @@ const flush = () => new Promise(resolve=>setImmediate(resolve));
 const page = (name,count=50) => ({recordsFiltered:count,data:name?[{name,id:1,type:'supplier',outstanding_label:'0.00'}]:[]});
 
 const totalsData=total_combined=>({total_combined,active_suppliers:0,total_providers:0,outstanding_label:'0.00'});
-function fixture(locale,mode='partners',role='both'){
+function fixture(locale,mode='partners',role='both',invalidFirst=false){
     const config=structuredClone(configs[locale][mode]);
     const nodes=new Map(),calls=[],timers=new Map(),exports=[];
     let now=0,id=0;
@@ -107,6 +107,8 @@ function fixture(locale,mode='partners',role='both'){
         config.localRows=Array.from({length:10},(_,i)=>({id:String(i+1),transaction_id:'Bill'+i,
             total_formatted:0,balance_formatted:0}));
         config.localRows.push({});
+        get('[data-money-page]').textContent='1';
+        if(invalidFirst)config.localRows.reverse();
     }
     get('#money-workspace-config').textContent=JSON.stringify(config);
     const document=Object.assign(new Element(),{
@@ -366,7 +368,7 @@ async function malformedLedger(locale){
     get('#money-record-drawer').close();
     get('[data-money-export]').click();
     const csv=await exports[0].text();
-    assert.match(csv,/saved/);assert.doesNotMatch(csv,/discard/);
+    assert.match(csv,/"saved","","expense","0"/);assert.doesNotMatch(csv,/discard/);
     const order=get('#money-order');
     for(const value of ['0:asc','1:asc','3:desc','0:desc']){
         order.value=value;order.fire('change');
@@ -404,12 +406,30 @@ async function retainedDrawer(locale){
 }
 async function collateral(locale){
     const ledger=fixture(locale,'ledger');
-    ledger.calls[0].send({recordsFiltered:30,data:[{id:1,transaction_id:'saved',transaction_type:'expense',amount:0}]});
+    ledger.calls[0].send({recordsFiltered:30,data:[
+        {id:1,transaction_id:'saved',transaction_type:'expense',amount:0},
+        {id:2,transaction_id:'raw',transaction_type:'expense',amount:12.5},
+        {id:3,transaction_id:'formatted',transaction_type:'expense',amount:25,amount_formatted:'25.00 ILS'}
+    ]});
     ledger.calls[1].send({total_combined:0});await flush();
     assert.match(ledger.body.textContent,/saved.*0/);
     ledger.next.click();ledger.calls[2].send({error:true,data:[]});await flush();
     ledger.get('[data-money-export]').click();
-    assert.match(await ledger.exports[0].text(),/saved/);
+    const exported=await ledger.exports[0].text();
+    assert.match(exported,/"saved","","expense","0"/);
+    assert.match(exported,/"raw","","expense","12\.5"/);
+    assert.match(exported,/"formatted","","expense","25\.00 ILS"/);
+    const broken=fixture(locale,'payables','both',true);
+    assert.equal(broken.feedback.textContent,broken.L.failed);
+    assert.equal(broken.body.children.length,0);
+    assert.equal(broken.get('[data-money-page]').textContent,'');
+    assert.equal(broken.get('[data-money-range]').textContent,'');
+    assert.ok(broken.next.disabled&&broken.get('[data-money-prev]').disabled);
+    broken.search.value='Bill9';
+    broken.search.fire('input');await broken.tick(300);
+    assert.match(broken.body.textContent,/Bill9/);
+    assert.equal(broken.get('[data-money-page]').textContent,'1');
+    assert.ok(broken.feedback.hidden);
     const bills=fixture(locale,'payables');
     assert.equal(bills.calls.length,0);
     assert.match(bills.body.textContent,/00/);

@@ -147,6 +147,12 @@ function updating(){
     hideRetry(retry,search);
     navigation();
 }
+function clearUnloadedPage(){
+    if(hasLoaded)return;
+    body.replaceChildren();
+    document.querySelector('[data-money-range]').textContent='';
+    document.querySelector('[data-money-page]').textContent='';
+}
 async function load(target=requested){
     if(retired)return;
     cancelList();
@@ -162,6 +168,7 @@ async function load(target=requested){
         try{
             fragment=prepareRows(batch);
         }catch{
+            clearUnloadedPage();
             feedback.textContent=L.failed+(hasLoaded?' '+L.retainedResults:'');
             feedback.dataset.error='true';
             feedback.hidden=false;
@@ -215,11 +222,7 @@ async function load(target=requested){
             displayedQuery=null;
             if(drawer.open)drawer.close();
         }
-        if(!hasLoaded){
-            body.replaceChildren();
-            document.querySelector('[data-money-range]').textContent='';
-            document.querySelector('[data-money-page]').textContent='';
-        }
+        clearUnloadedPage();
         const message=error.name==='TimeoutError'?L.recordsTimeout:L.failed;
         feedback.textContent=error.denied?L.denied:message+(hasLoaded?' '+L.retainedResults:'');
         feedback.dataset.error='true';
@@ -512,4 +515,15 @@ next.addEventListener('click',()=>{if(next.getAttribute('aria-disabled')==='fals
 retry.addEventListener('click',()=>load());
 document.querySelector('.money-stats-retry')?.addEventListener('click',stats);
 const supplier=document.getElementById('money-supplier-form');supplier?.addEventListener('submit',async event=>{event.preventDefault();const button=supplier.querySelector('[type=submit]'),error=supplier.querySelector('[data-supplier-error]');if(button.disabled||!supplier.reportValidity())return;button.disabled=true;error.hidden=true;try{const data=await request(c.supplierUrl,new FormData(supplier));if(!data.success)throw Error(data.message||L.supplierFail);document.getElementById('money-supplier-dialog').close();supplier.reset();await Promise.all([stats(),load()]);}catch(e){error.textContent=e.message||L.supplierFail;error.hidden=false;}finally{button.disabled=false;}});
-document.querySelector('[data-money-print]')?.addEventListener('click',()=>print());document.querySelector('[data-money-export]')?.addEventListener('click',()=>{const fields=c.mode==='payables'?['supplier_name','counterparty_name','transaction_id','expense_category','total_formatted','balance_formatted','due_date','payment_status']:['transaction_id','patient_name','transaction_type','amount_formatted','payment_status','created_at_formatted'],csv=([fields,...rows.map(r=>fields.map(k=>r[k]??''))]).map(line=>line.map(value=>{let s=String(value);if(/^[=+@\-\t\r]/.test(s))s="'"+s;return'"'+s.replaceAll('"','""')+'"';}).join(',')).join('\r\n'),url=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'})),link=document.createElement('a');link.href=url;link.download='finance-current-page.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});load();stats();})();
+document.querySelector('[data-money-print]')?.addEventListener('click',()=>print());
+document.querySelector('[data-money-export]')?.addEventListener('click',()=>{
+    const fields=c.mode==='payables'?['supplier_name','counterparty_name','transaction_id','expense_category','total_formatted','balance_formatted','due_date','payment_status']:['transaction_id','patient_name','transaction_type','amount_formatted','payment_status','created_at_formatted'];
+    const csv=([fields,...rows.map(r=>fields.map(k=>k==='amount_formatted'?(r.amount_formatted??r.amount):(r[k]??'')))])
+        .map(line=>line.map(value=>{let s=String(value);if(/^[=+@\-\t\r]/.test(s))s="'"+s;return'"'+s.replaceAll('"','""')+'"';}).join(',')).join('\r\n');
+    const url=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'})),link=document.createElement('a');
+    link.href=url;
+    link.download='finance-current-page.csv';
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+load();stats();})();
