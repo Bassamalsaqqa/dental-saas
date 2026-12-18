@@ -149,7 +149,21 @@ class DispatchService
                 $summary['attempts_created']++;
 
                 $driverResult = $this->dispatchViaDriver($note, $clinicId, $context);
-                $this->updateAttemptRecord($attemptId, $driverResult);
+                if (($driverResult['notification_status'] ?? null) === 'sent') {
+                    // A receipt must never enter the retryable runtime-failure path.
+                    $finalized = true;
+                    $scope = ['clinic_id' => $clinicId, 'channel_type' => $noteChannel];
+                    $notificationId = (int) $note['id'];
+                    $this->persistReceipt($this->attemptModel, $attemptId, $this->attemptData($driverResult),
+                        $scope + ['notification_id' => $notificationId, 'status' => 'sending']);
+                    $this->persistReceipt($this->notificationModel, $notificationId, [
+                        'status' => 'sent', 'failure_reason' => null, 'locked_at' => null, 'locked_by' => null,
+                    ], $scope + ['status' => 'processing', 'locked_by' => $dispatcherId]);
+                    $summary['sent']++;
+                    $summary['channels'][$noteChannel]['sent']++;
+                    continue;
+                }
+                $this->attemptModel->update($attemptId, $this->attemptData($driverResult));
 
                 $this->finalizeNotification(
                     (int) $note['id'],
@@ -192,6 +206,25 @@ class DispatchService
     {
         $candidate = $this->db->table('notifications')->where('id', $notificationId)->where('clinic_id', $clinicId)->where('channel_type', $channelType)->get()->getRowArray();
         if (!$candidate) { return false; }
+        // A stale claim can outlive the parent write. Reconcile an existing
+        // receipt before workflow validation or another transport invocation.
+        if ($candidate['status'] === 'processing') {
+            $scope = ['clinic_id' => $clinicId, 'channel_type' => $channelType];
+            $receipt = (new NotificationAttemptModel())->where($scope + ['notification_id' => $notificationId])
+                ->whereIn('status', ['sent', 'delivered', 'read'])->orderBy('id', 'DESC')->first();
+            if ($receipt) {
+                $updated = (new NotificationModel())->where($scope + [
+                    'status' => 'processing', 'locked_at' => $candidate['locked_at'], 'locked_by' => $candidate['locked_by'],
+                ])->where('locked_at < DATE_SUB(NOW(), INTERVAL ' . $this->staleLockMinutes . ' MINUTE)', null, false)
+                    ->update($notificationId, [
+                        'status' => $receipt['status'], 'failure_reason' => null, 'locked_at' => null, 'locked_by' => null,
+                    ]);
+                if (!$updated) {
+                    log_message('critical', 'NOTIFICATION_RECEIPT_WRITE_UNCONFIRMED');
+                }
+                return false;
+            }
+        }
         $reminders = new InvoiceReminderService($this->db);
         if ($reminders->isPaymentReminder($candidate)) {
             $claimed = $reminders->claim($candidate, $clinicId, $dispatcherId, $channelType, $this->staleLockMinutes);
@@ -306,7 +339,32 @@ class DispatchService
         return (int) $attemptId;
     }
 
-    private function updateAttemptRecord(int $attemptId, array $driverResult): void
+    private function persistReceipt(NotificationAttemptModel|NotificationModel $model, int $id, array $data, array $scope): void
+    {
+        try {
+            if ($model->where($scope)->update($id, $data) && $this->db->affectedRows() === 1) {
+                return;
+            }
+        } catch (\Throwable) {
+            // A lost acknowledgement may already have committed. Never overwrite newer evidence.
+        } finally {
+            $model->builder()->resetQuery();
+        }
+
+        log_message('error', 'NOTIFICATION_RECEIPT_WRITE_RETRY');
+        try {
+            $retry = $model instanceof NotificationAttemptModel ? new NotificationAttemptModel() : new NotificationModel();
+            if ($retry->where($scope)->update($id, $data)
+                && $this->db->affectedRows() === 1) {
+                return;
+            }
+        } catch (\Throwable) {
+            // Still try the other ledger write even if this one is unavailable.
+        }
+        log_message('critical', 'NOTIFICATION_RECEIPT_WRITE_UNCONFIRMED');
+    }
+
+    private function attemptData(array $driverResult): array
     {
         $status = (string) ($driverResult['attempt_status'] ?? 'failed');
         $data = [
@@ -321,7 +379,7 @@ class DispatchService
             $data['status'] = $driverResult['attempt_status'] ?? 'failed';
         }
 
-        $this->attemptModel->update($attemptId, $data);
+        return $data;
     }
 
     private function dispatchViaDriver(array $note, int $clinicId, array $context): array

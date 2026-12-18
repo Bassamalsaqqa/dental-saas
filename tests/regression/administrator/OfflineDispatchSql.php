@@ -498,6 +498,51 @@ final class OfflineDispatchSql extends CIUnitTestCase
         self::assertSame($blocked, $ledger($pausedNote));
         $suspend($foreign, false);
 
+        // Lose only the local acknowledgement write after a successful fake send.
+        $receiptFault = function (array $note, string $property, bool $throws) use (
+            $dispatcher, $dispatch, $usage, $deny, $ledger, $db
+        ): void {
+            $slot = new ReflectionProperty($dispatcher, $property);
+            $original = $slot->getValue($dispatcher);
+            $fault = $this->getMockBuilder($original::class)->onlyMethods(['update'])->getMock();
+            $write = $fault->expects(self::once())->method('update')->with(
+                self::greaterThan(0), self::callback(static fn(array $row): bool => $row['status'] === 'sent')
+            );
+            if ($throws) {
+                $write->willThrowException(new RuntimeException('Synthetic receipt persistence failure'));
+            } else {
+                $write->willReturn(false);
+            }
+            $charged = $usage(1);
+            $slot->setValue($dispatcher, $fault);
+            try {
+                $dispatch($note, 'sent', null, ['wa_number' => null, 'bsuid' => 'offline_subject', 'parent_bsuid' => null]);
+            } finally {
+                $slot->setValue($dispatcher, $original);
+            }
+            $sent = $ledger($note);
+            // Simulate a process exit after receipt persistence but before parent completion.
+            $priorCalls = RecordingTransport::$calls;
+            if ($throws) {
+                $later = $property === 'attemptModel' ? 'delivered' : 'read';
+                self::assertTrue($db->table('notification_attempts')->where('id', $sent[1][0]['id'])->update(['status' => $later]));
+                $sent[0]['status'] = $sent[1][0]['status'] = $later;
+            }
+            self::assertTrue($db->table('notifications')->where('id', $note['id'])->update([
+                'status' => 'processing', 'locked_at' => '2001-01-01 00:00:00', 'locked_by' => 'offline',
+            ]));
+            $recovery = $dispatcher->dispatchPendingForClinic(1, 'whatsapp');
+            self::assertSame([1, 1, 0, 0], [
+                $recovery['processed'], $recovery['skipped_claim'], $recovery['sent'], $recovery['attempts_created'],
+            ]);
+            self::assertSame($priorCalls, RecordingTransport::$calls);
+            self::assertSame($sent, $ledger($note));
+            self::assertSame(0, $dispatcher->dispatchPendingForClinic(1, 'whatsapp')['processed']);
+            $deny($note, 1, RuntimeException::class);
+            self::assertSame($sent, $ledger($note));
+            self::assertSame($charged, $usage(1));
+        };
+
         $setGate = static function (string $property, ?int $clinic) use ($db, $plans, $features): void {
             if ($property === 'plan') {
                 foreach ($plans as $tenant => $plan) {
@@ -530,7 +575,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
             $amend($revision + 1);
             $fresh = $queue($revision + 1);
             $setGate($property, $foreign);
-            $dispatch($fresh, 'sent', null, ['wa_number' => null, 'bsuid' => 'offline_subject', 'parent_bsuid' => null]);
+            $receiptFault($fresh, in_array($revision, [6, 8], true) ? 'attemptModel' : 'notificationModel', $revision >= 8);
             self::assertSame($terminal, $ledger($denied));
             $setGate($property, null);
         }
