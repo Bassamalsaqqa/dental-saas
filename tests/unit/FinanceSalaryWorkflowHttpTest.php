@@ -795,6 +795,39 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $check(false,true);
     }
 
+    public function testPaymentActionsRequireCurrentCompatibleBooking(): void
+    {
+        $this->postFinance('/finance/expenses/store', [
+            'counterparty_name'=>'Synthetic unit', 'expense_category'=>'salaries', 'amount_original'=>'120.00',
+            'currency'=>'ILS', 'exchange_rate'=>'1', 'transaction_date'=>'2026-11-22',
+        ])->assertRedirect();
+        $id = $this->db->table('finances')->where('clinic_id',$this->clinic)->get()->getRow('id');
+        $check = function (bool $allowed) use ($id) {
+            foreach (['en','ar'] as $locale) {
+                $this->login($locale);
+                $ledger = $this->get('/finance/getFinancesData');
+                $ledger->assertOK();
+                $rows = json_decode($ledger->getJSON(),true,512,JSON_THROW_ON_ERROR)['data'];
+                self::assertSame($allowed,array_column($rows,'can_record_payment','id')[$id]);
+                $page = $this->get("/finance/$id");
+                $page->assertOK();
+                foreach (['record-payment','paymentModal'] as $control) {
+                    self::assertSame($allowed,str_contains($page->getBody(),'id="'.$control.'"'));
+                }
+                self::assertStringContainsString('120.00',$page->getBody());
+            }
+        };
+        $check(true);
+        $setting = fn() => $this->db->table('settings')->where(['clinic_id'=>$this->clinic,'setting_key'=>'currency']);
+        $setting()->update(['setting_value'=>'USD','updated_at'=>'2099-01-01 00:00:00']);
+        $check(false);
+        $setting()->update(['setting_value'=>'ILS']);
+        $check(true);
+        $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'entity_type'=>'finance','entity_id'=>$id,'action'=>'create'])
+            ->update(['metadata'=>'{}']);
+        $check(false);
+    }
+
     public function testExpenseEvidenceOnDetailAndPrint(): void
     {
         $this->db->table('finances')->insert([

@@ -1974,6 +1974,9 @@ class Finance extends BaseController
             'provider_payouts' => $providerPayouts,
             'provider_payout_summary' => $providerPayoutSummary,
             'provider_payout_payment_history' => $this->getProviderPayoutPaymentHistoryByFinanceId((int) $clinicId, (int) $finance['id']),
+            'expense_payable' => $finance['transaction_type'] === 'expense' && !empty(
+                (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, [$finance['id']])[$finance['id']]
+            ),
             'booked_unit' => $this->editBaseCurrency((int) $clinicId, $finance),
             'base_currency' => settings()->get('currency', 'ILS'),
             'currency_options' => $this->getFinanceCurrencyOptions(),

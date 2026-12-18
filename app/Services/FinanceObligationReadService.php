@@ -146,10 +146,13 @@ final class FinanceObligationReadService
         $positions = $this->payableProjection($clinic, "'9999-12-31'", true);
         foreach (array_chunk($ids, 500) as $batch) {
             $keys = implode(',', array_map('intval', $batch));
-            $rows = $this->db->query("SELECT id, payment_status, amount_paid, receipt_count, invalid, remaining
+            $rows = $this->db->query("SELECT id, created_at, payment_status, amount_paid, receipt_count, invalid, remaining
                 FROM ({$positions}) bills WHERE id IN ({$keys})")->getResultArray();
+            $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions(
+                $clinic, $rows, (string) settings()->get('currency', 'ILS')
+            );
             foreach ($rows as $row) {
-                $actions[$row['id']] = !$row['invalid'] && $row['payment_status'] !== 'cancelled'
+                $actions[$row['id']] = !empty($compatible[$row['id']]) && !$row['invalid'] && $row['payment_status'] !== 'cancelled'
                     && $row['remaining'] > 0 && ($row['receipt_count'] || FinanceSettlementService::openWithoutReceipts($row));
             }
         }

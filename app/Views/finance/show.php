@@ -61,7 +61,7 @@
         && ($finance['payment_status'] ?? '') !== 'cancelled' && $balanceDue !== 0 && $balanceDue !== 0.0
         && !\App\Services\FinanceSettlementService::openWithoutReceipts($finance);
     $showFinanceForms = $v4Can('finance', 'edit') && $showSettlementSummary && $balanceDue !== null
-        && (!$isExpense || (!$needsReconciliation && $balanceDue > 0 && ($finance['payment_status'] ?? '') !== 'cancelled'));
+        && (!$isExpense || (!empty($expense_payable) && !$needsReconciliation && $balanceDue > 0 && ($finance['payment_status'] ?? '') !== 'cancelled'));
     $showProviderPayoutForms = $v4Can('finance', 'edit') && !empty($provider_payouts);
     $billedClinicalChargeLines = $billed_clinical_charge_lines ?? [];
     $billedInventoryUsageRows = $billed_inventory_usage_rows ?? [];

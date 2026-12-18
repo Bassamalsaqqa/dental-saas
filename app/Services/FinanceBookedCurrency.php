@@ -17,6 +17,11 @@ final class FinanceBookedCurrency
         $query = $this->db->table('settings')->where(['clinic_id' => $clinic, 'setting_key' => 'currency'])
             ->getCompiledSelect();
         $rows = $this->db->query($query . ' FOR UPDATE')->getResultArray();
+        return $this->validatedSetting($rows, $expected);
+    }
+
+    private function validatedSetting(array $rows, ?string $expected): array
+    {
         $unit = $rows[0]['setting_value'] ?? null;
         if (count($rows) !== 1 || !in_array($unit, ['ILS', 'USD', 'EUR', 'GBP', 'JOD'], true)
             || ($expected !== null && $unit !== $expected)) {
@@ -42,12 +47,54 @@ final class FinanceBookedCurrency
             ->orderBy('id')->getCompiledSelect();
         $payments = $this->db->query($query . ' FOR UPDATE')->getResultArray();
         $setting = $this->lockedSetting($clinic, $expected);
+        $query = $this->db->table('activity_logs')->select('action, metadata')->where(['clinic_id' => $clinic, 'entity_type' => 'finance', 'entity_id' => $id])
+            ->whereIn('action', self::BOOKING_EVENTS)->getCompiledSelect();
+        return $this->verifyBooking($setting, $parent, $payments, $this->db->query($query . ' FOR UPDATE')->getResultArray());
+    }
+
+    /** Preview a bounded page without taking writer locks. The writer repeats verification under lock. */
+    public function compatibleActions(int $clinic, array $parents, string $expected): array
+    {
+        if (!$parents) {
+            return [];
+        }
+        try {
+            $setting = $this->validatedSetting($this->db->table('settings')
+                ->where(['clinic_id'=>$clinic, 'setting_key'=>'currency'])->get()->getResultArray(), $expected);
+        } catch (\DomainException $error) {
+            return [];
+        }
+        $ids = array_column($parents, 'id');
+        $payments = $events = $valid = [];
+        foreach ($this->db->table('finance_payments')->select('finance_id,id,created_at')
+            ->where('clinic_id', $clinic)->whereIn('finance_id', $ids)->get()->getResultArray() as $row) {
+            $payments[$row['finance_id']][] = $row;
+        }
+        foreach ($this->db->table('activity_logs')->select('entity_id,action,metadata')
+            ->where(['clinic_id'=>$clinic, 'entity_type'=>'finance'])->whereIn('entity_id', $ids)
+            ->whereIn('action', self::BOOKING_EVENTS)->get()->getResultArray() as $event) {
+            $events[$event['entity_id']][] = $event;
+        }
+        foreach ($parents as $parent) {
+            $id = $parent['id'];
+            try {
+                $this->verifyBooking($setting, $parent, $payments[$id] ?? [], $events[$id] ?? []);
+                $valid[$id] = true;
+            } catch (\DomainException $error) {
+                $valid[$id] = false;
+            }
+        }
+        return $valid;
+    }
+
+    private const BOOKING_EVENTS = ['create', 'payment', 'refund', 'void', 'write_off', 'update'];
+
+    private function verifyBooking(array $setting, array $parent, array $payments, array $events): string
+    {
         $unit = $setting['setting_value'];
         $since = $setting['updated_at'] ?? $setting['created_at'] ?? null;
-        $query = $this->db->table('activity_logs')->select('action, metadata')->where(['clinic_id' => $clinic, 'entity_type' => 'finance', 'entity_id' => $id])
-            ->whereIn('action', ['create', 'payment', 'refund', 'void', 'write_off', 'update'])->getCompiledSelect();
         $proof = [];
-        foreach ($this->db->query($query . ' FOR UPDATE')->getResultArray() as $event) {
+        foreach ($events as $event) {
             $data = json_decode($event['metadata'] ?? '', true);
             if (!is_array($data) || !array_key_exists('booked_currency', $data)) {
                 continue;

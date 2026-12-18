@@ -13,6 +13,7 @@ function helper($name) {}
 function esc($value,$context=null){return htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
 function lang($key,$args=[]){[$group,$name]=explode('.',$key,2);$value=$GLOBALS['translations'][$group][$name]??$key;foreach($args as $k=>$v)$value=str_replace('{'.$k.'}',(string)$v,$value);return $value;}
 function base_url($path=''){return 'http://127.0.0.1:57526/'.ltrim($path,'/');}
+function site_url($path=""){return base_url($path);}
 function asset_version($path){return 'synthetic-review';}
 function workflow_context_url($path,$return=null){return base_url($path);}
 function workflow_cancel($path,$return=null){return base_url($path);}
