@@ -374,7 +374,8 @@ class Users extends BaseController
                 $operatorId,
                 $previousAdminAction,
                 reason: $reason,
-                expectedCurrentAdminUserId: $expectedAdminUserId
+                expectedCurrentAdminUserId: $expectedAdminUserId,
+                fromUserProfile: true
             );
 
             $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinic['name'] ?? '']);
@@ -401,7 +402,7 @@ class Users extends BaseController
         }
 
         // Assignment also confirms this user's own legacy fallback.
-        $result = $lifecycleService->assignAdministrator($clinicId, $id, $operatorId, reason: $reason);
+        $result = $lifecycleService->assignAdministrator($clinicId, $id, $operatorId, reason: $reason, fromUserProfile: true);
         $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinic['name'] ?? '']);
         if ($result['success']) {
             return redirect()->to(base_url('controlplane/users/' . $id))->with('success', $msg);

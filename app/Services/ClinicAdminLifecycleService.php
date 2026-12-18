@@ -666,7 +666,7 @@ class ClinicAdminLifecycleService
      * Rejects cross-clinic candidates and inactive memberships (Finding 2).
      * Enforces row-level concurrency lock on clinic and membership rows (Fix 1 & 3).
      */
-    public function assignAdministrator(int $clinicId, int $userId, int $actorUserId, ?string $reason = null): array
+    public function assignAdministrator(int $clinicId, int $userId, int $actorUserId, ?string $reason = null, bool $fromUserProfile = false): array
     {
         if ($actorUserId <= 0) {
             throw new \InvalidArgumentException('A valid authenticated actor user ID is required.');
@@ -764,7 +764,9 @@ class ClinicAdminLifecycleService
             // Audit with explicit actor and transactional fail-closed enforcement (Finding 3)
             $audited = $this->auditService->logEvent('clinic_admin_assigned', [
                 'actor_user_id' => $actorUserId,
-                'route' => "/controlplane/clinics/{$clinicId}/admin/assign",
+                'route' => $fromUserProfile
+                    ? "/controlplane/users/{$userId}/admin/designate"
+                    : "/controlplane/clinics/{$clinicId}/admin/assign",
                 'method' => 'POST',
                 'metadata' => [
                     'clinic_id' => $clinicId,
@@ -807,7 +809,8 @@ class ClinicAdminLifecycleService
         int $actorUserId,
         string|bool $previousAdminAction = 'demote_to_staff',
         ?string $reason = null,
-        ?int $expectedCurrentAdminUserId = null
+        ?int $expectedCurrentAdminUserId = null,
+        bool $fromUserProfile = false
     ): array {
         if ($actorUserId <= 0) {
             throw new \InvalidArgumentException('A valid authenticated actor user ID is required.');
@@ -841,7 +844,6 @@ class ClinicAdminLifecycleService
         }
 
         $adminRole = $this->resolveAdminRole();
-        $staffRole = $this->resolveStaffRole();
 
         $owned = $committing = false;
         try {
@@ -911,27 +913,30 @@ class ClinicAdminLifecycleService
                 return $denial;
             }
 
-            if ($prevMembership) {
-                if ($previousAdminAction === 'deactivate_membership') {
-                    $updatedPrev = $this->clinicUserModel->update($prevMembership['id'], [
-                        'status' => 'inactive',
-                    ]);
-                    if ($updatedPrev === false) {
-                        $errors = $this->clinicUserModel->errors();
-                        throw new \RuntimeException('Failed to deactivate previous admin membership: ' . json_encode($errors));
-                    }
-                } elseif ($previousAdminAction === 'keep_role') {
-                    // Keep current role and preserve existing membership status
-                } elseif ($previousAdminAction === 'demote_to_staff') {
-                    // Demote to staff role while preserving existing membership status (Delta Finding 2)
-                    $updatedPrev = $this->clinicUserModel->update($prevMembership['id'], [
-                        'role_id' => $staffRole['id'],
-                    ]);
-                    if ($updatedPrev === false) {
-                        $errors = $this->clinicUserModel->errors();
-                        throw new \RuntimeException('Failed to demote previous admin membership: ' . json_encode($errors));
-                    }
+            if (!$prevMembership && $previousAdminAction !== 'keep_role') {
+                return ['success' => false, 'code' => 'previous_membership_missing'];
+            }
+
+            $changes = [];
+            $outcome = $prevMembership ? 'unchanged' : 'absent';
+            if ($previousAdminAction === 'deactivate_membership') {
+                if ($prevMembership['status'] === 'inactive') {
+                    $outcome = 'already_inactive';
+                } else {
+                    $changes['status'] = 'inactive';
+                    $outcome = 'deactivated';
                 }
+            } elseif ($previousAdminAction === 'demote_to_staff') {
+                $staffRole = $this->resolveStaffRole();
+                if ((int) $prevMembership['role_id'] === (int) $staffRole['id']) {
+                    $outcome = 'already_staff';
+                } else {
+                    $changes['role_id'] = $staffRole['id'];
+                    $outcome = 'demoted_to_staff';
+                }
+            }
+            if ($changes && !$this->clinicUserModel->update($prevMembership['id'], $changes)) {
+                throw new \RuntimeException('Failed to update previous administrator membership');
             }
 
             // Promote new administrator membership to administrator role (preserve active status)
@@ -948,7 +953,9 @@ class ClinicAdminLifecycleService
             // Audit with explicit actor and transactional fail-closed enforcement (Finding 3)
             $audited = $this->auditService->logEvent('clinic_admin_replaced', [
                 'actor_user_id' => $actorUserId,
-                'route' => "/controlplane/clinics/{$clinicId}/admin/replace",
+                'route' => $fromUserProfile
+                    ? "/controlplane/users/{$newUserId}/admin/designate"
+                    : "/controlplane/clinics/{$clinicId}/admin/replace",
                 'method' => 'POST',
                 'metadata' => [
                     'clinic_id' => $clinicId,
@@ -957,6 +964,7 @@ class ClinicAdminLifecycleService
                     'new_email' => $newUser['email'] ?? '',
                     'previous_user_id' => $previousUserId,
                     'previous_admin_action' => $previousAdminAction,
+                    'previous_admin_outcome' => $outcome,
                     'role_id' => $adminRole['id'],
                     'reason' => $reason ?? 'Replaced by control-plane operator',
                 ],

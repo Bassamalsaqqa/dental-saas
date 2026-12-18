@@ -265,9 +265,12 @@ $repair = $accountActive && !empty($membership['is_designated_admin']) && empty(
 <legend>
 <?= esc(lang('Studio.platformPreviousAdminAction')) ?>
 </legend>
-<?php foreach(['demote_to_staff'=>'clinicAdminDemotePrevious','keep_role'=>'clinicAdminKeepRolePrevious','deactivate_membership'=>'clinicAdminDeactivateMembershipPrevious'] as $value=>$key): ?>
+<?php $previousActions = empty($adminInfo['membership'])
+    ? ['keep_role' => 'clinicAdminKeepAbsent']
+    : ['demote_to_staff'=>'clinicAdminDemotePrevious','keep_role'=>'clinicAdminKeepRolePrevious','deactivate_membership'=>'clinicAdminDeactivateMembershipPrevious'];
+foreach ($previousActions as $value=>$key): ?>
 <label>
-<input type="radio" name="previous_admin_action" value="<?= $value ?>" <?= $value==='demote_to_staff'?'checked':'' ?>>
+<input type="radio" name="previous_admin_action" value="<?= $value ?>" <?= $value===array_key_first($previousActions)?'checked':'' ?>>
 <span>
 <?= esc(lang('UI.'.$key)) ?>
 </span>

@@ -1210,6 +1210,104 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $reader->close();
     }
 
+    public static function outgoingCases(): iterable
+    {
+        foreach (['en', 'ar'] as $locale) {
+            foreach (['clinic', 'profile'] as $caller) {
+                foreach (['active', 'inactive', 'missing', 'fallback', 'removed'] as $state) {
+                    foreach (['keep_role', 'demote_to_staff', 'deactivate_membership'] as $choice) {
+                        yield "$locale $caller $state $choice" => [$locale, $caller, $state, $choice];
+                    }
+                }
+            }
+        }
+    }
+
+    #[DataProvider('outgoingCases')]
+    public function testControlPlaneAdministratorHandoffOutcome(string $locale, string $caller, string $state, string $choice): void
+    {
+        $profile = $caller === 'profile';
+        $clinic = $this->clinicA;
+        $operator = $this->platformOperator();
+        $session = ['identity' => $this->prefix.'-operator@example.test', 'user_id' => $operator,
+            'last_check' => time(), 'global_mode' => true, 'cp_ui_locale' => $locale];
+        $manager = $this->systemRole('practice_manager');
+        $this->db->table('clinic_users')->where(['clinic_id' => $clinic, 'user_id' => $this->actor])
+            ->update(['role_id' => $manager, 'updated_at' => '2001-01-01 00:00:00']);
+        if ($state !== 'fallback') {
+            $this->designateMember($this->actor);
+        }
+        $this->prepareRestoreMembership($this->actor, $state);
+        $path = $profile ? "/controlplane/users/$this->target" : "/controlplane/clinics/$clinic";
+        $route = $path.($profile ? '/admin/designate' : '/admin/replace');
+        $page = $this->adminSurface($session, $path);
+        $form = "//form[@action='".base_url($route)."'][.//input[@name='expected_admin_id' and @value='$this->actor']]";
+        $radios = "$form//input[@type='radio' and @name='previous_admin_action']";
+        self::assertSame($state === 'missing' ? 1 : 3, $page->query($radios)->length);
+        if ($state === 'missing') {
+            self::assertSame(lang('UI.clinicAdminKeepAbsent', [], $locale),
+                trim($page->evaluate("string($radios"."[@checked and @value='keep_role']/parent::label)")));
+        }
+        $hidden = ['expected_admin_id' => (string) $this->actor];
+        $values = ['previous_admin_action' => $state === 'missing' ? 'keep_role' : $choice];
+        if ($profile) {
+            $hidden['clinic_id'] = (string) $clinic;
+            $values['reason'] = 'Profile handoff';
+        } else {
+            $values['user_id'] = (string) $this->target;
+        }
+        [, $fields] = $this->submission($page, $form, $route, $values, $hidden);
+        if ($state === 'removed') {
+            $this->prepareRestoreMembership($this->actor, 'missing');
+        }
+        $fields['previous_admin_action'] = $choice;
+        $reader = Database::connect('tests', false);
+        try {
+            $before = $this->adminSnapshot($reader, $operator);
+            $this->withSession($session)->withHeaders(['Cookie' => config('Security')->cookieName.'='.$fields[csrf_token()]])
+                ->post($route, $fields)->assertRedirect();
+            $after = $this->adminSnapshot($reader, $operator);
+            self::assertSame($after, $this->adminSnapshot($this->db, $operator));
+            $absent = in_array($state, ['missing', 'removed'], true);
+            if ($absent && $choice !== 'keep_role') {
+                self::assertSame(lang('UI.clinicAdminCode_previous_membership_missing', [], $locale), session()->getFlashdata('error'));
+                self::assertSame($before, $after);
+                return;
+            }
+            $outcome = match ($choice) {
+                'keep_role' => $absent ? 'absent' : 'unchanged',
+                'demote_to_staff' => 'demoted_to_staff',
+                'deactivate_membership' => $state === 'inactive' ? 'already_inactive' : 'deactivated',
+            };
+            $event = $this->assertAdminEvent($before, $after, $operator, 'clinic_admin_replaced', $route, 'POST');
+            self::assertEquals(['clinic_id' => $clinic, 'actor_user_id' => $operator, 'new_user_id' => $this->target,
+                'new_email' => $this->prefix.'-target@example.test', 'previous_user_id' => $this->actor,
+                'previous_admin_action' => $choice, 'previous_admin_outcome' => $outcome, 'role_id' => $manager,
+                'reason' => $profile ? 'Profile handoff' : 'Replaced via control plane UI'], $event);
+            $roles = [$this->target => $manager];
+            $staff = (int) (new ClinicAdminLifecycleService())->resolveStaffRole()['id'];
+            if ($choice === 'demote_to_staff') {
+                $roles[$this->actor] = $staff;
+            } elseif ($outcome === 'deactivated') {
+                foreach ($before['members'] as $index => $row) {
+                    if ((int) $row['user_id'] === $this->actor && (int) $row['clinic_id'] === $clinic) {
+                        $before['members'][$index]['status'] = 'inactive';
+                        $roles[$this->actor] = $manager;
+                    }
+                }
+            }
+            $this->assertAdministratorRows($before, $after, $this->target, $roles);
+            $active = !$absent && $state !== 'inactive' && $choice !== 'deactivate_membership';
+            self::assertSame(1 + (int) $active, (new ClinicUserModel($reader))->countActiveByClinic($clinic));
+            self::assertSame($active ? ($choice === 'keep_role' ? $manager : $staff) : null,
+                (new PermissionService())->getTenantRoleId($this->actor, $clinic));
+            session()->set($this->signedIn($this->target, $clinic));
+            self::assertTrue((new PermissionService())->hasPermission($this->target, 'users', 'edit'));
+        } finally {
+            $reader->close();
+        }
+    }
+
     public static function profileDesignations(): iterable
     {
         foreach (['en', 'ar'] as $locale) {
@@ -1274,11 +1372,10 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 self::assertSame($before, $after);
                 return;
             }
-            $action = $replace ? 'replace' : 'assign';
             $code = $replace ? 'admin_replaced' : 'admin_assigned';
             self::assertSame(lang('UI.clinicAdminCode_'.$code, [], $locale), session()->getFlashdata('success'));
             $event = $this->assertAdminEvent($before, $after, $operator, 'clinic_'.$code,
-                "/controlplane/clinics/$clinic/admin/$action", 'POST');
+                "$path/admin/designate", 'POST');
             $this->assertAdminMetadata($event, $this->target, $values['reason']);
             if ($replace) {
                 self::assertSame([$this->actor, 'keep_role'], [$event['previous_user_id'], $event['previous_admin_action']]);

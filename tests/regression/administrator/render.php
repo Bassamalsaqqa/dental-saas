@@ -19,6 +19,7 @@ $info = static function ($state) use ($name) {
     }
     $id = in_array($state, ['fallback', 'restore'], true) ? 41 : 42;
     return [
+        'membership' => ['id' => 91],
         'admin_user' => ['id' => $id, 'first_name' => $name],
         'admin_name' => $name, 'admin_email' => 'synthetic@example.test',
         'has_admin' => true, 'is_fallback' => in_array($state, ['fallback', 'other'], true),
