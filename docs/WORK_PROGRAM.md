@@ -1,6 +1,17 @@
 # Work program
 
 ## Revision B · December 17
+### ADM-02 / SEC-03 · Permission defaults and status · IN_PROGRESS · December 18
+
+- Clean start at f9643952. 22c1d8b4 preserves existing assignment rows for named and wildcard defaults, including explicit zero. Inserts rely on the unique role/permission pair. A MySQL duplicate requires a matching reread. Unchanged metadata skips updates. Failed writes stop success reporting, though earlier writes may persist. Explicit edits, wildcard scope, global role lookup, inactive status, zero user promotions and existing global POST and status GET gates remain unchanged.
+- Status compares system permission keys and global system role slugs, reporting missing and extra identifiers even at equal counts. CLI and EN/AR maintenance distinguish identifier comparison from effective access and role settings. Database-free PHPUnit with no project bootstrap passed 10 tests / 35 assertions covering both paths, repeated writes skipped, inactive and tenant fixtures, simulated duplicate return and exception, changed metadata, drift and six write failures. Node simulated EN/AR match, equal-count drift, invalid response and recovery. No rendered browser, RTL layout, real timestamps, database races or routed verification.
+- **Owner decision pending.** Missing default rows on existing roles still receive grants. Intentional deletions are indistinguishable from new defaults and can be restored. Next decide how to distinguish those cases before changing grant policy. No runtime sync or initialization authorized by this work.
+
+### SEC-08 · Access and recovery diagnostics · IN_PROGRESS · December 18
+
+- f616a939 replaces seven raw exception messages with constant error events. Standalone PHP with no bootstrap and synthetic throwing doubles passed eight paths. Captured log arguments excluded the marker and exception context. Verified reset audit arguments with SMTP_SEND_FAILED and runtime cleanup, null channel config, empty permission and feature summaries, both JSON 403 denials, web denial and false helper result. Other reset reason call sites unchanged by source diff. No live recovery, encryption, delivery, audit persistence, framework logger or middleware verification. Next inspect remaining App API patient diagnostics separately.
+- Across both changes 14 PHP lints, maintenance JS syntax, SaaS guardrails and diff checks passed. No database connection, DDL, migration, external service, activation, publication or production work.
+
 ### INV-02 / INV-03 · Movement provenance and clinical follow-up · IN_PROGRESS · December 18
 
 - Clean start at 5c1cf063. 70c926d6 and d1c315ca check the movement model connection, single healthy transaction, active clinic, stock balance, sign and reference for each supported writer. Usage checks the scoped parent and matching recorded item and quantity. Routed zero and positive openings, unchanged and changed edits, both adjustments, linked receipt and sorted two-item usage reconciled through a separate connection. A fault after the receipt link rolled back batch, movement and quantity. Covered caller rollback, depth, unhealthy and misbound connections, invalid references and specific cost and arithmetic failures. Historical reads and FX unchanged. No backfill or request replay. Logo access still allows the referenced legacy attachment under its existing read rules. Retirement additionally requires null entity ID and purpose.
