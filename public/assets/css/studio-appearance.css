@@ -10,3 +10,9 @@
 .appearance-color-group{margin-block:24px}.appearance-color-group h3{font-size:var(--studio-font-20,20px);margin-block:0 16px}.appearance-color-group:not(:first-of-type){padding-block-start:20px;border-block-start:1px solid var(--color-line)}
 
 .appearance-error-list{background:var(--color-danger-soft);color:var(--color-danger);padding:18px 38px;border-radius:var(--radius-control);font-size:var(--studio-font-16,16px);line-height:1.7}.appearance-color input[aria-invalid=true]{border:2px solid var(--color-danger)}
+
+#theme-sample {
+    --secondary: var(--color-action-secondary);
+    --secondary-foreground: var(--color-ink);
+}
+.appearance-sample-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }

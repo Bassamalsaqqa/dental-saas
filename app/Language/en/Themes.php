@@ -32,6 +32,7 @@ return [
     'sample'=>'Appearance preview',
     'samplePatient'=>'Patient workspace',
     'sampleData'=>'Interface sample only. No patient or financial data.',
+    'sampleSecondary'=>'Secondary action',
     'sampleAction'=>'Primary action',
     'sampleWarning'=>'Warnings remain labeled and readable.',
     'invalid'=>'This appearance is not valid. Check the color contrast and supported values.',

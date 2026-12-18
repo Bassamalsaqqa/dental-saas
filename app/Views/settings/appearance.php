@@ -40,7 +40,12 @@ $nonce=config('App')->CSPEnabled?service('response')->getCSP()->getStyleNonce():
 </section>
 <?php if($canPublish): ?><section class="form-section"><div class="form-field"><label for="theme-reason"><?= $st('reason') ?></label><textarea id="theme-reason" name="reason" maxlength="500" required aria-describedby="theme-reason-help"><?= esc(old('reason')??'') ?></textarea><p id="theme-reason-help"><?= $st('reasonHelp') ?></p></div><footer class="appearance-preview-actions"><button type="submit" class="button primary" name="intent" value="publish"><?= $st('publish') ?></button><button type="submit" class="button secondary" name="intent" value="inherit" formnovalidate><?= $st($platformEditor?'restoreShipped':'inherit') ?></button></footer></section><?php endif ?>
 </form>
-<aside class="appearance-preview" aria-labelledby="appearance-sample-heading"><h2 id="appearance-sample-heading"><?= $st('sample') ?></h2><section id="theme-sample"><header><strong>Denta+</strong><span><?= $st('samplePatient') ?></span></header><div class="appearance-sample-body"><p><?= $st('sampleData') ?></p><div class="appearance-sample-control" tabindex="0"><?= $st('textSize') ?></div><span class="appearance-sample-action"><?= $st('sampleAction') ?></span><p class="appearance-sample-warning"><?= $st('sampleWarning') ?></p></div></section></aside>
+<aside class="appearance-preview" aria-labelledby="appearance-sample-heading"><h2 id="appearance-sample-heading"><?= $st('sample') ?></h2><section id="theme-sample"><header><strong>Denta+</strong><span><?= $st('samplePatient') ?></span></header><div class="appearance-sample-body"><p><?= $st('sampleData') ?></p><div class="appearance-sample-control" tabindex="0"><?= $st('textSize') ?></div>
+<div class="appearance-sample-actions">
+    <span class="appearance-sample-action"><?= $st('sampleAction') ?></span>
+    <button type="button" class="button secondary"><?= $st('sampleSecondary') ?></button>
+</div>
+<p class="appearance-sample-warning"><?= $st('sampleWarning') ?></p></div></section></aside>
 </div>
 <?php if($platformEditor): ?>
 <section class="record-panel appearance-catalog"><header><h2><?= $st('catalogTitle') ?></h2><p><?= $st('catalogHelp') ?></p></header>
