@@ -16,23 +16,12 @@ final class AttachmentDerivativeService
         $this->base = $uploadRoot ?? WRITEPATH . 'uploads';
         $this->quota = $quota ?? new PlanGuard($this->db);
     }
-    private function path(int $clinicId, string $relative): string
-    {
-        $tenant = realpath($this->base . '/clinic_' . $clinicId);
-        $base = realpath($this->base);
-        $path = realpath($this->base . '/' . $relative);
-        $expected = $base ? $base . DIRECTORY_SEPARATOR . 'clinic_' . $clinicId : '';
-        $sameTenant = $tenant && (PHP_OS_FAMILY==='Windows' ? strcasecmp($tenant,$expected)===0 : $tenant===$expected);
-        if (!$base || !$sameTenant || !$path || is_link($this->base . '/clinic_' . $clinicId)
-            || !str_starts_with($path, $tenant . DIRECTORY_SEPARATOR) || !is_file($path)) { throw new \DomainException('Private tenant artifact unavailable.'); }
-        return $path;
-    }
     private function source(int $clinicId, int $id): array
     {
         if ($clinicId <= 0 || $id <= 0) { throw new \DomainException('Attachment context required.'); }
         $row=$this->db->table('file_attachments')->where('clinic_id',$clinicId)->where('id',$id)->where('deleted_at',null)->get()->getRowArray();
         if (!$row || ClinicalHtmlArchive::mandatory((string) $row['entity_type'], (string) $row['purpose'])) { throw new \DomainException('Attachment unavailable.'); }
-        $path=$this->path($clinicId,$row['file_path']);
+        $path = AttachmentPath::original($this->base, $clinicId, $row);
         $bytes=filesize($path);
         if($bytes===false||$bytes>config('MediaDerivatives')->maxSourceBytes)throw new \DomainException('Source exceeds derivative read bounds.');
         $mime=(new \finfo(FILEINFO_MIME_TYPE))->file($path);
@@ -45,27 +34,80 @@ final class AttachmentDerivativeService
     {
         if (!config('MediaDerivatives')->enabled || !$this->db->tableExists('attachment_variants')) { throw new \DomainException('Media derivatives are not enabled and provisioned.'); }
     }
-    public function lookup(int $clinicId,int $id,string $kind): ?array
+    public function lookup(int $clinicId, int $id, string $kind, ?array $authorized = null): ?array
     {
         $this->ready();
-        if (!in_array($kind,['thumbnail','preview'],true)) { throw new \DomainException('Unsupported derivative.'); }
-        $source=$this->source($clinicId,$id);
-        $row=$this->db->table('attachment_variants')->where(['clinic_id'=>$clinicId,'attachment_id'=>$id,'kind'=>$kind,'source_sha256'=>$source['hash']])->get()->getRowArray();
-        if (!$row) { return null; }
-        $path=$this->path($clinicId,$row['relative_path']);
-        if (!in_array($row['mime_type'],['image/webp','image/png'],true) || (new \finfo(FILEINFO_MIME_TYPE))->file($path)!==$row['mime_type']) { throw new \DomainException('Invalid derivative MIME.'); }
-        if (filesize($path)!==(int)$row['file_size'] || !hash_equals($row['file_sha256'],hash_file('sha256',$path))) { throw new \DomainException('Derivative integrity check failed.'); }
-        return $row+['absolute_path'=>$path];
+        if (!in_array($kind, ['thumbnail', 'preview'], true)) {
+            throw new \DomainException('Unsupported derivative.');
+        }
+        $source = $this->source($clinicId, $id);
+        if ($authorized !== null && $authorized !== $source['row']) {
+            throw new \DomainException('Attachment changed after authorization.');
+        }
+        return $this->lookupForSource($clinicId, $id, $kind, $source['hash'], $authorized !== null);
     }
+
+    private function lookupForSource(int $clinicId, int $id, string $kind, string $hash, bool $includeBytes): ?array
+    {
+        $row = $this->db->table('attachment_variants')->where([
+            'clinic_id' => $clinicId, 'attachment_id' => $id, 'kind' => $kind, 'source_sha256' => $hash,
+        ])->get()->getRowArray();
+        if (!$row) {
+            return null;
+        }
+        if ($row['kind'] !== $kind || $row['source_sha256'] !== $hash) {
+            throw new \DomainException('Derivative source mismatch.');
+        }
+        $artifact = $this->verifiedArtifact($clinicId, $row);
+        if (!$includeBytes) {
+            unset($artifact['bytes']);
+        }
+        return $row + $artifact;
+    }
+
+    private function verifiedArtifact(int $clinicId, array $row): array
+    {
+        $path = AttachmentPath::variant($this->base, $clinicId, $row);
+        $size = (int) $row['file_size'];
+        if ($size < 1 || $size > config('MediaDerivatives')->maxSourceBytes || filesize($path) !== $size) {
+            throw new \DomainException('Invalid derivative size.');
+        }
+        // Deliver the same bytes we verified, without reopening the path in the controller.
+        $bytes = file_get_contents($path, false, null, 0, $size + 1);
+        if ($bytes === false || strlen($bytes) !== $size || !hash_equals($row['file_sha256'], hash('sha256', $bytes))
+            || (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes) !== $row['mime_type']) {
+            throw new \DomainException('Derivative integrity check failed.');
+        }
+        $info = @getimagesizefromstring($bytes);
+        if (!$info || $info[0] !== (int) $row['width'] || $info[1] !== (int) $row['height']
+            || $info['mime'] !== $row['mime_type']) {
+            throw new \DomainException('Derivative dimensions or format mismatch.');
+        }
+        return ['absolute_path' => $path, 'bytes' => $bytes];
+    }
+
     /** Read-only metadata integrity report; available even while delivery is OFF. */
     public function report(int $clinicId,int $afterId=0,int $limit=25): array
     {
         if($clinicId<1||$afterId<0||$limit<1||$limit>100||!$this->db->tableExists('attachment_variants'))throw new \DomainException('Invalid derivative report context.');
         $rows=$this->db->table('attachment_variants')->where('clinic_id',$clinicId)->where('id >',$afterId)->orderBy('id','ASC')->limit($limit+1)->get()->getResultArray();
         $more=count($rows)>$limit;if($more)array_pop($rows);$items=[];
-        foreach($rows as$row){$status='verified';try{$path=$this->path($clinicId,$row['relative_path']);if(filesize($path)!==(int)$row['file_size']||!hash_equals($row['file_sha256'],hash_file('sha256',$path)))$status='artifact_mismatch';
-                $source=$this->source($clinicId,(int)$row['attachment_id']);if(!hash_equals($row['source_sha256'],$source['hash']))$status='source_changed';
-            }catch(\Throwable$e){$status='unavailable_or_retired_parent';}
+        foreach ($rows as $row) {
+            $status = 'verified';
+            try {
+                $source = $this->source($clinicId, (int) $row['attachment_id']);
+                if (!hash_equals($row['source_sha256'], $source['hash'])) {
+                    $status = 'source_changed';
+                } else {
+                    try {
+                        $this->verifiedArtifact($clinicId, $row);
+                    } catch (\DomainException $error) {
+                        $status = 'artifact_mismatch';
+                    }
+                }
+            } catch (\Throwable $error) {
+                $status = 'unavailable_or_retired_parent';
+            }
             $items[]=['id'=>(int)$row['id'],'attachment_id'=>(int)$row['attachment_id'],'kind'=>$row['kind'],'status'=>$status];
         }
         return ['items'=>$items,'has_more'=>$more,'next_after_id'=>$more?(int)$rows[count($rows)-1]['id']:null,'scope'=>'Metadata-backed artifacts only; no orphan adoption, repair or deletion.'];
@@ -121,7 +163,11 @@ final class AttachmentDerivativeService
                 $clinic=$this->db->query('SELECT id FROM '.$this->db->escapeIdentifiers($this->db->prefixTable('clinics')).' WHERE id=? FOR UPDATE',[$clinicId])->getRowArray();
                 $parent=$this->db->query('SELECT id FROM '.$this->db->escapeIdentifiers($this->db->prefixTable('file_attachments')).' WHERE clinic_id=? AND id=? AND deleted_at IS NULL FOR UPDATE',[$clinicId,$id])->getRowArray();
                 if(!$clinic||!$parent)throw new \DomainException('Derivative parent no longer available.');
-                if($winner=$this->lookup($clinicId,$id,$kind)){
+                $current = $this->source($clinicId, $id);
+                if ($current['row'] !== $source['row'] || $current['hash'] !== $source['hash']) {
+                    throw new \DomainException('Derivative parent changed before publication.');
+                }
+                if ($winner = $this->lookupForSource($clinicId, $id, $kind, $current['hash'], false)) {
                     if(!$this->db->transCommit())throw new \RuntimeException('Equivalent derivative transaction failed.');
                     return $winner;
                 }

@@ -194,6 +194,78 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
     // 1. Same-Clinic Authorized Download & Inline (English & Arabic)
     // =========================================================================
 
+    public function testPrivateRasterReferencesAndRetirement(): void
+    {
+        self::assertFalse(config('MediaDerivatives')->enabled);
+        [$user, $clinic] = $this->createTenantUserWithPermissions(['patients' => ['view']]);
+        $patient = $this->createPatient($clinic, $user['id']);
+        $id = $this->createPhysicalAttachment($clinic, 'patient', $patient, 'scan.png', 'image/png', 'attachment', $user['id']);
+        $session = $this->buildSession($user, $clinic);
+        $get = fn(string $route) => $this->withSession($session)->get("/file/$route");
+        foreach (['thumbnail', 'preview'] as $kind) {
+            $result = $get("preview/$id/$kind");
+            $result->assertStatus(200);
+            $result->assertHeader('X-Content-Type-Options', 'nosniff');
+            $this->assertNoStore($result);
+            self::assertSame(self::SYNTHETIC_PNG_BYTES, $result->response()->getBody());
+        }
+
+        $source = end($this->createdPhysicalFiles);
+        $hash = hash_file('sha256', $source);
+        $dir = dirname($source) . '/variants';
+        self::assertTrue(mkdir($dir, 0700));
+        $name = "{$id}_thumbnail_{$hash}.png";
+        $relative = "clinic_{$clinic}/variants/{$name}";
+        $path = $dir . '/' . $name;
+        $this->createdPhysicalFiles[] = $path;
+        $image = imagecreatetruecolor(1, 1);
+        self::assertTrue(imagepng($image, $path));
+        $digest = hash_file('sha256', $path);
+        $variants = $this->db->table('attachment_variants');
+        self::assertTrue($variants->insert([
+            'clinic_id' => $clinic, 'attachment_id' => $id, 'kind' => 'thumbnail',
+            'source_sha256' => $hash, 'file_sha256' => $digest, 'relative_path' => $relative,
+            'mime_type' => 'image/png', 'file_size' => filesize($path), 'width' => 1, 'height' => 1,
+            'created_at' => date('Y-m-d H:i:s'),
+        ]));
+        $variantId = (int) $this->db->insertID();
+        try {
+            $service = new \App\Services\AttachmentDerivativeService($this->db);
+            $status = fn() => $service->report($clinic)['items'][0]['status'];
+            self::assertSame('verified', $status());
+            $variants->where('id', $variantId)->update(['kind' => 'preview']);
+            self::assertSame('artifact_mismatch', $status());
+            $variants->where('id', $variantId)->update(['kind' => 'thumbnail']);
+            foreach (['width' => 2, 'file_sha256' => $hash, 'file_size' => filesize($path) + 1] as $key => $value) {
+                $registered = $variants->where('id', $variantId)->get()->getRowArray();
+                $variants->where('id', $variantId)->update([$key => $value]);
+                self::assertSame('artifact_mismatch', $status());
+                $variants->where('id', $variantId)->update([$key => $registered[$key]]);
+            }
+            $variants->where('id', $variantId)->update(['source_sha256' => $digest]);
+            self::assertSame('source_changed', $status());
+            $variants->where('id', $variantId)->update(['source_sha256' => $hash]);
+            $files = $this->db->table('file_attachments');
+            $original = $files->where('id', $id)->get()->getRowArray();
+            $files->where('id', $id)->update(['file_path' => $relative, 'file_name' => $name]);
+            $routes = ["inline/$id", "download/$id", "preview/$id/thumbnail", "preview/$id/preview"];
+            foreach ($routes as $route) {
+                $this->assertRouteFailsNotFound(fn() => $get($route));
+            }
+            $files->where('id', $id)->update(['file_path' => $original['file_path'], 'file_name' => $original['file_name']]);
+            self::assertSame('verified', $status());
+            self::assertTrue(service('storage')->delete($id, $clinic));
+            foreach ($routes as $route) {
+                $this->assertRouteFailsNotFound(fn() => $get($route));
+            }
+            self::assertSame('unavailable_or_retired_parent', $status());
+            self::assertSame($hash, hash_file('sha256', $source));
+            self::assertSame($digest, hash_file('sha256', $path));
+        } finally {
+            $this->deleteRows('attachment_variants', [$variantId]);
+        }
+    }
+
     public function testAuthorizedPatientFileDownloadAndInlineEnglish(): void
     {
         [$user, $clinicId, $roleId] = $this->createTenantUserWithPermissions(['patients' => ['view']]);
@@ -274,6 +346,9 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
         $this->assertRouteFailsNotFound(function () use ($sessionB, $attachmentA) {
             return $this->withSession($sessionB)->get('/file/inline/' . $attachmentA);
         });
+        foreach (['thumbnail', 'preview'] as $kind) {
+            $this->assertRouteFailsNotFound(fn() => $this->withSession($sessionB)->get("/file/preview/$attachmentA/$kind"));
+        }
     }
 
     // =========================================================================
@@ -295,6 +370,11 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
         $inlineRes = $this->withSession($session)->get('/file/inline/' . $attachmentId);
         $inlineRes->assertStatus(403);
         $this->assertNoStore($inlineRes);
+        foreach (['thumbnail', 'preview'] as $kind) {
+            $result = $this->withSession($session)->get("/file/preview/$attachmentId/$kind");
+            $result->assertStatus(403);
+            $this->assertNoStore($result);
+        }
     }
 
     // =========================================================================

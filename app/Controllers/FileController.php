@@ -201,13 +201,15 @@ class FileController extends BaseController
         if ($auth instanceof \CodeIgniter\HTTP\ResponseInterface) { return $auth; }
         if (!config('MediaDerivatives')->enabled) { return $this->inline($id); }
         try {
-            $variant = (new \App\Services\AttachmentDerivativeService())->lookup((int)$auth['attachment']['clinic_id'], (int)$id, $kind);
+            $variant = (new \App\Services\AttachmentDerivativeService())->lookup(
+                $auth['clinic_id'], (int) $id, $kind, $auth['attachment']
+            );
         } catch (\DomainException $e) { throw PageNotFoundException::forPageNotFound(); }
         if (!$variant) { return $this->inline($id); }
         return $this->response->setHeader('Content-Type', $variant['mime_type'])
             ->setHeader('X-Content-Type-Options', 'nosniff')
             ->setHeader('Content-Security-Policy', "default-src 'none'; base-uri 'none'; sandbox")
-            ->setBody((string)file_get_contents($variant['absolute_path']));
+            ->setBody($variant['bytes']);
     }
 
     /**
@@ -381,44 +383,9 @@ class FileController extends BaseController
         }
 
         // 8. Filesystem Confinement
-        $filePath = $this->storageService->getAbsolutePath($attachment);
-        $realFilePath = realpath($filePath);
-
-        if ($realFilePath === false || !is_file($realFilePath)) {
-            throw new PageNotFoundException('Physical file missing');
-        }
-
-        $rawClinicDir = WRITEPATH . 'uploads' . DIRECTORY_SEPARATOR . 'clinic_' . $clinicId;
-        if (is_link($rawClinicDir)) {
-            log_message('critical', 'Clinic upload directory alias detected for clinic {clinic_id}: {path}', [
-                'clinic_id' => $clinicId,
-                'path' => $rawClinicDir,
-            ]);
-            throw new PageNotFoundException('File not found');
-        }
-
-        $tenantUploadDir = realpath($rawClinicDir);
-        $trustedUploadRoot = realpath(WRITEPATH . 'uploads');
-        if ($tenantUploadDir === false || $trustedUploadRoot === false) {
-            throw new PageNotFoundException('Physical file missing');
-        }
-
-        // Windows junctions are not reliably reported by is_link(). Resolve the
-        // trusted root, then require this clinic's own directory identity.
-        $expectedClinicDir = $trustedUploadRoot . DIRECTORY_SEPARATOR . 'clinic_' . $clinicId;
-        $sameClinicDir = PHP_OS_FAMILY === 'Windows'
-            ? strcasecmp($tenantUploadDir, $expectedClinicDir) === 0
-            : $tenantUploadDir === $expectedClinicDir;
-        if (!$sameClinicDir) {
-            throw new PageNotFoundException('File not found');
-        }
-
-        $prefix = rtrim($tenantUploadDir, '\\/') . DIRECTORY_SEPARATOR;
-        if (!str_starts_with($realFilePath, $prefix)) {
-            log_message('critical', 'Filesystem confinement violation attempt for attachment {id}: {path}', [
-                'id' => $id,
-                'path' => $realFilePath,
-            ]);
+        try {
+            $realFilePath = \App\Services\AttachmentPath::original(WRITEPATH . 'uploads', $clinicId, $attachment);
+        } catch (\DomainException $error) {
             throw new PageNotFoundException('File not found');
         }
 
