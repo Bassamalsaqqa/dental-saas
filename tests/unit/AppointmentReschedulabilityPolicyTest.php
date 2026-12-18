@@ -152,15 +152,19 @@ final class AppointmentReschedulabilityPolicyTest extends ScheduleImpactFixture
         $this->assertNull($context->resolve($this->clinic, $id3, $token3));
     }
 
-    public function testAcceptedProcedureFutureLinkAloneDoesNotLockRescheduling(): void
+    public static function linkedStatuses(): iterable
+    {
+        yield 'accepted' => ['accepted'];
+        yield 'scheduled' => ['scheduled'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('linkedStatuses')]
+    public function testAcceptedProcedureFutureLinkAloneDoesNotLockRescheduling(string $status): void
     {
         $id = $this->book(['appointment_time' => '14:00']);
         $context = new AppointmentSlotEditContext($this->db);
-        $token = $context->issue($this->clinic, $id);
-        $this->assertNotNull($token);
-
-        // Accepted work scheduled here has no encounter link yet.
-        // Note: appointment_id is NULL (no encounter occurred yet), scheduled_appointment_id is $id
+        $original = $context->issue($this->clinic, $id);
+        $this->assertNotNull($original);
         $this->db->table('clinical_procedures')->insert([
             'procedure_name'=>'Synthetic procedure', 'created_by'=>$this->actor, 'updated_by'=>$this->actor,
             'created_at'=>date('Y-m-d H:i:s'), 'updated_at'=>date('Y-m-d H:i:s'),
@@ -168,8 +172,15 @@ final class AppointmentReschedulabilityPolicyTest extends ScheduleImpactFixture
             'appointment_id' => null,
             'scheduled_appointment_id' => $id,
             'patient_id' => $this->patient,
-            'status' => 'scheduled',
+            'status' => $status,
         ]);
+
+        $this->assertSame($status, $this->db->table('clinical_procedures')
+            ->where(['clinic_id'=>$this->clinic, 'scheduled_appointment_id'=>$id])
+            ->get()->getRow('status'));
+        $this->assertSame($id, $context->resolve($this->clinic, $id, $original));
+        $token = $context->issue($this->clinic, $id);
+        $this->assertNotNull($token);
 
         $this->assertTrue(AppointmentReschedulabilityService::isReschedulable($this->db, $this->clinic, $id));
         $this->assertSame($id, $context->resolve($this->clinic, $id, $token));

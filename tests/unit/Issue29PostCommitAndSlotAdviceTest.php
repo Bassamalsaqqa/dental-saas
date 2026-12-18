@@ -29,13 +29,10 @@ class FaultInjectedPostCommitConnection extends MySQLiConnection
     public bool $failPostCommitRead = false;
     public int $postCommitFaultsTriggered = 0;
     public bool $failCommitReturnFalse = false;
-    public bool $failPreCommitAppointmentRead = false;
-    public int $preCommitAppointmentReadsSeen = 0;
 
     public function transBegin(bool $testMode = false): bool
     {
         $this->committed = false;
-        $this->preCommitAppointmentReadsSeen = 0;
         return parent::transBegin($testMode);
     }
 
@@ -59,18 +56,7 @@ class FaultInjectedPostCommitConnection extends MySQLiConnection
             throw new \RuntimeException('Injected post-commit appointments read failure');
         }
 
-        $builder = parent::table($tableName);
-
-        if (!$this->committed && $this->failPreCommitAppointmentRead && $appointmentRead) {
-            $this->preCommitAppointmentReadsSeen++;
-            // 1st table('appointments') in create/notes-only is the write (insert/update);
-            // The next read verifies the effective appointment before commit.
-            if ($this->preCommitAppointmentReadsSeen >= 2) {
-                throw new \RuntimeException('Injected pre-commit verification read failure');
-            }
-        }
-
-        return $builder;
+        return parent::table($tableName);
     }
 }
 
@@ -366,11 +352,41 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
             $beforeAppts = $this->db->table('appointments')->where('clinic_id', $this->clinic)->countAllResults();
             $beforeAudits = $this->db->table('activity_logs')->where('clinic_id', $this->clinic)->countAllResults();
             $faultDb->failPostCommitRead = false;
-            $faultDb->failPreCommitAppointmentRead = true;
-            $preFail = $faultService->createForClinic($this->clinic, $this->payload([
+            $postFaults = $faultDb->postCommitFaultsTriggered;
+            $probe = new class($faultDb) extends AppointmentSchedulingService {
+                public array $reads = [];
+
+                public function __construct(private FaultInjectedPostCommitConnection $writer)
+                {
+                    parent::__construct($writer);
+                }
+
+                protected function readTenantAppointment(int $clinicId, int $appointmentId): ?array
+                {
+                    $row = parent::readTenantAppointment($clinicId, $appointmentId);
+                    $this->reads[] = [$this->writer->transDepth, $this->writer->committed, $appointmentId, $row];
+                    throw new \RuntimeException('Injected verification failure');
+                }
+            };
+            $preFail = $probe->createForClinic($this->clinic, $this->payload([
                 'appointment_date' => '2030-01-08',
                 'appointment_time' => '14:00',
             ]), $this->actor);
+            $this->assertCount(1, $probe->reads);
+            [$depth, $committed, $pendingId, $pending] = $probe->reads[0];
+            $this->assertSame(1, $depth);
+            $this->assertFalse($committed);
+            $this->assertGreaterThan(0, $pendingId);
+            $this->assertSame($pendingId, (int) $pending['id']);
+            $this->assertSame($this->clinic, (int) $pending['clinic_id']);
+            $this->assertSame($this->patient, (int) $pending['patient_id']);
+            $this->assertSame($this->providers[0], (int) $pending['provider_user_id']);
+            $this->assertSame($this->room, (int) $pending['room_id']);
+            $this->assertSame('2030-01-08', $pending['appointment_date']);
+            $this->assertSame('14:00:00', $pending['appointment_time']);
+            $this->assertSame($postFaults, $faultDb->postCommitFaultsTriggered);
+            $this->assertNotSame($this->db->connID, $faultDb->connID);
+            $this->assertSame(0, $this->db->table('appointments')->where('id', $pendingId)->countAllResults());
             $this->assertFalse($preFail['success'] ?? true);
             $this->assertSame('EXECUTION_ERROR', $preFail['code'] ?? null);
             $this->assertSame(0, $faultDb->transDepth);
@@ -378,7 +394,6 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
             $this->assertSame($beforeAudits, $this->db->table('activity_logs')->where('clinic_id', $this->clinic)->countAllResults());
 
             // 5. Commit failure uncertainty preserved (returns EXECUTION_ERROR + HTTP 500 on AJAX web store)
-            $faultDb->failPreCommitAppointmentRead = false;
             $faultDb->failCommitReturnFalse = true;
             Services::resetSingle('validation');
             $this->attachWebRequest($webController, 'appointment/store', [

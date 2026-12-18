@@ -7,7 +7,8 @@ $locale = 'en';
 $canEdit = true;
 function helper(string $name): void {}
 function asset_version(string $path): string { return 'synthetic'; }
-function session(string $name) { return null; }
+$sessionFlags = [];
+function session(string $name) { return $GLOBALS['sessionFlags'][$name] ?? null; }
 function site_url(string $path): string { return base_url($path); }
 function lang(string $key, array $args = []): string {
     global $root, $locale; [$file,$item] = explode('.', $key, 2);
@@ -73,6 +74,13 @@ foreach (['en','ar'] as $locale) {
     $readonly=dom(view('settings/partials/hours',['settingsEdit'=>false]+$context));
     check($readonly->query('//form[contains(@action,"save-schedule")]//button[@disabled]')->length===1,'Read-only hours');
     check($readonly->query('//button[not(@disabled)]|//input[@value="room_retirement"]')->length===0,'Read-only rooms');
+    foreach (['global_mode'=>true, 'is_impersonating'=>true, 'impersonated_clinic_id'=>4] as $flag=>$value) {
+        $sessionFlags = [$flag=>$value];
+        $restricted = dom(view('settings/partials/hours', $context));
+        check($restricted->query('//form[contains(@action,"save-schedule")]//button[@disabled]')->length===1, $flag.' disables hours');
+        check($restricted->query('//button[not(@disabled)]|//input[@value="room_retirement"]')->length===0, $flag.' blocks room changes');
+    }
+    $sessionFlags = [];
     $outcome=['compliant'=>false,'code'=>'OUTSIDE_CLINIC_HOURS','reason'=>'<img src=x onerror=alert(1)>'];
     $item=['appointment_id'=>7,'appointment_date'=>'2030-01-07','appointment_time'=>'10:00','end_time'=>'10:30','duration'=>30,'status'=>'scheduled','provider_user_id'=>null,'chair_name'=>'<script>bad()</script>','before_outcome'=>$outcome,'after_outcome'=>$outcome,'edit_url'=>null];
     $dto=['working_hours_start'=>'11:00','working_hours_end'=>'17:00','working_days'=>['monday'],'appointment_duration'=>'45','dynamic_doctor_scheduling_enabled'=>'0','booking_chair_count'=>'1','booking_chair_names'=>['<b>Proposed</b>']];
@@ -118,6 +126,28 @@ foreach (['en','ar'] as $locale) {
     $xp=dom($roomPreview);
     check($xp->query('//input[@name="target_id" and @value="4"]')->length===1,'Retirement target retained');
     check(str_contains($roomPreview,esc(lang('ClinicRooms.retire'))) && str_contains($roomPreview,'&lt;script&gt;Room&lt;/script&gt;') && !$xp->query('//script[not(@src)]')->length,'Retirement proposal escaped');
+    foreach ([true, false] as $conflict) {
+        $scenario = $roomData;
+        if (!$conflict) {
+            $scenario['report'] = array_replace($report, [
+                'items'=>[], 'affected_appointment_ids'=>[], 'total_future_visits'=>0,
+                'before_conflicts_count'=>0, 'after_conflicts_count'=>0,
+            ]);
+        }
+        $html = view('settings/schedule_impact_preview', $scenario);
+        $xp = dom($html);
+        $form = '//form[@id="schedule-impact-apply" and @method="post" and @action="'.base_url('settings/apply-schedule-impact').'"]';
+        check($xp->query($form)->length===1 && str_contains($html,esc(lang('DoctorScheduleSettings.pendingPreview'))), 'Pending retirement');
+        foreach (['csrf_test'=>'synthetic', 'target_type'=>'room_retirement', 'target_id'=>'4',
+            'proof_token'=>$scenario['proof_token'], 'proposed_dto_json'=>$scenario['proposed_dto_json']] as $name=>$expected) {
+            $fields = $xp->query($form.'//input[@name="'.$name.'" and @type="hidden" and not(@disabled)]');
+            check($fields->length===1 && $fields->item(0)->getAttribute('value')===$expected, 'Retirement '.$name);
+        }
+        check($xp->query($form.'//input[@name="acknowledged" and @type="checkbox" and @value="1" and @required and not(@checked or @disabled)]')->length===1, 'Explicit retirement acknowledgment');
+        check($xp->query($form.'//textarea[@name="dispositions[7][reason]" and @required]')->length===(int)$conflict, 'Retirement reason only for conflict');
+        check($xp->query($form.'//button[@type="submit" and @name="refresh_preview" and @value="1" and @formnovalidate and not(@disabled) and @formaction="'.base_url('settings/preview-schedule-impact').'"]')->length===1, 'Refresh frozen retirement');
+        check($xp->query($form.'//button[@type="submit" and not(@formaction or @formnovalidate or @disabled)]')->length===1, 'Validated retirement apply');
+    }
     $dto['working_days']=[];$data['proposed_dto_json']=json_encode($dto);
     $data['report']['items']=[];$data['report']['after_conflicts_count']=0;
     $empty=view('settings/schedule_impact_preview',$data);
