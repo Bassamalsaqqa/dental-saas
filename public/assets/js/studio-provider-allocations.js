@@ -260,9 +260,13 @@ function initialize(section, form, recovery, pending) {
             const field = element.querySelector(`[name="${name}[]"]`);
             field.value = String(value);
             // A missing selection omits the column and invokes the server's absent-method default.
-            if (name === 'provider_paid_method' && field.selectedIndex < 0) {
-                field.value = '';
-                if (field.selectedIndex < 0) throw new Error('Missing payment method prompt');
+            if (name === 'provider_paid_method') {
+                if (field.value !== String(value) || field.selectedIndex < 0) field.value = '';
+                const option = field.selectedOptions[0];
+                if (!option || option.disabled || (option.value && option.value !== String(value))) {
+                    throw new Error('Invalid payment method binding');
+                }
+                option.defaultSelected = true;
             }
         });
         element.querySelector('.provider-paid-toggle').checked = !!row.mark_paid_now;
