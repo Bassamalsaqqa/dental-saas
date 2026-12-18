@@ -60,6 +60,62 @@ final class SanitizingFileHandlerTest extends CIUnitTestCase
         return implode("\n", $chunks);
     }
 
+    public function testProductionServiceInterceptsDiagnosticsBeforeInterpolation(): void
+    {
+        $process = proc_open(
+            [PHP_BINARY, TESTPATH . '_support/production_logger_probe.php', $this->tempLogDir],
+            [1 => ['pipe', 'w'], 2 => ['redirect', 1]],
+            $pipes,
+            $this->tempLogDir,
+            []
+        );
+        self::assertIsResource($process);
+        $output = stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        $status = proc_close($process);
+        $disk = '';
+        $directory = $this->tempLogDir . 'logs/';
+        foreach (glob($directory . 'log-*') ?: [] as $file) {
+            $disk .= file_get_contents($file);
+            unlink($file);
+        }
+        if (is_dir($directory)) {
+            rmdir($directory);
+        }
+
+        self::assertSame(0, $status, $output);
+        self::assertSame('', $output);
+        self::assertStringNotContainsString('PRIVATE', $disk);
+        self::assertStringNotContainsString(':999', $disk);
+        self::assertStringNotContainsString('99999999', $disk);
+        self::assertStringContainsString('cause=0 exception=RuntimeException source=unknown', $disk);
+        self::assertStringContainsString('cause=1 exception=LogicException source=unknown', $disk);
+        self::assertMatchesRegularExpression('~cause=1 exception=other source=APPPATH/Libraries/DiagnosticAccess.php:[1-9][0-9]*~', $disk);
+        foreach (['ERROR', 'CRITICAL', 'ALERT', 'EMERGENCY'] as $level) {
+            foreach ([
+                'event=SAFE target=1 budget=2 widget=3 TARGET=4 exception=LogicException',
+                'event=FRAMEWORK_EXCEPTION_FAILED cause=0 exception=TypeError source=APPPATH/Controllers/Dashboard.php:42',
+                'event=FRAMEWORK_EXCEPTION_FAILED cause=1 exception=Error source=APPPATH/Controllers/Dashboard.php:42',
+                'event=FRAMEWORK_EXCEPTION_FAILED cause=0 exception=other source=unknown',
+                'event=SENSITIVE_DIAGNOSTIC_SUPPRESSED',
+            ] as $expected) {
+                self::assertMatchesRegularExpression('/^' . $level . ' - .* --> ' . preg_quote($expected, '/') . '$/m', $disk);
+            }
+        }
+        self::assertStringContainsString('event=FRAMEWORK_DB_QUERY_FAILED driver=MySQLi source=SYSTEMPATH/Database/MySQLi/Connection.php:294', $disk);
+        self::assertStringContainsString('event=FRAMEWORK_DB_EXCEPTION_FAILED exception=mysqli_sql_exception cause=0 source=SYSTEMPATH/Database/MySQLi/Connection.php:294', $disk);
+    }
+
+    public function testFlattenedQueryCannotRetainAnOversizedLine(): void
+    {
+        $logger = $this->createProductionEquivalentLogger();
+        $logger->error("PRIVATE\nin SYSTEMPATH/Database/MySQLi/Connection.php on line " . str_repeat('9', 4096) . ".\n");
+        $disk = $this->readAllTempLogs();
+        self::assertStringContainsString('event=FRAMEWORK_EXCEPTION_FAILED', $disk);
+        self::assertStringNotContainsString('PRIVATE', $disk);
+        self::assertLessThan(200, strlen($disk));
+    }
+
     public function testLoggerConfigRegistersSanitizingFileHandlerAndPreservesDefaults(): void
     {
         $config = config(\Config\Logger::class);

@@ -23,7 +23,7 @@ class SanitizingFileHandler extends FileHandler
 
         if (in_array($normalizedLevel, ['error', 'critical', 'alert', 'emergency'], true)) {
             if (preg_match(
-                '/\A(?:\[Caused by\]\s+)?(?P<exClass>(?:mysqli_sql_exception|CodeIgniter\\\\Database\\\\Exceptions\\\\DatabaseException)):\s.*?\r?\nin (?P<exFile>[^\r\n]+) on line (?P<exLine>\d+)\.(?:\r?\n(?:\s*1\s+(?P<trace>.*))?)?\z/s',
+                '/\A(?:\[Caused by\]\s+)?(?P<exClass>(?:mysqli_sql_exception|CodeIgniter\\\\Database\\\\Exceptions\\\\DatabaseException)):\s.*?\r?\nin (?P<exFile>[^\r\n]+) on line (?P<exLine>[1-9][0-9]{0,6})\.(?:\r?\n(?:\s*1\s+(?P<trace>.*))?)?\z/s',
                 $message,
                 $exMatches
             ) === 1) {
@@ -34,7 +34,7 @@ class SanitizingFileHandler extends FileHandler
             }
 
             if ($normalizedLevel === 'error' && preg_match(
-                '/\A(?:.*\r?\n)?in (?P<exFile>(?:SYSTEMPATH[\/\\\\]|[^\r\n]*?[\/\\\\]system[\/\\\\])Database[\/\\\\](?P<driver>MySQLi|Postgre|SQLite3|SQLSRV|OCI8)[\/\\\\](?P<classFile>Connection|PreparedQuery)\.php) on line (?P<exLine>\d+)\.\r?\n(?:\s*1\s+(?P<trace>.*))?\z/s',
+                '/\A(?:.*\r?\n)?in (?P<exFile>(?:SYSTEMPATH[\/\\\\]|[^\r\n]*?[\/\\\\]system[\/\\\\])Database[\/\\\\](?P<driver>MySQLi|Postgre|SQLite3|SQLSRV|OCI8)[\/\\\\](?P<classFile>Connection|PreparedQuery)\.php) on line (?P<exLine>[1-9][0-9]{0,6})\.\r?\n(?:\s*1\s+(?P<trace>.*))?\z/s',
                 $message,
                 $matches
             ) === 1) {
@@ -71,7 +71,9 @@ class SanitizingFileHandler extends FileHandler
                     . ' exception=' . (in_array($class, $known, true) ? $class : 'other');
             }
 
-            if (preg_match('~://|(?:authorization|cookie|password|passwd|pwd|secret|token|api[_-]?key|session(?:_id)?|email|phone|patient(?:_name)?|diagnosis|request|payload|csrf|query|body|headers?|post|get|address|notes?)["\x27]?\s*[:=]|\bBearer\s+|Stack trace:|#\d+\s+~i', $message) !== 0) {
+            // GET may be a separate key or camel-case suffix. A case-insensitive
+            // suffix alone also matches benign keys such as target and budget.
+            if (preg_match('~://|(?:authorization|cookie|password|passwd|pwd|secret|token|api[_-]?key|session(?:[_-]?id)?|email|phone|patient(?:[_-]?name)?|diagnosis|request|payload|csrf|query|body|headers?|post|(?<![a-z0-9])get|(?-i:(?<=[a-z])G(?:et|ET))|address|notes?)["\x27]?\s*[:=]|\bBearer\s+|Stack trace:|#\d+\s+~i', $message) !== 0) {
                 return 'event=SENSITIVE_DIAGNOSTIC_SUPPRESSED';
             }
         }
