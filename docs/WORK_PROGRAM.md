@@ -2,9 +2,17 @@
 
 ## Revision B · December 17
 
+### F17 · December 18 · Provider membership and money recovery
+
+- 75bc3431 scopes directory and payout list current identity joins by matching clinic and user with EXISTS. Active and inactive local staff retain current display. Other-clinic-only and unaffiliated staff retain historical snapshots without current contact or profile links. Preserved historical snapshot search, grouping, totals, native currencies, dates and permission gates.
+- Authenticated parity.py passed on a fresh private stopped December donor copy, MariaDB 10.11.19, matched donor and schema identity, capacity, private writable paths, owned loopback PIDs, exact tests datadir and democa_dental_saas_test on 3307, check-only EXISTS and sole valid marker. Both attempts shut down cleanly and retired scratch. Initial F17 test stopped at the invalid-scope response because it did not account for the CSRF refresh field. The corrected test consumes the token and checks denial separately.
+- Covered four staff relationships, distinct name/contact searches, guest mixed null balance and native labels, inventory/finance/profile permissions and direct destinations, actual payout POST with CSRF and page scope, permission and wrong-scope denials, all 100 allocations and 99 clinical identities. Existing transactional money controls and post-rollback snapshot passed. Role controls use separate post-snapshot synthetic DML. No timing claims for these changes.
+- ac498520 preserves ledger raw amounts including zero in current-page CSV and clears the initial loading row and page on invalid local payables. EN/AR simulated recovery.cjs passed including retained results, corrected search, formatted precedence and raw amounts. No browser, device, assistive technology or responsive RTL verification. PHP/Node syntax, two offline parity controls, guardrails and diff checks passed. No deployment or activation.
+- Next bounded review covers current user enrichment in ProviderPayoutModel report breakdown and report rows, with report-specific date, grouping, snapshot and currency parity. Those separate joins remain unchanged.
+
 ### PERF-01 F16 · December 18 · Authenticated mixed history
 
-- Measured b2d14ad5171858ebd1bd63fedd7ce196e5c04c2e with unchanged application. [Method](../tests/regression/perf-http/README.md#f16-history-v1) and [summary](../tests/regression/perf-http/history-v1-baseline/summary.json) with adjacent raw rows, scoped before/after hashes and completion inventory. One collection, no failed attempts or retries, 30 HTTP 200s per cell, no observed DB errors. Median / nearest-rank p95 milliseconds. Query count, peak allocated MiB and uncompressed body bytes constant within each cell.
+- Measured b2d14ad5171858ebd1bd63fedd7ce196e5c04c2e with unchanged application. [Method](../tests/regression/perf-http/README.md#f16-history-v1) and [summary](../tests/regression/perf-http/history-v1-baseline/summary.json) with adjacent raw rows, scoped before/after hashes and completion inventory. One collection, no failed attempts or retries, 30 HTTP 200s per cell, no observed DB errors. Median / nearest-rank p95 milliseconds. Query count and uncompressed body bytes constant within each cell. Peak allocated MiB shows median and p95, which coincide. Each large warm cell had four samples at 10 MiB and 26 at 12 MiB.
 
 | History | GET | Worker | Wall | DB | Queries | MiB | Bytes |
 |---|---|---|---|---|---|---|---|
