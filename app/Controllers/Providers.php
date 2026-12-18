@@ -91,10 +91,25 @@ class Providers extends BaseController
             uasort($names, 'strcasecmp');
             $recordsFiltered = count($names);
             $pageData = [];
-            foreach (array_slice($names, $start, $length, true) as $key => $name) {
+            $page = array_slice($names, $start, $length, true);
+            $staff = [];
+            foreach ($page as $key => $name) {
+                if (is_string($key) && str_starts_with($key, 'user:')) {
+                    $staff[] = (int) $groups[$key][0]['provider_user_id'];
+                }
+            }
+            // Match Users::show / findByClinic without filtering historical payouts.
+            $profiles = [];
+            if ($staff && has_permission('users', 'view')) {
+                $profiles = array_fill_keys((new \App\Models\UserModel())
+                    ->join('clinic_users', 'clinic_users.user_id = users.id')
+                    ->where('clinic_users.clinic_id', $clinicId)
+                    ->whereIn('users.id', $staff)->findColumn('user_id') ?? [], true);
+            }
+            foreach ($page as $key => $name) {
                 $pageData[] = is_int($key)
                     ? $this->supplierRow($supplierRows[$key])
-                    : $this->providerRow(ProviderPayoutModel::summarizeDirectoryGroup($key, $groups[$key]), $name);
+                    : $this->providerRow(ProviderPayoutModel::summarizeDirectoryGroup($key, $groups[$key]), $name, $profiles);
             }
 
             return $this->response->setJSON([
@@ -153,13 +168,14 @@ class Providers extends BaseController
         return $resolvedName;
     }
 
-    private function providerRow(array $p, string $resolvedName): array
+    private function providerRow(array $p, string $resolvedName, array $profiles): array
     {
         $userId = (int) ($p['provider_user_id'] ?? 0);
         $providerType = (string) ($p['provider_type'] ?? 'guest');
         $outstanding = $p['provider_balance_total'];
         $hasDue = (bool) array_filter($p['currency_buckets'], static fn(array $b): bool => $b['provider_balance_total'] > 0);
         $isUserProvider = $userId > 0 && $providerType === 'user';
+        $canOpenProfile = isset($profiles[$userId]);
 
         return [
             'id' => $userId > 0 ? $userId : 0,
@@ -174,9 +190,9 @@ class Providers extends BaseController
             'status' => $hasDue ? 'balance_due' : 'settled',
             'status_label' => $hasDue ? lang('Provider.statusDue') : lang('Provider.statusSettled'),
             'last_activity' => $p['latest_payout_date'] ?? '',
-            'link' => $isUserProvider ? base_url('users/' . $userId) : base_url('finance/payouts'),
+            'link' => $isUserProvider ? ($canOpenProfile ? base_url('users/' . $userId) : null) : base_url('finance/payouts'),
             'link_label' => $isUserProvider ? lang('Provider.viewProvider') : lang('Provider.viewPayouts'),
-            'show_link' => true,
+            'show_link' => !$isUserProvider || $canOpenProfile,
         ];
     }
 

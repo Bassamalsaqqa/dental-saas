@@ -55,6 +55,14 @@ def check(directory, env, operator):
     statement = read(operator, detail)
     assert 'PERF0E0' in statement and unknown['outstanding_label'] in statement
     clinical = page(operator, 'clinical_provider')
+    guest = clinical[-1]
+    assert guest['name'] == 'Partner00098 Clinical' and guest['id'] == 0 and guest['activity_count'] == 2
+    assert guest['outstanding'] is None and guest['outstanding_label'] == '20.00 ILS / 20.00 USD'
+    assert guest['status'] == 'balance_due' and guest['link'] == collect.origin+'/finance/payouts'
+    stats, body = operator.request('/providers/data', dict(draw=1, start=196, length=2))
+    assert stats['status'] == 200 and not stats['errors']
+    tail = json.loads(body, object_pairs_hook=collect.unique)
+    assert tail['recordsFiltered'] == tail['recordsTotal'] == 199 and tail['data'] == [guest, suppliers[98]]
     sessions = set()
     for role in ('inventory','finance','profile'):
         client = collect.Client(directory, env)
@@ -68,13 +76,13 @@ def check(directory, env, operator):
         sessions.add(session)
         inventory = role == 'inventory'
         rows = page(client)
-        assert len(rows) == 100
+        assert len(rows) == (100 if inventory else 99)
         assert page(client, 'supplier') == (rows if inventory else [])
         assert page(client, 'clinical_provider') == ([] if inventory else rows)
         stats = json.loads(read(client, '/providers/stats'), object_pairs_hook=collect.unique)
-        assert stats['total_combined'] == 100
+        assert stats['total_combined'] == len(rows)
         assert stats['total_suppliers'] == stats['active_suppliers'] == (100 if inventory else 0)
-        assert stats['total_providers'] == (0 if inventory else 100)
+        assert stats['total_providers'] == (0 if inventory else 99)
         if inventory:
             assert stats['outstanding_balance'] == 0 and stats['outstanding_label'] == '' and stats['currency_buckets'] == []
             for row, source in zip(rows, suppliers, strict=True):
@@ -84,13 +92,19 @@ def check(directory, env, operator):
             assert unknown['name'] in body and 'PERF0E0' not in body and 'supplier-expenses' not in body
             read(client, '/finance/payouts', denied=True)
         else:
-            assert rows == clinical and stats['outstanding_balance'] == 2000 and list(stats['currency_buckets']) == ['ILS']
+            assert rows[1:] == clinical[1:] and set(stats['currency_buckets']) == {'ILS','USD'}
+            assert stats['outstanding_balance'] is None and stats['outstanding_label'] == '1,980.00 ILS / 20.00 USD'
             read(client, detail, denied=True)
             staff = rows[0]
             path = '/users/'+str(staff['id'])
-            assert staff['show_link'] is True and staff['link'] == collect.origin+path
+            assert clinical[0]['show_link'] is False and clinical[0]['link'] is None
+            expected = dict(clinical[0], show_link=True, link=collect.origin+path) if role == 'profile' else clinical[0]
+            assert staff == expected
             body = read(client, path, denied=role == 'finance')
             if role == 'profile':
                 assert 'Partner00000' in body
-            assert 'money-workspace-config' in read(client, '/finance/payouts')
+            shell = read(client, '/finance/payouts')
+            config = json.loads(re.search(r'id="money-workspace-config">([^<]+)</script>', shell)[1],
+                                object_pairs_hook=collect.unique)
+            assert config['mode'] == 'payouts' and config['dataUrl'] == collect.origin+'/finance/payouts/data'
         assert page(client) == rows

@@ -44,5 +44,9 @@ foreach (['PERF0E0'=>'partial','PERF0E1'=>'cancelled'] as $id=>$status) {
     ensureRoleFixture($db->table('finances')->where(['clinic_id'=>$clinic,'transaction_id'=>$id,
         'transaction_type'=>'expense'])->update(['payment_status'=>$status]) && $db->affectedRows() === 1);
 }
+// Separate HTTP control after the measured workload snapshot has been checked.
+ensureRoleFixture($db->table('provider_payouts')->where(['clinic_id'=>$clinic,'provider_type'=>'guest',
+    'provider_name_snapshot'=>'Partner00099 Clinical'])->update([
+        'provider_name_snapshot'=>'Partner00098 Clinical','currency'=>'USD']) && $db->affectedRows() === 1);
 ensureRoleFixture($db->transStatus() && $db->transCommit());
 echo "OK\n";

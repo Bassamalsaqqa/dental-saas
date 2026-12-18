@@ -314,6 +314,23 @@ async function scopes(locale){
         }
     }
 }
+async function staffLinks(locale){
+    for(const allowed of [false,true]){
+        const {calls,body,get}=fixture(locale,'partners','finance');
+        const link=allowed?'/users/7':null;
+        calls[0].send({recordsFiltered:1,data:[{id:7,name:'Staff',type:'clinical_provider',
+            outstanding_label:'—',show_link:allowed,link}]});
+        await flush();
+        const row=body.children[0],trigger=row.children[0].children[0];
+        assert.equal(trigger.tagName,allowed?'A':'BUTTON');
+        assert.equal(trigger.href,link??undefined);
+        body.fire('click',{button:0,target:{closest:key=>key.startsWith('tr')?row:trigger}});
+        assert.equal(get('#money-record-title').textContent,'Staff');
+        assert.deepEqual(get('.money-record-actions').children.map(node=>node.href),
+            allowed?[link,'/finance/payouts']:['/finance/payouts']);
+    }
+}
+
 async function malformedLedger(locale){
     const {calls,get,next,body,stats,exports,feedback,L}=fixture(locale,'ledger');
     const saved={id:1,transaction_id:'saved',transaction_type:'expense',amount:0};
@@ -376,7 +393,7 @@ async function collateral(){
 }
 (async()=>{
     for(const locale of ['en','ar']){
-        await recovery(locale);await pagination(locale);await scopes(locale);await malformedLedger(locale);
+        await recovery(locale);await pagination(locale);await scopes(locale);await staffLinks(locale);await malformedLedger(locale);
     }
     await races();await changedQuery();await collateral();
     console.log('Provider recovery and money workspace checks passed');

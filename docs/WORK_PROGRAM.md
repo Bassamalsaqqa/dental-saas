@@ -2,6 +2,12 @@
 
 ## Revision B · December 17
 
+### F17 · December 18 · Staff profile authority
+
+- From 66ed292a. Match users:view and Users::show clinic membership in one page lookup when permitted. Preserve historical data, guest payouts and supplier statements. Updated forward operator expectations only. No measured fixture, grant or historical evidence changes.
+- Authenticated parity.py passed on a private stopped December donor copy with MariaDB 10.11.19 after an initial version mismatch on 11.8.6. Verified owned loopback listeners, private runtime, live tests datadir and schema on 3307, EXISTS preflight and sole valid marker. Independent shutdown and scratch retirement passed. Finance-only staff link null and direct redirect, profile role link and destination, payout mode and exact endpoint, inventory scope and post-snapshot mixed guest placement, due state, null scalar and both labels passed.
+- 18 offline collector checks, PHP lint, diff and EN/AR simulated table and drawer checks passed. Reviewed provider-live asset manifest absent. Browser, native focus and responsive RTL remain unverified. Next close malformed row and detached opener gaps.
+
 ### F17 · December 18 · Shared money pagination follow-up
 
 - After the measured backend pin, keep focused paging buttons focusable with guarded aria-disabled while pending. At a boundary move focus to the available direction or search only if the initiating direction still has focus. Validate row objects and build the detached page before replacing the retained snapshot.

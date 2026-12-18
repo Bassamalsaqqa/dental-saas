@@ -15,7 +15,7 @@ def directory(n, keys, origin):
         assert type(supplier) is int and supplier > 0
         rows.append(dict(id=0 if i else staff, name=prefix+'Clinical', type='clinical_provider',
                          activity_count=1, outstanding=20, status='balance_due',
-                         link=origin+('/finance/payouts' if i else f'/users/{staff}')))
+                         show_link=bool(i), link=origin+'/finance/payouts' if i else None))
         rows.append(dict(id=supplier, name=name, type='supplier', activity_count=1,
                          outstanding=100, status='active', link=origin+f'/inventory/suppliers/{supplier}'))
     return rows
