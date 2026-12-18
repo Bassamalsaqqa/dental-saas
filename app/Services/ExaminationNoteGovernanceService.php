@@ -179,6 +179,11 @@ class ExaminationNoteGovernanceService
         }
     }
 
+    protected function appendTimestamp(): string
+    {
+        return date('Y-m-d H:i:s');
+    }
+
     public function addAddendum(
         int $clinicId,
         int $examinationId,
@@ -200,7 +205,7 @@ class ExaminationNoteGovernanceService
         try {
             // Serialize even the first append, when there is no tip row to lock.
             $signature = $this->db->query(
-                'SELECT id, content_hash FROM examination_note_signatures WHERE clinic_id=? AND examination_id=? FOR UPDATE',
+                'SELECT id, content_hash, signed_at FROM examination_note_signatures WHERE clinic_id=? AND examination_id=? FOR UPDATE',
                 [$clinicId, $examinationId]
             )->getRowArray();
             if (!$signature) {
@@ -213,8 +218,8 @@ class ExaminationNoteGovernanceService
                 [$clinicId, $examinationId, $signature['id']]
             )->getRowArray();
             $previousHash = (string) ($tip ?? $signature)['content_hash'];
-            $createdAt = date('Y-m-d H:i:s');
-            if ($tip && $createdAt < $tip['created_at']) {
+            $createdAt = $this->appendTimestamp();
+            if ($createdAt < $signature['signed_at'] || ($tip && $createdAt < $tip['created_at'])) {
                 throw new DomainException('Addendum time precedes the latest entry.');
             }
             $contentHash = hash('sha256', $previousHash . '|' . $clinicId . '|' . $examinationId . '|' . $actorUserId . '|' . $createdAt . '|' . $reason . '|' . $body);

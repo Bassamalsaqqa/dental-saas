@@ -2,6 +2,7 @@
 
 ## Revision B · December 17
 ### Clinical · Addendum serialization · December 18
+- Review follow-up to 1d809267. Reject times before the signature too. Governance 9 tests / 65 assertions, deterministic earlier and equal seconds, independent signature digest, unchanged prior rows and NOWAIT error 1205 between live SQL observations.
 
 - From ddbd2d97. Owned transaction locks signature then current tip. No prior rows repaired. Private December donor copy on verified loopback 3307, live datadir, EXISTS preflight and independent ownership marker. Governance 8 tests / 50 assertions. Two consecutive same-account PROCESSLIST observations of the queued signature query before releasing the inserted first entry, empty and existing tips and injected first rollback. Independent hash and unchanged signature comparisons passed. PHP lint and diff checks passed. Next verify signed printing and archival replay.
 

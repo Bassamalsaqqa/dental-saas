@@ -98,6 +98,31 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
         (new ExaminationModel())->update($examinationId, ['status' => 'pending']);
     }
 
+    public function testAppendClockAndSameSecondOrder(): void
+    {
+        [$clinic, $id] = $this->fixture('completed');
+        $service = new class($this->db) extends ExaminationNoteGovernanceService {
+            public string $time;
+            protected function appendTimestamp(): string { return $this->time; }
+        };
+        $initial = $service->sign($clinic, $id, 901, 'Signer');
+        $service->time = '2000-01-01 00:00:00';
+        try {
+            $service->addAddendum($clinic, $id, 902, 'First', 'Review', 'Early');
+            self::fail('Clock regression accepted');
+        } catch (DomainException $error) {
+            self::assertStringContainsString('precedes', $error->getMessage());
+        }
+        self::assertSame($initial, $service->state($clinic, $id));
+        $service->time = $initial['signature']['signed_at'];
+        $first = $service->addAddendum($clinic, $id, 902, 'First', 'Review', 'First body');
+        $rows = $service->addAddendum($clinic, $id, 903, 'Second', 'Review', 'Second body')['addenda'];
+        self::assertSame($first['addenda'][0], $rows[0]);
+        self::assertSame([$service->time, $service->time], array_column($rows, 'created_at'));
+        self::assertGreaterThan((int) $rows[0]['id'], (int) $rows[1]['id']);
+        self::assertSame($rows[0]['content_hash'], $rows[1]['previous_hash']);
+    }
+
     public static function appendCases(): array
     {
         return [[false, false], [true, false], [true, true]];
@@ -112,6 +137,9 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
         if ($existing) {
             $service->addAddendum($clinic, $exam, 901, 'Signer', 'Review', 'Original body');
         }
+        $before = $service->state($clinic, $exam)['addenda'];
+        self::assertSame(hash('sha256', implode('|', [$clinic, $exam, 901, $signature['signed_at'],
+            $signature['snapshot_json']])), $signature['content_hash']);
         $ready = tempnam(WRITEPATH, 'append');
         $worker = null;
         $blocked = false;
@@ -124,13 +152,26 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
             if (!is_resource($worker)) {
                 throw new DomainException('Worker unavailable');
             }
-            $expected = "SELECT id, content_hash FROM examination_note_signatures WHERE clinic_id=$clinic AND examination_id=$exam FOR UPDATE";
+            $expected = "SELECT id, content_hash, signed_at FROM examination_note_signatures WHERE clinic_id=$clinic AND examination_id=$exam FOR UPDATE";
             $deadline = microtime(true) + 5;
             $matches = 0;
             do {
                 usleep(20000);
                 $live = array_column($this->db->query('SHOW FULL PROCESSLIST')->getResultArray(), 'Info', 'Id');
                 $matches = ($live[(int) file_get_contents($ready)] ?? '') === $expected ? $matches + 1 : 0;
+                if ($matches === 1) {
+                    $probe = Database::connect('tests', false);
+                    $probe->transBegin();
+                    try {
+                        $probe->connID->query($expected . ' NOWAIT');
+                        self::assertSame(1205, $probe->connID->errno);
+                    } catch (\mysqli_sql_exception $error) {
+                        self::assertSame(1205, $error->getCode());
+                    } finally {
+                        $probe->transRollback();
+                        $probe->close();
+                    }
+                }
                 if ($matches >= 2) {
                     $blocked = true;
                     if ($rollback) {
@@ -156,6 +197,7 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
         self::assertTrue($blocked);
         self::assertSame(0, $exit);
         $state = $service->state($clinic, $exam);
+        self::assertSame($before, array_slice($state['addenda'], 0, count($before)));
         self::assertSame($signature, $state['signature']);
         self::assertSame(array_merge($existing ? [901] : [], $rollback ? [] : [902], [903]),
             array_map('intval', array_column($state['addenda'], 'added_by_user_id')));
