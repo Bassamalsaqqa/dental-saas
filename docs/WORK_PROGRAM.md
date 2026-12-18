@@ -2,6 +2,96 @@
 
 ## Revision B · December 17
 
+### December 18 · [Revision B](DENTA_MASTER_WORK_PROGRAM_REVISED.md) coverage
+
+[Source and QA](#source-and-qa) · [Task index](#task-index) · [Finding index](#finding-index) · [Review limits](#review-limits). This snapshot supersedes earlier inventory totals for planning. Dated results below retain their original scope and decisions.
+
+#### Source and QA
+
+- **BASE-01** · Clean local release/production-20261017 before this entry, 350 commits ahead of its cached tracking ref. Source `2bbe3b5709cb8d1a0e1193619f952a3897d0d9c2`, tree `0b72eb9006acb225f9127695e53d5eecb09c617f`. Against [installed](PROJECT_STATE.md) `f475a10bf87c461e03b7adb96f3140215dd9136e`, tree `111e13a212e947cdd0961ffb36b9ca89fa699c78`, Git diff -M gives 758 changes (197 additions, 559 modifications, framework verifier rename and Boot_temp.php deletion), +61,835 / −12,202 lines. No remote, issue, host, flag or schema refresh. Historical synthetic 88 versus installed 87 migration records remains unresolved.
+- **BASE-02** · Clean index `git ls-files -z` and recursive Git tree contain 2,351 regular files. app 829, system 655, tests 425, docs 196, public 166, scripts 45, writable 2, one each under .impeccable, THIRD_PARTY_LICENSES, lib and src, root 29. Within app, 61 controller paths, 61 models, 117 services, 15 filters, 53 config, nine commands and 91 migration paths. Directory counts leave per-blob ownership, content, dynamic consumers, licenses and release packaging open.
+- **BASE-03** · [Routes](../app/Config/Routes.php) static count starts with 261 get, 251 post, 20 delete, four put and one patch. Expand 19 match calls (19 GET, 15 HEAD, 18 POST) and the three-section history loop (+2 GET). Collapse duplicate GET profile once. **591 registrations, 590 method/path pairs over 488 patterns** (281 GET, 15 explicit HEAD, 269 POST, four PUT, one PATCH, 20 DELETE). Relative to ab8a9578, nine print/export aliases add HEAD and POST, invoice adds HEAD and a separate print POST, four payout POST paths enter and finance export switches verb. Earlier 554/558 runtime rows and eleven durable GET findings predate changes. Reconcile runtime dispatch, implied HEAD, filters, effects and consumers separately.
+- **BASE-04** · 270 view paths (268 PHP) in 28 directories plus two root files. For the native atlas start with patient (27, history tabs below), finance (33, payment review), users (12, staff access at 6fa30273), appointment (14, scheduling replay) and control_plane (26, subscription review). Counts include partials. Screen, role, locale, viewport and recovery coverage remains incomplete. Separate compiled public/app support is unconfirmed.
+- **QA-01** · 425 tracked test paths versus the brief’s 265, including 99 under regression/perf-http. By suffix, 275 PHP (136 ending Test.php, 133 under unit), 87 JSON, 31 CJS, 15 JS, 13 Python, two Markdown, one HTML and one .htaccess. Six root PHPUnit configurations. File counts include harnesses and results. [F13 selectors](#qa-01020305--f13-bounded-candidate-verification--december-18--in_progress) and [scheduling replay](#qa-01020305--scheduling-verification-and-bounded-replay--december-18--in_progress) document archive-only offline checks and preflighted synthetic SQL/HTTP separately. At 42b27b47, PHP 37/38 (StudioFinancePresenterBoundaryStandalone still outside its historical envelope), Node 14/14, 497 selected integration cases with nine method omissions. 124 test paths changed since then. Reinspect selectors, target safety and omissions before reuse. No suite replay here.
+
+#### Task index
+
+Each ID has one primary disposition. **I** means OPEN with inventory only, including adjacent work without task-level proof. **S** means INVESTIGATING from source or records. **E** means IN_PROGRESS with bounded checks in the dated entries. **H** means BLOCKED on people or physical devices. **G** means OPEN behind a separate operational or activation gate. Unsupported capabilities stay open for decisions. No whole-task verification or release approval. Priorities follow the brief (42 P0, 79 P1, 14 P2, one P3).
+
+|Area|E|S|I|H / G|Evidence or outstanding scope|
+|---|---|---|---|---|---|
+|Baseline| |BASE-01 BASE-02 BASE-03 BASE-04|BASE-05 BASE-06 BASE-07| |Census above, dictionary and customer evidence open|
+|Boundaries|SEC-01 SEC-02 SEC-03 SEC-04 SEC-08 SEC-09| |SEC-05 SEC-06 SEC-07 SEC-10| |Framework, confirmations, subscription, diagnostics and limited kiosk abuse controls|
+|Experience|UX-02 UX-04 UX-05 UX-07 UX-08 UX-09| |UX-03 UX-06 UX-10|H UX-01|Session picker, report paging, movement ledger, drawer recovery and print|
+|Clinic|OPS-02 OPS-04 OPS-06 OPS-07| |OPS-01 OPS-03 OPS-05 OPS-08 OPS-09 OPS-10| |Scheduling replay, DoctorIdentityWorkflow and doctor workspace|
+|Patients|PAT-03 PAT-04| |PAT-01 PAT-02 PAT-05 PAT-06 PAT-07| |History oracle and deletion locks at c78a03f5|
+|Clinical|CLN-01 CLN-03 CLN-04 CLN-07 CLN-09| |CLN-02 CLN-05 CLN-06 CLN-08 CLN-10 CLN-11| |Handoff, addenda, chart print, expiry, signed consent|
+|Money|FIN-01 FIN-02 FIN-03 FIN-04 FIN-05 FIN-06 FIN-07 FIN-08| |FIN-09 FIN-10 FIN-11 FIN-12 FIN-14|G FIN-13|FX, charge edits, voids, dated statements, expenses and payout parity|
+|Stock|INV-02 INV-03| |INV-01 INV-04 INV-05 INV-06| |Movement provenance and clinical usage writes|
+|Administration|ADM-02 ADM-03 ADM-04 ADM-05 ADM-07| |ADM-01 ADM-06 ADM-08 ADM-09 ADM-10| |Named permissions, settings help, switching, global role and subscription checks|
+|Interfaces|API-01 API-02| |API-03 API-04 API-05| |Bearer and session subscription tests, AppApiPatients|
+|Mobile| | |MOB-02 MOB-03|H MOB-01|Real network interruption and client strategy open|
+|Engagement|ENG-04| |ENG-01 ENG-02 ENG-05 ENG-06|G ENG-03|Supervised kiosk, no portal or AI commitment|
+|Performance|PERF-01 PERF-04 PERF-05 PERF-08| |PERF-02 PERF-03 PERF-06 PERF-07 PERF-09 PERF-10| |HTTP samples, chart exports and local asset versions|
+|Engineering|DX-03| |DX-01 DX-02 DX-04 DX-05 DX-06 DX-07 DX-08 DX-09| |CLI diagnostic containment only|
+|Operations|REL-01| |REL-04 REL-05 REL-06|G REL-02 REL-03|Private preflight and teardown at prior pins|
+|Market| | |COM-01 COM-02 COM-03 COM-04 COM-05 COM-06| |Scope decisions in §12.2, no market validation|
+|Quality|QA-01 QA-02 QA-03 QA-05| |QA-06|H QA-04|Selected replay and independent review only, final preservation open|
+
+**Offline reconciliation** · 51 E, four S, 74 I, three H and four G. Compare the ID multisets from the brief’s bold checkbox headings and first-column finding rows with the two index tables alone, excluding cross-references. All 136 tasks and 27 findings occur once in their respective indexes. Local file links, SaaS guardrails and whitespace checks passed.
+
+**P0 inventory boundaries.** The nine previously inventory-only items remain without dedicated acceptance. G records inventory plus a gate.
+
+|Task|Starting evidence and missing proof|
+|---|---|
+|SEC-05|Auth and session switch/logout checks at 3a5602cb leave reset, suspension and revocation lifecycle open.|
+|SEC-06|main_auth and Filters require dependency, browser policy and edge reconciliation. Local asset hashes cover versioning only.|
+|SEC-07|FileController and ClinicalFileAuthorizationTest are leads. Expense scan and consent checks leave upload, derivative and historical retention coverage open.|
+|FIN-13|FinanceCheckout and InvoiceCorrections default false. [Correction policy](M2C_INVOICE_CORRECTION_POLICY.md) applies. Effective deployment flags unverified, no activation.|
+|ADM-01|Users edit/update, studio_form and ClinicMembershipService separate clinic role from personal identity. Three focused membership cases at 6fa30273 leave the reported edit journey unresolved.|
+|ADM-06|ClinicAdminLifecycleComprehensiveTest contains designation and replacement cases. Complete onboarding through suspension, recovery and termination remains unexercised here.|
+|ENG-03|DispatchServiceTest and WhatsAppTriggerCatalogTest are leads. [Messaging record](WHATSAPP_CURRENT_STATE.md) cannot establish current delivery, consent or pilot readiness. No dispatch.|
+|REL-02|December 13 restore in PROJECT_STATE covers the installed checkpoint only. A fresh compatible backup and independent restore need authorization.|
+|REL-03|[Runbook](OPERATIONS_RUNBOOK.md) requires candidate-specific preservation, assets, migration disposition, maintenance and rollback proof before any authorized release.|
+
+#### Finding index
+
+|Finding|Disposition and evidence boundary|
+|---|---|
+|F01|E · SEC-02 global POST conversion at 5101d1ce, remaining GET/HEAD map open.|
+|F02|I · PERF-02 main_auth dependency waterfall and actual consumers unmeasured.|
+|F03|E · FIN-06 statement batches at 4de4ea33 and follow-ups, full-history scaling open.|
+|F04|E · FIN-01 decimal cases and December 17 Owner precision decision, preserve historical rates.|
+|F05|E · SEC-01 CI 4.7.7 at f3031454, release compatibility open.|
+|F06|I · PERF-03 static asset sizes in §1.2 leave transfer, usage and license checks open.|
+|F07|I · DX-02 Finance, Patient and layouts need tested extraction boundaries.|
+|F08|E · SEC-04 CLI gates and local 404 checks, host rules unresolved.|
+|F09|E · PERF-08 content versions at 1bf5b7c9, candidate CDN parity gated.|
+|F10|I · FIN-10–12 allocation, reconciliation and insurance gaps in [finance state](FINANCE_CURRENT_STATE.md) lack accepted support.|
+|F11|I · CLN-06/08/10 correction, expanded chart and referral gaps in [clinical state](CLINICAL_CURRENT_STATE.md) remain open.|
+|F12|I · API-03 [session contract](APP_API_CONTRACT.md) and compiled client need supported-consumer evidence. No Android assumption.|
+|F13|E · QA-01/02 scoped manifests above, no full-suite inference.|
+|F14|H · UX-01 consented Arabic-first and low-confidence operators, physical touch and assistive technology outstanding.|
+|F15|G · ENG-03 transport status and monitored pilot pending.|
+|F16|E · PAT-03 matched history and limits below.|
+|F17|E · PERF-05 mixed directory and read parity below.|
+|F18|E · ENG-04 exact phone, shared selection and consent at c979b3ac, large-registry cost open.|
+|F19|I · CLN-05 Treatment failed-save picker size and retained fields unverified.|
+|F20|I · PERF-05 Appointment stock hydration needs consumer and query traces.|
+|F21|I · PAT-01/02 PatientModel registration constraints need observed friction and duplicate checks.|
+|F22|I · OPS-01 appointment index needs breakpoint, duplicate ID and focus checks.|
+|F23|I · PAT-01 patient create needs both registration intents and failed booking recovery.|
+|F24|E · ADM-03 tenant backup denial and support guidance at be9882f7.|
+|F25|E · ADM-03 missing contact fallback removal at be9882f7, downstream coverage open.|
+|F26|I · CLN-04 single-tooth entry, notation and alternatives unverified. Keep bulk safety.|
+|F27|E · SEC-04 Examination and Dashboard diagnostic sweep below, local routing scope only.|
+
+#### Review limits
+
+- Independent review at 2bbe3b57 confirmed 240 matched warm observations and 87 → 84 queries. F16 latency remains inconclusive, including higher small p95s. Repeat counterbalanced sessions before attributing tails. F17 billed-line and cash read review passed within the stated membership and historical fallback cases. The later multi-payment check supersedes the earlier empty-payment gap only for that fixture. No posting or void certification. Earlier provider-live checks do not cover changed directory assets. Exercise history tabs, keyboard paging, drawer return focus, retry and responsive EN/AR RTL in an isolated browser.
+- **QA-05 finance** · Preserve dated aging uncertainty for an unexplained receipt-free paid/0/0 cache even with 40 applied and returned. [Allocation](../app/Services/InvoiceCorrectionService.php#L362-L392) persists movement without historical target gross or before/after positions. [Lifecycle lines 25–31](../tests/regression/M2CReportLifecycleSql.php#L25-L31) exercise a separate, more permissive correction reader and cannot certify aging. Lines 12–15 may issue DDL. Source inspection only. Keep documented pending-cache movement distinct. No new financial rule.
+- **Next bounded P0 implementation — ADM-01.** Extend [membership regression coverage](../tests/unit/P0MembershipMutationReviewTest.php) around the permitted manager’s GET edit → POST role update → reopen cycle, including invalid selection recovery and unchanged identity. Compare [Users](../app/Controllers/Users.php#L381-L472) with the [shared form](../app/Views/users/partials/studio_form.php) in both languages. Reproduce the complaint before changing behavior. Preserve separate profile, password and privileged-account authority. Execution requires an isolated preflighted fixture.
+
 ### PERF-01 F16 · December 18 · Matched warm hydration
 
 - The previous small timeline median increase (64.60 to 81.46 ms) did **not** repeat. Small timeline p95 still increased (+13.30 ms), as did small default p95 (+4.85 ms). Both slowest B timeline requests (84.77 and 118.39 ms) were in B-first blocks 6 and 4. Five of ten small timeline blocks had a positive median paired difference. Large timeline median improved only 0.95 ms here versus 36.92 ms previously. Shared host, one session per size and only 30 samples per cell leave tail attribution unresolved. No hydration edit.
