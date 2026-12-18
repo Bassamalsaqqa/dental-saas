@@ -224,8 +224,9 @@ final class PermissionSyncServiceTest extends TestCase
         self::assertSame(0, $this->links->transDepth);
         self::assertGreaterThan(0, $this->service->fullSync()['missing_defaults']);
         self::assertSame([9999=>0], $this->links->rows[1]);
-        self::assertTrue($this->service->updateRolePermissions('super_admin', ['dashboard'=>['view']]));
+        self::assertSame(1, $this->service->updateRolePermissions('super_admin', ['dashboard'=>['view']]));
         self::assertSame(1, $this->roles->replacements);
+        self::assertSame([$this->permissions->rows['dashboard.view']['id']=>1], $this->links->rows[1]);
     }
 
     public function testExplicitEditCannotFollowSlugToAnotherRole(): void
@@ -307,6 +308,79 @@ final class PermissionSyncServiceTest extends TestCase
             self::assertFalse($this->links->locked);
             self::assertSame(in_array($mode, ['timeout','release','rollback'], true), $this->links->closed);
         }
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['rollback',false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['throwRollback',true])]
+    public function testLostTransactionPreservesPrimaryAndRequiresStatusReset(string $failure, bool $failInitialize): void
+    {
+        $this->links->failure = $failure;
+        $this->links->failInitialize = $failInitialize;
+        $primary = new \RuntimeException('Write failed');
+        try {
+            $this->roles->withGlobalRole('super_admin', function () use ($primary) {
+                $this->links->rows[1] = [15=>1];
+                throw $primary;
+            });
+            self::fail('Expected write failure');
+        } catch (\RuntimeException $error) {
+            self::assertSame($primary, $error);
+        }
+        self::assertSame([], $this->links->rows);
+        self::assertSame(1, $this->links->rollbacks);
+        self::assertSame(0, $this->links->transDepth);
+        self::assertFalse($this->links->transStatus());
+        self::assertFalse($this->links->locked);
+        $this->links->failure = '';
+        $this->links->failInitialize = false;
+        $this->links->resetTransStatus();
+        self::assertTrue($this->roles->withGlobalRole('super_admin', fn ($role) => $role['id'] === 1));
+    }
+
+    public function testFailedCancellationDoesNotRetryRollback(): void
+    {
+        $this->links->failure = 'rollback';
+        try {
+            $this->roles->withGlobalRole('super_admin', fn () => false);
+            self::fail('Expected cancellation failure');
+        } catch (\RuntimeException $error) {
+            self::assertSame('Could not cancel role write.', $error->getMessage());
+        }
+        self::assertSame(1, $this->links->rollbacks);
+        self::assertSame(0, $this->links->transDepth);
+        self::assertFalse($this->links->transStatus());
+    }
+
+    public function testReleaseFailureAfterCreationDoesNotUndoOrRegrant(): void
+    {
+        $data = ['slug'=>'new_global','is_system'=>1,'is_medical'=>0];
+        $this->links->failure = 'release';
+        try {
+            $this->roles->syncGlobalRole($data, [11,12,13]);
+            self::fail('Expected release failure');
+        } catch (\RuntimeException $error) {
+            self::assertSame('Could not release global role lock.', $error->getMessage());
+        }
+        self::assertSame(0, $this->links->rollbacks);
+        self::assertSame([11=>1,12=>1,13=>1], $this->links->rows[4]);
+        $this->links->failure = '';
+        unset($this->links->rows[4][11]);
+        $this->links->rows[4][12] = 0;
+        self::assertSame(1, $this->roles->syncGlobalRole($data, [11,12,13]));
+        self::assertSame([12=>0,13=>1], $this->links->rows[4]);
+    }
+
+    public function testReleaseFailureCannotMaskWriteFailure(): void
+    {
+        $this->links->failure = 'release';
+        $primary = new \RuntimeException('Write failed');
+        try {
+            $this->roles->withGlobalRole('super_admin', fn () => throw $primary);
+            self::fail('Expected write failure');
+        } catch (\RuntimeException $error) {
+            self::assertSame($primary, $error);
+        }
+        self::assertTrue($this->links->closed);
     }
 
     public function testConcurrentDenialWins(): void
@@ -425,7 +499,7 @@ final class MemoryRoles extends RoleModel
     public function assignPermissions($roleId, $permissions)
     {
         $this->replacements++;
-        return true;
+        return parent::assignPermissions($roleId, $permissions);
     }
 
     public int $updates = 0;
@@ -535,6 +609,27 @@ final class MemoryAssignments
         $this->locked = false;
     }
 
+    public int $rollbacks = 0;
+    public bool $lost = false;
+    public bool $failInitialize = false;
+
+    public function reconnect(): void
+    {
+        if (!$this->closed || !$this->transDepth) {
+            throw new \LogicException('Expected a closed socket with outstanding depth');
+        }
+        $this->transDepth = 0;
+        $this->lost = true;
+        if ($this->failInitialize) {
+            throw new \RuntimeException('Initialization failed');
+        }
+    }
+
+    public function resetTransStatus(): void
+    {
+        $this->lost = false;
+    }
+
     public function commitCompetitor(array $role): void
     {
         // This independent commit survives rollback of the caller.
@@ -548,7 +643,7 @@ final class MemoryAssignments
         $this->transDepth = 1;
         return true;
     }
-    public function transStatus() { return $this->failure !== 'status'; }
+    public function transStatus() { return !$this->lost && $this->failure !== 'status'; }
     public function transCommit()
     {
         if ($this->failure === 'commit') return false;
@@ -557,6 +652,8 @@ final class MemoryAssignments
     }
     public function transRollback()
     {
+        $this->rollbacks++;
+        if ($this->failure === 'throwRollback') throw new \RuntimeException('Rollback threw');
         if ($this->failure === 'rollback') return false;
         [$this->rows, $this->roles->rows] = $this->snapshot;
         $this->transDepth = 0;
@@ -575,7 +672,25 @@ final class MemoryAssignments
         return $this;
     }
 
-    public function where($key) { $this->key = $key; return $this; }
+    public function where($key, $value = null)
+    {
+        $this->key = is_array($key) ? $key : [$key=>$value];
+        return $this;
+    }
+
+    public function delete()
+    {
+        unset($this->rows[$this->key['role_id']]);
+        return true;
+    }
+
+    public function insertBatch(array $rows)
+    {
+        foreach ($rows as $row) {
+            if (!$this->insert($row)) return false;
+        }
+        return count($rows);
+    }
     public function get() { return $this; }
     public function error() { return ['code'=>$this->failure === 'duplicate' ? 1062 : 1205]; }
 

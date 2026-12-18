@@ -281,16 +281,19 @@ class RoleModel extends Model
                 throw new \RuntimeException('Could not lock global roles.');
             }
         } catch (\Throwable $error) {
-            $db->close();
+            $this->discardRoleConnection();
             throw $error;
         }
 
+        $primary = null;
+        $cancelling = false;
         try {
             if (!$db->transBegin()) {
                 throw new \RuntimeException('Could not start role transaction.');
             }
             $value = $write($this->lockedGlobalRole($slug));
             if ($value === false) {
+                $cancelling = true;
                 if (!$db->transRollback()) {
                     throw new \RuntimeException('Could not cancel role write.');
                 }
@@ -301,13 +304,18 @@ class RoleModel extends Model
             }
             return $value;
         } catch (\Throwable $error) {
-            if ($db->transDepth > 0 && !$db->transRollback()) {
-                throw new \RuntimeException('Could not roll back role write.', 0, $error);
+            $primary = $error;
+            if (!$cancelling && $db->transDepth > 0) {
+                try {
+                    $db->transRollback();
+                } catch (\Throwable) {
+                    // Outstanding depth below requires discarding the socket.
+                }
             }
             throw $error;
         } finally {
             if ($db->transDepth !== 0) {
-                $db->close();
+                $this->discardRoleConnection();
             } else {
                 try {
                     $result = $db->query('SELECT RELEASE_LOCK(?) AS released', [$lock]);
@@ -315,10 +323,26 @@ class RoleModel extends Model
                         throw new \RuntimeException('Could not release global role lock.');
                     }
                 } catch (\Throwable $error) {
-                    $db->close();
-                    throw $error;
+                    $this->discardRoleConnection();
+                    if ($primary === null) {
+                        throw $error;
+                    }
                 }
             }
+        }
+    }
+
+    private function discardRoleConnection(): void
+    {
+        try {
+            $this->db->close();
+            if ($this->db->transDepth > 0) {
+                // CI close retains depth. Reconnect abandons the lost transaction
+                // and marks it failed before attempting to open another socket.
+                $this->db->reconnect();
+            }
+        } catch (\Throwable) {
+            // Preserve the original lock, write or release failure.
         }
     }
 

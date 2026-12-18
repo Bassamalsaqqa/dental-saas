@@ -2,6 +2,11 @@
 
 ## Revision B · December 17
 
+### Global role recovery · December 18 · After PERF shutdown
+
+- Separate from baseline 387bdf28. Bundled BaseConnection close retains transaction depth. After a lost rollback RoleModel closes and reconnects when depth remains positive so CI abandons the transaction and sets failed status before initialization. Original errors survive cleanup failures. A post-commit release failure remains visible without rollback. No framework, grant policy or empty-selection changes.
+- Database-free PermissionSyncServiceTest without configuration passed 38 tests / 214 assertions including rollback false/throw, cancellation, failed initialization, reuse after explicit status reset, committed defaults surviving release failure and subsequent omissions/denials, and replacement through the real model method on memory rows. PHP lint, serial SaaS guardrails and diff checks passed. No real connection, permission sync or deployment for this change. Live connection failures and concurrency remain unverified. Next bounded review remains provider-live cleanup.
+
 ### PERF-01 F16/F17 · December 18 · First authenticated HTTP tranche
 
 - Measured unchanged 09f7476d. [Method and scope](../tests/regression/perf-http/README.md) and [numeric cells](../tests/regression/perf-http/baseline/summary.json) with adjacent raw samples and verified snapshot hashes. Two private stopped-donor copies, exact disposable preflight, real session login and randomized form CSRF. Four setup attempts stopped before sampling while diagnosing login. All 16 cells completed with 30 successes each, zero DBQuery errors. Scoped business snapshots unchanged, both services stopped and verified scratch retired. Four offline aggregation/shutdown tests, PHP lint, serial SaaS guardrails and diff checks passed.
