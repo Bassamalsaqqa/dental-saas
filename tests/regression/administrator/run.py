@@ -34,7 +34,7 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                'tests/unit/P0MembershipMutationReviewTest.php']
     if sys.argv[1:] == ['--dispatch']:
         env['OFFLINE_DISPATCH'] = '1'
-        command = command[:command.index('--filter')] + [here/'OfflineDispatchTest.php']
+        command = command[:command.index('--filter')] + [here/'OfflineDispatchSql.php']
     elif sys.argv[1:]:
         env['CLINICAL_HTTP'] = '1'
         isolate.web(env)

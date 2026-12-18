@@ -56,7 +56,7 @@ final class OfflineChannel
     public function getConfig(): array { return ['offline' => true]; }
 }
 
-final class OfflineDispatchTest extends CIUnitTestCase
+final class OfflineDispatchSql extends CIUnitTestCase
 {
     public function testRevisionAndLateOptout(): void
     {
