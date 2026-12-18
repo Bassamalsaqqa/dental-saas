@@ -586,6 +586,110 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->assertSame(2, array_sum(array_column($body['by_group'], 'count')));
     }
 
+    public static function roleEditLocales(): array
+    {
+        return [['en'], ['ar']];
+    }
+
+    #[DataProvider('roleEditLocales')]
+    public function testClinicRoleEditRecoveryAndReopen(string $locale): void
+    {
+        session()->set('ui_locale', $locale);
+        $role = $this->customRole('editor', $this->clinicA);
+        $inactive = $this->customRole('inactive', $this->clinicA);
+        $this->db->table('roles')->where('id', $inactive)->update(['is_active' => 0]);
+        $excluded = [$this->customRole('foreign', $this->clinicB), $inactive, $this->systemRole('super_admin')];
+        foreach (['edit' => 1, 'delete' => 0] as $action => $grant) {
+            $id = $this->db->table('permissions')->where(['module' => 'users', 'action' => $action])->get()->getRow('id');
+            $this->db->table('role_permissions')->insert(['role_id' => $role, 'permission_id' => $id, 'granted' => $grant]);
+        }
+        $peer = $this->user('peer');
+        $this->member($this->clinicA, $peer, $this->staffRole);
+        $snapshot = fn() => [
+            $this->membership($this->clinicA, $peer),
+            $this->membership($this->clinicA, $this->actor),
+            $this->membership($this->clinicB, $this->target),
+            hash('sha256', serialize($this->db->table('users')->where('id', $this->target)->get()->getRowArray())),
+            $this->db->table('user_roles')->where('user_id', $this->target)->get()->getResultArray(),
+            $this->db->table('role_permissions')->where('role_id', $role)->orderBy('permission_id')->get()->getResultArray(),
+        ];
+        $before = $snapshot();
+        $original = $this->membership($this->clinicA, $this->target);
+        $path = '/users/' . $this->target;
+        $permissions = new PermissionService();
+        self::assertFalse($permissions->hasPermission($this->target, 'users', 'edit'));
+        $form = $this->roleEditForm($path, $locale, $excluded, $role);
+        self::assertSame((string) $this->staffRole, $form->evaluate('string(//select[@name="role"]/option[@selected]/@value)'));
+        $update = parse_url($form->evaluate('string(//form[.//select[@name="role"]]/@action)'), PHP_URL_PATH);
+        self::assertSame($path . '/update', $update);
+
+        $this->postWithCsrf($update, ['role' => (string) $role, 'first_name' => 'Changed'])->assertStatus(302);
+        self::assertSame($original, $this->membership($this->clinicA, $this->target));
+        self::assertSame($before, $snapshot());
+        self::assertSame(0, $this->auditCount());
+
+        foreach (['', ...$excluded] as $invalid) {
+            session()->set('_ci_previous_url', site_url($path . '/edit'));
+            $this->postWithCsrf($update, ['role' => (string) $invalid])->assertRedirectTo(site_url($path . '/edit'));
+            $form = $this->roleEditForm($path, $locale, $excluded, $role);
+            self::assertSame(1, $form->query('//select[@name="role" and @aria-invalid="true" and @aria-describedby="role-error"]')->length);
+            $error = trim($form->evaluate('string(//*[@id="role-error"])'));
+            self::assertNotSame('', $error);
+            if ($invalid !== '') {
+                self::assertSame(lang('UserRole.membershipInvalidRole', [], $locale), $error);
+            }
+            self::assertSame($original, $this->membership($this->clinicA, $this->target));
+            self::assertSame(0, $this->auditCount());
+            self::assertSame($before, $snapshot());
+        }
+
+        $this->postWithCsrf($update, ['role' => (string) $role])->assertRedirectTo(site_url($path));
+        $form = $this->roleEditForm($path, $locale, $excluded, $role);
+        self::assertSame((string) $role, $form->evaluate('string(//select[@name="role"]/option[@selected]/@value)'));
+        self::assertSame(0, $form->query('//*[@id="role-error"]')->length);
+        $saved = $this->membership($this->clinicA, $this->target);
+        self::assertSame($original['id'], $saved['id']);
+        self::assertSame('active', $saved['status']);
+        self::assertSame($role, (int) $saved['role_id']);
+        self::assertSame($before, $snapshot());
+        self::assertSame(1, $this->auditCount());
+        $audit = $this->db->table('control_plane_audits')->where('actor_user_id', $this->actor)->get()->getRowArray();
+        self::assertSame('clinic_member_role_update', $audit['event_type']);
+        $metadata = json_decode($audit['metadata_json'], true, 512, JSON_THROW_ON_ERROR);
+        foreach (['target_user_id' => $this->target, 'clinic_id' => $this->clinicA,
+            'previous_role_id' => $this->staffRole, 'new_role_id' => $role] as $key => $value) {
+            self::assertSame($value, $metadata[$key]);
+        }
+        foreach (['edit' => true, 'update' => true, 'delete' => false, 'create' => false] as $action => $expected) {
+            self::assertSame($expected, $permissions->hasPermission($this->target, 'users', $action));
+        }
+        self::assertFalse($permissions->hasPermission($peer, 'users', 'edit'));
+        session()->set('active_clinic_id', $this->clinicB);
+        self::assertFalse($permissions->hasPermission($this->target, 'users', 'edit'));
+    }
+
+    private function roleEditForm(string $path, string $locale, array $excluded, int $role): \DOMXPath
+    {
+        // Carry redirect flash data as well as ordinary session values.
+        $response = $this->withSession()->withHeaders([])->get($path . '/edit');
+        $response->assertStatus(200);
+        $html = $response->response()->getBody();
+        self::assertStringContainsString(lang('Studio.sharedAccountReadOnly', [], $locale), html_entity_decode($html));
+        $dom = new \DOMDocument();
+        @$dom->loadHTML('<?xml encoding="UTF-8">' . $html);
+        $xpath = new \DOMXPath($dom);
+        $form = $xpath->query('//form[@method="POST" and .//select[@name="role" and @required]]')->item(0);
+        self::assertNotNull($form);
+        self::assertSame($locale === 'ar' ? 'rtl' : 'ltr', $xpath->evaluate('string(/html/@dir)'));
+        self::assertSame(0, $xpath->query('.//*[@name and @name!="role" and not(@type="hidden")]', $form)->length);
+        self::assertSame(1, $xpath->query('.//button[@type="submit" and not(@disabled)]', $form)->length);
+        self::assertSame(1, $xpath->query('.//select[@name="role"]/option[@value="' . $role . '"]', $form)->length);
+        foreach ($excluded as $id) {
+            self::assertSame(0, $xpath->query('.//select[@name="role"]/option[@value="' . $id . '"]', $form)->length);
+        }
+        return $xpath;
+    }
+
     public function testUserManagementRendersMembershipOnlyFormsInEnglishAndArabic(): void
     {
         $this->grantSearchPermissions();
@@ -603,7 +707,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $this->assertNotNull($form);
             $this->assertSame(1, $xpath->query('.//select[@name="role"]', $form)->length);
             $this->assertSame(0, $xpath->query('.//*[@name="password" or @name="email" or @name="first_name" or @name="status"]', $form)->length);
-            $this->assertStringContainsString(lang('UserRole.identityManagedByOwner', [], $locale), html_entity_decode($html));
+            $this->assertStringContainsString(lang('Studio.sharedAccountReadOnly', [], $locale), html_entity_decode($html));
             $show = $this->withSession(session()->get())->get('/users/' . $this->target);
             $show->assertStatus(200);
             $showHtml = $show->response()->getBody();
@@ -612,13 +716,17 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $this->assertStringContainsString(lang('UserRole.removeClinicAccess', [], $locale), html_entity_decode($showHtml));
             $list = $this->withSession(session()->get())->get('/users');
             $list->assertStatus(200);
-            $this->assertStringContainsString('data-user-status="inactive"', $list->response()->getBody());
+            @$dom->loadHTML('<?xml encoding="UTF-8">' . $list->response()->getBody());
+            $rows = new \DOMXPath($dom);
+            $targetRow = '//tr[.//span[normalize-space(.)="' . $this->prefix . '-target@example.test"]]';
+            self::assertSame(lang('UserRole.inactiveMembership', [], $locale),
+                trim($rows->evaluate('string(' . $targetRow . '//span[@class="staff-badge inactive"])')));
             $this->assertStringContainsString('const allowExistingLink = false;', $list->response()->getBody());
             $this->assertStringContainsString(json_encode(lang('UserRole.existingAccountRestricted', [], $locale), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT), $list->response()->getBody());
             foreach ([$html, $showHtml, $list->response()->getBody()] as $rendered) {
                 preg_match_all('/<script(?![^>]*\bsrc=)[^>]*>(.*?)<\/script>/is', $rendered, $scripts);
                 foreach ($scripts[1] as $js) {
-                    $file = ROOTPATH . 'tmp/rendered-user-script.js';
+                    $file = WRITEPATH . 'rendered-user-script.js';
                     file_put_contents($file, $js);
                     $output = [];
                     exec('node --check ' . escapeshellarg($file) . ' 2>&1', $output, $status);
