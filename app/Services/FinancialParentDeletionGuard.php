@@ -147,6 +147,7 @@ class FinancialParentDeletionGuard
         // Probe retained rows regardless of status, billing or soft deletion.
         // Exam/signature and contract roots also retain addenda and frozen consent.
         foreach ([
+            ...($this->hasTable('patient_examination_summary') ? ['patient_examination_summary'] : []),
             'clinical_charge_lines', 'appointments', 'appointment_contact_notes',
             'examinations', 'examination_note_signatures', 'prescriptions', 'treatments',
             'clinical_procedures', 'odontograms', 'patient_odontogram_snapshots',

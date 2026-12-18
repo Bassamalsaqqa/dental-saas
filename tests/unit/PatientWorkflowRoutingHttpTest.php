@@ -410,7 +410,19 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         $this->db->table('appointments')->where(['clinic_id'=>$this->clinic,'id'=>$visit])->delete();
         $log = new \App\Services\ActivityLogger();
         self::assertNotFalse($log->logPatientActivity('create', $this->patient));
-        $delete('/patients/'.$this->patient)->assertStatus(200);
+        $summary = $key + ['total_examinations'=>1];
+        $other = ['clinic_id'=>$this->otherClinic] + $summary;
+        $this->db->table('patient_examination_summary')->insertBatch([$summary,$other]);
+        try {
+            $delete('/patients/'.$this->patient)->assertStatus(409);
+            self::assertSame(1,$this->db->table('patient_examination_summary')->where($summary)->countAllResults());
+            $this->db->table('patient_examination_summary')->where($key)->delete();
+            $delete('/patients/'.$this->patient)->assertStatus(200);
+            self::assertSame(1,$this->db->table('patient_examination_summary')->where($other)->countAllResults());
+        } finally {
+            $this->db->table('patient_examination_summary')->where($other)->delete();
+            $this->db->table('patient_examination_summary')->where($key)->delete();
+        }
         self::assertSame(0, $this->db->table('patients')->where('id',$this->patient)->countAllResults());
         self::assertSame(1, $this->db->table('patients')->where('id',$foreign)->countAllResults());
         self::assertSame(1, $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
