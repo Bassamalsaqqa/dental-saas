@@ -6,6 +6,7 @@ if (PHP_SAPI !== 'cli-server' || ($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0.0.1'
 }
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 if ($_SERVER['REQUEST_METHOD'] !== 'GET'
+    && !(defined('DIRECTORY_PARITY') && DIRECTORY_PARITY && $_SERVER['REQUEST_METHOD'] === 'POST' && $path === '/finance/payouts/data')
     && !($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($path, ['/auth/login','/finance/store'], true))) {
     http_response_code(405);
     exit;

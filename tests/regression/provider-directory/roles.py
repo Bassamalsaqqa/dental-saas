@@ -4,19 +4,27 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import urllib.parse
 import urllib.request
 
 import collect
 import isolate
 
 
-def read(client, path, denied=False):
+def read(client, path, denied=False, form=None, status=200):
     isolate.identity(isolate.web_port)
     req = urllib.request.Request(collect.origin+path, headers={'X-Perf': client.env['PERF_KEY']})
     client.jar.add_cookie_header(req)
     conn = http.client.HTTPConnection('127.0.0.1', 57591, timeout=20)
     try:
-        conn.request('GET', path, headers=dict(req.header_items()))
+        if form is None:
+            conn.request('GET', path, headers=dict(req.header_items()))
+        else:
+            assert path == '/finance/payouts/data'
+            headers = dict(req.header_items())
+            headers.update({'X-Requested-With':'XMLHttpRequest','Content-Type':'application/x-www-form-urlencoded',
+                            'Origin':collect.origin,'Referer':collect.origin+'/finance/payouts'})
+            conn.request('POST',path,urllib.parse.urlencode(dict(form,csrf_test_name=client.csrf)),headers)
         response = conn.getresponse()
         body = response.read().decode()
         client.jar.extract_cookies(response, req)
@@ -24,7 +32,7 @@ def read(client, path, denied=False):
             # PermissionFilter's navigation denial, distinct from the probe's bare 403.
             assert response.status in (302, 303) and response.getheader('Location') in ('/', collect.origin+'/')
         else:
-            assert response.status == 200 and not response.getheader('Location')
+            assert response.status == status and not response.getheader('Location'), response.status
         assert 'ForeignSentinel' not in body
         return body
     finally:
@@ -37,6 +45,59 @@ def page(client, kind=''):
     data = json.loads(body, object_pairs_hook=collect.unique)
     assert data['recordsTotal'] == data['recordsFiltered'] == len(data['data'])
     return data['data']
+
+
+def payout(client, scope, term='', denied=False):
+    form = {'scope':scope,'draw':7,'start':0,'length':200,'search[value]':term}
+    body = read(client,'/finance/payouts/data',form=form,status=403 if denied else 200)
+    data = json.loads(body,object_pairs_hook=collect.unique)
+    if 'csrf_token' in data:
+        client.csrf = data.pop('csrf_token')
+    if denied:
+        assert 'data' not in data
+        return data
+    assert data['draw'] == 7 and data['recordsTotal'] == 100
+    assert data['recordsFiltered'] == len(data['data'])
+    return data['data']
+
+
+def identities(client, role, rows, clinical, scope):
+    assert scope and payout(client,scope+'x',denied=True) == {'success':False}
+    allocations = payout(client,scope)
+    assert len(allocations) == len({r['id'] for r in allocations}) == 100
+    assert [r['id'] for r in allocations] == sorted((r['id'] for r in allocations),reverse=True)
+    by_invoice = {r['transaction_id']:r for r in allocations}
+    assert set(by_invoice) == {f'PERF0I{i}' for i in range(100)}
+    assert sorted(r['currency'] for r in payout(client,scope,'Partner00098 Clinical')) == ['ILS','USD']
+    assert len({row['id'] for row in rows[:4]}) == 4
+    for i,token in enumerate(('Alpha','Bravo','Charlie','Delta')):
+        local = i < 2
+        row = rows[i]
+        assert row['id'] > 0
+        path = '/users/'+str(row['id'])
+        profile = local and role == 'profile'
+        assert row == dict(clinical[i],show_link=profile,link=collect.origin+path if profile else None)
+        body = read(client,path,denied=role=='finance',status=200 if local else 404)
+        if profile:
+            assert 'Current'+token in body
+        expected = f'Partner{i:05d} '+('Current' if local else 'Snapshot')+token
+        assert row['name'] == expected and row['contact'] == (f'5558810{i}' if local else '')
+        assert row['outstanding_label'] == '20.00 ILS' and row['activity_count'] == 1
+        allocation = by_invoice[f'PERF0I{i}']
+        assert allocation['provider_name'] == expected and allocation['provider_type'] == 'user'
+        assert allocation['provider_balance_due'] == 20 and allocation['currency'] == 'ILS'
+        assert allocation['created_at'] == row['last_activity'] == '2026-10-25 11:00:00'
+        for term in ('Current'+token, 'Snapshot'+token, 'contact'+token, f'5558810{i}'):
+            snapshot = term.startswith('Snapshot')
+            form = {'type':'clinical_provider','draw':1,'start':0,'length':200,'search[value]':term}
+            stats,raw = client.request('/providers/data',form)
+            assert stats['status'] == 200 and not stats['errors']
+            result = json.loads(raw,object_pairs_hook=collect.unique)
+            assert result['recordsTotal'] == 99 and result['recordsFiltered'] == int(local or snapshot)
+            assert result['data'] == ([row] if local or snapshot else [])
+            # The payout table searches names and snapshots only.
+            match = snapshot or (local and term.startswith('Current'))
+            assert payout(client,scope,term) == ([allocation] if match else [])
 
 
 def check(directory, env, operator):
@@ -91,20 +152,16 @@ def check(directory, env, operator):
             body = read(client, detail)
             assert unknown['name'] in body and 'PERF0E0' not in body and 'supplier-expenses' not in body
             read(client, '/finance/payouts', denied=True)
+            assert payout(client,'invalid',denied=True)['error']['code'] == 'forbidden'
         else:
-            assert rows[1:] == clinical[1:] and set(stats['currency_buckets']) == {'ILS','USD'}
+            assert rows[4:] == clinical[4:] and set(stats['currency_buckets']) == {'ILS','USD'}
             assert stats['outstanding_balance'] is None and stats['outstanding_label'] == '1,980.00 ILS / 20.00 USD'
             read(client, detail, denied=True)
-            staff = rows[0]
-            path = '/users/'+str(staff['id'])
-            assert clinical[0]['show_link'] is False and clinical[0]['link'] is None
-            expected = dict(clinical[0], show_link=True, link=collect.origin+path) if role == 'profile' else clinical[0]
-            assert staff == expected
-            body = read(client, path, denied=role == 'finance')
-            if role == 'profile':
-                assert 'Partner00000' in body
+            assert all(not r['show_link'] and r['link'] is None for r in clinical[:4])
             shell = read(client, '/finance/payouts')
             config = json.loads(re.search(r'id="money-workspace-config">([^<]+)</script>', shell)[1],
                                 object_pairs_hook=collect.unique)
             assert config['mode'] == 'payouts' and config['dataUrl'] == collect.origin+'/finance/payouts/data'
+            client.csrf = re.search(r'name="csrf-token" content="([^"]+)"',shell)[1]
+            identities(client,role,rows,clinical,config['reviewScope'])
         assert page(client) == rows

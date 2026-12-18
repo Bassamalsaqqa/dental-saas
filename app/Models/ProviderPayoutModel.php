@@ -6,6 +6,11 @@ use App\Services\ProviderCurrencySummary;
 
 class ProviderPayoutModel extends TenantAwareModel
 {
+    // Historical allocations survive membership loss. Only enrich from a related user.
+    private const CLINIC_PROVIDER_JOIN = 'u.id = pp.provider_user_id AND EXISTS (
+        SELECT 1 FROM clinic_users cu WHERE cu.clinic_id = pp.clinic_id AND cu.user_id = u.id
+    )';
+
     protected $table = 'provider_payouts';
     protected $primaryKey = 'id';
     protected $useAutoIncrement = true;
@@ -219,7 +224,7 @@ class ProviderPayoutModel extends TenantAwareModel
             ')
             ->join('finances f', 'f.id = pp.finance_id AND f.clinic_id = pp.clinic_id', 'left')
             ->join('patients p', 'p.id = pp.patient_id AND p.clinic_id = pp.clinic_id', 'left')
-            ->join('users u', 'u.id = pp.provider_user_id', 'left')
+            ->join('users u', self::CLINIC_PROVIDER_JOIN, 'left', false)
             ->where('pp.clinic_id', $clinicId);
 
         if ($statusFilter !== '' && in_array($statusFilter, ['unpaid', 'partial', 'paid', 'void'], true)) {
@@ -492,7 +497,7 @@ class ProviderPayoutModel extends TenantAwareModel
             SUM(CASE WHEN pp.status='void' THEN 0 ELSE pp.provider_balance_due END) AS provider_balance_due,
             COUNT(*) AS allocation_count, 'partial' AS status, MAX(pp.created_at) AS created_at,
             MAX(u.first_name) AS first_name, MAX(u.last_name) AS last_name, MAX(u.phone) AS phone, MAX(u.email) AS email", false)
-            ->join('users u', 'u.id=pp.provider_user_id', 'left')->where('pp.clinic_id', $clinicId)
+            ->join('users u', self::CLINIC_PROVIDER_JOIN, 'left', false)->where('pp.clinic_id', $clinicId)
             ->groupBy($providerKey, false)->groupBy('pp.provider_type, pp.finance_id, pp.currency')->get();
         $groups = [];
         while ($row = $query->getUnbufferedRow('array')) {
