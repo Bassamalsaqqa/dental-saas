@@ -33,7 +33,30 @@ final class ProviderAllocationInput
         $draft = session()->getFlashdata('finance_create_providers');
         $expected = self::createDraft(session('_ci_old_input')['post'] ?? [],
             (int) session('active_clinic_id'), (int) session('user_id'));
-        return $draft === $expected ? ($draft['fields'] ?? []) : [];
+        if (!$expected || $draft !== $expected) {
+            return [];
+        }
+        $fields = $draft['fields'];
+        if (!empty($fields['provider_split_enabled'])) {
+            // Each rendered retry owns its own evidence, including across tabs.
+            $token = bin2hex(random_bytes(24));
+            $draft['scope'][3] = $picker['source'] ?? $draft['scope'][3];
+            session()->setTempdata('finance_pending_' . $token, $draft, (int) config('Session')->expiration);
+            $fields['provider_recovery'] = ['token' => $token, 'patient' => $draft['scope'][2], 'type' => $draft['scope'][4]];
+        }
+        return $fields;
+    }
+
+    public static function pendingDraft(array $post, int $clinic, int $actor): array
+    {
+        $token = $post['provider_recovery_pending'] ?? null;
+        if (!is_string($token) || !preg_match('/^[a-f0-9]{48}$/D', $token)) {
+            return [];
+        }
+        $draft = session()->getTempdata('finance_pending_' . $token);
+        $context = array_intersect_key($post, array_flip(['patient_id', 'source_modal', 'transaction_type']));
+        $expected = self::createDraft($context, $clinic, $actor);
+        return $expected && $expected['scope'] === ($draft['scope'] ?? null) ? $draft : [];
     }
 
     public static function validEdit(array $post, array $allocations): bool

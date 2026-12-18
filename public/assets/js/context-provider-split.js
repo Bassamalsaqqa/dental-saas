@@ -9,6 +9,16 @@ function initContextSplit(section) {
         return;
     }
 
+    const recovery = section.closest('[data-provider-recovery]');
+    const pending = form.querySelector('[name="provider_recovery_pending"]');
+    try {
+        initialize();
+    } catch (error) {
+        if (recovery) recovery.disabled = true;
+        console.error('Provider initialization failed', error);
+    }
+
+    function initialize() {
     const splitToggle = section.querySelector('[name="provider_split_enabled"]');
     const splitFields = section.querySelector('[id$="providerSplitFields"]');
     const splitTrack = section.querySelector('[id$="providerSplitTrack"]');
@@ -21,6 +31,18 @@ function initContextSplit(section) {
     const providerPreview = section.querySelector('[id$="splitProviderPreview"]');
     const clinicPreview = section.querySelector('[id$="splitClinicPreview"]');
     const initialRows = JSON.parse(section.dataset.contextSplitRows);
+
+    if (recovery || pending) {
+        const keys = ['provider_type', 'provider_user_id', 'provider_name_snapshot', 'split_mode', 'split_value',
+            'notes', 'provider_paid_amount', 'provider_paid_method', 'provider_paid_date'];
+        if (!pending || !recovery || !splitToggle?.checked || !splitFields || !addBtn || !allocationsList
+            || !Array.isArray(initialRows) || !initialRows.length || initialRows.length !== Number(recovery.dataset.providerRecovery)
+            || !initialRows.every(row => row && typeof row.mark_paid_now === 'boolean'
+                && keys.every(key => typeof row[key] === 'string')
+                && ['user', 'guest'].includes(row.provider_type) && ['percent', 'fixed'].includes(row.split_mode))) {
+            throw new Error('Invalid provider recovery');
+        }
+    }
 
     const parseNum = (val) => {
         const n = parseFloat(val || '0');
@@ -206,6 +228,11 @@ function initContextSplit(section) {
 
     const addRow = (row = {}) => {
         const element = rowTemplate.content.firstElementChild.cloneNode(true);
+        if (recovery && (!element.matches('.provider-allocation-row') || [
+            'provider-type-select', 'provider-user-select', 'provider-guest-input', 'provider-split-mode',
+            'provider-split-value', 'provider-paid-toggle', 'provider-mark-paid-input', 'provider-remove-row',
+            'provider-paid-amount', 'provider-paid-date', 'provider-paid-method',
+        ].some(name => !element.querySelector('.' + name)))) throw new Error('Invalid provider template');
         const values = {
             provider_payout_id: row.id || '',
             provider_type: ['user', 'guest'].includes(row.provider_type) ? row.provider_type : 'user',
@@ -266,4 +293,12 @@ function initContextSplit(section) {
     });
     form.addEventListener('finance:totalsUpdated', updateSummary);
     syncSplitToggleState();
+    if (recovery) {
+        if (allocationsList.children.length !== initialRows.length) throw new Error('Incomplete provider rows');
+        recovery.disabled = false;
+        form.querySelector('[data-provider-retry]').hidden = true;
+        pending.disabled = true;
+    }
+    }
+
 }

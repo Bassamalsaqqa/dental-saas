@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'providerRecovery' => 'Provider shares could not be restored. Enable JavaScript and submit again to retry. Review all shares before saving.',
     'previousProvider' => 'Previously recorded #{0}',
     'reconcileExpense' => 'This expense has a payment history without matching receipts. Reconcile it before recording another payment.',
     'startManualInvoice' => 'Start a manual invoice',

@@ -1517,6 +1517,9 @@ class Finance extends BaseController
             return $this->response->setStatusCode(403)->setBody(esc(lang('Finance.checkoutUnavailable')));
         }
 
+        if (!$checkoutRequested && array_key_exists('provider_recovery_pending', $this->request->getPost())) {
+            return $this->retryCreate();
+        }
         if (!$checkoutRequested && !\App\Services\ProviderAllocationInput::validShape($this->request->getPost())) {
             return redirect()->back()->with('error', lang('Finance.settlementConflictHelp'));
         }
@@ -2115,6 +2118,18 @@ class Finance extends BaseController
 
     private function retryCreate()
     {
+        $post = $this->request->getPost();
+        if (array_key_exists('provider_recovery_pending', $post)) {
+            $draft = \App\Services\ProviderAllocationInput::pendingDraft($post,
+                (int) session('active_clinic_id'), $this->resolveActorUserId());
+            $retry = redirect()->back()->with('error', lang('Finance.providerRecovery'));
+            if (!$draft) {
+                return $retry;
+            }
+            $parent = array_filter($post, static fn ($key) => !str_starts_with((string) $key, 'provider_'), ARRAY_FILTER_USE_KEY);
+            return $retry->with('_ci_old_input', ['get' => $this->request->getGet(), 'post' => $parent + $draft['fields']])
+                ->with('finance_create_providers', $draft);
+        }
         return redirect()->back()->withInput()->with('finance_create_providers',
             \App\Services\ProviderAllocationInput::createDraft($this->request->getPost(),
                 (int) session('active_clinic_id'), $this->resolveActorUserId()));

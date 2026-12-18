@@ -66,6 +66,11 @@ foreach (($clinic_providers ?? []) as $provider) {
 }
 ?>
 
+<?php if (isset($providerDraft['provider_recovery'])): ?>
+<input type="hidden" name="provider_recovery_pending" value="<?= esc($providerDraft['provider_recovery']['token'], 'attr') ?>">
+<p role="alert" data-provider-retry><?= esc(lang('Finance.providerRecovery')) ?></p>
+<fieldset disabled data-provider-recovery="<?= count($providerRows) ?>">
+<?php endif ?>
 <div data-provider-split-section
      data-context-split-rows="<?= esc(json_encode($providerRows, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), 'attr') ?>"
      data-context-split-date="<?= esc(date('Y-m-d')) ?>"
@@ -194,3 +199,4 @@ foreach (($clinic_providers ?? []) as $provider) {
         </template>
     </div>
 </div>
+<?php if (isset($providerDraft['provider_recovery'])): ?></fieldset><?php endif ?>

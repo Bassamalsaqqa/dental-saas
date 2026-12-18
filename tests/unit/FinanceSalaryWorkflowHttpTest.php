@@ -2764,6 +2764,45 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
 
     #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
     #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testProviderCreateRecoveryRejectsInterruptedRows(): void
+    {
+        $post = ['patient_id'=>(string) $this->patient, 'transaction_type'=>'payment', 'source_modal'=>'finance_create',
+            'amount_original'=>'', 'currency'=>'ILS', 'exchange_rate'=>'1', 'payment_method'=>'cash', 'service_type'=>'treatment',
+            'provider_split_enabled'=>'1', 'provider_type'=>['guest','guest'], 'provider_name_snapshot'=>['First','Second'],
+            'provider_split_mode'=>['fixed','fixed'], 'provider_split_value'=>['12','9'], 'provider_mark_paid_now'=>['1','0'],
+            'provider_paid_amount'=>['4',''], 'provider_paid_method'=>['card','cash'], 'provider_paid_date'=>['2026-02-01','']];
+        $reader = \Config\Database::connect('tests', false);
+        $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->where('clinic_id', $this->clinic)
+            ->orderBy('id')->get()->getResultArray(), ['finances','provider_payouts','provider_payout_payments','activity_logs']);
+        $before = $snapshot();
+        $this->postFinance('/finance/store', $post)->assertRedirect();
+        $page = $this->withSession($_SESSION)->get("/finance/create?patient_id=$this->patient");
+        $page->assertOK();
+        $dom = new \DOMDocument();
+        $dom->loadHTML($page->getBody(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+        $xpath = new \DOMXPath($dom);
+        $token = $xpath->evaluate('string(//input[@name="provider_recovery_pending" and not(ancestor::fieldset[@disabled])]/@value)');
+        self::assertNotEmpty($token);
+        self::assertCount(1, $xpath->query('//fieldset[@disabled and @data-provider-recovery="2"]'));
+        $state = $_SESSION;
+        $partial = ['amount_original'=>'100', 'provider_recovery_pending'=>$token] +
+            array_map(static fn ($value) => is_array($value) ? [$value[0]] : $value, $post);
+        foreach ([['provider_recovery_pending'=>[$token]], ['provider_recovery_pending'=>''],
+            ['source_modal'=>'studio_finance_transaction'], ['transaction_type'=>'refund'], ['patient_id'=>'0'], []] as $change) {
+            $security = service('security');
+            $hash = $security->getHash();
+            $this->withSession($state)->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash])
+                ->post('/finance/store', $change + $partial + [config('Security')->tokenName=>$hash])->assertRedirect();
+            self::assertSame($before, $snapshot());
+            if (!$change) {
+                self::assertSame(['First','Second'], session('_ci_old_input')['post']['provider_name_snapshot']);
+                self::assertSame(['4',''], session('finance_create_providers')['fields']['provider_paid_amount']);
+            }
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
     #[\PHPUnit\Framework\Attributes\TestWith(['patientPaymentDrawer', 'payment'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['patientChargeDrawer_reselect', 'invoice'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['finance_create', 'payment'])]

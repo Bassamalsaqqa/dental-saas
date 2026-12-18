@@ -1,7 +1,17 @@
 /* Existing provider allocation presenter, with scoped idempotent mounting for native dialogs. Monetary previews are unchanged; the server remains authoritative. */
 (()=>{'use strict';
-window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[data-provider-split-section]').forEach(section=>{
+window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[data-provider-rows]').forEach(section=>{
  const form=section.closest('form');if(!form||section.dataset.providerBound)return;section.dataset.providerBound='true';
+    const recovery = section.closest('[data-provider-recovery]');
+    const pending = form.querySelector('[name="provider_recovery_pending"]');
+    try {
+        initialize();
+    } catch (error) {
+        if (recovery) recovery.disabled = true;
+        console.error('Provider initialization failed', error);
+    }
+
+    function initialize() {
     const splitToggle = section.querySelector('[name="provider_split_enabled"]');
     const splitFields = section.querySelector('[id$="providerSplitFields"]');
     const splitTrack = section.querySelector('[id$="providerSplitTrack"]');
@@ -14,6 +24,18 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
     const providerPreview = section.querySelector('[id$="splitProviderPreview"]');
     const clinicPreview = section.querySelector('[id$="splitClinicPreview"]');
     const initialRows = JSON.parse(section.dataset.providerRows);
+
+    if (recovery || pending) {
+        const keys = ['provider_type', 'provider_user_id', 'provider_name_snapshot', 'split_mode', 'split_value',
+            'notes', 'provider_paid_amount', 'provider_paid_method', 'provider_paid_date'];
+        if (!pending || !recovery || !splitToggle?.checked || !splitFields || !addBtn || !allocationsList
+            || !Array.isArray(initialRows) || !initialRows.length || initialRows.length !== Number(recovery.dataset.providerRecovery)
+            || !initialRows.every(row => row && typeof row.mark_paid_now === 'boolean'
+                && keys.every(key => typeof row[key] === 'string')
+                && ['user', 'guest'].includes(row.provider_type) && ['percent', 'fixed'].includes(row.split_mode))) {
+            throw new Error('Invalid provider recovery');
+        }
+    }
 
     const parseNum = (val) => {
         const n = parseFloat(val || '0');
@@ -199,6 +221,11 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
 
     const addRow = (row = {}) => {
         const element = rowTemplate.content.firstElementChild.cloneNode(true);
+        if (recovery && (!element.matches('.provider-allocation-row') || [
+            'provider-type-select', 'provider-user-select', 'provider-guest-input', 'provider-split-mode',
+            'provider-split-value', 'provider-paid-toggle', 'provider-mark-paid-input', 'provider-remove-row',
+            'provider-paid-amount', 'provider-paid-date', 'provider-paid-method',
+        ].some(name => !element.querySelector('.' + name)))) throw new Error('Invalid provider template');
         if (row.historicalLabel) {
             const select = element.querySelector('.provider-user-select');
             const option = new Option(row.historicalLabel, String(row.provider_user_id));
@@ -272,10 +299,18 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
     });
     form.addEventListener('finance:totalsUpdated', updateSummary);
     syncSplitToggleState();
+
     // A version without enabled rows means intentional removal. Only arm it after hydration.
     const versionGroup = section.querySelector('[data-provider-version]');
     if (versionGroup && initialRows.length && allocationsList.children.length === initialRows.length) {
         versionGroup.disabled = false;
+    }
+    if (recovery) {
+        if (allocationsList.children.length !== initialRows.length) throw new Error('Incomplete provider rows');
+        recovery.disabled = false;
+        form.querySelector('[data-provider-retry]').hidden = true;
+        pending.disabled = true;
+    }
     }
 });};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>window.initStudioProviderAllocations());else window.initStudioProviderAllocations();
