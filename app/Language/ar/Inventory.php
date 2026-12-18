@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'unlinkedTreatment' => 'غير مرتبط بعلاج',
+    'unavailableTreatment' => 'العلاج المرتبط غير متاح',
+    'unreadableItems' => 'تعذّرت قراءة بعض تفاصيل المواد. المجموع المسجّل ظاهر بشكل منفصل.',
     // العناوين والتنقل
     'inventoryManagement' => 'إدارة المخزون',
     'inventoryManagementSubtitle' => 'رتّب أصناف العيادة بسهولة.',

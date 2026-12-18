@@ -442,7 +442,7 @@ $routes->group('treatment', ['filter' => ['auth', 'tenant', 'subscription']], fu
     $routes->get('/', 'Treatment::index', ['filter' => 'permission:treatments,view']);
     $routes->get('create', 'Treatment::create', ['filter' => 'permission:treatments,create']);
     $routes->post('store', 'Treatment::store', ['filter' => 'permission:treatments,create']);
-    $routes->get('(:num)/print', 'Treatment::print/$1', ['filter' => 'permission:treatments,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Treatment::print/$1', ['filter' => 'permission:treatments,view']);
     $routes->get('(:num)', 'Treatment::show/$1', ['filter' => 'permission:treatments,view']);
     $routes->get('(:num)/edit', 'Treatment::edit/$1', ['filter' => 'permission:treatments,edit']);
     $routes->post('(:num)/update', 'Treatment::update/$1', ['filter' => 'permission:treatments,edit']);
@@ -461,7 +461,7 @@ $routes->group('treatments', ['filter' => ['auth', 'tenant', 'subscription']], f
     $routes->get('/', 'Treatment::index', ['filter' => 'permission:treatments,view']);
     $routes->get('create', 'Treatment::create', ['filter' => 'permission:treatments,create']);
     $routes->post('store', 'Treatment::store', ['filter' => 'permission:treatments,create']);
-    $routes->get('(:num)/print', 'Treatment::print/$1', ['filter' => 'permission:treatments,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], '(:num)/print', 'Treatment::print/$1', ['filter' => 'permission:treatments,view']);
     $routes->get('(:num)', 'Treatment::show/$1', ['filter' => 'permission:treatments,view']);
     $routes->get('(:num)/edit', 'Treatment::edit/$1', ['filter' => 'permission:treatments,edit']);
     $routes->post('(:num)/update', 'Treatment::update/$1', ['filter' => 'permission:treatments,edit']);
@@ -534,7 +534,7 @@ $routes->group('inventory', ['filter' => ['auth', 'tenant', 'subscription']], fu
     $routes->post('suppliers/quick-create', 'Inventory::quickCreateSupplier', ['filter' => 'permission:inventory,edit']);
     $routes->get('usage-history', 'Inventory::usageHistory', ['filter' => 'permission:inventory,view']);
     $routes->get('usage-details/(:num)', 'Inventory::usageDetails/$1', ['filter' => 'permission:inventory,view']);
-    $routes->get('usage-print/(:num)', 'Inventory::usagePrint/$1', ['filter' => 'permission:inventory,view']);
+    $routes->match(['GET', 'HEAD', 'POST'], 'usage-print/(:num)', 'Inventory::usagePrint/$1', ['filter' => 'permission:inventory,view']);
 
     // Server-side processing routes
     $routes->post('getInventoryData', 'Inventory::getInventoryData', ['filter' => 'permission:inventory,view']);

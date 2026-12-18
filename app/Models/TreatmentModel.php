@@ -114,7 +114,9 @@ class TreatmentModel extends TenantAwareModel
 
     private function filteredTreatments($clinicId, $searchValue, $status, $type)
     {
-        $builder = $this->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = treatments.clinic_id', 'left')
+        $builder = $this->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = treatments.clinic_id')
+                        ->where('patients.deleted_at', null)
+                        ->where('treatments.deleted_at', null)
                         ->where('treatments.clinic_id', $clinicId);
 
         $searchValue = trim((string) $searchValue);
@@ -220,6 +222,8 @@ class TreatmentModel extends TenantAwareModel
                     ->join('users', 'users.id = treatments.created_by', 'left')
                     ->where('treatments.clinic_id', $clinicId)
                     ->where('patients.clinic_id', $clinicId)
+                    ->where('treatments.deleted_at', null)
+                    ->where('patients.deleted_at', null)
                     ->where('treatments.id', $id)
                     ->first();
     }

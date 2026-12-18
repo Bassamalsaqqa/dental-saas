@@ -3,6 +3,16 @@
 const node=document.getElementById('records-config');if(!node)return;const labels=JSON.parse(node.textContent),tables=[];
 function baseMoney(value){const match=/^\$(-?[\d,]+\.\d{2})$/.exec(String(value??''));return match&&labels.money?(labels.money.position==='after'?match[1]+' '+labels.money.symbol:labels.money.symbol+match[1]):value;}
 /* Framework-free bounded tables for the existing inventory/prescription endpoints. */
+function usagePrint(id){
+    const form=document.getElementById('usage-print').content.querySelector('form').cloneNode(true);
+    form.action=JSON.parse(document.getElementById('usage-config').textContent).print+id;
+    const name=document.querySelector('meta[name=csrf-name]')?.content;
+    const token=document.querySelector('meta[name=csrf-token]')?.content;
+    if(name&&token&&form.elements.namedItem(name))form.elements.namedItem(name).value=token;
+    const button=form.querySelector('button');
+    button.setAttribute('aria-label',button.textContent+' · '+id);
+    return form;
+}
 const nativeTable=element=>{
 let page=0,length=Number(document.getElementById('records-size')?.value || 100),query='',version=0,pending=null;const body=element.tBodies[0],staticRows=[...body.rows],remote=element.dataset.lowStockSource||element.dataset.rxSource||element.dataset.usageHistorySource;let all=staticRows,filtered=staticRows,total=staticRows.length;
 if(element.dataset.rxSource){
@@ -44,7 +54,7 @@ if(template&&item.has_patient===true){
     actions.append(form);
 }
 }
-else{cell(row,item[0]);cell(row,item[1]==='Unknown Patient'?labels.unknown:item[1]);cell(row,plain(item[2]));cell(row,item[3]);cell(row,baseMoney(plain(item[4])));cell(row,item[5]);const match=/\bviewUsageDetails\((\d+)\)/.exec(String(item[6]||'')),id=Number(match?.[1]),td=cell(row);if(Number.isSafeInteger(id)&&id>0){const b=elementNode('button',labels.actions,'button secondary');b.type='button';b.dataset.usageId=id;td.append(b);}}body.append(row);});all=[...body.rows];filtered=all;}
+else{cell(row,item[0]);cell(row,item[1]);cell(row,item[2]);cell(row,item[3]);cell(row,item[4]);cell(row,item[5]);const match=/\bviewUsageDetails\((\d+)\)/.exec(String(item[6]||'')),id=Number(match?.[1]),td=cell(row);if(Number.isSafeInteger(id)&&id>0){const b=elementNode('button',labels.actions,'button secondary');b.type='button';b.dataset.usageId=id;const actions=elementNode('div',undefined,'records-actions');actions.append(b,usagePrint(id));td.append(actions);}}body.append(row);});all=[...body.rows];filtered=all;}
 function annotate(){element.querySelectorAll('tbody tr').forEach(row=>[...row.cells].forEach((td,i)=>{const th=element.tHead.rows[0]?.cells[i];td.dataset.label=th?.textContent||'';if(th?.hasAttribute('data-no-export'))td.dataset.noExport='';}));}
 function pagination(){const begin=total?page*length+1:0,end=Math.min((page+1)*length,total);count.textContent=total?begin+'–'+end+' / '+total:labels.empty;element.hidden=total===0;previous.disabled=page===0;next.disabled=end>=total;annotate();}
 async function draw(){if(!remote){filtered=all.filter(row=>row.textContent.toLocaleLowerCase().includes(query.toLocaleLowerCase()));total=filtered.length;page=Math.max(0,Math.min(page,Math.ceil(total/length)-1));all.forEach(row=>row.hidden=true);filtered.slice(page*length,page*length+length).forEach(row=>row.hidden=false);pagination();return;}
@@ -66,6 +76,21 @@ document.querySelectorAll('.records-table,.records-nav-table').forEach(table=>{f
 document.querySelectorAll('.records-nav-table tbody tr').forEach(row=>Array.from(row.cells).forEach((cell,i)=>cell.dataset.label=row.closest('table').tHead.rows[0].cells[i]?.textContent||''));
 const catalogue=document.getElementById('catalogue-import');if(catalogue){let selected=new Map();function synchronize(){(tables[0]?tables[0].rows().nodes().toArray().flatMap(row=>Array.from(row.querySelectorAll('input[name="template_ids[]"]'))):Array.from(catalogue.querySelectorAll('input[name="template_ids[]"]'))).forEach(e=>{if(e.checked)selected.set(e.value,true);else selected.delete(e.value);});const label=catalogue.querySelector('[data-selection-count]');if(label)label.textContent=labels.selected.replace('{count}',String(selected.size));}
 document.querySelectorAll('[data-records-select]').forEach(b=>b.addEventListener('click',()=>{const rows=tables[0]?tables[0].rows({search:'applied'}).nodes().toArray():[catalogue];rows.forEach(row=>row.querySelectorAll('input[type=checkbox]').forEach(e=>e.checked=b.dataset.recordsSelect==='all'));synchronize();}));catalogue.addEventListener('change',synchronize);catalogue.addEventListener('submit',()=>{if(!tables[0])return;tables[0].rows().nodes().toArray().forEach(row=>row.querySelectorAll('input[name="template_ids[]"]:checked').forEach(e=>{if(catalogue.contains(e))return;const copy=document.createElement('input');copy.type='hidden';copy.name=e.name;copy.value=e.value;catalogue.append(copy);}));});}
-const usage=document.getElementById('usage-config');if(usage){const config=JSON.parse(usage.textContent),dialog=document.getElementById('usage-details');let generation=0;document.addEventListener('click',async e=>{const button=e.target.closest('[data-usage-id]');if(!button)return;const id=Number(button.dataset.usageId);if(!Number.isSafeInteger(id)||id<=0)return;const version=++generation,message=dialog.querySelector('[data-usage-message]'),facts=dialog.querySelector('[data-usage-facts]'),links=dialog.querySelector('[data-usage-links]');facts.replaceChildren();links.replaceChildren();message.textContent=config.loading;dialog.showModal();try{const response=await fetch(config.url+id,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}}),data=await response.json();if(!response.ok||!data.success||!data.usage)throw Error(config.failed);if(version!==generation||!dialog.open)return;message.textContent='';Object.entries(config.fields).forEach(([key,label])=>{const pair=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=String(data.usage[key]??'');pair.append(dt,dd);facts.append(pair);});let items;try{items=JSON.parse(data.usage.items_used||'[]')}catch{items=null;}if(Array.isArray(items)){items.forEach(item=>{const pair=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=String(item.item_name||config.itemsLabel);dd.textContent=config.quantityLabel+': '+String(item.quantity_used??item.quantity??'')+' · '+config.unitCostLabel+': '+String(item.unit_cost??'')+' · '+config.totalLabel+': '+String(item.total_cost??'');pair.append(dt,dd);facts.append(pair);});}else if(data.usage.items_used){const raw=document.createElement('div');raw.textContent=String(data.usage.items_used);facts.append(raw);}
-const print=document.createElement('a');print.className='button secondary';print.href=config.print+id;print.target='_blank';print.rel='noopener';print.textContent=config.printLabel;links.append(print);if(config.canFinance&&Number(data.usage.finance_entry_id)>0){const finance=document.createElement('a');finance.className='button secondary';finance.href=config.finance+Number(data.usage.finance_entry_id);finance.textContent=config.financeLabel;links.append(finance);}}catch(error){message.textContent=error.message||config.failed;}});dialog.addEventListener('close',()=>generation++);}
+const usage=document.getElementById('usage-config');if(usage){const config=JSON.parse(usage.textContent),dialog=document.getElementById('usage-details');let generation=0;document.addEventListener('click',async e=>{const button=e.target.closest('[data-usage-id]');if(!button)return;const id=Number(button.dataset.usageId);if(!Number.isSafeInteger(id)||id<=0)return;const version=++generation,message=dialog.querySelector('[data-usage-message]'),facts=dialog.querySelector('[data-usage-facts]'),links=dialog.querySelector('[data-usage-links]');facts.replaceChildren();links.replaceChildren();message.textContent=config.loading;dialog.showModal();try{const response=await fetch(config.url+id,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}}),data=await response.json();if(!response.ok||!data.success||!data.usage)throw Error(config.failed);if(version!==generation||!dialog.open)return;message.textContent='';
+const unit=data.usage.cost_currency||config.unknownUnit;
+const cost=value=>value==null||value===''||!Number.isFinite(Number(value))?'—':Number(value).toFixed(2)+' '+unit;
+function fact(label,value){
+    const pair=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');
+    dt.textContent=label;dd.textContent=value;pair.append(dt,dd);facts.append(pair);
+}
+Object.entries(config.fields).forEach(([key,label])=>fact(label,key==='total_cost'?cost(data.usage[key]):String(data.usage[key]??'')));
+let items;
+try{items=JSON.parse(data.usage.items_used);}catch{items=null;}
+if(!Array.isArray(items)||!items.length)message.textContent=config.warning;
+else items.forEach(item=>{
+    if(!item||typeof item!=='object'||Array.isArray(item)){message.textContent=config.warning;return;}
+    fact(item.item_name||config.itemsLabel,config.quantityLabel+': '+String(item.quantity_used??item.quantity??'—')+' · '+config.unitCostLabel+': '+cost(item.unit_cost)+' · '+config.totalLabel+': '+cost(item.total_cost));
+});
+links.append(usagePrint(id));
+if(config.canFinance&&Number(data.usage.finance_entry_id)>0){const finance=document.createElement('a');finance.className='button secondary';finance.href=config.finance+Number(data.usage.finance_entry_id);finance.textContent=config.financeLabel;links.append(finance);}}catch(error){message.textContent=error.message||config.failed;}});dialog.addEventListener('close',()=>generation++);}
 })();

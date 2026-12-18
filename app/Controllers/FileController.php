@@ -366,6 +366,15 @@ class FileController extends BaseController
             throw new PageNotFoundException('File not found');
         }
 
+        // Historical usage prints can include patient identity. A fresh report can
+        // omit retired context, but stored bytes must never be rewritten or leaked.
+        if (in_array($entityType, ['inventory_usage', 'inventory'], true)
+            && strtolower(trim($purpose)) === 'usage_print' && $record['treatment_id'] !== null
+            && !(new \App\Models\InventoryUsageModel($db))->historyQuery($clinicId)
+                ->where('inventory_usage.id', $entityId)->where('patients.id IS NOT NULL')->countAllResults()) {
+            throw new PageNotFoundException('File not found');
+        }
+
         // 8. Filesystem Confinement
         $filePath = $this->storageService->getAbsolutePath($attachment);
         $realFilePath = realpath($filePath);

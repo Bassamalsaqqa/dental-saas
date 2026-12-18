@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'unlinkedTreatment' => 'No treatment linked',
+    'unavailableTreatment' => 'Linked treatment unavailable',
+    'unreadableItems' => 'Some item details could not be read. The recorded total is shown separately.',
     // Page titles and navigation
     'inventoryManagement' => 'Inventory Management',
     'inventoryManagementSubtitle' => 'Keep clinic items organized.',

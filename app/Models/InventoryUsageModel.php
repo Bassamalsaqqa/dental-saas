@@ -81,6 +81,64 @@ class InventoryUsageModel extends TenantAwareModel
         return $data;
     }
 
+    /** Keep the optional foreign key separate from the displayed clinical reference. */
+    public function historyQuery(int $clinic)
+    {
+        return $this->db->table('inventory_usage')
+            ->join('treatments', 'treatments.id = inventory_usage.treatment_id AND treatments.clinic_id = inventory_usage.clinic_id AND treatments.deleted_at IS NULL', 'left')
+            ->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = inventory_usage.clinic_id AND patients.deleted_at IS NULL', 'left')
+            ->join('users', 'users.id = inventory_usage.recorded_by', 'left')
+            ->select('inventory_usage.*, treatments.treatment_name, treatments.treatment_id AS treatment_reference,
+                patients.id AS linked_patient, patients.first_name, patients.last_name,
+                users.first_name AS recorded_by_name, users.last_name AS recorder_last_name')
+            ->where('inventory_usage.clinic_id', $clinic);
+    }
+
+    public function historyRecord(int $clinic, int $id, bool $finance): ?array
+    {
+        $row = $this->historyQuery($clinic)->where('inventory_usage.id', $id)->get()->getRowArray();
+        return $row ? $this->historyEvidence($clinic, [$row], $finance)[0] : null;
+    }
+
+    /** One bounded page. Only the COGS writer's matching 1:1 booking identifies source units. */
+    public function historyEvidence(int $clinic, array $rows, bool $finance): array
+    {
+        if (!$rows) return [];
+        $entries = [];
+        $query = $this->db->table('finances')
+            ->select('id, source_entity_id, source_entity_type, transaction_type, expense_category, currency,
+                amount, amount_original, exchange_rate, transaction_date, patient_id, deleted_at')
+            ->where(['clinic_id' => $clinic, 'source_entity_type' => 'inventory_usage'])
+            ->whereIn('source_entity_id', array_column($rows, 'id'));
+        foreach ($query->get()->getResultArray() as $entry) {
+            $entries[$entry['source_entity_id']][] = $entry;
+        }
+        foreach ($rows as &$row) {
+            $linked = $row['treatment_id'] !== null;
+            if (!$row['linked_patient']) {
+                $row['treatment_reference'] = null;
+                $row['treatment_name'] = lang($linked ? 'Inventory.unavailableTreatment' : 'Inventory.unlinkedTreatment');
+            }
+            $matches = $entries[$row['id']] ?? [];
+            $row['cost_currency'] = null;
+            $entry = $matches[0] ?? null;
+            if (count($matches) !== 1 || $entry['deleted_at'] !== null
+                || $entry['source_entity_type'] !== 'inventory_usage' || $entry['transaction_type'] !== 'expense'
+                || $entry['expense_category'] !== 'inventory_cogs' || ($linked && !$row['linked_patient'])
+                || $entry['patient_id'] !== $row['linked_patient']) {
+                continue;
+            }
+            if ($finance) $row['finance_entry_id'] = $entry['id'];
+            if ($entry['transaction_date'] === $row['usage_date'] && (float) $entry['exchange_rate'] === 1.0
+                && (float) $row['total_cost'] > 0 && (float) $entry['amount'] === (float) $row['total_cost']
+                && (float) $entry['amount_original'] === (float) $row['total_cost']
+                && preg_match('/^[A-Z]{3}$/D', (string) $entry['currency'])) {
+                $row['cost_currency'] = $entry['currency'];
+            }
+        }
+        return $rows;
+    }
+
     // Custom methods
     public function getUsageByTreatment($treatmentId)
     {

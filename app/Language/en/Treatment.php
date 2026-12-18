@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'end_date' => 'End date',
     'created' => 'Treatment saved.',
     'updated' => 'Treatment updated.',
     'deleted' => 'Treatment deleted.',

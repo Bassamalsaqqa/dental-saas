@@ -1214,23 +1214,7 @@ class Inventory extends BaseController
             return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
         }
 
-        $usageModel = $this->usageModel;
-        $usage = $usageModel->join('treatments', 'treatments.id = inventory_usage.treatment_id AND treatments.clinic_id = inventory_usage.clinic_id', 'left')
-            ->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = inventory_usage.clinic_id', 'left')
-            ->join('users', 'users.id = inventory_usage.recorded_by', 'left')
-            ->join(
-                'finances f',
-                "f.clinic_id = inventory_usage.clinic_id
-                AND f.source_entity_type = 'inventory_usage'
-                AND f.source_entity_id = inventory_usage.id
-                AND f.transaction_type = 'expense'",
-                'left'
-            )
-            ->select('inventory_usage.*, treatments.treatment_name, treatments.treatment_id, patients.first_name, patients.last_name, users.first_name as recorded_by_name, f.id as finance_entry_id')
-            ->where('inventory_usage.id', $id)
-            ->where('inventory_usage.clinic_id', $clinicId)
-            ->first();
-
+        $usage = $this->usageModel->historyRecord((int) $clinicId, (int) $id, has_permission('finance', 'view'));
         if (!$usage) {
             return $this->response->setJSON([
                 'success' => false,
@@ -1244,6 +1228,8 @@ class Inventory extends BaseController
         ]);
     }
 
+    use ClinicalPrint;
+
     public function usagePrint($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -1251,60 +1237,14 @@ class Inventory extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $usageModel = $this->usageModel;
-        $usage = $usageModel->join('treatments', 'treatments.id = inventory_usage.treatment_id AND treatments.clinic_id = inventory_usage.clinic_id', 'left')
-            ->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = inventory_usage.clinic_id', 'left')
-            ->join('users', 'users.id = inventory_usage.recorded_by', 'left')
-            ->join(
-                'finances f',
-                "f.clinic_id = inventory_usage.clinic_id
-                AND f.source_entity_type = 'inventory_usage'
-                AND f.source_entity_id = inventory_usage.id
-                AND f.transaction_type = 'expense'",
-                'left'
-            )
-            ->select('inventory_usage.*, treatments.treatment_name, treatments.treatment_id, patients.first_name, patients.last_name, users.first_name as recorded_by_name, f.id as finance_entry_id')
-            ->where('inventory_usage.id', $id)
-            ->where('inventory_usage.clinic_id', $clinicId)
-            ->first();
-
+        $usage = $this->usageModel->historyRecord((int) $clinicId, (int) $id, false);
         if (!$usage) {
             return redirect()->to(base_url('inventory/usage-history'))->with('error', 'Usage record not found');
         }
 
-        $data = [
-            'title' => 'Usage Record',
-            'usage' => $usage
-        ];
-
-        $html = view('inventory/usage_print', $data);
-        
-        // Persist artifact
-        $fileName = 'inventory_usage_' . $id . '.html';
-        try {
-            $this->storageService->storeExport(
-                $html,
-                $fileName,
-                'text/html',
-                $clinicId,
-                'inventory_usage',
-                $id,
-                'usage_print'
-            );
-        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
-            log_message('warning', 'Inventory usage print export blocked: event=INVENTORY_USAGE_PRINT_EXPORT_BLOCKED id={id}', [
-                'id' => (int) $id,
-            ]);
-        } catch (\Exception $e) {
-            log_message('error', 'Inventory usage print export failed: event=INVENTORY_USAGE_PRINT_EXPORT_FAILED id={id} exception={exception}', [
-                'id' => (int) $id,
-                'exception' => get_class($e),
-            ]);
-        }
-
-        return $this->response
-            ->setHeader('Content-Type', 'text/html')
-            ->setBody($html);
+        $html = view('inventory/usage_print', ['usage' => $usage, 'clinic' => settings()->getClinicInfo()]);
+        return $this->recordPrint($html, "inventory_usage_$id.html", (int) $clinicId,
+            'inventory_usage', (int) $id, 'usage_print', "inventory/usage-print/$id");
     }
 
     public function getInventoryData()
@@ -1466,21 +1406,8 @@ class Inventory extends BaseController
         
         $usageModel = $this->usageModel;
         
-        $baseBuilder = $usageModel->builder()
-            ->join('treatments', 'treatments.id = inventory_usage.treatment_id AND treatments.clinic_id = inventory_usage.clinic_id', 'left')
-            ->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = inventory_usage.clinic_id', 'left')
-            ->join('users', 'users.id = inventory_usage.recorded_by', 'left')
-            ->join(
-                'finances f',
-                "f.clinic_id = inventory_usage.clinic_id
-                AND f.source_entity_type = 'inventory_usage'
-                AND f.source_entity_id = inventory_usage.id
-                AND f.transaction_type = 'expense'",
-                'left'
-            )
-            ->select('inventory_usage.*, treatments.treatment_name, treatments.treatment_id, patients.first_name, patients.last_name, users.first_name as recorded_by_name, f.id as finance_entry_id')
-            ->where('inventory_usage.clinic_id', $clinicId);
-        
+        $baseBuilder = $usageModel->historyQuery((int) $clinicId);
+
         // Apply search filter
         if (!empty($searchValue)) {
             $baseBuilder->groupStart()
@@ -1507,33 +1434,22 @@ class Inventory extends BaseController
         
         // Format data for DataTables
         $formattedData = [];
-        foreach ($data as $usage) {
-            $items = json_decode($usage['items_used'], true);
-            $itemsText = '';
-            if (is_array($items) && !empty($items)) {
-                $itemNames = array_slice(array_column($items, 'item_name'), 0, 2);
-                $itemsText = implode(', ', $itemNames);
-                if (count($items) > 2) {
-                    $itemsText .= ' +' . (count($items) - 2) . ' more';
-                }
-            }
-            
-            $patientName = trim(($usage['first_name'] ?? '') . ' ' . ($usage['last_name'] ?? ''));
-            $patientName = $patientName !== '' ? $patientName : 'Unknown Patient';
-            $treatmentName = $usage['treatment_name'] ?? 'N/A';
-            $treatmentId = $usage['treatment_id'] ?? 'N/A';
-            $totalCost = isset($usage['total_cost']) ? (float) $usage['total_cost'] : 0;
+        foreach ($usageModel->historyEvidence((int) $clinicId, $data, has_permission('finance', 'view')) as $usage) {
+            $items = json_decode((string) $usage['items_used'], true);
+            $names = is_array($items) ? array_filter(array_column($items, 'item_name'), 'is_string') : [];
             $formattedData[] = [
-                $this->formatUsageDate($usage['usage_date'] ?? null, $usage['created_at'] ?? null),
-                $patientName,
-                $treatmentName . '<br><small class="text-gray-500">' . $treatmentId . '</small>',
-                $itemsText,
-                '<span class="font-bold text-green-600">$' . number_format($totalCost, 2) . '</span>',
-                $usage['recorded_by_name'] ?? '-',
-                $this->getUsageActionButtons($usage['id'], isset($usage['finance_entry_id']) ? (int) $usage['finance_entry_id'] : null)
+                formatDate($usage['usage_date']),
+                trim($usage['first_name'] . ' ' . $usage['last_name']) ?: '—',
+                trim($usage['treatment_name'] . ' ' . $usage['treatment_reference']),
+                $names ? implode(', ', array_slice($names, 0, 2)) . (count($names) > 2 ? ' +' . (count($names) - 2) : '')
+                    : lang('Inventory.unreadableItems'),
+                is_numeric($usage['total_cost']) ? number_format((float) $usage['total_cost'], 2) . ' '
+                    . ($usage['cost_currency'] ?? lang('Finance.providerCurrencyUnknown')) : '—',
+                $usage['recorded_by_name'] ?? '—',
+                $this->getUsageActionButtons($usage['id'], $usage['finance_entry_id'] ?? null),
             ];
         }
-        
+
         return $this->response->setJSON([
             'draw' => intval($draw),
             'recordsTotal' => $totalRecords,
@@ -1786,30 +1702,6 @@ class Inventory extends BaseController
                 <button onclick="adjustStock(' . $id . ')" class="text-purple-600 hover:text-purple-900" title="' . esc(lang('Inventory.adjustStock')) . '">
                     <i class="fas fa-plus"></i>
                 </button>
-            </div>
-        ';
-    }
-
-    private function formatUsageDate($usageDate, $createdAt)
-    {
-        $usageLabel = 'N/A';
-        $timeLabel = '';
-        if (!empty($usageDate)) {
-            $usageLabel = date('M j, Y', strtotime($usageDate));
-        }
-        if (!empty($createdAt)) {
-            $timeLabel = date('g:i A', strtotime($createdAt));
-        }
-
-        return '
-            <div class="flex items-center">
-                <div class="w-10 h-10 bg-gradient-to-br from-green-500 to-blue-600 rounded-lg flex items-center justify-center text-white font-bold text-sm shadow-lg">
-                    <i class="fas fa-calendar-day"></i>
-                </div>
-                <div class="ml-4">
-                    <div class="text-sm font-medium text-gray-900">' . $usageLabel . '</div>
-                    <div class="text-sm text-gray-500">' . ($timeLabel ?: '—') . '</div>
-                </div>
             </div>
         ';
     }

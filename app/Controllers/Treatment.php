@@ -901,6 +901,8 @@ class Treatment extends BaseController
         return $this->response->setJSON($stats);
     }
 
+    use ClinicalPrint;
+
     public function print($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -914,35 +916,9 @@ class Treatment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
         }
 
-        $data = [
-            'title' => 'Treatment Report - ' . ($treatment['treatment_id'] ?? $treatment['id']),
-            'treatment' => $treatment,
-            'clinic' => settings()->getClinicInfo()
-        ];
-
-        $html = view('treatment/print', $data);
-
-        $fileName = 'treatment_' . str_pad((string) $treatment['id'], 6, '0', STR_PAD_LEFT) . '.html';
-        try {
-            $this->storageService->storeExport(
-                $html,
-                $fileName,
-                'text/html',
-                $clinicId,
-                'treatment',
-                $id,
-                'treatment_print'
-            );
-        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
-            log_message('warning', 'Treatment print export blocked: ' . $e->getMessage());
-        } catch (\Exception $e) {
-            log_message('error', 'Treatment print export failed: ' . $e->getMessage());
-        }
-
-        return $this->response
-            ->setHeader('Content-Type', 'text/html')
-            ->setHeader('Content-Disposition', 'inline; filename="' . $fileName . '"')
-            ->setBody($html);
+        $html = view('treatment/print', ['treatment' => $treatment, 'clinic' => settings()->getClinicInfo()]);
+        return $this->recordPrint($html, sprintf('treatment_%06d.html', $id), (int) $clinicId,
+            'treatment', (int) $id, 'treatment_print', "treatment/$id/print");
     }
 
     private function recordInventoryUsage(int $clinicId, int $treatmentId): ?array

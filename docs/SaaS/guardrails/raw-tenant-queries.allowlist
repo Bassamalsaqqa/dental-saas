@@ -13,7 +13,7 @@ app/Controllers/FileController.php:241:        $userRow = $db->table('users')->w
 app/Controllers/FileController.php:276:            $query = $db->table($config['table'])
 app/Controllers/FileController.php:302:                $record = $db->table('finances')
 app/Controllers/FileController.php:341:            $setting = $db->table('settings')
-app/Controllers/FileController.php:421:        return $db->table('patients')
+app/Controllers/FileController.php:430:        return $db->table('patients')
 
 # Scoped report/history projections and clinic-id-bound settlement locks/updates under routed finance view/edit authority and checked transactions.
 app/Controllers/Finance.php:1914:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')

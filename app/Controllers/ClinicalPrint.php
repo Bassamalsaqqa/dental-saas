@@ -4,6 +4,12 @@ namespace App\Controllers;
 
 trait ClinicalPrint
 {
+    private function recordPrint(string $html, string $name, int $clinic, string $type, int $id, string $purpose, string $path)
+    {
+        $action = $this->request->is('post') ? '' : view('components/print_preview', ['printAction' => $path]);
+        return $this->printDocument($html, $name, $clinic, $type, $id, $purpose, $action);
+    }
+
     private function printDocument(string $html, string $fileName, int $clinicId, string $entity, int $id, string $purpose, string $liveAction = '')
     {
         $response = $this->response->noCache()->setContentType('text/html');
@@ -19,6 +25,13 @@ trait ClinicalPrint
         }
         $claims = session()->get('clinical_print_requests') ?? [];
         $identity = "$clinicId:$entity:$id:$key";
+        if (in_array($purpose, ['treatment_print', 'usage_print'], true)) {
+            $identity = "record:$key";
+            $context = [$clinicId, (int) session('user_id'), $entity, $id, $purpose];
+            if (isset($claims[$identity]) && $claims[$identity] !== $context) {
+                return $response->setStatusCode(409)->setBody('');
+            }
+        }
         if ($purpose === 'odontogram_print') {
             $identity = "chart:$key";
             $context = [$clinicId, $id, (int) session('user_id'), $fileName];

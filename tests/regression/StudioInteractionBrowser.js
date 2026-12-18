@@ -58,7 +58,7 @@
             if (location.pathname !== '/prescription') {
             const cell = document.querySelector('#clinical-table tbody .row-actions');
             check(visible(cell?.querySelector('a[href*="/edit"] svg')), 'direct edit icon');
-            const review = cell?.querySelector('button');
+            const review = cell?.querySelector('button[type=button][data-studio-icon=more]');
             check(visible(review) && visible(review.querySelector('svg')), 'review icon');
             review?.click();
             const drawer = document.querySelector('#clinical-context[open]');
