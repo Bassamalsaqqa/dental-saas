@@ -656,20 +656,8 @@ class Users extends BaseController
 
         $newStatus = $user['active'] == 1 ? 0 : 1;
         
-        // Use IonAuth for safe status update
-        $updateData = ['active' => $newStatus];
-        
-        if ($this->ionAuth->update($id, $updateData)) {
-            $statusLabel = $newStatus ? 'activated' : 'deactivated';
-            $this->auditService->logEvent('user_status_toggle', [
-                'route' => '/controlplane/users/' . $id . '/toggle-status',
-                'method' => 'POST',
-                'metadata' => [
-                    'target_user_id' => $id,
-                    'new_status' => $statusLabel
-                ],
-            ]);
-            
+        $statusLabel = $newStatus ? 'activated' : 'deactivated';
+        if ($this->changeLoginStatus($id, $newStatus, $statusLabel)) {
             if ($this->request->isAJAX()) {
                 return $this->response->setJSON(['success' => true, 'message' => "User {$statusLabel}."]);
             }
@@ -680,6 +668,33 @@ class Users extends BaseController
             }
             return redirect()->back()->with('error', 'Failed to update user status.');
         }
+    }
+
+    // Local suspension provenance depends on every platform override being recorded atomically.
+    private function changeLoginStatus(int $id, int $active, string $label): bool
+    {
+        $db = $this->auditService->getAuditModel()->db;
+        if ($db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
+            return false;
+        }
+        try {
+            if ((new UserModel($db))->builder()->where(['id'=>$id, 'active'=>1 - $active])->update(['active'=>$active])
+                && $db->affectedRows() === 1
+                && $this->auditService->logEvent('user_status_toggle', [
+                    'route' => '/controlplane/users/' . $id . '/toggle-status',
+                    'method' => 'POST',
+                    'metadata' => ['target_user_id'=>$id, 'new_status'=>$label],
+                ], true)
+                && $db->transStatus() && $db->transCommit()) {
+                return true;
+            }
+        } catch (\Throwable $e) {
+            log_message('error', 'Platform user status change failed.');
+        }
+        if ($db->transDepth > 0) {
+            $db->transRollback();
+        }
+        return false;
     }
 
     /**

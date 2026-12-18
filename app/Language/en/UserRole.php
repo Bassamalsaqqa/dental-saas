@@ -246,6 +246,8 @@ return [
     'globalAccountStatus' => 'Account Status',
     'globalAccountActive' => 'Active Account',
     'globallyDisabled' => 'Globally Disabled',
+    'returnDoctor' => 'Return to roster',
+    'rosterReturn' => 'The doctor will be available for new appointments. Login will stay disabled.',
     'globallyDisabledWarning' => 'This account is globally disabled. Clinic access cannot be activated until the global account is reactivated.',
     'profileRedirectNotice' => 'To update your personal details or password, please visit your Profile.',
     'membershipRoleUpdated' => 'Clinic role updated successfully.',

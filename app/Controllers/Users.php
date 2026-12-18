@@ -330,6 +330,9 @@ class Users extends BaseController
             'current_role_id' => $currentRoleId,
             'is_self' => $isSelf,
             'membership_status' => $membershipStatus,
+            'rosterReturn' => $membershipStatus === 'inactive' && $user->email && !$user->active
+                && !session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')
+                && (new \App\Services\ClinicMembershipService())->canReturnWithoutLogin((int) $clinicId, (int) $id),
             'is_globally_disabled' => $user->is_globally_disabled,
             'provider_finance_summary' => $canViewFinance ? $this->providerPayoutModel->getSummaryByProviderUserId((int) $clinicId, (int) $id) : [],
             'provider_payout_rows' => $canViewFinance ? $this->providerPayoutModel->getRowsByProviderUserId((int) $clinicId, (int) $id) : [],
@@ -432,6 +435,9 @@ class Users extends BaseController
             'departments' => $this->getDepartments(),
             'is_self' => false,
             'membership_status' => $membershipStatus,
+            'rosterReturn' => $membershipStatus === 'inactive' && $user->email && !$user->active
+                && !session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')
+                && (new \App\Services\ClinicMembershipService())->canReturnWithoutLogin((int) $clinicId, (int) $id),
             'is_globally_disabled' => $user->is_globally_disabled,
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['users']),
         ];

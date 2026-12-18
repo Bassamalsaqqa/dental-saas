@@ -246,6 +246,8 @@ return [
     'globalAccountStatus' => 'حالة الحساب',
     'globalAccountActive' => 'حساب نشط',
     'globallyDisabled' => 'معطل عالمياً',
+    'returnDoctor' => 'إعادة الطبيب إلى القائمة',
+    'rosterReturn' => 'سيصبح الطبيب متاحًا لحجز مواعيد جديدة. سيبقى تسجيل الدخول معطّلًا.',
     'globallyDisabledWarning' => 'هذا الحساب معطل على مستوى النظام. لا يمكن تفعيل وصول العيادة حتى يتم تنشيط الحساب العام.',
     'profileRedirectNotice' => 'لتحديث بياناتك الشخصية أو كلمة المرور، يرجى الانتقال إلى ملفك الشخصي.',
     'membershipRoleUpdated' => 'تم تحديث دور العيادة بنجاح.',
