@@ -240,6 +240,30 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
         };
     }
 
+    public function testMultipartLogoCannotSkipValidationOrFallThroughToRemoval(): void
+    {
+        $this->setting('clinic_logo_path','file/download/123');
+        $prior = service('superglobals')->getFilesArray();
+        $path = $this->root.'/oversized.png';
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+        file_put_contents($path,str_pad($png,524289,"\0"));
+        try {
+            service('superglobals')->setFilesArray(['clinic_logo'=>['name'=>'logo.png','type'=>'image/png','size'=>filesize($path),
+                'tmp_name'=>$path,'error'=>UPLOAD_ERR_OK]]);
+            $security = config('Security');
+            $hash = service('security')->getHash();
+            $this->withHeaders(['Cookie'=>$security->cookieName.'='.$hash])->post('/settings/updateClinic',[
+                $security->tokenName=>$hash,'clinic_name'=>'Synthetic','clinic_address'=>'Clinic street',
+                'clinic_email'=>'clinic@example.test','clinic_phone'=>'1234567890','clinic_website'=>'',
+                'clinic_tagline'=>'','clinic_logo_remove'=>'1',
+            ])->assertRedirect();
+            self::assertArrayHasKey('clinic_logo',session()->getFlashdata('errors') ?? []);
+            self::assertSame('file/download/123',(new \App\Models\SettingsModel($this->db))->getSetting('clinic_logo_path'));
+        } finally {
+            service('superglobals')->setFilesArray($prior);
+        }
+    }
+
     public function testProfilePublicationAndLateFailure(): void
     {
         $db = $this->db;

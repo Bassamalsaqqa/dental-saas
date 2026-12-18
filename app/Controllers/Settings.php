@@ -218,8 +218,14 @@ class Settings extends BaseController
             'clinic_website' => 'permit_empty|valid_url|max_length[200]',
             'clinic_logo_path' => 'permit_empty|max_length[255]',
             'clinic_tagline' => 'permit_empty|max_length[100]',
-            'clinic_logo' => 'permit_empty|is_image[clinic_logo]|mime_in[clinic_logo,image/png,image/jpg,image/jpeg,image/webp]|max_size[clinic_logo,512]|ext_in[clinic_logo,png,jpg,jpeg,webp]',
         ];
+
+        // permit_empty checks POST values, so it skips validation for multipart files.
+        $logo = $this->request->getFile('clinic_logo');
+        $upload = $logo && $logo->getError() !== UPLOAD_ERR_NO_FILE ? $logo : null;
+        if ($upload) {
+            $rules['clinic_logo'] = 'uploaded[clinic_logo]|is_image[clinic_logo]|mime_in[clinic_logo,image/png,image/jpg,image/jpeg,image/webp]|max_size[clinic_logo,512]|ext_in[clinic_logo,png,jpg,jpeg,webp]';
+        }
 
         if (!$this->validate($rules)) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
@@ -234,8 +240,6 @@ class Settings extends BaseController
             'clinic_tagline' => $this->request->getPost('clinic_tagline'),
         ];
 
-        $logo = $this->request->getFile('clinic_logo');
-        $upload = $logo && $logo->isValid() && !$logo->hasMoved() ? $logo : null;
         log_message('info', 'Saving clinic settings: event=SETTINGS_CLINIC_SAVE clinic_id={clinic_id} keys={keys}', [
             'clinic_id' => (int) $clinicId, 'keys' => implode(',', array_keys($settingsData)),
         ]);
