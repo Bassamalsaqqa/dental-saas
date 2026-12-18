@@ -259,20 +259,27 @@ final class RecordPrintHttpTest extends \Tests\Support\PhaseBFixture
             self::assertStringContainsString('data-clinical-print',$body);
             self::assertStringContainsString('name="print_request"',$body);
         }
-        $this->submit("/inventory/usage-print/$this->usage",bin2hex(random_bytes(16)))->assertStatus(200);
+        $this->submit("/inventory/usage-print/$this->usage",$linkedKey = bin2hex(random_bytes(16)))->assertStatus(200);
         $this->submit("/treatment/$this->id/print",bin2hex(random_bytes(16)))->assertStatus(200);
+        $this->withSession(session()->get());
         $files = $this->files();
         self::assertCount(2,$files);
         $this->db->table('patients')->where('id',$this->patient)->update(['deleted_at'=>'2026-12-01 00:00:00']);
         foreach ($files as $file) $this->missing(fn() => $this->get('/file/download/'.$file['id']));
         $this->db->table('inventory_usage')->where('id',$this->usage)->update(['treatment_id'=>null]);
-        $this->submit("/inventory/usage-print/$this->usage",bin2hex(random_bytes(16)))->assertStatus(200);
+        $this->submit("/inventory/usage-print/$this->usage",$linkedKey)->assertStatus(409);
+        $this->submit("/inventory/usage-print/$this->usage",$standaloneKey = bin2hex(random_bytes(16)))->assertStatus(200);
         $standalone = '/file/download/'.$this->files()[2]['id'];
-        $this->get($standalone)->assertStatus(200);
+        $this->withSession(session()->get())->get($standalone)->assertStatus(200);
         $this->missing(fn() => $this->get('/file/download/'.$files[0]['id']));
         $this->db->table('patients')->where('id',$this->patient)->update(['deleted_at'=>null]);
         $this->db->table('inventory_usage')->where('id',$this->usage)->update(['treatment_id'=>$this->id]);
         $this->missing(fn() => $this->get($standalone));
+        $this->submit("/inventory/usage-print/$this->usage",$standaloneKey)->assertStatus(409);
+        $oldKey = bin2hex(random_bytes(16));
+        session()->set('clinical_print_requests',["record:$oldKey"=>[$this->clinic,$this->actor,'treatment',$this->id,'treatment_print']]);
+        $this->submit("/treatment/$this->id/print",$oldKey)->assertStatus(409);
+        self::assertCount(3,$this->files());
     }
 
     public function testOriginalLinkAndVerifiedArchive(): void
