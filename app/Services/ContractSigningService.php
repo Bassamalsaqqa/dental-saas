@@ -416,6 +416,23 @@ class ContractSigningService
         return PHP_OS_FAMILY === 'Windows' ? strcasecmp($a, $b) === 0 : $a === $b;
     }
 
+    public function createDraftWithLock(int $clinicId, int $patientId, ?int $examId, callable $create): int
+    {
+        return PatientWriteLock::run($this->db, $clinicId, $patientId,
+            function () use ($clinicId, $patientId, $examId, $create) {
+                if ($examId !== null && !$this->row('SELECT id FROM examinations
+                    WHERE clinic_id = ? AND patient_id = ? AND id = ? FOR UPDATE',
+                    [$clinicId, $patientId, $examId])) {
+                    return false;
+                }
+                // Hold baseline rows through snapshot capture, including concurrent resets.
+                $this->rows('SELECT id FROM odontograms WHERE clinic_id = ? AND patient_id = ?
+                    AND examination_id IS NULL ORDER BY id FOR UPDATE', [$clinicId, $patientId]);
+                return $create();
+            }
+        );
+    }
+
     public function updateDraftWithLock(int $clinicId, int $contractId, callable $mutateFn): void
     {
         $this->mutateDraft($clinicId, $contractId, $mutateFn, 'contract_update');

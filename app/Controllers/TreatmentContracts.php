@@ -153,20 +153,11 @@ class TreatmentContracts extends BaseController
         $total = ($manualTotal !== null && $manualTotal >= 0) ? $manualTotal : $calculatedTotal;
         $total = round($total, 2);
 
-        $db = $this->contractModel->db;
         try {
-            $contractId = \App\Services\PatientWriteLock::run($db, (int) $clinicId, (int) $patientId,
-                function () use ($db, $clinicId, $patientId, $exam, $currency, $total, $notes, $terms,
+            $contractId = $this->contractSigningService->createDraftWithLock(
+                (int) $clinicId, (int) $patientId, $exam['id'] ?? null,
+                function () use ($clinicId, $patientId, $exam, $currency, $total, $notes, $terms,
                     $paymentTerms, $durationPlan, $costDetails, $items, $odontogramSvg, $odontogramJson) {
-                    if ($exam && !$db->query('SELECT id FROM examinations
-                        WHERE clinic_id = ? AND patient_id = ? AND id = ? FOR UPDATE',
-                        [$clinicId, $patientId, $exam['id']])->getRowArray()) {
-                        return false;
-                    }
-                    // Hold the current baseline through snapshot capture, including concurrent resets.
-                    $db->query('SELECT id FROM odontograms WHERE clinic_id = ? AND patient_id = ?
-                        AND examination_id IS NULL ORDER BY id FOR UPDATE', [$clinicId, $patientId])->getResultArray();
-
                     $contractId = $this->contractModel->insert([
                         'patient_id' => $patientId,
                         'examination_id' => $exam['id'] ?? null,
@@ -226,7 +217,7 @@ class TreatmentContracts extends BaseController
             );
         } catch (\Throwable $error) {
             log_message('error', 'Contract creation failed: event=CONTRACT_CREATE_FAILED');
-            return redirect()->back()->withInput()->with('error', lang('DoctorScheduleSettings.saveFailed'));
+            return redirect()->back()->withInput()->with('error', lang('DoctorScheduleSettings.clinicalFailure'));
         }
 
         if ($returnTo) {

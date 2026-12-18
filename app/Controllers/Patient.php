@@ -1567,7 +1567,7 @@ class Patient extends BaseController
             log_message('error', 'Patient update failed: event=PATIENT_UPDATE_FAILED fields={fields}', [
                 'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
             ]);
-            return redirect()->back()->withInput()->with('error', 'Failed to update patient information. Please check your input and try again.');
+            return redirect()->back()->withInput()->with('error', lang('UI.patientSaveFailed'));
         }
     }
 
@@ -1598,9 +1598,13 @@ class Patient extends BaseController
                 }
             }
             if ($enabled && isset($post[$detail])) {
-                // Native form posts normalize line endings. Avoid rewriting stored evidence.
+                // Text inputs strip line breaks. Textareas submit CRLF even for LF storage.
                 $value = trim($post[$detail]);
-                if (str_replace("\r\n", "\n", $value) !== str_replace("\r\n", "\n", trim((string) $current[$detail]))) {
+                $stored = (string) $current[$detail];
+                $rendered = in_array($flag, ['alert_blood_thinners', 'alert_diabetes', 'alert_high_blood_pressure', 'alert_pregnant'], true)
+                    ? str_replace(["\r", "\n"], '', $stored)
+                    : str_replace(["\r\n", "\r"], "\n", $stored);
+                if (str_replace("\r\n", "\n", $value) !== trim($rendered)) {
                     $changes[$detail] = $value === '' ? null : $value;
                 }
             }

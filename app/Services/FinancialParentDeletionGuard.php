@@ -35,7 +35,7 @@ class FinancialParentDeletionGuard
     /**
      * Executes guarded deletion for a patient.
      * Takes clinic lock then target patient lock with clinic_id FOR UPDATE.
-     * Fails closed if the patient has direct finance records or linked clinical charge lines.
+     * Fails closed on any linked history or incomplete probe.
      * Rolls back all operations if any step fails or audit returns false.
      */
     public function deletePatient(int $clinicId, int $patientId, callable $operation): mixed
@@ -104,7 +104,7 @@ class FinancialParentDeletionGuard
     }
 
     /**
-     * Asserts that a patient can be physically deleted without violating financial history constraints.
+     * Reject physical removal of a patient with retained history.
      * Lock ordering: clinic row FOR UPDATE -> target patient FOR UPDATE -> first nonlocking financial-history probe.
      */
     public function assertPatientCanBeDeleted(int $clinicId, int $patientId): void
