@@ -1,6 +1,6 @@
 <?php
 
-/** Stable request-local metadata versioning for public assets, never private storage. */
+/** Stable request-local content versioning for public assets, never private storage. */
 function asset_version(string $relative): string
 {
     static $versions = [];
@@ -15,7 +15,7 @@ function asset_version(string $relative): string
         || !is_file($path) || !is_readable($path)) {
         return $versions[$relative] = 'missing';
     }
-    $mtime = filemtime($path);
-    $size = filesize($path);
-    return $versions[$relative] = ($mtime === false || $size === false) ? 'missing' : $mtime . '-' . $size;
+    // A file can disappear between the readability check and opening the stream.
+    $digest = @hash_file('sha256', $path);
+    return $versions[$relative] = $digest === false ? 'missing' : $digest;
 }

@@ -1,3 +1,4 @@
+<?php helper('asset'); ?>
 <!DOCTYPE html>
 <html lang="<?= esc($locale ?? 'en') ?>" dir="<?= !empty($is_rtl) ? 'rtl' : 'ltr' ?>">
 <head>
@@ -8,8 +9,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Arabic:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="<?= base_url('assets/css/tailwind.css') ?>?v=<?= time() ?>">
-    <link rel="stylesheet" href="<?= base_url('assets/vendor/fontawesome/css/all.min.css') ?>?v=<?= time() ?>">
+    <link rel="stylesheet" href="<?= base_url('assets/css/tailwind.css') ?>?v=<?= esc(asset_version('assets/css/tailwind.css'), 'attr') ?>">
+    <link rel="stylesheet" href="<?= base_url('assets/vendor/fontawesome/css/all.min.css') ?>?v=<?= esc(asset_version('assets/vendor/fontawesome/css/all.min.css'), 'attr') ?>">
     <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
     <?php if (!isset($disableDataTables) || !$disableDataTables): ?>
     <link rel="stylesheet" href="https://cdn.datatables.net/1.13.7/css/jquery.dataTables.min.css">
@@ -1238,8 +1239,8 @@
     </script>
 
     <?php if (isset($loadSelect2) && $loadSelect2): ?>
-    <script src="<?= base_url('assets/js/search-recovery.js') ?>?v=<?= time() ?>"></script>
-    <script src="<?= base_url('assets/js/select2-init.js') ?>?v=<?= time() ?>"></script>
+    <script src="<?= base_url('assets/js/search-recovery.js') ?>?v=<?= esc(asset_version('assets/js/search-recovery.js'), 'attr') ?>"></script>
+    <script src="<?= base_url('assets/js/select2-init.js') ?>?v=<?= esc(asset_version('assets/js/select2-init.js'), 'attr') ?>"></script>
     <?php endif; ?>
 </body>
 </html>

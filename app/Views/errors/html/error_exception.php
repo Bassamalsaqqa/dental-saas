@@ -2,6 +2,7 @@
 use CodeIgniter\HTTP\Header;
 use CodeIgniter\CodeIgniter;
 
+$errorAssetVersion = require __DIR__ . '/asset_version.php';
 $errorId = uniqid('error', true);
 ?>
 <!doctype html>
@@ -11,7 +12,7 @@ $errorId = uniqid('error', true);
     <meta name="robots" content="noindex">
 
     <title><?= esc($title) ?></title>
-    <link rel="stylesheet" href="<?= base_url('assets/css/tailwind.css') ?>">
+    <link rel="stylesheet" href="<?= base_url('assets/css/tailwind.css') ?>?v=<?= esc($errorAssetVersion('assets/css/tailwind.css'), 'attr') ?>">
 
     <script>
         <?= file_get_contents(__DIR__ . DIRECTORY_SEPARATOR . 'debug.js') ?>

@@ -1,6 +1,6 @@
 <?= $this->extend('layouts/kiosk') ?>
 <?= $this->section('content') ?>
-<?php $localeCode=$locale??'ar';$isArabic=str_starts_with($localeCode,'ar');$kk=static fn($key)=>esc(lang('Studio.kk'.$key));$hasAppointments=!empty($appointments);$hasPatients=!empty($patients);$hasContracts=!empty($has_draft);$hasConfirmable=false;foreach($appointments??[] as $appointment){if(!empty($appointment['can_confirm'])){$hasConfirmable=true;break;}}$primaryAction=$hasConfirmable?'checkin':($hasPatients?'details':($hasContracts?'contracts':'checkin'));$completionState=$completion??null;$logoPath=$settings['clinic_logo_path']??'';$logoSrc=$logoPath!==''?((str_starts_with($logoPath,'http://')||str_starts_with($logoPath,'https://'))?$logoPath:base_url(ltrim($logoPath,'/'))):''; ?>
+<?php helper('asset'); $localeCode=$locale??'ar';$isArabic=str_starts_with($localeCode,'ar');$kk=static fn($key)=>esc(lang('Studio.kk'.$key));$hasAppointments=!empty($appointments);$hasPatients=!empty($patients);$hasContracts=!empty($has_draft);$hasConfirmable=false;foreach($appointments??[] as $appointment){if(!empty($appointment['can_confirm'])){$hasConfirmable=true;break;}}$primaryAction=$hasConfirmable?'checkin':($hasPatients?'details':($hasContracts?'contracts':'checkin'));$completionState=$completion??null;$logoPath=$settings['clinic_logo_path']??'';$logoSrc=$logoPath!==''?((str_starts_with($logoPath,'http://')||str_starts_with($logoPath,'https://'))?$logoPath:base_url(ltrim($logoPath,'/'))):''; ?>
 <div id="kioskSessionRoot" data-remaining-ms="<?= isset($deadline) ? max(0, (int)(($deadline-microtime(true))*1000)) : '' ?>" data-pin-verified="<?= !empty($pin_verified)?'1':'0' ?>" data-reset-url="<?= esc(base_url('kiosk/'.$clinic['uuid'].'/check-in/reset')) ?>" data-timeout-ms="<?= \App\Controllers\Kiosk::PATIENT_IDLE_SECONDS * 1000 ?>" data-activity-url="<?= esc(base_url('kiosk/'.$clinic['uuid'].'/activity'),'attr') ?>" data-activity-key="<?= esc($activity_key??'','attr') ?>">
 <header class="kiosk-header">
 <div class="kiosk-clinic-brand">
@@ -731,6 +731,6 @@ if (kioskForm) {
     });
 }
 </script>
-<script src="<?= base_url('assets/js/studio-kiosk-access.js') ?>" defer>
+<script src="<?= base_url('assets/js/studio-kiosk-access.js') ?>?v=<?= esc(asset_version('assets/js/studio-kiosk-access.js'), 'attr') ?>" defer>
 </script>
 <?= $this->endSection() ?>
