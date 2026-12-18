@@ -2970,6 +2970,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->where('clinic_id', $this->clinic)
             ->orderBy('id')->get()->getResultArray(), ['finances','provider_payouts','provider_payout_payments']);
         $before = $snapshot();
+        if (str_starts_with($source, 'patient')) {
+            $initial = $this->withSession(session()->get())->get("/patient/$this->patient");
+            $initial->assertOK();
+            self::assertStringNotContainsString('Private terms', $initial->getBody());
+        }
         $post = ['source_modal'=>$source, 'transaction_type'=>$type] + $fields;
         $this->postFinance('/finance/store', $post)->assertRedirect();
         $state = $_SESSION;

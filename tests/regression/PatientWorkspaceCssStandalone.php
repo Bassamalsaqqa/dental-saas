@@ -40,9 +40,9 @@ foreach (['history_runtime','clinical_presentation_runtime','workspace_details']
 }
 // Subranges from fb3cfd97 exclude retired preview metrics, SVG loader and editor logic.
 $style = section($view, '    .patient-odontogram-mini-svg {', '</style>');
-$fdi = section($view, 'function getFDINumber(', '$isRtl = !empty($is_rtl);');
+$fdi = section($view, '$getFDINumber = static function (', '$isRtl = !empty($is_rtl);');
 check(hash('sha256', $style) === '0fa4535cc246b061015f27d73f2e8e349fbfd4da9e070a822b4d1a9c36891654', 'Mini chart style');
-check(hash('sha256', $fdi) === '4aeb2590dbf378ed092d4dd3fd8ca467d7c17057a16dec140404b6e6ae2ed8ba', 'FDI numbering');
+check(hash('sha256', $fdi) === '9cb8e86eb5c24587af72d2e5c18b6ca1f02afd853bc3a5f398e688b89b805f3a', 'FDI numbering');
 $mini = section($partials['history_runtime'], 'const patientMiniOdontogramData =', '    // Global variables for filtering');
 $full = section($partials['clinical_presentation_runtime'], '    // Odontogram functionality', '    function openToothModal(');
 $flags = ' | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT';

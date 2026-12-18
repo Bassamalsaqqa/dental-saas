@@ -609,17 +609,17 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     private function patientFixture(int $clinic): int
     {
         $this->db->table('patients')->insert(['clinic_id' => $clinic, 'patient_id' => bin2hex(random_bytes(9)),
-            'first_name' => 'Synthetic', 'last_name' => 'Patient', 'gender' => 'other',
+            'first_name' => 'Synthetic', 'last_name' => 'Patient' . bin2hex(random_bytes(5)), 'gender' => 'other',
             'status' => 'active', 'created_by' => $this->target]);
         return (int) $this->db->insertID();
     }
 
-    private function assertPatientAccess(array $snapshot, int $patient, ?string $denial = null): void
+    private function assertPatientAccess(array $snapshot, int $patient, ?string $denial = null, ?array $foreign = null): void
     {
         $row = fn() => $this->db->table('patients')->where('id', $patient)->get()->getRowArray();
         $before = $row();
         self::assertSame($snapshot['active_clinic_id'], (int) $before['clinic_id']);
-        foreach (['/app-api/v1/patients/'.$patient, '/api/search/patients'] as $path) {
+        foreach (['/app-api/v1/patients/'.$patient, '/api/search/patients?q=Synthetic'] as $path) {
             $reply = $this->withSession($snapshot)->withHeaders([])->get($path);
             $reply->assertStatus(match ($denial) {
                 null => 200, 'unauthenticated' => 401, default => 403,
@@ -632,18 +632,55 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 self::assertStringNotContainsString($before['patient_id'], $body);
             } elseif (str_starts_with($path, '/app-api/')) {
                 self::assertStringContainsString($before['patient_id'], $body);
+            } else {
+                self::assertSame([$patient], array_map('intval', array_column($json['results'], 'id')));
+                self::assertStringContainsString($before['last_name'], $json['results'][0]['text']);
             }
+            $this->assertPatientAbsent($foreign, $body);
         }
-        $web = $this->withSession($snapshot)->withHeaders([])->get('/patients');
-        if ($denial === null) {
+        foreach (['/patients', '/patient/'.$patient] as $path) {
+            $web = $this->withSession($snapshot)->withHeaders([])->get($path);
+            $body = (string) $web->response()->getBody();
+            $this->assertPatientAbsent($foreign, $body);
+            if ($denial !== null) {
+                $web->assertRedirectTo(site_url(match ($denial) {
+                    'unauthenticated' => 'auth/login', 'tenant_context_forbidden' => 'clinic/select', default => '/',
+                }));
+                $this->assertPatientAbsent($before, $body);
+                continue;
+            }
             $web->assertStatus(200);
-        } else {
-            $web->assertRedirectTo(site_url(match ($denial) {
-                'unauthenticated' => 'auth/login', 'tenant_context_forbidden' => 'clinic/select', default => '/',
-            }));
+            if ($path === '/patients') {
+                $dom = new \DOMDocument();
+                $dom->loadHTML($body, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+                $config = json_decode($dom->getElementById('directory-config')->textContent, true, 512, JSON_THROW_ON_ERROR);
+                self::assertSame(base_url('patient/get-data'), $config['url']);
+                $data = $this->withSession($snapshot)->withHeaders([])->get('/patient/get-data');
+                $data->assertStatus(200);
+                $payload = $data->response()->getBody();
+                $this->assertPatientAbsent($foreign, $payload);
+                $rows = json_decode($payload, true, 512, JSON_THROW_ON_ERROR)['data'];
+                self::assertSame([$patient], array_column($rows, 'id'));
+                self::assertSame($before['patient_id'], $rows[0]['patient_id']);
+                self::assertSame($before['first_name'].' '.$before['last_name'], $rows[0]['name']);
+            } else {
+                $locale = $snapshot['ui_locale'] ?? 'en';
+                $dir = $locale === 'ar' ? 'rtl' : 'ltr';
+                self::assertStringContainsString('<html lang="'.$locale.'" dir="'.$dir.'">', $body);
+                self::assertStringContainsString('<h1>'.esc($before['first_name'].' '.$before['last_name']).'</h1>', $body);
+                self::assertStringContainsString($before['patient_id'], $body);
+            }
         }
         self::assertSame($before, $row());
         $this->login();
+    }
+
+    private function assertPatientAbsent(?array $patient, string $body): void
+    {
+        if ($patient !== null) {
+            self::assertStringNotContainsString($patient['patient_id'], $body);
+            self::assertStringNotContainsString($patient['last_name'], $body);
+        }
     }
 
     public function testSignedInSharedMemberRoleAndDeparture(): void
@@ -659,18 +696,28 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $foreign = $this->membership($b, $this->target);
         $patient = $this->patientFixture($a);
         $control = $this->patientFixture($b);
-        $this->assertPatientAccess($local, $patient);
+        $local['ui_locale'] = 'en';
+        $other['ui_locale'] = 'ar';
+        $patients = fn() => $this->db->table('patients')->whereIn('id', [$patient, $control])
+            ->orderBy('id')->get()->getResultArray();
+        $original = $patients();
+        $checkBoth = function (?string $denial = null) use ($patients, $original, $foreign, $b, $local, $other, $patient, $control) {
+            self::assertSame($foreign, $this->membership($b, $this->target));
+            self::assertSame($original, $patients());
+            $this->assertPatientAccess($local, $patient, $denial, $original[1]);
+            $this->assertPatientAccess($other, $control, null, $original[0]);
+            self::assertSame($original, $patients());
+        };
+        $checkBoth();
         $this->withSession($local)->withHeaders([])->get('/api/v1/patients')->assertStatus(401);
         $this->login();
         $service = $this->service();
         self::assertTrue($service->replaceRole($a, $this->target, $restricted, $this->actor)['success']);
-        $this->assertPatientAccess($local, $patient, 'forbidden');
-        $this->assertPatientAccess($other, $control);
+        $checkBoth('forbidden');
         self::assertTrue($service->replaceRole($a, $this->target, $this->staffRole, $this->actor)['success']);
-        $this->assertPatientAccess($local, $patient);
+        $checkBoth();
         self::assertTrue($service->removeMembership($a, $this->target, $this->actor)['success']);
-        $this->assertPatientAccess($local, $patient, 'tenant_context_forbidden');
-        $this->assertPatientAccess($other, $control);
+        $checkBoth('tenant_context_forbidden');
         self::assertSame($foreign, $this->membership($b, $this->target));
     }
 

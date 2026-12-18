@@ -6,7 +6,7 @@ if (!$canViewFinance) {
     $finances = $finance_settlements = $money_trail = [];
 }
 // Function to convert Universal numbering to FDI numbering
-function getFDINumber($universalNumber) {
+$getFDINumber = static function ($universalNumber) {
     $fdiMap = [
         // Upper Right (1-8) -> FDI 11-18
         1 => '11', 2 => '12', 3 => '13', 4 => '14', 5 => '15', 6 => '16', 7 => '17', 8 => '18',
@@ -19,7 +19,7 @@ function getFDINumber($universalNumber) {
     ];
     
     return $fdiMap[$universalNumber] ?? $universalNumber;
-}
+};
 
 $isRtl = !empty($is_rtl);
 $workspaceSummary = $workspace_history['summary'];
