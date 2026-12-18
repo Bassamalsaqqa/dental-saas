@@ -181,3 +181,17 @@ def check(directory, env, operator):
             assert 'CurrentCharlie' not in body and 'CurrentDelta' not in body
         assert (label or 'Outside Provider') in detail, i
         assert '<td>'+(label or 'Provider')+'</td>' in trail, i
+
+    isolate.identity(isolate.db_port)
+    result = subprocess.run(['php', Path(__file__).with_name('allocations.php')], cwd=isolate.repo,
+                            env=dict(env, PROVIDER_DB_PID=env['PERF_PID']), timeout=30, capture_output=True)
+    assert result.returncode == 0, re.findall(rb'(?:Parity failure at |allocations.php[:(]|allocations.php on line )(\d+)',
+                                              result.stdout+result.stderr)
+    invoice, expected = json.loads(result.stdout, object_pairs_hook=collect.unique)
+    (directory/'inspect-batch').touch(exist_ok=False)
+    detail = read(operator, '/finance/'+str(invoice))
+    assert 'CurrentCharlie' not in detail and 'CurrentDelta' not in detail
+    for i, label in enumerate(['Partner00000 CurrentAlpha','Partner00001 CurrentBravo','LineSnapshot2','LineSnapshot3']):
+        line = detail.split(f'ParityLine{i}</div>', 1)[1].split('</tr>', 1)[0]
+        assert f'>{label}</td>' in line and '25.00' in line
+    assert json.loads((directory/'batch').read_bytes(), object_pairs_hook=collect.unique) == expected

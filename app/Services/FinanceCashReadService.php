@@ -279,7 +279,7 @@ final class FinanceCashReadService
             ->join('provider_payouts pp', 'pp.id = ppp.provider_payout_id AND pp.clinic_id = ppp.clinic_id', 'inner')
             ->join('finances f', 'f.id = pp.finance_id AND f.clinic_id = pp.clinic_id', 'left')
             ->join('patients p', 'p.id = pp.patient_id AND p.clinic_id = pp.clinic_id', 'left')
-            ->join('users u', 'u.id = pp.provider_user_id', 'left')
+            ->join('users u', \App\Models\ProviderPayoutModel::CLINIC_PROVIDER_JOIN, 'left', false)
             ->where('ppp.clinic_id', $clinicId);
         if ($kind === 'provider') {
             $payoutPaymentRowsBuilder->where('pp.provider_user_id', $accountId);

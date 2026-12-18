@@ -67,7 +67,10 @@ class ClinicalChargeLineService
             ->join('patients', 'patients.id = clinical_charge_lines.patient_id AND patients.clinic_id = clinical_charge_lines.clinic_id', 'left')
             ->join('examinations', 'examinations.id = clinical_charge_lines.examination_id AND examinations.clinic_id = clinical_charge_lines.clinic_id', 'left')
             ->join('treatments', 'treatments.id = clinical_charge_lines.treatment_id AND treatments.clinic_id = clinical_charge_lines.clinic_id', 'left')
-            ->join('users', 'users.id = clinical_charge_lines.provider_user_id', 'left')
+            ->join('users', 'users.id = clinical_charge_lines.provider_user_id AND EXISTS (
+                SELECT 1 FROM clinic_users cu
+                WHERE cu.clinic_id = clinical_charge_lines.clinic_id AND cu.user_id = users.id
+            )', 'left', false)
             ->where('clinical_charge_lines.clinic_id', $clinicId)
             ->where('clinical_charge_lines.finance_id', $financeId)
             ->orderBy('clinical_charge_lines.service_date', 'ASC')
