@@ -928,7 +928,7 @@ class Patient extends BaseController
         $canCreateFinance = has_permission('finance', 'create');
         $canCreateTreatment = has_permission('treatments', 'create');
         $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb, $canViewFinance);
-        $historyPages = []; $historyRows = [];
+        $historyPages = [];
         try {
             foreach (['timeline' => null, 'examinations' => 'examination', 'appointments' => 'appointment', 'treatments' => 'treatment'] as $section => $type) {
                 $historyPages[$section] = $historyService->keys(
@@ -937,8 +937,8 @@ class Patient extends BaseController
                     $contractsEnabled, $attachmentsEnabled,
                     $this->getAttachmentCategoryOptions()['Dental Imaging'] ?? [], $type
                 );
-                $historyRows[$section] = $historyService->clinicalRows((int) $clinicId, (int) $id, $historyPages[$section]['items']);
             }
+            $historyRows = $historyService->workspaceRows((int) $clinicId, (int) $id, $historyPages);
         } catch (\InvalidArgumentException $e) {
             return $this->response->setStatusCode(400)->setBody('Invalid history selection.');
         }

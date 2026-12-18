@@ -180,6 +180,49 @@ final class PatientWorkspaceHistoryService
         return $result;
     }
 
+    /** Share identical detail projections only within this workspace read. */
+    public function workspaceRows(int $clinicId, int $patientId, array $pages): array
+    {
+        $types = ['examination' => 'examinations', 'appointment' => 'appointments', 'treatment' => 'treatments'];
+        $empty = array_fill_keys(array_values($types), []);
+        $slices = [];
+        $unique = $empty;
+        foreach ($pages as $section => $page) {
+            if ($clinicId <= 0 || $patientId <= 0 || count($page['items']) > 100
+                || ($section !== 'timeline' && !isset($empty[$section]))) {
+                throw new \InvalidArgumentException('Invalid workspace page.');
+            }
+            $slices[$section] = $empty;
+            foreach ($page['items'] as $key) {
+                $table = $types[$key['event_type']] ?? null;
+                if ($table === null) {
+                    continue;
+                }
+                if (!is_int($key['id'] ?? null) || $key['id'] <= 0) {
+                    throw new \InvalidArgumentException('Invalid history key.');
+                }
+                $unique[$table][$key['id']] = $key;
+                $slices[$section][$table][] = $key['id'];
+            }
+        }
+        foreach ($unique as $table => $keys) {
+            $rows = [];
+            foreach (array_chunk($keys, 100) as $batch) {
+                $details = $this->clinicalRows($clinicId, $patientId, $batch);
+                $rows += array_column($details[$table], null, 'id');
+            }
+            foreach ($slices as $section => $slice) {
+                $slices[$section][$table] = [];
+                foreach ($slice[$table] as $id) {
+                    if (isset($rows[$id])) {
+                        $slices[$section][$table][] = $rows[$id];
+                    }
+                }
+            }
+        }
+        return $slices;
+    }
+
     /** Complete overview summaries do not depend on the currently visible history page. */
     public function summary(int $clinicId, int $patientId, string $clinicToday, ?string $clinicNowTime = null): array
     {
