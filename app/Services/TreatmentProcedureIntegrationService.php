@@ -174,7 +174,19 @@ final class TreatmentProcedureIntegrationService
             throw new DomainException('Clinic, treatment, and actor are required.');
         }
 
-        $procedure = $this->getForTreatment($clinicId, $treatmentId);
+        return ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $treatmentId, $actorId) {
+            $table = $this->db->escapeIdentifiers($this->db->prefixTable('clinical_procedures'));
+            $rows = $this->db->query("SELECT * FROM $table WHERE clinic_id=? AND treatment_id=? LIMIT 2 FOR UPDATE NOWAIT",
+                [$clinicId, $treatmentId])->getResultArray();
+            if (count($rows) > 1) {
+                throw new DomainException('Ambiguous treatment procedure.');
+            }
+            return $this->completeLockedProcedure($clinicId, $actorId, $rows[0] ?? null);
+        });
+    }
+
+    private function completeLockedProcedure(int $clinicId, int $actorId, ?array $procedure): ?array
+    {
         if (!$procedure) {
             return null;
         }

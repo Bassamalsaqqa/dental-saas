@@ -39,7 +39,7 @@ class Treatment extends BaseController
         $this->treatmentModel = new TreatmentModel($this->db);
         $this->patientModel = new PatientModel();
         $this->inventoryModel = new InventoryModel();
-        $this->activityLogger = new ActivityLogger();
+        $this->activityLogger = new ActivityLogger(new \App\Models\ActivityLogModel($this->db));
         $this->storageService = new StorageService();
         $this->chargeLineService = new ClinicalChargeLineService(new \App\Models\ClinicalChargeLineModel($this->db));
         $this->treatmentProcedureService = new TreatmentProcedureIntegrationService($this->db);
@@ -700,21 +700,7 @@ class Treatment extends BaseController
 
         try {
             ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $treatmentData, $currentUserId, $id, $treatment) {
-                ClinicalWriteTransaction::lockParents(
-                    $this->db, (int) $clinicId, $treatmentData['patient_id'],
-                    $treatment['examination_id'], (int) $treatment['patient_id']
-                );
-                $lockedQuery = $this->db->query(
-                    'SELECT id, patient_id, examination_id, treatment_type, treating_user_id FROM ' . $this->db->escapeIdentifiers($this->db->prefixTable('treatments'))
-                    . ' WHERE clinic_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE NOWAIT', [(int) $clinicId, (int) $id]
-                );
-                $lockedTreatment = $lockedQuery === false ? null : $lockedQuery->getRowArray();
-                if (!$lockedTreatment || (int) $lockedTreatment['patient_id'] !== (int) $treatment['patient_id']
-                    || (int) ($lockedTreatment['examination_id'] ?? 0) !== (int) ($treatment['examination_id'] ?? 0)
-                    || (int) $lockedTreatment['treating_user_id'] !== (int) $treatment['treating_user_id']
-                    || $lockedTreatment['treatment_type'] !== $treatment['treatment_type']) {
-                    throw new RuntimeException('Treatment changed or is busy. Refresh and retry.');
-                }
+                $lockedTreatment = $this->lockTreatment((int) $clinicId, (int) $id, $treatment, $treatmentData['patient_id']);
                 if ((int) $lockedTreatment['patient_id'] !== (int) $treatmentData['patient_id']) {
                     $this->appointmentContextService->assertTreatmentPatientChange((int) $clinicId, (int) $id);
                 }
@@ -836,6 +822,27 @@ class Treatment extends BaseController
         }
     }
 
+    private function lockTreatment(int $clinicId, int $id, array $treatment, mixed $patient): array
+    {
+        ClinicalWriteTransaction::lockParents(
+            $this->db, (int) $clinicId, $patient,
+            $treatment['examination_id'], (int) $treatment['patient_id']
+        );
+        $lockedQuery = $this->db->query(
+            'SELECT id, patient_id, examination_id, treatment_type, treating_user_id, status FROM ' . $this->db->escapeIdentifiers($this->db->prefixTable('treatments'))
+            . ' WHERE clinic_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE NOWAIT', [(int) $clinicId, (int) $id]
+        );
+        $lockedTreatment = $lockedQuery === false ? null : $lockedQuery->getRowArray();
+        if (!$lockedTreatment || (int) $lockedTreatment['patient_id'] !== (int) $treatment['patient_id']
+            || (int) ($lockedTreatment['examination_id'] ?? 0) !== (int) ($treatment['examination_id'] ?? 0)
+            || (int) $lockedTreatment['treating_user_id'] !== (int) $treatment['treating_user_id']
+            || $lockedTreatment['status'] !== $treatment['status']
+            || $lockedTreatment['treatment_type'] !== $treatment['treatment_type']) {
+            throw new RuntimeException('Treatment changed or is busy. Refresh and retry.');
+        }
+        return $lockedTreatment;
+    }
+
     public function complete($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -862,26 +869,37 @@ class Treatment extends BaseController
             return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'Authenticated user context is required.']);
         }
 
-        $this->db->transBegin();
         try {
-            $this->treatmentProcedureService->completeForTreatment((int) $clinicId, (int) $id, $currentUserId);
-            if (!$this->treatmentModel->update($id, $updateData) || !$this->db->transStatus()) {
-                throw new RuntimeException('Failed to complete treatment');
-            }
-            $this->db->transCommit();
+            ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $id, $currentUserId, $treatment, $updateData) {
+                $locked = $this->lockTreatment((int) $clinicId, (int) $id, $treatment, $treatment['patient_id']);
+                $procedure = $this->treatmentProcedureService->completeForTreatment((int) $clinicId, (int) $id, $currentUserId);
+                if ($procedure && ((int) $procedure['patient_id'] !== (int) $locked['patient_id']
+                    || (int) $procedure['treatment_id'] !== (int) $id || $procedure['status'] !== 'completed')) {
+                    throw new RuntimeException('Treatment procedure mismatch.');
+                }
+                if (!$this->treatmentModel->update($id, $updateData)) {
+                    throw new RuntimeException('Treatment update failed.');
+                }
+                $saved = $this->treatmentModel->where('clinic_id', $clinicId)->find($id);
+                if (!$saved || $saved['status'] !== 'completed' || $saved['end_date'] !== $updateData['end_date']
+                    || $saved['completion_date'] !== $updateData['completion_date']) {
+                    throw new RuntimeException('Treatment completion readback failed.');
+                }
+                $patient = $this->patientModel->where('clinic_id', $clinicId)->find($locked['patient_id']);
+                $patientName = $patient['first_name'] . ' ' . $patient['last_name'];
+                if (!$this->activityLogger->logTreatmentActivity('complete', $id,
+                    "Treatment completed for {$patientName} - {$locked['treatment_type']}")) {
+                    throw new RuntimeException('Treatment activity failed.');
+                }
+            }, true);
         } catch (Throwable $e) {
-            $this->db->transRollback();
-            log_message('error', 'Treatment completion workflow failed: ' . $e->getMessage());
-            return $this->response->setStatusCode(422)->setJSON(['success' => false, 'message' => $e->getMessage()]);
+            $uncertain = $e instanceof \App\Services\PatientWriteUnconfirmed;
+            log_message('error', 'Treatment completion failed: {exception}', ['exception'=>get_class($e)]);
+            return $this->response->setStatusCode($uncertain ? 503 : 422)->setJSON([
+                'success'=>false, 'unconfirmed'=>$uncertain,
+                'message'=>lang($uncertain ? 'Treatment.completionUnconfirmed' : 'Treatment.completionFailed'),
+            ]);
         }
-
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($treatment['patient_id']);
-        $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
-        $this->activityLogger->logTreatmentActivity(
-            'complete',
-            $id,
-            "Treatment completed for {$patientName} - {$treatment['treatment_type']}"
-        );
 
         return $this->response->setJSON(['success' => true, 'message' => 'Treatment marked as completed']);
     }

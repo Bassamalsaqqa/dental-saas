@@ -3145,6 +3145,79 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($second, (int) $probe->table('treatments')->where('id',$clean)->get()->getRow('patient_id'));
     }
 
+    public function testCompletionOwnsTransitionsAndActivity(): void
+    {
+        $db = $this->db;
+        $probe = \Config\Database::connect('tests',false);
+        $activity = fn() => $probe->table('activity_logs')->where(['clinic_id'=>$this->clinic,'entity_type'=>'treatment','action'=>'complete'])->countAllResults();
+        $create = function () use ($db) {
+            $id = $this->legacyTreatment();
+            $row = $db->table('treatments')->where('id',$id)->get()->getRowArray();
+            (new \App\Services\TreatmentProcedureIntegrationService($db))->createForTreatment($this->clinic,$row,'planned',$this->actor);
+            return $id;
+        };
+        $id = $create();
+        $path = "/treatment/$id/complete";
+        $before = $this->stockEvidence($probe);
+        $this->postFinance($path, [])->assertStatus(403);
+        self::assertSame($before, $this->stockEvidence($probe));
+        $this->grantClinicalEdit();
+        $fault = function (int $id, bool $begin) use ($db) {
+            $proxy = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+            $proxy->method('__get')->willReturnCallback(fn($key) => $db->$key);
+            foreach (['transStatus','transRollback','query','escapeIdentifiers','prefixTable'] as $method) {
+                $proxy->method($method)->willReturnCallback(fn(...$args) => $db->$method(...$args));
+            }
+            $proxy->expects(self::once())->method('transBegin')->willReturnCallback(fn() => $begin && $db->transBegin());
+            $proxy->expects($begin ? self::once() : self::never())->method('transCommit')->willReturnCallback(function () use ($db) {
+                self::assertTrue($db->transCommit());
+                return false;
+            });
+            $controller = new \App\Controllers\Treatment();
+            $controller->initController(service('request'),service('response',null,false),service('logger'));
+            (new \ReflectionProperty($controller,'db'))->setValue($controller,$proxy);
+            return $controller->complete($id);
+        };
+        self::assertSame(422,$fault($id,false)->getStatusCode());
+        self::assertSame($before,$this->stockEvidence($probe));
+        $hit = false;
+        $listener = static function ($query) use (&$hit) {
+            if (preg_match('/^INSERT INTO activity_logs /i',str_replace(chr(96),'',(string)$query))) {
+                $hit = true;
+                throw new \RuntimeException('Late activity fault');
+            }
+        };
+        \CodeIgniter\Events\Events::on('DBQuery',$listener);
+        try {
+            $this->postFinance($path, [])->assertStatus(422);
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery',$listener);
+        }
+        self::assertTrue($hit);
+        self::assertSame(0,$activity());
+        self::assertSame($before,$this->stockEvidence($probe));
+        $this->postFinance($path, [])->assertOK();
+        $saved = $this->stockEvidence($probe);
+        self::assertSame('completed',$saved['treatments'][0]['status']);
+        self::assertSame('completed',$saved['clinical_procedures'][0]['status']);
+        self::assertCount(4,$saved['clinical_procedure_status_history']);
+        self::assertSame(1,$activity());
+        foreach (['en','ar'] as $index=>$locale) {
+            $id = $create();
+            $this->login($locale);
+            service('language')->setLocale($locale);
+            $response = $fault($id,true);
+            self::assertSame(503,$response->getStatusCode());
+            $body = json_decode($response->getBody(),true);
+            self::assertTrue($body['unconfirmed']);
+            self::assertSame(lang('Treatment.completionUnconfirmed', [], $locale),$body['message']);
+            self::assertSame($index+2,$activity());
+            $saved = $this->stockEvidence($probe);
+            self::assertSame('completed',$saved['treatments'][$index+1]['status']);
+            self::assertCount(4*($index+2),$saved['clinical_procedure_status_history']);
+        }
+    }
+
     private function stockEvidence($probe): array
     {
         $evidence = [];

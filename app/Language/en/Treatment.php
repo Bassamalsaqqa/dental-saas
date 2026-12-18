@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'completionFailed' => 'Could not complete treatment. Refresh the patient record to check its status.',
+    'completionUnconfirmed' => 'Completion could not be confirmed. Check the patient record and procedure history before trying again.',
     'patientLinked' => 'This treatment has an invoice or recorded stock usage. Keep it with the original patient.',
     'end_date' => 'End date',
     'created' => 'Treatment saved.',
