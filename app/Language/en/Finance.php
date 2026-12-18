@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'providerPaymentDateInvalid' => 'Enter a valid provider payment date.',
     'providerCleared' => 'The patient or transaction type changed. Provider shares and payments were cleared. Review the transaction before saving.',
     'providerRecovery' => 'Provider shares could not be restored. Enable JavaScript and submit again to retry. Review all shares before saving.',
     'previousProvider' => 'Previously recorded #{0}',

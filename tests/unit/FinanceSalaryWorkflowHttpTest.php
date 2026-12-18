@@ -2764,6 +2764,35 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
 
     #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
     #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testProviderCreateRecoveryRequiresIntentionalPayment(): void
+    {
+        $post = ['patient_id'=>(string) $this->patient, 'transaction_type'=>'payment', 'source_modal'=>'finance_create',
+            'amount_original'=>'100', 'currency'=>'ILS', 'exchange_rate'=>'1', 'payment_method'=>'cash', 'service_type'=>'treatment',
+            'provider_split_enabled'=>'1', 'provider_type'=>['guest'], 'provider_name_snapshot'=>['First'],
+            'provider_split_mode'=>['fixed'], 'provider_split_value'=>['12'], 'provider_mark_paid_now'=>['1'],
+            'provider_paid_amount'=>['4'], 'provider_paid_method'=>['card']];
+        $this->setting('date_format', 'd/m/Y');
+        $reader = \Config\Database::connect('tests', false);
+        $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->where('clinic_id', $this->clinic)
+            ->orderBy('id')->get()->getResultArray(), ['finances','provider_payouts','provider_payout_payments','activity_logs']);
+        $before = $snapshot();
+        foreach ([['provider_paid_amount'=>['']], ['provider_paid_date'=>['']], ['provider_paid_date'=>['2026-02-29']],
+            ['provider_paid_date'=>['31/04/2026']], ['provider_paid_date'=>['today']]] as $invalid) {
+            $this->postFinance('/finance/store', $invalid + $post)->assertRedirect();
+            self::assertSame($before, $snapshot());
+            self::assertSame($invalid, array_intersect_key(session('finance_create_providers')['fields'], $invalid));
+        }
+        foreach ([['provider_paid_date'=>['29/2/2028']], ['provider_paid_date'=>['2028-02-29']], []] as $valid) {
+            $this->postFinance('/finance/store', $valid + $post)->assertRedirect();
+            $after = $snapshot();
+            self::assertCount(count($before[2])+1, $after[2], (string) session('error'));
+            self::assertSame($valid ? '2028-02-29' : date('Y-m-d'), end($after[2])['paid_date']);
+            $before = $after;
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
     public function testProviderCreateRecoveryRejectsInterruptedRows(): void
     {
         $post = ['patient_id'=>(string) $this->patient, 'transaction_type'=>'payment', 'source_modal'=>'finance_create',

@@ -668,6 +668,23 @@ class Finance extends BaseController
         return array_key_exists($index, $values) ? $values[$index] : $default;
     }
 
+    private function providerPaymentDate(string $value): string
+    {
+        $value = trim($value);
+        if (preg_match('~^(\d{4})-(\d{2})-(\d{2})$~D', $value, $parts)
+            && checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+            return $value;
+        }
+        if (preg_match('~^\d{1,2}/\d{1,2}/\d{4}$~D', $value)
+            && in_array($this->getClinicDateFormat(), ['d/m/Y', 'm/d/Y'], true)) {
+            $date = $this->normalizeDateOnly($value);
+            if ($date !== null) {
+                return $date;
+            }
+        }
+        throw new \DomainException(lang('Finance.providerPaymentDateInvalid'));
+    }
+
     private function normalizeProviderSplitPayloads(int $clinicId, float $grossAmount): array
     {
         $enabled = filter_var($this->request->getPost('provider_split_enabled'), FILTER_VALIDATE_BOOLEAN);
@@ -755,7 +772,7 @@ class Finance extends BaseController
                         $providerPaymentMethod = 'cash';
                     }
                     $postedDate = $this->requestArrayValue('provider_paid_date', $index, null);
-                    $providerPaidDate = (string) ($this->normalizeDateOnly($postedDate) ?: date('Y-m-d'));
+                    $providerPaidDate = $postedDate === null ? date('Y-m-d') : $this->providerPaymentDate((string) $postedDate);
                 }
             }
 

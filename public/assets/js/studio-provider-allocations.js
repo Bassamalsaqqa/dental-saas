@@ -139,11 +139,6 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
 
         const splitValueInput = row.querySelector('.provider-split-value');
         if (splitValueInput) splitValueInput.required = splitToggle.checked;
-        const paidAmountInput = row.querySelector('.provider-paid-amount');
-        const share = computeRowShare(row);
-        if (active && paidAmountInput && String(paidAmountInput.value || '').trim() === '') {
-            paidAmountInput.value = share.toFixed(2);
-        }
     };
 
     const computeRowShare = (row) => {
@@ -202,11 +197,15 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
         }
         row.querySelector('.provider-split-mode')?.addEventListener('change', updateSummary);
         row.querySelector('.provider-split-value')?.addEventListener('input', updateSummary);
-        row.querySelector('.provider-paid-toggle')?.addEventListener('change', () => {
-            const amountInput = row.querySelector('.provider-paid-amount');
-            if (row.querySelector('.provider-paid-toggle')?.checked && amountInput && String(amountInput.value || '').trim() === '') {
-                amountInput.value = computeRowShare(row).toFixed(2);
+        const pay = row.querySelector('.provider-paid-toggle');
+        const amount = row.querySelector('.provider-paid-amount');
+        let untouched = !pay.checked && !amount.value;
+        amount.addEventListener('input', () => { untouched = false; });
+        pay.addEventListener('change', () => {
+            if (pay.checked && untouched && !amount.value) {
+                amount.value = computeRowShare(row).toFixed(2);
             }
+            untouched = false;
             updateRowState(row);
         });
         row.querySelector('.provider-remove-row')?.addEventListener('click', () => {
@@ -247,9 +246,9 @@ window.initStudioProviderAllocations=(root=document)=>{root.querySelectorAll('[d
             provider_split_mode: ['percent', 'fixed'].includes(row.split_mode) ? row.split_mode : 'percent',
             provider_split_value: row.split_value ?? '',
             provider_split_notes: row.notes || '',
-            provider_paid_amount: row.provider_paid_amount || '',
+            provider_paid_amount: row.provider_paid_amount ?? '',
             provider_paid_method: ['cash', 'card', 'bank_transfer', 'check', 'other'].includes(row.provider_paid_method) ? row.provider_paid_method : 'cash',
-            provider_paid_date: row.provider_paid_date || section.dataset.providerDate,
+            provider_paid_date: row.provider_paid_date ?? section.dataset.providerDate,
         };
         Object.entries(values).forEach(([name, value]) => {
             const field = element.querySelector(`[name="${name}[]"]`);
