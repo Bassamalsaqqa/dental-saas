@@ -145,7 +145,7 @@ class PermissionSyncService
                 continue;
             }
             try {
-                if ($this->permissionModel->createIfNotExists($module, $action, $name, $name, $module, $system)) {
+                if ($this->permissionModel->createForSync($module, $action, $name, $system)) {
                     $count++;
                     continue;
                 }

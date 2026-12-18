@@ -155,21 +155,44 @@ class PermissionModel extends Model
      */
     public function createIfNotExists($module, $action, $name, $description = '', $category = 'general', $isSystem = 0)
     {
-        if (!$this->exists($module, $action)) {
-            $sortOrder = $this->getSortOrder($module, $action);
-            
-            return $this->insert([
-                'module' => $module,
-                'action' => $action,
-                'name' => $name,
-                'description' => $description,
-                'category' => $category,
-                'is_system' => $isSystem,
-                'sort_order' => $sortOrder
-            ]);
+        if ($this->exists($module, $action)) {
+            return false;
         }
-        
+
+        return $this->insertPermission($module, $action, $name, $description, $category, $isSystem);
+    }
+
+    // Sync must distinguish a competing row from a failed insert. Only the
+    // former (or a duplicate key) can proceed to exact identifier verification.
+    public function createForSync(string $module, string $action, string $name, int $system): bool
+    {
+        if ($this->exists($module, $action)) {
+            return false;
+        }
+
+        if ($this->insertPermission($module, $action, $name, $name, $module, $system)) {
+            return true;
+        }
+
+        $code = (int) ($this->db->error()['code'] ?? 0);
+        if ($code !== 1062) {
+            throw new \RuntimeException("Could not create permission {$module}.{$action}.", $code);
+        }
+
         return false;
+    }
+
+    private function insertPermission($module, $action, $name, $description, $category, $isSystem)
+    {
+        return $this->insert([
+            'module' => $module,
+            'action' => $action,
+            'name' => $name,
+            'description' => $description,
+            'category' => $category,
+            'is_system' => $isSystem,
+            'sort_order' => $this->getSortOrder($module, $action),
+        ]);
     }
 
     /**

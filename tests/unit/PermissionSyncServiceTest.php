@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit;
 
+use App\Models\PermissionModel;
 use App\Models\RoleModel;
 use App\Services\PermissionSyncService;
 use CodeIgniter\Database\Exceptions\DatabaseException;
@@ -11,6 +12,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/../../app/Config/Permissions.php';
+require_once __DIR__ . '/../../app/Models/PermissionModel.php';
 require_once __DIR__ . '/../../app/Models/RoleModel.php';
 require_once __DIR__ . '/../../app/Services/PermissionSyncService.php';
 
@@ -61,10 +63,12 @@ final class PermissionSyncServiceTest extends TestCase
 
     public function testConcurrentPermissionIsExistingOnlyOnExactReread(): void
     {
-        foreach (['existing','duplicate'] as $mode) {
+        foreach (['existing','duplicate','falseDuplicate'] as $mode) {
             $this->permissions->race = $mode;
             self::assertSame(0,$this->service->syncModulePermissions($mode,['view'=>'View']));
             self::assertSame('view',$this->permissions->rows[$mode.'.view']['action']);
+            self::assertSame(1, $this->permissions->rereads);
+            $this->permissions->rereads = 0;
         }
         $this->permissions->race = '';
         self::assertSame(1,$this->service->syncModulePermissions('new',['view'=>'View']));
@@ -84,6 +88,27 @@ final class PermissionSyncServiceTest extends TestCase
         $this->expectException(DatabaseException::class);
         $this->expectExceptionCode(1205);
         $this->service->syncModulePermissions('example',['view'=>'View']);
+    }
+
+    public function testFalseTimeoutCannotBeConfirmedByCompetingRow(): void
+    {
+        $this->permissions->race = 'falseTimeout';
+        try {
+            $this->service->syncModulePermissions('example', ['view'=>'View']);
+            self::fail('Timeout was treated as a competing insert');
+        } catch (\RuntimeException $error) {
+            self::assertSame(1205, $error->getCode());
+            self::assertSame('view', $this->permissions->rows['example.view']['action']);
+            self::assertSame(0, $this->permissions->rereads);
+        }
+    }
+
+    public function testLegacyCreationKeepsFalseOnExistingOrFailedInsert(): void
+    {
+        $this->permissions->race = 'falseTimeout';
+        self::assertFalse($this->permissions->createIfNotExists('example', 'view', 'View'));
+        $this->permissions->race = '';
+        self::assertFalse($this->permissions->createIfNotExists('example', 'view', 'View'));
     }
 
     public function testTenantSlugCollisionStopsInitializationWithoutChangingTenant(): void
@@ -162,19 +187,43 @@ final class PermissionSyncServiceTest extends TestCase
     }
 }
 
-final class MemoryPermissions
+final class MemoryPermissions extends PermissionModel
 {
     public array $rows = [];
     public bool $fail = false;
     public string $race = '';
 
-    public function exists($module, $action) { return isset($this->rows["$module.$action"]); }
-    public function getByModuleAction($module, $action) { return $this->rows["$module.$action"] ?? null; }
-    public function getSystemPermissions() { return array_values($this->rows); }
-    public function findAll() { return [...$this->getSystemPermissions(), ['id'=>9999]]; }
+    public int $rereads = 0;
+    private int $checks = 0;
 
-    public function createIfNotExists($module, $action, ...$rest)
+    public function __construct() { $this->db = $this; }
+
+    public function error(): array
     {
+        return ['code' => $this->race === 'falseDuplicate' ? 1062 : 1205];
+    }
+
+    public function exists($module, $action)
+    {
+        if (++$this->checks === 2 && $this->race === 'existing') {
+            $this->rows["$module.$action"] = compact('module', 'action') + ['id'=>1];
+        }
+        return isset($this->rows["$module.$action"]);
+    }
+
+    public function getByModuleAction($module, $action)
+    {
+        $this->rereads++;
+        return $this->rows["$module.$action"] ?? null;
+    }
+
+    public function getSystemPermissions() { return array_values($this->rows); }
+    public function findAll(?int $limit = null, int $offset = 0) { return [...$this->getSystemPermissions(), ['id'=>9999]]; }
+
+    public function insert($row = null, bool $returnID = true)
+    {
+        $module = $row['module'];
+        $action = $row['action'];
         if ($this->fail) {
             return false;
         }
@@ -184,7 +233,8 @@ final class MemoryPermissions
             $this->rows["$module.$action"]['action'] = strtoupper($action);
         }
         return match ($this->race) {
-            'existing', 'mismatch' => false,
+            'falseDuplicate', 'falseTimeout' => false,
+            'mismatch' => throw new DatabaseException('Duplicate', 1062),
             'duplicate' => throw new DatabaseException('Duplicate',1062),
             'timeout' => throw new DatabaseException('Timeout',1205),
             default => $id,
