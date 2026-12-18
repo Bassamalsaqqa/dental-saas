@@ -93,6 +93,13 @@ foreach (['en','ar'] as $locale) {
     check($xp->query('//form[contains(@action,"apply-schedule-impact")]')->length===0,'Current report never applies changes');
     check($xp->query('//form[contains(@action,"preview-schedule-impact")]')->length===1,'Current report can start explicit review');
     check(!str_contains($recheck,'OUTSIDE_CLINIC_HOURS') && !preg_match('/\?{2,}/',$recheck),'Readable current report');
+    foreach (['clinic_hours'=>'DoctorScheduleSettings.clinicHours', 'provider_profile'=>'DoctorScheduleSettings.doctorAvailability',
+        'room_retirement'=>'ClinicRooms.retirement'] as $type=>$key) {
+        $audit=['target_type'=>$type,'target_id'=>$type==='clinic_hours'?null:4];
+        $history=dom(view('settings/schedule_impact_report',['latest_audit'=>$audit]+$data));
+        $actual=trim($history->evaluate('string(//dl[@class="settings-summary"]/div[last()]/dd)'));
+        check($actual===lang($key).($audit['target_id']?' #4':''),'Audit label '.$type.' in '.$locale);
+    }
     $canEdit=false;
     check(dom(view('settings/schedule_impact_report',$data))->query('//form')->length===0,'Read-only recheck');
     $canEdit=true;

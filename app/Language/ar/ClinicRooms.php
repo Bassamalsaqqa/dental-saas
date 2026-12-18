@@ -1,6 +1,7 @@
 <?php
 return [
     'unavailableReason' => 'غرفة العلاج غير متاحة أو متوقفة.',
+    'retirement' => 'إيقاف الغرفة',
     'retire' => 'مراجعة إيقاف الغرفة',
     'required' => 'غرفة العلاج',
     'select' => 'اختر غرفة',

@@ -1,6 +1,7 @@
 <?php
 return [
     'unavailableReason' => 'The treatment room is unavailable or retired.',
+    'retirement' => 'Room retirement',
     'retire' => 'Review room retirement',
     'required' => 'Treatment room',
     'select' => 'Select a room',
