@@ -209,6 +209,24 @@ final class PermissionSyncServiceTest extends TestCase
         self::assertSame($before, $this->links->rows);
     }
 
+    public function testCompetingCreatorOwnsItsAssignmentsEvenAfterRetry(): void
+    {
+        $this->roles->failure = 'staleLookup';
+        $this->links->rows[1] = [9999=>0];
+        try {
+            $this->service->fullSync();
+            self::fail('A lost insert must stop initialization');
+        } catch (\RuntimeException $error) {
+            self::assertSame('Could not create role super_admin.', $error->getMessage());
+        }
+        self::assertSame(0, $this->links->writes);
+        self::assertSame(0, $this->links->transDepth);
+        self::assertGreaterThan(0, $this->service->fullSync()['missing_defaults']);
+        self::assertSame([9999=>0], $this->links->rows[1]);
+        self::assertTrue($this->service->updateRolePermissions('super_admin', ['dashboard'=>['view']]));
+        self::assertSame(1, $this->roles->replacements);
+    }
+
     public function testConcurrentDenialWins(): void
     {
         foreach (['duplicate', 'exception'] as $index => $mode) {
@@ -346,6 +364,10 @@ final class MemoryRoles extends RoleModel
 
     public function getBySlug($slug, $clinicId = null)
     {
+        if ($this->failure === 'staleLookup') {
+            $this->failure = '';
+            return null;
+        }
         foreach ($this->rows as $row) {
             if ($row['slug'] === $slug && $row['clinic_id'] === $clinicId) {
                 return $row;
@@ -444,7 +466,8 @@ final class MemoryAssignments
             }
             return false;
         }
-        if (($role === 1 && $this->failure === 'wildcard') || ($role === 2 && $this->failure === 'named')) {
+        if (!empty($this->rows[$role]) && (($role === 1 && $this->failure === 'wildcard')
+            || ($role === 2 && $this->failure === 'named'))) {
             return false;
         }
         $this->rows[$role][$permission] = $row['granted'];
