@@ -1254,8 +1254,8 @@ class Patient extends BaseController
                         $archiveName = $this->generateAttachmentArchiveName($patient, (int) $clinicId, $category ?: null, $file);
                         $attachment = $this->storageService->storeInTransaction($this->patientModel->db, $file, $clinicId, 'patient', $patientId, 'attachment', [
                             'display_name' => $archiveName,
-                            'onMoved' => static function (string $path) use (&$owned) {
-                                $owned[$path] = lstat($path);
+                            'onMoved' => static function (string $path, \Closure $cleanup) use (&$owned) {
+                                $owned[] = $cleanup;
                             },
                         ]);
                         $attachmentIds[] = (int) $attachment['id'];
@@ -1272,13 +1272,8 @@ class Patient extends BaseController
                     return count($files);
                 },
                 static function () use (&$owned) {
-                    foreach ($owned as $path => $identity) {
-                        clearstatcache(true, $path);
-                        $current = @lstat($path);
-                        if ($current && (!$identity || $identity['dev'] !== $current['dev']
-                            || $identity['ino'] !== $current['ino'] || !@unlink($path))) {
-                            log_message('error', 'Patient upload cleanup failed.');
-                        }
+                    foreach ($owned as $cleanup) {
+                        $cleanup();
                     }
                 }
             );

@@ -693,7 +693,7 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         };
         $request = $this->createMock(\CodeIgniter\HTTP\IncomingRequest::class);
         $second = clone $file;
-        $request->method('getFileMultiple')->willReturn([$file], [$file,$second], [$file]);
+        $request->method('getFileMultiple')->willReturn([$file], [$file,$second], [$file,$second], [$file], [$file], [$file], [$file]);
         $request->method('isAJAX')->willReturn(true);
         $request->method('getPost')->willReturnCallback(fn($field) => $field === 'category' ? 'Consent or External Record' : '');
         $controller = new \App\Controllers\Patient();
@@ -741,6 +741,64 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
                 unlink($link);
                 rmdir($outside);
             }
+
+            $failure = $this->createMock(\App\Services\ActivityLogger::class);
+            $failure->method('logPatientActivity')->willReturnCallback(static function () use ($dir,$file,$second) {
+                if ($second->moves === 1) return true;
+                unlink($dir.'/'.$file->name);
+                file_put_contents($dir.'/'.$file->name,'replacement');
+                return false;
+            });
+            $logger->setValue($controller,$failure);
+            self::assertSame(400,$controller->uploadAttachment($this->patient)->getStatusCode());
+            self::assertSame('replacement',file_get_contents($dir.'/'.$file->name));
+            self::assertFileDoesNotExist($dir.'/'.$second->name);
+            unlink($dir.'/'.$file->name);
+
+            $failure = $this->createMock(\App\Services\ActivityLogger::class);
+            $failure->method('logPatientActivity')->willReturnCallback(static function () use ($dir) {
+                rename($dir,$dir.'-held');
+                symlink($dir.'-held',$dir);
+                return false;
+            });
+            $logger->setValue($controller,$failure);
+            try {
+                self::assertSame(400,$controller->uploadAttachment($this->patient)->getStatusCode());
+                self::assertFileExists($dir.'-held/'.$file->name);
+            } finally {
+                if (is_link($dir)) unlink($dir);
+                if (is_dir($dir.'-held')) rename($dir.'-held',$dir);
+            }
+            unlink($dir.'/'.$file->name);
+
+            $service = (new \ReflectionProperty($controller,'storageService'))->getValue($controller);
+            $property = new \ReflectionProperty($service,'attachmentModel');
+            $original = $property->getValue($service);
+            $broken = $this->createMock(\App\Models\FileAttachmentModel::class);
+            $broken->expects(self::once())->method('insert')->willThrowException(new \RuntimeException('metadata'));
+            $property->setValue($service,$broken);
+            try {
+                self::assertSame(400,$controller->uploadAttachment($this->patient)->getStatusCode());
+                self::assertFileDoesNotExist($dir.'/'.$file->name);
+            } finally {
+                $property->setValue($service,$original);
+            }
+
+            $failure = $this->createMock(\App\Services\ActivityLogger::class);
+            $failure->method('logPatientActivity')->willReturnCallback(function () {
+                $this->db->transBegin();
+                return false;
+            });
+            $logger->setValue($controller,$failure);
+            try {
+                self::assertSame(409,$controller->uploadAttachment($this->patient)->getStatusCode());
+                self::assertSame(2,$this->db->transDepth);
+                self::assertFileExists($dir.'/'.$file->name);
+            } finally {
+                while ($this->db->transDepth && $this->db->transRollback()) {}
+            }
+            unlink($dir.'/'.$file->name);
+            self::assertSame('%PDF',file_get_contents($prior));
 
             // Real database commit followed by loss of acknowledgement at the transaction boundary.
             $logger->setValue($controller,$real);

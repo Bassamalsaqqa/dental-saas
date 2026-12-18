@@ -45,7 +45,7 @@ final class PatientWriteLock
             return $result;
         } catch (\Throwable $e) {
             try {
-                $rolledBack = $db->transDepth && $db->transRollback();
+                $rolledBack = $db->transDepth === 1 && $db->transRollback() && $db->transDepth === 0;
             } catch (\Throwable) {
                 $rolledBack = false;
             }

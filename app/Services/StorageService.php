@@ -127,7 +127,7 @@ class StorageService
         $path = $uploadPath . DIRECTORY_SEPARATOR . $newName;
         $undo = $this->rollbackCleanup((int) $clinicId, $path, lstat($path));
         if (isset($options['onMoved'])) {
-            $options['onMoved']($path);
+            $options['onMoved']($path, $undo);
         }
 
         $data = [
