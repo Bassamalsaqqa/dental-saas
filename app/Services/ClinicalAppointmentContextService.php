@@ -102,16 +102,20 @@ class ClinicalAppointmentContextService
         return $change;
     }
 
-    public function insert(\CodeIgniter\Model $model, int $clinicId, array $row, ?array $visit, array $input, ?int $copyFrom = null)
+    public function insert(\CodeIgniter\Model $model, int $clinicId, array $row, ?array $visit, array $input, ?int $copyFrom = null, ?callable $audit = null)
     {
-        if (!$this->db->transBegin()) throw new DomainException(lang('DoctorScheduleSettings.clinicalFailure'));
+        if ($model->db !== $this->db || $this->db->transDepth || !$this->db->transStatus() || !$this->db->transBegin()) {
+            throw new DomainException(lang('DoctorScheduleSettings.clinicalFailure'));
+        }
         try {
+            PatientWriteLock::acquire($this->db, $clinicId, (int) $row['patient_id']);
             if ($copyFrom !== null) {
                 (new ExaminationNoteGovernanceService($this->db))->assertCopySource($clinicId, $copyFrom, (int) $row['patient_id']);
             }
             $row += $this->attribution($clinicId, (int) $row['patient_id'], $visit, $input);
             $id = $model->insert($row);
-            if (!$id || !$this->db->transStatus() || !$this->db->transCommit()) {
+            if (!$id || ($audit && !$audit($id)) || (int) $this->db->transDepth !== 1
+                || !$this->db->transStatus() || !$this->db->transCommit()) {
                 $this->db->transRollback();
                 return false;
             }

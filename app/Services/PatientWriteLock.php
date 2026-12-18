@@ -32,7 +32,7 @@ final class PatientWriteLock
         try {
             self::acquire($db, $clinic, $patient);
             $result = $write();
-            if (!$result || !$db->transStatus()) {
+            if (!$result || (int) $db->transDepth !== 1 || !$db->transStatus()) {
                 throw new DomainException(lang('DoctorScheduleSettings.saveFailed'));
             }
             $committing = true;

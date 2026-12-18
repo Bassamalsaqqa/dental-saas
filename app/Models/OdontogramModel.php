@@ -132,6 +132,26 @@ class OdontogramModel extends TenantAwareModel
 
     public function updateToothCondition($patientId, $toothNumber, $conditionData)
     {
+        $clinic = (int) session('active_clinic_id');
+        try {
+            return \App\Services\PatientWriteLock::run($this->db, $clinic, (int) $patientId,
+                function () use ($clinic, $patientId, $toothNumber, $conditionData) {
+                    $exam = $conditionData['examination_id'] ?? null;
+                    if ($exam && !$this->db->query('SELECT id FROM examinations
+                        WHERE clinic_id = ? AND patient_id = ? AND id = ? FOR UPDATE',
+                        [$clinic, $patientId, $exam])->getRowArray()) {
+                        return false;
+                    }
+                    return $this->writeTooth($patientId, $toothNumber, $conditionData);
+                }
+            );
+        } catch (\DomainException $e) {
+            return false;
+        }
+    }
+
+    private function writeTooth($patientId, $toothNumber, $conditionData)
+    {
         $examinationId = $conditionData['examination_id'] ?? null;
         $query = $this->where('patient_id', $patientId)
             ->where('tooth_number', $toothNumber);

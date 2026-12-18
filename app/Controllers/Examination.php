@@ -226,23 +226,24 @@ class Examination extends BaseController
 
         try {
             $inserted = $this->appointmentContextService->insert(
-                $this->examinationModel, (int) $clinicId, $examinationData, $appointmentContext, (array) $this->request->getPost(), $copyFrom
+                $this->examinationModel, (int) $clinicId, $examinationData, $appointmentContext, (array) $this->request->getPost(), $copyFrom,
+                function ($examinationId) use ($examinationData) {
+                    // Get patient name for the activity log
+                    $patient = $this->patientModel->find($examinationData['patient_id']);
+                    $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
+
+                    // Log the examination creation activity
+                    return $this->activityLogger->logExaminationActivity(
+                        'create',
+                        $examinationId,
+                        "New {$examinationData['examination_type']} examination created for {$patientName} - Chief Complaint: " . substr($examinationData['chief_complaint'], 0, 50) . "..."
+                    );
+                }
             );
         } catch (\DomainException $e) {
             return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
         if ($examinationId = $inserted) {
-            // Get patient name for the activity log
-            $patient = $this->patientModel->find($examinationData['patient_id']);
-            $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
-            
-            // Log the examination creation activity
-            $this->activityLogger->logExaminationActivity(
-                'create',
-                $examinationId,
-                "New {$examinationData['examination_type']} examination created for {$patientName} - Chief Complaint: " . substr($examinationData['chief_complaint'], 0, 50) . "..."
-            );
-            
             if ($this->request->getPost('after_save') === 'odontogram') {
                 return $this->redirectAfterWorkflow(
                     'odontogram/' . (int) $examinationData['patient_id'] . '?examination_id=' . $examinationId . '&return_to=examination/' . $examinationId,

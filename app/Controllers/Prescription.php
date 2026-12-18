@@ -314,25 +314,26 @@ class Prescription extends BaseController
             $visit = $context->resolve((int) $clinicId, (int) $patient['id'], $this->request->getPost('appointment_id'));
             $prescriptionData['source_appointment_id'] = $visit['id'] ?? null;
             $inserted = $context->insert(
-                $this->prescriptionModel, (int) $clinicId, $prescriptionData, $visit, (array) $this->request->getPost()
+                $this->prescriptionModel, (int) $clinicId, $prescriptionData, $visit, (array) $this->request->getPost(), null,
+                function ($prescriptionId) use ($patient, $medicines) {
+                    $patientName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')) ?: 'Unknown Patient';
+
+                    // Count medicines for description
+                    $medicineCount = count($medicines);
+
+                    // Log the prescription creation activity
+                    return $this->activityLogger->logPrescriptionActivity(
+                        'create',
+                        $prescriptionId,
+                        "New prescription created for {$patientName} with {$medicineCount} medication(s)"
+                    );
+                }
             );
         } catch (\DomainException $e) {
             return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
         if ($inserted) {
             $prescriptionId = $this->prescriptionModel->getInsertID();
-            $patientName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')) ?: 'Unknown Patient';
-            
-            // Count medicines for description
-            $medicineCount = count($medicines);
-            
-            // Log the prescription creation activity
-            $this->activityLogger->logPrescriptionActivity(
-                'create',
-                $prescriptionId,
-                "New prescription created for {$patientName} with {$medicineCount} medication(s)"
-            );
-
             $returnTo = $visit ? 'appointment/' . (int) $visit['id'] : $this->resolveCreateReturnTo((int) $prescriptionData['patient_id'], $this->request->getPost('return_to'));
             if ($returnTo) {
                 return $this->redirectAfterWorkflow($returnTo, ['appointment', 'patient', 'patients', 'prescription', 'prescriptions'])
@@ -495,24 +496,27 @@ class Prescription extends BaseController
         }
 
         try {
-            $updated = $this->prescriptionModel->updateForPatient((int) $clinicId, (int) $id, $prescriptionData, $this->request->getPost());
+            $updated = $this->prescriptionModel->updateForPatient(
+                (int) $clinicId, (int) $id, $prescriptionData, $this->request->getPost(),
+                function ($id) use ($patient, $medicines, $prescriptionData) {
+                    $patientName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')) ?: 'Unknown Patient';
+
+                    // Count medicines for description
+                    $medicineCount = count($medicines);
+
+                    // Log the prescription update activity
+                    return $this->activityLogger->logPrescriptionActivity(
+                        'update',
+                        $id,
+                        "Prescription updated for {$patientName} with {$medicineCount} medication(s) - Status: {$prescriptionData['status']}"
+                    );
+                }
+            );
         } catch (\DomainException $e) {
             return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
 
         if ($updated) {
-            $patientName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')) ?: 'Unknown Patient';
-            
-            // Count medicines for description
-            $medicineCount = count($medicines);
-            
-            // Log the prescription update activity
-            $this->activityLogger->logPrescriptionActivity(
-                'update',
-                $id,
-                "Prescription updated for {$patientName} with {$medicineCount} medication(s) - Status: {$prescriptionData['status']}"
-            );
-
             $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'prescriptions')
                 ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']);
             if ($returnTo) {
