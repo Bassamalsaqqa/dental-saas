@@ -3363,12 +3363,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     {
         $db = $this->db;
         $probe = \Config\Database::connect('tests', false);
-        foreach ([$this->otherClinic,$this->clinic] as $clinic) {
+        foreach ([$this->otherClinic,$this->clinic,$this->clinic] as $clinic) {
             $db->table('inventory')->insert(['clinic_id'=>$clinic,'item_name'=>'Synthetic','category'=>'supplies',
                 'quantity'=>3,'unit'=>'pieces','min_quantity'=>1,'unit_price'=>0,'status'=>'active','created_by'=>$this->actor]);
             $items[] = (int) $db->insertID();
         }
-        [$foreign,$item] = $items;
+        [$foreign,$item,$another] = $items;
         foreach ([$this->otherClinic,$this->clinic] as $clinic) {
             $db->table('inventory_usage')->insert(['clinic_id'=>$clinic,'usage_date'=>date('Y-m-d'),
                 'items_used'=>json_encode([['item_id'=>$item,'quantity_used'=>1]]),'total_cost'=>0,'recorded_by'=>$this->actor]);
@@ -3388,6 +3388,17 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             }
         };
         $reject();
+        $unhealthy = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $unhealthy->method('__get')->willReturn(1);
+        $unhealthy->method('transStatus')->willReturn(false);
+        $unhealthy->expects(self::never())->method('query');
+        try {
+            (new \App\Services\InventoryMovementService($unhealthy))->record($this->clinic,$item,
+                'initial_stock',3,0,3,0,'inventory_item',$item,null,$this->actor);
+            self::fail('Unhealthy transaction accepted');
+        } catch (\RuntimeException $e) {
+            self::assertSame('Invalid inventory movement transaction.', $e->getMessage());
+        }
         self::assertTrue($db->transBegin());
         try {
             $db->transBegin();
@@ -3412,6 +3423,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 ['unknown',1,'inventory_item',$item], ['initial_stock',1,'inventory_item',$item],
                 ['usage_consume',-1,'inventory_usage',$otherUsage], ['usage_consume',-2,'inventory_usage',$usage],
                 ['usage_consume',-1,'inventory_usage',2147483647],
+                ['usage_consume',-1,'inventory_usage',$usage,$another],
                 ['initial_stock',3,'inventory_item',$foreign,$foreign],
                 ['initial_stock',3,'inventory_item',$foreign,$foreign,$this->otherClinic],
             ];
@@ -3467,19 +3479,36 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 'item_name'=>'Edited']+$form)->assertRedirect();
             self::assertSame($qty,(int)$snapshot()['inventory'][1]['quantity']);
         }
-        $json = function ($path,$data) {
+        $json = function ($path,$data,$success=true) {
             try {
                 $response = $this->withBody(json_encode($data))->withSession(session()->get())
                     ->withHeaders(['X-Requested-With'=>'XMLHttpRequest','X-CSRF-TOKEN'=>service('security')->getHash()])
                     ->post($path);
                 $response->assertOK();
-                self::assertTrue(json_decode($response->getJSON(),true)['success']);
+                self::assertSame($success,json_decode($response->getJSON(),true)['success']);
             } finally {
                 $this->withBody('')->withHeaders([]);
             }
         };
         $json("/inventory/$first/adjust",['type'=>'add','adjustment'=>4]);
         $json("/inventory/$first/adjust",['type'=>'subtract','adjustment'=>1]);
+        $batches = fn() => $probe->table('inventory_batches')->where('clinic_id',$this->clinic)->get()->getResultArray();
+        $prior = [$snapshot(),$batches()];
+        $linked = false;
+        $listener = static function ($query) use (&$linked) {
+            if (preg_match('/^UPDATE inventory_stock_movements\s+SET .*batch_id/is',str_replace(chr(96),'',(string)$query))) {
+                $linked = true;
+                throw new \RuntimeException('Fault after receipt link');
+            }
+        };
+        \CodeIgniter\Events\Events::on('DBQuery',$listener);
+        try {
+            $json("/inventory/$item/receive",['quantity'=>2,'lot_number'=>'Synthetic','unit_cost'=>0],false);
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery',$listener);
+        }
+        self::assertTrue($linked);
+        self::assertSame($prior,[$snapshot(),$batches()]);
         $json("/inventory/$item/receive",['quantity'=>2,'lot_number'=>'Synthetic','unit_cost'=>0]);
         $before = $snapshot();
         $receipt = end($before['inventory_stock_movements']);
@@ -3520,12 +3549,19 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(['0.00','9.99'], array_column($before['inventory_usage'], 'total_cost'));
         self::assertSame([], $before['finances']);
         $db->transBegin();
-        foreach ([[1,0,1,null], [1,0,2,0], [-1,0,-1,1], [1,0,1,INF], [101,0,101,99999999.99]] as [$delta,$from,$to,$cost]) {
+        foreach ([
+            [1,0,1,null,'Invalid inventory unit cost.'],
+            [1,0,2,0,'Invalid inventory movement.'],
+            [-1,0,-1,1,'Invalid inventory movement.'],
+            [1,0,1,INF,'Invalid inventory unit cost.'],
+            [101,0,101,99999999.99,'Inventory movement cost exceeds the supported range.'],
+        ] as [$delta,$from,$to,$cost,$expected]) {
             try {
                 (new \App\Services\InventoryMovementService())->record($this->clinic, $item, 'manual_adjust_in',
                     $delta, $from, $to, $cost, 'inventory_adjustment', $item, 'Invalid', $this->actor);
                 self::fail('Invalid movement accepted');
-            } catch (\DomainException) {
+            } catch (\DomainException $e) {
+                self::assertSame($expected,$e->getMessage());
                 self::assertSame($before, $this->stockEvidence($probe));
             }
         }
