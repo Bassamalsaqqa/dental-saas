@@ -139,15 +139,17 @@ class DispatchService
                 }
 
                 $attemptId = $this->createAttemptRecord($note, $clinicId);
-                if ($attemptId) {
-                    $summary['attempts_created']++;
+                if ($attemptId === null) {
+                    $this->finalizeNotification((int) $note['id'], 'failed', 'NOTIFICATION_ATTEMPT_INSERT_FAILED');
+                    $finalized = true;
+                    $summary['failed']++;
+                    $summary['channels'][$noteChannel]['failed']++;
+                    continue;
                 }
+                $summary['attempts_created']++;
 
                 $driverResult = $this->dispatchViaDriver($note, $clinicId, $context);
-
-                if ($attemptId) {
-                    $this->updateAttemptRecord($attemptId, $driverResult);
-                }
+                $this->updateAttemptRecord($attemptId, $driverResult);
 
                 $this->finalizeNotification(
                     (int) $note['id'],
@@ -280,7 +282,7 @@ class DispatchService
     {
         $idempotencyKey = $this->generateIdempotencyKey((int) $note['id'], $clinicId, (string) $note['channel_type']);
 
-        $attemptId = $this->attemptModel->insert([
+        $attempt = [
             'clinic_id' => $clinicId,
             'notification_id' => (int) $note['id'],
             'channel_type' => (string) $note['channel_type'],
@@ -289,9 +291,14 @@ class DispatchService
             'retry_count' => 0,
             'max_retries' => 3,
             'created_at' => date('Y-m-d H:i:s'),
-        ]);
+        ];
 
-        if (!$attemptId) {
+        try {
+            $attemptId = $this->attemptModel->insert($attempt);
+        } catch (\Throwable) {
+            $attemptId = false;
+        }
+        if ((int) $attemptId <= 0) {
             log_message('error', 'NOTIFICATION_ATTEMPT_INSERT_FAILED');
             return null;
         }

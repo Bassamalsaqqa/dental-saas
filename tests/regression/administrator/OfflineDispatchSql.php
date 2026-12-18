@@ -185,6 +185,14 @@ final class OfflineDispatchSql extends CIUnitTestCase
             $summary = $dispatcher->dispatchPendingForClinic(1, 'whatsapp', 10, 'offline');
             $stored = $db->table('notifications')->where('id', $note['id'])->get()->getRowArray();
             $attempts = $db->table('notification_attempts')->where('notification_id', $note['id'])->get()->getResultArray();
+            if (!$expectAttempt) {
+                self::assertSame(['processed' => 1, 'sent' => 0, 'failed' => (int) ($status === 'failed'),
+                    'blocked' => (int) ($status === 'blocked')], $summary['channels']['whatsapp']);
+                self::assertSame([0, 0, 0, $status], [
+                    count(RecordingTransport::$calls) - count($calls), count($attempts),
+                    $summary['sent'], $stored['status'],
+                ], 'Transport calls, persisted attempts, sent count and local status');
+            }
             self::assertSame($status, $stored['status'], $stored['failure_reason'] ?? '');
             self::assertSame($reason, $stored['failure_reason']);
             self::assertNull($stored['locked_at']);
@@ -454,6 +462,35 @@ final class OfflineDispatchSql extends CIUnitTestCase
 
         $amend(3);
         $control = $queue(3);
+        // Refuse locally if the sending ledger cannot be created. A manual
+        // retry gets a new notification, never an implicit second send.
+        $model = new ReflectionProperty($dispatcher, 'attemptModel');
+        $realAttempts = $model->getValue($dispatcher);
+        foreach (['throw', 'false'] as $fault) {
+            $attempts = $this->createMock(App\Models\NotificationAttemptModel::class);
+            $insert = $attempts->expects(self::once())->method('insert')->with(self::callback(
+                static fn(array $row): bool => $row['status'] === 'sending' && $row['clinic_id'] === 1
+                    && $row['notification_id'] === (int) $control['id'] && $row['channel_type'] === 'whatsapp'
+            ));
+            if ($fault === 'throw') {
+                $insert->willThrowException(new RuntimeException('Synthetic attempt failure'));
+            } else {
+                $insert->willReturn(false);
+            }
+            $attempts->expects(self::never())->method('update');
+            $charged = $usage(1);
+            $model->setValue($dispatcher, $attempts);
+            try {
+                $dispatch($control, 'failed', 'NOTIFICATION_ATTEMPT_INSERT_FAILED', expectAttempt: false);
+            } finally {
+                $model->setValue($dispatcher, $realAttempts);
+            }
+            self::assertSame($charged, $usage(1));
+            $parent = $ledger($control);
+            $child = $retry($control);
+            self::assertSame($parent, $ledger($control));
+            $control = $child;
+        }
         $suspend($foreign, true);
         $foreignPolicy = $policy->getByClinicForControlPlane($foreign);
         $dispatch($control, 'sent', null, ['wa_number' => null, 'bsuid' => 'offline_subject', 'parent_bsuid' => null]);
