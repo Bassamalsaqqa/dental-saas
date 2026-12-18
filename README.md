@@ -29,12 +29,12 @@ Binding contracts are indexed in [docs/START_HERE.md](docs/START_HERE.md).
 
 For the complete incoming engineer onboarding guide, architecture boundaries, and synthetic test tiers, read [docs/DEVELOPER_ONBOARDING.md](docs/DEVELOPER_ONBOARDING.md).
 
-Use the GitHub default branch `release/production-20261017`. Check [installed source and activation](docs/PROJECT_STATE.md) and [open work](docs/WORK_PROGRAM.md) before starting. Historical `main` is preserved.
+Use the GitHub default branch `main`. Check [installed source and activation](docs/PROJECT_STATE.md) and [open work](docs/WORK_PROGRAM.md) before starting. Both histories are preserved.
 
 Local prerequisites include PHP 8.2+ with the extensions required by `composer.lock` (including `intl`, `mysqli` and XML), Composer, Node/npm, MySQL/MariaDB and a web server. See [runtime versions](docs/PROJECT_STATE.md). Docker is optional. There is no authoritative Docker/Compose stack.
 
 ```powershell
-git clone --branch release/production-20261017 https://github.com/Bassamalsaqqa/dental-saas.git
+git clone --branch main https://github.com/Bassamalsaqqa/dental-saas.git
 Set-Location dental-saas
 composer install --no-interaction --no-scripts --no-plugins
 npm.cmd ci --ignore-scripts --no-fund
@@ -67,7 +67,7 @@ These commands check source/platform/routes; they do not certify successful clin
 
 ## Deployment
 
-Production is pinned to `release/production-20261017`, not `main`. See [current state](docs/PROJECT_STATE.md) and obtain separate Owner release authorization.
+Production is pinned to an approved commit and tree. See [current state](docs/PROJECT_STATE.md) and obtain separate Owner release authorization.
 
 1. Verify the exact installed SHA/tree and approved candidate, independent review and recoverable checkpoint.
 2. Compare against [installed migrations](docs/PROJECT_STATE.md). Apply only authorized versions. Never run blanket migrations or infer clinic resources.

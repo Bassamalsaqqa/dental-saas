@@ -1,8 +1,8 @@
 # Controlled Denta+ releases
 
-The active deployment procedure is [OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md), with correction-ledger limits in [M2C_RELEASE_PROCEDURE.md](docs/M2C_RELEASE_PROCEDURE.md). Current Owner explicitly authorizes eventual commit/push/deploy; actual release execution remains bound to reviewed candidate commits and runbook preflight gates.
+Use the [current runbook](docs/OPERATIONS_RUNBOOK.md) and [installed source and recovery record](docs/PROJECT_STATE.md). [M2-C](docs/M2C_RELEASE_PROCEDURE.md) records historical correction-ledger constraints.
 
-Installed production is `3cb232b2ad2b5bdb9d4f28f4b4dff592818f49b8` (tree `49b45c80923d8bff9c897caaf133ab09aef69a6c`), verified via SSH and authenticated read-only browser checks; maintenance is OFF. Immediate source recovery is `6ddc1fa717af12a99af70b9e22ae9c85c5d51421` (tree `01131d8b805533ea5ce298252e5d11ba57476d02`), with forward recovery commit `5076835731c52018eb2032a0a502902c6eed93dc` parented by the installed candidate. Older recovery baselines remain preserved. The approved release ref is `release/production-20261017`; production checkout remains on historical `main` tracking `origin/main` and must not be pulled or reconfigured. Dashboard redesign and clinical handoff are deployed. Subsequent documentation-only commits do not change installed runtime authority.
+Development uses `main`. Release only an approved commit and tree. Never pull or reconfigure the Hostinger checkout.
 
 Do not use generic FTP/archive overwrites, Git resets, blanket migrations, or automatic database restores. Preserve deployed configuration, both `.htaccess` files, all writable storage, uploads, signing journals, and customer records. Review exact candidate and migration differences against installed production SHA/tree. Optional features retain their current default-OFF activation state.
 

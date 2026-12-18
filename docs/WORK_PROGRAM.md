@@ -4,12 +4,12 @@
 
 ## Release status
 
-The December 18 source candidate is under review. The live checkout was verified at `f475a10b` with PHP CLI 8.3.38 and the expected root rewrite override. Preserve both Git histories and recovery references. Verify a fresh candidate-bound checkpoint, restore, protected files and authenticated EN/AR workflows before cutover.
+[December 18 release](PROJECT_STATE.md) is live in normal operation. GitHub defaults to `main`. The source-only deployment preserved both histories, data, schema and feature settings. The next verification is the isolated clean bootstrap for issue 29.
 
 - **Clinic isolation.** Direct settings reads now check the active clinic before using cached settings. Fresh models avoid carrying global scope into tenant reads. The direct-read regression failed before the fix. The clinic context probe and 72 synthetic booking and document renders passed. Authenticated switching remains open.
 - **Reception and clinical workflows.** Bilingual browser fixtures cover Today, registration during booking, stock selection, long history navigation and chart display. Independent clinical mapping, physical device and representative operator acceptance remain open.
 - **Finance.** Both CSV purposes require explicit report and export grants at each admission. The isolated CSV run passed 3 tests and 3,781 assertions. The original finance presenter boundary still fails after historical controller changes. Preserve its pin pending successor evidence.
-- **Messaging.** [WhatsApp status and pilot checklist](WHATSAPP_CURRENT_STATE.md) cover patient withdrawals, rolling limits, offline staff commands and two staged definitions. Neither staff storage nor provider-call history is certified on production. Keep live activation gated.
+- **Messaging.** [WhatsApp status and pilot checklist](WHATSAPP_CURRENT_STATE.md) cover patient withdrawals, rolling limits, offline staff commands and three staged definitions. Neither staff storage nor provider-call history is certified on production. Keep live activation gated.
 - **Verification.** Run `python3 -B scripts/verify_milestone.py --details` to reconcile the 136 tasks, 27 findings, 40 journeys and 12 controls. Use `--files` for the Git index. Counts establish coverage of the register only.
 
 ## Issue 29 verification
@@ -18,7 +18,7 @@ The December 18 source candidate is under review. The live checkout was verified
 
 ## Task index
 
-Each ID has one primary disposition. **I** means OPEN with inventory only, including adjacent work without task-level proof. **S** means INVESTIGATING from source or records. **E** means IN_PROGRESS with bounded checks in the linked evidence. **H** means BLOCKED on people or physical devices. **G** means OPEN behind a separate operational or activation gate. Unsupported capabilities stay open for decisions. No whole-task verification or release approval. Priorities follow the brief (42 P0, 79 P1, 14 P2, one P3).
+Each ID has one primary disposition. **I** means OPEN with inventory only, including adjacent work without task-level proof. **S** means INVESTIGATING from source or records. **E** means IN_PROGRESS with bounded checks in the linked evidence. **H** means BLOCKED on people or physical devices. **G** means OPEN behind a separate operational or activation gate. Unsupported capabilities stay open for decisions. Individual checks do not establish whole-task acceptance. Priorities follow the brief (42 P0, 79 P1, 14 P2, one P3).
 
 |Area|E|S|I|H / G|Evidence or outstanding scope|
 |---|---|---|---|---|---|
@@ -36,7 +36,7 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |Engagement|ENG-04 ENG-06| |ENG-01 ENG-02 ENG-05|G ENG-03|Supervised kiosk, see C07 for revised assistant scope|
 |Performance|PERF-01 PERF-02 PERF-03 PERF-04 PERF-05 PERF-06 PERF-07 PERF-08| |PERF-09 PERF-10| |HTTP samples, chart exports, local asset versions and menu key handling|
 |Engineering|DX-03| |DX-01 DX-02 DX-04 DX-05 DX-06 DX-07 DX-08 DX-09| |CLI diagnostic containment only|
-|Operations|REL-01| |REL-04 REL-05 REL-06|G REL-02 REL-03|Private preflight and teardown at prior pins|
+|Operations|REL-01 REL-02 REL-03| |REL-04 REL-05 REL-06| |December 18 restore, source release and HTTP checks|
 |Market| | |COM-01 COM-02 COM-03 COM-04 COM-05 COM-06| |Scope decisions in §12.2, no market validation|
 |Quality|QA-01 QA-02 QA-03 QA-05| |QA-06|H QA-04|Selected replay and independent review only, final preservation open|
 
@@ -85,8 +85,8 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |C07|E|ENG-06|Offline shortcuts, synthetic enrollment and handoff only, durable identity and pilot outstanding|
 |C08|E|SEC-02 SEC-07|Print and file controls only, full boundary matrix open|
 |C09|S|BASE-02|Index census in linked evidence, ownership and retention unresolved|
-|C10|G|REL-03|Divergent branches, no transition approval|
-|C11|G|BASE-01|Inventory only, ownership and recovery review pending|
+|C10|E|REL-03|PR 30 preserved both histories on main, installed tree verified|
+|C11|E|BASE-01|One worktree, restore teardown verified, retain recovery evidence|
 |C12|G|QA-06|Candidate certification and independent acceptance outstanding|
 |J01 J02|E|SEC-05 ADM-04|Signed-in access and switching slices, reset and isolation matrix incomplete|
 |J03 J04 J06 J09 J11 J12|E|OPS-02 OPS-04 OPS-06|Scheduling replay and doctor eligibility only, complete setup and handoff pending|
@@ -107,6 +107,6 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |J35|H|MOB-01|Physical network interruption trial missing|
 |J36|I|BASE-05|Import and migration replay outstanding|
 |J37|E|BASE-03|Isolated CSV file and replay checks passed, production delivery pending|
-|J38|G|REL-02 REL-03|Earlier restore only|
+|J38|E|REL-02 REL-03|Fresh restore, protected entry transition and HTTP checks passed|
 |J39|E|PERF-01|Historical HTTP samples only|
 |J40|I|COM-04|Supported demo and public claims unverified|

@@ -73,7 +73,7 @@ Use `.env` as runtime truth.
 ### Connection & Environment
 - **SSH** Use the verified operator alias `hostinger-accounting` on the original operator machine. On another machine verify host identity, user and destination independently.
 - **Remote Repository Path**: `~/domains/palsync.net/public_html/denta`
-- **Branch**: `release/production-20261017` (exact approved SHA/tree; `main` is not deployment authority)
+- **Source** Develop on `main`. Deploy only an approved SHA and tree verified against [installed state](PROJECT_STATE.md).
 - **Live checkout** Historical `main` tracks `origin/main`. Never pull, rename or reconfigure it. Verify the exact installed SHA, tree and protected overlay before any operation.
 - **Framework**: CodeIgniter 4 (use `php spark`, **never** `php artisan`)
 - **Credentials Policy**: Never store passwords, private keys, or API secrets in repository files, logs, or commits.
@@ -93,7 +93,7 @@ Owner authorizes source integration and production deployment separately. Do not
 
 ### Rollback Guidance
 
-Future packets must pin the installed commit and tree in [PROJECT_STATE](PROJECT_STATE.md), actual installed fingerprints and the current ENV SHA-256 `63c03dab2bf6ca9e231e35392681337c6188419fbed15c04e355e31a9985dd24` (0600). The December 13 source-only release used `~/.denta-release-next-f475a10b/` and `~/.denta-release-f475a10b/`. Its verified recovery ref `refs/recovery/f475a10b` points to compatible tree `f85fd2ce`. The older pre-expansion recovery tree `0ddaf268` remains ineligible. During isolated restore, compare named foreign keys by exact definition if MariaDB prints them in a different order. Adapt the base and recovery pins to the actual installed tree before generating another packet. These are exact-release tools, not permission to reuse stale attestations. Preserve compatible readers and all evidence; prefer fix forward. Never restore an older business database over subsequent activity. Keep protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable. Bounded observations cannot establish global inactivity.
+Future packets must pin the installed commit and tree in [PROJECT_STATE](PROJECT_STATE.md), actual installed fingerprints and the current ENV SHA-256 `63c03dab2bf6ca9e231e35392681337c6188419fbed15c04e355e31a9985dd24` (0600). The December 18 source release used the private packet for `0935a8ce`. Its recovery tree is `111e13a212e947cdd0961ffb36b9ca89fa699c78`. The earlier December 13 source-only release used `~/.denta-release-next-f475a10b/` and `~/.denta-release-f475a10b/`. Its verified recovery ref `refs/recovery/f475a10b` points to compatible tree `f85fd2ce`. The older pre-expansion recovery tree `0ddaf268` remains ineligible. During isolated restore, compare named foreign keys by exact definition if MariaDB prints them in a different order. Adapt the base and recovery pins to the actual installed tree before generating another packet. These are exact-release tools, not permission to reuse stale attestations. Preserve compatible readers and all evidence; prefer fix forward. Never restore an older business database over subsequent activity. Keep protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable. Bounded observations cannot establish global inactivity.
 
 ## Troubleshooting
 
