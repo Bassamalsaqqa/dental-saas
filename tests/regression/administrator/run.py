@@ -11,8 +11,8 @@ here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent/'perf-http'))
 import isolate
 
-if sys.argv[1:] not in ([], ['--clinical-files'], ['--clinical-browser']):
-    raise SystemExit('Usage: run.py [--clinical-files|--clinical-browser]')
+if sys.argv[1:] not in ([], ['--dispatch'], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--dispatch|--clinical-files|--clinical-browser]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
@@ -32,7 +32,10 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                '--fail-on-skipped', '--no-coverage', '--no-logging', '--do-not-cache-result',
                '--filter', 'testProfileDesignation|testAdministrator(Contention|TransactionBoundary|AuditRollback)|testControlPlaneAdministrator(Handoff|Restore|DisabledRestore)',
                'tests/unit/P0MembershipMutationReviewTest.php']
-    if sys.argv[1:]:
+    if sys.argv[1:] == ['--dispatch']:
+        env['OFFLINE_DISPATCH'] = '1'
+        command = command[:command.index('--filter')] + [here/'OfflineDispatchTest.php']
+    elif sys.argv[1:]:
         env['CLINICAL_HTTP'] = '1'
         isolate.web(env)
         isolate.identity(isolate.web_port)
