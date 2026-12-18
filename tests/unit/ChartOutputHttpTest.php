@@ -109,22 +109,37 @@ final class ChartOutputHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(hash('sha256',$bytes),$first['file_hash']);
         self::assertSame(1,$usage());
         $bad = bin2hex(random_bytes(16));
-        $fault = function ($query) use ($path, &$changed) {
-            if (preg_match('/INSERT INTO .?file_attachments/i', (string)$query)) {
-                foreach (glob(dirname($path).'/*') as $new) {
-                    if ($new !== $path) {
-                        $changed = file_put_contents($new,str_repeat('x',filesize($new)));
-                    }
-                }
+        $sentinel = tempnam(dirname($path), 'neighbor-');
+        $neighbor = random_bytes(32);
+        file_put_contents($sentinel, $neighbor);
+        $replacement = null;
+        $fault = function ($query) use ($path, $first, &$replacement, &$changed) {
+            if ($replacement !== null || !preg_match('/INSERT INTO .?file_attachments/i', (string)$query)) {
+                return;
             }
+            $row = $this->db->table('file_attachments')->where([
+                'id' => $this->db->insertID(), 'clinic_id' => $this->clinic, 'entity_id' => $this->patient,
+                'entity_type' => 'patient', 'purpose' => $first['purpose'], 'original_name' => $first['original_name'],
+            ])->get()->getRowArray();
+            if (!$row || $row['id'] <= $first['id'] || $row['file_name'] === $first['file_name']
+                || !preg_match('~^[a-f0-9]{32}_' . preg_quote(basename($first['original_name']), '~') . '$~D', $row['file_name'])) {
+                return;
+            }
+            $candidate = dirname($path) . '/' . $row['file_name'];
+            if (is_link($candidate) || hash_file('sha256', $candidate) !== $row['file_hash']) return;
+            $replacement = $candidate;
+            $changed = file_put_contents($replacement, str_repeat('x', filesize($replacement)));
         };
         \CodeIgniter\Events\Events::on('DBQuery',$fault);
         try {
             $this->submit($url,$bad)->assertStatus(409);
+            self::assertGreaterThan(0,$changed);
+            self::assertSame($neighbor, file_get_contents($sentinel));
         } finally {
             \CodeIgniter\Events\Events::removeListener('DBQuery',$fault);
+            if ($replacement !== null && is_file($replacement)) unlink($replacement);
+            unlink($sentinel);
         }
-        self::assertGreaterThan(0,$changed);
         self::assertSame(2,$usage());
         self::assertSame([$first],$this->files());
         $this->submit($url,$bad)->assertStatus(409);
