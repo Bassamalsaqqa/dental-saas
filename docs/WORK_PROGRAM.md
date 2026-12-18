@@ -28,7 +28,7 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |Clinical|CLN-01 CLN-03 CLN-04 CLN-07 CLN-09| |CLN-02 CLN-05 CLN-06 CLN-08 CLN-10 CLN-11| |Handoff, addenda, chart print, expiry, signed consent|
 |Money|FIN-01 FIN-02 FIN-03 FIN-04 FIN-05 FIN-06 FIN-07 FIN-08| |FIN-09 FIN-10 FIN-11 FIN-12 FIN-14|G FIN-13|FX, charge edits, voids, dated statements, expenses and payout parity|
 |Stock|INV-02 INV-03| |INV-01 INV-04 INV-05 INV-06| |Movement provenance and clinical usage writes|
-|Administration|ADM-01 ADM-02 ADM-03 ADM-04 ADM-05 ADM-07| |ADM-06 ADM-08 ADM-09 ADM-10| |Named permissions, settings help, switching, global role and subscription checks|
+|Administration|ADM-01 ADM-02 ADM-03 ADM-04 ADM-05 ADM-06 ADM-07| |ADM-08 ADM-09 ADM-10| |Named permissions, settings help, switching, global role and subscription checks|
 |Interfaces|API-01 API-02| |API-03 API-04 API-05| |Bearer and session subscription tests, AppApiPatients|
 |Mobile| | |MOB-02 MOB-03|H MOB-01|Real network interruption and client strategy open|
 |Engagement|ENG-04| |ENG-01 ENG-02 ENG-05 ENG-06|G ENG-03|Supervised kiosk, no portal or AI commitment|
@@ -38,16 +38,15 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |Market| | |COM-01 COM-02 COM-03 COM-04 COM-05 COM-06| |Scope decisions in §12.2, no market validation|
 |Quality|QA-01 QA-02 QA-03 QA-05| |QA-06|H QA-04|Selected replay and independent review only, final preservation open|
 
-**Offline reconciliation** · 54 E, three S, 72 I, three H and four G. Compare the ID multisets from the brief’s bold checkbox headings and first-column finding rows with the two index tables alone, excluding cross-references. All 136 tasks and 27 findings occur once in their respective indexes. Local file links, SaaS guardrails and whitespace checks passed.
+**Offline reconciliation** · 55 E, three S, 71 I, three H and four G. Compare the ID multisets from the brief’s bold checkbox headings and first-column finding rows with the two index tables alone, excluding cross-references. All 136 tasks and 27 findings occur once in their respective indexes. Local file links, SaaS guardrails and whitespace checks passed.
 
-**P0 inventory boundaries.** Seven of the nine previously inventory-only items remain here. ADM-01 and SEC-05 moved to bounded checks below. G records inventory plus a gate.
+**P0 inventory boundaries.** Six of the nine previously inventory-only items remain here. ADM-01, ADM-06 and SEC-05 moved to bounded checks below. G records inventory plus a gate.
 
 |Task|Starting evidence and missing proof|
 |---|---|
 |SEC-06|main_auth and Filters require dependency, browser policy and edge reconciliation. Local asset hashes cover versioning only.|
 |SEC-07|FileController and ClinicalFileAuthorizationTest are leads. Expense scan and consent checks leave upload, derivative and historical retention coverage open.|
 |FIN-13|FinanceCheckout and InvoiceCorrections default false. [Correction policy](M2C_INVOICE_CORRECTION_POLICY.md) applies. Effective deployment flags unverified, no activation.|
-|ADM-06|ClinicAdminLifecycleComprehensiveTest contains designation and replacement cases. Complete onboarding through suspension, recovery and termination remains unexercised here.|
 |ENG-03|DispatchServiceTest and WhatsAppTriggerCatalogTest are leads. [Messaging record](WHATSAPP_CURRENT_STATE.md) cannot establish current delivery, consent or pilot readiness. No dispatch.|
 |REL-02|December 13 restore in PROJECT_STATE covers the installed checkpoint only. A fresh compatible backup and independent restore need authorization.|
 |REL-03|[Runbook](OPERATIONS_RUNBOOK.md) requires candidate-specific preservation, assets, migration disposition, maintenance and rollback proof before any authorized release.|
@@ -111,8 +110,12 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 - ADM-01 edit-only follow-up. Reproduced inaccessible Back/Cancel with saved Users history in both locales. Both links now go directly to the authorized personal profile for edit-only staff. Viewers retain workflow navigation. No script override found. On fresh copies under the same isolation checks, EN/AR empty, denied list and denied detail history, profile access and role save passed 2 tests / 218 assertions.
 - ADM-01 suspended doctor follow-up. Profile and edit now associate the existing localized global login prerequisite with the disabled membership return button. EN/AR suspension left booking available until status deactivation or removal. After each departure the UI offered no resume, direct membership return failed with 422 and resume returned a denial. Account, groups, inert token expiry, appointments and procedures stayed unchanged after departure and denied attempts. Credentialless return still passed. No change to authority. Any exception awaits Owner decision.
 - Combined membership checks passed 10 tests / 2,167 assertions on another verified private copy with the same preflight, shutdown and retirement checks. Rendered DOM and simulated sessions only. No browser, live login or assistive technology verification.
-- **Next bounded P0 · ADM-06.** On another preflighted synthetic copy, verify existing administrator designation, authorized replacement and unrelated member preservation against the clinic lifecycle service. Exclude provisioning, reset, termination and deletion.
 
+### ADM-06 · December 18 · Existing administrator handoff · IN_PROGRESS
+
+- [Control Plane regression](../tests/unit/P0MembershipMutationReviewTest.php) from 419d9b98. EN/AR simulated global operator POSTs designated an active shared member, then replaced that administrator with explicit demotion to the resolved staff role. Verified the healthy successor, unchanged membership IDs, unrelated local and foreign rows and both actor-scoped audit events. Without global mode both operations returned to the entry gate. Foreign candidate and stale designation errors preserved membership and designation. Initial Arabic fixture used the tenant locale key. Using cp_ui_locale confirmed localized messages. No application defect found in this slice.
+- 2 tests / 104 assertions, PHP lint, guardrails and diff checks passed. Private copies matched the stopped December donor digest after ownership and capacity checks. Verified private writable/uploads, owned loopback PID, tests group at 127.0.0.1 port 3307 democa_dental_saas_test, exact datadir, events off, safe runner check-only EXISTS and sole disposable marker before DML. Confirmed PID exits, closed ports and scratch retirement. CI4 dispatch only. No browser, live authentication, provisioning, reset, suspension, recovery, termination or deletion coverage.
+- **Next bounded P0 · ADM-06.** On a fresh verified copy, check keep_role replacement and inactive candidate refusal with unchanged unrelated memberships and actor audit evidence. Exclude provisioning, reset, termination and deletion.
 
 ### BASE-03 · December 18 · Independent offline listing · IN_PROGRESS
 

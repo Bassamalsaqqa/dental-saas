@@ -102,7 +102,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $this->db->table('plans')->where('id', $this->plan)->delete();
         }
         session()->remove(['identity', 'email', 'user_id', 'last_check', 'active_clinic_id', 'active_clinic_role_id',
-            'active_clinic_membership_id', 'ui_locale', 'global_mode', 'is_impersonating', 'impersonated_clinic_id']);
+            'active_clinic_membership_id', 'cp_ui_locale', 'ui_locale', 'global_mode', 'is_impersonating', 'impersonated_clinic_id']);
         parent::tearDown();
     }
 
@@ -593,6 +593,83 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->assertSame(2, $body['active']);
         $this->assertSame(0, $body['inactive']);
         $this->assertSame(2, array_sum(array_column($body['by_group'], 'count')));
+    }
+
+    #[DataProvider('roleEditLocales')]
+    public function testControlPlaneAdministratorHandoff(string $locale): void
+    {
+        $clinic = $this->clinicA;
+        $path = '/controlplane/clinics/'.$clinic;
+        $service = new ClinicAdminLifecycleService();
+        $replacement = $this->user('replacement');
+        $other = $this->user('other');
+        $this->member($clinic, $replacement, $this->staffRole);
+        $this->member($clinic, $this->user('unrelated'), $this->staffRole);
+        $this->member($this->clinicB, $other, $this->staffRole);
+        $members = fn() => $this->db->table('clinic_users')->whereIn('clinic_id', [$clinic, $this->clinicB])
+            ->orderBy('id')->get()->getResultArray();
+        $before = $members();
+        $this->db->table('user_roles')->insert(['user_id' => $this->actor, 'role_id' => $this->systemRole('super_admin'),
+            'assigned_by' => $this->actor, 'is_active' => 1]);
+        $post = function (bool $global, string $operation, array $fields) use ($path, $locale) {
+            $hash = csrf_hash();
+            $session = ['identity' => $this->prefix.'-actor@example.test', 'user_id' => $this->actor,
+                'last_check' => time(), 'global_mode' => $global, 'cp_ui_locale' => $locale];
+            return $this->withSession($session)->withHeaders([
+                'Cookie' => config('Security')->cookieName.'='.$hash, 'X-CSRF-TOKEN' => $hash,
+            ])->post($path.'/admin/'.$operation, $fields + [csrf_token() => $hash]);
+        };
+        $message = function (string $type, string $code) use ($locale) {
+            $key = 'UI.clinicAdminCode_'.$code;
+            $expected = lang($key, [], $locale);
+            self::assertNotSame($key, $expected);
+            self::assertSame($expected, session()->getFlashdata($type));
+        };
+        $assign = ['user_id' => $this->target];
+        $post(false, 'assign', $assign)->assertRedirectTo(site_url('controlplane'));
+        self::assertSame(0, $service->getDesignatedAdminUserId($clinic));
+        self::assertSame($before, $members());
+        $post(true, 'assign', $assign)->assertRedirectTo(base_url($path));
+        $message('success', 'admin_assigned');
+        self::assertSame($this->target, $service->getDesignatedAdminUserId($clinic));
+        $manager = (int) $service->resolveAdminRole()['id'];
+        self::assertSame($manager, (int) $this->membership($clinic, $this->target)['role_id']);
+        $assigned = $members();
+        $replace = ['user_id' => $replacement, 'expected_admin_id' => $this->target, 'previous_admin_action' => 'demote_to_staff'];
+        $post(false, 'replace', $replace)->assertRedirectTo(site_url('controlplane'));
+        self::assertSame($assigned, $members());
+        self::assertSame($this->target, $service->getDesignatedAdminUserId($clinic));
+        foreach (['cross_clinic_forbidden' => ['user_id' => $other], 'stale_state' => ['expected_admin_id' => $replacement]] as $code => $change) {
+            $post(true, 'replace', $change + $replace)->assertRedirect();
+            $message('error', $code);
+            self::assertSame($assigned, $members());
+            self::assertSame($this->target, $service->getDesignatedAdminUserId($clinic));
+        }
+        $post(true, 'replace', $replace)->assertRedirectTo(base_url($path));
+        $message('success', 'admin_replaced');
+        self::assertSame($replacement, $service->getDesignatedAdminUserId($clinic));
+        $resolved = $service->getClinicAdministrator($clinic);
+        self::assertTrue($resolved['is_healthy']);
+        self::assertSame($replacement, (int) $resolved['admin_user']['id']);
+        $staff = (int) $service->resolveStaffRole()['id'];
+        $after = $members();
+        self::assertSame(array_column($before, 'id'), array_column($after, 'id'));
+        foreach ($before as $index => $row) {
+            if ((int) $row['clinic_id'] === $clinic && in_array((int) $row['user_id'], [$replacement, $this->target], true)) {
+                self::assertSame('active', $after[$index]['status']);
+                self::assertSame((int) $row['user_id'] === $replacement ? $manager : $staff, (int) $after[$index]['role_id']);
+            } else {
+                self::assertSame($row, $assigned[$index]);
+                self::assertSame($row, $after[$index]);
+            }
+        }
+        $events = $this->db->table('control_plane_audits')->where('actor_user_id', $this->actor)
+            ->whereIn('event_type', ['clinic_admin_assigned', 'clinic_admin_replaced'])->orderBy('id')->get()->getResultArray();
+        self::assertSame(['clinic_admin_assigned', 'clinic_admin_replaced'], array_column($events, 'event_type'));
+        [$first, $second] = array_map(static fn($event) => json_decode($event['metadata_json'], true, 512, JSON_THROW_ON_ERROR), $events);
+        self::assertSame([$clinic, $this->target], [$first['clinic_id'], $first['target_user_id']]);
+        self::assertSame([$clinic, $this->target, $replacement, 'demote_to_staff'],
+            [$second['clinic_id'], $second['previous_user_id'], $second['new_user_id'], $second['previous_admin_action']]);
     }
 
     private function signedIn(int $user, int $clinic): array
