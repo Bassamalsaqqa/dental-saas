@@ -402,6 +402,32 @@ for (const serverCategory of ['rent', '']) {
   assert.equal(new URL(fullpageEl.href).searchParams.has('category'), false);
 }
 
+// An ordinary click on a recovery link must leave navigation to the browser.
+for (const [dir, manual, full] of [
+  ['ltr', 'Start a manual invoice', 'Open full page'],
+  ['rtl', 'بدء فاتورة يدوية', 'فتح الصفحة الكاملة']
+]) {
+  const { document, dialog, fullpageEl } = createHarness('', 'studio_finance_transaction_reselect');
+  dialog.dir = dir;
+  const form = dialog.querySelector('form');
+  const warning = new MockElement('p');
+  warning.dataset.chargeWarning = '';
+  const reset = new MockElement('a');
+  reset.textContent = manual;
+  reset.href = 'https://example.test/finance/create?patient_id=7&transaction_type=invoice&return_to=finance';
+  fullpageEl.textContent = full;
+  warning.append(reset);
+  form.append(warning);
+  for (const link of [reset, fullpageEl]) {
+    let prevented = false;
+    document.dispatchEvent({ type: 'click', button: 0, target: { closest: () => link },
+      preventDefault() { prevented = true; } });
+    assert.equal(prevented, false, link.textContent);
+    assert.equal(new URL(link.href).pathname, '/finance/create');
+    assert.equal(form.elements.namedItem('source_modal').value, 'studio_finance_transaction_reselect');
+  }
+}
+
 // Redirected transaction templates must serialize the same source on every mount.
 for (const [initial, expected] of [
   ['studio_finance_transaction_reselect', 'studio_finance_transaction_reselect'],
