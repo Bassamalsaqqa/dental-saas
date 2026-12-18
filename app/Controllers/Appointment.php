@@ -474,8 +474,14 @@ class Appointment extends BaseController
 
         $checkout = $this->checkoutService->review((int) $clinicId, (int) $appointment['id']);
         $checkoutCompletion = $this->checkoutCompletionService->assessReview($checkout);
-        $linkedExaminations = $checkout['examinations'];
-        $linkedTreatments = $checkout['treatments'];
+        $linkedExaminations = array_map(
+            static fn(array $row): array => array_intersect_key($row, array_flip(['id', 'examination_id', 'examination_type', 'examination_date'])),
+            $checkout['examinations']
+        );
+        $linkedTreatments = array_map(
+            static fn(array $row): array => array_intersect_key($row, array_flip(['id', 'treatment_type', 'treatment_name', 'status'])),
+            $checkout['treatments']
+        );
         $linkedExaminationIds = array_values(array_filter(array_map(
             static fn(array $row): int => (int) ($row['id'] ?? 0),
             $linkedExaminations
