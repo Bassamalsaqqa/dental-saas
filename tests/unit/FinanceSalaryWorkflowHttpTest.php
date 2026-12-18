@@ -160,6 +160,14 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             ->where(['clinic_id' => $this->clinic, 'finance_id' => $bill['id']])->get()->getResultArray();
         self::assertCount(1, $payments);
         self::assertSame('4.11', $payments[0]['amount']);
+        self::assertSame('4.11', $bill['amount_paid']);
+        self::assertSame('USD', $payments[0]['currency']);
+        self::assertSame('1.14', $payments[0]['amount_original']);
+        self::assertSame('3.600000', $payments[0]['exchange_rate']);
+        // The derived foreign cents do not reconstruct the booked cash. Policy remains open.
+        self::assertSame(4.10, \App\Models\FinanceModel::convertedAmount(
+            (float) $payments[0]['amount_original'], (float) $payments[0]['exchange_rate']
+        ));
     }
 
     public function testSalaryStatementSelectionSurvivesModalRefreshButCannotPayRenamedBill(): void
