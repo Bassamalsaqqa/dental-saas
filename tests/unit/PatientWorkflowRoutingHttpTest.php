@@ -309,4 +309,44 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         self::assertStringContainsString('name="examination_id"', $ownedHtml);
         self::assertStringContainsString('value="' . $ownedExamId . '"', $ownedHtml);
     }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    #[\PHPUnit\Framework\Attributes\TestWith(['en'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['ar'])]
+    public function testProfileAndFullEditProtectClinicalEvidence(string $locale): void
+    {
+        $this->grantPermission('patients', 'edit');
+        $row = fn() => $this->db->table('patients')->where('id', $this->patient)->get()->getRowArray();
+        $data = ['first_name'=>'Synthetic','last_name'=>'Patient','phone'=>'0591234567',
+            'gender'=>'male','date_of_birth'=>'1990-01-01'];
+        $legacy = ['medical_history'=>"  old\r\nتاريخ  ", 'allergies'=>" latex\n "];
+        $this->db->table('patients')->where('id', $this->patient)->update($legacy);
+        $this->login($locale);
+        $profile = $this->withSession(session()->get())->get('/patient/'.$this->patient);
+        $profile->assertOK();
+        self::assertStringContainsString('patientProfileEditDrawerForm', $profile->getBody());
+        self::assertStringNotContainsString('name="alert_', $profile->getBody());
+        $edit = $this->withSession(session()->get())->get('/patient/'.$this->patient.'/edit');
+        $edit->assertOK();
+        self::assertStringContainsString('name="edit_alerts"', $edit->getBody());
+        $clinical = $legacy + ['alert_pregnant'=>1, 'alert_pregnancy_details'=>'retain',
+            'alert_diabetes'=>1, 'alert_diabetes_details'=>"  concurrent $locale "];
+        $this->db->table('patients')->where('id', $this->patient)->update($clinical);
+        $data['phone'] = $locale === 'en' ? '0591234567' : '0591234568';
+        $this->postWithCsrf('/patient/'.$this->patient.'/update', $data + ['alert_diabetes'=>'0'])->assertRedirect();
+        self::assertSame($data['phone'], $row()['phone']);
+        self::assertEquals($clinical, array_intersect_key($row(), $clinical));
+        foreach (["concurrent $locale", 'changed', null] as $detail) {
+            $this->postWithCsrf('/patients/'.$this->patient.'/update', $data + ['edit_alerts'=>'1',
+                'alert_diabetes'=>$detail === null ? '0' : '1', 'alert_diabetes_details'=>$detail ?? 'ignored'])->assertRedirect();
+            if ($detail === 'changed' || $detail === null) {
+                $clinical['alert_diabetes_details'] = $detail;
+                $clinical['alert_diabetes'] = (int) ($detail !== null);
+            }
+            self::assertEquals($clinical, array_intersect_key($row(), $clinical));
+        }
+        self::assertSame(4, $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
+            'entity_type'=>'patient','entity_id'=>$this->patient,'action'=>'update'])->countAllResults());
+    }
 }

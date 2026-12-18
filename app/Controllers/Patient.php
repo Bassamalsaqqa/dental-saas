@@ -1514,58 +1514,6 @@ class Patient extends BaseController
             $email = null;
         }
 
-        $boolField = static function ($value): int {
-            return in_array($value, ['1', 1, true, 'true', 'on', 'yes'], true) ? 1 : 0;
-        };
-        $textField = static function ($value): ?string {
-            $value = trim((string) $value);
-            return $value === '' ? null : $value;
-        };
-
-        $alertHasAllergies = $boolField($this->request->getPost('alert_has_allergies'));
-        $alertTakingMeds = $boolField($this->request->getPost('alert_taking_medications'));
-        $alertBloodThinners = $boolField($this->request->getPost('alert_blood_thinners'));
-        $alertDiabetes = $boolField($this->request->getPost('alert_diabetes'));
-        $alertHighBloodPressure = $boolField($this->request->getPost('alert_high_blood_pressure'));
-        $alertHeartCondition = $boolField($this->request->getPost('alert_heart_condition'));
-        $alertPregnant = $boolField($this->request->getPost('alert_pregnant'));
-        $alertAnesthesiaProblem = $boolField($this->request->getPost('alert_anesthesia_problem'));
-
-        $alertAllergiesDetails = $alertHasAllergies ? $textField($this->request->getPost('alert_allergies_details')) : null;
-        $alertMedicationsDetails = $alertTakingMeds ? $textField($this->request->getPost('alert_medications_details')) : null;
-        $alertBloodThinnersDetails = $alertBloodThinners ? $textField($this->request->getPost('alert_blood_thinners_details')) : null;
-        $alertDiabetesDetails = $alertDiabetes ? $textField($this->request->getPost('alert_diabetes_details')) : null;
-        $alertBloodPressureDetails = $alertHighBloodPressure ? $textField($this->request->getPost('alert_blood_pressure_details')) : null;
-        $alertHeartConditionDetails = $alertHeartCondition ? $textField($this->request->getPost('alert_heart_condition_details')) : null;
-        $alertPregnancyDetails = $alertPregnant ? $textField($this->request->getPost('alert_pregnancy_details')) : null;
-        $alertAnesthesiaProblemDetails = $alertAnesthesiaProblem ? $textField($this->request->getPost('alert_anesthesia_problem_details')) : null;
-
-        $legacyMedicalHistoryLines = [];
-        if ($alertTakingMeds) {
-            $legacyMedicalHistoryLines[] = 'Taking medications' . ($alertMedicationsDetails ? ': ' . $alertMedicationsDetails : '');
-        }
-        if ($alertBloodThinners) {
-            $legacyMedicalHistoryLines[] = 'Taking blood thinners' . ($alertBloodThinnersDetails ? ': ' . $alertBloodThinnersDetails : '');
-        }
-        if ($alertDiabetes) {
-            $legacyMedicalHistoryLines[] = 'Diabetes' . ($alertDiabetesDetails ? ': ' . $alertDiabetesDetails : '');
-        }
-        if ($alertHighBloodPressure) {
-            $legacyMedicalHistoryLines[] = 'High blood pressure' . ($alertBloodPressureDetails ? ': ' . $alertBloodPressureDetails : '');
-        }
-        if ($alertHeartCondition) {
-            $legacyMedicalHistoryLines[] = 'Heart condition / surgery history' . ($alertHeartConditionDetails ? ': ' . $alertHeartConditionDetails : '');
-        }
-        if ($alertPregnant) {
-            $legacyMedicalHistoryLines[] = 'Pregnant / possibly pregnant' . ($alertPregnancyDetails ? ': ' . $alertPregnancyDetails : '');
-        }
-        if ($alertAnesthesiaProblem) {
-            $legacyMedicalHistoryLines[] = 'Local anesthesia / sedation issue' . ($alertAnesthesiaProblemDetails ? ': ' . $alertAnesthesiaProblemDetails : '');
-        }
-
-        $legacyMedicalHistory = !empty($legacyMedicalHistoryLines) ? implode("\n", $legacyMedicalHistoryLines) : null;
-        $legacyAllergies = $alertHasAllergies ? ($alertAllergiesDetails ?? 'Yes') : null;
-
         $patientData = [
             'first_name' => $this->request->getPost('first_name'),
             'last_name' => $this->request->getPost('last_name'),
@@ -1574,35 +1522,21 @@ class Patient extends BaseController
             'date_of_birth' => $this->normalizePostedDateOnly('date_of_birth'),
             'gender' => $this->request->getPost('gender'),
             'city' => $this->request->getPost('city'),
-            'medical_history' => $legacyMedicalHistory,
-            'allergies' => $legacyAllergies,
-            'alert_has_allergies' => $alertHasAllergies,
-            'alert_allergies_details' => $alertAllergiesDetails,
-            'alert_taking_medications' => $alertTakingMeds,
-            'alert_medications_details' => $alertMedicationsDetails,
-            'alert_blood_thinners' => $alertBloodThinners,
-            'alert_blood_thinners_details' => $alertBloodThinnersDetails,
-            'alert_diabetes' => $alertDiabetes,
-            'alert_diabetes_details' => $alertDiabetesDetails,
-            'alert_high_blood_pressure' => $alertHighBloodPressure,
-            'alert_blood_pressure_details' => $alertBloodPressureDetails,
-            'alert_heart_condition' => $alertHeartCondition,
-            'alert_heart_condition_details' => $alertHeartConditionDetails,
-            'alert_pregnant' => $alertPregnant,
-            'alert_pregnancy_details' => $alertPregnancyDetails,
-            'alert_anesthesia_problem' => $alertAnesthesiaProblem,
-            'alert_anesthesia_problem_details' => $alertAnesthesiaProblemDetails,
             'notes' => $this->request->getPost('notes')
         ];
 
-        if ($this->patientModel->update($id, $patientData)) {
-            log_message('info', "Patient {$id} updated successfully");
-            
-            // Log the patient update activity
-            $this->activityLogger->logPatientActivity(
-                'update',
-                $id,
-                "Patient '{$patientData['first_name']} {$patientData['last_name']}' information updated"
+        try {
+            \App\Services\PatientWriteLock::run($this->patientModel->db, (int) $clinicId, (int) $id,
+                function () use ($clinicId, $id, $patientData, $validationData) {
+                    if (($validationData['edit_alerts'] ?? null) === '1') {
+                        $current = $this->patientModel->findByClinic($clinicId, $id);
+                        $patientData += $this->alertChanges($current, $validationData);
+                    }
+                    return $this->patientModel->where('clinic_id', $clinicId)->update($id, $patientData)
+                        && $this->activityLogger->logPatientActivity(
+                            'update', $id, "Patient '{$patientData['first_name']} {$patientData['last_name']}' information updated"
+                        );
+                }
             );
 
             $returnTo = $this->sanitizeInternalReturnTo(
@@ -1616,7 +1550,7 @@ class Patient extends BaseController
             
             return $this->redirectAfterWorkflow('patient/' . $id, ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations'])
                 ->with('success', lang('Studio.noticePatientUpdated'));
-        } else {
+        } catch (\Throwable $e) {
             $rawErrors = $this->patientModel->errors();
             $errors = is_array($rawErrors) ? $rawErrors : [];
             $errorFields = array_keys($errors);
@@ -1625,6 +1559,43 @@ class Patient extends BaseController
             ]);
             return redirect()->back()->withInput()->with('error', 'Failed to update patient information. Please check your input and try again.');
         }
+    }
+
+    private function alertChanges(array $current, array $post): array
+    {
+        $changes = [];
+        foreach ([
+            'alert_has_allergies' => 'alert_allergies_details',
+            'alert_taking_medications' => 'alert_medications_details',
+            'alert_blood_thinners' => 'alert_blood_thinners_details',
+            'alert_diabetes' => 'alert_diabetes_details',
+            'alert_high_blood_pressure' => 'alert_blood_pressure_details',
+            'alert_heart_condition' => 'alert_heart_condition_details',
+            'alert_pregnant' => 'alert_pregnancy_details',
+            'alert_anesthesia_problem' => 'alert_anesthesia_problem_details',
+        ] as $flag => $detail) {
+            if (!isset($post[$flag])) {
+                continue;
+            }
+            if (!in_array($post[$flag], ['0', '1'], true)) {
+                throw new \InvalidArgumentException('Invalid alert state.');
+            }
+            $enabled = (int) $post[$flag];
+            if ($enabled !== (int) $current[$flag]) {
+                $changes[$flag] = $enabled;
+                if (!$enabled) {
+                    $changes[$detail] = null;
+                }
+            }
+            if ($enabled && isset($post[$detail])) {
+                // Native form posts normalize line endings. Avoid rewriting stored evidence.
+                $value = trim($post[$detail]);
+                if (str_replace("\r\n", "\n", $value) !== str_replace("\r\n", "\n", trim((string) $current[$detail]))) {
+                    $changes[$detail] = $value === '' ? null : $value;
+                }
+            }
+        }
+        return $changes;
     }
 
     public function delete($id)

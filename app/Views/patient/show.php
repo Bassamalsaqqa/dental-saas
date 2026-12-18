@@ -808,27 +808,6 @@ if (isset($workspace_history)) {
             <form id="<?= esc($patientEditFormId) ?>" action="<?= base_url('patient/' . (int) $patient['id'] . '/update') ?>" method="post" class="patient-form-stack">
                 <?= csrf_field() ?>
                 <input type="hidden" name="return_to" data-patient-return value="<?= esc('patient/' . (int) $patient['id']) ?>">
-                <?php foreach ([
-                    'alert_has_allergies',
-                    'alert_allergies_details',
-                    'alert_taking_medications',
-                    'alert_medications_details',
-                    'alert_blood_thinners',
-                    'alert_blood_thinners_details',
-                    'alert_diabetes',
-                    'alert_diabetes_details',
-                    'alert_high_blood_pressure',
-                    'alert_blood_pressure_details',
-                    'alert_heart_condition',
-                    'alert_heart_condition_details',
-                    'alert_pregnant',
-                    'alert_pregnancy_details',
-                    'alert_anesthesia_problem',
-                    'alert_anesthesia_problem_details',
-                ] as $preservedPatientField): ?>
-                    <input type="hidden" name="<?= esc($preservedPatientField) ?>" value="<?= esc((string) ($patient[$preservedPatientField] ?? '')) ?>">
-                <?php endforeach; ?>
-
                 <section class="patient-edit-fields">
 <div class="patient-fields">
                         <div>
