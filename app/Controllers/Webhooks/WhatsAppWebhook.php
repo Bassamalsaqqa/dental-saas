@@ -392,7 +392,12 @@ class WhatsAppWebhook extends BaseController
             $currentRank = $rank[$current] ?? -1;
             $targetRank = $rank[$targetStatus] ?? -1;
             if ($targetRank > $currentRank) {
-                $update = ['status' => $targetStatus];
+                // A receipt can arrive before dispatch finalizes its processing claim.
+                // Release the claim with the advance, without regressing a newer callback.
+                $notificationModel->whereNotIn('status', array_keys(array_filter(
+                    $rank, static fn(int $value): bool => $value >= $targetRank
+                )));
+                $update = ['status' => $targetStatus, 'locked_at' => null, 'locked_by' => null];
             }
         } elseif ($targetStatus === 'failed') {
             // Do not downgrade a read notification.
@@ -405,7 +410,7 @@ class WhatsAppWebhook extends BaseController
         }
 
         if ($update !== null) {
-            $notificationModel->update($notificationId, $update);
+            $notificationModel->where('clinic_id', $clinicId)->update($notificationId, $update);
         }
     }
 

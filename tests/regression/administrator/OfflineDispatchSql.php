@@ -20,7 +20,7 @@ final class RecordingTransport
             return ['attempt_status' => 'rate_limited', 'error_code' => '131056',
                 'retryable' => true, 'next_retry_at' => self::$retryAt];
         }
-        return ['attempt_status' => 'sent', 'provider_message_id' => 'offline-confirmation'];
+        return ['attempt_status' => 'sent', 'provider_message_id' => 'offline-confirmation-' . count(self::$calls)];
     }
 
     public function sendText(...$args): never
@@ -177,7 +177,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
             $appointment['duration'] = 30 + $revision;
         };
 
-        $dispatch = static function (array $note, string $status, ?string $reason, ?array $destination = null, bool $expectAttempt = true) use (
+        $dispatch = static function (array $note, string $status, ?string $reason, ?array $destination = null, bool $expectAttempt = true, ?string $advanced = null) use (
             $dispatcher, $db, $actor, &$calls, $audit, $before
         ): void {
             $claimed = $status !== 'rejected';
@@ -193,7 +193,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
                     $summary['sent'], $stored['status'],
                 ], 'Transport calls, persisted attempts, sent count and local status');
             }
-            self::assertSame($status, $stored['status'], $stored['failure_reason'] ?? '');
+            self::assertSame($advanced ?? $status, $stored['status'], $stored['failure_reason'] ?? '');
             self::assertSame($reason, $stored['failure_reason']);
             self::assertNull($stored['locked_at']);
             self::assertNull($stored['locked_by']);
@@ -211,10 +211,10 @@ final class OfflineDispatchSql extends CIUnitTestCase
                 $attempt = $attempts[0];
                 self::assertSame(1, (int) $attempt['clinic_id']);
                 self::assertSame('whatsapp', $attempt['channel_type']);
-                self::assertSame($status === 'sent' ? 'sent' : 'failed_permanent', $attempt['status']);
+                self::assertSame($status === 'sent' ? ($advanced ?? 'sent') : 'failed_permanent', $attempt['status']);
                 self::assertSame($reason, $attempt['error_code']);
                 self::assertNull($attempt['next_retry_at']);
-                self::assertSame($status === 'sent' ? 'offline-confirmation' : null, $attempt['provider_message_id']);
+                self::assertSame($status === 'sent' ? 'offline-confirmation-' . count(RecordingTransport::$calls) : null, $attempt['provider_message_id']);
             }
             if ($status === 'sent') {
                 $payload = json_decode($note['payload_json'], true, flags: JSON_THROW_ON_ERROR);
@@ -499,7 +499,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $suspend($foreign, false);
 
         // Lose only the local acknowledgement write after a successful fake send.
-        $receiptFault = function (array $note, string $property, bool $throws) use (
+        $receiptFault = function (array $note, string $property, bool $throws, ?string $advanced = null) use (
             $dispatcher, $dispatch, $usage, $deny, $ledger, $db
         ): void {
             $slot = new ReflectionProperty($dispatcher, $property);
@@ -508,7 +508,19 @@ final class OfflineDispatchSql extends CIUnitTestCase
             $write = $fault->expects(self::once())->method('update')->with(
                 self::greaterThan(0), self::callback(static fn(array $row): bool => $row['status'] === 'sent')
             );
-            if ($throws) {
+            $callbackApplied = false;
+            if ($advanced !== null) {
+                $write->willReturnCallback(static function ($id, $row) use ($original, $advanced, &$callbackApplied) {
+                    if ($original->update($id, $row)) {
+                        $webhook = new App\Controllers\Webhooks\WhatsAppWebhook();
+                        $callbackApplied = (new ReflectionMethod($webhook, 'processStatusEvent'))->invoke($webhook, ['payload' => [
+                            'metadata' => ['phone_number_id' => 'offline-channel'],
+                            'status' => ['id' => 'offline-confirmation-' . count(RecordingTransport::$calls), 'status' => $advanced],
+                        ]]);
+                    }
+                    throw new RuntimeException('Synthetic lost acknowledgement');
+                });
+            } elseif ($throws) {
                 $write->willThrowException(new RuntimeException('Synthetic receipt persistence failure'));
             } else {
                 $write->willReturn(false);
@@ -516,10 +528,11 @@ final class OfflineDispatchSql extends CIUnitTestCase
             $charged = $usage(1);
             $slot->setValue($dispatcher, $fault);
             try {
-                $dispatch($note, 'sent', null, ['wa_number' => null, 'bsuid' => 'offline_subject', 'parent_bsuid' => null]);
+                $dispatch($note, 'sent', null, ['wa_number' => null, 'bsuid' => 'offline_subject', 'parent_bsuid' => null], advanced: $advanced);
             } finally {
                 $slot->setValue($dispatcher, $original);
             }
+            self::assertSame($advanced !== null, $callbackApplied);
             $sent = $ledger($note);
             // Simulate a process exit after receipt persistence but before parent completion.
             $priorCalls = RecordingTransport::$calls;
@@ -584,9 +597,14 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $dispatch($retry($denied), 'rejected', 'WORKFLOW_STALE_OR_INVALID');
         self::assertSame($terminal, $ledger($denied));
 
+        foreach ([12 => ['attemptModel', 'delivered'], 13 => ['notificationModel', 'read']] as $revision => [$model, $advance]) {
+            $amend($revision);
+            $receiptFault($queue($revision), $model, false, $advance);
+        }
+
         // Change all identifiers after queueing. Only the foreign clinic has a matching STOP.
-        $amend(12);
-        $current = $queue(12);
+        $amend(14);
+        $current = $queue(14);
         self::assertTrue($identities->upsertForPatient(1, $patient, $address(12)));
         $stops = new App\Models\WhatsAppOptoutModel();
         $status = static fn() => $stops->blocksRecipient(1, $patient, $identities->findByPatient(1, $patient));
@@ -596,8 +614,8 @@ final class OfflineDispatchSql extends CIUnitTestCase
 
         // Exercise each current identifier independently, without a patient link.
         foreach ([13 => 'wa_number', 14 => 'bsuid', 15 => 'parent_bsuid'] as $revision => $field) {
-            $amend($revision);
-            $current = $queue($revision);
+            $amend($revision + 2);
+            $current = $queue($revision + 2);
             $next = $address($revision);
             self::assertTrue($identities->upsertForPatient(1, $patient, $next));
             $optout(1, [$field => $next[$field]]);
@@ -605,9 +623,9 @@ final class OfflineDispatchSql extends CIUnitTestCase
             $dispatch($current, 'blocked', 'WHATSAPP_RECIPIENT_OPTOUT');
         }
 
-        $amend(16);
+        $amend(18);
         self::assertTrue($identities->upsertForPatient(1, $patient, $address(16)));
-        $current = $queue(16);
+        $current = $queue(18);
         // A new STOP after identity association must append evidence even with an old unlinked match.
         $number = $address(16)['wa_number'];
         $optout(1, ['wa_number' => $number]);
@@ -626,8 +644,8 @@ final class OfflineDispatchSql extends CIUnitTestCase
         self::assertTrue($status());
         $dispatch($current, 'blocked', 'WHATSAPP_RECIPIENT_OPTOUT');
 
-        $amend(17);
-        $current = $queue(17);
+        $amend(19);
+        $current = $queue(19);
         self::assertTrue($identities->upsertForPatient(1, $patient, $address(17)));
         self::assertSame(1, $db->table('whatsapp_optouts')->where('clinic_id', 1)->where('patient_id', $patient)->countAllResults());
         self::assertTrue($status());
@@ -656,15 +674,15 @@ final class OfflineDispatchSql extends CIUnitTestCase
         // A different, resolvable patient must never receive the appointment confirmation.
         self::assertTrue($db->table('patient_whatsapp')->where(['clinic_id' => 1, 'patient_id' => $other])->update($address(18)));
         self::assertFalse($stops->blocksRecipient(1, $other, $address(18)));
-        $amend(18);
-        $current = $queue(18);
+        $amend(20);
+        $current = $queue(20);
         self::assertTrue($db->table('notifications')->where('clinic_id', 1)->where('id', $current['id'])
             ->update(['recipient_id' => $other]));
         $current['recipient_id'] = $other;
         $dispatch($current, 'rejected', 'WORKFLOW_STALE_OR_INVALID');
 
-        $amend(19);
-        $dispatch($queue(19), 'blocked', 'WHATSAPP_RECIPIENT_OPTOUT');
+        $amend(21);
+        $dispatch($queue(21), 'blocked', 'WHATSAPP_RECIPIENT_OPTOUT');
         self::assertSame($terminal, $ledger($current17));
 
         // A fresh STOP for a shared number remains address-only. Never choose a patient by row order.
