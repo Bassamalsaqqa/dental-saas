@@ -955,6 +955,55 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertSame([], $roles);
     }
 
+    public function testRestoreStandingAfterConcurrentSubscriptionChange(): void
+    {
+        $other = Database::connect('tests', false);
+        $guard = new \App\Services\PlanGuard($this->db);
+        $this->assertTrue($this->db->transBegin());
+        try {
+            $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$this->clinicA]);
+            $row = $this->db->table('clinic_subscriptions')->where('clinic_id', $this->clinicA)->get()->getRowArray();
+            self::assertSame('active', $row['status']);
+            self::assertTrue($other->table('clinic_subscriptions')->where('id', $row['id'])->update(['status' => 'paused']));
+            self::assertSame('subscription_inactive', $guard->administratorSeatDenial($this->clinicA));
+        } finally {
+            $this->db->transRollback();
+            $this->db->resetTransStatus();
+            $other->close();
+        }
+    }
+
+    public function testRestoreUtcWindowWithCompetingRows(): void
+    {
+        $original = date_default_timezone_get();
+        $model = (new \App\Models\ClinicSubscriptionModel($this->db))->withoutTenantScope();
+        $start = gmmktime(0, 0, 0, 3, 29, 2026);
+        $row = ['clinic_id' => $this->clinicA, 'plan_id' => $this->plan, 'status' => 'active',
+            'start_at' => gmdate('Y-m-d H:i:s', $start), 'end_at' => gmdate('Y-m-d H:i:s', $start + 60)];
+        $subs = $this->db->table('clinic_subscriptions');
+        $subs->where('clinic_id', $this->clinicA)->delete();
+        $subs->insert(['status' => 'paused'] + $row);
+        $subs->insert($row);
+        $winner = (int) $this->db->insertID();
+        $subs->insert(['end_at' => gmdate('Y-m-d H:i:s', $start + 59)] + $row);
+        self::assertTrue($this->db->transBegin());
+        try {
+            foreach (['UTC', 'Asia/Jerusalem', 'America/Los_Angeles', 'Pacific/Kiritimati'] as $zone) {
+                self::assertTrue(date_default_timezone_set($zone));
+                $current = $model->lockCurrentSubscription($this->clinicA);
+                self::assertSame($winner, (int) $current['id']);
+                self::assertSame($winner, (int) $model->getCurrentSubscription($this->clinicA)['id']);
+                foreach ([-1 => 'NOT_STARTED', 0 => 'ACTIVE', 59 => 'ACTIVE', 60 => 'EXPIRED'] as $offset => $reason) {
+                    self::assertSame(['is_valid' => $reason === 'ACTIVE', 'reason' => $reason],
+                        $model::evaluateStanding($current, $start + $offset));
+                }
+            }
+        } finally {
+            date_default_timezone_set($original);
+            $this->db->transRollback();
+        }
+    }
+
     public static function restoreCases(): iterable
     {
         foreach (self::restoreMembershipStates() as [$locale, $state]) {

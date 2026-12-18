@@ -296,6 +296,20 @@ class PlanGuard
     /** Caller holds the clinic lock. Return a private denial code for a new administrator seat. */
     public function administratorSeatDenial(int $clinicId): ?string
     {
+        try {
+            return $this->lockedAdministratorSeatDenial($clinicId);
+        } catch (\Throwable $failure) {
+            // MariaDB ER_CHECKREAD can reject a locking read after a concurrent
+            // change to the snapshot. Standing is unverified. Roll back without replay.
+            if ((int) $this->db->error()['code'] === 1020) {
+                return 'subscription_inactive';
+            }
+            throw $failure;
+        }
+    }
+
+    private function lockedAdministratorSeatDenial(int $clinicId): ?string
+    {
         // The ordinary read only selects a lock candidate. Revalidate after both waits.
         $subscriptions = $this->subscriptionModel->withoutTenantScope();
         $candidate = $subscriptions->getCurrentSubscription($clinicId);
