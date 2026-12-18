@@ -1961,7 +1961,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(0,$this->db->table('finance_payments')->where('finance_id',$foreignId)->countAllResults());
     }
 
-    public function testProviderCutsPaymentAndHistoryUseRegisteredWriters(): void
+    private function siblingPayouts(): array
     {
         $response=$this->postFinance('/finance/store',[
             'patient_id'=>$this->patient,'transaction_type'=>'invoice','amount_original'=>'1000.00','currency'=>'ILS','exchange_rate'=>'1','payment_method'=>'cash','service_type'=>'treatment','transaction_date'=>'2026-11-01','description'=>'Synthetic provider invoice',
@@ -1972,6 +1972,48 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertNotEmpty($finance);
         $payouts=$this->db->table('provider_payouts')->where(['clinic_id'=>$this->clinic,'finance_id'=>$finance['id']])->orderBy('id')->get()->getResultArray();
         self::assertCount(2,$payouts);self::assertSame(200.0,(float)$payouts[0]['provider_share_amount']);self::assertSame(100.0,(float)$payouts[1]['provider_share_amount']);
+        return [$finance, $payouts];
+    }
+
+    public function testPayoutReviewsAreScopedAndNeverSettle(): void
+    {
+        [$finance, $payouts] = $this->siblingPayouts();
+        $membership = $this->db->table('clinic_users')->where([
+            'clinic_id' => $this->clinic, 'user_id' => $this->actor,
+        ])->get()->getRow('id');
+        session()->set('active_clinic_membership_id', $membership);
+        $page = function () {
+            $result = $this->withSession(session()->get())->get('/finance/payouts');
+            $result->assertOK();
+            self::assertSame(1, preg_match('~<script[^>]*id="money-workspace-config"[^>]*>(.*?)</script>~s', $result->getBody(), $m));
+            return json_decode($m[1], true, 512, JSON_THROW_ON_ERROR);
+        };
+        $fields = ['scope' => $page()['reviewScope']];
+        self::assertNotEmpty($fields['scope']);
+        $paths = [];
+        foreach ($payouts as $row) {
+            $path = '/finance/payouts/' . $row['id'] . '/';
+            $paths[] = $path;
+            $record = json_decode($this->postFinance($path.'prepare', $fields + ['finance_id'=>-1])->getJSON(), true);
+            self::assertSame((int) $finance['id'], $record['finance']);
+            $this->postFinance($path.'verify', $fields + ['attempt'=>$record['attempt']])->assertOK();
+        }
+        $reviews = $page()['reviews'];
+        self::assertCount(2, $reviews);
+        $ack = $fields + ['attempt' => $reviews[0]['attempt']];
+        $this->postFinance($paths[1].'reviewed', $ack)->assertStatus(404);
+        session()->set('active_clinic_membership_id', (int) $membership + 1);
+        self::assertSame([], $page()['reviews']);
+        $this->postFinance($paths[0].'reviewed', $ack)->assertStatus(404);
+        session()->set('active_clinic_membership_id', $membership);
+        $this->postFinance($paths[0].'reviewed', $ack)->assertOK();
+        self::assertSame([$reviews[1]], $page()['reviews']);
+        self::assertSame(0, $this->db->table('provider_payout_payments')->where('clinic_id', $this->clinic)->countAllResults());
+    }
+
+    public function testProviderCutsPaymentAndHistoryUseRegisteredWriters(): void
+    {
+        [$finance, $payouts] = $this->siblingPayouts();
         $id=(int)$payouts[0]['id'];$this->login();
         $context=$this->withSession(session()->get())->get('/finance/settlement-context?operation=provider_payment&targets='.$id);
         $context->assertOK();$wire=json_decode($context->getJSON(),true)['context'];self::assertSame('ILS',$wire['currency']);
