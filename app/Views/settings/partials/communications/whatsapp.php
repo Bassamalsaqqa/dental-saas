@@ -129,3 +129,7 @@ $heading = $wa['state'] === 'paused' ? 'paused' : ($wa['inactive'] ? 'disabled' 
         <p class="settings-feedback" data-test-feedback role="status"></p>
     <?php endif ?>
 </details>
+<section class="form-section" aria-labelledby="wa-staff">
+    <h2 id="wa-staff"><?= esc(lang('Studio.wa_staff')) ?></h2>
+    <p><?= esc(lang('Studio.wa_staffUnavailable')) ?></p>
+</section>

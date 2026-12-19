@@ -76,6 +76,9 @@ async function settingsReflow(browser, locale, workspace) {
     assert.equal(await menu.getAttribute('aria-expanded'), 'false');
     assert.ok(await links.first().isHidden());
     assert.ok(await page.locator('#wa-status').evaluate(el => el.getBoundingClientRect().bottom < innerHeight));
+    const staff = page.locator('section[aria-labelledby="wa-staff"]');
+    assert.match(await staff.innerText(), locale === 'ar' ? /غير متاح حالياً/ : /assistant is unavailable/);
+    assert.equal(await staff.locator('input, button, a').count(), 0);
     if (workspace) {
         assert.ok(await page.locator('body.studio main.canvas .settings-content').isVisible());
         assert.equal(await page.locator('.settings-content [role=switch]').count(), 0);

@@ -100,29 +100,11 @@ class Settings extends BaseController
         $triggerCatalogService = new \App\Services\WhatsAppTriggerCatalog();
         $waTriggerCatalog = $triggerCatalogService->all();
         $waGlobalTemplates = $this->whatsAppTemplateRegistry->getGlobalConfig();
-        $waTemplateForm = session('wa_template_form');
-        if (is_array($waTemplateForm)) {
-            if (is_array($waTemplateForm['trigger_templates'] ?? null)) {
-                $waGlobalTemplates['trigger_templates'] = $triggerCatalogService
-                    ->normalizeTriggerTemplateConfig($waTemplateForm['trigger_templates']);
-            }
-            if (is_array($waTemplateForm['fallback_template'] ?? null)) {
-                $fallback = $waTemplateForm['fallback_template'];
-                $waGlobalTemplates['fallback_template'] = [
-                    'name' => trim((string) ($fallback['name'] ?? '')),
-                    'language' => WhatsAppTemplateRegistryService::FORCED_LANGUAGE,
-                    'components' => [],
-                    'suggested_name' => WhatsAppTemplateRegistryService::SUGGESTED_FALLBACK_TEMPLATE,
-                    'reference_body_text' => trim((string) ($fallback['reference_body_text'] ?? WhatsAppTemplateRegistryService::SUGGESTED_FALLBACK_BODY)),
-                ];
-            }
-            if (is_array($waTemplateForm['trigger_toggles'] ?? null)) {
-                $toggles = [];
-                foreach ($triggerCatalogService->defaultTriggerToggles() as $triggerKey => $default) {
-                    $toggles[$triggerKey] = !empty($waTemplateForm['trigger_toggles'][$triggerKey]) ? 1 : 0;
-                }
-                $waGlobalTemplates['trigger_toggles'] = $toggles;
-            }
+        $waTemplateForm = session()->getFlashdata('wa_template_form');
+        $waEditor = $waGlobalTemplates;
+        if (is_array($waTemplateForm['trigger_templates'] ?? null) && is_array($waTemplateForm['fallback_template'] ?? null)) {
+            $waEditor['trigger_templates'] = $triggerCatalogService->normalizeTriggerTemplateConfig($waTemplateForm['trigger_templates']);
+            $waEditor['fallback_template'] = $waTemplateForm['fallback_template'];
         }
         $waTriggerReadiness = $this->whatsAppTemplateRegistry->getTriggerReadiness($waGlobalTemplates);
 
@@ -144,6 +126,9 @@ class Settings extends BaseController
             'wa_secrets' => $waSecrets,
             'wa_policies' => $waPolicies,
             'wa_global_templates' => $waGlobalTemplates,
+            'wa_editor' => $waEditor,
+            'wa_editor_readiness' => $waEditor === $waGlobalTemplates
+                ? $waTriggerReadiness : $this->whatsAppTemplateRegistry->getTriggerReadiness($waEditor),
             'wa_trigger_catalog' => $waTriggerCatalog,
             'wa_trigger_readiness' => $waTriggerReadiness,
         ]);
@@ -154,79 +139,78 @@ class Settings extends BaseController
      */
     public function updateWhatsAppTemplates()
     {
-        $triggerCatalog = (new \App\Services\WhatsAppTriggerCatalog())->all();
-        $triggerTemplates = [];
+        $catalog = (new \App\Services\WhatsAppTriggerCatalog())->all();
+        $registry = $this->whatsAppTemplateRegistry;
+        $section = $this->request->getPost('wa_section');
+        $rollout = $section === 'rollout';
+        $target = base_url('controlplane/settings?tab=whatsapp-templates&wa_tab=' . ($rollout ? 'rollout' : 'templates'));
+        $invalid = static fn() => redirect()->to($target)->with('error', lang('Studio.psReloadWhatsApp'));
 
-        foreach ($triggerCatalog as $triggerKey => $meta) {
-            $bodyKeysRaw = trim((string) $this->request->getPost('trigger_templates.' . $triggerKey . '.body_param_keys'));
-            $bodyKeys = array_values(array_filter(array_map(
-                static fn(string $value): string => trim($value),
-                explode(',', $bodyKeysRaw)
-            ), static fn(string $value): bool => $value !== ''));
-
-            $triggerTemplates[$triggerKey] = [
-                'name' => trim((string) $this->request->getPost('trigger_templates.' . $triggerKey . '.name')),
-                'language' => WhatsAppTemplateRegistryService::FORCED_LANGUAGE,
-                'header_param_key' => trim((string) $this->request->getPost('trigger_templates.' . $triggerKey . '.header_param_key')),
-                'body_param_keys' => $bodyKeys,
-                'button_type' => trim((string) $this->request->getPost('trigger_templates.' . $triggerKey . '.button_type')),
-                'button_index' => trim((string) $this->request->getPost('trigger_templates.' . $triggerKey . '.button_index')),
-                'button_param_key' => trim((string) $this->request->getPost('trigger_templates.' . $triggerKey . '.button_param_key')),
-                'reference_header_text' => trim((string) $this->request->getPost('trigger_templates.' . $triggerKey . '.reference_header_text')),
-                'reference_body_text' => trim((string) $this->request->getPost('trigger_templates.' . $triggerKey . '.reference_body_text')),
-                'reference_button_text' => trim((string) $this->request->getPost('trigger_templates.' . $triggerKey . '.reference_button_text')),
-            ];
-        }
-
-        $globalTriggerTogglesInput = $this->request->getPost('global_trigger_toggles');
-        if (is_array($globalTriggerTogglesInput)) {
-            $globalTriggerToggles = [];
-            foreach (array_keys($triggerCatalog) as $triggerKey) {
-                $globalTriggerToggles[$triggerKey] = !empty($globalTriggerTogglesInput[$triggerKey]) ? 1 : 0;
+        // These are independent forms. Never apply hidden or stale values from the other pane.
+        if ($rollout) {
+            $input = $this->request->getPost('global_trigger_toggles');
+            if (!is_array($input) || count($input) !== count($catalog)) {
+                return $invalid();
             }
-        } else {
-            $globalTriggerToggles = $this->whatsAppTemplateRegistry->getGlobalTriggerToggles();
-        }
-
-        $fallbackTemplate = [
-            'name' => trim((string) $this->request->getPost('fallback_template.name')),
-            'language' => WhatsAppTemplateRegistryService::FORCED_LANGUAGE,
-            'components' => [],
-            'reference_body_text' => trim((string) $this->request->getPost('fallback_template.reference_body_text')),
-        ];
-
-        $templateErrors = $this->whatsAppTemplateRegistry->validateTriggerTemplates($triggerTemplates);
-        if ($templateErrors !== []) {
-            return redirect()->to(base_url('controlplane/settings?tab=whatsapp-templates&wa_tab=templates'))
-                ->withInput()
-                ->with('errors', $templateErrors)
-                ->with('wa_template_form', [
-                    'trigger_templates' => $triggerTemplates,
-                    'fallback_template' => $fallbackTemplate,
-                    'trigger_toggles' => $globalTriggerToggles,
+            $toggles = [];
+            foreach ($catalog as $key => $_) {
+                if (!in_array($input[$key] ?? null, ['0', '1'], true)) {
+                    return $invalid();
+                }
+                $toggles[$key] = (int) $input[$key];
+            }
+            $saved = $registry->saveGlobalTriggerToggles($toggles);
+        } elseif ($section === 'templates') {
+            $input = $this->request->getPost('trigger_templates');
+            $fallback = $this->request->getPost('fallback_template');
+            if (!is_array($input) || count($input) !== count($catalog)
+                || !is_string($fallback['name'] ?? null) || !is_string($fallback['reference_body_text'] ?? null)) {
+                return $invalid();
+            }
+            $templates = [];
+            foreach ($catalog as $key => $_) {
+                $config = ['language' => WhatsAppTemplateRegistryService::FORCED_LANGUAGE];
+                foreach (['name', 'header_param_key', 'body_param_keys', 'button_type', 'button_index', 'button_param_key',
+                          'reference_header_text', 'reference_body_text', 'reference_button_text'] as $field) {
+                    if (!is_string($input[$key][$field] ?? null)) {
+                        return $invalid();
+                    }
+                    $config[$field] = trim($input[$key][$field]);
+                }
+                $config['body_param_keys'] = array_map('trim', explode(',', $config['body_param_keys']));
+                $templates[$key] = $config;
+            }
+            $fallback = ['name' => trim($fallback['name']), 'reference_body_text' => trim($fallback['reference_body_text'])]
+                + $registry->getGlobalFallbackTemplate();
+            $errors = $registry->validateTriggerTemplates($templates);
+            if ($errors !== []) {
+                return redirect()->to($target)->with('errors', $errors)->with('wa_template_form', [
+                    'trigger_templates' => $templates, 'fallback_template' => $fallback,
                 ]);
+            }
+            $saved = $registry->saveGlobalTemplates($templates, $fallback);
+        } else {
+            return $invalid();
         }
-
-        $saved = $this->whatsAppTemplateRegistry->saveGlobalConfig($triggerTemplates, $fallbackTemplate, $globalTriggerToggles);
 
         if (!$saved) {
-            return redirect()->to(base_url('controlplane/settings?tab=whatsapp-templates'))
-                ->with('error', 'Failed to update global WhatsApp templates.');
+            return redirect()->to($target)->with('error', lang('Studio.psFailed'));
         }
-
+        $toggles ??= $registry->getGlobalTriggerToggles();
+        $fallback ??= $registry->getGlobalFallbackTemplate();
         $this->auditService->logEvent('controlplane_whatsapp_templates_updated', [
             'route' => '/controlplane/settings/whatsapp-templates',
             'method' => 'POST',
             'metadata' => [
-                'trigger_count' => count($triggerTemplates),
-                'enabled_trigger_count' => count(array_filter($globalTriggerToggles, static fn (int $value): bool => $value === 1)),
-                'fallback_name' => $fallbackTemplate['name'],
+                'section' => $section,
+                'trigger_count' => count($catalog),
+                'enabled_trigger_count' => array_sum($toggles),
+                'fallback_name' => $fallback['name'],
                 'language' => WhatsAppTemplateRegistryService::FORCED_LANGUAGE,
             ],
         ]);
 
-        return redirect()->to(base_url('controlplane/settings?tab=whatsapp-templates'))
-            ->with('success', 'Global WhatsApp templates updated.');
+        return redirect()->to($target)->with('success', lang($rollout ? 'Studio.psRolloutSaved' : 'Studio.psTemplatesSaved'));
     }
 
     /**
