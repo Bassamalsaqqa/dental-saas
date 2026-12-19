@@ -10,6 +10,7 @@ use App\Models\TreatmentModel;
 use App\Services\TodayRoutingService;
 use App\Services\ClinicalDocumentationQueueService;
 use App\Services\AcceptedTreatmentQueueService;
+use App\Services\AppointmentRecoveryQueueService;
 
 class Dashboard extends BaseController
 {
@@ -97,15 +98,16 @@ class Dashboard extends BaseController
                 'upcoming_appointments' => $canViewAppointments ? $this->getUpcomingAppointmentsByClinic($clinicId) : [],
                 'today_routing' => $this->todayRoutingService->build($todayAppointments),
                 'can_route_appointments' => $canViewAppointments,
-                'clinical_documentation_queue' => $canViewExams
-                    ? (new ClinicalDocumentationQueueService())->summary((int) $clinicId, 4)
-                    : ['ready_to_sign_count' => 0, 'overdue_draft_count' => 0, 'ready_to_sign' => [], 'overdue_drafts' => []],
-                'appointment_recovery_queue' => $canViewAppointments
-                    ? (new \App\Services\AppointmentRecoveryQueueService())->summary((int) $clinicId, 4)
-                    : ['count' => 0, 'items' => []],
-                'accepted_treatment_queue' => $can('treatments', 'view')
-                    ? (new AcceptedTreatmentQueueService())->summary((int) $clinicId, 4)
-                    : ['count' => 0, 'items' => []],
+                'clinical_documentation_queue' => [
+                    'ready_to_sign_count' => $canViewExams
+                        ? (new ClinicalDocumentationQueueService())->readyToSignCount((int) $clinicId) : 0,
+                ],
+                'appointment_recovery_queue' => [
+                    'count' => $canViewAppointments ? (new AppointmentRecoveryQueueService())->count((int) $clinicId) : 0,
+                ],
+                'accepted_treatment_queue' => [
+                    'count' => $can('treatments', 'view') ? (new AcceptedTreatmentQueueService())->count((int) $clinicId) : 0,
+                ],
             ];
 
             return $this->view('dashboard/index', $data);
@@ -119,8 +121,9 @@ class Dashboard extends BaseController
                 'upcoming_appointments' => [],
                 'today_routing' => $this->todayRoutingService->build([]),
                 'can_route_appointments' => false,
-                'clinical_documentation_queue' => ['ready_to_sign_count' => 0, 'overdue_draft_count' => 0, 'ready_to_sign' => [], 'overdue_drafts' => []],
-                'accepted_treatment_queue' => ['count' => 0, 'items' => []],
+                'clinical_documentation_queue' => ['ready_to_sign_count' => 0],
+                'appointment_recovery_queue' => ['count' => 0],
+                'accepted_treatment_queue' => ['count' => 0],
             ];
 
             return $this->view('dashboard/index', $data);

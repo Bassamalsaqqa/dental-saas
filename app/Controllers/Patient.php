@@ -347,30 +347,13 @@ class Patient extends BaseController
             $searchValue = trim($params['search']['value'] ?? '');
             $orderDir = strtolower($params['order'][0]['dir'] ?? '') === 'asc' ? 'asc' : 'desc';
 
-            // Base builder scoped to clinic
-            $baseBuilder = $this->patientModel->forClinic($clinicId);
-
-            // Get total records count scoped to clinic
-            $totalRecords = $baseBuilder->countAllResults(false);
+            $totalRecords = $this->patientModel->forClinic($clinicId)->countAllResults();
             log_message('debug', 'Patient getData - Total records (scoped): ' . $totalRecords);
-            
-            // If no patients exist, return empty result
-            if ($totalRecords == 0) {
-                log_message('debug', 'Patient getData - No records found, returning empty data');
-                return $this->response->setJSON([
-                    'draw' => $draw,
-                    'recordsTotal' => 0,
-                    'recordsFiltered' => 0,
-                    'data' => []
-                ]);
-            }
-            
-            // Build query
-            $baseBuilder = $this->patientModel->forClinic($clinicId);
 
-            // Apply search filter
-            if (!empty($searchValue)) {
-                $baseBuilder->groupStart()
+            $page = $this->patientModel->forClinic($clinicId);
+            $filteredRecords = $totalRecords;
+            if ($totalRecords > 0 && $searchValue !== '') {
+                $page->groupStart()
                     ->like('first_name', $searchValue)
                     ->orLike('last_name', $searchValue)
                     ->orLike('email', $searchValue)
@@ -378,16 +361,23 @@ class Patient extends BaseController
                     ->orLike('patient_id', $searchValue)
                     ->orLike('city', $searchValue)
                     ->groupEnd();
+                $filteredRecords = $page->countAllResults(false);
             }
-
-            // Get filtered count
-            $filteredBuilder = clone $baseBuilder;
-            $filteredRecords = $filteredBuilder->countAllResults(false);
             log_message('debug', 'Patient getData - Filtered records: ' . $filteredRecords);
 
-            // Get data with ordering and pagination
-            $dataBuilder = clone $filteredBuilder;
-            $patients = $dataBuilder->orderBy('created_at', $orderDir)
+            if ($start >= $filteredRecords) {
+                // No get() will run to clear the model's retained predicates.
+                $page->resetQuery();
+                return $this->response->setJSON([
+                    'draw' => $draw,
+                    'recordsTotal' => $totalRecords,
+                    'recordsFiltered' => $filteredRecords,
+                    'data' => []
+                ]);
+            }
+
+            $patients = $page->select('id, patient_id, first_name, last_name, gender, email, phone, status, date_of_birth, created_at')
+                ->orderBy('created_at', $orderDir)->orderBy('id', $orderDir)
                 ->limit($length, $start)
                 ->get()
                 ->getResultArray();
