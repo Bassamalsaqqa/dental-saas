@@ -1,8 +1,6 @@
 # WhatsApp Current State
 
-Installed source on December 19, 2026 is `5b69670e`. Local changes below have not shipped.
-
-Activation remains gated. Clinic settings describe local configuration and observed message outcomes. A successful settings check does not prove delivery. The staff assistant runs only in isolated tests.
+The [installed release](PROJECT_STATE.md) includes clinic settings and the staff command changes. Staff linking, commands and delivery run only in isolation. A settings check cannot establish delivery.
 
 ## Contract
 
@@ -33,7 +31,9 @@ The [link](../app/Database/StagedMigrations/2026-12-18-000002_WhatsAppStaffLinks
 
 The [socket-only SQL test](../tests/standalone/WhatsAppStaffSql.sh) creates an empty synthetic database with the staged staff and provider-call definitions and a minimal policy fixture. Independent sessions verify persisted links, replay refusal, revocation, suppression and rollback of partial handoffs. Two PHP workers waited on the same command row. One claimed it. After that worker exited, a replacement took over at simulated lease expiry and the previous token was rejected. With two prior patient admissions, two competing processes reserved exactly one remaining slot. A retry was refused while another patient and clinic remained eligible. The journal, directory and session are synthetic. A command can complete only when the local adapter confirms the correct user, clinic, digest, quota and queued notification. Null and invalid receipts roll back adapter writes within the same transaction.
 
-## Candidate since 29d91adc
+<a id="candidate-since-29d91adc"></a>
+
+## Clinic settings and isolated staff checks
 
 When setup prevents sending, the clinic sees a status and a way to contact support or copy a request. When sending cannot be confirmed, the request asks support to check it. Unavailable message types show saved choices without green switches. Managers can clear a saved choice explicitly. Pause applies to available types on save. It does not cancel queued notifications. Other saved choices can take effect when available.
 
@@ -43,7 +43,7 @@ On each attempt, the isolated recorder rechecks authority and the clinic day. To
 
 ## Staff assistant pilot checklist
 
-Use the [text](../tests/standalone/WhatsAppStaffText.php) and [signed webhook](../tests/standalone/WhatsAppWebhookJournal.php) fixtures for English and Palestinian Arabic. Use the [isolated runner](DEVELOPER_ONBOARDING.md) with `--dispatch` for local delivery checks and [timings](WORK_PROGRAM.md#candidate-since-29d91adc). These results exclude cron and external transport.
+Use the [text](../tests/standalone/WhatsAppStaffText.php) and [signed webhook](../tests/standalone/WhatsAppWebhookJournal.php) fixtures for English and Palestinian Arabic. Use the [isolated runner](DEVELOPER_ONBOARDING.md) with `--dispatch` for local delivery checks and [results](WORK_PROGRAM.md#communications-and-administration). These results exclude cron and external transport.
 
 Before requesting pilot approval, verify each item on an authorized isolated target.
 
@@ -52,7 +52,7 @@ Before requesting pilot approval, verify each item on an authorized isolated tar
 - [ ] Repeat patient overlap, changed numbers, replay and STOP with the approved directory. The [private SQL test](../tests/standalone/WhatsAppStaffSql.sh) covers simultaneous claims and worker exit. After a clean MariaDB restart, a new process verified suppression, completed and cancelled jobs and retained quota evidence. Provider redelivery during an outage remains unverified.
 - [ ] Demonstrate durable queue recovery with bounded retries, timeout, visible failures, private audit, pause and quota controls. Test competing workers and interrupted processing without duplicate replies.
 - [ ] Measure acknowledgement, cron delay, processing, delivery and end-to-end p50 and p95 separately, plus cost per task. Have bilingual operators verify the shortcuts, refusal messages and recovery.
-- [ ] Obtain separate Owner approval before any real send or activation. Voice, external AI processing and booking writes remain outside this candidate.
+- [ ] Obtain separate Owner approval before any real send or activation. Voice, external AI processing and booking writes remain outside this pilot.
 
 ## Remaining Work
 

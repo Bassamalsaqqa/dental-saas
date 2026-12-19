@@ -110,11 +110,21 @@ Owner authorizes source integration and production deployment separately. Do not
 
 ### Rollback Guidance
 
-Future packets must pin the installed commit and tree in [PROJECT_STATE](PROJECT_STATE.md), actual installed fingerprints and the current ENV SHA-256 `63c03dab2bf6ca9e231e35392681337c6188419fbed15c04e355e31a9985dd24` (0600). The latest December 19 release used `5b69670e`. Its verified recovery ref `refs/recovery/5b69670e` resolves to tree `000f91bf4132cce98c9305b9f600c7a6d33db406`. Look up the recovery bundle by the recovery commit in the release vault. The earlier December 19 source release used `ef936f02`. Its verified recovery ref `refs/recovery/ef936f02` points to `dc9799531b4d77dcc9b04422844af07403e768c8`. The December 18 source release used the private packet for `0935a8ce`. Its recovery tree is `111e13a212e947cdd0961ffb36b9ca89fa699c78`. The earlier December 13 source-only release used `~/.denta-release-next-f475a10b/` and `~/.denta-release-f475a10b/`. Its verified recovery ref `refs/recovery/f475a10b` points to compatible tree `f85fd2ce`. The older pre-expansion recovery tree `0ddaf268` remains ineligible. During isolated restore, compare named foreign keys by exact definition if MariaDB prints them in a different order. Adapt the base and recovery pins to the actual installed tree before generating another packet. These are exact-release tools, not permission to reuse stale attestations. Preserve compatible readers and all evidence; prefer fix forward. Never restore an older business database over subsequent activity. Keep protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable. Bounded observations cannot establish global inactivity.
+Future packets must pin the installed commit and tree in [PROJECT_STATE](PROJECT_STATE.md), actual installed fingerprints and the current ENV SHA-256 `63c03dab2bf6ca9e231e35392681337c6188419fbed15c04e355e31a9985dd24` (0600). Look up the bundle by its recovery commit in the release vault. Verify the current ref and bundle against the [release record](PROJECT_STATE.md#recovery-and-evidence).
+
+| Installed release | Private recovery reference | Recovery tree |
+|---|---|---|
+| `d10afd1b` | `refs/recovery/d10afd1b` | `eaee996c0dcaf988a871ff9d7c89f7bfae720872` |
+| `5b69670e` | `refs/recovery/5b69670e` | `000f91bf4132cce98c9305b9f600c7a6d33db406` |
+| `ef936f02` | `refs/recovery/ef936f02` | `dc9799531b4d77dcc9b04422844af07403e768c8` |
+| `0935a8ce` | December 18 private packet | `111e13a212e947cdd0961ffb36b9ca89fa699c78` |
+| `f475a10b` | `refs/recovery/f475a10b` | `f85fd2ce` |
+
+Retain `~/.denta-release-next-f475a10b/` and `~/.denta-release-f475a10b/`. The pre-expansion tree `0ddaf268` is ineligible. Never reuse release attestations. Match named foreign keys by exact definition when MariaDB changes their order during isolated restore. Preserve protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable. Bounded observations cannot establish global inactivity.
 
 ### PR 32 source recovery
 
-The December 19 source at `5b69670e` is a recovery target only while the deployment gate remains continuously closed and the pre-release data checks still match. Reopening that writer can discard unsigned examination history. Its download handler also lacks the new activity report purpose and the stricter financial authorization checks. If either risk applies, keep writes paused and prepare a compatible correction. After reopening, use a reviewed forward fix which retains signed evidence, read authorization and access to new report files. Never restore an earlier customer database to reverse a code change.
+Production reopened at `d10afd1b`. The opportunity to revert under uninterrupted maintenance has ended. Preserve `refs/recovery/d10afd1b` and its verified bundle for evidence. The previous writer at `5b69670e` can discard unsigned examination narratives. Its reader rejects `report_activity` and omits the current financial report checks. For an incident, keep affected writes paused and use a reviewed forward fix that preserves independent narratives, signed evidence, report access and current authorization. Never restore an earlier customer database to reverse a code change.
 
 ## Troubleshooting
 
