@@ -1127,6 +1127,80 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         self::assertSame('in_progress', $procedures[0]['status']);
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith(['en'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['ar'])]
+    public function testClinicianCanUpdatePatientContactWithoutChangingHistoryOrSeeingFinances(string $locale): void
+    {
+        $this->grantPermission('patients', 'edit');
+        $this->db->table('roles')->where(['clinic_id' => $this->clinic, 'id' => $this->role])->update(['is_doctor' => 1]);
+        $this->login($locale);
+        $patient = ['clinic_id' => $this->clinic, 'id' => $this->patient];
+        $profile = ['first_name' => 'Synthetic', 'last_name' => 'Patient', 'gender' => 'other', 'date_of_birth' => '1990-01-01'];
+        $history = ['alert_has_allergies' => 1, 'alert_allergies_details' => 'Current allergy',
+            'allergies' => 'Earlier allergy', 'medical_history' => 'Earlier patient history'];
+        $this->db->table('patients')->where($patient)->update($profile + $history + ['phone' => '0591234567']);
+        $this->createExamination(['chief_complaint' => 'Prior examination', 'medical_history' => 'Original examination history']);
+
+        $search = $this->withSession()->get('api/search/patients?q=' . rawurlencode($this->prefix));
+        $search->assertOK();
+        $matches = json_decode($search->getJSON(), true, 512, JSON_THROW_ON_ERROR)['results'];
+        self::assertCount(1, $matches);
+        self::assertSame($this->patient, (int) $matches[0]['id']);
+        $path = 'patient/' . $matches[0]['id'];
+
+        $owner = ['clinic_id' => $this->clinic, 'patient_id' => $this->patient];
+        $invoice = 'INV-' . bin2hex(random_bytes(6));
+        $amount = '873.29';
+        self::assertTrue($this->db->table('finances')->insert($owner + [
+            'transaction_id' => $invoice, 'transaction_type' => 'invoice', 'transaction_date' => date('Y-m-d'),
+            'service_type' => 'consultation', 'description' => 'Private invoice detail', 'created_by' => $this->actor,
+            'currency' => 'ILS', 'exchange_rate' => 1, 'payment_method' => 'cash', 'payment_status' => 'pending',
+            'amount' => $amount, 'amount_original' => $amount, 'total_amount' => $amount, 'amount_paid' => 0, 'balance_due' => $amount,
+        ]));
+        $invoiceId = (int) $this->db->insertID();
+        try {
+            $read = fn () => $this->db->table('patients')->where($patient)->get()->getRowArray();
+            $evidence = fn () => [
+                array_intersect_key($read(), $history),
+                $this->db->table('examinations')->where($owner)->get()->getResultArray(),
+                $this->db->table('finances')->where($owner)->get()->getResultArray(),
+            ];
+            $before = $evidence();
+            $open = function (string $phone) use ($path, $locale, $history, $invoice, $amount): void {
+                $page = $this->withSession()->withHeaders([])->get($path);
+                $page->assertOK();
+                $html = $page->getBody();
+                $doc = new \DOMDocument();
+                self::assertTrue($doc->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR));
+                $dom = new \DOMXPath($doc);
+                self::assertSame($locale, $dom->evaluate('string(/html/@lang)'));
+                self::assertSame(base_url("$path/update"), $dom->evaluate('string(//form[@id="patientProfileEditDrawerForm"]/@action)'));
+                $details = $dom->evaluate('string(//*[@id="details-content"])');
+                self::assertStringContainsString($phone, $details);
+                $alerts = "//form[@id='patientExamDrawerForm']//*[@data-clinical-alerts='$this->patient']";
+                foreach (['alert_allergies_details', 'allergies', 'medical_history'] as $field) {
+                    $node = $field === 'alert_allergies_details' ? 'ul' : "*[@data-earlier='$field']";
+                    self::assertStringContainsString($history[$field], $details);
+                    self::assertStringContainsString($history[$field], $dom->evaluate("string($alerts/$node)"));
+                }
+                self::assertStringContainsString('Prior examination', $dom->evaluate('string(//*[@id="timeline-content"])'));
+                self::assertStringNotContainsString($amount, $doc->textContent);
+                foreach (['data-patient-tab="finances"', 'id="finances-content"', $invoice, 'Private invoice detail'] as $hidden) {
+                    self::assertStringNotContainsString($hidden, $html);
+                }
+            };
+            $open('0591234567');
+            $this->postWithCsrf("$path/update", $profile + ['phone' => '0591234568', 'return_to' => $path])
+                ->assertRedirectTo(base_url($path));
+            $open('0591234568');
+            self::assertSame('0591234568', $read()['phone']);
+            $this->withSession()->withHeaders(['Accept' => 'application/json'])->get("finance/$invoiceId")->assertStatus(403);
+            self::assertSame($before, $evidence());
+        } finally {
+            $this->db->table('finances')->where($owner + ['id' => $invoiceId])->delete();
+        }
+    }
+
     public function testClinicalAlertsRequireTheCurrentClinicianAndOnlyReturnActivePatientHistory(): void
     {
         $reader = new \App\Services\PatientMedicalAlerts($this->db);

@@ -239,6 +239,8 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         # Keep this exact. Adjacent methods include legacy DDL and separate process harnesses.
         cases = (
             'testPatientWorkspaceUsesCurrentClinicPlanAndRosterAndCountsEveryTreatment',
+            'testDoctorLoginRosterQuotaAndDeparture with data set #[0-9]',
+            'testStaleAdviceCannotOverrideMembershipOrRoomRetirement',
             'testReceptionHandoffThroughNoChargeCheckout with data set #[01]',
             'testCheckoutPreservesLinkedInvoiceAndReceipt with data set #[0-3]',
             'testStaffConsentPreservesReviewedContentAndExactRetry',
@@ -247,7 +249,8 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
             'testCompetingPaymentsRejectStaleSettlement',
         )
         suites = ('PatientWorkflowRoutingHttp', 'AppointmentTransitionRoutingHttp',
-                  'ContractConsentWorkflow', 'FinanceSettlementConcurrency')
+                  'ContractConsentWorkflow', 'FinanceSettlementConcurrency',
+                  'P0MembershipMutationReview', 'PR3SameClinicSchedulingRace')
         command[1] = 'scripts/safe_test_runner.php'
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', '--filter', '/::(?:' + '|'.join(cases) + ')$/',

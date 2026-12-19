@@ -226,26 +226,74 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
     {
         [$user, $clinicId, $role] = $this->createTenantFixture();
         $phone = '0598' . random_int(100000, 999999);
-        $submit = function (string $name, string $confirmation = '') use ($user, $clinicId, $phone) {
+        $submit = function (string $name, string $confirmation = '', string $action = 'save_only') use ($user, $clinicId, $phone) {
             $this->withLoggedInSession($user, ['active_clinic_id' => $clinicId, 'logged_in' => true]);
             return $this->postWithCsrf('/patient/store', [
                 'first_name' => $name, 'last_name' => 'Family', 'phone' => $phone,
                 'date_of_birth' => '1990-05-15', 'gender' => 'female',
                 'review_phone' => '1', 'confirm_shared_phone' => $confirmation,
+                'post_submit_action' => $action,
             ]);
         };
         $count = fn () => $this->db->table('patients')->where('clinic_id', $clinicId)
             ->where('phone', $phone)->countAllResults();
-        $submit('First')->assertSessionHas('success');
+        $submit('Hana')->assertSessionHas('success');
         $foreign = $this->createClinic('active');
         $this->assertFalse((new \App\Models\PatientModel())->activePhoneInClinic($foreign, $phone));
-        $submit('Second')->assertSessionHas('errors');
+        $submit('ليان')->assertSessionHas('errors');
         $this->assertSame(['confirm_shared_phone' => lang('Studio.phoneAlreadyUsed')], session('errors'));
-        $this->assertSame('Second', old('first_name'));
-        $submit('Second', '0590000000')->assertSessionHas('errors');
+        $this->assertSame('ليان', old('first_name'));
+        $submit('ليان', '0590000000')->assertSessionHas('errors');
         $this->assertSame(1, $count());
-        $submit('Second', $phone)->assertSessionHas('success');
+        $saved = $submit('ليان', $phone, 'save_and_book');
+        $saved->assertSessionHas('success');
         $this->assertSame(2, $count());
+
+        $local = $this->db->table('patients')->select('id, patient_id, first_name')
+            ->where('clinic_id', $clinicId)->where('phone', $phone)->get()->getResultArray();
+        $patients = array_column($local, null, 'first_name');
+        $this->assertEqualsCanonicalizing(['Hana', 'ليان'], array_keys($patients));
+        $bookedId = (int) $patients['ليان']['id'];
+        $saved->assertRedirectTo(base_url("appointment/create?patient_id=$bookedId&return_to=patient/$bookedId"));
+        $booking = $this->withLoggedInSession($user, ['active_clinic_id' => $clinicId])->withHeaders([])
+            ->get('/appointment/create?' . parse_url($saved->getRedirectUrl(), PHP_URL_QUERY));
+        $booking->assertOK();
+        $this->assertStringContainsString('name="return_to" value="patient/' . $bookedId . '"',
+            html_entity_decode((string) $booking->getBody(), ENT_QUOTES | ENT_HTML5));
+
+        // All three queries also match this other clinic's record.
+        $this->assertTrue($this->db->table('patients')->insert([
+            'clinic_id' => $foreign, 'patient_id' => 'OTHER' . $foreign,
+            'first_name' => 'ليان', 'last_name' => 'Hana', 'phone' => $phone,
+            'date_of_birth' => '1990-05-15', 'gender' => 'female', 'status' => 'active', 'created_by' => $user['id'],
+        ]));
+        $ajax = ['X-Requested-With' => 'XMLHttpRequest'];
+        foreach ([['ليان', ['ليان']], ['Han', ['Hana']], [$phone, ['Hana', 'ليان']]] as [$query, $names]) {
+            $this->withLoggedInSession($user, ['active_clinic_id' => $clinicId]);
+            $directory = $this->postWithCsrf('/patient/get-data', ['search' => ['value' => $query]], $ajax);
+            $directory->assertOK();
+            $page = json_decode($directory->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            $this->assertSame(count($names), $page['recordsFiltered'], $query);
+            $this->assertCount(count($names), $page['data'], $query);
+            $rows = array_column($page['data'], null, 'id');
+
+            $picker = $this->withHeaders($ajax)->get('/api/search/patients?q=' . urlencode($query) . '&limit=5&page=1');
+            $picker->assertOK();
+            $results = json_decode($picker->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            $this->assertSame(count($names), $results['total'], $query);
+            $this->assertCount(count($names), $results['results'], $query);
+            $options = array_column($results['results'], null, 'id');
+
+            foreach ($names as $name) {
+                $id = (int) $patients[$name]['id'];
+                $this->assertSame("$name Family", $rows[$id]['name'] ?? null, $query);
+                $this->assertSame($phone, $rows[$id]['phone']);
+                $this->assertSame($patients[$name]['patient_id'], $rows[$id]['patient_id']);
+                $this->assertSame("$name Family ($phone)", $options[$id]['text'] ?? null, $query);
+                $this->assertSame($patients[$name]['patient_id'], $options[$id]['patient_code']);
+            }
+        }
+
         $this->db->table('role_permissions')->where('role_id', $role)
             ->where('permission_id', $this->permissionId('patients', 'view'))->delete();
         $this->assertSame(1, $this->db->affectedRows());
