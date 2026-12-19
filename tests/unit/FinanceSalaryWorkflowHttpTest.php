@@ -863,6 +863,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->withSession(session()->get())->get($download)->assertStatus(200);
         }
         self::assertSame($after, $this->invoiceSnapshot());
+        // Report access alone must not confer export access.
+        $this->db->table('role_permissions')->where([
+            'role_id' => $this->role, 'permission_id' => $permission['id'],
+        ])->delete();
+        $this->login();
+        $this->withSession(session()->get())->get('/finance/reports')->assertOK();
+        $this->submitExport($document)->assertRedirectTo(base_url('/'));
+        self::assertSame($after, $this->invoiceSnapshot());
+
         $this->db->table('role_permissions')->where('role_id', $this->role)->delete();
         $this->login();
         $this->submitExport($document)->assertRedirectTo(base_url('/'));
@@ -2463,7 +2472,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         foreach ($xpath->query('//section[@class="staff-provider-section"]//dl[@class="account-facts"]/div
             | //div[@class="staff-provider-totals"]/div') as $pair) {
             $label = $xpath->evaluate('normalize-space(dt | span)', $pair);
-            $totals[$label] = $xpath->evaluate('normalize-space(dd | strong)', $pair);
+            $totals[$label][] = $xpath->evaluate('normalize-space(dd | strong)', $pair);
         }
         return $totals;
     }
@@ -2535,8 +2544,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->login();
         $staff = $this->staffFinanceTotals($this->providers[0]);
         self::assertSame([
-            lang('Finance.providerShare')=>'200.00 ILS', lang('Finance.paidToProvider')=>'200.00 ILS',
-            lang('Finance.providerPayable')=>'0.00 ILS', lang('Finance.providerPayoutCount')=>'1',
+            lang('Finance.providerShare')=>['200.00 ILS'], lang('Finance.paidToProvider')=>['200.00 ILS'],
+            lang('Finance.providerPayable')=>['0.00 ILS'], lang('Finance.providerPayoutCount')=>['1'],
         ], $staff, 'The unpaid 100 ILS guest allocation must stay off the staff account.');
     }
 
@@ -5660,12 +5669,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame('ILS', $salary[0]['currency']);
             $staff = $this->staffFinanceTotals($doctor);
             self::assertSame([
-                lang('DoctorScheduleSettings.paid', [], $locale)=>'250.00 ILS',
-                lang('DoctorScheduleSettings.outstanding', [], $locale)=>'550.00 ILS',
-                lang('Finance.providerShare', [], $locale)=>'20.00 ILS',
-                lang('Finance.paidToProvider', [], $locale)=>'20.00 ILS',
-                lang('Finance.providerPayable', [], $locale)=>'0.00 ILS',
-                lang('Finance.providerPayoutCount', [], $locale)=>'1',
+                lang('DoctorScheduleSettings.paid', [], $locale)=>['250.00 ILS'],
+                lang('DoctorScheduleSettings.outstanding', [], $locale)=>['550.00 ILS'],
+                lang('Finance.providerShare', [], $locale)=>['20.00 ILS'],
+                lang('Finance.paidToProvider', [], $locale)=>['20.00 ILS'],
+                lang('Finance.providerPayable', [], $locale)=>['0.00 ILS'],
+                lang('Finance.providerPayoutCount', [], $locale)=>['1'],
             ], $staff);
             $read = new \App\Services\FinanceStatementReadService($db);
             $today = date('Y-m-d');
@@ -5685,8 +5694,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame($salary, $profile->read($clinic,$doctor,'finance',1)['payroll']['summary']);
             // Simulate a legacy payroll document without a recorded unit or a setting in effect at booking.
             $salaryId = $row('finance_employee_payees')['finance_id'];
-            $db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_type'=>'finance',
-                'entity_id'=>$salaryId, 'action'=>'create'])->update(['metadata'=>'{}']);
+            $auditKey = ['clinic_id'=>$clinic, 'entity_type'=>'finance', 'entity_id'=>$salaryId, 'action'=>'create'];
+            $metadata = $db->table('activity_logs')->where($auditKey)->get()->getRow('metadata');
+            $setting = ['clinic_id'=>$clinic, 'setting_key'=>'currency'];
+            $changedAt = $db->table('settings')->where($setting)->get()->getRow('updated_at');
+            $db->table('activity_logs')->where($auditKey)->update(['metadata'=>'{}']);
             $db->table('settings')->where(['clinic_id'=>$clinic, 'setting_key'=>'currency'])
                 ->update(['updated_at'=>'2099-01-01 00:00:00']);
             $unproved = $read->statement($clinic, 'employee', (int) $employee, '', '9999-12-31', 'USD', true, 1);
@@ -5696,6 +5708,34 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 $profile->read($clinic,$doctor,'finance',1)['payroll']['summary']);
             self::assertSame(20.0,(float) $row('provider_payout_payments')['amount']);
             self::assertSame(0.0,(float) $row('provider_payouts')['provider_balance_due']);
+
+            // Restore this fixture's actual booking evidence, then record a second salary in the new unit.
+            $db->table('activity_logs')->where($auditKey)->update(['metadata'=>$metadata]);
+            $db->table('settings')->where($setting)->update(['updated_at'=>$changedAt]);
+            $this->login($locale);
+            $this->postFinance('/finance/expenses/store', [
+                'employee_id'=>(string) $employee, 'employee_request_key'=>bin2hex(random_bytes(16)),
+                'expense_category'=>'salaries', 'currency'=>'USD', 'exchange_rate'=>'1', 'amount_original'=>'62.50',
+                'payment_status'=>'pending', 'transaction_date'=>$today,
+            ])->assertRedirect();
+            $usdSalary = $db->table('finances')->where([
+                'clinic_id'=>$clinic, 'expense_category'=>'salaries', 'currency'=>'USD',
+            ])->get()->getResultArray();
+            self::assertCount(1, $usdSalary, 'The second salary must be posted in USD.');
+            self::assertSame('pending', $usdSalary[0]['payment_status']);
+            self::assertSame(62.50, (float) $usdSalary[0]['balance_due']);
+            $both = $read->statement($clinic, 'employee', (int) $employee, '', '9999-12-31', 'USD', true, 1);
+            self::assertCount(2, $both['totals']);
+            self::assertSame(550.0, $both['totals']['ILS']['closing']);
+            self::assertSame(62.5, $both['totals']['USD']['closing']);
+            $mixed = $this->staffFinanceTotals($doctor);
+            foreach (['paid' => '0.00 USD', 'outstanding' => '62.50 USD'] as $key => $usd) {
+                $label = lang('DoctorScheduleSettings.' . $key, [], $locale);
+                $staff[$label][] = $usd;
+                sort($staff[$label]);
+                sort($mixed[$label]);
+            }
+            self::assertSame($staff, $mixed, 'Each salary currency and the original ILS provider share must remain separate.');
         } finally {
             $ops->employeeSalaryPayees = $prior;
         }
