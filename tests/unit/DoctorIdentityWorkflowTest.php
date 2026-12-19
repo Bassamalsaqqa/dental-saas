@@ -54,6 +54,16 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
 
     public function testBookingResumesAfterDoctorSetupAndLanguageSwitch(): void
     {
+        $this->bookAfterSetup(true);
+    }
+
+    public function testFirstBookingUsesSoleDoctorAndRoom(): void
+    {
+        $this->bookAfterSetup(false);
+    }
+
+    private function bookAfterSetup(bool $secondEligibleDoctor): void
+    {
         $db = $this->db;
         $role = (string) $db->table('roles')->where('slug', 'doctor')->get()->getRow('id');
         $db->table('clinic_users')->where('clinic_id', $this->clinic)->whereIn('user_id', $this->providers)
@@ -162,7 +172,9 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertSame([$id, $room, '60'], [$sole['provider_user_id'], $sole['room_id'], $sole['duration']]);
 
         // A second eligible doctor prevents sole-option selection from masking lost identity.
-        $db->table('clinic_users')->where(['clinic_id' => $this->clinic, 'user_id' => $this->providers[0]])->update(['status' => 'active']);
+        if ($secondEligibleDoctor) {
+            $db->table('clinic_users')->where(['clinic_id' => $this->clinic, 'user_id' => $this->providers[0]])->update(['status' => 'active']);
+        }
         $path = 'appointment/create?' . parse_url($resume, PHP_URL_QUERY);
         $english = $page($path);
         $switch = $english->evaluate('string(//a[@class="language-switch"]/@href)');
@@ -223,6 +235,10 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
             'start' => $date . 'T10:15:00', 'end' => $date . 'T11:00', 'duration' => '45',
             'room_name_snapshot' => 'Room A', 'doctor_name' => 'New Doctor'] as $key => $value) {
             self::assertSame($value, (string) $event[$key], $key);
+        }
+
+        if (!$secondEligibleDoctor) {
+            return;
         }
 
         // Retiring the booked room requires an explicit decision for this visit.

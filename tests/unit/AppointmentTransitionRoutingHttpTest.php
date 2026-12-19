@@ -22,6 +22,8 @@ use Tests\Support\PhaseBFixture;
  */
 final class AppointmentTransitionRoutingHttpTest extends PhaseBFixture
 {
+    private const VISIT_DAY = '2030-01-07';
+
     protected function setUp(): void
     {
         \Config\Services::resetSingle('settings');
@@ -794,6 +796,158 @@ PHP;
         return $this->db->table('activity_logs')->where([
             'clinic_id' => $this->clinic, 'entity_type' => 'appointment', 'entity_id' => $id, 'action' => 'status',
         ])->orderBy('id')->get()->getResultArray();
+    }
+
+    private function prepareReception(string $locale): int
+    {
+        \CodeIgniter\I18n\Time::setTestNow(self::VISIT_DAY . ' 10:45:00', 'Asia/Hebron');
+        $this->login($locale);
+        $this->db->table('clinic_rooms')->insert(['clinic_id' => $this->clinic, 'name' => 'Room A', 'is_active' => 1]);
+        return (int) $this->db->insertID();
+    }
+
+    private function receptionPage(string $path): \DOMXPath
+    {
+        $page = $this->withSession()->withHeaders([])->get($path);
+        $page->assertStatus(200);
+        $doc = new \DOMDocument();
+        self::assertTrue($doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR));
+        $dom = new \DOMXPath($doc);
+        self::assertSame(session('ui_locale'), $dom->evaluate('string(/html/@lang)'));
+        return $dom;
+    }
+
+    private function availableTimes(int $room): array
+    {
+        $slots = $this->withSession()->withHeaders([])->get('appointment/available-time-slots?' . http_build_query([
+            'date' => self::VISIT_DAY, 'duration' => 30, 'provider_user_id' => $this->providers[0], 'room_id' => $room,
+        ]));
+        $slots->assertStatus(200);
+        return array_column(json_decode($slots->getJSON(), true, 512, JSON_THROW_ON_ERROR), 'value');
+    }
+
+    private function bookFromPatientLink(string $href, string $returnTo, int $room, string $time): void
+    {
+        self::assertStringStartsWith(base_url('appointment/create') . '?', $href);
+        $dom = $this->receptionPage('appointment/create?' . parse_url($href, PHP_URL_QUERY));
+        $form = '//form[@method="post" and @action="' . base_url('appointment/store') . '"]';
+        $fields = [];
+        foreach ($dom->query("$form//*[@name and not(@disabled)]") as $node) {
+            $fields[$node->getAttribute('name')] = match ($node->tagName) {
+                'select' => $dom->evaluate('string(option[@selected]/@value)', $node),
+                'textarea' => $node->textContent,
+                default => $node->getAttribute('value'),
+            };
+        }
+        self::assertNotEmpty($fields[csrf_token()]);
+        self::assertSame([(string) $this->patient, $returnTo, self::VISIT_DAY, '30', (string) $room],
+            [$fields['patient_id'], $fields['return_to'], $fields['appointment_date'], $fields['duration'], $fields['room_id']]);
+        foreach (['provider_user_id' => $this->providers[0], 'appointment_type' => 'consultation'] as $key => $choice) {
+            $fields[$key] = $dom->evaluate("string($form//select[@name='$key' and not(@disabled)]/option[@value='$choice']/@value)");
+            self::assertSame((string) $choice, $fields[$key]);
+        }
+        self::assertArrayHasKey('appointment_time', $fields);
+        $config = json_decode($dom->evaluate("string($form//script[@id='booking-config'])"), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(base_url('appointment/available-time-slots'), $config['url']);
+        self::assertContains($time, $this->availableTimes($room));
+        $fields['appointment_time'] = $time;
+
+        $submit = function (array $headers) use ($fields) {
+            $hash = csrf_hash();
+            return $this->withSession()->withHeaders($headers + ['Cookie' => config('Security')->cookieName . '=' . $hash,
+                'X-CSRF-TOKEN' => $hash])->post('appointment/store', [csrf_token() => $hash] + $fields);
+        };
+        $submit([])->assertRedirectTo(base_url($returnTo));
+        $duplicate = $submit(['X-Requested-With' => 'XMLHttpRequest']);
+        $duplicate->assertStatus(422);
+        $duplicate->assertJSONFragment(['success' => false, 'code' => 'SLOT_UNAVAILABLE']);
+        self::assertNotContains($time, $this->availableTimes($room));
+    }
+
+    private function receptionVisits(): array
+    {
+        return $this->db->table('appointments')->where('clinic_id', $this->clinic)->orderBy('id')->get()->getResultArray();
+    }
+
+    private function assertBookingWithoutEncounter(array $visit, int $room, string $time): void
+    {
+        self::assertSame([$this->patient, $this->actor, $this->providers[0], $room, 'Room A', self::VISIT_DAY, $time, 30, 'scheduled'],
+            [(int) $visit['patient_id'], (int) $visit['created_by'], (int) $visit['provider_user_id'], (int) $visit['room_id'],
+                $visit['room_name_snapshot'], $visit['appointment_date'], $visit['appointment_time'], (int) $visit['duration'], $visit['status']]);
+        self::assertSame(1, $this->db->table('patients')->where('clinic_id', $this->clinic)->countAllResults());
+        foreach (['examinations', 'treatments', 'clinical_charge_lines', 'finances', 'finance_payments'] as $table) {
+            self::assertSame(0, $this->db->table($table)->where('clinic_id', $this->clinic)->countAllResults(), $table);
+        }
+    }
+
+    #[TestWith(['en', 'cancelled'])]
+    #[TestWith(['ar', 'cancelled'])]
+    #[TestWith(['en', 'no_show'])]
+    #[TestWith(['ar', 'no_show'])]
+    public function testMissedVisitRecoveryRebooksSamePatientOnce(string $locale, string $stage): void
+    {
+        $room = $this->prepareReception($locale);
+        $id = $this->createAppointment();
+        $this->db->table('appointments')->where(['clinic_id' => $this->clinic, 'id' => $id])->update([
+            'appointment_date' => self::VISIT_DAY, 'chair_name' => 'Duplicate Doctor', 'room_id' => $room, 'room_name_snapshot' => 'Room A',
+        ]);
+        $original = $this->receptionVisits()[0];
+        self::assertNotContains('10:00', $this->availableTimes($room));
+        $visit = $this->reopenVisit($id, $locale, 'scheduled', $stage);
+        $form = "//form[.//input[@name='status' and @value='$stage']]";
+        $change = [];
+        foreach (['status', 'expected_status', 'return_to'] as $key) {
+            $change[$key] = $visit->evaluate("string($form//input[@name='$key']/@value)");
+        }
+        $saved = $this->postTransition($id, $change);
+        $saved->assertStatus(200);
+        $saved->assertJSONFragment(['success' => true, 'current_status' => $stage]);
+        $stale = $this->postTransition($id, $change);
+        $stale->assertStatus(409);
+        $stale->assertJSONFragment(['error' => 'CONFLICT', 'current_status' => $stage]);
+        self::assertContains('10:00', $this->availableTimes($room));
+
+        $desk = $this->receptionPage('appointments');
+        $queue = $desk->evaluate('string(//nav[@class="visit-views"]/a[contains(@href,"status=recent_missed")]/@href)');
+        self::assertStringStartsWith(base_url('appointments') . '?', $queue);
+        $path = 'appointments?' . parse_url($queue, PHP_URL_QUERY);
+        $list = $this->receptionPage($path);
+        $row = "//tr[.//*[@id='visit-patient-$id']]";
+        self::assertSame('Synthetic Patient', $list->evaluate("normalize-space($row//*[@id='visit-patient-$id'])"));
+        self::assertSame(lang($stage === 'cancelled' ? 'UI.appointmentStageCancelled' : 'UI.appointmentStageNoShow', [], $locale),
+            $list->evaluate("normalize-space($row//*[@id='visit-stage-$id'])"));
+        self::assertCount(0, $list->query("$row//*[@id='visit-next-$id']"));
+        $link = "$row//a[contains(@class,'visit-rebook')]";
+        self::assertCount(1, $list->query($link));
+        self::assertStringContainsString(lang('Studio.rebook', [], $locale), $list->evaluate("string($link)"));
+        $this->bookFromPatientLink($list->evaluate("string($link/@href)"), $path, $room, '11:30');
+        $returned = $this->receptionPage($path);
+        self::assertStringContainsString(lang('Studio.bookAnother', [], $locale), $returned->evaluate("string($link)"));
+        self::assertSame(formatDate(self::VISIT_DAY) . ' · ' . formatTime('11:30:00'),
+            $returned->evaluate("string($row//*[@id='visit-next-$id']/bdi)"));
+
+        $visits = $this->receptionVisits();
+        self::assertCount(2, $visits);
+        self::assertSame(array_replace($original, ['status' => $stage, 'updated_at' => $visits[0]['updated_at']]), $visits[0]);
+        self::assertNotSame($original['appointment_id'], $visits[1]['appointment_id']);
+        $audit = $this->statusAudits($id);
+        self::assertSame(["Appointment visit stage changed from scheduled to $stage"], array_column($audit, 'description'));
+        self::assertSame($this->actor, (int) $audit[0]['user_id']);
+        $this->assertBookingWithoutEncounter($visits[1], $room, '11:30:00');
+    }
+
+    #[TestWith(['en'])]
+    #[TestWith(['ar'])]
+    public function testSameDayBookingFromPatient(string $locale): void
+    {
+        $room = $this->prepareReception($locale);
+        $path = "patient/$this->patient";
+        $patient = $this->receptionPage($path);
+        $href = $patient->evaluate('string(//*[@id="patientAppointmentDrawer"]//a[@data-patient-context-link]/@href)');
+        $this->bookFromPatientLink($href, $path, $room, '10:45');
+        $visits = $this->receptionVisits();
+        self::assertCount(1, $visits);
+        $this->assertBookingWithoutEncounter($visits[0], $room, '10:45:00');
     }
 
     #[TestWith(['en'])]

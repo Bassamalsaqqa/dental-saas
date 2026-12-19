@@ -242,6 +242,9 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
             'testDoctorLoginRosterQuotaAndDeparture with data set #[0-9]',
             'testStaleAdviceCannotOverrideMembershipOrRoomRetirement',
             'testReceptionHandoffThroughNoChargeCheckout with data set #[01]',
+            'testMissedVisitRecoveryRebooksSamePatientOnce with data set #[0-3]',
+            'testSameDayBookingFromPatient with data set #[01]',
+            'testFourDuplicateNamedDoctorsHaveIndependentStableCapacity',
             'testCheckoutPreservesLinkedInvoiceAndReceipt with data set #[0-3]',
             'testStaffConsentPreservesReviewedContentAndExactRetry',
             'testJournalRecoveryDistinguishesRollbackFromCommittedSignature',
@@ -249,7 +252,7 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
             'testCompetingPaymentsRejectStaleSettlement',
         )
         suites = ('PatientWorkflowRoutingHttp', 'AppointmentTransitionRoutingHttp',
-                  'ContractConsentWorkflow', 'FinanceSettlementConcurrency',
+                  'ContractConsentWorkflow', 'FinanceSettlementConcurrency', 'PhaseBUpdatePreservation',
                   'P0MembershipMutationReview', 'PR3SameClinicSchedulingRace')
         command[1] = 'scripts/safe_test_runner.php'
         command = command[:command.index('--filter')] + [
