@@ -64,10 +64,10 @@ namespace {
 
     $dashboard = (new ReflectionClass(App\Controllers\Dashboard::class))->newInstanceWithoutConstructor();
     (new ReflectionProperty($dashboard, 'financeModel'))->setValue($dashboard, new class {
-        public function getMonthlyRevenueByClinic($id) { throw new RuntimeException(MARKER); }
+        public function getMonthlyRevenueByClinic($id, $year) { throw new RuntimeException(MARKER); }
     });
-    checkFailure('DASHBOARD_MONTHLY_REVENUE_FAILED',
-        (new ReflectionMethod($dashboard, 'getMonthlyRevenueByClinic'))->invoke($dashboard, 2), []);
+    checkFailure('event=DASHBOARD_REVENUE_CHART_FAILED',
+        (new ReflectionMethod($dashboard, 'getMonthlyRevenueForChartByClinic'))->invoke($dashboard, 2), []);
 
     checkFailure('PLATFORM_SECRET_DECRYPT_FAILED', (new App\Models\PlatformSecretModel())->getSecret(MARKER), null);
 
