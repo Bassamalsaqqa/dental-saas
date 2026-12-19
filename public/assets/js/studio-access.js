@@ -1,3 +1,15 @@
+// Shared by the login, tenant and platform layouts. Keep the local UI usable while fonts load.
+(() => {
+    const fonts = document.getElementById('studio-fonts');
+    if (!fonts) return;
+    const apply = () => {
+        fonts.media = 'all';
+        requestAnimationFrame(() => document.fonts?.ready.then(() => window.StudioGrid?.refresh()));
+    };
+    if (fonts.sheet) apply();
+    else fonts.addEventListener('load', apply, {once:true});
+})();
+
 // Only deliberate submissions renew the key. Browser POST replay retains the body.
 document.addEventListener('submit',event=>{
     const form=event.target;
