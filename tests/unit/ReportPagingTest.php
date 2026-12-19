@@ -35,7 +35,7 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
         $directory = $root . '/clinic_' . $this->clinic;
         $storage = new \App\Services\StorageService();
         $guard = $this->createMock(\App\Services\PlanGuard::class);
-        $guard->expects(self::exactly(4))->method('assertFeature');
+        $guard->expects(self::exactly(4))->method('canExportReport')->willReturn(true);
         $guard->expects(self::exactly(6))->method('assertQuota');
         (new \ReflectionProperty($storage, 'planGuard'))->setValue($storage, $guard);
         (new \ReflectionProperty($storage, 'basePath'))->setValue($storage, $root);
@@ -46,10 +46,12 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
             }
             yield 'second';
         };
-        $save = fn(bool $fail = false) => $storage->storeReport($chunks($fail), 'same.csv', $this->clinic, 'csv');
+        $save = fn(bool $fail = false, bool $finance = true) => $storage->storeReport($chunks($fail), 'same.csv', $this->clinic, 'csv', $finance);
         try {
             $first = $save();
-            $second = $save();
+            $second = $save(finance: false);
+            self::assertSame('report_csv', $first['purpose']);
+            self::assertSame('report_activity', $second['purpose']);
             self::assertNotSame($first['id'], $second['id']);
             self::assertSame(11, (new \App\Models\FileAttachmentModel())->getTotalSizeByClinic($this->clinic));
             self::assertSame($first['file_path'], $second['file_path']);

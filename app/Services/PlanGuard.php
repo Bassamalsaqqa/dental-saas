@@ -464,7 +464,22 @@ class PlanGuard
         return ($features['finance_reports']['enabled'] ?? null) === true || ($features['reports'] ?? null) === true;
     }
 
+    /** Both decisions must come from the same plan. Only JSON boolean true is a grant. */
+    public function reportGrants(int $clinicId): array
+    {
+        $features = $clinicId > 0 ? ($this->planFeatures($clinicId) ?? []) : [];
+        return [
+            'finance' => $this->explicitReportGrant($features),
+            'export' => ($features['exports']['enabled'] ?? null) === true,
+        ];
+    }
+
     public function canExportFinanceCsv(int $clinicId): bool
+    {
+        return $this->canExportReport($clinicId, true);
+    }
+
+    public function canExportReport(int $clinicId, bool $includesFinance): bool
     {
         if ($clinicId <= 0) {
             return false;
@@ -473,12 +488,11 @@ class PlanGuard
             $this->assertSubscriptionActive($clinicId);
         }
 
-        // A plan change between reads must never combine two incomplete grants.
-        $features = $this->planFeatures($clinicId) ?? [];
-        if (!$this->explicitReportGrant($features)) {
+        $grants = $this->reportGrants($clinicId);
+        if ($includesFinance && !$grants['finance']) {
             return false;
         }
-        if (($features['exports']['enabled'] ?? null) !== true) {
+        if (!$grants['export']) {
             $this->auditDisabledFeature($clinicId, 'exports.enabled', []);
             return false;
         }

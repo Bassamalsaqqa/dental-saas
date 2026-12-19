@@ -201,10 +201,12 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
                         ? $storage->storeExport($content,'usage.html','text/html',$clinic,'inventory_usage',1,'usage_print')
                         : $storage->storeExport($content,'chart.html','text/html',$clinic,'patient',$this->patient,'odontogram_export');
                 } else {
-                    $file = $storage->storeReport($chunks,'same.csv',$clinic,'csv');
+                    $file = $storage->storeReport($chunks,'same.csv',$clinic,'csv',false);
                 }
+                // Both the chart and the record-bound usage print are stored with SHA-256.
                 $result = file_get_contents($storage->getAbsolutePath($file)) === $content
-                    && ($upload || $file['file_hash'] === hash($clinical && !($mixed && $index) ? 'sha256' : 'md5', $content)) && (int)$file['file_size'] === strlen($content)
+                    && ($upload || $file['file_hash'] === hash($clinical ? 'sha256' : 'md5', $content))
+                    && (int)$file['file_size'] === strlen($content)
                     ? 'saved' : 'corrupt';
             } catch (\Throwable $e) {
                 $result = $e->getMessage();
@@ -495,7 +497,7 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
         $storage = new \App\Services\StorageService();
         (new \ReflectionProperty($storage,'basePath'))->setValue($storage,$this->root);
         $chunks = static function () { yield 'same'; };
-        $save = fn(string $name) => $storage->storeReport($chunks(),$name,$this->clinic,'csv');
+        $save = fn(string $name) => $storage->storeReport($chunks(),$name,$this->clinic,'csv',false);
         $first = $save('same.csv');
         $original = $storage->getAbsolutePath($first);
         $legacy = md5('same').'_same.csv';
@@ -528,7 +530,7 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
         ]);
         $storage = new \App\Services\StorageService();
         $chunks = static function () { yield 'same'; };
-        $save = fn() => $storage->storeReport($chunks(),'same.csv',$this->clinic,'csv');
+        $save = fn() => $storage->storeReport($chunks(),'same.csv',$this->clinic,'csv',false);
         $first = $save();
         $path = $storage->getAbsolutePath($first);
         try {

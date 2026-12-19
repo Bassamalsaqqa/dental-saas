@@ -8,6 +8,7 @@ use App\Models\AppointmentModel;
 use App\Models\TreatmentModel;
 use App\Services\PlanGuard;
 use App\Services\FinanceCashReadService;
+use CodeIgniter\Exceptions\PageNotFoundException;
 
 class Reports extends BaseController
 {
@@ -31,7 +32,7 @@ class Reports extends BaseController
         'no_show',
         'pending',
     ];
-    private const ALLOWED_TREATMENT_STATUSES = ['active', 'planned', 'in_progress', 'completed', 'cancelled', 'on_hold'];
+    private const ALLOWED_TREATMENT_STATUSES = ['planned', 'active', 'in_progress', 'completed', 'on_hold', 'cancelled'];
 
     protected $patientModel;
     protected $examinationModel;
@@ -54,8 +55,8 @@ class Reports extends BaseController
 
     private function canAccessFinanceReports(int $clinicId): bool
     {
-        return $this->planGuard->isFeatureEnabled($clinicId, 'finance_reports.enabled', false)
-            || $this->planGuard->isFeatureEnabled($clinicId, 'reports', false);
+        return $this->hasPermission('finance', 'reports')
+            && $this->planGuard->canAccessFinanceReports($clinicId, true);
     }
 
     private function requireTenantClinicId()
@@ -68,38 +69,6 @@ class Reports extends BaseController
     {
         $value = (string) ($value ?? 'overview');
         return in_array($value, self::ALLOWED_REPORT_TYPES, true) ? $value : 'overview';
-    }
-
-    private function redirectLegacyFinanceReport()
-    {
-        $clinicId = $this->requireTenantClinicId();
-        if ($clinicId !== null && !$this->canAccessFinanceReports($clinicId)) {
-            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Access Denied: Finance reports are not available in the current plan.');
-        }
-
-        $customFrom = $this->sanitizeDateInput($this->request->getGet('custom_from'));
-        $customTo = $this->sanitizeDateInput($this->request->getGet('custom_to'));
-        $startDate = $this->sanitizeDateInput($this->request->getGet('start_date'));
-        $endDate = $this->sanitizeDateInput($this->request->getGet('end_date'));
-        $dateMode = $this->sanitizeDateMode($this->request->getGet('date_mode'));
-        $dateRange = $this->sanitizeDateRange($this->request->getGet('date_range'));
-
-        if ($dateMode === 'custom' && $customFrom && $customTo) {
-            if ($customFrom > $customTo) {
-                [$customFrom, $customTo] = [$customTo, $customFrom];
-            }
-            $startDate = $customFrom;
-            $endDate = $customTo;
-        }
-
-        if (!$startDate || !$endDate) {
-            [$startDate, $endDate] = $this->getReportWindow($dateRange);
-        }
-
-        return redirect()->to(base_url('finance/reports?' . http_build_query([
-            'start_date' => $startDate,
-            'end_date' => $endDate,
-        ])));
     }
 
     private function sanitizeDateRange(?string $value): string
@@ -120,9 +89,21 @@ class Reports extends BaseController
         return in_array($value, self::ALLOWED_DATE_MODES, true) ? $value : 'relative';
     }
 
-    private function sanitizeDateInput(?string $value): ?string
+    private function sanitizeDateInput(mixed $value): ?string
     {
-        return $this->normalizeDateOnly($value);
+        // Date controls submit ISO. Also accept the configured slash format on older links.
+        if (!is_string($value) || !preg_match('~^(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4})$~', trim($value))) {
+            return null;
+        }
+        if (str_contains($value, '/') && !in_array(settings()->get('date_format', 'd/m/Y'), ['d/m/Y', 'm/d/Y'], true)) {
+            return null;
+        }
+        $date = $this->normalizeDateOnly($value);
+        if (!$date) {
+            return null;
+        }
+        [$year, $month, $day] = array_map('intval', explode('-', $date));
+        return checkdate($month, $day, $year) ? $date : null;
     }
 
     private function sanitizeCompareMode(?string $value): string
@@ -148,33 +129,47 @@ class Reports extends BaseController
 
     private function getReportWindow(string $dateRange): array
     {
-        $days = (int) $dateRange;
-        $end = date('Y-m-d');
-        $start = date('Y-m-d', strtotime("-{$days} days"));
-        return [$start, $end];
+        $end = new \DateTimeImmutable('today');
+        $offset = (int) $dateRange - 1;
+        return [$end->modify("-{$offset} days")->format('Y-m-d'), $end->format('Y-m-d')];
     }
 
     private function getPreviousPeriodWindow(string $startDate, string $endDate): array
     {
-        $startTs = strtotime($startDate . ' 00:00:00');
-        $endTs = strtotime($endDate . ' 00:00:00');
-        $days = (int) floor(($endTs - $startTs) / 86400) + 1;
-        $prevEnd = date('Y-m-d', strtotime($startDate . ' -1 day'));
-        $prevStart = date('Y-m-d', strtotime($prevEnd . ' -' . max(0, $days - 1) . ' days'));
-        return [$prevStart, $prevEnd];
+        // Compare calendar dates, independent of the length of a local day at a DST transition.
+        $zone = new \DateTimeZone('UTC');
+        $start = new \DateTimeImmutable($startDate, $zone);
+        $end = new \DateTimeImmutable($endDate, $zone);
+        $days = $start->diff($end)->days + 1;
+        return [$start->modify("-{$days} days")->format('Y-m-d'), $start->modify('-1 day')->format('Y-m-d')];
     }
 
-    private function parseReportFilters(string $source = 'get'): array
+    private function parseReportFilters(string $source = 'get', bool $legacyFinance = false): array
     {
         $input = strtolower($source) === 'post' ? 'getPost' : 'getGet';
         $clinicId = $this->requireTenantClinicId();
         $reportType = $this->sanitizeReportType($this->request->{$input}('report_type') ?? $this->request->{$input}('type'));
-        $dateRange = $this->sanitizeDateRange($this->request->{$input}('date_range'));
-        $dateMode = $this->sanitizeDateMode($this->request->{$input}('date_mode'));
+        $requestedRange = $this->request->{$input}('date_range');
+        $requestedMode = $this->request->{$input}('date_mode');
+        $dateRange = $this->sanitizeDateRange($requestedRange);
+        $dateMode = $this->sanitizeDateMode($requestedMode);
         $compareMode = $this->sanitizeCompareMode($this->request->{$input}('compare_mode'));
-        $customFrom = $this->sanitizeDateInput($this->request->{$input}('custom_from'));
-        $customTo = $this->sanitizeDateInput($this->request->{$input}('custom_to'));
-        $patientIdRaw = (int) ($this->request->{$input}('patient_id') ?? 0);
+        $customFrom = $this->request->{$input}('custom_from');
+        $customTo = $this->request->{$input}('custom_to');
+        // A blank preset is the custom option. Direct date links may omit the mode.
+        if (($requestedRange === '' || ($requestedRange === null && $requestedMode === null))
+            && ($customFrom !== null || $customTo !== null)) {
+            $dateMode = 'custom';
+        }
+        if ($legacyFinance && ($dateMode !== 'custom' || ($customFrom === null && $customTo === null))
+            && ($this->request->getGet('start_date') !== null || $this->request->getGet('end_date') !== null)) {
+            $dateMode = 'custom';
+            $customFrom = $this->request->getGet('start_date');
+            $customTo = $this->request->getGet('end_date');
+        }
+        $customFrom = $this->sanitizeDateInput($customFrom);
+        $customTo = $this->sanitizeDateInput($customTo);
+        $patientIdRaw = $this->request->{$input}('patient_id');
         $transactionType = $this->sanitizeTokenFilter($this->request->{$input}('transaction_type'), self::ALLOWED_FINANCE_TRANSACTION_TYPES);
         $paymentMethod = $this->sanitizeTokenFilter($this->request->{$input}('payment_method'), self::ALLOWED_FINANCE_PAYMENT_METHODS);
         $paymentStatus = $this->sanitizeTokenFilter($this->request->{$input}('payment_status'), self::ALLOWED_FINANCE_PAYMENT_STATUSES);
@@ -185,31 +180,25 @@ class Reports extends BaseController
         $treatmentType = $this->sanitizeTokenFilter($this->request->{$input}('treatment_type'));
         $patientId = null;
 
-        if ($clinicId && $patientIdRaw !== 0) {
-            $patientExists = $this->patientModel
-                ->where('clinic_id', (int) $clinicId)
-                ->where('id', $patientIdRaw)
-                ->first();
-            $patientId = $patientExists ? $patientIdRaw : -1;
+        // Only an omitted or explicitly blank selection can mean all patients.
+        if ($patientIdRaw !== null && $patientIdRaw !== '') {
+            $id = filter_var($patientIdRaw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $patientId = $id && $clinicId && $this->patientModel->select('id')
+                ->where('clinic_id', (int) $clinicId)->where('id', $id)->first() ? $id : -1;
         }
 
         if ($dateMode === 'custom') {
-            if (!$customFrom || !$customTo) {
-                $dateMode = 'relative';
-            } elseif ($customFrom > $customTo) {
+            if ($customFrom && $customTo && $customFrom > $customTo) {
                 [$customFrom, $customTo] = [$customTo, $customFrom];
             }
-        }
-
-        if ($dateMode === 'custom' && $customFrom && $customTo) {
             [$startDate, $endDate] = [$customFrom, $customTo];
         } else {
             [$startDate, $endDate] = $this->getReportWindow($dateRange);
-            $dateMode = 'relative';
         }
 
+        $validPeriod = $startDate && $endDate;
         [$compareStartDate, $compareEndDate] = [null, null];
-        if ($compareMode === 'previous_period') {
+        if ($validPeriod && $compareMode === 'previous_period') {
             [$compareStartDate, $compareEndDate] = $this->getPreviousPeriodWindow($startDate, $endDate);
         }
 
@@ -233,9 +222,11 @@ class Reports extends BaseController
             'appointment_type' => $appointmentType,
             'treatment_status' => $treatmentStatus,
             'treatment_type' => $treatmentType,
-            'period_label' => $dateMode === 'custom'
+            'valid_period' => $validPeriod,
+            'filter_error' => !$validPeriod ? 'reportDatesRequired' : ($patientId === -1 ? 'reportPatientRequired' : null),
+            'period_label' => !$validPeriod ? '' : ($dateMode === 'custom'
                 ? lang('TenantMisc.customPeriodLabel', ['from' => $startDate, 'to' => $endDate])
-                : lang('TenantMisc.relativePeriodLabel', ['days' => $dateRange, 'from' => $startDate, 'to' => $endDate]),
+                : lang('TenantMisc.relativePeriodLabel', ['days' => $dateRange, 'from' => $startDate, 'to' => $endDate])),
         ];
     }
 
@@ -371,11 +362,29 @@ class Reports extends BaseController
         }
     }
 
-    private function buildReportDataByType(string $reportType, string $startDate, string $endDate, ?array $compareWindow = null, array $filters = []): array
+    private function accessibleDetailTables(string $reportType, bool $canAccessFinance): array
     {
+        $tables = $this->buildDetailTables($reportType);
+        if ($canAccessFinance || $reportType !== 'overview') {
+            return $tables;
+        }
+        // The same list controls first pages, chart counts and direct table requests.
+        return array_values(array_filter($tables, static fn(array $table): bool =>
+            in_array($table['id'], ['overview_examinations', 'overview_appointments'], true)));
+    }
+
+    private function buildReportDataByType(array $filters, bool $canAccessFinance): array
+    {
+        $reportType = $filters['report_type'];
+        $startDate = $filters['start_date'];
+        $endDate = $filters['end_date'];
+        $compareWindow = $filters['compare_mode'] === 'previous_period'
+            ? ['start_date' => $filters['compare_start_date'], 'end_date' => $filters['compare_end_date']]
+            : null;
+
         switch ($reportType) {
             case 'patients':
-                return $this->getPatientReports($startDate, $endDate, $filters);
+                return $this->getPatientReports($startDate, $endDate, $filters, $canAccessFinance);
             case 'examinations':
                 return $this->getExaminationReports($startDate, $endDate, $filters);
             case 'appointments':
@@ -384,7 +393,9 @@ class Reports extends BaseController
                 return $this->getTreatmentReports($startDate, $endDate, $filters);
             case 'overview':
             default:
-                return $this->getOverviewReports($startDate, $endDate, $compareWindow);
+                return $canAccessFinance
+                    ? $this->getOverviewReports($startDate, $endDate, $compareWindow)
+                    : $this->getActivityOverview($startDate, $endDate, $compareWindow);
         }
     }
 
@@ -522,9 +533,9 @@ class Reports extends BaseController
         ];
     }
 
-    private function firstPages(array $filters): array
+    private function firstPages(array $filters, bool $canAccessFinance): array
     {
-        $tables = $this->buildDetailTables($filters['report_type']);
+        $tables = $this->accessibleDetailTables($filters['report_type'], $canAccessFinance);
         foreach ($tables as &$table) {
             $page = $this->detailPage($table, $filters);
             $table['rows'] = $page['rows'];
@@ -573,26 +584,41 @@ class Reports extends BaseController
                 return redirect()->to('/auth/login');
             }
 
-            $requestedReportType = strtolower((string) ($this->request->getGet('report_type') ?? $this->request->getGet('type') ?? 'overview'));
-            if ($requestedReportType === 'finance') {
-                return $this->redirectLegacyFinanceReport();
-            }
-
             $clinicId = $this->requireTenantClinicId();
             if (!$clinicId) {
                 return redirect()->to('/clinic/select')->with('error', lang('TenantMisc.selectClinicToViewReports'));
             }
 
-            $filters = $this->parseReportFilters('get');
-            $dateRange = $filters['date_range'];
+            $requestedReportType = strtolower((string) ($this->request->getGet('report_type') ?? $this->request->getGet('type') ?? 'overview'));
+            $grants = $this->planGuard->reportGrants($clinicId);
+            $canAccessFinance = $grants['finance'] && $this->hasPermission('finance', 'reports');
+            $legacyFinance = $requestedReportType === 'finance';
+            if ($legacyFinance && !$canAccessFinance) {
+                throw PageNotFoundException::forPageNotFound();
+            }
+
+            $filters = $this->parseReportFilters('get', $legacyFinance);
+            if ($legacyFinance && !$filters['filter_error']) {
+                return redirect()->to(base_url('finance/reports?' . http_build_query([
+                    'start_date' => $filters['start_date'],
+                    'end_date' => $filters['end_date'],
+                ])));
+            }
+
             $reportType = $filters['report_type'];
             $data = [
                 'title' => lang('TenantMisc.reportsAnalyticsTitle'),
-                'loadSelect2' => true,
-                'date_range' => $dateRange,
-                'report_type' => $reportType,
                 'filters' => $filters,
-                'report_patients' => $this->patientModel
+                'report_statuses' => match ($reportType) {
+                    'appointments' => self::ALLOWED_APPOINTMENT_STATUSES,
+                    'treatments' => self::ALLOWED_TREATMENT_STATUSES,
+                    default => [],
+                },
+                'can_access_finance_reports' => $canAccessFinance,
+                'can_export_reports' => !$filters['filter_error'] && $grants['export'] && $this->hasPermission('reports', 'export'),
+                'legacy_finance' => $legacyFinance,
+                // The overview is clinic-wide, including its drill-down tables.
+                'report_patients' => $reportType === 'overview' ? [] : $this->patientModel
                     ->select('id, patient_id AS patient_number, first_name, last_name, phone')
                     ->where('clinic_id', $clinicId)
                     ->orderBy('first_name', 'ASC')
@@ -600,49 +626,21 @@ class Reports extends BaseController
                     ->findAll(300),
             ];
 
-            $startDate = $filters['start_date'];
-            $endDate = $filters['end_date'];
-            $compareWindow = ($filters['compare_mode'] ?? 'none') === 'previous_period'
-                ? ['start_date' => $filters['compare_start_date'], 'end_date' => $filters['compare_end_date']]
-                : null;
-
-            $data['reports'] = $this->buildReportDataByType($reportType, $startDate, $endDate, $compareWindow, $filters);
-
-            $data['detail_tables'] = $this->firstPages($filters);
-
+            if ($filters['filter_error']) {
+                $this->response->setStatusCode(422);
+                $data['reports'] = $data['detail_tables'] = [];
+            } else {
+                $data['reports'] = $this->buildReportDataByType($filters, $canAccessFinance);
+                $data['detail_tables'] = $this->firstPages($filters, $canAccessFinance);
+            }
 
             return $this->view('reports/index', $data);
-        } catch (\Exception $e) {
-            // Log the error and show a simplified reports page
+        } catch (PageNotFoundException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
             log_message('error', 'REPORT_LOAD_FAILED');
-            
-            $data = [
-                'title' => lang('TenantMisc.reportsAnalyticsTitle'),
-                'loadSelect2' => true,
-                'date_range' => '30',
-                'report_type' => $requestedReportType === 'finance' ? 'overview' : $this->sanitizeReportType($requestedReportType),
-                'reports' => $this->getBasicReports(),
-                'filters' => [
-                    'report_type' => $requestedReportType === 'finance' ? 'overview' : $this->sanitizeReportType($requestedReportType),
-                    'date_mode' => 'relative',
-                    'compare_mode' => 'none',
-                    'date_range' => '30',
-                    'custom_from' => null,
-                    'custom_to' => null,
-                    'start_date' => date('Y-m-d', strtotime('-30 days')),
-                    'end_date' => date('Y-m-d'),
-                    'compare_start_date' => null,
-                    'compare_end_date' => null,
-                    'period_label' => lang('TenantMisc.relativePeriodLabel', [
-                        'days' => 30,
-                        'from' => date('Y-m-d', strtotime('-30 days')),
-                        'to' => date('Y-m-d'),
-                    ]),
-                ],
-                'detail_tables' => [],
-                'report_patients' => [],
-            ];
-
+            $this->response->setStatusCode(503);
+            $data = ['title' => lang('TenantMisc.reportsAnalyticsTitle'), 'reportUnavailable' => true];
             return $this->view('reports/index', $data);
         }
     }
@@ -656,15 +654,12 @@ class Reports extends BaseController
             }
 
             $filters = $this->parseReportFilters('get');
-            $reportType = $filters['report_type'];
-            $startDate = $filters['start_date'];
-            $endDate = $filters['end_date'];
-            $compareWindow = ($filters['compare_mode'] ?? 'none') === 'previous_period'
-                ? ['start_date' => $filters['compare_start_date'], 'end_date' => $filters['compare_end_date']]
-                : null;
-            $data = $this->buildReportDataByType($reportType, $startDate, $endDate, $compareWindow, $filters);
-            
-            $data['_detail_tables'] = $this->buildDetailTables($reportType);
+            if ($filters['filter_error']) {
+                return $this->response->setStatusCode(422)->setJSON(['error' => lang('TenantMisc.' . $filters['filter_error'])]);
+            }
+            $canAccessFinance = $this->canAccessFinanceReports($clinicId);
+            $data = $this->buildReportDataByType($filters, $canAccessFinance);
+            $data['_detail_tables'] = $this->accessibleDetailTables($filters['report_type'], $canAccessFinance);
             foreach ($data['_detail_tables'] as $index => $table) {
                 $type = preg_replace('/^overview_/', '', $table['id']);
                 $data['_detail_tables'][$index]['row_count'] = $this->detailQuery($type, $filters)->countAllResults();
@@ -686,9 +681,9 @@ class Reports extends BaseController
             }
 
             $filters = $this->parseReportFilters('get');
-            $reportType = $filters['report_type'];
-            $startDate = $filters['start_date'];
-            $endDate = $filters['end_date'];
+            if ($filters['filter_error']) {
+                return $this->response->setStatusCode(422)->setJSON(['error' => lang('TenantMisc.' . $filters['filter_error'])]);
+            }
             $tableId = trim((string) $this->request->getGet('table_id'));
             $page = max(1, (int) ($this->request->getGet('page') ?? 1));
             $perPage = (int) ($this->request->getGet('per_page') ?? 100);
@@ -698,7 +693,7 @@ class Reports extends BaseController
             $drillTable = trim((string) ($this->request->getGet('drill_table') ?? ''));
             $drillQuery = (string) ($this->request->getGet('drill_query') ?? '');
 
-            $detailTables = $this->buildDetailTables($reportType);
+            $detailTables = $this->accessibleDetailTables($filters['report_type'], $this->canAccessFinanceReports($clinicId));
 
             $table = null;
             foreach ($detailTables as $candidate) {
@@ -752,6 +747,9 @@ class Reports extends BaseController
             }
 
             $filters = $this->parseReportFilters('post');
+            if ($filters['filter_error']) {
+                return $this->response->setStatusCode(422)->setJSON(['error' => lang('TenantMisc.' . $filters['filter_error'])]);
+            }
             $format = $this->sanitizeExportFormat($this->request->getPost('format'));
             $reportType = $filters['report_type'];
             $dateRange = $filters['date_range'];
@@ -766,19 +764,19 @@ class Reports extends BaseController
                 'end_date' => $endDate,
             ];
 
-            $compareWindow = ($filters['compare_mode'] ?? 'none') === 'previous_period'
-                ? ['start_date' => $filters['compare_start_date'], 'end_date' => $filters['compare_end_date']]
-                : null;
             $extension = $format === 'pdf' ? 'html' : 'csv';
+            // One decision controls both the streamed columns and permission to reopen the file.
+            $includesFinance = $reportType === 'overview' && $this->canAccessFinanceReports($clinicId);
             $attachment = $this->storageService->storeReport(
-                $this->reportChunks($data, $filters, $compareWindow, $extension),
+                $this->reportChunks($data, $filters, $includesFinance, $extension),
                 'report_' . $reportType . '_' . date('Y-m-d') . '.' . $extension,
                 (int) $clinicId,
-                $format === 'pdf' ? 'html' : $format
+                $format === 'pdf' ? 'html' : $format,
+                $includesFinance
             );
 
             return redirect()->to(base_url('file/download/' . $attachment['id']));
-        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+        } catch (PageNotFoundException $e) {
             throw $e;
         } catch (\Throwable $e) {
             log_message('error', 'REPORT_EXPORT_FAILED');
@@ -806,9 +804,10 @@ class Reports extends BaseController
     {
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
-            return $this->getBasicReports();
+            throw new \RuntimeException('Report clinic context unavailable.');
         }
 
+        $result = $this->getActivityOverview($startDate, $endDate, $compareWindow);
         $cash = new \App\Services\FinanceCashReadService($this->db);
         $receipts = $cash->receiptKeys((int) $clinicId, null, $endDate);
         $closing = (clone $receipts)->selectSum('total_amount')->get()->getRow('total_amount');
@@ -821,6 +820,23 @@ class Reports extends BaseController
             unset($month['period']);
         }
         unset($month);
+        $result['summary']['total_revenue'] = round((float) $closing, 2);
+        $result['summary']['revenue_this_period'] = round(array_sum(array_column($monthlyRevenueData, 'total_amount')), 2);
+        $result['charts']['monthly_revenue'] = $monthlyRevenueData;
+        if (isset($result['comparison'])) {
+            $result['comparison']['summary']['revenue_this_period'] = $cash->comparisonInflow(
+                (int) $clinicId, $compareWindow['start_date'], $compareWindow['end_date']
+            );
+        }
+        return $result;
+    }
+
+    private function getActivityOverview(string $startDate, string $endDate, ?array $compareWindow): array
+    {
+        $clinicId = $this->requireTenantClinicId();
+        if (!$clinicId) {
+            throw new \RuntimeException('Report clinic context unavailable.');
+        }
         $examinationTypesData = $this->getExaminationTypesData($startDate, $endDate);
         $appointmentStatusData = $this->appointmentReportQuery($startDate, $endDate)
             ->select('status, COUNT(*) as count')->groupBy('status')->get()->getResultArray();
@@ -832,12 +848,9 @@ class Reports extends BaseController
                 'examinations_this_period' => $this->examinationModel->where('clinic_id', $clinicId)->where('examination_date >=', $startDate)->where('examination_date <=', $endDate)->countAllResults(),
                 'total_appointments' => $this->appointmentModel->where('clinic_id', $clinicId)->countAllResults(),
                 'appointments_this_period' => array_sum(array_column($appointmentStatusData, 'count')),
-                'total_revenue' => round((float) $closing, 2),
-                'revenue_this_period' => round(array_sum(array_column($monthlyRevenueData, 'total_amount')), 2),
             ],
             'charts' => [
                 'monthly_patients' => $this->getMonthlyPatientsData($startDate, $endDate),
-                'monthly_revenue' => $monthlyRevenueData,
                 'examination_types' => $examinationTypesData,
                 'appointment_status' => $appointmentStatusData,
             ],
@@ -846,14 +859,12 @@ class Reports extends BaseController
         if ($compareWindow && !empty($compareWindow['start_date']) && !empty($compareWindow['end_date'])) {
             $compareStart = (string) $compareWindow['start_date'];
             $compareEnd = (string) $compareWindow['end_date'];
-            $compareCash = $cash->comparisonInflow((int) $clinicId, $compareStart, $compareEnd);
             $result['comparison'] = [
-                'label' => $compareStart . ' to ' . $compareEnd,
+                'label' => lang('TenantMisc.customPeriodLabel', ['from' => $compareStart, 'to' => $compareEnd]),
                 'summary' => [
                     'new_patients' => $this->patientModel->where('clinic_id', $clinicId)->where('created_at >=', $compareStart . ' 00:00:00')->where('created_at <=', $compareEnd . ' 23:59:59')->countAllResults(),
                     'examinations_this_period' => $this->examinationModel->where('clinic_id', $clinicId)->where('examination_date >=', $compareStart)->where('examination_date <=', $compareEnd)->countAllResults(),
                     'appointments_this_period' => $this->appointmentModel->scheduleBuilder((int) $clinicId, $compareStart, $compareEnd)->where('clinic_id', $clinicId)->where('appointment_date >=', $compareStart)->where('appointment_date <=', $compareEnd)->countAllResults(),
-                    'revenue_this_period' => $compareCash,
                 ],
             ];
         }
@@ -861,7 +872,7 @@ class Reports extends BaseController
         return $result;
     }
 
-    private function getPatientReports($startDate, $endDate, array $filters = [])
+    private function getPatientReports($startDate, $endDate, array $filters, bool $canAccessFinance)
     {
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
@@ -871,6 +882,15 @@ class Reports extends BaseController
                 'gender_distribution' => [],
                 'new_vs_returning' => ['new' => 0, 'returning' => 0],
             ];
+        }
+
+        $result = [
+            'age_groups' => $this->getAgeGroupData($filters),
+            'gender_distribution' => $this->getGenderDistributionData($startDate, $endDate, $filters),
+            'new_vs_returning' => $this->getNewVsReturningData($startDate, $endDate, $filters),
+        ];
+        if (!$canAccessFinance) {
+            return $result;
         }
 
         $snapshot = (new \App\Services\FinanceObligationReadService($this->db))->patientSnapshot(
@@ -883,10 +903,7 @@ class Reports extends BaseController
         }
         unset($row);
 
-        return [
-            'age_groups' => $this->getAgeGroupData($filters),
-            'gender_distribution' => $this->getGenderDistributionData($startDate, $endDate, $filters),
-            'new_vs_returning' => $this->getNewVsReturningData($startDate, $endDate, $filters),
+        return $result + [
             'financial_snapshot' => $snapshot['summary'],
             'top_balance_patients' => $snapshot['top'],
         ];
@@ -1309,11 +1326,11 @@ class Reports extends BaseController
         return $query->groupBy('status')->findAll();
     }
 
-    private function reportChunks(array $data, array $filters, ?array $compareWindow, string $extension): \Generator
+    private function reportChunks(array $data, array $filters, bool $includesFinance, string $extension): \Generator
     {
         $type = $filters['report_type'];
         $data['reports'] = $type === 'overview'
-            ? $this->getOverviewReports($filters['start_date'], $filters['end_date'], $compareWindow)
+            ? $this->buildReportDataByType($filters, $includesFinance)
             : [$type => $this->exportRows($filters)];
         yield from $extension === 'html' ? $this->generateReportHTML($data) : $this->generateReportCSV($data);
     }
@@ -1704,72 +1721,6 @@ class Reports extends BaseController
             foreach ($data['reports']['treatments'] as $row) {
                 yield $this->csvLine([$row['id'], $row['patient_id'], $row['treatment_type'], $row['start_date'], $row['status']]);
             }
-        }
-    }
-
-    private function getBasicReports()
-    {
-        try {
-            $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
-                return [
-                    'summary' => [
-                        'total_patients' => 0,
-                        'new_patients' => 0,
-                        'total_examinations' => 0,
-                        'examinations_this_period' => 0,
-                        'total_appointments' => 0,
-                        'appointments_this_period' => 0,
-                        'total_revenue' => 0,
-                        'revenue_this_period' => 0,
-                    ],
-                    'charts' => [
-                        'monthly_patients' => [],
-                        'monthly_revenue' => [],
-                        'examination_types' => [],
-                        'appointment_status' => [],
-                    ]
-                ];
-            }
-
-            return [
-                'summary' => [
-                    'total_patients' => $this->patientModel->where('clinic_id', $clinicId)->countAllResults(),
-                    'new_patients' => 0,
-                    'total_examinations' => 0,
-                    'examinations_this_period' => 0,
-                    'total_appointments' => 0,
-                    'appointments_this_period' => 0,
-                    'total_revenue' => 0,
-                    'revenue_this_period' => 0,
-                ],
-                'charts' => [
-                    'monthly_patients' => [],
-                    'monthly_revenue' => [],
-                    'examination_types' => [],
-                    'appointment_status' => [],
-                ]
-            ];
-        } catch (\Exception $e) {
-            log_message('error', 'REPORT_BASIC_FAILED');
-            return [
-                'summary' => [
-                    'total_patients' => 0,
-                    'new_patients' => 0,
-                    'total_examinations' => 0,
-                    'examinations_this_period' => 0,
-                    'total_appointments' => 0,
-                    'appointments_this_period' => 0,
-                    'total_revenue' => 0,
-                    'revenue_this_period' => 0,
-                ],
-                'charts' => [
-                    'monthly_patients' => [],
-                    'monthly_revenue' => [],
-                    'examination_types' => [],
-                    'appointment_status' => [],
-                ]
-            ];
         }
     }
 }

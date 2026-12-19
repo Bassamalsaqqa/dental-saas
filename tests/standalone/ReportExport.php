@@ -86,9 +86,9 @@ namespace {
     }
     final class DisabledStorage extends App\Services\StorageService {
         public function __construct() { $this->planGuard = $this; }
-        public function assertFeature(...$args) {
-            check($args === [31,'exports.enabled'], 'entitlement');
-            return ['allowed'=>false];
+        public function canExportReport(...$args) {
+            check($args === [31,false], 'activity export entitlement');
+            return false;
         }
     }
     function dispatch(Fixture $request, ?object $storage = null) {

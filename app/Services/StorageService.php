@@ -437,9 +437,9 @@ class StorageService
     }
 
     /** Only committed attachment metadata makes a private report downloadable. */
-    public function storeReport(\Generator $chunks, string $fileName, int $clinicId, string $format): array
+    public function storeReport(\Generator $chunks, string $fileName, int $clinicId, string $format, bool $includesFinance = true): array
     {
-        $purpose = 'report_' . $format;
+        $purpose = $includesFinance ? 'report_' . $format : 'report_activity';
         $mime = match ($format) {
             'html' => 'text/html',
             'csv', 'excel' => 'text/csv',
@@ -461,7 +461,7 @@ class StorageService
     {
         $allowed = $type === 'finance'
             ? $this->planGuard->canExportFinanceCsv($clinicId)
-            : ($this->planGuard->assertFeature($clinicId, 'exports.enabled')['allowed'] ?? true);
+            : $this->planGuard->canExportReport($clinicId, $purpose !== 'report_activity');
         if ($allowed === false) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
