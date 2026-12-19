@@ -37,8 +37,11 @@ check($calls === 0, 'opt-out precedes staff routing');
 $ask = fn ($text) => $staff->reply(7, 8, $text);
 foreach (['help', 'مساعدة'] as $text) {
     $help = $ask($text);
-    check($help['status'] === 'help' && substr_count($help['text'], "\n") === 3, 'help');
-    foreach (array_slice(explode("\n", $help['text']), 1) as $shortcut) {
+    $choices = array_slice(explode("\n", $help['text']), 1);
+    check($help['status'] === 'help' && $choices === ($text === 'help'
+        ? ['Schedule today', 'Open tomorrow’s booking form', 'Received today', 'Cash received today']
+        : ['مواعيد اليوم', 'افتح جدول بكرا', 'تحصيلات اليوم', 'قديش استلمنا نقدي اليوم؟']), 'help');
+    foreach ($choices as $shortcut) {
         check($ask($shortcut)['status'] === 'handoff', 'menu shortcut');
     }
 }
@@ -46,6 +49,7 @@ foreach ([
     ['/appointment?date=2026-12-31', '  Schedule TODAY ', 'شو مواعيد اليوم؟'],
     ['/appointment/create?appointment_date=2027-01-01', 'open slots tomorrow', 'شو في فاضي بكرا؟'],
     ['/finance/reports?start_date=2026-12-31&end_date=2026-12-31', 'cash today', 'كاش اليوم'],
+    ['/finance/reports?start_date=2026-12-31&end_date=2026-12-31', 'received today', 'تحصيلات اليوم'],
 ] as [$path, $en, $ar]) {
     check($ask($en)['path'] === $path && $ask($ar)['path'] === $path, 'date and destination');
     check(preg_match('/\p{Arabic}/u', $ask($ar)['text']) === 1, 'localized');
@@ -53,18 +57,38 @@ foreach ([
 foreach ([
     ['menu', 'شو أكتب؟', 'help'],
     ["Show me today's schedule?", 'شو عنا مواعيد اليوم ؟', 'Schedule today'],
-    ['Any openings tomorrow?', 'في مواعيد فاضية بكرا؟', 'Open slots tomorrow'],
+    ['Any openings tomorrow?', 'في مواعيد فاضية بكرا؟', 'Open tomorrow’s booking form'],
+    ["Today's visits", 'كل مواعيد اليوم', 'Schedule today'],
+    ['Total received today', 'قديش استلمنا اليوم؟', 'Received today'],
     ["Today's cash summary", 'قديش الكاش اليوم؟', 'Cash today'],
 ] as [$en, $ar, $shortcut]) {
     $expected = $ask($shortcut);
     check($ask($en) === $expected && $ask($ar)['status'] === $expected['status']
         && ($ask($ar)['path'] ?? null) === ($expected['path'] ?? null), 'natural shortcuts');
 }
-foreach (['cash', 'بكرا', 'open slots', 'مواعيد فاضية'] as $text) {
+foreach ([
+    'received' => ['Received today', 'How much did we receive today?', 'تحصيلات اليوم', 'قديش استلمنا اليوم؟'],
+    'cash' => ['Cash received today', 'cash today', "today's cash summary", 'كاش اليوم', 'قديش دخلنا كاش اليوم؟', 'قديش استلمنا نقدي؟'],
+] as $intent => $aliases) {
+    foreach ($aliases as $text) {
+        check(WhatsAppStaffText::parse($text)['intent'] === $intent, 'distinct finance request');
+        $isArabic = preg_match('/\p{Arabic}/u', $text);
+        $label = $intent === 'cash' ? ($isArabic ? 'نقدي' : 'marked as cash') : ($isArabic ? 'بكل طرق الدفع' : 'all payment methods');
+        check(str_contains($ask($text)['text'], $label), 'finance report wording');
+    }
+}
+foreach (['Openings tomorrow' => ['booking form', 'doctor, room and duration', 'Nothing is booked'],
+    'مواعيد فاضية بكرا' => ['نموذج الحجز', 'الطبيب والغرفة والمدة', 'ما حجزنا إشي']] as $text => $terms) {
+    foreach (['2027-01-01', ...$terms] as $term) {
+        check(str_contains($ask($text)['text'], $term), 'dated booking form only');
+    }
+}
+foreach (['cash', 'received', 'تحصيلات', 'نقدي', 'بكرا', 'open slots', 'مواعيد فاضية'] as $text) {
     check($ask($text)['status'] === 'clarify', 'ambiguous');
 }
 foreach (['book tomorrow', 'احجز بكرا', 'refund', 'record payment', 'schedule today or cash today',
-    'cash today clinic=9', 'help https://invalid.example', 'مواعيد اليوم لشخص'] as $text) {
+    'cash today clinic=9', 'help https://invalid.example', 'مواعيد اليوم لشخص', 'expected arrivals today',
+    'net received today', 'drawer balance today', 'رصيد الصندوق اليوم', 'صافي التحصيلات اليوم'] as $text) {
     $reply = $ask($text);
     check($reply['status'] === 'unsupported' && !isset($reply['path']) && !str_contains($reply['text'], $text), 'refusal');
 }
@@ -75,13 +99,18 @@ foreach (['actor' => 9, 'clinic' => 9, 'clinicNow' => null, 'uniqueStaff' => fal
     unset($current[$key]);
     check($ask('cash today') === ['status' => 'silent'], 'missing ' . $key);
 }
-foreach (['finance.reports' => 'cash today', 'reportsEntitled' => 'cash today',
-    'appointments.view' => 'schedule today', 'appointments.create' => 'open slots tomorrow'] as $key => $text) {
+foreach (['finance.reports' => ['Received today', 'Cash received today', 'تحصيلات اليوم', 'قديش استلمنا نقدي اليوم؟'],
+    'reportsEntitled' => ['Received today', 'Cash received today', 'تحصيلات اليوم', 'قديش استلمنا نقدي اليوم؟'],
+    'appointments.view' => ['Schedule today', 'Open tomorrow’s booking form', 'افتح جدول بكرا'],
+    'appointments.create' => ['Open tomorrow’s booking form', 'افتح جدول بكرا']] as $key => $shortcuts) {
     $current = $full;
-    check(isset($ask($text)['path']), 'restored');
+    foreach ($shortcuts as $text) check(isset($ask($text)['path']), 'restored');
     $current[$key] = false;
-    $reply = $ask($text);
-    check($reply['status'] === 'denied' && !isset($reply['path']) && stripos($ask('help')['text'], $text) === false, $key);
+    foreach ($shortcuts as $text) {
+        $reply = $ask($text);
+        $menu = $ask(preg_match('/\p{Arabic}/u', $text) ? 'مساعدة' : 'help');
+        check($reply['status'] === 'denied' && !isset($reply['path']) && !str_contains($menu['text'], $text), $key);
+    }
 }
 $current = ['appointments.create' => false, 'reportsEntitled' => false] + $full;
 foreach (['schedule tomorrow', 'cash yesterday', 'slots today', 'مواعيد بكرا', 'كاش مبارح', 'شو في فاضي اليوم', 'schedule', 'مواعيد'] as $text) {

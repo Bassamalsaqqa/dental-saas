@@ -227,8 +227,8 @@ $record = static function (int $event) use ($assistant, &$recorded): bool {
         return true;
     });
 };
-foreach ([70 => ['help', 'Cash today', null], 71 => ['شو في فاضي بكرا', 'الطبيب', 71],
-    72 => ['cash today', 'cash movement', 72], 73 => ['جدول اليوم', 'مواعيد اليوم', 73]] as $event => [$text, $expected, $open]) {
+foreach ([70 => ['help', 'Cash received today', null], 71 => ['شو في فاضي بكرا', 'الطبيب', 71],
+    72 => ['cash today', 'marked as cash', 72], 73 => ['جدول اليوم', 'مواعيد اليوم', 73]] as $event => [$text, $expected, $open]) {
     $id = $prepare($event, $text);
     check(!$assistant->recordReply(8, $id, $event, 'recorder', $never)
         && !$assistant->recordReply(7, $id + 1, $event, 'recorder', $never)
@@ -241,16 +241,57 @@ foreach ([70 => ['help', 'Cash today', null], 71 => ['شو في فاضي بكر�
     $db->notifications[$id]['status'] = $db->attempts[$id][0]['status'] = 'sent';
     check(!$record($event) && $send($event, 'help') === 'silent' && !$assistant->claim($event), 'no repeat delivery');
 }
+$reads = [];
+$owners[0]['dailySummary'] = static function ($intent, $locale) use (&$reads) {
+    $reads[] = [$intent, $locale];
+    return $intent === 'cash' ? '100.00 ILS' : '300.00 ILS';
+};
+foreach ([84 => ['Received today', 'received', 'en', '300.00 ILS'], 85 => ['قديش استلمنا نقدي؟', 'cash', 'ar', '100.00 ILS']]
+    as $event => [$command, $intent, $locale, $amount]) {
+    $reads = [];
+    $id = $prepare($event, $command);
+    $job = $db->jobs[$event];
+    check($job['intent'] === 'cash' && $job['target_date'] === '2026-12-18' && $job['locale'] === $locale
+        && $job['message_digest'] === hash('sha256', "candidate-$event", true), 'staged finance category, date and replay identity');
+    check(!str_contains(serialize([$job, $db->notifications[$id]]), $amount) && !$reads, 'defer amount');
+    $fresh = $restart();
+    check($fresh->open($event) === '/finance/reports?start_date=2026-12-18&end_date=2026-12-18' && !$reads, 'open only');
+    $plan->reports = false;
+    check(!$fresh->open($event) && !$record($event) && !$reads, 'report entitlement refreshed');
+    $plan->reports = true;
+    $roles->grants['finance.reports'] = false;
+    check(!$fresh->open($event) && !$record($event) && !$reads, 'report permission refreshed');
+    $roles->grants['finance.reports'] = true;
+    check($fresh->recordReply(7, $id, $event, 'recorder', static fn($reply) => str_starts_with($reply['text'], "$amount\n"))
+        && $reads === [[$intent, $locale]], 'exact summary after restart');
+    $db->notifications[$id]['status'] = 'sent';
+    check(!$record($event) && $send($event, 'cash today') === 'silent' && !$fresh->claim($event)
+        && count($reads) === 1, 'no duplicate summary');
+}
+$reads = [];
+$id = $prepare(87, 'Openings tomorrow');
+check($assistant->recordReply(7, $id, 87, 'recorder', static fn($reply) => str_contains($reply['text'], 'booking form')
+    && str_contains($reply['text'], 'Nothing is booked.')) && !$reads, 'no openings summary or reservation');
+$prepare(86, 'received today');
+foreach (['cash today', 'تحصيلات اليوم', 'schedule today', 'help', 'STOP', null] as $changed) {
+    $payload = json_decode($db->journal[86]['payload_json'], true);
+    $payload['message']['text']['body'] = $changed;
+    $db->journal[86]['payload_json'] = json_encode($payload, JSON_THROW_ON_ERROR);
+    check(!$record(86) && !$reads, 'mismatched request cannot switch the queued summary');
+}
+unset($owners[0]['dailySummary']);
 $savedTime = $now;
 $localTime = $owners[0]['clinicNow'];
 $owners[0]['clinicNow'] = new DateTimeImmutable('2026-12-18T23:59:59+02:00');
-$now = $owners[0]['clinicNow']->setTimezone(new DateTimeZone('UTC'));
-$prepare(95, 'schedule today');
-$owners[0]['dailySummary'] = static function () use (&$now) {
-    $now = $now->modify('+2 seconds');
-    return 'Appointments today: 5';
-};
-check(!$record(95) && count($recorded) === 4, 'summary crossing clinic midnight is discarded');
+foreach ([95 => 'schedule today', 96 => 'received today', 97 => 'كاش اليوم'] as $event => $text) {
+    $now = $owners[0]['clinicNow']->setTimezone(new DateTimeZone('UTC'));
+    $prepare($event, $text);
+    $owners[0]['dailySummary'] = static function () use (&$now) {
+        $now = $now->modify('+2 seconds');
+        return 'Private summary';
+    };
+    check(!$record($event) && count($recorded) === 4, 'summary crossing clinic midnight is discarded');
+}
 unset($owners[0]['dailySummary']);
 $owners[0]['clinicNow'] = $localTime;
 $now = $savedTime;

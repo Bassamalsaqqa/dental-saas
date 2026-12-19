@@ -267,7 +267,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
         self::assertNull($session->confirm(2)());
 
         $store = new WhatsAppStaffStore($db);
-        $now = new DateTimeImmutable('2026-12-18T11:00:00Z');
+        $now = ClinicWorkflowFormatter::forClinic($db, 1)->instant('2026-12-18', '00:05');
         $clock = static function () use (&$now) { return $now; };
         $roster = [];
         $directory = new App\Services\WhatsAppStaffDirectory($db,
@@ -314,7 +314,9 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $record($proof, 'duplicate', id: 'offline-staff-proof');
         $record($proof, 'silent');
         $record('cash today', 'silent');
+        $record('تحصيلات اليوم', 'silent');
         $record('open slots tomorrow', 'silent');
+        $record('افتح جدول بكرا', 'silent');
         $roster[$digest][1]['actor'] = $staff + 1;
         $record('help', 'silent');
         $roster[$digest][1]['actor'] = $staff;
@@ -569,15 +571,33 @@ final class OfflineDispatchSql extends CIUnitTestCase
         // These appointments arrive after enqueue. Only the effective clinic day at delivery counts.
         $patient = (int) $db->table('patients')->where(['clinic_id'=>1, 'patient_id'=>'OfflineQA'])->get()->getRow('id');
         self::assertGreaterThan(0, $patient);
-        foreach (['one', 'two', 'removed', 'tomorrow'] as $index => $slot) {
+        foreach (['scheduled', 'cancelled', 'no_show', 'completed', 'moved', 'removed', 'tomorrow'] as $index => $slot) {
+            $schedule = ['appointment_date'=>$slot === 'tomorrow' ? '2026-12-19' : '2026-12-18',
+                'appointment_time'=>(10 + $index) . ':05:00', 'duration'=>30];
             self::assertTrue($db->table('appointments')->insert([
                 'clinic_id'=>1, 'patient_id'=>$patient, 'appointment_id'=>'Staff-' . $slot,
-                'status'=>'scheduled', 'appointment_type'=>'consultation',
-                'appointment_date'=>$slot === 'tomorrow' ? '2026-12-19' : '2026-12-18',
-                'appointment_time'=>(10 + $index) . ':05:00', 'duration'=>30,
+                'status'=>in_array($slot, ['cancelled', 'no_show', 'completed'], true) ? $slot : 'scheduled',
+                'appointment_type'=>'consultation',
                 'deleted_at'=>$slot === 'removed' ? '2026-12-18 10:00:00' : null,
-            ]));
+            ] + $schedule));
+            if ($slot === 'moved') {
+                $id = (int) $db->insertID();
+                $formatter = ClinicWorkflowFormatter::forClinic($db, 1);
+                $start = $formatter->instant('2026-12-19', $schedule['appointment_time'])->getTimestamp();
+                $key = bin2hex(random_bytes(16));
+                self::assertTrue($db->table(AppointmentEffectiveSchedule::TABLE)->insert([
+                    'clinic_id'=>1, 'appointment_id'=>$id, 'actor_user_id'=>$staff, 'revision'=>1, 'previous_revision'=>0,
+                    'request_key'=>$key, 'request_fingerprint'=>hash('sha256', $key), 'reason'=>'Synthetic day change',
+                    'recorded_at'=>'2026-12-17 12:00:00', 'prior_schedule'=>json_encode($schedule, JSON_THROW_ON_ERROR),
+                    'appointment_date'=>'2026-12-19', 'timezone'=>$formatter->timezone->getName(),
+                    'start_utc'=>gmdate('Y-m-d H:i:s', $start), 'end_utc'=>gmdate('Y-m-d H:i:s', $start + 1800),
+                ] + $schedule));
+            }
         }
+        $headlines = [
+            'All bookings today (2026-12-18) · 4 including completed visits, cancellations and no-shows.',
+            'عدد مواعيد اليوم (2026-12-18) بكل الحالات هو 4. بنحسب كمان المواعيد اللي خلصت والملغيّة وحالات عدم الحضور.',
+        ];
         foreach ($queued as $event => $row) {
             $result = $ordinary->send($row, 1, ['config' => ['offline' => true]]);
             self::assertSame('USER_WHATSAPP_NOT_CONFIGURED', $result['failure_reason']);
@@ -586,7 +606,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
             self::assertSame((int) $row['id'], $id);
             self::assertSame([1, $staff, $event], [$reply['clinic_id'], $reply['user_id'], $reply['open_event']]);
             self::assertSame($worker->senderDigest($number), $reply['sender_digest']);
-            $headline = $event === array_key_first($queued) ? 'مواعيد اليوم (2)' : 'Today’s appointments (2)';
+            $headline = $headlines[(int) ($event === array_key_first($queued))];
             self::assertSame($headline . "\n" . json_decode($row['payload_json'], true)['text'], $reply['text']);
             self::assertSame('/appointment?date=2026-12-18', $worker->open($reply['open_event']));
         }
@@ -609,10 +629,10 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $dispatch($pending, false);
         self::assertTrue($grant(1));
 
-        self::checkDailyInflow($db, $driver, $worker, $record, $prepare, $dispatch, $role);
+        self::checkDailyInflow($db, $driver, $worker, $record, $prepare, $dispatch, $role, $staff);
         // Claim the measured command directly. Earlier fault scenarios have their own retry queue.
         $samples = [];
-        self::assertCount(6, $driver->recordings);
+        self::assertCount(12, $driver->recordings);
         for ($i = 0; $i < 30; $i++) {
             $start = hrtime(true);
             $event = $record($i % 2 ? 'جدول اليوم' : 'schedule today');
@@ -623,7 +643,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
             [$sent, $delivered] = $dispatch($id, true);
             [, $reply] = end($driver->recordings);
             self::assertSame($event, $reply['open_event']);
-            self::assertStringStartsWith($i % 2 ? 'مواعيد اليوم (2)' : 'Today’s appointments (2)', $reply['text']);
+            self::assertStringStartsWith($headlines[$i % 2], $reply['text']);
             $samples['ack'][] = $accepted - $start;
             $samples['worker'][] = $queuedAt - $accepted;
             $samples['dispatch'][] = $sent - $queuedAt;
@@ -665,11 +685,11 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $link = $store->atomic(fn() => $store->link(1, $worker->senderDigest($number)));
         self::assertSame('suppressed', $link['state']);
         self::assertNull($link['user_id']);
-        self::assertCount(36, $driver->recordings);
+        self::assertCount(42, $driver->recordings);
         self::assertSame($patientCalls, RecordingTransport::$calls);
     }
 
-    private static function checkDailyInflow($db, $driver, $worker, $record, $prepare, $dispatch, int $role): void
+    private static function checkDailyInflow($db, $driver, $worker, $record, $prepare, $dispatch, int $role, int $staff): void
     {
         $plan = (new App\Models\ClinicSubscriptionModel($db))->withoutTenantScope()->getCurrentSubscription(1)['plan_id'];
         $features = json_decode($db->table('plans')->where('id', $plan)->get()->getRow('features_json'), true);
@@ -684,14 +704,16 @@ final class OfflineDispatchSql extends CIUnitTestCase
         self::assertTrue($access(true));
         self::assertTrue((new App\Services\PlanGuard($db))->canAccessFinanceReports(1, true), 'Explicit report entitlement');
         $record('cash today', 'silent');
+        $record('received today', 'silent');
         $grant = ['role_id'=>$role, 'permission_id'=>$permission];
         self::assertTrue($db->table('role_permissions')->insert($grant + ['granted'=>1]));
         $pending = $prepare('cash today');
         self::assertTrue($access('false'));
         $record('كاش اليوم', 'silent');
+        $record('تحصيلات اليوم', 'silent');
         $dispatch($pending, false);
         self::assertTrue($access(true));
-        $pending = $prepare('cash today');
+        $pending = $prepare('received today');
         self::assertTrue($db->table('role_permissions')->where($grant)->update(['granted'=>0]));
         $dispatch($pending, false);
         self::assertTrue($db->table('role_permissions')->where($grant)->update(['granted'=>1]));
@@ -700,29 +722,88 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $setting = ['setting_type'=>'string', 'setting_value'=>'ILS', 'updated_at'=>'2026-12-01 00:00:00'];
         $settings = $db->table('settings');
         self::assertTrue($settings->where($unit)->countAllResults() ? $settings->where($unit)->update($setting) : $settings->insert($unit + $setting));
-        $payment = ['clinic_id'=>1, 'transaction_id'=>'Staff-received', 'transaction_type'=>'payment',
-            'amount'=>47.25, 'total_amount'=>47.25, 'currency'=>'ILS', 'payment_method'=>'cash',
-            'payment_status'=>'paid', 'transaction_date'=>'2026-12-18', 'created_at'=>'2026-12-18 09:00:00'];
-        self::assertTrue($db->table('finances')->insert($payment));
-        self::assertTrue($db->table('finances')->insert(['transaction_id'=>'Staff-other-day', 'transaction_date'=>'2026-12-17'] + $payment));
-        foreach (['cash today'=>'Received today', 'كاش اليوم'=>'المبالغ المقبوضة اليوم'] as $command=>$headline) {
-            $id = $prepare($command);
+        $read = new App\Services\FinanceCashReadService($db);
+        self::assertNull($read->dailyInflow(1, '', true));
+        self::assertNull($read->dailyInflow(1, '2026-02-30'));
+        $pending = $prepare('Received today');
+        $document = static function (string $ref, string $type, int $amount, array $fields = []) use ($db): int {
+            self::assertTrue($db->table('finances')->insert($fields + [
+                'clinic_id'=>1, 'transaction_id'=>'Staff-' . $ref, 'transaction_type'=>$type,
+                'amount'=>$amount, 'total_amount'=>$amount, 'currency'=>'ILS', 'payment_method'=>'cash',
+                'payment_status'=>'paid', 'transaction_date'=>'2026-12-18', 'created_at'=>'2026-12-18 09:00:00',
+            ]));
+            return (int) $db->insertID();
+        };
+        $receipt = static function (int $parent, string $type, string $method, float $amount, array $fields = []) use ($db): void {
+            self::assertTrue($db->table('finance_payments')->insert($fields + [
+                'clinic_id'=>1, 'finance_id'=>$parent, 'amount'=>$amount, 'type'=>$type, 'currency'=>'ILS',
+                'payment_method'=>$method, 'payment_date'=>'2026-12-18', 'created_at'=>'2026-12-18 09:00:00',
+            ]));
+        };
+        $document('cash', 'payment', 100, ['transaction_date'=>'2026-12-17', 'paid_date'=>'2026-12-18']);
+        $document('prior', 'payment', 70, ['paid_date'=>'2026-12-17']);
+        $document('refund', 'refund', 10);
+        $foreign = (int) $db->table('clinics')->where('slug', 'offline-foreign')->get()->getRow('id');
+        self::assertGreaterThan(1, $foreign);
+        $document('foreign', 'payment', 900, ['clinic_id'=>$foreign]);
+        $invoice = $document('invoice', 'invoice', 250);
+        $receipt($invoice, 'payment', 'card', 200, ['liquidity_account'=>'bank']);
+        $receipt($invoice, 'payment', 'cash', 50, ['payment_date'=>'2026-12-19']);
+        $receipt($invoice, 'refund', 'cash', 20);
+        $receipt($invoice, 'void', 'card', 25);
+        $receipt($invoice, 'adjustment', 'cash', 5);
+        $receipt($invoice, 'payment', 'card', 1, ['payment_date'=>'2026-12-16', 'liquidity_account'=>'safe_cash']);
+        $receipt($invoice, 'payment', 'cash', 2, ['payment_date'=>'2026-12-15', 'currency'=>null]);
+        self::assertNull($read->dailyInflow(1, '2026-12-16', true), 'Conflicting custody and payment method');
+        self::assertNull($read->dailyInflow(1, '2026-12-15', true), 'Unknown receipt unit');
+        $expense = $document('expense', 'expense', 30);
+        $receipt($expense, 'payment', 'cash', 30);
+        $verify = static function (int $id, string $headline, string $amount) use ($db, $worker, $dispatch, $driver): void {
+            $job = $db->table('whatsapp_staff_commands')->where('notification_id', $id)->get()->getRowArray();
+            self::assertSame(['cash', '2026-12-18'], [$job['intent'], $job['target_date']]);
+            $queued = $db->table('notifications')->where('id', $id)->get()->getRow('payload_json');
+            self::assertStringNotContainsString($amount, $queued);
             $dispatch($id, true);
             [, $reply] = end($driver->recordings);
-            self::assertStringStartsWith($headline, $reply['text']);
-            self::assertStringContainsString('47.25 ILS', $reply['text']);
+            self::assertStringStartsWith("$headline (2026-12-18) · $amount ILS.", $reply['text']);
             self::assertSame('/finance/reports?start_date=2026-12-18&end_date=2026-12-18', $worker->open($reply['open_event']));
-            self::assertStringNotContainsString('47.25', $db->table('notifications')->where('id', $id)->get()->getRow('payload_json'));
-        }
+        };
+        $verify($pending, 'Received today across all payment methods', '300.00');
+        $verify($prepare('Cash received today'), 'Cash received today', '100.00');
+        $verify($prepare('تحصيلات اليوم'), 'تحصيلات اليوم بكل طرق الدفع', '300.00');
+        $verify($prepare('قديش استلمنا نقدي؟'), 'استلمنا نقدي اليوم', '100.00');
+
+        // Expense reversals are incoming in the report. Use each receipt's actual method.
+        $receipt($expense, 'refund', 'cash', 4.25, ['liquidity_account'=>'safe_cash']);
+        $receipt($expense, 'void', 'card', 5, ['liquidity_account'=>'bank']);
+        $verify($prepare('قديش دخلنا كاش اليوم'), 'استلمنا نقدي اليوم', '104.25');
+        $verify($prepare('total received today'), 'Received today across all payment methods', '309.25');
+        $unconfirmed = static function (int $id, string $label) use ($dispatch, $driver, $worker): int {
+            $dispatch($id, true);
+            [, $reply] = end($driver->recordings);
+            self::assertStringContainsString($label, $reply['text']);
+            self::assertDoesNotMatchRegularExpression('/[0-9]/', $reply['text']);
+            self::assertSame('/finance/reports?start_date=2026-12-18&end_date=2026-12-18', $worker->open($reply['open_event']));
+            return $reply['open_event'];
+        };
+        // Recheck the unit between acceptance and recording while all other evidence is still valid.
         $pending = $prepare('cash today');
-        // A later unit change leaves the original payment without provable booking currency.
+        $known = ['amount'=>104.25, 'currency'=>'ILS'];
+        self::assertSame($known, $read->dailyInflow(1, '2026-12-18', true));
         self::assertTrue($settings->where($unit)->update(['setting_value'=>'USD', 'updated_at'=>'2026-12-19 00:00:00']));
-        $dispatch($pending, true);
-        [, $reply] = end($driver->recordings);
-        self::assertStringContainsString('amount is unconfirmed', $reply['text']);
-        self::assertDoesNotMatchRegularExpression('/[0-9]/', $reply['text']);
+        $event = $unconfirmed($pending, 'cash receipts are unconfirmed');
+        self::assertTrue($settings->where($unit)->update($setting));
+        self::assertSame($known, $read->dailyInflow(1, '2026-12-18', true));
+        // A base-currency conversion cannot establish a physical cash amount in that unit.
+        $receipt($invoice, 'payment', 'cash', 40, ['currency'=>'USD', 'exchange_rate'=>4, 'amount_original'=>10]);
+        self::assertSame(['amount'=>349.25, 'currency'=>'ILS'], $read->dailyInflow(1, '2026-12-18'));
+        $unconfirmed($prepare('كاش اليوم'), 'ما قدرنا نتأكّد قديش استلمنا نقدي');
+        $mixed = $document('mixed', 'payment', 50, ['currency'=>'USD']);
+        self::assertTrue($db->table('activity_logs')->insert(['clinic_id'=>1, 'user_id'=>$staff, 'entity_type'=>'finance',
+            'entity_id'=>$mixed, 'action'=>'create', 'created_at'=>'2026-12-18 09:00:00', 'metadata'=>'{"booked_currency":"USD"}']));
+        $unconfirmed($prepare('received today'), 'amount is unconfirmed');
         self::assertTrue($access(false));
-        self::assertNull($worker->open($reply['open_event']));
+        self::assertNull($worker->open($event));
     }
 
     public function testRevisionAndLateOptout(): void

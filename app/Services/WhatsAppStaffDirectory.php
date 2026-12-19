@@ -108,15 +108,26 @@ final class WhatsAppStaffDirectory
         $ar = $locale === 'ar';
         if ($intent === 'schedule') {
             $count = (new \App\Models\AppointmentModel($this->db))->countAppointmentsOnDate($clinic, $day);
-            return $ar ? "مواعيد اليوم ($count)" : "Today’s appointments ($count)";
+            return $ar
+                ? "عدد مواعيد اليوم ($day) بكل الحالات هو $count. بنحسب كمان المواعيد اللي خلصت والملغيّة وحالات عدم الحضور."
+                : "All bookings today ($day) · $count including completed visits, cancellations and no-shows.";
         }
-        if ($intent === 'cash') {
-            $inflow = (new FinanceCashReadService($this->db))->dailyInflow($clinic, $day);
+        if (in_array($intent, ['received', 'cash'], true)) {
+            $cashOnly = $intent === 'cash';
+            $inflow = (new FinanceCashReadService($this->db))->dailyInflow($clinic, $day, $cashOnly);
             if ($inflow === null) {
-                return $ar ? 'ما قدرنا نتأكّد من المبلغ. راجع التقرير.' : 'The amount is unconfirmed. Check the report.';
+                if ($cashOnly) {
+                    return $ar ? 'ما قدرنا نتأكّد قديش استلمنا نقدي اليوم.' : 'Today’s cash receipts are unconfirmed.';
+                }
+                return $ar ? 'ما قدرنا نتأكّد من مجموع تحصيلات اليوم.' : 'Today’s total amount is unconfirmed.';
             }
             $amount = ProviderCurrencySummary::native($inflow['amount'], $inflow['currency']);
-            return $ar ? "المبالغ المقبوضة اليوم بكل طرق الدفع ($amount)" : "Received today across all payment methods ($amount)";
+            $label = $ar
+                ? ($cashOnly ? 'استلمنا نقدي اليوم' : 'تحصيلات اليوم بكل طرق الدفع')
+                : ($cashOnly ? 'Cash received today' : 'Received today across all payment methods');
+            return $ar
+                ? "$label ($day) · $amount. حسبنا كمان اللي رجع من المورّدين وما خصمنا اللي دفعناه."
+                : "$label ($day) · $amount. Includes supplier refunds. No outgoing payments deducted.";
         }
         return null;
     }
