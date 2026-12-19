@@ -64,6 +64,7 @@ return [
 'searchShort'=>'Search patients…','searchHint'=>'Search by name or phone.','patientSearchHint'=>'Name, phone or patient ID','searchEmpty'=>'No matches. Try a different search.',
 'searchStart'=>'Search by name, phone, patient ID or email.','searchFail'=>'Search failed. Try again.',
 'quick'=>'Quick actions','new'=>'Create new','newHelp'=>'Start with the task you need.','register'=>'Register a patient','registerHelp'=>'Create a patient record and capture their details.',
+'rebook'=>'Book a new appointment',
 'book'=>'Book appointment','bookHelp'=>'Choose a patient and schedule a visit.',
 'day'=>'Your appointment desk','todayTab'=>'Today','upcoming'=>'Upcoming','calendar'=>'Open calendar','allVisits'=>'All appointments',
 'visits'=>'appointments today','waiting'=>'waiting','completed'=>'completed','name'=>'Patient','visit'=>'Visit','status'=>'Status','action'=>'',

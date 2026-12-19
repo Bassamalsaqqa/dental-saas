@@ -218,7 +218,7 @@ if (str_starts_with($pageType, 'visit')) {
     function current_url($object) { return new class { public function __toString() { return base_url('appointments'); } }; }
     $visit = [
         'id'=>301, 'appointment_id'=>'APT-301', 'patient_id'=>101, 'first_name'=>'Demo', 'last_name'=>'One',
-        'status'=>'confirmed', 'appointment_date'=>'2026-12-18', 'appointment_time'=>'09:00',
+        'status'=>in_array($moneyVariant, ['no_show', 'cancelled', 'completed'], true) ? $moneyVariant : 'confirmed', 'appointment_date'=>'2026-12-18', 'appointment_time'=>'09:00',
         'appointment_type'=>'consultation', 'duration'=>30, 'chair_name'=>'Room 1',
     ];
     $options = $moneyVariant === 'stock' ? [

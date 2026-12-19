@@ -9,6 +9,19 @@ const visit = (...args) => render('PatientWorkflow', ...args);
 const registration = (...args) => render('RegistrationSearch', ...args);
 
 function parity(locale) {
+    for (const status of ['no_show','cancelled','completed','confirmed']) {
+        for (const role of ['all','none']) {
+            const html = visit(locale,'visit-detail',role,status);
+            const links = [...html.matchAll(/href="([^"]+appointment\/create\?[^"]+)"/g)];
+            const canRebook = role === 'all' && ['no_show','cancelled'].includes(status);
+            assert.equal(links.length, Number(canRebook), status + '/' + role);
+            if (canRebook) {
+                const url = new URL(links[0][1].replaceAll('&amp;', '&'));
+                assert.deepEqual([...url.searchParams], [['patient_id','101'],['return_to','appointment/301']]);
+                assert(html.includes(locale === 'ar' ? 'حجز موعد جديد' : 'Book a new appointment'));
+            }
+        }
+    }
     for (const type of ['visit-detail','visit-exam']) for (const role of ['all','none']) {
         const html = variant => visit(locale,type,role,variant)
             .replace(/name="print_request" value="[a-f0-9]{32}"/g,'name="print_request"');
