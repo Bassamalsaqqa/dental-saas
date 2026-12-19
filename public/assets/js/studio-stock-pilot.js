@@ -2,7 +2,7 @@
 (()=>{'use strict';
 const config=document.getElementById('stock-config');if(!config)return;
 const c=JSON.parse(config.textContent),L=c.labels,$=id=>document.getElementById(id),table=$('stock-table'),tbody=$('stock-rows'),search=$('stock-search'),sort=$('stock-sort'),size=$('stock-size'),loading=$('stock-loading'),empty=$('stock-empty'),error=$('stock-error'),drawer=$('stock-item-dialog'),remove=$('stock-delete-dialog');
-let page=0,total=0,filtered=0,rows=[],pending=null,version=0,timer,selected=null,opener=null,statsPending=false,statsAgain=false,loaded=false,stop=()=>{};
+let page=0,total=0,filtered=0,rows=[],batchDates={},pending=null,version=0,timer,selected=null,opener=null,statsPending=false,statsAgain=false,loaded=false,stop=()=>{};
 const params=new URLSearchParams(location.search);
 search.value=params.get('search')||'';
 if(/^[1-9]\d{0,5}$/.test(params.get('page')))page=Number(params.get('page'))-1;
@@ -23,9 +23,34 @@ function element(tag,className,text){const el=document.createElement(tag);if(cla
 function tag(text,tone='rust'){return element('span','stock-tag stock-tag--'+tone,text);}
 const headers=Array.from(table.querySelectorAll('th')).map(th=>th.textContent);
 function cell(tr,index){const td=element('td');td.dataset.label=headers[index];tr.append(td);return td;}
+function batchFacts(row) {
+    const dates = batchDates[id(row)];
+    return [
+        [L.batchExpiry, dates?.batch_expiry, L.batchExpired, 'rust'],
+        [L.batchReviewDate, dates?.review_expiry, L.batchReview, 'amber']
+    ].filter(([, value]) => value);
+}
+function showExpiry(cell, row) {
+    const batches = batchFacts(row);
+    const changed = batchDates[id(row)]?.stock_changed;
+    if (changed) cell.append(tag(L.batchStockChanged, 'amber'));
+    if ((!batches.length && !changed) || /^\d{4}-\d{2}-\d{2}$/.test(String(row[6]))) {
+        const time = element('time', 'stock-date', date(row[6]));
+        if (/^\d{4}-\d{2}-\d{2}$/.test(String(row[6]))) time.dateTime = row[6];
+        if (batches.length || changed) cell.append(element('small', '', L.itemExpiry));
+        cell.append(time);
+        if (expired(row)) cell.append(tag(L.stockExpired));
+    }
+    for (const [label, value, alert, tone] of batches) {
+        const time = element('time', 'stock-date', date(value));
+        time.dateTime = value;
+        cell.append(element('small', 'stock-date', label), time);
+        if (value < c.today) cell.append(tag(alert, tone));
+    }
+}
 function render(){tbody.replaceChildren();rows.forEach(row=>{const tr=element('tr');tr.dataset.stockId=String(id(row));const first=cell(tr,0);if(c.can.view&&safe(row)){const anchor=element('a','stock-item-link',row[1]);anchor.href=path(row);first.append(anchor);}else first.append(element('strong','',row[1]));const meta=element('div','stock-item-meta');meta.append(element('span','',c.categories[row[2]]||row[2]),element('span','','#'+id(row)));first.append(meta);
 const q=quantity(row),amount=cell(tr,1);const measure=element('div','stock-measure');measure.append(element('strong','stock-quantity'+(q.zero?' is-zero':''),q.number),element('span','stock-unit',q.unit));amount.append(measure);if(q.zero)amount.append(tag(L.stockZero));
-cell(tr,2).append(element('span','stock-price',money(row[4])));cell(tr,3).append(element('span','stock-supplier',row[5]||L.stockNoSupplier));const expiryCell=cell(tr,4);expiryCell.append(element('time','stock-date',date(row[6])));if(/^\d{4}-\d{2}-\d{2}$/.test(String(row[6])))expiryCell.querySelector('time').dateTime=row[6];if(expired(row))expiryCell.append(tag(L.stockExpired));
+cell(tr,2).append(element('span','stock-price',money(row[4])));cell(tr,3).append(element('span','stock-supplier',row[5]||L.stockNoSupplier));showExpiry(cell(tr,4),row);
 cell(tr,5).append(element('span','stock-state',plain(row[7])));const actionCell=cell(tr,6);
 if(safe(row)&&c.can.edit)actionCell.append(action(L.edit,path(row,'/edit')));
 if(safe(row)&&(c.can.view||c.can.edit||c.can.delete)){const button=element('button','stock-manage',L.stockManage);button.type='button';button.dataset.studioIcon='more';button.setAttribute('aria-label',L.stockRowActions+': '+row[1]);button.addEventListener('click',()=>openItem(row,button));actionCell.append(button);}tbody.append(tr);
@@ -37,13 +62,13 @@ async function load(){pending?.abort();stop();pending=new AbortController();cons
 try{const response=await fetch(c.url,{method:'POST',credentials:'same-origin',signal:pending.signal,headers:{'X-Requested-With':'XMLHttpRequest',[token.header]:token.token},body});if(([401,403].includes(response.status)||response.redirected)){loaded=false;rows=[];tbody.replaceChildren();table.hidden=true;throw Error('access');}if(!response.ok)throw Error();const data=JSON.parse((await response.text()).replace(/^\uFEFF/,''));if(current!==version)return;if(data.error||!Array.isArray(data.data))throw Error();updateToken(data);total=Number(data.recordsTotal)||0;filtered=Number(data.recordsFiltered)||0;const last=Math.max(0,Math.ceil(filtered/Number(size.value))-1);if(page>last){page=last;load();return;}returnTarget='inventory?'+new URLSearchParams({page:String(page+1),size:size.value,sort:sort.value.replace(':','_'),search:body.get('search[value]')});
 if(/^\d{4}-\d{2}-\d{2}$/.test(data.clinic_today) && c.today !== data.clinic_today) {
     c.today = data.clinic_today;
-    document.querySelector('[data-stock-stat="expired_items"]').textContent = '—';
+    document.querySelectorAll('.stock-alert--rust [data-stock-stat]').forEach(el => el.textContent = '—');
     document.querySelector('.stock-alert--rust').classList.remove('is-clear');
     stats();
 } else if (!$('stock-stats-error').hidden) {
     stats();
 }
-rows=data.data.filter(row=>Array.isArray(row)&&safe(row));stop();loaded=true;render();table.hidden=rows.length===0;empty.hidden=rows.length!==0;countText();setExport(rows.length>0);
+batchDates=data.batch_dates||{};rows=data.data.filter(row=>Array.isArray(row)&&safe(row));stop();loaded=true;render();table.hidden=rows.length===0;empty.hidden=rows.length!==0;countText();setExport(rows.length>0);
 }catch(e){if(current===version){error.querySelector('p').textContent=e.message==='access'?L.requestDenied:L.stockLoadFailed+(loaded?' '+L.previousResults:'');error.hidden=false;$('stock-result-count').textContent='';$('stock-page-number').textContent='—';}}
 finally{clearTimeout(expiry);if(current===version){stop();loading.hidden=true;$('stock-catalogue').removeAttribute('aria-busy');}}}
 async function stats() {
@@ -78,7 +103,7 @@ async function stats() {
         });
         const shortages = Number(data.low_stock_items) + Number(data.out_of_stock_items);
         document.querySelector('.stock-alert--amber').classList.toggle('is-clear', Number.isFinite(shortages) && shortages === 0);
-        document.querySelector('.stock-alert--rust').classList.toggle('is-clear', Number(data.expired_items) === 0);
+        document.querySelector('.stock-alert--rust').classList.toggle('is-clear', Number(data.expired_items) === 0 && Number(data.batch_review_items) === 0);
     } catch {
         $('stock-stats-error').textContent = L.stockStatsFailed;
         $('stock-stats-error').hidden = false;
@@ -92,9 +117,15 @@ async function stats() {
 }
 function fact(label,value){const group=element('div');group.append(element('dt','',label),element('dd','',value||'—'));$('stock-item-facts').append(group);}
 function action(label,url,primary=false){const a=element('a','button '+(primary?'primary':'secondary'),label);a.href=url;return a;}
-function openItem(row,button){selected=row;opener=button;$('stock-item-title').textContent=row[1];$('stock-item-facts').replaceChildren();const q=quantity(row);[[L.recordId,'#'+id(row)],[L.category,c.categories[row[2]]||row[2]],[L.quantity,q.number+' '+q.unit],[L.unitPrice,money(row[4])],[L.supplier,row[5]||L.stockNoSupplier],[L.expiry,date(row[6])],[L.status,plain(row[7])]].forEach(([label,value])=>fact(label,value));const flags=$('stock-item-flags');flags.replaceChildren();if(q.zero)flags.append(tag(L.stockZero));if(expired(row))flags.append(tag(L.stockExpired));const nav=$('stock-item-actions');nav.replaceChildren();if(c.can.view)nav.append(action(L.stockShowRecord,path(row),true));if(c.can.edit)nav.append(action(L.editRecord,path(row,'/edit')));if(c.can.delete){const button=element('button','button stock-destructive',L.delete);button.type='button';button.addEventListener('click',()=>{$('stock-delete-name').textContent=row[1];$('stock-delete-error').hidden=true;drawer.close();remove.showModal();});nav.append(button);}drawer.showModal();}
+function openItem(row,button){selected=row;opener=button;$('stock-item-title').textContent=row[1];$('stock-item-facts').replaceChildren();const q=quantity(row);[[L.recordId,'#'+id(row)],[L.category,c.categories[row[2]]||row[2]],[L.recordedStock,q.number+' '+q.unit],[L.unitPrice,money(row[4])],[L.supplier,row[5]||L.stockNoSupplier],[L.itemExpiry,date(row[6])],[L.status,plain(row[7])]].forEach(([label,value])=>fact(label,value));const flags=$('stock-item-flags');flags.replaceChildren();if(q.zero)flags.append(tag(L.stockZero));if(expired(row))flags.append(tag(L.stockExpired));
+if (batchDates[id(row)]?.stock_changed) flags.append(tag(L.batchStockChanged, 'amber'));
+for (const [label, value, alert, tone] of batchFacts(row)) {
+    fact(label, date(value));
+    if (value < c.today) flags.append(tag(alert, tone));
+}
+const nav=$('stock-item-actions');nav.replaceChildren();if(c.can.view)nav.append(action(L.stockShowRecord,path(row),true));if(c.can.edit)nav.append(action(L.editRecord,path(row,'/edit')));if(c.can.delete){const button=element('button','button stock-destructive',L.delete);button.type='button';button.addEventListener('click',()=>{$('stock-delete-name').textContent=row[1];$('stock-delete-error').hidden=true;drawer.close();remove.showModal();});nav.append(button);}drawer.showModal();}
 drawer.addEventListener('close',()=>{if(!remove.open)opener?.focus();});remove.addEventListener('close',()=>opener?.focus());$('stock-delete-cancel').addEventListener('click',()=>remove.close());$('stock-delete-confirm').addEventListener('click',async event=>{if(!selected||!safe(selected))return;const button=event.currentTarget;button.disabled=true;const token=security();try{const response=await fetch(path(selected),{method:'DELETE',credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest',[token.header]:token.token}});const data=await response.json();updateToken(data);if(!response.ok||data.success!==true)throw Error();remove.close();load();stats();search.focus();}catch{$('stock-delete-error').textContent=L.deleteFailed;$('stock-delete-error').hidden=false;}finally{button.disabled=false;}});
 search.addEventListener('input',()=>{clearTimeout(timer);pending?.abort();version++;stop();timer=setTimeout(()=>{page=0;load();},300);});$('stock-search-form').addEventListener('submit',event=>{event.preventDefault();clearTimeout(timer);page=0;load();});sort.addEventListener('change',()=>{page=0;load();});size.addEventListener('change',()=>{page=0;load();});$('stock-prev').addEventListener('click',()=>{if(page>0){page--;load();}});$('stock-next').addEventListener('click',()=>{if((page+1)*Number(size.value)<filtered){page++;load();}});$('stock-retry').addEventListener('click',()=>{load();stats();});$('stock-clear').addEventListener('click',()=>{search.value='';page=0;load();search.focus();});
-document.querySelectorAll('[data-stock-export]').forEach(button=>button.addEventListener('click',()=>{if(!rows.length)return;if(button.dataset.stockExport==='print'){window.print();return;}try{const quote=value=>{let text=String(value??'');if(/^[=+@\-\t\r]/.test(text))text="'"+text;return '"'+text.replace(/"/g,'""')+'"';};const data=[[L.recordId,headers[0],L.category,...headers.slice(1,-1)],...rows.map(row=>[row[0],row[1],c.categories[row[2]]||row[2],row[3],money(row[4]),row[5],row[6],plain(row[7])])];const csv='\uFEFF'+data.map(row=>row.map(quote).join(',')).join('\r\n'),url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),link=document.createElement('a');link.href=url;link.download='inventory-current-page.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch{error.querySelector('p').textContent=L.exportFailed;error.hidden=false;}}));
+document.querySelectorAll('[data-stock-export]').forEach(button=>button.addEventListener('click',()=>{if(!rows.length)return;if(button.dataset.stockExport==='print'){window.print();return;}try{const quote=value=>{let text=String(value??'');if(/^[=+@\-\t\r]/.test(text))text="'"+text;return '"'+text.replace(/"/g,'""')+'"';};const data=[[L.recordId,headers[0],L.category,...headers.slice(1,4),L.itemExpiry,L.batchExpiry,L.batchReviewDate,headers[5]],...rows.map(row=>[row[0],row[1],c.categories[row[2]]||row[2],row[3],money(row[4]),row[5],row[6],batchDates[id(row)]?.batch_expiry,batchDates[id(row)]?.stock_changed?L.batchStockChanged:batchDates[id(row)]?.review_expiry,plain(row[7])])];const csv='\uFEFF'+data.map(row=>row.map(quote).join(',')).join('\r\n'),url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),link=document.createElement('a');link.href=url;link.download='inventory-current-page.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch{error.querySelector('p').textContent=L.exportFailed;error.hidden=false;}}));
 document.querySelectorAll('.stock-menu').forEach(menu=>{menu.addEventListener('keydown',event=>{if(menu.tagName==='DETAILS'&&event.key==='Escape'){menu.open=false;menu.querySelector('summary').focus();}});document.addEventListener('click',event=>{if(menu.tagName==='DETAILS'&&!menu.contains(event.target))menu.open=false;});});load();stats();
 })();

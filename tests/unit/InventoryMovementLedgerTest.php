@@ -2,7 +2,10 @@
 declare(strict_types=1);
 namespace Tests\Unit;
 
+use App\Models\InventoryBatchModel;
 use App\Models\InventoryStockMovementModel;
+use App\Services\InventoryStockService;
+use App\Services\InventoryUsageService;
 use Scripts\TestDatabasePreflight;
 
 require_once dirname(__DIR__).'/_support/PhaseBFixture.php';
@@ -70,6 +73,59 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
                 $detail->assertSee('record-expired-notice');
             }
         }
+    }
+
+    public function testReceiptsConsumptionAndMixedBatchReview(): void
+    {
+        foreach (['view', 'edit'] as $action) {
+            $permission = $this->db->table('permissions')->where(['module'=>'inventory', 'action'=>$action])->get()->getRow('id');
+            self::assertGreaterThan(0, (int) $permission);
+            $this->db->table('role_permissions')->insert(['role_id'=>$this->role, 'permission_id'=>$permission, 'granted'=>1]);
+        }
+        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Batch fixture',
+            'category'=>'supplies', 'quantity'=>0, 'unit_price'=>0, 'status'=>'active']);
+        $item = (int) $this->db->insertID();
+        $receive = function (string $lot) use ($item): int {
+            $this->login();
+            try {
+                $response = $this->withBody(json_encode(['quantity'=>4, 'lot_number'=>$lot, 'batch_expiry_date'=>'2020-01-01']))
+                    ->withHeaders(['X-Requested-With'=>'XMLHttpRequest', 'X-CSRF-TOKEN'=>service('security')->getHash()])
+                    ->post("/inventory/$item/receive");
+                $response->assertOK();
+                $data = json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+                self::assertTrue($data['success']);
+                return (int) $data['batch_id'];
+            } finally {
+                $this->withBody('')->withHeaders([]);
+            }
+        };
+        $batchId = $receive('Only source');
+        $stock = new InventoryStockService($this->db);
+        $batches = new InventoryBatchModel($this->db);
+        $rows = fn() => $batches->getByInventory($this->clinic, $item);
+        $usage = (new InventoryUsageService($this->db))->record($this->clinic, [
+            'usage_date'=>'2026-12-19', 'items'=>[['item_id'=>$item, 'quantity'=>2]],
+        ], $this->actor);
+        self::assertTrue($usage['success']);
+        self::assertSame(2, (int) $rows()[0]['remaining_qty']);
+        $history = (new InventoryStockMovementModel($this->db))->getLedgerByClinic($this->clinic, ['inventory_id'=>$item]);
+        self::assertSame($batchId, (int) $history['rows'][0]['batch_id']);
+        self::assertSame(1, $stock->adjust($this->clinic, $item, 1, 'subtract', 'Count', $this->actor));
+        self::assertSame(1, (int) $rows()[0]['balance_qty']);
+        $this->login();
+        $this->get('/inventory/expired')->assertSee('Batch fixture');
+        $this->get("/inventory/$item")->assertSee('Expired batch');
+        $receive('Other source');
+        self::assertSame(4, $stock->adjust($this->clinic, $item, 1, 'subtract', 'Count', $this->actor));
+        self::assertSame([null, null], array_column($rows(), 'balance_qty'));
+        self::assertSame(4, (int) $rows()[0]['unallocated_qty']);
+        $this->login('ar');
+        $this->get("/inventory/$item")->assertSee('غير معروفة');
+        $stats = json_decode($this->get('/inventory/stats')->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame([0, 1], [$stats['expired_items'], $stats['batch_review_items']]);
+        self::assertSame(0, $stock->adjust($this->clinic, $item, 4, 'subtract', 'Count', $this->actor));
+        self::assertSame([0, 0], array_map('intval', array_column($rows(), 'remaining_qty')));
+        $this->get('/inventory/expired')->assertDontSee('Batch fixture');
     }
 
     public function testTiedPagesAndHistoricalOptionsAreClinicScoped(): void

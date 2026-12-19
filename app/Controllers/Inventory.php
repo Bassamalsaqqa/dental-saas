@@ -341,6 +341,17 @@ class Inventory extends BaseController
         $receiptBills = $receipt && (has_permission('finance', 'view') || has_permission('finance', 'create'))
             ? (new \App\Models\FinanceModel($this->db))->stockReceiptBills((int) $clinicId, (int) $receipt['id'])
             : [];
+        $batchPage = max(1, min(100000, (int) $this->request->getGet('batch_page')));
+        $batchSize = 100;
+        $batches = $this->batchModel->getByInventory((int) $clinicId, (int) $id, $batchSize, ($batchPage - 1) * $batchSize);
+        if (!$batches && $batchPage > 1) {
+            $batchPage = 1;
+            $batches = $this->batchModel->getByInventory((int) $clinicId, (int) $id, $batchSize);
+        }
+        if ($batches && (int) $batches[0]['recorded_qty'] !== (int) $item['quantity']) {
+            // Do not combine the old item total with balances read after a concurrent stock change.
+            $batches = null;
+        }
         $data = [
             'received_stock' => $receipt,
             'clinicToday' => $this->clinicToday(),
@@ -351,7 +362,9 @@ class Inventory extends BaseController
             'supplier_links' => $this->supplierLinkModel->getByInventory((int) $clinicId, (int) $id),
             'supplier_directory' => $this->supplierModel->getActiveOptionsByClinic((int) $clinicId),
             'reorder_items' => $this->reorderItemModel->where('clinic_id', (int) $clinicId)->where('inventory_id', (int) $id)->orderBy('created_at', 'DESC')->findAll(),
-            'batches' => $this->batchModel->getByInventory((int) $clinicId, (int) $id, 50),
+            'batches' => $batches,
+            'batchPage' => $batchPage,
+            'batchSize' => $batchSize,
             'currencies' => ['ILS', 'USD', 'EUR', 'GBP', 'JOD'],
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['inventory']),
         ];
@@ -573,9 +586,11 @@ class Inventory extends BaseController
             return redirect()->to('/clinic/select');
         }
 
+        $today = $this->clinicToday();
         $data = [
             'title' => 'Expired Items',
-            'items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('expiry_date <', $this->clinicToday())->findAll(),
+            'clinicToday' => $today,
+            'items' => $this->batchModel->expiryReview((int) $clinicId, $today),
         ];
 
         return $this->view('inventory/expired', $data);
@@ -599,9 +614,8 @@ class Inventory extends BaseController
             'active_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('status', 'active')->countAllResults(),
             'low_stock_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('quantity <= min_quantity', null, false)->where('status', 'active')->countAllResults(),
             'out_of_stock_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('quantity', 0)->where('status', 'active')->countAllResults(),
-            'expired_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('expiry_date <', $this->clinicToday())->where('status', 'active')->countAllResults(),
             'total_value' => $totalValue,
-        ];
+        ] + $this->batchModel->expiryReview((int) $clinicId, $this->clinicToday(), true);
 
         return $this->response->setJSON($stats);
     }
@@ -1310,10 +1324,18 @@ class Inventory extends BaseController
             
             // Get data with ordering and pagination
             $items = $this->inventoryModel->getInventoryByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir);
+            $batchDates = $this->batchModel->expiryByItem((int) $clinicId, array_column($items, 'id'));
             
             // Format data for DataTables (array format)
             $data = [];
             foreach ($items as $item) {
+                // A receipt or withdrawal may have committed since the catalogue page was read.
+                $id = $item['id'];
+                if (isset($batchDates[$id]) && (int) $batchDates[$id]['recorded_qty'] !== (int) $item['quantity']) {
+                    $batchDates[$id] = ['stock_changed' => true];
+                }
+                unset($batchDates[$id]['recorded_qty']);
+
                 // Simple currency formatting without helper function
                 $unitPrice = '$' . number_format($item['unit_price'] ?? 0, 2);
                 
@@ -1344,6 +1366,7 @@ class Inventory extends BaseController
             return $this->response->setJSON([
                 'draw' => $draw,
                 'clinic_today' => $this->clinicToday(),
+                'batch_dates' => $batchDates,
                 'recordsTotal' => $totalRecords,
                 'recordsFiltered' => $filteredRecords,
                 'data' => $data

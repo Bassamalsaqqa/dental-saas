@@ -17,7 +17,11 @@ $db=\Config\Database::connect('tests');
 $ownership=\Scripts\TestDatabasePreflight::verifyOwnershipForReset($db);
 if (\Scripts\TestDatabasePreflight::validateLiveConnection($db)||!$ownership['allowed']) exit(2);
 $input=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);
+$operation = $input['operation'] ?? 'booking';
+if ($operation !== 'booking' && ($operation !== 'usage' || getenv('PERF_WORKLOAD') !== 'administrator')) exit(2);
 session()->set(['user_id'=>$input['actor'],'identity'=>$input['email'],'active_clinic_id'=>$input['clinic'],'global_mode'=>false,'is_impersonating'=>false]);
 file_put_contents($argv[2], (string) $db->query('SELECT CONNECTION_ID() id')->getRow('id'));
-$result=(new \App\Services\AppointmentSchedulingService($db))->createForClinic($input['clinic'],$input['payload'],$input['actor']);
+$result = $operation === 'usage'
+    ? (new \App\Services\InventoryUsageService($db))->record($input['clinic'], $input['payload'], $input['actor'])
+    : (new \App\Services\AppointmentSchedulingService($db))->createForClinic($input['clinic'], $input['payload'], $input['actor']);
 echo json_encode($result,JSON_THROW_ON_ERROR);
