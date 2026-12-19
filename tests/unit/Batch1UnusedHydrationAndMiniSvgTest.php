@@ -390,18 +390,21 @@ PHP;
     {
         $db = $this->memoryDb = new SQLite3Connection(['database' => ':memory:', 'DBPrefix' => '', 'DBDebug' => true]);
         $db->initialize();
-        $db->query('CREATE TABLE appointments (id INTEGER, clinic_id INTEGER, patient_id INTEGER, appointment_date TEXT, appointment_time TEXT, status TEXT, notes TEXT, appointment_type TEXT)');
-        $db->query('CREATE TABLE patients (id INTEGER, clinic_id INTEGER, first_name TEXT, last_name TEXT, gender TEXT, patient_id TEXT, phone TEXT, email TEXT)');
+        $db->query('CREATE TABLE appointments (id INTEGER, clinic_id INTEGER, patient_id INTEGER, appointment_date TEXT, appointment_time TEXT, status TEXT, notes TEXT, appointment_type TEXT, deleted_at TEXT)');
+        $db->query('CREATE TABLE patients (id INTEGER, clinic_id INTEGER, first_name TEXT, last_name TEXT, gender TEXT, patient_id TEXT, phone TEXT, email TEXT, deleted_at TEXT)');
         $model = new class($db) extends AppointmentModel {
             public function scheduleBuilder(?int $clinicId = null, ?string $start = null, ?string $end = null): \CodeIgniter\Database\BaseBuilder
             {
                 return $this->db->table('appointments');
             }
         };
-        foreach ([[1,7,'Hala','Ahmad'], [2,7,'هالة','أحمد'], [3,8,'Hala','Ahmad']] as [$id,$clinic,$first,$last]) {
+        foreach ([[1,7,'Hala','Ahmad'], [2,7,'هالة','أحمد'], [3,8,'Hala','Ahmad'],
+                  [4,7,'Hala','Ahmad'], [5,7,'Hala','Ahmad']] as [$id,$clinic,$first,$last]) {
             $db->query('INSERT INTO patients (id,clinic_id,first_name,last_name) VALUES (?,?,?,?)', [$id,$clinic,$first,$last]);
             $db->query("INSERT INTO appointments (id,clinic_id,patient_id,status) VALUES (?,?,?,'scheduled')", [$id,$clinic,$id]);
         }
+        $db->query("UPDATE patients SET deleted_at = '2026-01-01' WHERE id = 4");
+        $db->query("UPDATE appointments SET deleted_at = '2026-01-01' WHERE id = 5");
         foreach ([' Hala Ahmad ' => [1], 'هالة أحمد' => [2], 'Ahmad' => [1], 'absent' => []] as $search => $ids) {
             self::assertSame($ids, array_column($model->getAppointmentsByClinic(7, 10, 0, $search, 'scheduled'), 'id'));
             self::assertSame(count($ids), (int) $model->countAppointmentsByClinic(7, $search, 'scheduled'));
@@ -486,9 +489,6 @@ define('ROOTPATH', $_BATCH1_ROOT . '/');
 define('SYSTEMPATH', $_BATCH1_ROOT . '/system/');
 define('WRITEPATH', $_BATCH1_ROOT . '/writable/');
 
-// Stub has_permission before auth_helper loads so IonAuth never connects to MySQL.
-function has_permission($module, $action) { return false; }
-
 require $_BATCH1_ROOT . '/system/Test/bootstrap.php';
 helper(['url', 'form', 'settings', 'navigation']);
 
@@ -505,10 +505,16 @@ $spy = new SpyCounter();
 $patientModel = new class($spy) extends \App\Models\PatientModel {
     public function __construct(private SpyCounter $spy) {}
     public function getPatientStatsByClinic($clinicId) { $this->spy->forbiddenCalls++; $this->spy->called[] = 'getPatientStatsByClinic'; return []; }
+    public function select($select = '*', ?bool $escape = null) {
+        if ($select !== 'id, patient_id, first_name, last_name') throw new RuntimeException('Unexpected patient fields');
+        return $this;
+    }
     public function where($key = null, $value = null, ?bool $escape = null) { return $this; }
     public function orderBy(string $orderBy, string $direction = '', ?bool $escape = null) { return $this; }
     public function limit(?int $value = null, int $offset = 0) { return $this; }
-    public function findAll(?int $limit = null, int $offset = 0) { return [['id' => 11, 'first_name' => 'A', 'last_name' => 'B', 'patient_id' => 'P-11']]; }
+    public function findAll(?int $limit = null, int $offset = 0) {
+        if (empty($GLOBALS['seePatients'])) $this->spy->forbiddenCalls++;
+        return [['id' => 11, 'first_name' => 'A', 'last_name' => 'B', 'patient_id' => 'P-11']]; }
 };
 $examModel = new class($spy) extends \App\Models\ExaminationModel {
     public function __construct(private SpyCounter $spy) {}
@@ -532,7 +538,13 @@ $treatmentModel = new class($spy) extends \App\Models\TreatmentModel {
 
 $controller = new class($patientModel, $examModel, $aptModel, $financeModel, $treatmentModel) extends \App\Controllers\Dashboard {
     public array $captured = [];
+    protected function getCurrentUser() { return (object) ['id' => 42]; }
     public function __construct($p, $e, $a, $f, $t) {
+        $this->permissionService = new class {
+            public function hasPermission($actor, $module, $action) {
+                return $actor === 42 && $module === 'patients' && $action === 'view' && !empty($GLOBALS['seePatients']);
+            }
+        };
         $this->patientModel = $p;
         $this->examinationModel = $e;
         $this->appointmentModel = $a;
@@ -547,7 +559,11 @@ $controller = new class($patientModel, $examModel, $aptModel, $financeModel, $tr
 };
 
 $controller->index();
+$hidden = $controller->captured['data']['recent_patients'];
+$GLOBALS['seePatients'] = true;
+$controller->index();
 echo json_encode([
+    'hidden' => $hidden,
     'view' => $controller->captured['view'] ?? null,
     'keys' => $controller->captured['keys'] ?? [],
     'forbiddenCalls' => $spy->forbiddenCalls,
@@ -566,6 +582,7 @@ PHP;
         $this->assertContains('clinical_documentation_queue', $res['keys']);
         $this->assertContains('appointment_recovery_queue', $res['keys']);
         $this->assertContains('accepted_treatment_queue', $res['keys']);
+        $this->assertSame([], $res['hidden']);
         $this->assertSame(1, $res['recentPatientsCount']);
     }
 
@@ -709,8 +726,12 @@ $render = static function (string $view, array $data): string {
     $renderer = \Config\Services::renderer(APPPATH . 'Views/', null, false);
     $renderer->setData($data);
     $html = $renderer->render($view);
-    // Normalize per-render random checkout_request_key in finance create dialog
-    return preg_replace('/name="checkout_request_key" value="[a-f0-9]{48}"/', 'name="checkout_request_key" value="FIXED_KEY"', $html);
+    // Only the generated request keys vary between otherwise identical finance forms.
+    if ($view === 'finance/index') {
+        $html = preg_replace('/name="checkout_request_key" value="[a-f0-9]{48}"/', 'name="checkout_request_key" value="FIXED_KEY"', $html);
+        $html = preg_replace('/name="print_request" value="[a-f0-9]{32}"/', 'name="print_request" value="FIXED_KEY"', $html);
+    }
+    return $html;
 };
 
 $common = [
@@ -899,6 +920,7 @@ $data = [
         'medical_history' => '', 'allergies' => '', 'notes' => '',
     ],
     'workspace_history' => [
+        'limit' => 100,
         'query' => ['q' => '', 'start' => null, 'end' => null],
         'pages' => [
             'timeline' => ['items' => [], 'next' => null],

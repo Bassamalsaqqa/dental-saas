@@ -38,7 +38,13 @@ class Dashboard extends BaseController
         }
         
         try {
-            $canViewAppointments = has_permission('appointments', 'view');
+            $actorId = (int) ($this->getCurrentUser()->id ?? 0);
+            $this->initPermissionService();
+            $can = fn (string $module, string $action): bool => $actorId > 0
+                && $this->permissionService->hasPermission($actorId, $module, $action);
+            $canViewPatients = $can('patients', 'view');
+            $canViewExams = $can('examinations', 'view');
+            $canViewAppointments = $can('appointments', 'view');
             $todayAppointments = $canViewAppointments
                 ? $this->appointmentModel->getAppointmentsByDateByClinic($clinicId, date('Y-m-d'))
                 : [];
@@ -49,9 +55,7 @@ class Dashboard extends BaseController
                     $todayAppointments
                 )));
 
-                $canViewExams = has_permission('examinations', 'view');
-                $canCreateExams = has_permission('examinations', 'create');
-                $canViewPatients = has_permission('patients', 'view');
+                $canCreateExams = $can('examinations', 'create');
                 $canAccessExams = $canViewExams || $canCreateExams;
 
                 $associatedExaminations = null;
@@ -89,17 +93,17 @@ class Dashboard extends BaseController
             $data = [
                 'title' => 'Dental Management Dashboard',
                 'pageTitle' => 'Dashboard',
-                'recent_patients' => $this->getRecentPatientsByClinic($clinicId),
+                'recent_patients' => $canViewPatients ? $this->getRecentPatientsByClinic($clinicId) : [],
                 'upcoming_appointments' => $canViewAppointments ? $this->getUpcomingAppointmentsByClinic($clinicId) : [],
                 'today_routing' => $this->todayRoutingService->build($todayAppointments),
                 'can_route_appointments' => $canViewAppointments,
-                'clinical_documentation_queue' => has_permission('examinations', 'view')
+                'clinical_documentation_queue' => $canViewExams
                     ? (new ClinicalDocumentationQueueService())->summary((int) $clinicId, 4)
                     : ['ready_to_sign_count' => 0, 'overdue_draft_count' => 0, 'ready_to_sign' => [], 'overdue_drafts' => []],
                 'appointment_recovery_queue' => $canViewAppointments
                     ? (new \App\Services\AppointmentRecoveryQueueService())->summary((int) $clinicId, 4)
                     : ['count' => 0, 'items' => []],
-                'accepted_treatment_queue' => has_permission('treatments', 'view')
+                'accepted_treatment_queue' => $can('treatments', 'view')
                     ? (new AcceptedTreatmentQueueService())->summary((int) $clinicId, 4)
                     : ['count' => 0, 'items' => []],
             ];
@@ -258,7 +262,8 @@ class Dashboard extends BaseController
     private function getRecentPatientsByClinic($clinicId)
     {
         try {
-            return $this->patientModel->where('clinic_id', $clinicId)->orderBy('created_at', 'DESC')->limit(5)->findAll();
+            return $this->patientModel->select('id, patient_id, first_name, last_name')
+                ->where('clinic_id', $clinicId)->orderBy('created_at', 'DESC')->findAll(4);
         } catch (\Exception $e) {
             log_message('error', 'DASHBOARD_RECENT_PATIENTS_FAILED');
             return [];
@@ -274,25 +279,4 @@ class Dashboard extends BaseController
             return [];
         }
     }
-
-    private function getRecentExaminationsByClinic($clinicId)
-    {
-        try {
-            return $this->examinationModel->getRecentExaminationsByClinic($clinicId, 5);
-        } catch (\Exception $e) {
-            log_message('error', 'DASHBOARD_RECENT_EXAMS_FAILED');
-            return [];
-        }
-    }
-
-    private function getMonthlyRevenueByClinic($clinicId)
-    {
-        try {
-            return $this->financeModel->getMonthlyRevenueByClinic($clinicId);
-        } catch (\Exception $e) {
-            log_message('error', 'DASHBOARD_MONTHLY_REVENUE_FAILED');
-            return [];
-        }
-    }
-
 }

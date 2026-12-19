@@ -69,7 +69,7 @@ async function exercise(browser, locale, width, role, evidence = 'pending') {
     const attempt = role === 'editor' ? 'recorded' : ['recorded','delivered'].includes(evidence) ? evidence : 'empty';
     assert.equal(await page.locator('[data-wa-attempt]').innerText(), expected[attempt][locale]);
     const testStatus = await page.locator('[data-wa-test]').innerText();
-    if (evidence === 'empty') assert.match(testStatus, /No marked test|لا يوجد اختبار/);
+    if (evidence === 'empty') assert.equal(testStatus, locale === 'ar' ? 'لا توجد رسالة اختبار مسجّلة' : 'No test message recorded');
     else assert.equal(testStatus, expected[evidence][locale]);
     const switches = page.getByRole('switch');
     assert.equal(await switches.count(), 5);

@@ -152,11 +152,11 @@ $studioAccepted = $accepted_treatment_queue ?? [];
               <?php if ($tab === 'today' && $studioCompletedOnly): ?>
                 <h3><?= esc(lang('Studio.todayFinished')) ?></h3>
                 <p><?= esc(lang('Studio.todayCompletedCount', ['count' => $studioCompleted])) ?></p>
-              <?php elseif ($tab === 'today' && !$studioCanBook): ?>
+              <?php elseif ($tab === 'today'): ?>
                 <h3><?= esc(lang('Studio.todayNoBookings')) ?></h3>
               <?php else: ?>
-                <h3><?= esc(lang('Studio.'.($tab === 'today' ? 'noToday' : 'noUpcoming'))) ?></h3>
-                <p><?= esc(lang('Studio.'.($tab === 'today' ? 'noTodayHelp' : 'noUpcomingHelp'))) ?></p>
+                <h3><?= esc(lang('Studio.noUpcoming')) ?></h3>
+                <p><?= esc(lang('Studio.noUpcomingHelp')) ?></p>
               <?php endif; ?>
               <?php if ($studioCanBook): ?>
                 <a class="dashboard-btn-secondary button secondary" href="<?= base_url('appointment/create') ?>">
