@@ -207,7 +207,10 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
             // Exercise the controller's diagnostic branches without opening a clinical transaction.
             $context = $this->createMock(\App\Services\ClinicalAppointmentContextService::class);
             $context->method('resolve')->willReturn(null);
-            $context->method('insert')->willReturnCallback(static fn($model, $clinic, $row) => $model->insert($row));
+            $context->method('insert')->willReturnCallback(static function ($model, $clinic, $row, $visit, $input, $copy, $audit) {
+                $id = $model->insert($row);
+                return $id && $audit($id) ? $id : false;
+            });
             $this->setProtected($controller, Examination::class, 'appointmentContextService', $context);
         }
 
@@ -280,6 +283,16 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
         $this->assertNoSentinelInCapturedLogs($sentinels);
     }
 
+    private function rejectedExamReason(RedirectResponse $response): string
+    {
+        $url = $response->getHeaderLine('Location');
+        self::assertMatchesRegularExpression('#/examination/create\?retry=([0-9a-f]{32})$#D', $url);
+        self::assertNull(session()->getFlashdata('_ci_old_input'));
+        parse_str(parse_url($url, PHP_URL_QUERY), $params);
+        $retry = \App\Libraries\ClinicalFormRetry::take(session(), 'examination/create', $params['retry']);
+        return $retry['error'];
+    }
+
     public function testExaminationStoreFailureLogsOnlySafeEventAndFieldKeysWithoutPayloadOrInputErrors(): void
     {
         $sentinels = [
@@ -312,7 +325,7 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
 
         $response = $controller->store();
         $this->assertInstanceOf(RedirectResponse::class, $response);
-        $flashError = (string) session()->getFlashdata('error');
+        $flashError = $this->rejectedExamReason($response);
         $this->assertStringStartsWith('Failed to create examination', $flashError);
         $this->assertCapturedLogMatches('error', 'event=EXAM_CREATE_FAILED fields=diagnosis');
         $this->assertNoSentinelInCapturedLogs($sentinels);
@@ -404,6 +417,28 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
             'last_name' => 'Name',
         ]);
         $mockPatientModel->method('emailExistsInClinic')->willReturn(false);
+        // Both attempts must reach the scoped write inside the real PatientWriteLock.
+        $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $depth = 0;
+        $db->method('__get')->with('transDepth')->willReturnCallback(static function () use (&$depth) { return $depth; });
+        $db->method('transStatus')->willReturn(true);
+        $db->expects($this->exactly(2))->method('transBegin')->willReturnCallback(static function () use (&$depth) {
+            return ++$depth === 1;
+        });
+        foreach (['transRollback', 'transCommit'] as $finish) {
+            $db->expects($this->once())->method($finish)->willReturnCallback(static function () use (&$depth) {
+                return --$depth === 0;
+            });
+        }
+        $db->expects($this->exactly(4))->method('query')->willReturnCallback(static function ($sql, $binds) {
+            self::assertStringContainsString('FOR UPDATE', $sql);
+            self::assertSame(str_contains($sql, 'FROM clinics') ? [7] : [7, 15], $binds);
+            return new class {
+                public function getRowArray(): array { return ['id'=>15]; }
+            };
+        });
+        $mockPatientModel->method('__get')->with('db')->willReturn($db);
+        $mockPatientModel->expects($this->exactly(2))->method('__call')->with('where', ['clinic_id', 7])->willReturnSelf();
         $mockPatientModel->expects($this->exactly(2))
             ->method('update')
             ->willReturnOnConsecutiveCalls(false, true);
@@ -437,19 +472,19 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
         $failResponse = $controller->update(15);
         $this->assertInstanceOf(RedirectResponse::class, $failResponse);
         $this->assertSame(
-            'Failed to update patient information. Please check your input and try again.',
+            lang('UI.patientSaveFailed'),
             session()->getFlashdata('error')
         );
         $this->assertCapturedLogMatches('error', 'event=PATIENT_UPDATE_FAILED fields=phone');
         $this->assertNoSentinelInCapturedLogs($sentinels);
 
-        // Success path preserves audit + safe info log
+        // Success must commit the audit with the update.
         $this->clearCapturedLogs();
         $this->attachRequest($controller, 'patient/15/update', $post);
         $okResponse = $controller->update(15);
         $this->assertInstanceOf(RedirectResponse::class, $okResponse);
-        $this->assertSame('Patient information has been updated successfully!', session()->getFlashdata('success'));
-        $this->assertCapturedLogMatches('info', 'Patient 15 updated successfully');
+        $this->assertSame(lang('Studio.noticePatientUpdated'), session()->getFlashdata('success'));
+        $this->assertSame(0, $depth);
         $this->assertNoSentinelInCapturedLogs($sentinels);
     }
 
@@ -469,6 +504,12 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
         $mockExamModel = $this->createMock(ExaminationModel::class);
 
         $mockBuilder = new class {
+            public array $projections = [];
+            public function select(string $fields): self
+            {
+                $this->projections[] = $fields;
+                return $this;
+            }
             public function countAllResults(bool $reset = true): int
             {
                 return 1;
@@ -535,6 +576,7 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
         // 1. getData normal path returns rows in JSON but logs NO PHI
         $this->attachRequest($controller, 'patient/get-data', ['draw' => 2, 'start' => 0, 'length' => 10], [], true);
         $listOk = json_decode((string) $controller->getData()->getBody(), true);
+        self::assertSame(['id, patient_id, first_name, last_name, gender, email, phone, status, date_of_birth, created_at'], $mockBuilder->projections);
         $this->assertCount(1, $listOk['data']);
         $this->assertSame('0599777888', $listOk['data'][0]['phone']);
         $this->assertCapturedLogMatches('debug', 'Returning 1 patient rows');
@@ -873,7 +915,7 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
         ], [], false, 'ar');
         $dbFailRes = $controller->store();
         $this->assertInstanceOf(RedirectResponse::class, $dbFailRes);
-        $dbFlash = (string) session()->getFlashdata('error');
+        $dbFlash = $this->rejectedExamReason($dbFailRes);
         $this->assertSame(lang('Examination.create_failed', [], 'ar'), $dbFlash);
         $this->assertStringNotContainsString('SENTINEL_EXAM_RAW_DB_ERROR', $dbFlash);
         $this->assertStringNotContainsString('MySQLi', $dbFlash);
@@ -891,7 +933,7 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
         ], [], false, 'en');
         $valFailRes = $controller->store();
         $this->assertInstanceOf(RedirectResponse::class, $valFailRes);
-        $valFlash = (string) session()->getFlashdata('error');
+        $valFlash = $this->rejectedExamReason($valFailRes);
         $this->assertSame('Failed to create examination: Chief complaint must be at least 10 characters', $valFlash);
         $this->assertCapturedLogMatches('error', 'event=EXAM_CREATE_FAILED fields=chief_complaint');
     }

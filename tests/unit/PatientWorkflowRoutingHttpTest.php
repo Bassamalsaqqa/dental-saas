@@ -361,7 +361,8 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         ]));
         $other = (int) $this->db->insertID();
         $this->postWithCsrf("/examination/$id/update", [
-            'patient_id' => $other, 'chief_complaint' => 'Mismatched synthetic complaint',
+            'original_patient_id' => (string) $this->patient, 'patient_id' => $other,
+            'chief_complaint' => 'Mismatched synthetic complaint',
             'health_update_pregnancy' => '0', 'health_update_details' => '',
         ] + $fields)->assertRedirect();
         self::assertSame($row, $this->db->table('examinations')
@@ -405,7 +406,12 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         self::assertStringContainsString('Private draft A', $originalTab->getBody());
         self::assertStringContainsString($return, html_entity_decode($originalTab->getBody()));
         self::assertStringNotContainsString('Second tab details', $originalTab->getBody());
-        self::assertStringNotContainsString('Private draft A', $this->withSession()->get($retryUrl)->getBody());
+        try {
+            $this->withSession()->get($retryUrl);
+            self::fail('A consumed examination retry was accepted');
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            self::assertSame(404, $e->getCode());
+        }
         self::assertSame($row, $this->db->table('examinations')
             ->where(['clinic_id' => $this->clinic, 'id' => $id])->get()->getRowArray());
 
@@ -465,7 +471,9 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             $verifyViews($on);
         }
         // The retained text alone must keep this examination bound to its patient.
-        $this->postWithCsrf("/examination/$id/update", ['patient_id' => $other, 'chief_complaint' => $change] + $fields)->assertRedirect();
+        $this->postWithCsrf("/examination/$id/update", [
+            'original_patient_id' => (string) $this->patient, 'patient_id' => $other, 'chief_complaint' => $change,
+        ] + $fields)->assertRedirect();
         self::assertSame($saved, $readNote());
 
         $this->postWithCsrf("/examination/$id/clinical-note/sign", ['attest' => '1'])->assertRedirect();
@@ -523,7 +531,7 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             'created_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
         ]));
         $unlinked = (int) $this->db->insertID();
-        $changed = ['patient_id' => $other, 'chief_complaint' => 'New short'] + $fields;
+        $changed = ['original_patient_id' => (string) $this->patient, 'patient_id' => $other, 'chief_complaint' => 'New short'] + $fields;
         $failure = $this->postWithCsrf("/examination/$unlinked/update", $changed);
         $failure->assertRedirect();
         $form = $this->withSession()->get("/examination/$unlinked/edit?" . parse_url($failure->getRedirectUrl(), PHP_URL_QUERY));

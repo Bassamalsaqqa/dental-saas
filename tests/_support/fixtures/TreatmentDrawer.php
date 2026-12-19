@@ -30,7 +30,7 @@ $model = new class {
 };
 echo view('patient/partials/context_quick_drawers', [
     'patient'=>$patient, 'is_rtl'=>$locale==='ar', 'patient_treatment_draft'=>$draft,
-    'treatingDoctors'=>[['user_id'=>7,'name'=>'A'],['user_id'=>8,'name'=>'B']],
+    'treatingDoctors'=>$moneyVariant === 'missing' ? [] : [['user_id'=>7,'name'=>'A'],['user_id'=>8,'name'=>'B']],
     'patient_command_treatment_types'=>['filling'=>'Filling'],
     'patient_command_inventory_items'=>\App\Services\TreatmentStock::selected(1,$draft['usage_items'] ?? [],$model),
 ]);

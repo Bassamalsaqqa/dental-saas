@@ -9,6 +9,13 @@ return [
     'updated' => 'Treatment updated.',
     'deleted' => 'Treatment deleted.',
     'procedures' => [],
+    'browse_procedures' => 'Browse by type',
+    'procedure_groups' => [
+        'xray' => 'X-rays',
+        'filling' => 'Fillings',
+        'root_canal' => 'Root canals',
+        'extraction' => 'Extractions',
+    ],
     'create_new_treatment' => 'Create New Treatment',
     'create_new_treatment_subtitle' => 'Enter treatment details to create a new procedure record',
     'edit_treatment' => 'Edit Treatment',

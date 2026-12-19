@@ -8,6 +8,13 @@ return [
     'created' => 'تم حفظ العلاج.',
     'updated' => 'تم تعديل العلاج.',
     'deleted' => 'تم حذف العلاج.',
+    'browse_procedures' => 'تصفّح حسب النوع',
+    'procedure_groups' => [
+        'xray' => 'أشعة',
+        'filling' => 'حشوات',
+        'root_canal' => 'علاج عصب',
+        'extraction' => 'خلع',
+    ],
     'procedures' => [
         'comprehensive_oral_evaluation' => 'فحص شامل للفم والأسنان',
         'periodic_oral_evaluation' => 'فحص دوري للفم والأسنان',

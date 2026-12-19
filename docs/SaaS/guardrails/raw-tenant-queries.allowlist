@@ -31,4 +31,4 @@ app/Controllers/Inventory.php:685:        $paymentRows = $this->db->table('finan
 # Settings authority; canonical active clinic roster and clinic-scoped profiles.
 
 # Treatments-edit authority; checked parent-lock transaction and clinic/id-bound NOWAIT current identity validation.
-app/Controllers/Treatment.php:847:        $lockedQuery = $this->db->query(
+app/Controllers/Treatment.php:920:        $lockedQuery = $this->db->query(

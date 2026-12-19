@@ -451,6 +451,7 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
                 'patient_id' => $patientAId,
                 'medication_name' => '[{"name":"Ibuprofen","dosage":"200mg","frequency":"1x","duration":"3d"}]',
                 'prescribed_date' => '2026-12-01',
+                'expiry_date' => '2026-12-31',
                 'status' => 'active',
             ]),
         ] as $call) {
@@ -475,6 +476,7 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
                 'patient_id' => $this->patientBId,
                 'medication_name' => '[{"name":"Ibuprofen","dosage":"400mg","frequency":"2x","duration":"5d"}]',
                 'prescribed_date' => '2026-12-01',
+                'expiry_date' => '2026-12-31',
                 'status' => 'active',
             ]);
             self::fail('Expected DomainException on direct model insert with foreign patient.');
@@ -490,6 +492,7 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
                 'patient_id' => $this->patientAId,
                 'medication_name' => '[{"name":"Ibuprofen","dosage":"400mg","frequency":"2x","duration":"5d"}]',
                 'prescribed_date' => '2026-12-01',
+                'expiry_date' => '2026-12-31',
                 'status' => 'active',
             ]);
             self::fail('Expected DomainException on direct model insert with mismatched clinic_id.');
@@ -639,6 +642,7 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
                 'patient_id' => $this->patientBId,
                 'medication_name' => '[{"name":"Ibuprofen","dosage":"200mg","frequency":"1x","duration":"3d"}]',
                 'prescribed_date' => '2026-12-01',
+                'expiry_date' => '2026-12-31',
                 'status' => 'active',
             ]);
             self::fail('Expected DomainException under ApiRuntimeContext for foreign patient.');
@@ -648,6 +652,18 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
             ApiRuntimeContext::clear();
             session()->set('active_clinic_id', $this->clinicA);
         }
+    }
+
+    private function assertRejectedPatient(RedirectResponse $response, string $path): void
+    {
+        $location = $response->getHeaderLine('Location');
+        self::assertMatchesRegularExpression('#^'.preg_quote(base_url($path), '#').'\?retry=([a-f0-9]{32})$#D', $location);
+        parse_str(parse_url($location, PHP_URL_QUERY), $query);
+        $retry = session()->getTempdata("clinical_retry_{$this->clinicA}_42_own_{$query['retry']}");
+        self::assertSame($path, $retry['path']);
+        self::assertSame('Selected patient does not belong to the active clinic.', $retry['error']);
+        self::assertNull(session()->getFlashdata('error'));
+        self::assertNull(session()->getFlashdata('_ci_old_input'));
     }
 
     public function testControllerCreateUpdateAndDeleteEnforceActiveClinicOwnershipAcrossAliases(): void
@@ -676,7 +692,7 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
             ]);
             $res = $controller->store();
             self::assertInstanceOf(RedirectResponse::class, $res);
-            self::assertSame('Selected patient does not belong to the active clinic.', session()->getFlashdata('error'));
+            $this->assertRejectedPatient($res, 'prescription/create');
         }
         self::assertSame(2, $this->sqlite->table('prescriptions')->countAllResults());
 
@@ -685,6 +701,7 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
         foreach (["prescription/{$ownRxId}/update", "prescriptions/{$ownRxId}/update"] as $idx => $path) {
             $badPatientId = $idx === 0 ? $this->patientBId : 999999;
             $this->attachRequest($controller, $path, [
+                'original_patient_id' => (string) $this->patientAId,
                 'patient_id' => (string) $badPatientId,
                 'medicines' => $validMedicines,
                 'instructions' => 'Tampered instructions should not persist',
@@ -694,7 +711,7 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
             ]);
             $updRes = $controller->update($ownRxId);
             self::assertInstanceOf(RedirectResponse::class, $updRes);
-            self::assertSame('Selected patient does not belong to the active clinic.', session()->getFlashdata('error'));
+            $this->assertRejectedPatient($updRes, "prescription/{$ownRxId}/edit");
         }
         $afterRejectedUpd = $this->sqlite->table('prescriptions')->where('id', $ownRxId)->get()->getRowArray();
         self::assertSame($this->patientAId, (int) $afterRejectedUpd['patient_id']);

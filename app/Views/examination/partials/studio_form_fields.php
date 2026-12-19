@@ -8,17 +8,23 @@ $freshCopy = !empty($freshCopy);
 $value = static function (string $key, $fallback = '') use ($editing, $record, $editDraft, $freshCopy) {
     $initial = $record[$key] ?? $fallback;
     if ($editing) return $editDraft[$key] ?? $initial;
-    return $freshCopy ? $initial : old($key, $initial);
+    return $freshCopy ? $initial : old($key, $initial, false);
 };
 $patientId = (string) $value('patient_id', $selected['id'] ?? '');
 $health=['health_update_medical_changes'=>'health_q_medical_changes','health_update_medication_changes'=>'health_q_medication_changes','health_update_allergies_reactions'=>'health_q_allergies_reactions','health_update_pregnancy'=>'health_q_pregnancy','health_update_current_symptoms'=>'health_q_current_symptoms'];$checked=static fn(string $key)=>in_array($value($key),['1',1,true,'true','on','yes'],true);
 $clinicalFields=($editing||isset($copyToken))?['history_of_present_illness','dental_history','clinical_findings','diagnosis','prognosis','recommendations','examination_notes']:['dental_history','clinical_findings','diagnosis','examination_notes'];
+$needsDoctor = !$editing && empty($treatingDoctors);
+$reviewDoctorDraft = $needsDoctor && ($reviewModalDraft ?? (!$freshCopy && old('chief_complaint', null, false) !== null));
 ?>
 <?= view('components/treating_doctor', [
+    'setupPatient' => $selected, 'reviewDoctorDraft' => $reviewDoctorDraft, 'reviewModalDraft' => !empty($reviewModalDraft),
+    'rosterUnavailable' => !isset($treatingDoctors),
     'freshCopy' => $freshCopy ?? false, 'doctors' => $treatingDoctors ?? [], 'visit' => $visit ?? null,
     'recoveredTreatingUserId' => $editing ? $value('treating_user_id', 0) : null,
     'existing' => $editing ? $record : null, 'locked' => !empty($doctorLocked),
 ]) ?>
+<?php if ($needsDoctor && !$reviewDoctorDraft) return; ?>
+<?php if ($reviewDoctorDraft): ?><fieldset disabled class="studio-form"><?php endif ?>
 
 <section class="form-section"><header><h2><?= esc($tr('required_information')) ?></h2></header><div class="clinical-core-fields"><div class="form-field clinical-patient"><?php if (isset($copyToken) || !empty($record['appointment_id']) || !empty($historyPatientLocked)): ?>
 <input type="hidden" name="patient_id" value="<?= (int) ($record['patient_id'] ?? $selected['id']) ?>"<?php if (!empty($historyPatientLocked)): ?> data-history-gender="<?= esc($selected['gender'] ?? '', 'attr') ?>"<?php endif; ?>>
@@ -31,3 +37,4 @@ $clinicalFields=($editing||isset($copyToken))?['history_of_present_illness','den
 <section class="form-section"><header class="clinical-details-heading"><h2><?= esc($tr('additional_clinical_details')) ?></h2></header><div>
 <section class="clinical-health"><h3><?= esc($tr('health_update_since_last_visit')) ?></h3><div class="clinical-health-grid"><?php foreach($health as $key=>$label): ?><div class="clinical-health-question" <?= $key==='health_update_pregnancy'?'data-pregnancy-only="1"':'' ?>><label class="clinical-switch"><span><?= esc($tr($label)) ?></span><input type="hidden" name="<?= $key ?>" value="0"><input type="checkbox" class="health-update-toggle" name="<?= $key ?>" id="<?= $key ?>" value="1" <?= $checked($key)?'checked':'' ?>></label></div><?php endforeach; ?></div><div class="form-field" id="healthUpdateDetailsWrap"><label for="health_update_details"><?= esc($tr('health_update_details')) ?></label><textarea name="health_update_details" id="health_update_details" rows="3"><?= esc($value('health_update_details')) ?></textarea></div></section>
 <div class="clinical-narrative-grid"><?php foreach($clinicalFields as $key): ?><div class="form-field"><label for="<?= $key ?>"><?= esc($tr($key)) ?></label><textarea name="<?= $key ?>" id="<?= $key ?>" rows="4"><?= esc($value($key)) ?></textarea></div><?php endforeach; ?></div></div></section>
+<?php if ($reviewDoctorDraft): ?></fieldset><?php endif ?>

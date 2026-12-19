@@ -1,4 +1,33 @@
-﻿/* Existing charge/stock field visibility and advisory estimates. Persistence stays server-owned. */
+﻿/* Patient drawers opt out of automatic picker setup. Scope this pass to the type field. */
+document.querySelectorAll('[data-treatment-shortcuts]').forEach(group => {
+    if (!group.hidden) return;
+    const select = group.closest('form')?.querySelector('#treatment_type');
+    if (!select || select.matches(':disabled')) return;
+    const field = select.parentElement;
+    window.initStudioPatientPickers?.(field);
+    const search = field.querySelector('[role="combobox"]');
+    if (!search) return;
+    const labels = new Set(Array.from(select.options, option => option.dataset.procedureGroup).filter(Boolean));
+    for (const label of labels) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'button secondary';
+        button.textContent = label;
+        button.setAttribute('aria-controls', search.id);
+        button.addEventListener('click', () => {
+            if (search.matches(':disabled')) return;
+            // Only filter the unnamed search input. Escape restores the committed choice.
+            search.value = label;
+            search.dispatchEvent(new Event('input'));
+            search.focus();
+            search.select();
+        });
+        group.append(button);
+    }
+    group.hidden = labels.size === 0;
+});
+
+/* Existing charge/stock field visibility and advisory estimates. Persistence stays server-owned. */
 window.initTreatmentStock = function (form, config) {
 'use strict';
 config ??= {symbol:''};

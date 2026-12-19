@@ -2,12 +2,25 @@
 include APPPATH.'Views/layouts/partials/studio_icons.php';
 $editing=!empty($editing);$prescription=$prescription??[];$patient=$selected_patient??($patients[0]??[]);$patientId=(string)($patient['id']??'');
 $medicines=old('medicines', null, false);if(!is_array($medicines))$medicines=\App\Services\PrescriptionMedicines::rows($prescription);if(!$medicines)$medicines=[['name'=>'','dosage'=>'','frequency'=>'','duration'=>'']];
+$needsDoctor = !$editing && empty($treatingDoctors);
+$reviewDoctorDraft = $needsDoctor && ($reviewModalDraft ?? (old('medicines', null, false) !== null || old('instructions', null, false) !== null));
+if ($reviewDoctorDraft && !empty($reviewModalDraft) && !$patient) {
+    $previousPatient = old('patient_id', null, false);
+    if (is_scalar($previousPatient) && ctype_digit((string) $previousPatient)) $patientId = (string) $previousPatient;
+}
 ?>
 <?php if (!$editing && isset($visit['id'])): ?><input type="hidden" name="appointment_id" value="<?= (int) $visit['id'] ?>"><?php endif ?>
+<?php if ($editing && isset($unmatchedPatient)): ?>
+<input type="hidden" name="unmatched_patient" value="<?= esc($unmatchedPatient, 'attr') ?>">
+<?php endif ?>
 <?= view('components/treating_doctor', [
+    'setupPatient' => $patient, 'reviewDoctorDraft' => $reviewDoctorDraft, 'reviewModalDraft' => !empty($reviewModalDraft),
+    'rosterUnavailable' => !isset($treatingDoctors),
     'doctors' => $treatingDoctors ?? [], 'visit' => $visit ?? null,
     'existing' => $editing ? $prescription : null, 'locked' => !empty($doctorLocked),
 ]) ?>
+<?php if ($needsDoctor && !$reviewDoctorDraft) return; ?>
+<?php if ($reviewDoctorDraft): ?><fieldset disabled class="studio-form"><?php endif ?>
 
 <section class="form-section"><header><h2><?= esc(lang('Studio.patientIdentity')) ?></h2></header><div class="form-field"><?php if (!empty($visit['id']) || !empty($prescription['source_appointment_id'])): ?>
 <input type="hidden" name="patient_id" value="<?= (int) $patientId ?>">
@@ -32,3 +45,4 @@ $medicines=old('medicines', null, false);if(!is_array($medicines))$medicines=\Ap
 <div class="form-field rx-instructions"><label for="rx-instructions"><?= esc(lang('Prescription.instructions')) ?></label><textarea id="rx-instructions" name="instructions" rows="4" <?php if (isset($errors['instructions'])): ?><?php if (!isset($errors['expiry_date']) && !isset($errors['prescribed_date'])): ?>autofocus <?php endif ?>aria-invalid="true" aria-describedby="rx-instructions-error"<?php endif ?>><?= esc(old('instructions',$prescription['instructions']??'', false)) ?></textarea>
 <?php if (isset($errors['instructions'])): ?><span id="rx-instructions-error"><?= esc($errors['instructions']) ?></span><?php endif ?>
 </div></section>
+<?php if ($reviewDoctorDraft): ?></fieldset><?php endif ?>

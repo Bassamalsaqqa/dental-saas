@@ -1,17 +1,54 @@
 <?php
-// Offline controller-to-HTML proof. Force validation failure before any writer can run.
+// Offline controller-to-HTML proof. Synthetic session, appointments and write failures only.
 namespace CodeIgniter\Validation {
     class Validation {
-        public function getErrors() { return ['description' => 'Check <description>']; }
-        public function hasError($field) { return $field === 'description'; }
+        public function __construct(private array $errors = []) {}
+        public function getErrors() { return $this->errors; }
+        public function hasError($field) { return isset($this->errors[$field]); }
+        public function setError($field, $message) { $this->errors[$field] = $message; return $this; }
     }
 }
+namespace CodeIgniter\Exceptions {
+    class PageNotFoundException extends \RuntimeException {}
+}
+namespace CodeIgniter\Database {
+    class BaseConnection { public int $transDepth = 1; }
+}
 namespace App\Services {
+    require_once __DIR__.'/../../app/Services/ClinicalAppointmentContextService.php';
     class ProviderDirectoryService {
-        public function listForClinic($id) { return [['user_id'=>7,'name'=>'Doctor A'],['user_id'=>8,'name'=>'Doctor B']]; }
+        public function listForClinic($id) {
+            if (!isset($GLOBALS['doctors'])) throw new \RuntimeException('Roster unavailable');
+            return $GLOBALS['doctors'];
+        }
     }
-    class ClinicalAppointmentContextService {
-        public function billed(...$args) { return $GLOBALS['locked']; }
+    class RecoveryContext extends ClinicalAppointmentContextService {
+        public function __construct() { parent::__construct(new \CodeIgniter\Database\BaseConnection()); }
+        public function billed(...$args): bool { return $GLOBALS['locked']; }
+        public function resolve($clinic, $patient, $id): ?array {
+            if ($id === '' || $id === null) return null;
+            $visit = $GLOBALS['visits'][ClinicSchedulingSettings::positiveInt($id)] ?? null;
+            if ($clinic !== 1 || !$visit || $visit['patient_id'] !== $patient) throw new \DomainException('Invalid visit');
+            return $visit;
+        }
+        public function attribution($clinic, $patient, $visit, $post): array {
+            ++$GLOBALS['attributions'];
+            if ($visit && ((string) $visit['schedule_revision'] !== $post['source_schedule_revision']
+                || (string) $visit['provider_user_id'] !== $post['source_provider_user_id'])) {
+                throw new \DomainException(lang('DoctorScheduleSettings.changedVisit'));
+            }
+            if ($post['treating_user_id'] === '99') throw new \DomainException(lang('DoctorScheduleSettings.invalidDoctor'));
+            return [];
+        }
+    }
+    class ClinicalWriteTransaction {
+        public static function run($db, $write, $requireOwner) {
+            if ($requireOwner !== true) throw new \Exception('Transaction ownership');
+            return $write();
+        }
+        public static function lockParents($db, $clinic, $patient, $exam) {
+            $GLOBALS['locks'][] = [$clinic, (int) $patient, $exam];
+        }
     }
 }
 namespace App\Models {
@@ -26,23 +63,48 @@ namespace App\Models {
             if ($key !== 'clinic_id' || $id !== 1) throw new \Exception('Clinic scope');
             return $this;
         }
-        public function find($id) { return ['patient_id'=>101]; }
+        public function find($id) { return $GLOBALS['exams'][$id] ?? null; }
     }
     class PatientModel extends ExaminationModel {
         public function find($id) {
-            return (int)$id === 101 ? ['id'=>101,'first_name'=>'Demo','last_name'=>'One','phone'=>'000','patient_id'=>'PAT101'] : null;
+            return $GLOBALS['patients'][$id] ?? null;
         }
     }
 }
 namespace App\Controllers {
+    function session($key = null) {
+        return $key === null ? $GLOBALS['session'] : $GLOBALS['session']->get($key);
+    }
+    function single_service($name) {
+        if ($name !== 'validation') throw new \Exception('Unexpected service');
+        return new \CodeIgniter\Validation\Validation();
+    }
+    function log_message($level, $message) {
+        if (!in_array($message, ['TREATMENT_CREATE_FAILED','TREATMENT_DOCTOR_LIST_FAILED'], true)) throw new \Exception('Unexpected log');
+    }
+    function redirect() {
+        return new class {
+            public string $url;
+            public function to($url) { $this->url = $url; return $this; }
+            public function back() { return $this->to(base_url('patient/102')); }
+            public function withInput() { $GLOBALS['redirectDraft'] = $GLOBALS['posted']; return $this; }
+            public function with($key, $value) { $GLOBALS['syntheticSession'][$key] = $value; return $this; }
+        };
+    }
     trait ClinicalPrint {}
     class BaseController {
         protected $request, $validator;
         protected function validate($rules) {
-            $this->validator = new \CodeIgniter\Validation\Validation();
-            return false;
+            $GLOBALS['posted'] = $this->request->getPost();
+            $errors = $this->valid ? [] : ['description' => 'Check <description>'];
+            $this->validator = new \CodeIgniter\Validation\Validation($errors);
+            return $this->valid;
         }
-        protected function sanitizeInternalReturnTo($value, $allowed) { return $value === 'patient/101' ? $value : null; }
+        protected function getCurrentUser() { return (object) ['id'=>session('user_id')]; }
+        protected function sanitizeInternalReturnTo($value, $allowed) {
+            if (!is_string($value) || !preg_match('#^[a-z0-9/_?=&-]+$#iD', $value)) return null;
+            return in_array(strtok($value, '/?'), $allowed, true) ? $value : null;
+        }
         protected function view($path, $data) { return view($path, $data); }
     }
 }
@@ -57,17 +119,64 @@ namespace {
     require APPPATH.'Services/ClinicSchedulingSettings.php';
     require APPPATH.'Services/DoctorWorkspace.php';
     require APPPATH.'Services/TreatmentStock.php';
+    require APPPATH.'Libraries/ClinicalFormRetry.php';
     require APPPATH.'Controllers/Treatment.php';
+    foreach (['DoctorScheduleSettings', 'DoctorScheduling'] as $group) {
+        $translations[$group] = require APPPATH."Language/$locale/$group.php";
+    }
+    $doctors = [['user_id'=>7,'name'=>'Doctor A'],['user_id'=>8,'name'=>'Doctor B']];
+    $patients = [
+        101=>['id'=>101,'first_name'=>'Demo','last_name'=>'One','phone'=>'000','patient_id'=>'PAT101'],
+        102=>['id'=>102,'first_name'=>'Demo','last_name'=>'Two','phone'=>'001','patient_id'=>'PAT102'],
+    ];
+    $exams = [
+        17=>['patient_id'=>101, 'appointment_id'=>23], 18=>['patient_id'=>102, 'appointment_id'=>24],
+        19=>['patient_id'=>101, 'appointment_id'=>null],
+    ];
+    $visits = [
+        23=>['id'=>23, 'patient_id'=>101, 'provider_user_id'=>7, 'schedule_revision'=>3],
+        24=>['id'=>24, 'patient_id'=>102, 'provider_user_id'=>8, 'schedule_revision'=>0],
+    ];
+    $attributions = $inserts = 0;
+    $locks = [];
+    class RecoverySession {
+        public array $data = ['active_clinic_id'=>1, 'user_id'=>5];
+        private array $drafts = [];
+        public function get($key) {
+            if ($key === '_ci_old_input' && isset($GLOBALS['redirectDraft'])) return ['post'=>$GLOBALS['redirectDraft']];
+            return $this->data[$key] ?? null;
+        }
+        public function set($key, $value) {
+            if ($key !== '_ci_old_input') throw new Exception('Unexpected session write');
+            $GLOBALS['redirectDraft'] = $value['post'] ?? [];
+        }
+        public function setTempdata($key, $draft, $ttl) {
+            if ($ttl <= 0) throw new Exception('Missing expiry');
+            $this->drafts[$key] = $draft;
+        }
+        public function getTempKeys() { return array_keys($this->drafts); }
+        public function getTempdata($key) { return $this->drafts[$key] ?? null; }
+        public function removeTempdata($key) { unset($this->drafts[$key]); }
+    }
+    $session = new RecoverySession();
 
     class RecoveryController extends App\Controllers\Treatment {
-        public function __construct(public array $post) {
+        public ?int $doctor = 7;
+        public ?string $languageRetry = null;
+        protected function view($path, $data) {
+            $this->languageRetry = $data['languageRetry'] ?? null;
+            return parent::view($path, $data);
+        }
+        public function __construct(public array $post, public bool $valid = false, public array $query = []) {
             $this->request = $this;
-            $this->appointmentContextService = new App\Services\ClinicalAppointmentContextService();
+            $this->appointmentContextService = new App\Services\RecoveryContext();
             $this->patientModel = new App\Models\PatientModel();
             $this->chargeLineService = $this->inventoryModel = $this->treatmentModel = $this;
         }
+        public function insert($row) { ++$GLOBALS['inserts']; return false; }
+        public function getGet($key = null) { return $key === null ? $this->query : ($this->query[$key] ?? null); }
         public function getPost($key = null) {
-            if (is_array($key)) return array_intersect_key($this->post, array_flip($key));
+            if (is_array($key)) return array_replace(array_fill_keys($key, null), array_intersect_key($this->post, array_flip($key)));
             return $key === null ? $this->post : ($this->post[$key] ?? null);
         }
         private array $filters = [];
@@ -84,7 +193,7 @@ namespace {
         }
         public function orderBy(...$args) { return $this; }
         public function find($id) {
-            return ['id'=>301,'patient_id'=>101,'treating_user_id'=>7,'treating_name_snapshot'=>'Historical',
+            return ['id'=>301,'patient_id'=>101,'treating_user_id'=>$this->doctor,'treating_name_snapshot'=>'Historical',
                 'treatment_type'=>'','treatment_description'=>'Saved','treatment_notes'=>'Saved notes'];
         }
         public function findAll($limit) { if ($limit !== 2) throw new Error('Stock limit'); return [['id'=>4,'item_name'=>'Demo','quantity'=>9,'unit'=>'box','unit_price'=>'3.50']]; }
@@ -96,6 +205,7 @@ namespace {
         $locked = $case === 'locked';
         $edit = $locked || in_array($case, ['edit','changed'], true);
         $controller = new RecoveryController([
+            'original_patient_id'=>$edit ? '101' : '',
             'patient_id'=>in_array($case, ['create','exam','edit','locked'], true) ? '101' : '999', 'return_to'=>'patient/101',
             'appointment_id'=>'23','examination_id'=>in_array($case, ['exam','examMismatch'], true) ? '17' : '',
             'source_provider_user_id'=>'7','source_schedule_revision'=>'3','treating_user_id'=>'8',
@@ -104,17 +214,23 @@ namespace {
             'treatment_notes'=>'','charge_enabled'=>'1','charge_notes'=>'A & B','charge_unit_price'=>'1.20',
             'usage_date'=>'2026-12-17','usage_notes'=>'<draft>','usage_items'=>[3=>['item_id'=>'4','quantity'=>'2'], ['item_id'=>'9','quantity'=>'7']],
         ]);
+        if ($edit) $controller->post['original_treating_user_id'] = '7';
         if ($case === 'edit') {
             $controller->post['return_to'] = 'users/7?tab=treatments&page=2';
             $controller->post['charge_enabled'] = '0';
         }
+        if ($case === 'unavailable') {
+            unset($controller->post['appointment_id'], $controller->post['source_provider_user_id'], $controller->post['source_schedule_revision']);
+            $controller->post['return_to'] = 'treatments';
+        }
         if ($case !== 'edit') $controller->post['usage_enabled'] = '1';
+        if (!$edit) $controller->post['procedure_intent'] = $case === 'exam' ? 'planned' : 'start_now';
         $GLOBALS['reviewScripts'] = '';
         $html = $edit ? $controller->update(301) : $controller->store();
         $doc = new DOMDocument();
         $doc->loadHTML('<meta charset="utf-8">'.$html, LIBXML_NOERROR);
         $xpath = new DOMXPath($doc);
-        $check = function ($query) use (&$xpath, $case) {
+        $check = function ($query) use (&$xpath, &$case) {
             if (!$xpath->evaluate('boolean('.$query.')')) throw new Exception("$case failed $query");
         };
         $heading = lang($edit ? 'Treatment.edit_treatment' : 'Treatment.create_new_treatment');
@@ -123,6 +239,8 @@ namespace {
         }
         $check('//section[@role="alert"]//a[@href="#description" and text()="Check <description>"]');
         $check('//textarea[@name="description" and text()="'.$short.'"]');
+        $check($edit ? 'not(//*[@name="procedure_intent"])'
+            : '//input[@name="procedure_intent" and @checked and @value="'.$controller->post['procedure_intent'].'"]');
         $check('//input[@name="estimated_duration" and @value=""]');
         $check('//input[@name="tooth_number" and @value="16"]');
         $check('//input[@name="start_date" and @value="2026-12-18"]');
@@ -181,4 +299,283 @@ namespace {
         }
         echo "$locale $case passed\n";
     }
+
+    $case = 'attribution';
+    $linked = [
+        'patient_id'=>'101', 'examination_id'=>'17', 'appointment_id'=>'23', 'return_to'=>'appointment/23',
+        'source_provider_user_id'=>'7', 'source_schedule_revision'=>'3', 'treating_user_id'=>'99',
+        'treatment_type'=>'adult_prophylaxis', 'description'=>'Draft for visit 23', 'tooth_number'=>'16', 'procedure_intent'=>'start_now',
+        'start_date'=>'2026-12-18', 'estimated_duration'=>'2',
+    ];
+    $retry = static function (array $post): array {
+        $response = (new RecoveryController($post, true))->store();
+        if (!is_object($response) || parse_url($response->url, PHP_URL_PATH) !== '/treatment/create') {
+            throw new Exception('Expected the treatment create redirect');
+        }
+        parse_str((string) parse_url($response->url, PHP_URL_QUERY), $query);
+        return $query;
+    };
+    $readForm = static function ($html) use (&$xpath) {
+        if (!is_string($html)) throw new Exception('Expected the create page');
+        $doc = new DOMDocument();
+        $doc->loadHTML('<meta charset="utf-8">'.$html, LIBXML_NOERROR | LIBXML_NONET);
+        $xpath = new DOMXPath($doc);
+    };
+    $render = static fn(array $query) => $readForm((new RecoveryController([], false, $query))->create());
+    $case = 'stale doctor on a failed edit';
+    $edit = ['patient_id'=>'101', 'description'=>$short, 'treatment_type'=>'adult_prophylaxis'];
+    $expectDoctor = static function (string $current, string $selected, bool $changed) use ($check, $short) {
+        $check('//textarea[@name="description" and text()="'.$short.'"]');
+        $check('//a[@href="#description" and text()="Check <description>"]');
+        $check('//input[@name="original_treating_user_id" and @value="'.$current.'"]');
+        $check('string(//select[@name="treating_user_id"]/option[@selected]/@value) = "'.$selected.'"');
+        $warning = '//section[@role="alert" and contains(.,"'.lang('DoctorScheduleSettings.changedDoctor').'")]';
+        $check($changed ? $warning : 'not('.$warning.')');
+    };
+    $locked = false;
+    foreach ([
+        ['original_treating_user_id'=>'7', 'treating_user_id'=>'7'],
+        ['original_treating_user_id'=>['8'], 'treating_user_id'=>'7'],
+        ['treating_user_id'=>'7'],
+    ] as $stale) {
+        $controller = new RecoveryController($stale + $edit);
+        $controller->doctor = 8;
+        $readForm($controller->update(301));
+        $expectDoctor('8', '8', true);
+        $draft = App\Libraries\ClinicalFormRetry::take($session, 'treatment/301/edit', $controller->languageRetry, false);
+        $submitted = $stale['original_treating_user_id'] ?? null;
+        if (!$draft || isset($draft['draft']['treating_user_id'])
+            || ($draft['original_treating_user_id'] ?? null) !== (is_string($submitted) ? $submitted : null)) {
+            throw new Exception('Stale doctor was rebound before issuing the retry');
+        }
+    }
+    $case = 'changed after validation, before language switch';
+    $controller = new RecoveryController(['treating_user_id'=>'7', 'original_treating_user_id'=>'7'] + $edit);
+    $readForm($controller->update(301));
+    $expectDoctor('7', '7', false);
+    if (!$controller->languageRetry) throw new Exception('Missing edit retry');
+    $switch = new RecoveryController([], false, ['retry'=>$controller->languageRetry]);
+    $switch->doctor = 8;
+    $readForm($switch->edit(301));
+    $expectDoctor('8', '8', true);
+
+    $case = 'unchanged legacy or unassigned doctor';
+    $context = new App\Services\RecoveryContext();
+    foreach ([7, 12, null] as $current) {
+        $controller = new RecoveryController(['treating_user_id'=>(string)$current] + $edit);
+        $controller->doctor = $current;
+        $readForm($controller->update(301));
+        $expectDoctor((string)(int)$current, (string)$current, false);
+        foreach ([$edit, $controller->post, ['original_treating_user_id'=>(string)(int)$current] + $controller->post] as $input) {
+            if ($context->correction(1, 'treatment', 301, $controller->find(301), $input) !== []) {
+                throw new Exception('Unchanged historical attribution was rewritten');
+            }
+        }
+    }
+    // A newer correction can also land between the initial read and the writer lock.
+    $current = $switch->find(301);
+    $locked = true;
+    foreach ([
+        ['original_treating_user_id'=>'7', 'treating_user_id'=>'7'],
+        ['original_treating_user_id'=>'7', 'treating_user_id'=>'8'],
+        ['original_treating_user_id'=>'7'],
+        ['original_treating_user_id'=>['8'], 'treating_user_id'=>'7'],
+        ['treating_user_id'=>'7'],
+        ['original_treating_user_id'=>'8', 'treating_user_id'=>'7'],
+    ] as $input) {
+        try {
+            $context->correction(1, 'treatment', 301, $current, $input + $edit);
+            throw new Exception('Stale or billed correction accepted');
+        } catch (DomainException $e) {
+            $expected = ($input['original_treating_user_id'] ?? null) === '8' ? 'billedDoctor' : 'changedDoctor';
+            if ($e->getMessage() !== lang("DoctorScheduleSettings.$expected")) throw $e;
+        }
+    }
+    $locked = false;
+    if (($argv[3] ?? '') !== 'render') echo "$locale treatment edit doctor recovery and lock passed\n";
+    $case = 'attribution';
+    $denied = static function (callable $request) {
+        $before = count($GLOBALS['locks']);
+        try {
+            $response = $request();
+            if (!is_object($response) || parse_url($response->url, PHP_URL_PATH) !== '/treatment') {
+                throw new Exception("Unverified or expired context reached a form");
+            }
+        } catch (CodeIgniter\Exceptions\PageNotFoundException $e) {
+            // A GET with a foreign or no longer resolvable context is concealed.
+        }
+        if (isset($GLOBALS['redirectDraft']) || count($GLOBALS['locks']) !== $before) throw new Exception('Invalid context used');
+        unset($GLOBALS['syntheticSession']);
+    };
+    $query = $retry($linked);
+    if ($locks !== [[1, 101, 17]] || $attributions !== 1 || $inserts !== 0) throw new Exception('Attribution path not reached');
+    $render($query);
+    $check('//input[@name="appointment_id" and @value="23"]');
+    $check('//input[@name="examination_id" and @value="17"]');
+    $check('//input[@name="return_to" and @value="appointment/23"]');
+    $check('//select[@name="patient_id"]/option[@selected and @value="101" and contains(.,"Demo One")]');
+    $check('//textarea[@name="description" and text()="Draft for visit 23"]');
+    $check('//input[@name="procedure_intent" and @value="start_now" and @checked]');
+    $check('//section[@role="alert" and contains(.,"'.lang('DoctorScheduleSettings.invalidDoctor').'")]');
+    $check('not(//select[@name="treating_user_id"]/option[@selected])');
+    if (array_keys($query) !== ['retry'] || isset($redirectDraft)) throw new Exception('Draft must remain private to the retry');
+    $denied(fn() => (new RecoveryController([], false, $query))->create());
+
+    $case = 'concurrent drafts';
+    $first = $retry($linked);
+    $second = $retry(['description'=>'Second draft', 'return_to'=>'examination/17'] + $linked);
+    $third = $retry(['patient_id'=>'102', 'examination_id'=>'18', 'appointment_id'=>'24', 'return_to'=>'patient/102?tab=treatments',
+        'description'=>'Other patient draft', 'source_provider_user_id'=>'8', 'source_schedule_revision'=>'0'] + $linked);
+    $original = $session;
+    $session = new RecoverySession();
+    $denied(fn() => (new RecoveryController([], false, $first))->create());
+    $session = $original;
+    foreach (['active_clinic_id'=>2, 'user_id'=>6] as $key=>$value) {
+        $previous = $session->data[$key];
+        $session->data[$key] = $value;
+        $denied(fn() => (new RecoveryController([], false, $first))->create());
+        $session->data[$key] = $previous;
+    }
+    $redirectDraft = ['patient_id'=>'102', 'description'=>'Unrelated flash', 'treating_user_id'=>'8',
+        'source_provider_user_id'=>'8', 'source_schedule_revision'=>'0'];
+    $render(['examination_id'=>'17', 'tooth_number'=>'16', 'return_to'=>'appointment/23']);
+    $check('//input[@name="appointment_id" and @value="23"]');
+    $check('//input[@name="return_to" and @value="appointment/23"]');
+    $check('//select[@name="patient_id"]/option[@selected and @value="101"]');
+    $check('//textarea[@name="description" and not(text())]');
+    $check('//select[@name="treating_user_id"]/option[@selected and @value="7"]');
+    $render($third);
+    $check('//select[@name="patient_id"]/option[@selected and @value="102"]');
+    $check('//input[@name="appointment_id" and @value="24"]');
+    $check('//input[@name="examination_id" and @value="18"]');
+    $check('//input[@name="return_to" and @value="patient/102?tab=treatments"]');
+    $check('//textarea[@name="description" and text()="Other patient draft"]');
+    $render($second);
+    $check('//textarea[@name="description" and text()="Second draft"]');
+    $check('//input[@name="return_to" and @value="examination/17"]');
+    $render($first + ['patient_id'=>'102', 'examination_id'=>'18', 'appointment_id'=>'24', 'return_to'=>'patient/102']);
+    $check('//select[@name="patient_id"]/option[@selected and @value="101"]');
+    $check('//input[@name="appointment_id" and @value="23"]');
+    $check('//input[@name="examination_id" and @value="17"]');
+    $check('//input[@name="return_to" and @value="appointment/23"]');
+    $check('//textarea[@name="description" and text()="Draft for visit 23"]');
+    if ($redirectDraft['description'] !== 'Unrelated flash') throw new Exception('Unrelated data overwritten');
+    unset($redirectDraft);
+
+    $case = 'current visit';
+    $stale = ['source_schedule_revision'=>'2', 'treating_user_id'=>'8'] + $linked;
+    $before = $inserts;
+    $expired = $retry($stale);
+    if ($inserts !== $before) throw new Exception('Stale submission reached insert');
+    foreach (['validation', 'attribution'] as $path) {
+        if ($path === 'validation') $readForm((new RecoveryController($stale))->store());
+        else $render($expired);
+        $check('//section[@role="alert" and contains(.,"'.lang('DoctorScheduleSettings.changedVisit').'")]');
+        $check('//input[@name="appointment_id" and @value="23"]');
+        $check('//input[@name="source_schedule_revision" and @value="3"]');
+        $check('//input[@name="source_provider_user_id" and @value="7"]');
+        $check('//select[@name="treating_user_id"]/option[@selected and @value="7"]');
+    }
+    $changed = $retry($linked);
+    $visits[23]['provider_user_id'] = 8;
+    $visits[23]['schedule_revision'] = 4;
+    $render($changed);
+    $check('//input[@name="source_schedule_revision" and @value="4"]');
+    $check('//input[@name="source_provider_user_id" and @value="8"]');
+    $check('//select[@name="treating_user_id"]/option[@selected and @value="8"]');
+    $check('//section[@role="alert" and contains(.,"'.lang('DoctorScheduleSettings.changedVisit').'")]');
+    $visits[23]['provider_user_id'] = 7;
+    $visits[23]['schedule_revision'] = 3;
+
+    $case = 'post-attribution rollback';
+    $render($retry(['treating_user_id'=>'8', 'charge_enabled'=>'1', 'charge_notes'=>'Preserved charge',
+        'usage_enabled'=>'1', 'usage_items'=>[['item_id'=>'4','quantity'=>'2'],['item_id'=>'9','quantity'=>'1']]] + $linked));
+    if ($inserts !== $before + 1) throw new Exception('Synthetic insert failure was not reached');
+    $check('//input[@name="appointment_id" and @value="23"]');
+    $check('//input[@name="examination_id" and @value="17"]');
+    $check('//select[@name="treating_user_id"]/option[@selected and @value="8"]');
+    $check('//textarea[@name="charge_notes" and text()="Preserved charge"]');
+    $check('//select[@class="item-select"]/option[@selected and @value="4"]');
+    $check('//*[@data-stock-unavailable]');
+
+    $case = 'roster';
+    $roster = $doctors;
+    foreach ([[], null] as $doctors) {
+        $render($retry($linked));
+        $check('not(//form[contains(@action,"treatment/store")])');
+        $check('//fieldset[@disabled]//textarea[@name="description" and text()="Draft for visit 23"]');
+        $check('//input[@name="appointment_id" and @value="23"]');
+        $check('//input[@name="examination_id" and @value="17"]');
+        if ($doctors === null) $check('not(//a[contains(@href,"users/create")])');
+    }
+    $doctors = $roster;
+
+    $case = 'unverified context';
+    $visits[25] = ['id'=>25] + $visits[23];
+    foreach ([
+        ['examination_id'=>'999'], ['examination_id'=>'17e0'], ['appointment_id'=>'999'], ['patient_id'=>'102'],
+        ['appointment_id'=>'25'], ['appointment_id'=>'24'], ['appointment_id'=>''], ['appointment_id'=>'', 'examination_id'=>''],
+    ] as $bad) {
+        $denied(fn() => (new RecoveryController($bad + $linked, true))->store());
+    }
+    $denied(fn() => (new RecoveryController(['patient_id'=>'999','examination_id'=>''] + $linked))->store());
+    $denied(fn() => (new RecoveryController([], false, ['patient_id'=>'102','examination_id'=>'17']))->create());
+    $denied(fn() => (new RecoveryController([], false, ['appointment_id'=>'25','examination_id'=>'17']))->create());
+    foreach ([['patient_id',102], ['appointment_id',25], ['appointment_id',null]] as [$field, $changedId]) {
+        $query = $retry($linked);
+        $previous = $exams[17][$field];
+        $exams[17][$field] = $changedId;
+        $denied(fn() => (new RecoveryController([], false, $query))->create());
+        $exams[17][$field] = $previous;
+    }
+    $query = $retry($linked);
+    $originalVisit = $visits[23];
+    unset($visits[23]);
+    $denied(fn() => (new RecoveryController([], false, $query))->create());
+    $visits[23] = $originalVisit;
+    foreach (['patient/102', 'examination/18', 'appointment/25', 'https://example.invalid', ['patient/101']] as $badReturn) {
+        $render($retry(['return_to'=>$badReturn] + $linked));
+        $check('not(//input[@name="return_to"])');
+    }
+    $permissionMode = 'treatment-only';
+    $render($retry($linked));
+    $check('not(//input[@name="return_to"])');
+    $permissionMode = 'all';
+
+    $case = 'appointment only';
+    $render($retry(['examination_id'=>'', 'source_modal'=>'treatment_quick_create'] + $linked));
+    $check('//input[@name="appointment_id" and @value="23"]');
+    $check('//input[@name="examination_id" and @value=""]');
+    $check('//select[@name="patient_id"]/option[@selected and @value="101"]');
+    $case = 'standalone';
+    $unlinked = ['appointment_id'=>'', 'examination_id'=>'', 'return_to'=>'treatments'] + $linked;
+    unset($unlinked['source_provider_user_id'], $unlinked['source_schedule_revision']);
+    $render($retry($unlinked));
+    $check('//input[@name="appointment_id" and @value=""]');
+    $check('not(//input[@name="source_schedule_revision"])');
+    $check('//input[@name="return_to" and @value="treatments"]');
+    $examOnly = ['examination_id'=>'19', 'return_to'=>'examination/19'] + $unlinked;
+    $render($retry($examOnly));
+    $check('//input[@name="appointment_id" and @value=""]');
+    $check('//input[@name="examination_id" and @value="19"]');
+    $query = $retry($examOnly);
+    $exams[19]['appointment_id'] = 23;
+    $denied(fn() => (new RecoveryController([], false, $query))->create());
+    foreach ([true, false] as $valid) {
+        $registry = $valid ? 'treatments' : 'treatment?status=active';
+        $response = (new RecoveryController(['source_modal'=>'treatment_quick_create','return_to'=>$registry] + $unlinked, $valid))->store();
+        $query = parse_url($response->url, PHP_URL_QUERY);
+        parse_str($query, $parameters);
+        $token = $parameters['retry'] ?? '';
+        $retry = App\Libraries\ClinicalFormRetry::take($session, 'treatments', $token);
+        $prefix = base_url($registry) . (str_contains($registry, '?') ? '&' : '?');
+        if ($response->url !== $prefix.'retry='.$token || isset($redirectDraft)
+            || $retry['draft']['source_modal'] !== 'treatment_quick_create'
+            || $retry['patient'] !== (int)$unlinked['patient_id']
+            || $retry['draft']['description'] !== $unlinked['description'] || empty($retry['error'])) {
+            throw new Exception('Unlinked registry modal recovery');
+        }
+        unset($redirectDraft, $syntheticSession);
+    }
+    if (($argv[3] ?? '') !== 'render') echo "$locale linked treatment recovery passed\n";
 }

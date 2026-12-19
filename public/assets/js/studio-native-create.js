@@ -88,7 +88,11 @@ document.querySelectorAll('[data-native-create-dialog]').forEach(dialog=>{
   discard.hidden=true;
   dialog.classList.remove('is-confirming');
   dialog.close();
-  if(clearServerDraft)location.replace(location.href);
+  if(clearServerDraft){
+   const registry=new URL(location.href);
+   registry.searchParams.delete('retry');
+   location.replace(registry.href);
+  }
  });
  dialog.addEventListener('close',()=>{
   if(dialog.open)return;

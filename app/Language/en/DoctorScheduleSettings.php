@@ -51,6 +51,7 @@ return [
     'treating' => 'Treating doctor',
     'invalidDoctor' => 'Select a clinic doctor.',
     'linkedPatient' => 'This record is linked to a visit. Its patient cannot change.',
+    'changedDoctor' => 'The treating doctor changed. Check the selected doctor before saving.',
     'changedVisit' => 'The appointment changed. Reopen it to check the doctor.',
     'roleHelp' => 'Doctors work during clinic hours.',
     'advancedSettings' => 'Personal hours for doctor-based schedules',

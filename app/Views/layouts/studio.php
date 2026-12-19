@@ -7,6 +7,11 @@ $studioLocale=strtolower((string)($locale ?? service('request')->getLocale()));
 $studioRtl=$studioLocale==='ar';$studioActor=(object)($user??[]);
 $studioName=trim(($studioActor->first_name??'').' '.($studioActor->last_name??'')) ?: ($studioActor->email??session('email')??lang('Studio.account'));
 $studioReturn=current_url(true)->__toString();
+if (isset($languageRetry)) {
+    $studioReturn = isset($languageRetryPath)
+        ? base_url($languageRetryPath . '?retry=' . $languageRetry)
+        : current_url() . '?' . http_build_query(['retry'=>$languageRetry] + service('request')->getGet());
+}
 $studioPageTitle=$segment1==='dashboard'?lang('Studio.overview'):$resolvedPageTitle;
 if($segment1==='finance')$studioPageTitle=lang('Studio.'.($segment2==='reports'?'financialAnalysis':($segment2==='payouts'?'providerBalances':'moneyWorkspace')));
 if($segment1==='providers')$studioPageTitle=lang('Studio.partnerDirectory');

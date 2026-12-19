@@ -158,7 +158,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $security = service('security');
         $config = config('Security');
         $hash = $security->getHash();
-        return $this->withSession(session()->get())
+        return $this->withSession()
             ->withHeaders([
                 'Cookie' => $config->cookieName . '=' . $hash,
                 'X-CSRF-TOKEN' => $hash,
@@ -584,5 +584,424 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
 
         $allowedPatientRes = $this->withSession(session()->get())->get('patient/' . $this->patient . '?tab=examinations');
         $allowedPatientRes->assertStatus(200);
+    }
+
+    public function testNewExaminationRetryUsesSubmittedVisitInsteadOfAnotherTab(): void
+    {
+        $this->grantPermission('examinations', 'view');
+        $this->grantPermission('examinations', 'create');
+        $this->login('ar');
+        $this->db->table('patients')->insert(['clinic_id'=>$this->clinic, 'patient_id'=>'other'.bin2hex(random_bytes(5)),
+            'first_name'=>'Other', 'last_name'=>'Patient', 'gender'=>'other', 'status'=>'active', 'created_by'=>$this->actor]);
+        $other = (int) $this->db->insertID();
+        $visit = $this->createAppointment('in_chair');
+        $second = $this->createAppointment('in_chair', $this->clinic, $other);
+        $form = ['patient_id'=>(string)$this->patient, 'appointment_id'=>(string)$visit, 'examination_type'=>'initial',
+            'source_provider_user_id'=>(string)$this->providers[0], 'treating_user_id'=>(string)$this->providers[0],
+            'source_schedule_revision'=>'0', 'examination_date'=>date('Y-m-d'), 'chief_complaint'=>'A <&>',
+            'health_update_medical_changes'=>'1', 'health_update_details'=>'Original <details>', 'examination_notes'=>'First visit',
+            'return_to'=>"patient/$this->patient?tab=examinations"];
+        $secondTab = "examination/create?patient_id=$other&appointment_id=$second";
+        $this->withSession()->get($secondTab)->assertOK();
+        session()->set('_ci_previous_url', base_url($secondTab));
+        $failure = $this->postWithCsrf('examination/store', $form);
+        $failure->assertRedirect();
+        $url = $failure->getRedirectUrl();
+        self::assertMatchesRegularExpression('#/examination/create\?retry=[a-f0-9]{32}$#D', $url);
+        service('superglobals')->setGlobalArray('post', []);
+        $intervening = $this->withSession()->get($secondTab);
+        $intervening->assertOK();
+        self::assertStringNotContainsString('First visit', $intervening->getBody());
+        $page = $this->withSession()->get($secondTab.'&'.parse_url($url, PHP_URL_QUERY));
+        $page->assertOK();
+        $doc = new \DOMDocument();
+        $doc->loadHTML($page->getBody(), LIBXML_NOERROR | LIBXML_NONET);
+        $dom = new \DOMXPath($doc);
+        $submitted = [];
+        foreach ($form as $key=>$value) {
+            $input = '//form[@id="examination-form"]//*[@name="'.$key.'"]';
+            $actual = $dom->evaluate('string('.$input.'[self::textarea] | '.$input.'/option[@selected]/@value | '
+                .$input.'[self::input and (@type="hidden" or @type="date" or @checked)][last()]/@value)');
+            if ($key === 'health_update_medical_changes') {
+                $actual = $dom->evaluate('string('.$input.'[@checked]/@value)');
+            }
+            self::assertSame($value, $actual, $key);
+            $submitted[$key] = $actual;
+        }
+        $read = fn() => $this->db->table('examinations')->where('clinic_id', $this->clinic)->get()->getResultArray();
+        self::assertSame([], $read());
+        $submitted['chief_complaint'] = 'Corrected synthetic complaint';
+        $this->postWithCsrf('examination/store', $submitted)->assertRedirectTo(base_url($form['return_to']));
+        $rows = $read();
+        self::assertCount(1, $rows);
+        foreach (['patient_id','appointment_id','health_update_details','examination_notes','chief_complaint'] as $key) {
+            self::assertSame($submitted[$key], (string)$rows[0][$key]);
+        }
+    }
+
+    public function testExamEditRetrySurvivesASwitchButCannotRestoreThePreviousPatient(): void
+    {
+        $this->grantPermission('patients', 'view');
+        $this->login('en');
+        $id = $this->createExamination();
+        $this->db->table('patients')->insert(['clinic_id'=>$this->clinic, 'patient_id'=>'other'.bin2hex(random_bytes(5)),
+            'first_name'=>'Other', 'last_name'=>'Patient', 'gender'=>'other', 'status'=>'active', 'created_by'=>$this->actor]);
+        $other = (string)$this->db->insertID();
+        $path = "examination/$id";
+        $previous = ['patient_id'=>(string)$this->patient, 'examination_date'=>date('Y-m-d'),
+            'examination_type'=>'initial', 'chief_complaint'=>'Short', 'return_to'=>'examinations'];
+        $change = ['original_patient_id'=>$previous['patient_id'], 'patient_id'=>$other] + $previous;
+        $failure = $this->postWithCsrf($path.'/update', $change);
+        $failure->assertRedirect();
+        $query = parse_url($failure->getRedirectUrl(), PHP_URL_QUERY);
+        service('superglobals')->setGlobalArray('post', []);
+        $render = function (string $query, string $locale) use ($path, $other): string {
+            $page = $this->withSession()->get($path.'/edit?'.$query);
+            $page->assertOK();
+            $doc = new \DOMDocument();
+            $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+            $dom = new \DOMXPath($doc);
+            $form = '//form[@id="examination-form"]';
+            self::assertSame($locale, $dom->evaluate('string(/html/@lang)'));
+            self::assertSame((string)$this->patient, $dom->evaluate('string('.$form.'//input[@name="original_patient_id"]/@value)'));
+            self::assertSame($other, $dom->evaluate('string('.$form.'//select[@name="patient_id"]/option[@selected]/@value)'));
+            self::assertSame('Short', $dom->evaluate('string('.$form.'//textarea[@name="chief_complaint"])'));
+            self::assertSame('examinations', $dom->evaluate('string('.$form.'//input[@name="return_to"]/@value)'));
+            return $dom->evaluate('string(//a[@class="language-switch"]/@href)');
+        };
+        $switch = $render($query, 'en');
+        $redirect = $this->withSession()->withHeaders([])->get('language/switch/ar?'.parse_url($switch, PHP_URL_QUERY));
+        $redirect->assertRedirect();
+        $next = $redirect->getRedirectUrl();
+        self::assertSame('/'.$path.'/edit', parse_url($next, PHP_URL_PATH));
+        self::assertMatchesRegularExpression('/^retry=[a-f0-9]{32}$/D', parse_url($next, PHP_URL_QUERY));
+        $render(parse_url($next, PHP_URL_QUERY), 'ar');
+
+        $read = fn() => $this->db->table('examinations')->where(['clinic_id'=>$this->clinic, 'id'=>$id])->get()->getRowArray();
+        $this->postWithCsrf($path.'/update', ['chief_complaint'=>'Updated synthetic complaint'] + $change)->assertRedirect();
+        $moved = $read();
+        self::assertSame($other, (string)$moved['patient_id']);
+        foreach ([$previous, ['original_patient_id'=>$previous['patient_id']] + $previous] as $stale) {
+            $keys = session()->getTempKeys();
+            try {
+                $this->postWithCsrf($path.'/update', $stale);
+                self::fail('An invalid edit for the prior patient received a retry');
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+                self::assertSame(404, $e->getCode());
+            }
+            self::assertSame($keys, session()->getTempKeys());
+            self::assertSame($moved, $read());
+        }
+    }
+
+    public function testRejectedQuickTreatmentsStayWithTheirOwnPatientsAndLanguageSwitch(): void
+    {
+        $this->grantPermission('treatments', 'create');
+        $this->grantPermission('treatments', 'view');
+        $this->login('en');
+        $this->db->table('patients')->insert(['clinic_id'=>$this->clinic,
+            'patient_id'=>'other'.bin2hex(random_bytes(5)), 'first_name'=>'Other', 'last_name'=>'Patient',
+            'gender'=>'other', 'status'=>'active', 'created_by'=>$this->actor]);
+        $patients = [$this->patient, (int) $this->db->insertID()];
+        $requests = [];
+        foreach ($patients as $id) {
+            service('validation')->reset();
+            $failure = $this->postWithCsrf('treatment/store', [
+                'return_to'=>'treatments', 'source_modal'=>'treatment_quick_create', 'patient_id'=>(string)$id,
+                'description'=>"Draft [$id] <&>", 'treating_user_id'=>(string)$this->providers[0],
+                'treatment_type'=>'comprehensive_oral_evaluation', 'start_date'=>date('Y-m-d'), 'estimated_duration'=>'0',
+            ]);
+            $failure->assertRedirect();
+            $url = $failure->getRedirectUrl();
+            self::assertMatchesRegularExpression('#/treatments\?retry=[a-f0-9]{32}$#D', $url);
+            $requests[] = 'treatments?' . parse_url($url, PHP_URL_QUERY);
+        }
+        self::assertNotSame(...$requests);
+        // FeatureTestTrait populates GET on the next request but retains the last POST in Superglobals.
+        service('superglobals')->setGlobalArray('post', []);
+        $render = function (string $path, int $id, int $other, string $locale): \DOMXPath {
+            $result = $this->withSession()->get($path);
+            $result->assertOK();
+            $html = $result->getBody();
+            self::assertStringNotContainsString("Draft [$other]", $html);
+            $doc = new \DOMDocument();
+            $doc->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR);
+            $dom = new \DOMXPath($doc);
+            self::assertSame($locale, $dom->evaluate('string(/html/@lang)'));
+            $form = '//dialog[@data-open-on-load="true"]//form[@id="treatment-form"]';
+            self::assertSame((string)$id, $dom->evaluate('string('.$form.'//select[@name="patient_id"]/option[@selected]/@value)'));
+            self::assertSame("Draft [$id] <&>", $dom->evaluate('string('.$form.'//textarea[@name="description"])'));
+            return $dom;
+        };
+        $first = $render($requests[0], $patients[0], $patients[1], 'en');
+        $render($requests[1], $patients[1], $patients[0], 'en');
+        $switch = $first->evaluate('string(//a[@class="language-switch"]/@href)');
+        parse_str(parse_url($switch, PHP_URL_QUERY), $switchFields);
+        self::assertMatchesRegularExpression('#/treatments\?retry=[a-f0-9]{32}$#D', $switchFields['return_to']);
+        $change = $this->withSession()->withHeaders([])->get('language/switch/ar?' . parse_url($switch, PHP_URL_QUERY));
+        $change->assertRedirect();
+        $target = $change->getRedirectUrl();
+        self::assertSame('/treatments', parse_url($target, PHP_URL_PATH));
+        self::assertMatchesRegularExpression('/^retry=[0-9a-f]{32}$/D', (string)parse_url($target, PHP_URL_QUERY));
+        $next = 'treatments?' . parse_url($target, PHP_URL_QUERY);
+        self::assertNotSame($requests[0], $next);
+        $render($next, $patients[0], $patients[1], 'ar');
+        self::assertSame(0, $this->db->table('treatments')->where('clinic_id', $this->clinic)->countAllResults());
+    }
+
+    private function treatmentForm(): array
+    {
+        foreach (['view','create','edit'] as $action) {
+            $this->grantPermission('treatments', $action);
+        }
+        $this->login('en');
+        return [
+            'patient_id'=>(string)$this->patient, 'treating_user_id'=>(string)$this->providers[0],
+            'original_treating_user_id'=>(string)$this->providers[0], 'treatment_type'=>'comprehensive_oral_evaluation',
+            'start_date'=>date('Y-m-d'), 'estimated_duration'=>'30',
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['examination', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['examination', true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['treatment', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['treatment', true])]
+    public function testRejectedEditCannotUndoAnotherOperatorsDoctorCorrection(string $kind, bool $duringRecovery): void
+    {
+        [$original, $corrected, $proposed] = array_map('strval', $this->providers);
+        $field = $kind === 'treatment' ? 'description' : 'chief_complaint';
+        $column = $kind === 'treatment' ? 'treatment_description' : $field;
+        $form = $kind === 'treatment' ? $this->treatmentForm() : [
+            'patient_id'=>(string)$this->patient, 'examination_type'=>'initial', 'examination_date'=>date('Y-m-d'),
+            'treating_user_id'=>$original, 'original_treating_user_id'=>$original,
+        ];
+        $form += [$field=>'Original clinical entry', 'original_patient_id'=>$form['patient_id']];
+        $this->postWithCsrf("$kind/store", $form)->assertRedirect();
+        $read = fn() => $this->db->table($kind.'s')->where('clinic_id', $this->clinic)->get()->getRowArray();
+        $row = $read();
+        self::assertSame($original, (string)$row['treating_user_id']);
+        $id = (int)$row['id'];
+        $path = "$kind/$id";
+        $other = $this->newUser('Second operator');
+        $this->membership($other, $this->clinic, $this->role);
+        $correct = function () use ($other, $path, $form, $corrected, $read): void {
+            // Keep the first operator's pending retry in their own session.
+            $first = $_SESSION;
+            try {
+                $_SESSION = [];
+                $this->login();
+                session()->set(['user_id'=>$other, 'identity'=>$this->db->table('users')->where('id', $other)->get()->getRow('email')]);
+                service('validation')->reset();
+                $this->postWithCsrf("$path/update", ['treating_user_id'=>$corrected] + $form)->assertRedirect();
+                self::assertSame($corrected, (string)$read()['treating_user_id']);
+            } finally {
+                $_SESSION = $first;
+                service('validation')->reset();
+                service('superglobals')->setGlobalArray('post', []);
+            }
+        };
+        if (!$duringRecovery) $correct();
+
+        // First operator either submitted stale A, or proposed C while A was still current.
+        $failed = [$field=>'Short', 'treating_user_id'=>$duringRecovery ? $proposed : $original] + $form;
+        $page = $this->postWithCsrf("$path/update", $failed);
+        service('superglobals')->setGlobalArray('post', []);
+        if ($kind === 'examination') {
+            $page->assertRedirect();
+            $page = $this->withSession()->get("$path/edit?".parse_url($page->getRedirectUrl(), PHP_URL_QUERY));
+        }
+        $controls = static function ($page, string $locale, string $expected, string $selection, bool $warning) use ($kind, $field): array {
+            $page->assertOK();
+            $doc = new \DOMDocument();
+            $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+            $dom = new \DOMXPath($doc);
+            $form = "//form[@id='$kind-form']";
+            self::assertSame($locale, $dom->evaluate('string(/html/@lang)'));
+            self::assertSame('Short', $dom->evaluate("string($form//textarea[@name='$field'])"));
+            $hidden = $dom->evaluate("string($form//input[@name='original_treating_user_id']/@value)");
+            $visible = $dom->evaluate("string($form//select[@name='treating_user_id']/option[@selected]/@value)");
+            self::assertSame([$expected, $selection], [$hidden, $visible]);
+            $warningText = $dom->evaluate('normalize-space(//*[@role="alert"])');
+            self::assertSame($warning, str_contains($warningText, lang('DoctorScheduleSettings.changedDoctor', [], $locale)),
+                $locale . ' [' . mb_substr($warningText, 0, 240) . ']');
+            return [$dom->evaluate('string(//a[@class="language-switch"]/@href)'), $hidden, $visible];
+        };
+        [$switch] = $controls($page, 'en', $duringRecovery ? $original : $corrected,
+            $duringRecovery ? $proposed : $corrected, !$duringRecovery);
+        if ($duringRecovery) $correct();
+        $before = $read();
+        self::assertSame($form[$field], $before[$column]);
+        $redirect = $this->withSession()->withHeaders([])->get('language/switch/ar?'.parse_url($switch, PHP_URL_QUERY));
+        $redirect->assertRedirect();
+        $url = $redirect->getRedirectUrl();
+        self::assertSame("/$path/edit", parse_url($url, PHP_URL_PATH));
+        $restored = $this->withSession()->get("$path/edit?".parse_url($url, PHP_URL_QUERY));
+        [, $hidden, $visible] = $controls($restored, 'ar', $corrected, $corrected, true);
+
+        // Repair only the rejected text and resubmit the doctor fields as rendered.
+        service('validation')->reset();
+        $this->postWithCsrf("$path/update", [
+            $field=>'Repaired clinical entry', 'original_treating_user_id'=>$hidden, 'treating_user_id'=>$visible,
+        ] + $form)->assertRedirect();
+        $saved = $read();
+        self::assertSame('Repaired clinical entry', $saved[$column]);
+        self::assertSame($corrected, (string)$saved['treating_user_id']);
+        self::assertSame($before['treating_name_snapshot'], $saved['treating_name_snapshot']);
+        self::assertSame($this->actor, (int)$saved['created_by']);
+        $changes = $this->db->table('activity_logs')->where([
+            'clinic_id'=>$this->clinic, 'entity_type'=>$kind, 'entity_id'=>$id, 'action'=>'update',
+        ])->like('description', 'Treating doctor #', 'after')->get()->getResultArray();
+        self::assertSame([$other], array_map('intval', array_column($changes, 'user_id')));
+        if ($kind === 'treatment') {
+            $procedure = $this->db->table('clinical_procedures')->where(['clinic_id'=>$this->clinic, 'treatment_id'=>$id])->get()->getRowArray();
+            self::assertSame($corrected, (string)$procedure['provider_user_id']);
+        }
+    }
+
+    public function testRejectedTreatmentEditStaysOnItsOwnRecord(): void
+    {
+        $form = $this->treatmentForm();
+        $rows = fn() => $this->db->table('treatments')->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
+        foreach (['First procedure', 'Second procedure'] as $name) {
+            service('validation')->reset();
+            $this->postWithCsrf('treatment/store', $form + ['description'=>$name])->assertRedirect();
+        }
+        $before = $rows();
+        self::assertCount(2, $before);
+        [$a, $b] = array_column($before, 'id');
+        $other = "treatment/$b/edit";
+        $this->withSession()->get($other)->assertOK();
+        session()->set('_ci_previous_url', base_url($other));
+        $attempt = ['description'=>'Rejected edit from first tab', 'usage_enabled'=>'1'] + $form;
+        $failure = $this->postWithCsrf("treatment/$a/update", $attempt);
+        $failure->assertRedirect();
+        self::assertSame($before, $rows());
+        $url = $failure->getRedirectUrl();
+        self::assertSame("/treatment/$a/edit", parse_url($url, PHP_URL_PATH));
+        self::assertMatchesRegularExpression('/^retry=[a-f0-9]{32}$/D', (string) parse_url($url, PHP_URL_QUERY));
+        service('superglobals')->setGlobalArray('post', []);
+        $another = $this->withSession()->get($other);
+        $another->assertOK();
+        self::assertStringNotContainsString($attempt['description'], $another->getBody());
+        $page = $this->withSession()->get("treatment/$a/edit?".parse_url($url, PHP_URL_QUERY));
+        $page->assertOK();
+        $html = $page->getBody();
+        self::assertStringContainsString(base_url("treatment/$a/update"), $html);
+        self::assertStringContainsString($attempt['description'], $html);
+        self::assertStringContainsString('Usage date is required', $html);
+        self::assertStringNotContainsString($before[1]['treatment_description'], $html);
+        unset($attempt['usage_enabled']);
+        service('validation')->reset();
+        $this->postWithCsrf("treatment/$a/update", $attempt)->assertRedirect();
+        self::assertSame($attempt['description'], $rows()[0]['treatment_description']);
+        self::assertSame($before[1], $rows()[1]);
+    }
+
+    public function testFullTreatmentValidationSurvivesLanguageSwitch(): void
+    {
+        $form = $this->treatmentForm();
+        $failure = $this->postWithCsrf('treatment/store', ['description'=>'brief'] + $form);
+        $failure->assertOK();
+        $doc = new \DOMDocument();
+        $doc->loadHTML($failure->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+        $language = (new \DOMXPath($doc))->evaluate('string(//a[@class="language-switch"]/@href)');
+        $switch = $this->withSession()->get('language/switch/ar?'.parse_url($language, PHP_URL_QUERY));
+        $switch->assertRedirect();
+        $url = $switch->getRedirectUrl();
+        self::assertSame('/treatment/create', parse_url($url, PHP_URL_PATH));
+        self::assertMatchesRegularExpression('/^retry=[a-f0-9]{32}$/D', (string)parse_url($url, PHP_URL_QUERY));
+        $restored = $this->withSession()->get('treatment/create?'.parse_url($url, PHP_URL_QUERY));
+        $restored->assertOK();
+        self::assertStringContainsString('lang="ar"', $restored->getBody());
+        self::assertStringContainsString('>brief</textarea>', $restored->getBody());
+        self::assertStringContainsString('href="#description"', $restored->getBody());
+        self::assertSame(0, $this->db->table('treatments')->where('clinic_id',$this->clinic)->countAllResults());
+    }
+
+    public function testTreatmentRejectionReasonReachesRegistry(): void
+    {
+        $form = $this->treatmentForm();
+        $failed = $this->postWithCsrf('treatment/store', $form + [
+            'description'=>'Treatment registration', 'source_provider_user_id'=>(string)$this->providers[0],
+        ]);
+        $failed->assertRedirect();
+        self::assertSame('/treatment', parse_url($failed->getRedirectUrl(), PHP_URL_PATH));
+        $result = $this->withSession()->get('treatment');
+        $result->assertOK();
+        self::assertStringContainsString(esc(lang('DoctorScheduleSettings.changedVisit')), $result->getBody());
+    }
+
+    public function testTreatmentAttributionRetryKeepsTheOriginalEncounter(): void
+    {
+        $this->grantPermission('treatments', 'create');
+        $this->grantPermission('treatments', 'view');
+        $this->login();
+        $visit = $this->createAppointment('in_chair');
+        $exam = $this->createExamination(['appointment_id' => $visit]);
+        $otherVisit = $this->createAppointment();
+        $otherExam = $this->createExamination(['appointment_id' => $otherVisit]);
+        $doctor = (string) $this->providers[0];
+        $origin = "appointment/$visit";
+        $form = [
+            'patient_id' => (string) $this->patient, 'examination_id' => (string) $exam,
+            'appointment_id' => (string) $visit, 'return_to' => $origin,
+            'source_provider_user_id' => $doctor, 'source_schedule_revision' => '0',
+            'treating_user_id' => $doctor, 'treatment_type' => 'comprehensive_oral_evaluation',
+            'description' => 'Synthetic encounter draft', 'start_date' => date('Y-m-d'), 'estimated_duration' => '1',
+            'procedure_intent' => 'start_now',
+        ];
+
+        foreach ([
+            ['treating_user_id' => (string) $this->actor],
+            ['source_schedule_revision' => '1', 'treating_user_id' => (string) $this->providers[1]],
+        ] as $invalid) {
+            $rejected = $this->postWithCsrf('treatment/store', $invalid + $form);
+            $rejected->assertRedirect();
+            $location = $rejected->getRedirectUrl();
+            self::assertSame('/treatment/create', parse_url($location, PHP_URL_PATH));
+            self::assertStringNotContainsString('description', $location);
+            self::assertSame(0, $this->db->transDepth);
+            foreach (['treatments', 'clinical_procedures', 'clinical_charge_lines'] as $table) {
+                self::assertSame(0, $this->db->table($table)->where('clinic_id', $this->clinic)->countAllResults(), $table);
+            }
+
+            // Preserve CI's temporary session keys between requests, including the intervening tab.
+            $other = $this->withSession()->get("treatment/create?examination_id=$otherExam");
+            $other->assertOK();
+            self::assertStringNotContainsString($form['description'], $other->getBody());
+            self::assertStringContainsString('name="appointment_id" value="' . $otherVisit . '"', $other->getBody());
+            $retry = $this->withSession()->get('treatment/create?' . parse_url($location, PHP_URL_QUERY));
+            $retry->assertOK();
+            $doc = new \DOMDocument();
+            $doc->loadHTML($retry->getBody(), LIBXML_NOERROR | LIBXML_NONET);
+            $xpath = new \DOMXPath($doc);
+            $root = '//form[@id="treatment-form"]';
+            foreach (['appointment_id', 'examination_id', 'source_provider_user_id', 'source_schedule_revision', 'return_to'] as $field) {
+                $form[$field] = $xpath->evaluate("string($root//input[@name='$field']/@value)");
+            }
+            $form['patient_id'] = $xpath->evaluate("string($root//select[@name='patient_id']/option[@selected]/@value)");
+            self::assertSame((string) $this->patient, $form['patient_id']);
+            self::assertSame((string) $visit, $form['appointment_id']);
+            self::assertSame((string) $exam, $form['examination_id']);
+            self::assertSame($origin, $form['return_to']);
+            self::assertSame('0', $form['source_schedule_revision']);
+            self::assertSame($doctor, $form['source_provider_user_id']);
+            self::assertSame($form['description'], $xpath->evaluate("string($root//textarea[@name='description'])"));
+            $form['procedure_intent'] = $xpath->evaluate("string($root//input[@name='procedure_intent' and @checked]/@value)");
+            self::assertSame('start_now', $form['procedure_intent']);
+            if (isset($invalid['source_schedule_revision'])) {
+                self::assertSame($doctor, $xpath->evaluate("string($root//select[@name='treating_user_id']/option[@selected]/@value)"));
+            }
+        }
+
+        $saved = $this->postWithCsrf('treatment/store', $form);
+        $saved->assertRedirectTo(base_url($origin));
+        $procedures = $this->db->table('clinical_procedures')->where('clinic_id', $this->clinic)->get()->getResultArray();
+        self::assertCount(1, $procedures);
+        self::assertSame($visit, (int) $procedures[0]['appointment_id']);
+        self::assertSame($exam, (int) $procedures[0]['examination_id']);
+        self::assertSame($this->patient, (int) $procedures[0]['patient_id']);
+        self::assertSame((int) $doctor, (int) $procedures[0]['provider_user_id']);
+        self::assertSame('in_progress', $procedures[0]['status']);
     }
 }

@@ -4584,7 +4584,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $db->table('patients')->insert(['clinic_id'=>$this->clinic,'patient_id'=>$this->prefix.'2','first_name'=>'Second',
             'last_name'=>'Patient','gender'=>'other','status'=>'active','created_by'=>$this->actor]);
         $second = (int) $db->insertID();
-        $post = ['patient_id'=>$second,'treatment_type'=>'comprehensive_oral_evaluation',
+        $post = ['patient_id'=>$second,'original_patient_id'=>(string) $this->patient,'treatment_type'=>'comprehensive_oral_evaluation',
             'description'=>'Synthetic reassignment','start_date'=>date('Y-m-d'),'estimated_duration'=>30];
         [$invoice] = $this->siblingPayouts();
         $billed = $this->legacyTreatment();
@@ -4607,8 +4607,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertCount(2, $before['finances']);
         foreach ($protected as $id) {
             foreach ([[],['charge_enabled'=>'0'],['charge_enabled'=>'1','charge_quantity'=>'1','charge_unit_price'=>'20','charge_currency'=>'ILS']] as $controls) {
-                $this->postFinance("/treatment/$id/update", $post+$controls)->assertRedirect();
-                self::assertSame(lang('Treatment.patientLinked'), session()->getFlashdata('error'));
+                $rejected = $this->postFinance("/treatment/$id/update", $post+$controls);
+                $rejected->assertRedirect();
+                $location = $rejected->response()->getHeaderLine('Location');
+                self::assertSame("/treatment/$id/edit", parse_url($location, PHP_URL_PATH));
+                $query = (string) parse_url($location, PHP_URL_QUERY);
+                self::assertMatchesRegularExpression('/^retry=[a-f0-9]{32}$/D', $query);
+                $retry = $this->withSession()->get("treatment/$id/edit?" . $query);
+                $retry->assertOK();
+                $retry->assertSee(lang('Treatment.patientLinked'));
                 self::assertSame($before, $this->stockEvidence($probe));
             }
         }

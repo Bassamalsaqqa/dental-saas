@@ -816,7 +816,10 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'Ø
   const sizes = execFileSync('php', [path.join(root, 'app/Views/components/page_sizes.php')], { encoding: 'utf8' });
   assert.equal((sizes.match(/selected/g) || []).length, 1);
   assert.match(sizes, /value="100" selected/);
-  for (const view of ['patient/index', 'examination/index', 'treatment/index', 'prescription/index', 'components/studio_money_table']) {
+  for (const view of ['examination/index', 'treatment/index']) {
+    assert.ok(fs.readFileSync(path.join(root, 'app/Views', view + '.php'), 'utf8').includes('components/studio_clinical_registry.php'), view);
+  }
+  for (const view of ['patient/index', 'components/studio_clinical_registry', 'prescription/index', 'components/studio_money_table']) {
     assert.ok(fs.readFileSync(path.join(root, 'app/Views', view + '.php'), 'utf8').includes('components/page_sizes'), view);
   }
 }

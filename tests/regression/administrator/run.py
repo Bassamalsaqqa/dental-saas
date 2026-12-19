@@ -206,7 +206,7 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', 'tests/unit/PhaseBConcurrencyTest.php']
     elif sys.argv[1:] == ['--workflows']:
-        suites = ('ClinicalHandoffWorkflowHttp', 'ClinicalProcedureLifecycleService',
+        suites = ('ClinicalHandoffWorkflowHttp', 'PrescriptionWorkflow', 'ClinicalProcedureLifecycleService',
                   'ClinicalDocumentationQueueService', 'AcceptedTreatmentQueueService',
                   'AppointmentCheckoutService', 'AppointmentReschedulabilityPolicy', 'InventoryMovementLedger', 'ReportPaging',
                   'Issue29PostCommitAndSlotAdvice', 'AppointmentScheduleAmendmentSql',
@@ -248,6 +248,9 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
             cases = (
                 'testHistoricalRateFirstExpensePaymentOnEditAndReplay',
                 'testLinkedRefundVoidAndClosePreserveBookedReceiptProofAndReplay',
+                'testProviderCutsPaymentAndHistoryUseRegisteredWriters',
+                'testWebPrecisionIsCheckedAfterExactPaymentReplay',
+                'testLegacyTreatmentPatientFollowsBilledAndUsageEvidence',
                 'testLedgerAndSupplierUseIndependentBookedUnits',
                 'testSupplierDirectoryAndDetailUseTheSamePostedBalancesAsStatements',
                 'testStrictClinicalSelectionsBeforeInvoiceFallback',

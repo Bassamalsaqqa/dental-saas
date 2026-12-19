@@ -2,6 +2,8 @@
 
 namespace App\Controllers;
 
+use App\Libraries\ClinicalFormRetry;
+use App\Services\ClinicSchedulingSettings;
 use App\Models\ExaminationModel;
 use App\Models\PatientModel;
 use App\Models\OdontogramModel;
@@ -51,14 +53,22 @@ class Examination extends BaseController
     public function index()
     {
         $clinicId = (int) session()->get('active_clinic_id');
+        $canCreate = has_permission('examinations', 'create');
+        $retry = $canCreate ? ClinicalFormRetry::take(session(), 'examinations', $this->request->getGet('retry')) : null;
+        $patient = $retry && $retry['patient_id']
+            ? $this->patientModel->where('clinic_id', $clinicId)->find($retry['patient_id']) : null;
+        if ($retry && $retry['patient_id'] && !$patient) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
+        }
         $documentationFilter = (string) $this->request->getGet('documentation');
         if (!in_array($documentationFilter, ['', 'ready_to_sign', 'overdue_draft', 'signed'], true)) {
             $documentationFilter = '';
         }
         $data = [
-            'treatingDoctors' => has_permission('examinations', 'create')
-                    ? (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId) : [],
-                'title' => 'Examination Management',
+            'treatingDoctors' => $canCreate ? $this->availableDoctors($clinicId) : [],
+            'patients' => $patient ? [$patient] : [],
+            'languageRetry' => $retry['languageRetry'] ?? null,
+            'title' => 'Examination Management',
             'loadSelect2' => true,
             'documentation_filter' => $documentationFilter,
             'documentation_queue' => $clinicId > 0
@@ -66,7 +76,17 @@ class Examination extends BaseController
                 : ['ready_to_sign_count' => 0, 'overdue_draft_count' => 0],
         ];
 
-        return $this->view('examination/index', $data);
+        return ClinicalFormRetry::render(session(), $retry, fn() => $this->view('examination/index', $data));
+    }
+
+    private function availableDoctors(int $clinic): ?array
+    {
+        try {
+            return (new \App\Services\ProviderDirectoryService($this->db))->listForClinic($clinic);
+        } catch (\Exception $e) {
+            log_message('error', 'EXAMINATION_DOCTOR_LIST_FAILED');
+            return null;
+        }
     }
 
     public function create()
@@ -76,9 +96,11 @@ class Examination extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic to create an examination.');
         }
 
-        $patientId = $this->request->getGet('patient_id');
+        $retry = ClinicalFormRetry::take(session(), 'examination/create', $this->request->getGet('retry'));
+        $context = $retry ?? $this->request->getGet();
+        $patientId = $context['patient_id'] ?? null;
         $selectedPatient = null;
-        
+
         if ($patientId) {
             $selectedPatient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
             if (!$selectedPatient) {
@@ -87,14 +109,23 @@ class Examination extends BaseController
         }
 
         try {
-            $appointmentContext = $selectedPatient
-                ? $this->appointmentContextService->resolve((int) $clinicId, (int) $selectedPatient['id'], $this->request->getGet('appointment_id'))
-                : null;
+            $appointmentContext = $this->appointmentContextService->resolve(
+                (int) $clinicId, (int) ($selectedPatient['id'] ?? 0), $context['appointment_id'] ?? null
+            );
+            if ($retry && $appointmentContext && (
+                (string) ($retry['source_provider_user_id'] ?? '') !== (string) (int) ($appointmentContext['provider_user_id'] ?? 0)
+                || (string) ($retry['source_schedule_revision'] ?? '') !== (string) ($appointmentContext['schedule_revision'] ?? '')
+            )) {
+                unset($retry['draft']['treating_user_id']);
+                $retry['errors']['treating_user_id'] = lang('DoctorScheduleSettings.changedVisit');
+            }
         } catch (DomainException $e) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException($e->getMessage());
         }
 
-        $returnTo = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard']);
+        $returnTo = $retry
+            ? $this->resolveCreateReturnTo((int) $patientId, $context['return_to'] ?? null)
+            : $this->sanitizeInternalReturnTo($context['return_to'] ?? null, ['patient', 'patients', 'examination', 'examinations', 'dashboard']);
         if (!$returnTo && !empty($selectedPatient['id'])) {
             $returnTo = 'patient/' . (int) $selectedPatient['id'];
         }
@@ -104,7 +135,8 @@ class Examination extends BaseController
             'patients' => $selectedPatient ? [$selectedPatient] : [], // S4-02f: No bulk preload
             'selected_patient_id' => $patientId,
             'selected_patient' => $selectedPatient,
-            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
+            'treatingDoctors' => $this->availableDoctors((int) $clinicId),
+            'languageRetry' => $retry['languageRetry'] ?? null,
             'visit' => $appointmentContext ?? null,
             'selected_appointment_id' => $appointmentContext['id'] ?? null,
             'validation' => \Config\Services::validation(),
@@ -112,12 +144,39 @@ class Examination extends BaseController
             'return_to' => $returnTo
         ];
 
-        return $this->view('examination/create', $data);
+        return ClinicalFormRetry::render(session(), $retry, fn() => $this->view('examination/create', $data));
     }
 
     public function store()
     {
         return $this->saveNewExamination();
+    }
+
+    private function retryNewExamination(?int $copyFrom, array $errors = [], ?string $error = null)
+    {
+        $post = $this->request->getPost();
+        $draft = array_filter(array_intersect_key($post, array_flip([
+            'examination_date', 'examination_type', 'chief_complaint', 'history_of_present_illness',
+            'dental_history', 'clinical_findings', 'diagnosis', 'prognosis', 'recommendations', 'examination_notes',
+            'treating_user_id', 'health_update_medical_changes', 'health_update_medication_changes',
+            'health_update_allergies_reactions', 'health_update_pregnancy', 'health_update_current_symptoms',
+            'health_update_details',
+        ])), 'is_scalar');
+        $patient = ClinicSchedulingSettings::positiveInt($post['patient_id'] ?? null);
+        $appointment = $post['appointment_id'] ?? '';
+        $path = $copyFrom ? "examination/$copyFrom/duplicate" : 'examination/create';
+        if (!$copyFrom && $appointment === '' && ($post['source_modal'] ?? '') === 'examination_quick_create') {
+            $draft['source_modal'] = 'examination_quick_create';
+            $path = 'examinations';
+        }
+        $token = ClinicalFormRetry::issue(session(), $path, [
+            'patient_id'=>$patient, 'appointment_id'=>$appointment,
+            'source_provider_user_id'=>$post['source_provider_user_id'] ?? null,
+            'source_schedule_revision'=>$post['source_schedule_revision'] ?? null,
+            'return_to'=>is_string($post['return_to'] ?? null) ? $post['return_to'] : null,
+            'draft'=>$draft, 'errors'=>$errors, 'error'=>$error,
+        ]);
+        return redirect()->to(base_url($path . '?retry=' . $token));
     }
 
     private function saveNewExamination(?int $copyFrom = null)
@@ -136,7 +195,7 @@ class Examination extends BaseController
         ];
 
         if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+            return $this->retryNewExamination($copyFrom, $this->validator->getErrors());
         }
 
         // Get examination date (database field is date, not datetime)
@@ -152,7 +211,7 @@ class Examination extends BaseController
                 $this->request->getPost('appointment_id')
             );
         } catch (DomainException $e) {
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
+            return $this->retryNewExamination($copyFrom, [], $e->getMessage());
         }
 
         $health = self::medicalHistoryPatch([], $this->request->getPost());
@@ -194,7 +253,7 @@ class Examination extends BaseController
                 }
             );
         } catch (\DomainException $e) {
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
+            return $this->retryNewExamination($copyFrom, [], $e->getMessage());
         }
         if ($examinationId = $inserted) {
             if ($this->request->getPost('after_save') === 'odontogram') {
@@ -228,7 +287,7 @@ class Examination extends BaseController
             $flashError = $safeErrors !== []
                 ? 'Failed to create examination: ' . implode(', ', $safeErrors)
                 : lang('Examination.create_failed');
-            return redirect()->back()->withInput()->with('error', $flashError);
+            return $this->retryNewExamination($copyFrom, [], $flashError);
         }
     }
 
@@ -391,18 +450,15 @@ class Examination extends BaseController
                 ->with('error', lang('Examination.signed_note_edit_blocked'));
         }
 
-        $key = 'exam_retry_' . (int) $clinicId . '_' . (int) $id;
-        $draft = session()->getTempdata($key);
-        $retry = is_array($draft) && $this->request->getGet('retry') === $draft['ref']
-            && $draft['user'] === (int) session('user_id')
-            && $draft['patient'] === (int) $examination['patient_id'];
-        if ($retry) {
-            session()->removeTempdata($key);
+        $path = 'examination/' . (int) $id . '/edit';
+        $retry = ClinicalFormRetry::take(session(), $path, $this->request->getGet('retry'), doctorRecord: $examination);
+        if ($retry && $retry['record_patient_id'] !== (int) $examination['patient_id']) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException('Examination not found');
         }
 
-        $fields = $retry ? $draft['fields'] : [];
+        $fields = $retry['draft'] ?? [];
         $historyLocked = ExaminationNoteGovernanceService::hasHealthHistory($examination);
-        $selectedId = (int) ($fields['patient_id'] ?? $examination['patient_id']);
+        $selectedId = ClinicSchedulingSettings::positiveInt($fields['patient_id'] ?? $examination['patient_id']);
         $patient = null;
         if ($selectedId !== (int) $examination['patient_id']) {
             // Revalidate the alternate picker selection before showing any draft with it.
@@ -414,6 +470,7 @@ class Examination extends BaseController
             }
         }
         $patient ??= $this->patientModel->where('clinic_id', $clinicId)->find($examination['patient_id']);
+        $returnTo = $retry ? $retry['return_to'] : $this->request->getGet('return_to');
 
         $data = [
             'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
@@ -421,18 +478,23 @@ class Examination extends BaseController
             'title' => 'Edit Examination - ' . ($examination['examination_id'] ?? $examination['id']),
             'examination' => $examination,
             'editDraft' => $fields,
-            'editErrors' => $retry ? $draft['errors'] : [],
+            'editErrors' => $retry['errors'] ?? [],
+            'languageRetryPath' => $path,
+            'languageRetry' => $retry['languageRetry'] ?? null,
             'historyPatientLocked' => $historyLocked,
             'patients' => $patient ? [$patient] : [], // Only emit current patient
             'selected_patient_id' => $patient['id'] ?? null,
             'selected_patient' => $patient,
             'validation' => \Config\Services::validation(),
             'loadSelect2' => true,
-            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'examinations')
-                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
+            'return_to' => \App\Services\DoctorWorkspace::returnTarget($returnTo, 'examinations')
+                ?? $this->sanitizeInternalReturnTo($returnTo, ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
         ];
 
-        return $this->view('examination/edit', $data);
+        if ($retry) {
+            $retry['draft'] = $fields;
+        }
+        return ClinicalFormRetry::render(session(), $retry, fn() => $this->view('examination/edit', $data));
     }
 
     // Historical text has no provenance marker. Even an exact match with an
@@ -483,14 +545,15 @@ class Examination extends BaseController
             return redirect()->to(base_url('examination/' . (int) $id))
                 ->with('error', lang('Examination.signed_note_edit_blocked'));
         }
+        ClinicalFormRetry::checkPatient($examination, $this->request->getPost());
 
         $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'examinations')
             ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard']);
-        $editUrl = base_url('examination/' . (int) $id . '/edit');
+        $path = 'examination/' . (int) $id . '/edit';
         $query = $returnTo ? ['return_to' => $returnTo] : [];
         $patientChanged = (int) $this->request->getPost('patient_id') !== (int) $examination['patient_id'];
         if ($patientChanged && (ExaminationNoteGovernanceService::hasHealthHistory($examination) || !empty($examination['appointment_id']))) {
-            return redirect()->to($editUrl . ($query ? '?' . http_build_query($query) : ''))
+            return redirect()->to(base_url($path) . ($query ? '?' . http_build_query($query) : ''))
                 ->with('error', lang(!empty($examination['appointment_id']) ? 'DoctorScheduleSettings.linkedPatient' : 'Examination.history_patient_locked'));
         }
 
@@ -502,18 +565,19 @@ class Examination extends BaseController
         ];
 
         // The session's previous URL and old input can belong to another open note.
-        $retry = function (array $errors = []) use ($clinicId, $id, $examination, $editUrl, $query) {
-            // Keep one short-lived retry per note. An unrelated tab must neither consume nor display it.
-            $query['retry'] = bin2hex(random_bytes(12));
-            $fields = array_intersect_key($this->request->getPost(), $examination);
-            session()->setTempdata('exam_retry_' . (int) $clinicId . '_' . (int) $id, [
-                'ref' => $query['retry'],
-                'user' => (int) session('user_id'),
-                'patient' => (int) $examination['patient_id'],
-                'fields' => array_filter($fields, 'is_scalar'),
+        $retry = function (array $errors = [], ?string $error = null) use ($path, $examination, $returnTo, $query) {
+            $input = $this->request->getPost();
+            $fields = array_intersect_key($input, $examination);
+            $draft = ClinicalFormRetry::doctorRetry($examination, $input, [
+                'record_patient_id' => (int) $examination['patient_id'],
+                'return_to' => $returnTo,
+                'draft' => array_filter($fields, 'is_scalar'),
                 'errors' => $errors,
-            ], 180);
-            return redirect()->to($editUrl . ($query ? '?' . http_build_query($query) : ''));
+                'error' => $error,
+            ]);
+            $query['retry'] = ClinicalFormRetry::issue(session(), $path, $draft);
+            $response = redirect()->to(base_url($path) . '?' . http_build_query($query));
+            return $error === null ? $response : $response->with('error', $error);
         };
         if (!$this->validate($rules)) {
             return $retry($this->validator->getErrors());
@@ -569,7 +633,7 @@ class Examination extends BaseController
             log_message('error', 'Examination update could not be confirmed: event=EXAM_UPDATE_UNCONFIRMED id={id} exception={exception}', [
                 'id' => (int) $id, 'exception' => get_class($e),
             ]);
-            return $retry()->with('error', lang('Examination.update_not_confirmed'));
+            return $retry(error: lang('Examination.update_not_confirmed'));
         }
         // Best-effort follow-up is explicitly post-commit; failure cannot undo a saved note.
         if ($newlyCompleted) {
@@ -582,7 +646,7 @@ class Examination extends BaseController
             }
         }
 
-        session()->removeTempdata('exam_retry_' . (int) $clinicId . '_' . (int) $id);
+        ClinicalFormRetry::discard(session(), $path);
         if ($this->request->getPost('after_save') === 'odontogram') {
             return $this->redirectAfterWorkflow(
                 'odontogram/' . (int) $examinationData['patient_id'] . '?examination_id=' . $id . '&return_to=examination/' . $id,
@@ -1124,21 +1188,28 @@ class Examination extends BaseController
         if ($this->request->is('get')) {
             $token = session($key) ?? bin2hex(random_bytes(24));
             session()->set($key, $token);
-            return $this->view('examination/create', [
+            $retry = ClinicalFormRetry::take(session(), 'examination/' . (int) $id . '/duplicate', $this->request->getGet('retry'));
+            if ($retry && $retry['patient_id'] !== (int) $patient['id']) {
+                throw new \CodeIgniter\Exceptions\PageNotFoundException();
+            }
+            $origin = $retry ? $retry['return_to'] : $this->request->getGet('return_to');
+            $data = [
+                'languageRetry' => $retry['languageRetry'] ?? null,
                 'title' => lang('Studio.copyExam'),
                 'copyToken' => $token,
-                'freshCopy' => old('copy_source') !== (string) $id,
+                'freshCopy' => !$retry,
                 'copySource' => (int) $id,
                 'copyDefaults' => array_intersect_key($source, array_flip([
                     'examination_type', 'chief_complaint', 'dental_history', 'clinical_findings',
                     'diagnosis', 'examination_notes', 'history_of_present_illness', 'prognosis', 'recommendations',
                 ])),
                 'selected_patient' => $patient,
-                'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic($clinic),
+                'treatingDoctors' => $this->availableDoctors($clinic),
                 'copyBack' => 'examination/' . (int) $id,
-                'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'examinations')
-                    ?? $this->resolveCreateReturnTo((int) $patient['id'], $this->request->getGet('return_to')),
-            ]);
+                'return_to' => \App\Services\DoctorWorkspace::returnTarget($origin, 'examinations')
+                    ?? $this->resolveCreateReturnTo((int) $patient['id'], $origin),
+            ];
+            return ClinicalFormRetry::render(session(), $retry, fn() => $this->view('examination/create', $data));
         }
         if (!$this->isSameOriginPost() || !is_string(session($key))
             || session($key) !== $this->request->getPost('copy_token')

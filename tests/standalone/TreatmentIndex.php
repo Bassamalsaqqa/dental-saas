@@ -47,6 +47,7 @@ namespace {
     require APPPATH.'Services/ClinicSchedulingSettings.php';
     require APPPATH.'Services/DoctorWorkspace.php';
     require APPPATH.'Services/TreatmentStock.php';
+    require APPPATH.'Libraries/ClinicalFormRetry.php';
     require APPPATH.'Controllers/Treatment.php';
 
     function recordRead($key, $id) {
@@ -56,7 +57,7 @@ namespace {
     class IndexFixture extends App\Controllers\Treatment {
         public array $data, $filters = [], $fields = [];
         public function __construct() { $this->request = $this->inventoryModel = $this->treatmentModel = $this; }
-        public function getGet($key) { return ['search'=>'Demo','status'=>'active','type'=>'filling'][$key]; }
+        public function getGet($key) { return ['search'=>'Demo','status'=>'active','type'=>'filling'][$key] ?? null; }
         public function getTreatmentStatsByClinic($id) {
             recordRead('stats', $id);
             return ['total'=>31,'active'=>20,'completed'=>11];

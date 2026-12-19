@@ -50,6 +50,18 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
     <?php
     return (string) ob_get_clean();
 };
+$treatingDoctors = $treatingDoctors ?? [];
+$clinicalBody = static function (string $formId, string $kind, array $fields, bool $hasDraft, array $doctorData = [])
+    use ($patient, $treatingDoctors, $formWrap, $returnTo): string {
+    $doctor = view('components/treating_doctor', $doctorData + [
+        'doctors' => $treatingDoctors, 'visit' => null, 'existing' => null, 'prefix' => $kind . '_',
+        'setupPatient' => $patient, 'reviewDoctorDraft' => !$treatingDoctors && $hasDraft,
+    ]);
+    if (!$treatingDoctors && !$hasDraft) return $doctor;
+    $body = view($kind . '/partials/form_fields', $fields + ['reviewDoctorDraft' => !$treatingDoctors]);
+    if (!$treatingDoctors) return $doctor . '<fieldset disabled>' . $body . '</fieldset>';
+    return $formWrap($formId, base_url($kind . '/store'), $doctor . $body, $returnTo);
+};
 ?>
 
 <section class="patient-command-workspace">
@@ -100,12 +112,14 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
 <?php if ($v4Can('examinations', 'create')): ?>
     <?php
     $examFormId = 'patientExamDrawerForm';
-    $body = $formWrap($examFormId, base_url('examination/store'), view('components/treating_doctor', ['doctors'=>$treatingDoctors ?? [], 'visit'=>null, 'prefix'=>'examination_']).view('examination/partials/form_fields', [
+    $examDraft = old('chief_complaint', null, false) !== null
+        && in_array(old('patient_id', null, false), [$patientId, (string) $patientId], true);
+    $body = $clinicalBody($examFormId, 'examination', [
         'contextual' => true,
         'selected_patient' => $patient,
         'validation' => session()->getFlashdata('validation'),
         'is_rtl' => $isRtl,
-    ]), $returnTo);
+    ], $examDraft);
     ?>
     <?= view('components/app_drawer', [
         'id' => 'patientExamDrawer',
@@ -114,21 +128,30 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
         'tone' => 'bg-sky-600',
         'size' => 'form',
         'body' => $body,
-        'footer' => $footer('patientExamDrawer', lang('Examination.create_examination'), $fullUrl('examination/create'), $examFormId),
+        'footer' => $treatingDoctors ? $footer('patientExamDrawer', lang('Examination.create_examination'), $fullUrl('examination/create'), $examFormId) : '',
     ]) ?>
 <?php endif; ?>
 
 <?php if ($v4Can('appointments', 'create')): ?>
     <?php
     $appointmentFormId = 'patientAppointmentDrawerForm';
-    $body = $formWrap($appointmentFormId, base_url('appointment/store'), view('appointment/partials/form_fields', [
+    $bookingContext = $booking_context ?? \App\Services\ProviderDirectoryService::bookingContextForView((int) session('active_clinic_id'));
+    $canBookVisit = !empty($bookingContext['providers']) && !empty($bookingContext['rooms'])
+        && empty($bookingContext['unavailable']) && ($bookingContext['schema_ready'] ?? true);
+    $body = view('appointment/partials/form_fields', [
         'contextual' => true,
+        'booking_context' => $bookingContext,
+        'bookingReturn' => $returnTo,
         'selected_patient' => $patient,
         'chair_options' => $chairOptions,
         'clinic_today' => $clinic_today ?? null,
-        'requested_date' => $clinic_today ?? null,
+        'requested_date' => $requested_date ?? $clinic_today ?? null,
+        'requested_time' => $requested_time ?? null,
         'is_rtl' => $isRtl,
-    ]), $returnTo);
+    ]);
+    if ($canBookVisit) {
+        $body = $formWrap($appointmentFormId, base_url('appointment/store'), $body, $returnTo);
+    }
     ?>
     <?= view('components/app_drawer', [
         'id' => 'patientAppointmentDrawer',
@@ -137,14 +160,14 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
         'tone' => 'bg-emerald-600',
         'size' => 'form',
         'body' => $body,
-        'footer' => $footer('patientAppointmentDrawer', lang('UI.appointmentSchedule'), $fullUrl('appointment/create'), $appointmentFormId),
+        'footer' => $canBookVisit ? $footer('patientAppointmentDrawer', lang('UI.appointmentSchedule'), $fullUrl('appointment/create'), $appointmentFormId) : '',
     ]) ?>
 <?php endif; ?>
 
 <?php if ($v4Can('treatments', 'create')): ?>
     <?php
     $treatmentFormId = 'patientTreatmentDrawerForm';
-    $body = $formWrap($treatmentFormId, base_url('treatment/store'), view('components/treating_doctor', ['doctors'=>$treatingDoctors ?? [], 'visit'=>null, 'prefix'=>'treatment_', 'freshCopy'=>!isset($patient_treatment_draft['treating_user_id']), 'recoveredTreatingUserId'=>$patient_treatment_draft['treating_user_id'] ?? null]).view('treatment/partials/form_fields', [
+    $body = $clinicalBody($treatmentFormId, 'treatment', [
         'contextual' => true,
         'selected_patient' => $patient,
         'patients' => [$patient],
@@ -155,7 +178,10 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
         'validation' => null,
         'is_rtl' => $isRtl,
         'id_prefix' => 'patient_treatment_charge',
-    ]), $returnTo);
+    ], !empty($patient_treatment_draft), [
+        'freshCopy' => !isset($patient_treatment_draft['treating_user_id']),
+        'recoveredTreatingUserId' => $patient_treatment_draft['treating_user_id'] ?? null,
+    ]);
     ?>
     <?= view('components/app_drawer', [
         'id' => 'patientTreatmentDrawer',
@@ -164,7 +190,7 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
         'tone' => 'bg-purple-600',
         'size' => 'form',
         'body' => $body,
-        'footer' => $footer('patientTreatmentDrawer', lang('Treatment.create_treatment'), $fullUrl('treatment/create'), $treatmentFormId),
+        'footer' => $treatingDoctors ? $footer('patientTreatmentDrawer', lang('Treatment.create_treatment'), $fullUrl('treatment/create'), $treatmentFormId) : '',
     ]) ?>
 <?php endif; ?>
 

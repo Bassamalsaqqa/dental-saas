@@ -12,10 +12,19 @@ $showPatientPicker = empty($visit['id']) && empty($prescription['source_appointm
 <?php $back=workflow_cancel($editing?'prescription/'.(int)$prescription['id']:'prescriptions',$return_to??null);$errors=is_array(session('errors'))?session('errors'):[]; ?>
 <header class="page-title-row registration-heading"><h1><?= esc($tr($editing?'edit_prescription':'new_prescription')) ?></h1><a class="button secondary" href="<?= esc($back,'attr') ?>"><?= esc(lang('Studio.back')) ?></a></header>
 <?php if($errors||session('error')): ?><section class="form-notice form-notice--error" role="alert"><h2><?= esc(lang('Studio.checkFields')) ?></h2><?php if(session('error')): ?><p><?= esc(session('error')) ?></p><?php endif; ?><ul><?php foreach($errors as $message): ?><li><?= esc($message) ?></li><?php endforeach; ?></ul></section><?php endif; ?>
-<form class="studio-form" id="prescription-form" method="post" action="<?= base_url($editing?'prescription/'.(int)$prescription['id'].'/update':'prescription/store') ?>" data-unsaved-form><?= csrf_field() ?><?php if(!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>"><?php endif; ?>
+<?php $canSubmit = $editing || !empty($treatingDoctors); ?>
+<?php if ($canSubmit): ?>
+<form class="studio-form" id="prescription-form" method="post" action="<?= base_url($editing?'prescription/'.(int)$prescription['id'].'/update':'prescription/store') ?>" data-unsaved-form><?= csrf_field() ?>
+<?php else: ?><div class="studio-form"><?php endif ?>
+<?php if(!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>"><?php endif; ?>
 <?= view('prescription/partials/studio_form_fields',array_merge($this->getData(),['editing'=>$editing,'errors'=>$errors])) ?>
-<footer class="form-actions"><a class="button secondary" href="<?= esc($back,'attr') ?>" data-form-cancel><?= esc(lang('Studio.cancel')) ?></a><button class="button primary" type="submit"><?= esc($tr($editing?'update_prescription':'create_prescription')) ?></button></footer></form>
+<?php if ($canSubmit): ?>
+<footer class="form-actions task-actions">
+<button class="button primary" type="submit"><?= esc($tr($editing?'update_prescription':'create_prescription')) ?></button>
+<a class="button secondary" href="<?= esc($back,'attr') ?>" data-form-cancel><?= esc(lang('Studio.cancel')) ?></a>
+</footer></form>
 <?php require APPPATH . 'Views/components/form_discard_dialog.php'; ?>
+<?php else: ?></div><?php endif ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
 <?php if ($showPatientPicker): ?>

@@ -864,6 +864,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             'attachment_category_options' => $attachment_category_options ?? [],
             'patient_command_treatment_types' => $patient_command_treatment_types ?? [],
             'patient_command_chair_options' => $patient_command_chair_options ?? [],
+            'booking_context' => $booking_context ?? null,
             'patient_command_base_currency' => $patient_command_base_currency ?? null,
             'patient_command_currency_options' => $patient_command_currency_options ?? [],
             'patient_treatment_draft' => $patient_treatment_draft ?? [],

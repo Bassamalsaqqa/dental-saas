@@ -884,6 +884,12 @@ class Patient extends BaseController
         $canViewFinance = has_permission('finance', 'view');
         $canCreateFinance = has_permission('finance', 'create');
         $canCreateTreatment = has_permission('treatments', 'create');
+        $canChooseDoctor = $canCreateTreatment || has_permission('examinations', 'create');
+        $booking = has_permission('appointments', 'create')
+            ? \App\Services\ProviderDirectoryService::bookingContextForView((int) $clinicId) : null;
+        // Booking and clinical entry use the same active roster. A room lookup failure
+        // should not disable clinical entry when the roster itself is available.
+        $doctors = !empty($booking['schema_ready']) ? $booking['providers'] : null;
         $drawerDraft = $canCreateTreatment ? \App\Services\TreatmentStock::drawerDraft((int) $id) : [];
         $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb, $canViewFinance);
         $historyLimit = 100;
@@ -980,8 +986,9 @@ class Patient extends BaseController
             'attachments_storage_limit_gb' => $storageLimitGb,
             'attachments_max_file_mb' => $maxAttachmentMb,
             'attachment_category_options' => $this->getAttachmentCategoryOptions(),
-            'treatingDoctors' => ($canCreateTreatment || has_permission('examinations', 'create'))
-                ? (new \App\Services\ProviderDirectoryService())->listForClinic((int) $clinicId) : [],
+            'booking_context' => $booking,
+            'treatingDoctors' => $canChooseDoctor
+                ? ($doctors ?? (new \App\Services\ProviderDirectoryService())->listForClinic((int) $clinicId)) : [],
             'patient_command_treatment_types' => $canCreateTreatment ? TreatmentCatalog::forSelection() : [],
             'patient_command_base_currency' => settings()->get('currency', 'ILS'),
             'patient_command_currency_options' => ['ILS', 'USD', 'JOD', 'EUR', 'GBP'],
