@@ -445,7 +445,7 @@ class Examination extends BaseController
         }
 
         $path = 'examination/' . (int) $id . '/edit';
-        $retry = ClinicalFormRetry::take(session(), $path, $this->request->getGet('retry'), doctorRecord: $examination);
+        $retry = ClinicalFormRetry::takeEdit(session(), $path, $this->request->getGet('retry'), doctorRecord: $examination);
         if ($retry && $retry['record_patient_id'] !== (int) $examination['patient_id']) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Examination not found');
         }
@@ -791,11 +791,8 @@ class Examination extends BaseController
             }
 
             $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard']);
-            if ($returnTo) {
-                return redirect()->to(base_url($returnTo))->with('success', lang('Studio.noticeExamCompleted'));
-            }
-
-            return redirect()->to(base_url('examination/' . $id))->with('success', lang('Studio.noticeExamCompleted'));
+            return $this->redirectAfterClinicalSave((int) $examination['patient_id'], 'examination/' . (int) $id, $returnTo)
+                ->with('success', lang('Studio.noticeExamCompleted'));
         } catch (\Throwable $e) {
             log_message('error', 'Examination completion could not be confirmed: event=EXAM_COMPLETE_UNCONFIRMED id={id} exception={exception}', [
                 'id' => (int) $id, 'exception' => get_class($e),

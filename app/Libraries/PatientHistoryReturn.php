@@ -17,7 +17,7 @@ final class PatientHistoryReturn
         }
         $tabs = '(?:timeline|appointments|examinations|treatments)(?:&history_ref=[a-f0-9]{32})?'
             . '|details|prescriptions|attachments|contracts|finances';
-        return preg_match('#^patient/' . $patientId . '(?:\?tab=(?:' . $tabs . '))?$#D', $path) === 1;
+        return preg_match('#^patients?/' . $patientId . '(?:\?tab=(?:' . $tabs . '))?$#D', $path) === 1;
     }
 
     private static function scope(object $session, int $patientId): ?array

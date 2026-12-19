@@ -893,7 +893,8 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         $sign = "$path/clinical-note/sign";
         $attest = ['attest' => '1'];
         $this->postWithCsrf($sign, $attest)->assertSessionHas('error', 'Complete the examination before signing the clinical note.');
-        $this->postWithCsrf("$path/complete")->assertRedirectTo(base_url($path));
+        $this->postWithCsrf("$path/complete", ['return_to'=>'patients/'.($this->patient+1).'?tab=examinations'])
+            ->assertRedirectTo(base_url($path));
         $completed = $onlyRow('examinations');
         self::assertSame('completed', $completed['status']);
         self::assertSame($saved['examination_notes'], $completed['examination_notes']);

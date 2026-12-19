@@ -119,6 +119,7 @@ namespace {
     require APPPATH.'Services/ClinicSchedulingSettings.php';
     require APPPATH.'Services/DoctorWorkspace.php';
     require APPPATH.'Services/TreatmentStock.php';
+    require APPPATH.'Libraries/FormRetry.php';
     require APPPATH.'Libraries/ClinicalFormRetry.php';
     require APPPATH.'Libraries/PatientHistoryReturn.php';
     require APPPATH.'Controllers/Treatment.php';

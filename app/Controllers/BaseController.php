@@ -597,7 +597,7 @@ abstract class BaseController extends Controller
     /** The caller has already validated the destination against the saved workflow. */
     protected function redirectAfterClinicalSave(int $patientId, string $fallback, ?string $returnTo)
     {
-        if ($returnTo !== null && str_starts_with($returnTo, 'patient/')
+        if ($returnTo !== null && preg_match('#^patients?/#', $returnTo)
             && !\App\Libraries\PatientHistoryReturn::isDestination($patientId, $returnTo)) {
             $returnTo = null;
         }

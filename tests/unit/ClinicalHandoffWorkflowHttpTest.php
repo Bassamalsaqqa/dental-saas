@@ -630,6 +630,9 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $input += ['original_patient_id'=>$patient, 'original_treating_user_id'=>$input['treating_user_id']];
         $input['chief_complaint'] = 'Updated standalone assessment';
         $this->postWithCsrf($path.'/update', $input)->assertRedirectTo(base_url($path));
+        $input['return_to'] = "patients/$this->patient?tab=examinations";
+        $input['chief_complaint'] = 'Further updated assessment';
+        $this->postWithCsrf($path.'/update', $input)->assertRedirectTo(base_url($path));
         $input['return_to'] = "patient/$patient?tab=examinations";
         $input['chief_complaint'] = 'Current standalone assessment';
         $this->postWithCsrf($path.'/update', $input)->assertRedirectTo(base_url($input['return_to']));
@@ -1009,7 +1012,8 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         self::assertStringNotContainsString($before[1]['treatment_description'], $html);
         unset($attempt['usage_enabled']);
         service('validation')->reset();
-        $this->postWithCsrf("treatment/$a/update", $attempt)->assertRedirect();
+        $attempt['return_to'] = 'patients/'.($this->patient + 1).'?tab=treatments';
+        $this->postWithCsrf("treatment/$a/update", $attempt)->assertRedirectTo(base_url('treatment'));
         self::assertSame($attempt['description'], $rows()[0]['treatment_description']);
         self::assertSame($before[1], $rows()[1]);
     }

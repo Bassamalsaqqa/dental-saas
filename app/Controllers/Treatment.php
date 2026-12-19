@@ -688,7 +688,7 @@ class Treatment extends BaseController
             return $this->stockOptions((int) $clinicId);
         }
 
-        $retry = ClinicalFormRetry::take(session(), 'treatment/' . (int) $id . '/edit', $this->request->getGet('retry'), doctorRecord: $treatment);
+        $retry = ClinicalFormRetry::takeEdit(session(), 'treatment/' . (int) $id . '/edit', $this->request->getGet('retry'), doctorRecord: $treatment);
         return $this->editForm((int) $clinicId, $treatment, $retry);
     }
 

@@ -26,6 +26,9 @@ foreach (['timeline', 'appointments', 'examinations', 'treatments'] as $tab) {
     $link = "patient/101?tab=$tab";
     $check(PatientHistoryReturn::isDestination($patient, $link . $ref), 'Return to filtered history');
     $check(PatientHistoryReturn::isDestination($patient, $link), 'Return without a reference');
+    $alias = str_replace('patient/', 'patients/', $link);
+    $check(PatientHistoryReturn::isDestination($patient, $alias . $ref), 'Plural workspace alias');
+    $check(!PatientHistoryReturn::isDestination(102, $alias . $ref), 'Different patient on plural alias');
     $check(!PatientHistoryReturn::isDestination(102, $link . $ref), 'Different patient');
     foreach ([$ref . $ref, $ref . '&url=x', substr($ref, 1), substr($ref, 0, -1), $ref . "\n"] as $invalid) {
         $check(!PatientHistoryReturn::isDestination($patient, $link . $invalid), 'Invalid filtered target');

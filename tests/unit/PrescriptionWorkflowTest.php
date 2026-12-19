@@ -405,7 +405,10 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         $input += ['original_patient_id'=>$patient, 'original_treating_user_id'=>$input['treating_user_id'], 'status'=>'active'];
         $input['instructions'] = 'Updated synthetic instructions';
         $this->submit($post, $input)->assertRedirectTo(base_url('prescription'));
-        $input['return_to'] = "patient/$patient?tab=prescriptions";
+        $input['return_to'] = "patients/$this->patient?tab=prescriptions";
+        $input['instructions'] = 'Updated synthetic prescription';
+        $this->submit($post, $input)->assertRedirectTo(base_url('prescription'));
+        $input['return_to'] = "patients/$patient?tab=prescriptions";
         $input['instructions'] = 'Current synthetic instructions';
         $this->submit($post, $input)->assertRedirectTo(base_url($input['return_to']));
         self::assertSame($input['instructions'], $this->db->table('prescriptions')
