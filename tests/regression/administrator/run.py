@@ -168,8 +168,8 @@ def workspace(work, env):
 
 traces = {'--trace-role': 'assign admin role disabled', '--trace-grant': 'assign grant'}
 trace = traces.get(sys.argv[1]) if len(sys.argv) == 2 else None
-if not trace and sys.argv[1:] not in ([], ['--routes'], ['--inventory-benchmark'], ['--inventory-baseline'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--clinical-files'], ['--clinical-browser']):
-    raise SystemExit('Usage: run.py [--routes|--inventory-benchmark|--inventory-baseline|--booking-race|--history|--workspace|--workflows|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
+if not trace and sys.argv[1:] not in ([], ['--routes'], ['--inventory-benchmark'], ['--inventory-baseline'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--journeys'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--routes|--inventory-benchmark|--inventory-baseline|--booking-race|--history|--workspace|--workflows|--journeys|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
@@ -235,6 +235,23 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', *(f'tests/unit/{name}Test.php' for name in suites)]
         command[1] = 'scripts/safe_test_runner.php'
+    elif sys.argv[1:] == ['--journeys']:
+        # Keep this exact. Adjacent methods include legacy DDL and separate process harnesses.
+        cases = (
+            'testPatientWorkspaceUsesCurrentClinicPlanAndRosterAndCountsEveryTreatment',
+            'testReceptionHandoffThroughNoChargeCheckout with data set #[01]',
+            'testCheckoutPreservesLinkedInvoiceAndReceipt with data set #[0-3]',
+            'testStaffConsentPreservesReviewedContentAndExactRetry',
+            'testJournalRecoveryDistinguishesRollbackFromCommittedSignature',
+            'testConcurrentSameRequestPaymentReplaysOriginalReceipt',
+            'testCompetingPaymentsRejectStaleSettlement',
+        )
+        suites = ('PatientWorkflowRoutingHttp', 'AppointmentTransitionRoutingHttp',
+                  'ContractConsentWorkflow', 'FinanceSettlementConcurrency')
+        command[1] = 'scripts/safe_test_runner.php'
+        command = command[:command.index('--filter')] + [
+            '--fail-on-empty-test-suite', '--filter', '/::(?:' + '|'.join(cases) + ')$/',
+            *(f'tests/unit/{name}Test.php' for name in suites)]
     elif sys.argv[1:] == ['--history']:
         command[1] = 'scripts/safe_test_runner.php'
         command[command.index('--filter') + 1] = (
