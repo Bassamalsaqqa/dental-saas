@@ -1,6 +1,6 @@
 # WhatsApp Current State
 
-Last reviewed December 19, 2026 against installed source `ef936f02`.
+Last reviewed December 19, 2026 against installed source `5b69670e`.
 
 Activation remains gated. Clinic settings describe local configuration and observed message outcomes. A successful settings check does not prove delivery. The staff assistant runs only in isolated tests.
 

@@ -46,7 +46,7 @@ php spark routes | findstr /I "controlplane app-api api/v1 api/search"
 
 Only run queue or dispatch for an approved target with sending authorized. For a read-only health check, pass the approved clinic ID to `whatsapp:ops-check`. Omitting it reports global health. Never use the real queue as a test. The [pilot checklist](WHATSAPP_CURRENT_STATE.md) records the remaining prerequisites.
 
-On installed `ef936f02`, omitting the clinic or using `--clinic-id=19` can queue for **all clinics**. A bare `--clinic-id` can select clinic 1. Confirm the numeric ID independently and pass it as a separate argument. Some refusals return a successful shell status.
+Omitting the clinic ID when queueing selects **all clinics**. Confirm the approved ID independently. Use the separate argument form below for compatibility with earlier releases. As of `5b69670e`, both ID formats are supported and bare, malformed or repeated IDs fail before scheduling.
 
 Dispatch can send **older pending or stale WhatsApp messages** for the selected clinic, oldest first. Verify the reported scope, counts and ledger. Proceed only if the entire eligible backlog is authorized.
 
@@ -64,12 +64,12 @@ Dispatch can send **older pending or stale WhatsApp messages** for the selected 
 
 | Command | Scope and checks |
 | --- | --- |
-| `whatsapp:seed-local-test` | Isolated synthetic targets only. It writes platform secrets and plan settings and lacks a production guard. Never run on Hostinger. |
+| `whatsapp:seed-local-test` | Isolated synthetic targets only. It can write platform secrets and plan settings. Only development and testing environments are accepted. Never run on Hostinger. |
 | `tenant:run-job` | Require a verified clinic and an authorized job. Check the job audit. Report reruns consume quota and notification jobs can deliver. |
 | `attachments:derive` | Approved clinic batches only. Check the lock and results before resuming. |
 | `contracts:signing-recovery` | Reports by default. Reconciliation requires approval and verified signing journals. |
 | `rbac:sync` | Global role writes require separate authorization and grant comparison. |
-| `exports:prune` | Physical deletion is disabled. A zero exit status does not establish cleanup. |
+| `exports:prune` | Physical deletion is disabled. The refusal returns a nonzero exit status. |
 
 ## Continuing on another machine
 
@@ -110,7 +110,7 @@ Owner authorizes source integration and production deployment separately. Do not
 
 ### Rollback Guidance
 
-Future packets must pin the installed commit and tree in [PROJECT_STATE](PROJECT_STATE.md), actual installed fingerprints and the current ENV SHA-256 `63c03dab2bf6ca9e231e35392681337c6188419fbed15c04e355e31a9985dd24` (0600). The December 19 source release used `ef936f02`. Its verified recovery ref `refs/recovery/ef936f02` points to `dc9799531b4d77dcc9b04422844af07403e768c8`. The December 18 source release used the private packet for `0935a8ce`. Its recovery tree is `111e13a212e947cdd0961ffb36b9ca89fa699c78`. The earlier December 13 source-only release used `~/.denta-release-next-f475a10b/` and `~/.denta-release-f475a10b/`. Its verified recovery ref `refs/recovery/f475a10b` points to compatible tree `f85fd2ce`. The older pre-expansion recovery tree `0ddaf268` remains ineligible. During isolated restore, compare named foreign keys by exact definition if MariaDB prints them in a different order. Adapt the base and recovery pins to the actual installed tree before generating another packet. These are exact-release tools, not permission to reuse stale attestations. Preserve compatible readers and all evidence; prefer fix forward. Never restore an older business database over subsequent activity. Keep protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable. Bounded observations cannot establish global inactivity.
+Future packets must pin the installed commit and tree in [PROJECT_STATE](PROJECT_STATE.md), actual installed fingerprints and the current ENV SHA-256 `63c03dab2bf6ca9e231e35392681337c6188419fbed15c04e355e31a9985dd24` (0600). The latest December 19 release used `5b69670e`. Its verified recovery ref `refs/recovery/5b69670e` resolves to tree `000f91bf4132cce98c9305b9f600c7a6d33db406`. Look up the recovery bundle by the recovery commit in the release vault. The earlier December 19 source release used `ef936f02`. Its verified recovery ref `refs/recovery/ef936f02` points to `dc9799531b4d77dcc9b04422844af07403e768c8`. The December 18 source release used the private packet for `0935a8ce`. Its recovery tree is `111e13a212e947cdd0961ffb36b9ca89fa699c78`. The earlier December 13 source-only release used `~/.denta-release-next-f475a10b/` and `~/.denta-release-f475a10b/`. Its verified recovery ref `refs/recovery/f475a10b` points to compatible tree `f85fd2ce`. The older pre-expansion recovery tree `0ddaf268` remains ineligible. During isolated restore, compare named foreign keys by exact definition if MariaDB prints them in a different order. Adapt the base and recovery pins to the actual installed tree before generating another packet. These are exact-release tools, not permission to reuse stale attestations. Preserve compatible readers and all evidence; prefer fix forward. Never restore an older business database over subsequent activity. Keep protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable. Bounded observations cannot establish global inactivity.
 
 ## Troubleshooting
 
