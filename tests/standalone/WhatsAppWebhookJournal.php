@@ -6,14 +6,23 @@ declare(strict_types=1);
 namespace CodeIgniter {
     class Model
     {
-        protected $db;
+        public $db;
+        private static ?Database\BaseConnection $connection = null;
+        public static \App\Services\WhatsAppStaffStore $store;
         public static array $rows = [];
         public static string $activeKey = '';
-        public static array $observations = [];
+        public static int $sequence = 0;
+        public function getInsertID(): int { return self::$rows[self::$activeKey]['id']; }
         public static string $failure = '';
         private array $key = [];
 
-        public function __construct() { $this->db = $this; }
+        public function __construct() { $this->db = self::$connection ?? $this; }
+        public static function useJournal(Database\BaseConnection $db): void
+        {
+            self::$connection = $db;
+            $db->events =& self::$rows;
+            self::$store = new \App\Services\WhatsAppStaffStore($db);
+        }
         public function error(): array { return ['code' => self::$failure === 'silent' ? 1205 : 1062]; }
         public function insert(array $row, bool $returnID): bool
         {
@@ -25,10 +34,11 @@ namespace CodeIgniter {
                 throw new \RuntimeException('private fixture', 1062);
             }
             if (isset(self::$rows[$key]) || self::$failure === 'silent') {
+                if (self::$connection?->transDepth) self::$connection->valid = false;
                 return false;
             }
             self::$activeKey = $key;
-            self::$rows[$key] = $row;
+            self::$rows[$key] = ['id' => ++self::$sequence] + $row;
             return true;
         }
         public function where($field, $value): static { $this->key[$field] = $value; return $this; }
@@ -123,8 +133,6 @@ namespace App\Models {
                     }
                 }
             }
-            \CodeIgniter\Model::$observations[\CodeIgniter\Model::$activeKey]['queries'][] =
-                [$clinic, $this->criteria, count($matches)];
             return array_slice($matches, 0, 2);
         }
         public function groupStart(): static { return $this; }
@@ -139,7 +147,6 @@ namespace App\Models {
         public static array $records = [];
         public function first() { return null; }
         public function insert($row): bool {
-            \CodeIgniter\Model::$observations[\CodeIgniter\Model::$activeKey]['withdrawal'] = $row;
             self::$records[] = $row;
             return true;
         }
@@ -345,27 +352,35 @@ namespace {
 
     require __DIR__ . '/../../app/Services/WhatsAppStaffText.php';
     require __DIR__ . '/../_support/fixtures/OfflineStaffLink.php';
+    Model::useJournal(new CodeIgniter\Database\BaseConnection());
 
     function signedStaffRequest(
-        App\Controllers\Webhooks\WhatsAppWebhook $controller,
-        OfflineStaffLink $link,
+        Closure $receive,
         array $message,
         array $metadata,
         bool $tamper = false
     ): array {
-        $results = signedBatch($controller, $link, [['metadata' => $metadata, 'messages' => [$message]]], $tamper);
+        $results = signedBatch($receive, [['metadata' => $metadata, 'messages' => [$message]]], $tamper);
         return reset($results) ?: [];
     }
 
     function signedBatch(
-        App\Controllers\Webhooks\WhatsAppWebhook $controller,
-        OfflineStaffLink $link,
+        Closure $receive,
         array $values,
-        bool $tamper = false
+        bool $tamper = false,
+        bool $interrupted = false
     ): array {
+        $results = [];
+        $controller = new App\Controllers\Webhooks\WhatsAppWebhook(
+            static function ($event, ...$args) use ($receive, &$results) {
+                $row = Model::$rows[Model::$activeKey];
+                check($row['id'] === $event && $row['processed_at'] === null, 'fresh signed row');
+                $results[$row['provider_event_id']] = $receive($row, ...$args);
+            }, Model::$store
+        );
+        $controller->request = $controller->response = $controller;
         $changes = array_map(fn ($value) => ['field' => 'messages', 'value' => $value], $values);
         $controller->body = json_encode(['entry' => [['changes' => $changes]]], JSON_THROW_ON_ERROR);
-        Model::$observations = [];
         $controller->signedBody = $tamper ? $controller->body . ' ' : null;
         $before = Model::$rows;
         PatientWhatsAppModel::$lookups = $GLOBALS['logs'] = [];
@@ -376,51 +391,36 @@ namespace {
             'private acknowledgement and diagnostics');
         if ($tamper) {
             check($controller->code === 403 && $response === ['error' => 'INVALID_SIGNATURE']
-                && !$fresh && !PatientWhatsAppModel::$lookups, 'tampering rejected before journal');
+                && !$fresh && !$results && !PatientWhatsAppModel::$lookups, 'tampering rejected before journal');
+            return [];
+        }
+        if ($interrupted) {
+            check($controller->code === 503 && $response === ['error' => 'WEBHOOK_JOURNAL_UNAVAILABLE']
+                && Model::$rows === $before, 'incomplete acceptance rolls back the journal and requests retry');
             return [];
         }
         $summary = $response['summary'];
         check($controller->code === 200 && !$summary['errors'], 'canonical processing');
         $total = array_sum(array_map(fn ($value) => count($value['messages']), $values));
         check($summary['processed'] === count($fresh) && $summary['duplicates'] === $total - count($fresh)
-            && !array_diff_key(Model::$observations, $fresh), 'only newly journaled messages processed');
-        $results = [];
-        foreach ($fresh as $key => $row) {
-            $results[$row['provider_event_id']] = observeMessage($link, $row, Model::$observations[$key] ?? []);
-        }
+            && !array_diff_key($results, array_column($fresh, 'id', 'provider_event_id')), 'only newly journaled messages processed');
         return $results;
     }
 
-    // Use the actual predicates captured between journal insert and completion.
-    function observeMessage(OfflineStaffLink $link, array $row, array $observation): array
-    {
-        if ($row['processed_at'] !== 'done' || $row['event_type'] !== 'message:text'
-            || count($observation['queries'] ?? []) !== 1) {
-            return [];
-        }
-        [$clinic, $criteria, $matches] = $observation['queries'][0];
-        $payload = json_decode($row['payload_json'], true, flags: JSON_THROW_ON_ERROR);
-        $text = $payload['message'];
-        $body = $text['text']['body'] ?? null;
-        // Honor the canonical withdrawal address even when the sender or ID
-        // would be unsuitable for a command. The fake opt-out store always inserts.
-        if (isset($observation['withdrawal'])) {
-            $record = $observation['withdrawal'];
-            check($record['clinic_id'] === $clinic && $record['wa_number'] === $criteria['wa_number'][0], 'withdrawal ownership');
-            return $link->inbound($row['provider_event_id'], 'patient', $record['wa_number'], $clinic, $body);
-        }
-        $sender = $text['from'] ?? null;
-        if (!is_string($sender) || !preg_match('/^[0-9]+$/D', $sender) || !is_string($body)
-            || $sender !== ($criteria['wa_number'][0] ?? null)
-            || !is_string($text['id'] ?? null) || trim($text['id']) === '' || $text['id'] !== $row['provider_event_id']) {
-            return [];
-        }
-        // Explicit synthetic staff-only route. Any patient match vetoes it.
-        $staff = $clinic === 7 && $sender === '009876' && $matches === 0;
-        return $link->inbound($row['provider_event_id'], $staff ? 'staff' : 'patient', $sender, $clinic, $body);
-    }
-
     Model::$sender = null;
+    $failedStop = new App\Controllers\Webhooks\WhatsAppWebhook(
+        static fn() => throw new RuntimeException('private staff outage'), Model::$store
+    );
+    $failedStop->request = $failedStop->response = $failedStop;
+    $failedStop->body = json_encode(['entry' => [['changes' => [['field' => 'messages', 'value' => [
+        'metadata' => $direct, 'messages' => [['id' => 'stop-during-outage'] + $stop],
+    ]]]]]], JSON_THROW_ON_ERROR);
+    $before = count(WhatsAppOptoutModel::$records);
+    $summary = $failedStop->events()['summary'];
+    check($failedStop->code === 200 && $summary['errors'] === 1
+        && $failedStop->events()['summary']['duplicates'] === 1
+        && count(WhatsAppOptoutModel::$records) === $before + 1
+        && end(WhatsAppOptoutModel::$records)['wa_number'] === $stop['from'], 'patient STOP survives a staff outage');
     foreach (['en' => ['help', 'schedule today', 'STOP'], 'ar' => ['مساعدة', 'شو مواعيد اليوم؟', 'توقف']]
         as $locale => [$help, $schedule, $withdraw]) {
         ClinicNotificationChannelModel::$configs = [7 => $direct, 8 => $distinct];
@@ -432,10 +432,10 @@ namespace {
             'entitled' => true, 'enabled' => true, 'canReceive' => true];
         $link->directory = [$staffRow];
         $send = static function (string $id, string $body, array $override = [], array $owner = [], bool $tamper = false)
-            use ($controller, &$link, $locale, $direct): array {
+            use (&$link, $locale, $direct): array {
             $message = $override + ['id' => "staff-id-$locale-$id", 'type' => 'text',
                 'from' => '009876', 'text' => ['body' => $body]];
-            return signedStaffRequest($controller, $link, $message, $owner ?: $direct, $tamper);
+            return signedStaffRequest($link->receive(...), $message, $owner ?: $direct, $tamper);
         };
         $silent = ['status' => 'silent'];
         check($send('before', $help) === $silent, 'directory alone grants nothing');
@@ -449,8 +449,8 @@ namespace {
         check($handoff['status'] === 'handoff' && $handoff['open']() === '/appointment?date=2026-12-18'
             && (bool) preg_match('/\p{Arabic}/u', $handoff['text']) === ($locale === 'ar'), 'localized handoff');
         check($send('audio', $help, ['type' => 'audio']) === []
-            && $send('missing', $help, ['id' => '']) === []
-            && $send('alias', $help, ['from' => '+009876']) === [], 'no fallback staff identity');
+            && $send('missing', $help, ['id' => '']) === $silent
+            && $send('alias', $help, ['from' => '+009876']) === $silent, 'no fallback staff identity');
         ClinicNotificationChannelModel::$configs[8] = $direct;
         check($send('shared', $help) === [], 'shared business sender');
         ClinicNotificationChannelModel::$configs[8] = $distinct;
@@ -465,7 +465,7 @@ namespace {
         check($send('ambiguous', $help) === $silent, 'ambiguous patient veto');
         PatientWhatsAppModel::$matches = [];
         $link->directory[0]['appointments.view'] = false;
-        check($send('revoked', $schedule)['status'] === 'denied' && $handoff['open']() === null, 'fresh grants');
+        check($send('revoked', $schedule) === $silent && $handoff['open']() === null, 'fresh grants');
         $link->directory[0]['appointments.view'] = true;
         $beforeStop = count(WhatsAppOptoutModel::$records);
         PatientWhatsAppModel::$matches = [['id' => 16, 'patient_id' => 91]];
@@ -500,6 +500,25 @@ namespace {
             ['wa_id' => '001234', 'user_id' => 'private-patient'],
             ['wa_id' => '009876', 'user_id' => 'private-staff'],
         ];
+        $patientContact = ['wa_id' => '+009876', 'user_id' => 'private-patient', 'parent_user_id' => 'private-parent'];
+        PatientWhatsAppModel::$patients[0]['parent_bsuid'] = 'private-parent';
+        $ambiguous = [
+            [[$contacts[1], $patientContact], []],
+            [[$patientContact, $contacts[1]], []],
+            [[['wa_id' => '009876', 'user_id' => 'private-patient']], ['user_id' => 'private-staff']],
+            [[['wa_id' => '009876', 'parent_user_id' => 'private-parent']], ['parent_user_id' => 'another']],
+            [[['wa_id' => '009876', 'user_id' => 'private-patient']], ['user_id' => ' ']],
+        ];
+        $ambiguousBatch = static function (string $id, string $text) use ($message, $ambiguous, $direct): array {
+            $batch = [];
+            foreach ($ambiguous as $i => [$senders, $extra]) {
+                $batch[] = ['metadata' => $direct, 'contacts' => $senders,
+                    'messages' => [$message($id . $i, $text) + $extra]];
+            }
+            return $batch;
+        };
+        check(array_values(signedBatch($link->receive(...), $ambiguousBatch('uncertain-proof', $proof)))
+            === array_fill(0, count($ambiguous), $silent), 'ambiguous contacts cannot confirm a staff link');
         $values = [
             ['metadata' => $direct, 'contacts' => $contacts, 'messages' => [
                 $message('early', $help),
@@ -512,6 +531,7 @@ namespace {
                 $message('patient-stop', $withdraw, '001234'),
             ]],
             ['metadata' => $distinct, 'messages' => [$message('other-stop', $withdraw)]],
+            ...$ambiguousBatch('uncertain-command', $help),
             ['metadata' => $direct, 'contacts' => array_reverse($contacts), 'messages' => [
                 $message('patient-menu', $help, '001234'),
                 $message('menu', $help),
@@ -522,12 +542,14 @@ namespace {
         ];
         $updates = count(PatientWhatsAppModel::$updates);
         $offset = count(WhatsAppOptoutModel::$records);
-        check(signedBatch($controller, $link, $values, true) === [], 'unsigned batch denied');
-        $results = signedBatch($controller, $link, $values);
+        check(signedBatch($link->receive(...), $values, true) === [], 'unsigned batch denied');
+        $results = signedBatch($link->receive(...), $values);
         $expected = [
             'early' => 'silent', 'patient' => 'silent', 'link' => 'linked', 'overlap' => 'silent',
             'foreign-text' => 'silent', 'unknown' => 'silent', 'patient-stop' => 'opt_out',
-            'other-stop' => 'opt_out', 'patient-menu' => 'silent', 'menu' => 'help',
+            'other-stop' => 'opt_out',
+            ...array_fill_keys(array_map(fn($i) => 'uncertain-command' . $i, array_keys($ambiguous)), 'silent'),
+            'patient-menu' => 'silent', 'menu' => 'help',
             'schedule' => 'handoff', 'stop' => 'opt_out', 'late' => 'silent',
         ];
         check(array_keys($results) === array_map(fn ($id) => $prefix . $id, array_keys($expected)), 'batch order');
@@ -546,14 +568,19 @@ namespace {
         check(array_map(fn ($row) => [$row['clinic_id'], $row['wa_number'], $row['patient_id'], $row['bsuid']], $records) === [
             [7, '001234', 91, 'private-patient'], [8, '009876', 93, null], [7, '009876', null, 'private-staff'],
         ], 'withdrawals follow sender and clinic across reversed contacts');
-        check(signedBatch($controller, $link, $values) === [] && !PatientWhatsAppModel::$lookups
+        check(signedBatch($link->receive(...), $values) === [] && !PatientWhatsAppModel::$lookups
             && count(WhatsAppOptoutModel::$records) === $offset + 3, 'whole batch replay has no effects');
+        $before = count(WhatsAppOptoutModel::$records);
+        $stops = signedBatch($link->receive(...), $ambiguousBatch('uncertain-stop', $withdraw));
+        check(array_column($stops, 'status') === array_fill(0, count($ambiguous), 'opt_out')
+            && count(WhatsAppOptoutModel::$records) === $before + count($ambiguous)
+            && end(WhatsAppOptoutModel::$records)['wa_number'] === '009876', 'ambiguous evidence cannot swallow STOP');
         // A patient identified by BSUID changes number before a number-only proof arrives.
         $link = new OfflineStaffLink();
         $link->directory = [$staffRow];
         $link->session = ['verified' => true, 'actor' => 42, 'clinic' => 7];
         $pending = $link->begin('009876');
-        $changed = signedBatch($controller, $link, [['metadata' => $direct, 'messages' => [
+        $changed = signedBatch($link->receive(...), [['metadata' => $direct, 'messages' => [
             $message('move', $help) + ['user_id' => 'private-patient'],
             $message('number-only', $pending),
             $message('after-move', $schedule),

@@ -13,6 +13,7 @@ final class WhatsAppStaffStore
 {
     private const LINKS = 'whatsapp_staff_links';
     private const JOBS = 'whatsapp_staff_commands';
+    private bool $accepting = false;
 
     public function __construct(private readonly BaseConnection $db) {}
 
@@ -43,6 +44,49 @@ final class WhatsAppStaffStore
             }
             throw $error;
         }
+    }
+
+    /** Only the CLI webhook owns this transaction, from fresh insert through processed_at. */
+    public function accept(BaseConnection $journalDb, \Closure $insert, \Closure $process): bool
+    {
+        if (PHP_SAPI !== 'cli' || $journalDb !== $this->db) {
+            throw new RuntimeException('Staff acceptance requires the journal connection');
+        }
+        $started = false;
+        $duplicate = null;
+        try {
+            return $this->atomic(function () use ($insert, $process, &$started, &$duplicate) {
+                $started = true;
+                if (!$insert()) {
+                    // insertOnce reserves false for a duplicate. Roll back the 1062.
+                    $duplicate = new RuntimeException('Duplicate journal event');
+                    throw $duplicate;
+                }
+                $this->accepting = true;
+                try {
+                    $process();
+                } finally {
+                    $this->accepting = false;
+                }
+                return true;
+            });
+        } catch (\Throwable $error) {
+            // CI keeps statement failures across transactions in strict mode.
+            // Clear only our own ended transaction, never a caller's failure.
+            if ($started && $this->db->transDepth === 0 && !$this->db->transStatus()) {
+                $this->db->resetTransStatus();
+            }
+            if ($error !== $duplicate) {
+                throw $error;
+            }
+            return false;
+        }
+    }
+
+    /** Join only our own fresh journal write. STOP has an independent transaction. */
+    public function inbound(\Closure $work): mixed
+    {
+        return $this->accepting ? $work() : $this->atomic($work);
     }
 
     // Keep the locked claim while undoing any incomplete local queue and quota writes.
@@ -83,7 +127,7 @@ final class WhatsAppStaffStore
         if ((int) $limit !== -1 && $before >= (int) $limit) {
             return ['status' => 'unconfirmed'];
         }
-        $payload = ['text' => $reply['text'], 'staff_command_event' => (int) $job['event_id']];
+        $payload = self::replyPayload($job, $reply['text']);
         $session = session();
         $previous = $session->get('active_clinic_id');
         try {
@@ -110,6 +154,37 @@ final class WhatsAppStaffStore
             'clinic_id' => $clinic, 'recipient_type' => 'user', 'recipient_id' => $actor, 'notification_id' => $id];
     }
 
+    private static function replyPayload(array $job, string $text): array
+    {
+        return ['text' => $text, 'staff_command_event' => (int) $job['event_id']];
+    }
+
+    /** Re-read DispatchService's claim. A previous uncertain attempt must never be sent again. */
+    public function claimedText(array $job, string $dispatcher): ?string
+    {
+        $clinic = (int) $job['clinic_id'];
+        $id = (int) $job['notification_id'];
+        $row = $this->lock('notifications', 'id = ? AND clinic_id = ?', [$id, $clinic]);
+        if (!$row || $row['status'] !== 'processing' || $row['locked_by'] !== $dispatcher || !$row['locked_at']
+            || $row['channel_type'] !== 'whatsapp' || $row['recipient_type'] !== 'user'
+            || (int) $row['recipient_id'] !== (int) $job['user_id'] || $row['recipient_address'] !== null
+            || (int) $row['initiated_by_user_id'] !== (int) $job['user_id'] || $row['parent_notification_id'] !== null) {
+            return null;
+        }
+        $payload = json_decode($row['payload_json'], true);
+        if (!is_string($payload['text'] ?? null) || $payload !== self::replyPayload($job, $payload['text'])) {
+            return null;
+        }
+        $attempts = $this->db->query('SELECT status, provider_message_id FROM notification_attempts
+            WHERE clinic_id = ? AND notification_id = ? AND channel_type = ? LIMIT 2 FOR UPDATE',
+            [$clinic, $id, 'whatsapp']);
+        if (!$attempts || $attempts->getNumRows() !== 1) {
+            return null;
+        }
+        $attempt = $attempts->getRowArray();
+        return $attempt['status'] === 'sending' && $attempt['provider_message_id'] === null ? $payload['text'] : null;
+    }
+
     private function lock(string $table, string $predicate, array $values): ?array
     {
         $result = $this->db->query("SELECT * FROM $table WHERE $predicate FOR UPDATE", $values);
@@ -132,6 +207,20 @@ final class WhatsAppStaffStore
     public function job(int $event): ?array
     {
         return $this->lock(self::JOBS, 'event_id = ?', [$event]);
+    }
+
+    /** Discovery only. The worker rechecks the clinic, state and lease under the command lock. */
+    public function nextDue(int $clinic, string $now): ?int
+    {
+        $result = $this->db->query('SELECT event_id FROM ' . self::JOBS . "
+            WHERE clinic_id = ? AND ((status = 'queued' AND available_at <= ?)
+                OR (status = 'processing' AND claim_until <= ?))
+            ORDER BY COALESCE(claim_until, available_at), event_id LIMIT 1", [$clinic, $now, $now]);
+        if (!$result) {
+            throw new RuntimeException('Staff queue unavailable');
+        }
+        $row = $result->getRowArray();
+        return $row ? (int) $row['event_id'] : null;
     }
 
     public function seen(string $message): bool

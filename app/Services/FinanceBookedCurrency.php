@@ -52,6 +52,18 @@ final class FinanceBookedCurrency
         return $this->verifyBooking($setting, $parent, $payments, $this->db->query($query . ' FOR UPDATE')->getResultArray());
     }
 
+    /** Read-only reports cannot assume a session currency or a default unit. */
+    public function reportingUnit(int $clinic): ?string
+    {
+        $rows = $this->db->table('settings')->select('setting_value')
+            ->where(['clinic_id' => $clinic, 'setting_key' => 'currency'])->get(2)->getResultArray();
+        try {
+            return $this->validatedSetting($rows, null)['setting_value'];
+        } catch (\DomainException) {
+            return null;
+        }
+    }
+
     /** Preview a bounded page without taking writer locks. The writer repeats verification under lock. */
     public function compatibleActions(int $clinic, array $parents, string $expected): array
     {

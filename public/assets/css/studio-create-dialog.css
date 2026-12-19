@@ -31,3 +31,13 @@
 @container(min-width:800px){#booking-create-dialog .booking-resource-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:600px){#booking-create-dialog{width:100%;max-width:100vw}#booking-create-dialog .booking-person-grid{grid-template-columns:1fr}#booking-create-dialog .booking-resource-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:359px){#booking-create-dialog .booking-resource-grid{grid-template-columns:1fr}}
+
+/* Let the whole intake scroll when enlarged headings and actions crowd out the fields. */
+:is(#booking-create-dialog,#patient-intake-dialog){overflow:auto;overscroll-behavior:contain;scroll-padding-block:8px;overflow-wrap:anywhere}
+:is(#booking-create-dialog,#patient-intake-dialog) :is(.form-section>header,.form-section-toggle,footer,.studio-create-success,.studio-create-discard) .button{white-space:normal;max-width:100%}
+#patient-intake-dialog .form-section-toggle{flex-wrap:wrap}
+@container(max-width:18rem){
+    :is(#booking-create-dialog,#patient-intake-dialog)>form{flex:none;overflow:visible}
+    :is(#booking-create-dialog,#patient-intake-dialog) .studio-create-dialog-body{overflow:visible}
+    :is(#booking-create-dialog,#patient-intake-dialog)>section{flex:none;max-height:inherit;scroll-padding-block:8px}
+}

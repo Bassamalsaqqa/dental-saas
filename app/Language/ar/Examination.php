@@ -176,6 +176,7 @@ return [
     'health_pregnancy' => 'حمل أو احتمال حمل',
     'health_current_symptoms' => 'ألم أو تورم أو نزيف حالي',
     'legacy_medical_history' => 'التاريخ الطبي السابق',
+    'earlier_medical_history' => 'التاريخ الطبي السابق كما سُجّل',
     'medical_history' => 'التاريخ الطبي',
     'no_medical_dental_history_recorded' => 'لا يوجد تاريخ طبي أو سني مسجل',
     'clinical_findings_subtitle' => 'نتائج الفحص الموضوعية',

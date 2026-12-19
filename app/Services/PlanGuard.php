@@ -449,15 +449,19 @@ class PlanGuard
         return (bool) $current;
     }
 
-    public function canAccessFinanceReports(int $clinicId): bool
+    public function canAccessFinanceReports(int $clinicId, bool $requireExplicit = false): bool
     {
-        return $this->reportsEnabled($this->planFeatures($clinicId) ?? []);
-    }
-
-    private function reportsEnabled(array $features): bool
-    {
+        $features = $this->planFeatures($clinicId) ?? [];
+        if ($requireExplicit) {
+            return $this->explicitReportGrant($features);
+        }
         return $this->featureEnabled($features, 'finance_reports.enabled')
             || $this->featureEnabled($features, 'reports');
+    }
+
+    private function explicitReportGrant(array $features): bool
+    {
+        return ($features['finance_reports']['enabled'] ?? null) === true || ($features['reports'] ?? null) === true;
     }
 
     public function canExportFinanceCsv(int $clinicId): bool
@@ -471,7 +475,7 @@ class PlanGuard
 
         // A plan change between reads must never combine two incomplete grants.
         $features = $this->planFeatures($clinicId) ?? [];
-        if (($features['finance_reports']['enabled'] ?? null) !== true && ($features['reports'] ?? null) !== true) {
+        if (!$this->explicitReportGrant($features)) {
             return false;
         }
         if (($features['exports']['enabled'] ?? null) !== true) {

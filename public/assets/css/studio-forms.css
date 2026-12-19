@@ -78,6 +78,15 @@
 /* Keep native input minimums from widening registration beyond its canvas. */
 .studio-form[data-patient-create-form]{grid-template-columns:minmax(0,1fr)}
 
+/* Standalone registration needs room for enlarged labels and keyboard focus rings. */
+.patient-registration{container:registration / inline-size;overflow-wrap:anywhere}
+.patient-registration .button{white-space:normal;max-width:100%;text-align:center}
+.patient-registration :is(.form-section-toggle,.form-actions){flex-wrap:wrap}
+.patient-registration :is(a,button,input,select,textarea){scroll-margin-block:8px}
+@container registration (max-width:17rem){
+    .patient-registration .registration-fields>.form-field{grid-column:1/-1}
+}
+
 .patient-edit-identity{display:flex;gap:12px;flex-wrap:wrap;font-size:var(--studio-font-17,17px);margin-top:8px;color:var(--muted-foreground)}.patient-edit-identity>span{font-size:var(--studio-font-15,15px);align-self:center}
 
 .form-field input[type=number]{appearance:textfield;-moz-appearance:textfield}.form-field input[type=number]::-webkit-inner-spin-button,.form-field input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}

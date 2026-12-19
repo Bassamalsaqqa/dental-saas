@@ -229,15 +229,22 @@ class AppointmentModel extends TenantAwareModel
         }
     }
 
+    private function clinicDay(int $clinicId, string $date): \CodeIgniter\Database\BaseBuilder
+    {
+        $day = $this->scheduleBuilder($clinicId, $date, $date);
+        $this->filterDirectory($day, $clinicId, '', '');
+        return $day->where('appointments.appointment_date', $date);
+    }
+
+    public function countAppointmentsOnDate(int $clinicId, string $date): int
+    {
+        return $this->clinicDay($clinicId, $date)->countAllResults();
+    }
+
     public function getAppointmentsByDateByClinic($clinicId, $date)
     {
-        return $this->scheduleBuilder((int) $clinicId, $date, $date)->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
-            ->join('patients', 'patients.id = appointments.patient_id')
-            ->where('appointments.clinic_id', $clinicId)
-            ->where('patients.clinic_id', $clinicId) // Join guard
-            ->where('patients.deleted_at', null)
-            ->where('appointments.deleted_at', null)
-            ->where('appointments.appointment_date', $date)
+        return $this->clinicDay((int) $clinicId, $date)
+            ->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
             ->orderBy('appointment_time', 'ASC')
             ->orderBy('appointments.id', 'ASC')
             ->get()->getResultArray();

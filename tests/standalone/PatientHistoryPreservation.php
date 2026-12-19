@@ -59,14 +59,30 @@ namespace {
     $active = ['health_update_medication_changes' => '1', 'health_update_details' => "first\nsecond"] + $empty;
     $posted = ['health_update_medication_changes' => 1, 'health_update_details' => "first\r\nsecond"] + $empty;
     checkHistory($patch($original + $active, $posted) === [], 'Browser line endings replaced history');
-    checkHistory($patch($empty, $active) === ['health_update_medication_changes' => 1, 'health_update_details' => "first\nsecond", 'medical_history' => "Started or stopped medications\nDetails: first\nsecond"], 'Flag update failed');
-    checkHistory($patch($active, $empty) === ['health_update_medication_changes' => 0, 'health_update_details' => null, 'medical_history' => null], 'Explicit clear failed');
+    $label = 'Started or stopped medications';
+    $originalLabel = ['medical_history' => $label] + $empty;
+    $enable = $patch($originalLabel, ['health_update_medication_changes' => '1']);
+    checkHistory($enable === ['health_update_medication_changes' => 1], 'Matching narrative prevented activation or was rewritten');
+    $step = $enable + $originalLabel;
+    $disable = $patch($step, $empty);
+    checkHistory($disable === ['health_update_medication_changes' => 0], 'Matching narrative prevented clearing or was rewritten');
+    $cleared = $disable + $step;
+    checkHistory($cleared['medical_history'] === $label, 'A later answer matching the narrative erased it');
+    checkHistory($patch($empty, $active) === ['health_update_medication_changes' => 1, 'health_update_details' => "first\nsecond"], 'Flag update failed');
+    checkHistory($patch($active, $empty) === ['health_update_medication_changes' => 0, 'health_update_details' => null], 'Explicit clear failed');
     $edited = ['health_update_details' => 'changed'] + $active;
-    checkHistory($patch($active, $edited) === ['health_update_details' => 'changed', 'medical_history' => "Started or stopped medications\nDetails: changed"], 'Details update failed');
+    checkHistory($patch($active, $edited) === ['health_update_details' => 'changed'], 'Details update failed');
+    checkHistory($patch([], $active) === array_replace($empty, ['health_update_medication_changes'=>1, 'health_update_details'=>"first\nsecond"]), 'New notes should not duplicate their answers');
     $hidden = ['health_update_pregnancy' => 1, 'health_update_details' => 'original detail'] + $original;
     checkHistory($patch($hidden, ['health_update_current_symptoms' => '0']) === [], 'Omitted history was cleared');
     checkHistory($patch($hidden, ['health_update_pregnancy' => '0']) === [
-        'health_update_pregnancy' => 0, 'health_update_details' => null, 'medical_history' => null,
-    ], 'Explicit zero did not clear the final answer');
+        'health_update_pregnancy' => 0, 'health_update_details' => null,
+    ], 'Clearing the final answer must preserve independent history');
+    foreach ([$original['medical_history'], "$label\nDetails: first\nsecond", "$label\nDetails: first\nsecond ", '0'] as $text) {
+        $note = ['medical_history' => $text] + $active;
+        foreach ([$edited, $empty, $hidden] as $change) {
+            checkHistory(!array_key_exists('medical_history', $patch($note, $change)), 'Overwrote independent narrative');
+        }
+    }
     echo "Patient history checks passed\n";
 }

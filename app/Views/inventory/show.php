@@ -2,6 +2,7 @@
 helper('asset');include APPPATH.'Views/layouts/partials/view_permissions.php';include APPPATH.'Views/layouts/partials/studio_icons.php';
 $tr=static fn(string $key)=>lang('Inventory.'.$key);$canEdit=$v4Can('inventory','edit');$canDelete=$v4Can('inventory','delete');$id=(int)$item['id'];
 $stockLabel=$tr((int)$item['quantity']===0?'outOfStockStatus':((int)$item['quantity']<=(int)$item['min_quantity']?'lowStockStatus':'inStockStatus'));
+$unallocated = (int) ($batches[0]['unallocated_qty'] ?? $item['quantity']);
 $display=static fn($v)=>esc($v===null||$v===''?'—':(string)$v);
 $fieldPrefix='detail';
 $field=static function(string $name,string $label,string $type='text',string $attrs='',string $value='')use(&$fieldPrefix){ ?>
@@ -32,15 +33,28 @@ $field=static function(string $name,string $label,string $type='text',string $at
 <?php endif ?>
 <p id="stock-feedback" class="form-notice" role="status" hidden></p>
 <section class="record-stock-band" aria-label="<?= esc($tr('stockDetails'),'attr') ?>">
-<?php foreach([[$tr('current'),(string)$item['quantity'].' '.lang('Inventory.unit'.ucfirst($item['unit']??'pieces'))],[$tr('minimum'),$item['min_quantity']],[$tr('unitPrice'),formatCurrency($item['unit_price'])],[$tr('totalValue'),formatCurrency($item['quantity']*$item['unit_price'])]] as [$label,$value]): ?><div><span><?= esc($label) ?></span><strong><?= $display($value) ?></strong></div><?php endforeach; ?>
+<?php foreach([[$tr('recordedStock'),(string)$item['quantity'].' '.lang('Inventory.unit'.ucfirst($item['unit']??'pieces'))],[$tr('minimum'),$item['min_quantity']],[$tr('unitPrice'),formatCurrency($item['unit_price'])],[$tr('totalValue'),formatCurrency($item['quantity']*$item['unit_price'])]] as [$label,$value]): ?><div><span><?= esc($label) ?></span><strong><?= $display($value) ?></strong></div><?php endforeach; ?>
 </section>
 <div class="record-layout record-layout--stock"><section class="record-panel record-identity"><header><h2><?= esc(lang('Studio.itemIdentity')) ?></h2></header><p><?= $display($item['description']??'') ?></p><dl class="record-summary">
-<?php foreach(['category'=>'category','status'=>'status','location'=>'location','supplier'=>'supplier','purchase_date'=>'purchaseDate','expiry_date'=>'expiry','created_at'=>'created','updated_at'=>'lastUpdated'] as $key=>$label):$value=$item[$key]??'';if($key==='category')$value=lang('Inventory.category'.ucfirst($value));if($key==='status')$value=lang('Inventory.status'.ucfirst($value));if(str_ends_with($key,'_date')&&$value)$value=formatDate($value);if(str_ends_with($key,'_at')&&$value)$value=formatDateTime($value); ?>
+<?php foreach(['category'=>'category','status'=>'status','location'=>'location','supplier'=>'supplier','purchase_date'=>'purchaseDate','expiry_date'=>'itemExpiry','created_at'=>'created','updated_at'=>'lastUpdated'] as $key=>$label):$value=$item[$key]??'';if($key==='category')$value=lang('Inventory.category'.ucfirst($value));if($key==='status')$value=lang('Inventory.status'.ucfirst($value));if(str_ends_with($key,'_date')&&$value)$value=formatDate($value);if(str_ends_with($key,'_at')&&$value)$value=formatDateTime($value); ?>
 <div><dt><?= esc($tr($label)) ?></dt><dd><?= $display($value) ?></dd></div><?php endforeach; ?>
 <?php $creator=trim(($item['creator_first_name']??'').' '.($item['creator_last_name']??''));if($creator!==''): ?><div><dt><?= esc($tr('actor')) ?></dt><dd><?= esc($creator) ?></dd></div><?php endif; ?></dl>
 <?php if(!empty($item['notes'])): ?><h3><?= esc($tr('notes')) ?></h3><p class="detail-preserve-lines"><?= esc($item['notes']) ?></p><?php endif; ?></section>
 <section class="record-panel record-operation"><header><h2><?= esc($tr('stockDetails')) ?></h2></header><p><?= esc($stockLabel) ?></p><?php if((int)$item['quantity']<=(int)$item['min_quantity']): ?><p class="detail-warning"><?= esc($tr('lowStockAlert')) ?></p><?php endif; ?>
 <?php if(!empty($item['expiry_date'])&&$item['expiry_date']<$clinicToday): ?><p class="record-expired-notice"><?= esc(lang('Studio.stockExpired')) ?> · <?= esc(formatDate($item['expiry_date'])) ?></p><?php endif; ?>
+<?php if ($batches === null): ?>
+    <p role="alert" class="detail-warning"><?= esc($tr('batchStockChanged')) ?></p>
+<?php else: ?>
+    <?php if ($unallocated): ?>
+        <p><?= esc($tr('unallocatedQty')) ?> · <strong><?= $unallocated ?> <?= esc($tr('unit'.ucfirst($item['unit'] ?? 'pieces'))) ?></strong></p>
+    <?php endif ?>
+    <?php foreach (['batch_expiry'=>'batchExpired', 'review_expiry'=>'batchReviewDate'] as $fieldName=>$label):
+        $batchDate = $batches[0][$fieldName] ?? null;
+        if (!$batchDate || $batchDate >= $clinicToday) continue; ?>
+        <p class="record-expired-notice"><?= esc($tr($label)) ?> · <bdi><?= esc(formatDate($batchDate)) ?></bdi></p>
+    <?php endforeach ?>
+    <?php if ($batches): ?><a class="button secondary" href="#batches"><?= esc($tr('batchReview')) ?></a><?php endif ?>
+<?php endif ?>
 <?php if($canEdit): ?><div class="record-operation-actions"><?php foreach(['receive'=>'receiveStock','adjust'=>'adjustStock','reorder'=>'addToReorderList'] as $action=>$label): ?><button type="button" class="button <?= $action==='receive'?'primary':'secondary' ?>" data-dialog="stock-<?= $action ?>"><?= $studioIcon($action==='receive'?'box':'plus') ?><?= esc($tr($label)) ?></button><?php endforeach; ?></div><?php endif; ?>
 <a class="button secondary" href="<?= esc(workflow_context_url('inventory/usage-history','inventory/'.$id),'attr') ?>"><?= esc(lang('Studio.allClinicUsage')) ?></a>
 <?php if($canDelete): ?><button class="button destructive" type="button" data-dialog="stock-delete"><?= esc($tr('delete')) ?></button><?php endif; ?></section></div>
@@ -51,12 +65,38 @@ $field=static function(string $name,string $label,string $type='text',string $at
 <div><dt><?= esc($tr('lastPrice')) ?></dt><dd><?= isset($link['last_unit_price'])?esc(($link['currency']??'ILS').' '.number_format((float)$link['last_unit_price'],2)):'—' ?></dd></div></dl><?php if(!empty($link['notes'])): ?><p><?= esc($link['notes']) ?></p><?php endif; ?>
 <?php if($canEdit): ?><div class="detail-actions"><button type="button" class="button secondary" data-reorder-qty="<?= (int)($link['preferred_order_qty']??1) ?>"><?= esc($tr('addToReorderList')) ?></button><form method="post" action="<?= base_url('inventory/'.$id.'/supplier-link/'.(int)$link['id'].'/delete') ?>" data-confirm-mapping><?= csrf_field() ?><button class="button destructive" type="submit"><?= esc($tr('removeItem')) ?></button></form></div><?php endif; ?></article><?php endforeach; ?></div></section>
 <?php
-$tables=[['movementsTitle',$movements??[],['created_at'=>'date','movement_type'=>'status','quantity_change'=>'change','quantity_before'=>'Studio.quantityBefore','quantity_after'=>'Studio.quantityAfter','unit_cost'=>'cost','reference'=>'reference','actor'=>'actor']],['batchesLotsFoundation',$batches??[],['lot_number'=>'lot','expiry_date'=>'expiry','received_qty'=>'receivedQty','remaining_qty'=>'remainingQty','unit_cost'=>'cost','created_at'=>'created']]];
+$tables=[['movementsTitle',$movements??[],['created_at'=>'date','movement_type'=>'status','quantity_change'=>'change','quantity_before'=>'Studio.quantityBefore','quantity_after'=>'Studio.quantityAfter','unit_cost'=>'cost','reference'=>'reference','actor'=>'actor']],['batchesLotsFoundation',$batches??[],['lot_number'=>'lot','expiry_date'=>'expiry','received_qty'=>'receivedQty','balance_qty'=>'remainingQty','unit_cost'=>'cost','created_at'=>'created']]];
 foreach($tables as [$title,$records,$columns]): ?>
-<section class="record-panel detail-records"><header><h2><?= esc($tr($title)) ?></h2></header><?php if(!$records): ?><p><?= esc($tr($title==='movementsTitle'?'noStockMovementsYet':'noBatchesYet')) ?></p><?php else: ?><div class="detail-table-wrap"><table class="studio-grid"><thead><tr><?php foreach($columns as $label): ?><th scope="col"><?= esc(str_contains($label,'.')?lang($label):$tr($label)) ?></th><?php endforeach; ?></tr></thead><tbody>
-<?php foreach($records as $record): ?><tr><?php foreach($columns as $key=>$label):$value=$record[$key]??'';if($key==='created_at'&&$value)$value=formatDateTime($value);if($key==='expiry_date'&&$value)$value=formatDate($value);if($key==='movement_type')$value=ucwords(str_replace('_',' ',$value));if($key==='quantity_change'&&(int)$value>0)$value='+'.$value;if($key==='unit_cost'&&$value!==null&&$value!=='')$value=$title==='batchesLotsFoundation'?($record['currency']??'ILS').' '.number_format((float)$value,2):formatCurrency($value);if($key==='reference')$value=trim(($record['reference_type']??'').' '.($record['reference_id']??''));if($key==='reference'&& ($record['movement_type']??'')==='receive_stock')$value='#'.(int)$record['id'];if($key==='actor')$value=trim(($record['actor_first_name']??'').' '.($record['actor_last_name']??'')); ?>
-<td data-label="<?= esc(str_contains($label,'.')?lang($label):$tr($label),'attr') ?>"><?php if ($key === 'reference' && ($record['movement_type'] ?? '') === 'receive_stock'): ?><a href="<?= esc(site_url('inventory/' . $id . '?received=' . (int) $record['id'] . '#stock-received'), 'attr') ?>"><?= $display($value) ?></a><?php else: ?><?= $display($value) ?><?php endif ?><?php if($key==='created_at'&&!empty($record['notes'])): ?><small><?= esc($record['notes']) ?></small><?php endif; ?></td><?php endforeach; ?></tr><?php endforeach; ?>
-</tbody></table></div><?php endif; ?></section><?php endforeach; ?>
+<section class="record-panel detail-records"<?= $title === 'batchesLotsFoundation' ? ' id="batches"' : '' ?>><header><h2><?= esc($tr($title)) ?></h2></header>
+<?php if ($title === 'batchesLotsFoundation' && $records && $unallocated): ?>
+    <p class="detail-warning"><?= esc($tr('batchesLotsFoundationHelp')) ?></p>
+<?php endif ?>
+<?php if ($title === 'batchesLotsFoundation' && $batches === null): ?><p><?= esc($tr('batchStockChanged')) ?></p>
+<?php elseif(!$records): ?><p><?= esc($tr($title==='movementsTitle'?'noStockMovementsYet':'noBatchesYet')) ?></p><?php else: ?><div class="detail-table-wrap"><table class="studio-grid"><thead><tr><?php foreach($columns as $label): ?><th scope="col"><?= esc(str_contains($label,'.')?lang($label):$tr($label)) ?></th><?php endforeach; ?></tr></thead><tbody>
+<?php foreach($records as $record): ?><tr><?php foreach($columns as $key=>$label):$value=$record[$key]??'';if($key==='created_at'&&$value)$value=formatDateTime($value);if ($key === 'balance_qty' && $value === '') $value = $tr('unknownBalance');
+if ($key === 'expiry_date') $value = $value ? formatDate($value) : lang('Studio.stockNoExpiry');
+if($key==='movement_type')$value=ucwords(str_replace('_',' ',$value));if($key==='quantity_change'&&(int)$value>0)$value='+'.$value;if($key==='unit_cost'&&$value!==null&&$value!=='')$value=$title==='batchesLotsFoundation'?($record['currency']??'ILS').' '.number_format((float)$value,2):formatCurrency($value);if($key==='reference')$value=trim(($record['reference_type']??'').' '.($record['reference_id']??''));if($key==='reference'&& ($record['movement_type']??'')==='receive_stock')$value='#'.(int)$record['id'];if($key==='actor')$value=trim(($record['actor_first_name']??'').' '.($record['actor_last_name']??'')); ?>
+<td data-label="<?= esc(str_contains($label,'.')?lang($label):$tr($label),'attr') ?>"><?php if ($key === 'reference' && ($record['movement_type'] ?? '') === 'receive_stock'): ?><a href="<?= esc(site_url('inventory/' . $id . '?received=' . (int) $record['id'] . '#stock-received'), 'attr') ?>"><?= $display($value) ?></a><?php else: ?><?= $display($value) ?><?php endif ?>
+<?php if ($key === 'expiry_date' && !empty($record['expiry_date']) && $record['expiry_date'] < $clinicToday && ($record['balance_qty'] === null || (int) $record['balance_qty'] > 0)): ?>
+    <small class="record-expired-notice"><?= esc($tr($record['balance_qty'] === null ? 'batchReview' : 'batchExpired')) ?></small>
+<?php endif ?>
+<?php if ($key === 'reference' && !empty($record['linked_batch_id'])): ?>
+    <small><?= esc($tr('batch')) ?> #<?= (int) $record['linked_batch_id'] ?> <?= esc($record['batch_lot_number'] ?? '') ?></small>
+<?php endif ?>
+<?php if ($key === 'lot_number'): ?><small>#<?= (int) $record['id'] ?></small><?php endif ?>
+<?php if($key==='created_at'&&!empty($record['notes'])): ?><small><?= esc($record['notes']) ?></small><?php endif; ?></td><?php endforeach; ?></tr><?php endforeach; ?>
+</tbody></table></div>
+<?php if ($title === 'batchesLotsFoundation' && $records[0]['batch_count'] > $batchSize): ?>
+<nav class="detail-actions" aria-label="<?= esc($tr($title), 'attr') ?>">
+    <?php foreach ([-1=>'previous', 1=>'next'] as $step=>$label):
+        $targetPage = $batchPage + $step;
+        if ($targetPage < 1 || ($targetPage - 1) * $batchSize >= $records[0]['batch_count']) continue;
+        $params = array_filter(['batch_page'=>$targetPage, 'return_to'=>$return_to ?? null, 'received'=>$received_stock['id'] ?? null]); ?>
+        <a class="button secondary" href="<?= esc(site_url('inventory/'.$id).'?'.http_build_query($params).'#batches', 'attr') ?>"><?= esc(lang('Studio.'.$label)) ?></a>
+    <?php endforeach ?>
+</nav>
+<?php endif ?>
+<?php endif; ?></section><?php endforeach; ?>
 <?php if($canEdit): ?>
 <?php foreach(['receive'=>'receiveStock','adjust'=>'adjustStock','reorder'=>'addToReorderList','mapping'=>'addUpdateMapping'] as $action=>$label): $fieldPrefix='stock-'.$action; ?>
 <dialog class="help-dialog detail-dialog" id="stock-<?= $action ?>" aria-labelledby="stock-<?= $action ?>-title"><header><h2 id="stock-<?= $action ?>-title"><?= esc($tr($label)) ?></h2><button class="icon-button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>"><?= $studioIcon('close') ?></button></header>

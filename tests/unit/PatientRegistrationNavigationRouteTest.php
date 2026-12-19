@@ -253,6 +253,90 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
         $this->assertSame(3, $count());
     }
 
+    public function testAssistedCsvRegistrationReconcilesConfirmedPatientsBySourceRow(): void
+    {
+        [$user, $clinicId] = $this->createTenantFixture();
+        $this->withLoggedInSession($user, ['active_clinic_id' => $clinicId]);
+        $patients = new \App\Models\PatientModel($this->db);
+
+        // Preview with the existing model rules. Source references stay off the registration form.
+        $csv = new \SplFileObject(__DIR__ . '/../_support/fixtures/PatientRegistration.csv');
+        $csv->setCsvControl(',', '"', '');
+        $header = $csv->fgetcsv();
+        $this->assertSame(['source_row', 'first_name', 'last_name', 'phone', 'date_of_birth', 'gender'], $header);
+        $rows = $rejected = [];
+        while (($fields = $csv->fgetcsv()) !== false) {
+            if ($fields === [null]) {
+                continue;
+            }
+            $row = array_combine($header, $fields);
+            $source = array_shift($row);
+            $this->assertArrayNotHasKey($source, $rows);
+            $rows[$source] = $row;
+            if (!$patients->validate($row)) {
+                $rejected[$source] = array_keys($patients->errors());
+            }
+        }
+        $ready = array_diff_key($rows, $rejected);
+        $this->assertSame(['S01', 'S03', 'S05'], array_keys($ready));
+        $this->assertSame(['S02' => ['phone'], 'S04' => ['last_name']], $rejected);
+        $this->assertSame(0, $patients->countByClinic($clinicId));
+        foreach (['first_name', 'last_name', 'phone'] as $field) {
+            $this->assertSame($ready['S03'][$field], $ready['S05'][$field]);
+        }
+        $this->assertNotSame($ready['S03']['date_of_birth'], $ready['S05']['date_of_birth']);
+
+        $submit = function (array $row) use ($user, $clinicId): array {
+            $this->withLoggedInSession($user, ['active_clinic_id' => $clinicId]);
+            $response = $this->postWithCsrf('/patient/store', $row + ['review_phone' => '1'], [
+                'X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json',
+            ]);
+            $response->assertStatus(200);
+            return json_decode((string) $response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        };
+
+        // Negative controls check the preview rejections against the registered route.
+        foreach ($rejected as $source => $errors) {
+            $result = $submit($rows[$source]);
+            $this->assertFalse($result['success']);
+            $this->assertArrayNotHasKey('patient_id', $result);
+            $this->assertSame($errors, array_keys($result['errors']));
+        }
+        $this->assertSame(0, $patients->countByClinic($clinicId));
+
+        // The operator retains the confirmed IDs for this sheet. No route replay guarantee.
+        $confirmed = [];
+        foreach ([3, 0] as $expectedCreates) {
+            $created = 0;
+            foreach ($ready as $source => $row) {
+                if (!isset($confirmed[$source])) {
+                    $result = $submit($row);
+                    if ($source === 'S05') {
+                        $this->assertFalse($result['success']);
+                        $this->assertSame(['confirm_shared_phone' => lang('Studio.phoneAlreadyUsed')], $result['errors']);
+                        $this->assertArrayNotHasKey('patient_id', $result);
+                        $this->assertSame(2, $patients->countByClinic($clinicId));
+                        // The operator has verified S05 is a separate synthetic person.
+                        $result = $submit($row + ['confirm_shared_phone' => $row['phone']]);
+                    }
+                    $this->assertTrue($result['success'], $source);
+                    $this->assertIsInt($result['patient_id']);
+                    $this->assertGreaterThan(0, $result['patient_id']);
+                    $confirmed[$source] = $result['patient_id'];
+                    ++$created;
+                }
+                $saved = $patients->findByClinic($clinicId, $confirmed[$source]);
+                $this->assertNotNull($saved, $source);
+                foreach ($row as $field => $value) {
+                    $this->assertSame($value, $saved[$field], "$source $field");
+                }
+            }
+            $this->assertSame($expectedCreates, $created);
+            $this->assertSame(count($rows), count($rejected) + count(array_unique($confirmed)));
+            $this->assertSame(count($confirmed), $patients->countByClinic($clinicId));
+        }
+    }
+
     public function testBookingPermissionLossAfterIntake(): void
     {
         $this->assertIntakeAfterPermissionLoss(true);
@@ -731,7 +815,7 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
         return $this->withSession([]);
     }
 
-    private function postWithCsrf(string $path, array $data)
+    private function postWithCsrf(string $path, array $data, array $headers = [])
     {
         $security = service('security');
         $securityConfig = config('Security');
@@ -743,7 +827,7 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
             ->withHeaders([
                 'Cookie' => $cookieName . '=' . $tokenHash,
                 'X-CSRF-TOKEN' => $tokenHash,
-            ])
+            ] + $headers)
             ->post($path, array_merge($data, [$tokenName => $tokenHash]));
     }
 

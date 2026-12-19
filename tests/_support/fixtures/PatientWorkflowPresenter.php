@@ -212,7 +212,7 @@ if (str_starts_with($pageType, 'visit')) {
     require APPPATH.'Libraries/DirectoryReturn.php';
     require APPPATH.'Services/ClinicalChargeLineService.php';
     require APPPATH.'Services/NavigationService.php';
-    foreach (['Inventory', 'UserRole', 'ClinicRooms'] as $group) {
+    foreach (['Inventory', 'UserRole', 'ClinicRooms', 'DoctorScheduling', 'DoctorSchedulingOutcome'] as $group) {
         $translations[$group] = require APPPATH.'Language/'.$locale.'/'.$group.'.php';
     }
     function uri_string() { return $GLOBALS['pageType'] === 'visit-calendar' ? 'appointment/calendar' : 'appointments'; }

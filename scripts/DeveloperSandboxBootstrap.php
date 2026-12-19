@@ -122,7 +122,9 @@ foreach ($migrationPlan as $fileName => $details) {
     $includedMigrations[$fileName] = hash_file('sha256', $details['path']);
 }
 
-$excludedMigrations = DeveloperSandboxExecutor::EXCLUDED_MIGRATIONS;
+$excludedMigrations = array_keys(array_diff_key(
+    DeveloperSandboxExecutor::CURRENT_REVIEWED_MIGRATION_MANIFEST, $includedMigrations
+));
 
 // Structured execution plan
 $bootstrapPlan = [
@@ -169,9 +171,10 @@ $bootstrapPlan = [
             ],
         ],
         'stage_3_canonical_migrations' => [
-            'description' => 'Source-derived migration execution sequence matched against recorded preflight history',
+            'description' => 'The selected mode uses reviewed source files. Recorded production rows refer only to the original historical comparison.',
             'selected_mode' => $mode,
             'recorded_production_history_rows' => 79,
+            'reviewed_source_count' => count(DeveloperSandboxExecutor::CURRENT_REVIEWED_MIGRATION_MANIFEST),
             'current_source_included_count' => count($includedMigrations),
             'included_source_sha256' => $includedMigrations,
             'excluded_not_recorded_applied' => $excludedMigrations,
@@ -182,8 +185,9 @@ $bootstrapPlan = [
             'table_accounting' => [
                 'production_baseline_app_tables' => '18 foundation + 49 migration + 1 tracking = 68 application tables',
                 'production_baseline_total_tables' => '68 application tables + 1 marker (_dev_sandbox_marker) = 69 total sandbox tables',
-                'all_source_mode_app_tables' => '18 foundation + 63 migration + 1 tracking = 82 application tables (14 dormant tables)',
-                'all_source_mode_total_tables' => '82 application tables + 1 marker (_dev_sandbox_marker) = 83 total sandbox tables',
+                'all_source_mode_app_tables' => DeveloperSandboxExecutor::EXPECTED_APP_TABLES_ALL_SOURCE . ' expected application tables',
+                'all_source_mode_total_tables' => DeveloperSandboxExecutor::EXPECTED_TOTAL_TABLES_ALL_SOURCE . ' expected tables including the marker',
+                'all_source_physical_verification' => 'NOT_VERIFIED',
                 'table_parity_limitations' => 'Table counts remain unverified until actual trial execution and do NOT certify exact column/index/foreign-key compatibility with production or prove historical migration equivalence.',
             ],
             'writer_connection_isolation' => 'Pin every migration/model/service connection to the sandbox before framework boot via scripts/DeveloperSandboxConnectionBootstrap.php without editing existing .env.',

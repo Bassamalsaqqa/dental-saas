@@ -402,6 +402,68 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         self::assertSame($row, $this->db->table('examinations')
             ->where(['clinic_id' => $this->clinic, 'id' => $id])->get()->getRowArray());
 
+        // The browser submits pregnancy explicitly only when the question is visible.
+        $this->db->table('patients')->where(['clinic_id' => $this->clinic, 'id' => $this->patient])->update(['gender' => 'female']);
+        $canArchive = getenv('PERF_WORKLOAD') === 'administrator';
+        if ($canArchive) {
+            self::assertSame(getenv('DENTA_LIVE') . '/runtime/', WRITEPATH);
+            $this->db->table('plans')->where('id', $this->plan)->update([
+                'features_json' => '{"exports":{"enabled":true}}', 'limits_json' => '{"storage_gb":1,"exports":3}',
+            ]);
+        }
+        $detail = 'New synthetic detail تفصيل جديد';
+        $strings = require APPPATH . "Language/$locale/Examination.php";
+        $readNote = fn() => $this->db->table('examinations')->where(['id' => $id, 'clinic_id' => $this->clinic])->get()->getRowArray();
+        $verifyViews = function (int $on) use ($locale, $original, $detail, $strings, $id, $canArchive): void {
+            $check = static function ($result) use ($locale, $original, $detail, $on, $strings): string {
+                $result->assertOK();
+                $html = $result->getBody();
+                self::assertStringContainsString('lang="' . $locale . '"', $html);
+                self::assertStringContainsString('dir="' . ($locale === 'ar' ? 'rtl' : 'ltr') . '"', $html);
+                $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                self::assertTrue(str_contains($text, $strings['earlier_medical_history']));
+                self::assertTrue(str_contains($text, $original), 'Original narrative missing');
+                self::assertFalse(str_contains($text, 'Earlier detail'));
+                self::assertSame((bool) $on, str_contains($text, $detail));
+                return html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            };
+            $html = $check($this->withSession(session()->get())->get("/examination/$id"));
+            self::assertSame((bool) $on, str_contains($html, 'class="clinical-persisted-alert">' . $strings['health_medication_changes'] . '</p>'));
+            self::assertFalse(str_contains($html, 'class="clinical-persisted-alert">' . $strings['health_pregnancy'] . '</p>'));
+            if ($canArchive) {
+                $print = $check($this->postWithCsrf("/examination/$id/print", ['print_request' => bin2hex(random_bytes(16))]));
+                foreach (['pregnancy' => false, 'medication_changes' => $on] as $question => $yes) {
+                    $pair = '<dt>' . $strings['health_q_' . $question] . '</dt><dd><bdi>' . $strings[$yes ? 'yes' : 'no'] . '</bdi>';
+                    self::assertTrue(str_contains($print, $pair), $question);
+                }
+            }
+        };
+        foreach ([1, 0] as $on) {
+            $this->postWithCsrf("/examination/$id/update", $fields + [
+                'chief_complaint' => $change, 'health_update_pregnancy' => '0',
+                'health_update_medication_changes' => (string) $on, 'health_update_details' => $on ? $detail : '',
+            ])->assertRedirect();
+            $saved = $readNote();
+            self::assertSame($original, $saved['medical_history']);
+            self::assertSame(0, (int) $saved['health_update_pregnancy']);
+            self::assertSame($on, (int) $saved['health_update_medication_changes']);
+            self::assertSame($on ? $detail : null, $saved['health_update_details']);
+            $verifyViews($on);
+        }
+        // The retained text alone must keep this examination bound to its patient.
+        $this->postWithCsrf("/examination/$id/update", ['patient_id' => $other, 'chief_complaint' => $change] + $fields)->assertRedirect();
+        self::assertSame($saved, $readNote());
+
+        $this->postWithCsrf("/examination/$id/clinical-note/sign", ['attest' => '1'])->assertRedirect();
+        $signature = $this->db->table('examination_note_signatures')
+            ->where(['clinic_id' => $this->clinic, 'examination_id' => $id])->get()->getRowArray();
+        self::assertNotEmpty($signature);
+        $snapshot = json_decode($signature['snapshot_json'], true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame($original, $snapshot['medical_history']);
+        self::assertSame(0, (int) $snapshot['health_update_pregnancy']);
+        $verifyViews(0);
+        self::assertSame($saved, $readNote());
+
         // An unlinked note with no health history still permits changing the patient.
         $this->grantPermission('patients', 'view');
         self::assertTrue($this->db->table('examinations')->insert($fields + [

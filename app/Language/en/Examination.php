@@ -176,6 +176,7 @@ return [
     'health_pregnancy' => 'Pregnant / possibly pregnant',
     'health_current_symptoms' => 'Current pain / swelling / bleeding',
     'legacy_medical_history' => 'Legacy Medical History',
+    'earlier_medical_history' => 'Earlier medical history (as recorded)',
     'medical_history' => 'Medical History',
     'no_medical_dental_history_recorded' => 'No medical or dental history recorded',
     'clinical_findings_subtitle' => 'Objective examination results',

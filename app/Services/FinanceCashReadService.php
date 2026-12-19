@@ -327,6 +327,20 @@ final class FinanceCashReadService
     public function comparisonInflow(int $clinic, string $start, string $end): ?float
     {
         $unit = ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
+        return $this->inflowForUnit($clinic, $start, $end, $unit);
+    }
+
+    /** Same cross-method inflow as the dated report, using only this clinic's proven unit. */
+    public function dailyInflow(int $clinic, string $date): ?array
+    {
+        $unit = (new FinanceBookedCurrency($this->db))->reportingUnit($clinic);
+        if ($unit === null) return null;
+        $amount = $this->inflowForUnit($clinic, $date, $date, $unit);
+        return $amount === null ? null : ['amount' => $amount, 'currency' => $unit];
+    }
+
+    private function inflowForUnit(int $clinic, string $start, string $end, string $unit): ?float
+    {
         $groups = $this->positiveEvents($clinic, $start, $end)
             ->select('booked_currency')->selectSum('total_amount')->groupBy('booked_currency')->get()->getResultArray();
         $total = 0.0;

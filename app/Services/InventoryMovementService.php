@@ -70,6 +70,9 @@ class InventoryMovementService
         if ($movementType === 'usage_consume') {
             $this->requireUsage($clinicId, $referenceId, $inventoryId, -$quantityChange);
         }
+        if ($quantityChange < 0) {
+            $batchId = $this->soleBatch($clinicId, $inventoryId, $quantityBefore);
+        }
 
         $payload = [
             'clinic_id' => $clinicId,
@@ -96,8 +99,56 @@ class InventoryMovementService
             throw new \RuntimeException('Failed to record inventory movement.');
         }
 
+        $movementId = InventoryStockService::integer($this->movementModel->getInsertID());
+        if ($batchId !== null || $quantityAfter === 0) {
+            // At zero no lot can still have stock. A mixed withdrawal still has no single batch ID.
+            $balances = $this->db->table('inventory_batches')->where([
+                'clinic_id' => $clinicId, 'inventory_id' => $inventoryId,
+            ]);
+            if ($batchId !== null) {
+                $balances->where(['id' => $batchId, 'remaining_qty' => $quantityBefore]);
+            } else {
+                $balances->where('remaining_qty >', 0);
+            }
+            if (!$balances->update(['remaining_qty' => $quantityAfter, 'updated_at' => date('Y-m-d H:i:s')])
+                || ($batchId !== null && $this->db->affectedRows() !== 1)) {
+                throw new \RuntimeException('Inventory batch update failed.');
+            }
+        }
         $this->requireTransaction();
-        return InventoryStockService::integer($this->movementModel->getInsertID());
+        return $movementId;
+    }
+
+    /** Under the stock lock, follow only an uninterrupted chain from one receipt into empty stock. */
+    private function soleBatch(int $clinicId, int $inventoryId, int $before): ?int
+    {
+        $moves = $this->db->escapeIdentifiers($this->db->prefixTable('inventory_stock_movements'));
+        $batches = $this->db->escapeIdentifiers($this->db->prefixTable('inventory_batches'));
+        $query = $this->db->query(
+            "SELECT r.id AS receipt_id, b.id AS batch_id
+             FROM $moves m
+             LEFT JOIN $batches b ON b.clinic_id = m.clinic_id AND b.inventory_id = m.inventory_id
+                AND b.id = m.batch_id AND b.remaining_qty = m.quantity_after AND b.remaining_qty = ?
+             LEFT JOIN $moves r ON r.id = b.source_movement_id AND r.clinic_id = b.clinic_id
+                AND r.inventory_id = b.inventory_id AND r.batch_id = b.id
+                AND r.movement_type = 'receive_stock' AND r.reference_type = 'inventory_receive'
+                AND r.reference_id = b.inventory_id AND r.quantity_before = 0
+                AND r.quantity_change = b.received_qty AND r.quantity_after = b.received_qty
+                AND r.id <= m.id AND b.remaining_qty <= b.received_qty
+                AND NOT EXISTS (
+                    SELECT 1 FROM $moves d
+                    WHERE d.clinic_id = b.clinic_id AND d.inventory_id = b.inventory_id AND d.id > r.id
+                      AND (d.quantity_change >= 0 OR d.batch_id IS NULL OR d.batch_id <> b.id)
+                )
+             WHERE m.clinic_id = ? AND m.inventory_id = ?
+             ORDER BY m.id DESC LIMIT 1 FOR UPDATE NOWAIT",
+            [$before, $clinicId, $inventoryId]
+        );
+        if (!$query) {
+            throw new \RuntimeException('Inventory batch lock failed.');
+        }
+        $row = $query->getRowArray();
+        return isset($row['receipt_id']) ? InventoryStockService::integer($row['batch_id']) : null;
     }
 
     private function requireTransaction(): void
