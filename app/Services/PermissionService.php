@@ -167,7 +167,7 @@ class PermissionService
         return false;
     }
 
-    protected function getActionCandidates($action)
+    public function getActionCandidates($action)
     {
         $candidates = [$action];
         if (isset($this->actionAliases[$action])) {

@@ -7,6 +7,10 @@ namespace App\Services;
 final class PermissionService
 {
     public bool $active = true;
+    public function getActionCandidates($action): array
+    {
+        return $action === 'view' ? ['view', 'read'] : [$action];
+    }
     public function getTenantRoleId(int $actor, int $clinic): ?int
     {
         return $this->active && in_array($actor, [42, 43], true) && $clinic === 7 ? 19 : null;

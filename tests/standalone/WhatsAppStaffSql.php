@@ -51,7 +51,7 @@ foreach (['WhatsAppCallQuota', 'WhatsAppOptOutText', 'WhatsAppStaffText', 'Whats
 
 $number = '009876';
 $now = new DateTimeImmutable('2026-12-18T19:00:00Z');
-$make = static function (Connection $connection, int $elapsed = 0) use ($number, $now): WhatsAppStaffAssistant {
+$make = static function (Connection $connection, int $elapsed = 0, ?Closure $clock = null) use ($number, $now): WhatsAppStaffAssistant {
     $now = $now->modify("+$elapsed seconds");
     return new WhatsAppStaffAssistant(new WhatsAppStaffStore($connection), new App\Services\PermissionService(),
         new App\Models\RoleModel(), new App\Services\PlanGuard(), str_repeat('k', 32),
@@ -60,7 +60,7 @@ $make = static function (Connection $connection, int $elapsed = 0) use ($number,
         fn ($clinic, $digest) => [['actor' => 42, 'clinic' => 7, 'sender_digest' => $digest,
             'clinicNow' => $now, 'patientMatches' => 0, 'uniqueStaff' => true, 'clinicSelected' => true,
             'activeMember' => true, 'entitled' => true, 'enabled' => true, 'canReceive' => true]],
-        fn () => $now, 60, 300, 10, 5, 3);
+        $clock ?? fn () => $now, 60, 300, 10, 5, 3);
 };
 
 // Only the worker reports its dedicated admission connection to the lock observer.
@@ -174,6 +174,19 @@ foreach ([10 => null, 11 => ['status' => 'blocked'], 12 => ['status' => 'queued'
     $committed = $peer->query('SELECT id FROM whatsapp_delivery_events WHERE id = ?', [100 + $event])->getNumRows();
     check($committed === (int) ($expected === 'completed'), 'only confirmed queue writes commit');
 }
+$tick = $now;
+$slow = $make($peer, 0, static function () use (&$tick) { return $tick; });
+$record(15, 'help', 'lease-expiry');
+check($slow->inbound(15) === 'queued', 'lease fixture');
+$result = $slow->process(15, $slow->claim(15), function ($job) use ($peer, &$tick) {
+    $peer->query('INSERT INTO whatsapp_delivery_events (id) VALUES (115)');
+    $tick = $tick->modify('+10 seconds');
+    return ['notification_id' => 115, 'status' => 'queued', 'quotaConfirmed' => true,
+        'message_digest' => $job['message_digest'], 'clinic_id' => 7, 'recipient_type' => 'user', 'recipient_id' => 42];
+});
+check($result === 'stale' && !$peer->query('SELECT id FROM whatsapp_delivery_events WHERE id = 115')->getNumRows(),
+    'expired claim discards staged queue write');
+check($slow->claim(15) !== null, 'expired work can be reclaimed');
 // Hold the row until both independent PHP workers are waiting in InnoDB.
 $record(8, 'help', 'contended');
 check($worker->inbound(8) === 'queued', 'contended command');

@@ -132,15 +132,22 @@ check($send(19, 'help') === 'silent', 'assistant entitlement required independen
 $owners[0]['entitled'] = true;
 check($send(20, 'help') === 'queued' && $assistant->process(20, $assistant->claim(20),
     fn ($job) => ['status' => 'blocked'] + $receipt($job)) === 'failed', 'blocked ID');
-foreach ([60 => 'lease', 61 => 'midnight'] as $event => $case) {
+$roles->grants['appointments.view'] = false;
+$roles->grants['appointments.read'] = true;
+check($send(63, 'schedule today') === 'queued', 'read alias intake');
+check($assistant->process(63, $assistant->claim(63), $receipt) === 'completed' && $assistant->open(63), 'read alias permitted');
+$roles->grants['appointments.read'] = false;
+check(!$assistant->open(63), 'read alias revoked');
+$roles->grants['appointments.view'] = true;
+foreach ([60 => 'lease', 61 => 'midnight', 62 => 'both'] as $event => $case) {
     check($send($event, 'schedule today') === 'queued', 'slow handoff intake');
     $before = $owners[0]['clinicNow'];
     $outcome = $assistant->process($event, $assistant->claim($event), function ($job) use (&$now, &$owners, $case, $receipt) {
-        if ($case === 'lease') $now = $now->modify('+10 seconds');
-        else $owners[0]['clinicNow'] = $owners[0]['clinicNow']->modify('+1 minute');
+        if ($case !== 'midnight') $now = $now->modify('+10 seconds');
+        if ($case !== 'lease') $owners[0]['clinicNow'] = $owners[0]['clinicNow']->modify('+1 minute');
         return $receipt($job);
     });
-    check($outcome === ($case === 'lease' ? 'stale' : 'cancelled') && empty($db->jobs[$event]['notification_id']), $case);
+    check($outcome === ($case === 'midnight' ? 'cancelled' : 'stale') && empty($db->jobs[$event]['notification_id']), $case);
     $owners[0]['clinicNow'] = $before;
 }
 check($send(21, 'schedule today') === 'queued', 'schedule');

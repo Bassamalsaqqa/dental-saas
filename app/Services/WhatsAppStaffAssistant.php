@@ -76,8 +76,15 @@ final class WhatsAppStaffAssistant
         if (!$role || !$this->plan->allowsWhatsAppSetup($clinic)) {
             return null;
         }
+        $canView = false;
+        foreach ($this->permissions->getActionCandidates('view') as $action) {
+            if ($this->roles->hasPermission($role, 'appointments', $action)) {
+                $canView = true;
+                break;
+            }
+        }
         return [
-            'appointments.view' => $this->roles->hasPermission($role, 'appointments', 'view'),
+            'appointments.view' => $canView,
             'appointments.create' => $this->roles->hasPermission($role, 'appointments', 'create'),
             'finance.reports' => $this->roles->hasPermission($role, 'finance', 'reports'),
             'reportsEntitled' => $this->plan->canAccessFinanceReports($clinic),
@@ -323,13 +330,14 @@ final class WhatsAppStaffAssistant
             $this->store->startHandoff();
             $receipt = $handoff($job, $reply);
             // Queue writes can wait on locks. Discard them if the reply or claim went stale.
-            if ($this->refresh($job) !== $reply) {
-                $this->store->undoHandoff();
-                return $this->finish($event, 'cancelled');
-            }
+            $currentReply = $this->refresh($job);
             if ($job['claim_until'] <= self::stamp($this->now())) {
                 $this->store->undoHandoff();
                 return 'stale';
+            }
+            if ($currentReply !== $reply) {
+                $this->store->undoHandoff();
+                return $this->finish($event, 'cancelled');
             }
             if ($receipt === null) {
                 $this->store->undoHandoff();
