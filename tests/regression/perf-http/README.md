@@ -40,6 +40,27 @@ Each row summarizes 30 samples. Each pair uses the first (`cold`) and second (`w
 
 Linux x86-64, PHP 8.4.29 CLI server, MariaDB 11.8.6. The application and framework source digest was `388e0326e2e728a30896ddbfe31fab6590bed06dfc0130b16d503a821617c937` from `git ls-files --cached --others --exclude-standard -z -- app system | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum`.
 
+### PR 32 follow-up
+
+The [second sample](workspace-100-pr32.csv) used the application at `14215976`, with the same 20 routes, two languages and 30 pairs per combination. It passed 2,400 GETs with zero failed responses or recorded SQL errors and clean shutdown. The application and framework digest was `3afcfb81182483e5ad5ae1e3ba8eb659ade029bc6b9cbc1698a4b33e2ff29725`. This run preceded the change to the treatment detail link, which is outside the 20 routes.
+
+The median across 40 route and language medians barely changed. First requests took 189.85 ms in the earlier sample and 189.31 ms here. Repeat requests took 29.00 and 29.08 ms respectively. Here the first-request medians ranged from 143.38 to 240.59 ms and repeat medians from 24.65 to 56.09 ms. The highest first-request p95 was 314.64 ms on English Appointments. These samples ran at different times. Use the paired browser comparison above to assess interactions.
+
+Dashboard query counts with the staff check fell from 65 to 62. Reports fell from 55 to 44 under the fixture’s grants. Appointments, calendar and booking each added two reads. The English treatment creation page fell from 45,906 to 24,025 HTML bytes. No client-side requests or assets enter these byte counts.
+
+### Inventory catalogue and alerts
+
+The [inventory fixture](../administrator/InventoryBenchmark.php) uses 1,000 items, 100,000 movements and the Studio name-ordered POST for 100 records. Run `--inventory-baseline` and `--inventory-benchmark` separately using the same isolated administrator runner. The baseline loads only the pinned inventory controller and batch model at `a58e321e` in the shared harness. Each endpoint ran once to prime it, then 30 times per build. Wall time includes routing. Browser rendering and network transfer are excluded.
+
+| Endpoint | Source | Median ms | p95 ms | Median SQL ms | Queries | JSON bytes |
+|---|---|---:|---:|---:|---:|---:|
+| Catalogue | `a58e321e` | 332.14 | 355.92 | 317.59 | 16 | 125,869 |
+| Catalogue | `14215976` | 85.86 | 86.54 | 80.24 | 15 | 38,244 |
+| Alert totals | `a58e321e` | 2,818.55 | 2,979.57 | 2,813.91 | 18 | 279 |
+| Alert totals | `14215976` | 115.80 | 118.48 | 112.01 | 14 | 279 |
+
+The old total of 200 expired items included 50 empty items and 50 with stale item dates. The revised response contained 100 expired items. Both returned 50 requiring review. Outside timing, the fixture checked the revised page’s alert keys and the English and Arabic lists, including 250 historical entries. Both runs passed and removed their private working copies.
+
 ## Earlier HTTP measurements
 
 Measured application at `09f7476dd63f9e96c2855653ddfb4e537f7f7a42` on shared Linux x86-64 (i7-4700MQ, PHP 8.4.29, CLI server, OPcache off). Use the same stopped private December profile and disposable MariaDB distribution as provider-live. No browser, Node, asset requests, proxies, static cache, fake session or finance writes. The collector requires Linux procfs, ss, PHP and Python 3.11 or later. Run from this directory with MARIADB_BASE set to the private distribution's usr directory. Use a clean candidate and a new private output directory outside the checkout each time.
