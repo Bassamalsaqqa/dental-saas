@@ -1116,15 +1116,33 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         };
         $back = 'href="'.base_url($target).'"';
         $hidden = 'name="return_to" value="'.$target.'"';
-        self::assertStringContainsString($back, $read(''));
+        $linked = 'href="'.base_url($target).'?return_to='.rawurlencode($path).'"';
+        $details = $read('');
+        self::assertStringContainsString($back, $details);
+        self::assertStringContainsString($linked, $details);
         self::assertStringContainsString($hidden, $read('/edit'));
+
+        $assertNoExamLink = function () use ($read, $target): void {
+            $doc = new \DOMDocument();
+            self::assertTrue($doc->loadHTML($read(''), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET));
+            $paths = [];
+            foreach ($doc->getElementsByTagName('a') as $anchor) {
+                $paths[] = parse_url($anchor->getAttribute('href'), PHP_URL_PATH);
+            }
+            self::assertContains(parse_url(base_url('patient/'.$this->patient), PHP_URL_PATH), $paths);
+            self::assertNotContains(parse_url(base_url($target), PHP_URL_PATH), $paths);
+        };
+        $this->revokePermission('examinations', 'view');
+        $assertNoExamLink();
+        $this->grantPermission('examinations', 'view');
+        self::assertStringContainsString($linked, $read(''));
 
         $this->db->table('patients')->insert(['clinic_id'=>$this->clinic,
             'patient_id'=>'other'.bin2hex(random_bytes(5)), 'first_name'=>'Other', 'last_name'=>'Patient',
             'gender'=>'other', 'status'=>'active', 'created_by'=>$this->actor]);
         $this->db->table('examinations')->where(['id'=>$exam, 'clinic_id'=>$this->clinic])
             ->update(['patient_id'=>(int) $this->db->insertID()]);
-        self::assertStringNotContainsString($back, $read(''));
+        $assertNoExamLink();
         self::assertStringNotContainsString($hidden, $read('/edit'));
         $failure = $this->postWithCsrf("$path/update", $form + ['description'=>'Same treatment patient', 'return_to'=>$target]);
         $failure->assertRedirect();

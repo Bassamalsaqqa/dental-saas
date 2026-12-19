@@ -603,8 +603,15 @@ class Treatment extends BaseController
         }
 
         $canViewFinance = has_permission('finance', 'view');
+        $patientId = (int) $treatment['patient_id'];
+        $examId = (int) ($treatment['examination_id'] ?? 0);
+        // Both the context action and Back must use the same current patient binding.
+        $examTarget = $examId && has_permission('examinations', 'view')
+            ? $this->resolveReturnTo($patientId, $examId, "examination/$examId", null) : null;
+        $requested = $this->request->getGet('return_to');
         $data = [
             'title' => 'Treatment Details',
+            'examination_target' => $examTarget,
             'loadSelect2' => true,
             'treatment' => $treatment,
             'usage_records' => $usageRecords,
@@ -620,8 +627,9 @@ class Treatment extends BaseController
                 'bank' => lang('Finance.liquidityAccount.bank') !== 'Finance.liquidityAccount.bank' ? lang('Finance.liquidityAccount.bank') : 'Bank',
                 'undeposited_checks' => lang('Finance.liquidityAccount.undeposited_checks') !== 'Finance.liquidityAccount.undeposited_checks' ? lang('Finance.liquidityAccount.undeposited_checks') : 'Checks on Hand',
             ],
-            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'treatments')
-                ?? $this->resolveReturnTo((int) $treatment['patient_id'], (int) ($treatment['examination_id'] ?? 0), $this->request->getGet('return_to'), null),
+            'return_to' => $requested === $examTarget ? $examTarget
+                : (\App\Services\DoctorWorkspace::returnTarget($requested, 'treatments')
+                    ?? $this->resolveReturnTo($patientId, null, $requested, null)),
         ];
 
         return $this->view('treatment/show', $data);
