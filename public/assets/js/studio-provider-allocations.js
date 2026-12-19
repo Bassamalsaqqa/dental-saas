@@ -46,39 +46,6 @@ function initialize(section, form, recovery, pending) {
         return Number.isFinite(n) ? n : 0;
     };
 
-    const initSelect2 = (select) => {
-        if (!select || !window.jQuery || !window.jQuery.fn || !window.jQuery.fn.select2) {
-            return;
-        }
-        const $select = window.jQuery(select);
-        if ($select.data('select2')) {
-            return;
-        }
-        const optionCount = select.options ? select.options.length : 0;
-        const pageIsRtl = document.documentElement.getAttribute('dir') === 'rtl';
-        const dropdownParent = select.closest('dialog') ? window.jQuery(select.closest('dialog')) : typeof window.getAppSelect2DropdownParent === 'function'
-            ? window.getAppSelect2DropdownParent(select)
-            : (select.closest('.app-drawer__panel') ? window.jQuery(select.closest('.app-drawer__panel')) : window.jQuery(document.body));
-        $select.select2({
-            placeholder: select.dataset.placeholder || (pageIsRtl ? 'اختر خياراً...' : 'Select an option...'),
-            dir: pageIsRtl ? 'rtl' : 'ltr',
-            allowClear: false,
-            width: '100%',
-            theme: 'default',
-            dropdownParent: dropdownParent,
-            minimumResultsForSearch: optionCount > 5 ? 0 : Infinity,
-            language: {
-                noResults: function () {
-                    return pageIsRtl ? 'لا توجد نتائج' : 'No results found';
-                }
-            }
-        });
-    };
-
-    const initRowSelects = (row) => {
-        row.querySelectorAll('select[data-force-select2]').forEach(initSelect2);
-    };
-
     const syncToggleVisual = (row) => {
         const toggle = row.querySelector('.provider-paid-toggle');
         const chip = row.querySelector('.provider-pay-toggle');
@@ -112,9 +79,6 @@ function initialize(section, form, recovery, pending) {
             userSelect.disabled = type !== 'user';
             if (type !== 'user') {
                 userSelect.value = '';
-                if (window.jQuery) {
-                    window.jQuery(userSelect).val('').trigger('change');
-                }
             }
         }
         if (guestInput) {
@@ -123,9 +87,6 @@ function initialize(section, form, recovery, pending) {
             if (type !== 'guest') {
                 guestInput.value = '';
             }
-        }
-        if (type === 'user') {
-            initSelect2(userSelect);
         }
 
         const markPaidToggle = row.querySelector('.provider-paid-toggle');
@@ -138,9 +99,6 @@ function initialize(section, form, recovery, pending) {
         row.querySelector('.provider-paid-method').required = active;
         setVisible(paidFields, active);
         syncToggleVisual(row);
-        if (active) {
-            initSelect2(row.querySelector('.provider-paid-method'));
-        }
 
         const splitValueInput = row.querySelector('.provider-split-value');
         if (splitValueInput) splitValueInput.required = splitToggle.checked;
@@ -191,15 +149,11 @@ function initialize(section, form, recovery, pending) {
     };
 
     const bindRow = (row, amountSubmitted) => {
-        initRowSelects(row);
         const providerTypeSelect = row.querySelector('.provider-type-select');
         const syncProviderType = () => {
             updateRowState(row);
         };
         providerTypeSelect?.addEventListener('change', syncProviderType);
-        if (window.jQuery && providerTypeSelect) {
-            window.jQuery(providerTypeSelect).on('select2:select select2:clear change', syncProviderType);
-        }
         row.querySelector('.provider-split-mode')?.addEventListener('change', updateSummary);
         row.querySelector('.provider-split-value')?.addEventListener('input', updateSummary);
         const pay = row.querySelector('.provider-paid-toggle');
@@ -242,7 +196,6 @@ function initialize(section, form, recovery, pending) {
             };
             select.addEventListener('change', discardHistory);
             element.querySelector('.provider-type-select').addEventListener('change', discardHistory);
-            if (window.jQuery) window.jQuery(select).on('change', discardHistory);
         }
         const values = {
             provider_payout_id: row.id || '',
@@ -343,7 +296,6 @@ function initialize(section, form, recovery, pending) {
         // Search temporarily clears the patient without a committed change.
         for (const field of [patient, type]) {
             field.addEventListener('change', resetContext);
-            if (window.jQuery) window.jQuery(field).on('change', resetContext);
         }
         form.addEventListener('submit', event => {
             if (!changed()) return;

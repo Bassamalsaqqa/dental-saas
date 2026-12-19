@@ -296,9 +296,6 @@ function syncExpenseSettlementLiquidityField() {
         if (!settlementInput.value) {
             const defaultAccount = settlementMethod.value === 'cash' ? 'safe_cash' : 'bank';
             settlementInput.value = defaultAccount;
-            if (window.jQuery) {
-                window.jQuery(settlementInput).val(defaultAccount).trigger('change');
-            }
         }
     }
 }
@@ -322,9 +319,6 @@ document.querySelectorAll('.provider-payout-payment-form').forEach((form) => {
             liquidityInput.disabled = !isCheck;
             if (!isCheck) {
                 liquidityInput.value = 'bank';
-                if (window.jQuery) {
-                    window.jQuery(liquidityInput).val('bank').trigger('change');
-                }
             }
         }
     };
