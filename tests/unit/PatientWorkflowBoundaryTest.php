@@ -215,12 +215,13 @@ final class PatientWorkflowBoundaryTest extends CIUnitTestCase
     public function testPatientSearchForwardsActiveClinicAndRejectsMissingContext(): void
     {
         $patientModel = $this->createMock(PatientModel::class);
+        $patientModel->expects(self::once())->method('__call')
+            ->with('select', ['id, patient_id, first_name, last_name, phone'])->willReturnSelf();
         $patientModel->expects(self::once())->method('searchPatientsByClinic')
             ->with(1, 'Patient', 20, 0)->willReturn([
                 ['id' => 101, 'first_name' => 'ClinicOne', 'last_name' => 'Patient', 'phone' => '0599000001'],
             ]);
-        $patientModel->expects(self::once())->method('countSearchPatientsByClinic')
-            ->with(1, 'Patient')->willReturn(1);
+        $patientModel->expects(self::never())->method('countSearchPatientsByClinic');
 
         $controller = new ApiSearch();
         $refPatientModel = new \ReflectionProperty(ApiSearch::class, 'patientModel');
@@ -246,6 +247,8 @@ final class PatientWorkflowBoundaryTest extends CIUnitTestCase
         self::assertSame(200, $res1->getStatusCode());
         $data1 = json_decode($res1->getBody(), true);
         self::assertCount(1, $data1['results']);
+        self::assertSame(1, $data1['total']);
+        self::assertFalse($data1['pagination']['more']);
         self::assertSame(101, $data1['results'][0]['id']);
         self::assertStringContainsString('ClinicOne', $data1['results'][0]['text']);
 

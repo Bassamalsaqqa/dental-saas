@@ -121,6 +121,20 @@ async function check(browser, locale, width) {
     assert(await page.isDisabled('[name=charge_provider_name_snapshot]'));
     await reset();
     assert.equal(await page.inputValue('[name=charge_provider_name_snapshot]'),'Guest');
+    html=render('missing');
+    await page.goto(origin);
+    const opener=await open(0);
+    const drawer=page.locator('#patientTreatmentDrawer');
+    assert.equal(await drawer.locator('form').count(),0);
+    assert.equal(await drawer.locator('fieldset:disabled [name=description]').inputValue(),'Test <draft>');
+    for (const key of ['Shift+Tab','Tab','Tab','Shift+Tab']) {
+        await drawer.locator(':focus:not(:disabled)').waitFor();
+        await page.keyboard.press(key);
+    }
+    await drawer.locator(':focus:not(:disabled)').waitFor();
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({state:'hidden'});
+    assert(await opener.evaluate(button=>document.activeElement===button));
     assert.deepEqual(errors,[]);
     await page.close();
     console.log('PASS',locale,width);

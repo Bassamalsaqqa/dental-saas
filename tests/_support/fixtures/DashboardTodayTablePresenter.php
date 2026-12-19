@@ -4,6 +4,7 @@ if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 3).'/app/');
 require_once APPPATH.'Libraries/ProviderDisplayLabel.php';
 require_once APPPATH.'Libraries/AppointmentRoomLabel.php';
+require_once APPPATH.'Libraries/BookingDraft.php';
 $locale = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
 $canEdit = ($argv[2] ?? 'allowed') === 'allowed';
 $scenario = $argv[3] ?? 'all_stages';
@@ -118,7 +119,11 @@ function session($key = null) {
     ];
     if ($key === null) {
         return new class($data) {
+            private static array $drafts = [];
             public function __construct(private array $data) {}
+            public function getTempKeys(): array { return array_keys(self::$drafts); }
+            public function setTempdata($key, $data, $ttl): void { self::$drafts[$key] = [$data, $ttl]; }
+            public function removeTempdata($key): void { unset(self::$drafts[$key]); }
             public function get($k = null) {
                 return $k === null ? $this->data : ($this->data[$k] ?? null);
             }

@@ -29,7 +29,7 @@ App\Libraries\ApiRuntimeContext::clear();
 App\Libraries\ApiRuntimeContext::setClinicId(1);
 App\Libraries\ApiRuntimeContext::setUserId(1);
 session()->set(['user_id' => 1, 'active_clinic_id' => 1, 'global_mode' => false]);
-const M2PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG5kAAAAASUVORK5CYII=';
+const M2PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR4nGNgAAJBCfX/AAHiAVDDH9pGAAAAAElFTkSuQmCC';
 const M2NAME = 'Synthetic Consent موافقة تجريبية';
 function m2require(bool $ok, string $message): void { if (!$ok) { throw new RuntimeException($message); } }
 function m2record(string $dir, array $record): void {

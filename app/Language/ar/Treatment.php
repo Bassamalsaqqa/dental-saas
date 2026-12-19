@@ -8,6 +8,13 @@ return [
     'created' => 'تم حفظ العلاج.',
     'updated' => 'تم تعديل العلاج.',
     'deleted' => 'تم حذف العلاج.',
+    'browse_procedures' => 'تصفّح حسب النوع',
+    'procedure_groups' => [
+        'xray' => 'أشعة',
+        'filling' => 'حشوات',
+        'root_canal' => 'علاج عصب',
+        'extraction' => 'خلع',
+    ],
     'procedures' => [
         'comprehensive_oral_evaluation' => 'فحص شامل للفم والأسنان',
         'periodic_oral_evaluation' => 'فحص دوري للفم والأسنان',
@@ -250,6 +257,7 @@ return [
     'accepted_for_scheduling' => 'تم اعتماد العلاج وأصبح جاهزاً للجدولة.',
     'schedule_accepted_treatment' => 'جدولة العلاج',
     'unscheduled_queue' => 'علاجات معتمدة بانتظار الجدولة',
+    'view_all_unscheduled' => 'عرض الكل ({count})',
     'unscheduled_queue_help' => 'علاجات وافق عليها المريض ولم يُحجز لها موعد بعد.',
     'no_unscheduled_treatments' => 'لا توجد علاجات معتمدة بانتظار الجدولة.',
     'accepted_on' => 'تاريخ الاعتماد',

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Libraries\ClinicalFormRetry;
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 use DomainException;
@@ -91,12 +92,17 @@ class ClinicalAppointmentContextService
     /** Parent record is locked by its normal update writer. Preserve unknown and retired clinicians. */
     public function correction(int $clinic, string $kind, int $id, array $locked, array $input): array
     {
-        if (!array_key_exists('treating_user_id', $input)) return [];
-        $old = (int) ($locked['treating_user_id'] ?? 0);
-        if (!$this->db->transDepth || ($input['original_treating_user_id'] ?? null) !== (string) $old) {
+        // Re-check the identity displayed on the form after acquiring the writer lock.
+        // A legacy form without that evidence can still update its existing patient.
+        if (array_key_exists('patient_id', $input) && !ClinicalFormRetry::matchesPatient($locked, $input)) {
             throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
         }
-        if (($old === 0 && $input['treating_user_id'] === '') || (string) $old === $input['treating_user_id']) return [];
+        if (!array_key_exists('treating_user_id', $input) && !array_key_exists('original_treating_user_id', $input)) return [];
+        if (!$this->db->transDepth || !ClinicalFormRetry::matchesDoctor($locked, $input)) {
+            throw new DomainException(lang('DoctorScheduleSettings.changedDoctor'));
+        }
+        if (ClinicalFormRetry::keepsDoctor($locked, $input)) return [];
+        $old = (int) ($locked['treating_user_id'] ?? 0);
         if ($this->billed($clinic, $kind, $id, true)) throw new DomainException(lang('DoctorScheduleSettings.billedDoctor'));
         $change = $this->attribution($clinic, (int) $locked['patient_id'], null, $input);
         unset($change['source_schedule_revision']);

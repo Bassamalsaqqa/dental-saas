@@ -182,32 +182,24 @@ class PatientModel extends TenantAwareModel
 
     public function searchPatientsByClinic($clinicId, $searchTerm = null, $limit = 20, $offset = 0)
     {
-        $builder = $this->where('clinic_id', $clinicId)
-                        ->where('status', 'active');
-
-        if (!empty($searchTerm)) {
-            $builder->groupStart()
-                ->like('first_name', $searchTerm)
-                ->orLike('last_name', $searchTerm)
-                ->orLike('CONCAT(first_name, " ", last_name)', $searchTerm)
-                ->orLike('email', $searchTerm)
-                ->orLike('phone', $searchTerm)
-                ->orLike('patient_id', $searchTerm)
-                ->groupEnd();
-        }
-
-        return $builder->orderBy('first_name', 'ASC')
-                       ->orderBy('id', 'ASC')
-                       ->limit($limit, $offset)
-                       ->findAll();
+        return $this->activePatientSearch($clinicId, $searchTerm)
+            ->orderBy('first_name', 'ASC')
+            ->orderBy('id', 'ASC')
+            ->limit($limit, $offset)
+            ->findAll();
     }
 
     public function countSearchPatientsByClinic($clinicId, $searchTerm = null)
     {
+        return $this->activePatientSearch($clinicId, $searchTerm)->countAllResults();
+    }
+
+    private function activePatientSearch($clinicId, $searchTerm)
+    {
         $builder = $this->where('clinic_id', $clinicId)
                         ->where('status', 'active');
 
-        if (!empty($searchTerm)) {
+        if ($searchTerm !== null && $searchTerm !== '') {
             $builder->groupStart()
                 ->like('first_name', $searchTerm)
                 ->orLike('last_name', $searchTerm)
@@ -218,7 +210,7 @@ class PatientModel extends TenantAwareModel
                 ->groupEnd();
         }
 
-        return $builder->countAllResults();
+        return $builder;
     }
 
     private function applyOdontogramSearch($builder, ?string $searchValue)

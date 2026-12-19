@@ -49,12 +49,19 @@ class Search extends Controller
         }
 
         $query = $this->request->getGet('q');
-        $page = (int)($this->request->getGet('page') ?? 1);
-        $limit = (int)($this->request->getGet('limit') ?? 20);
+        // A zero limit disables SQL pagination in the framework.
+        $limit = (int) ($this->request->getGet('limit') ?? 20);
+        $limit = $limit > 0 ? min(100, $limit) : 20;
+        $page = max(1, min((int) $this->request->getGet('page'), intdiv(PHP_INT_MAX, $limit)));
         $offset = ($page - 1) * $limit;
 
-        $patients = $this->patientModel->searchPatientsByClinic($clinicId, $query, $limit, $offset);
-        $totalCount = $this->patientModel->countSearchPatientsByClinic($clinicId, $query);
+        $patients = $this->patientModel
+            ->select('id, patient_id, first_name, last_name, phone')
+            ->searchPatientsByClinic($clinicId, $query, $limit, $offset);
+        $pageCount = count($patients);
+        $totalCount = $page === 1 && $pageCount < $limit
+            ? $pageCount
+            : $this->patientModel->countSearchPatientsByClinic($clinicId, $query);
 
         $results = [];
         foreach ($patients as $patient) {

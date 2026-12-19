@@ -68,14 +68,9 @@ class ProviderDirectoryService
 
     private function fetchProvidersForClinic(int $clinicId, bool $schemaReady, bool $forUpdate = false, int|array|null $onlyUserId = null, string $membershipStatus = 'active'): array
     {
-        // Verify active clinic
-        $clinic = $this->db->table('clinics')
-            ->where('id', $clinicId)
-            ->where('status', 'active')
-            ->get()
-            ->getRowArray();
-
-        if (!$clinic) {
+        // A locking lookup keeps the existing lock set and order. Ordinary reads check standing in the roster query.
+        if ($forUpdate && !$this->db->table('clinics')->select('id')->where('id', $clinicId)
+            ->where('status', 'active')->get()->getRowArray()) {
             return [];
         }
 
@@ -103,6 +98,10 @@ class ProviderDirectoryService
                 ->where('roles.clinic_id IS NULL', null, false)
                 ->orWhere('roles.clinic_id', $clinicId)
             ->groupEnd();
+
+        if (!$forUpdate) {
+            $builder->join('clinics', 'clinics.id = clinic_users.clinic_id', 'inner')->where('clinics.status', 'active');
+        }
 
         if ($schemaReady) {
             $builder->select('

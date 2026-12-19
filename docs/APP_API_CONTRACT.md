@@ -2,57 +2,23 @@
 
 ## 2026-10-15 — Existing web search compatibility boundary
 
-The server-rendered UI's existing Select2 controls use GET `/api/search/{type}` for `patients`, `users`, `examinations`, `treatments`, `inventory`, `medications`, `treatment-types`, `departments`, and `roles`. Payloads reuse `/api/v1/search/*` query implementations. Users return global user IDs, constrained to active membership and account in the selected clinic.
+Studio pickers and compatible legacy controls use GET `/api/search/{type}` for `patients`, `users`, `examinations`, `treatments`, `inventory`, `medications`, `treatment-types`, `departments`, and `roles`. Payloads reuse `/api/v1/search/*` query implementations. Users return global user IDs, constrained to active membership and account in the selected clinic.
+
+[Session patient results](../app/Controllers/Api/Search.php) add `patient_code` to the public search fields so staff can distinguish shared-phone households. Neither search returns medical alerts. [Clinical alerts](../app/Services/PatientMedicalAlerts.php) use a separate uncached session read for an active patient in the selected clinic and require an eligible clinician with patient and clinical permissions.
 
 Filter order is authenticated session, validated active session clinic/membership (or genuine matching web platform impersonation in tenant mode), active subscription, then exact existing module/view permission. All failures return JSON, with no redirects/HTML. `X-Clinic-Id` and Bearer headers do not select session authority. Stale runtime API context is cleared. Global mode, forged impersonation and inactive clinics/accounts fail closed. Original main-page and drawer controls preserve application subdirectory URLs; external URLs are unchanged.
 
 This read-only search exception does not enable impersonation on `/app-api/v1/patients` mutations. Public `/api/v1/*` remains strict Bearer and independently membership-bound. Tenant user-management edits clinic role/access only; identity/password changes use owner Profile or verified self-service recovery.
 
-
-Status: active contract. Foundation and Patients Slice 1/2 are implemented.
-
-This document defines the first-party JSON API for the future React application.
-It does not change the existing public API contract.
-
 ## Implemented Status
 
-Implemented foundation routes:
+The [route inventory](refactor/APP_API_ROUTE_INVENTORY.md#implemented) lists all 12 registered methods and paths, including the three bounded histories, and [remaining gaps](refactor/APP_API_ROUTE_INVENTORY.md#not-implemented). Registration does not establish integration with the separate React client.
 
-- `GET /app-api/v1/csrf`
-- `POST /app-api/v1/auth/login`
-- `POST /app-api/v1/auth/logout`
-- `GET /app-api/v1/bootstrap`
-- `POST /app-api/v1/clinic/switch`
-
-Implemented Patients routes:
-
-- `GET /app-api/v1/patients`
-- `GET /app-api/v1/patients/{id}`
-- `POST /app-api/v1/patients`
-- `PATCH /app-api/v1/patients/{id}`
-
-Not implemented yet:
-
-- `DELETE /app-api/v1/patients/{id}`
-- patient summary/workspace/timeline routes
-- patient attachment/file routes
-- patient finance, clinical, odontogram, or WhatsApp action routes
-
-Current verification:
-
-- `tests/unit/AppApiFoundationTest.php`: 19 tests, 66 assertions.
-- `tests/unit/AppApiPatientsTest.php`: 25 tests, 111 assertions.
-- Local Bash/WSL guardrails could not run in the current shell environment.
+The original [foundation](../tests/unit/AppApiFoundationTest.php) run recorded 19 tests and 66 assertions. [Patients](../tests/unit/AppApiPatientsTest.php) recorded 25 tests and 111 assertions. That shell could not run Bash/WSL guardrails. See the [work register](WORK_PROGRAM.md) for later isolated checks.
 
 ## Purpose
 
-`/app-api/v1/*` is the first-party API for the DentaCare React frontend.
-It exposes app-oriented JSON contracts over the existing CodeIgniter 4 backend
-while preserving backend ownership of authentication, tenant isolation, RBAC,
-plan gates, finance logic, provider payouts, supplier payables, inventory COGS,
-WhatsApp dispatch, file access, and odontogram persistence.
-
-This API is not a public integration API. It is for the same-origin React app.
+The first-party contract reserves `/app-api/v1/*` for the same-origin React client. CI4 owns authentication, clinic isolation, permissions, plan gates, finance, payouts, payables, inventory costs, WhatsApp dispatch, files and odontogram persistence. The [public API](API_CONTRACT.md) remains independent.
 
 ## App API vs Public API
 
@@ -68,101 +34,28 @@ This API is not a public integration API. It is for the same-origin React app.
 | Business logic | Backend-owned | Backend-owned |
 | Status | New internal app contract | Existing public/stateless contract |
 
-Confirmed repo constraint: `app/Config/Filters.php` excludes `api/*` and
-`api/v1/*` from CSRF. Therefore the React app API must not be placed under
-`/api/*`. The correct namespace is `/app-api/v1/*`.
+[Filters](../app/Config/Filters.php) exempt both namespaces from global web CSRF. The [App routes](../app/Config/Routes.php) apply `apphttps` to the group and `appcsrf` to mutations. Keep them outside `/api/*`.
 
 ## Auth and Cookies
 
-`/app-api/v1/*` uses the existing CI4/IonAuth session model.
-
-Rules:
-
-- The session cookie must be `HttpOnly`.
-- The session cookie must be `Secure` in production.
-- The session cookie must explicitly set `SameSite`, likely `Lax` for the
-  same-origin `/app` React deployment.
-- React must not store auth tokens in `localStorage`.
-- React must not persist long-lived Bearer tokens.
-- App API requests are same-origin credentialed requests.
-- Auth failures return JSON, never HTML and never redirects.
-
-Recommended auth endpoints:
-
-- `POST /app-api/v1/auth/login`
-- `POST /app-api/v1/auth/logout`
-- `GET /app-api/v1/bootstrap`
-
-Existing `/auth/*` routes remain during migration.
+Use same-origin credentialed requests with the CI4/IonAuth session. The cookie requires `HttpOnly`, explicit `SameSite` (likely `Lax` for same-origin `/app`) and production `Secure`. Never store auth tokens in `localStorage` or persist long-lived Bearer tokens. Authentication failures return JSON without HTML or redirects. Retain existing `/auth/*` routes during migration.
 
 ## Bootstrap and App State
 
-`GET /app-api/v1/bootstrap` requires authentication, but it must not require
-the tenant filter. Bootstrap tells React what state the authenticated session is
-in.
-
-Bootstrap must support:
-
-- authenticated user with no clinics
-- authenticated user with multiple clinics and no `active_clinic_id`
-- authenticated tenant-ready state
-- control-plane/global-mode state
-- suspended clinic state
-- inactive subscription state
-
-Valid `app_state` values:
+Authenticated bootstrap reports `app_state` even without a selected clinic or active subscription. Each state needs coverage.
 
 | State | Meaning |
 | --- | --- |
 | `no_clinic` | User is authenticated but has no clinic memberships. |
-| `clinic_required` | User must select a clinic before tenant resources can load. |
+| `clinic_required` | The user must select a clinic, including when multiple memberships have no active selection. |
 | `tenant_ready` | User has an active tenant context and can load tenant resources. |
 | `controlplane_ready` | User is in global/control-plane mode. |
 | `suspended` | Active clinic or account state blocks tenant use. |
 | `subscription_inactive` | Active clinic exists but subscription blocks tenant use. |
 
-Tenant resource endpoints require tenant context. Bootstrap and clinic switch
-must not require the tenant filter before they can render/select the clinic wall.
-
 ## CSRF Behavior
 
-Unsafe methods require CSRF:
-
-- `POST`
-- `PUT`
-- `PATCH`
-- `DELETE`
-
-Safe methods normally do not require CSRF:
-
-- `GET`
-- `HEAD`
-- `OPTIONS`
-
-React obtains CSRF from:
-
-1. `GET /app-api/v1/bootstrap` after auth, or
-2. `GET /app-api/v1/csrf` before login or when a token needs refresh.
-
-`GET /app-api/v1/csrf` is unauthenticated-safe and JSON-only. It must reveal no
-private user, clinic, permission, plan, or tenant data.
-
-CSRF response shape:
-
-```json
-{
-  "data": {
-    "csrf": {
-      "header": "X-CSRF-TOKEN",
-      "name": "csrf_test_name",
-      "hash": "..."
-    }
-  },
-  "meta": {}
-}
-```
-
-React stores CSRF in memory, not localStorage.
+Require CSRF on `POST`, `PUT`, `PATCH` and `DELETE`. Safe `GET`, `HEAD` and `OPTIONS` normally need none. Use `data.csrf` from bootstrap after authentication or the [CSRF endpoint](#get-app-apiv1csrf) before login and for refresh. Keep the token in memory only.
 
 Unsafe requests send:
 
@@ -189,29 +82,13 @@ HTTP 419
 }
 ```
 
-If CI4 regenerates tokens after successful unsafe requests, mutation responses
-should include the next token in `meta.csrf`.
-
-Current implementation: successful unsafe App API foundation and patient
-mutation responses include refreshed `meta.csrf`.
+Use the refreshed `meta.csrf` after successful login, clinic switch and patient writes. Logout ends the session. Include the next token whenever CI4 regenerates it for a continuing session.
 
 ## Tenant Behavior
 
-`active_clinic_id` is server-controlled.
+The server owns `active_clinic_id`. React can display the bootstrap clinic and request a switch. A supplied `clinic_id` grants no authority. Validate membership and regenerate the session after switching. Tenant resources require [eligible context](#p0-role-eligibility-at-tenant-resource-entry-2026-10-15-review-correction). Keep bootstrap and clinic switch outside the tenant filter so users can select a clinic.
 
-Rules:
-
-- React never sends `clinic_id` as tenant authority.
-- React may display active clinic information from bootstrap.
-- React may request clinic switching through an explicit endpoint.
-- Backend validates the user is a member of the requested clinic.
-- Backend regenerates the session after clinic switch.
-- Missing tenant context returns JSON, not redirect.
-- Tenant resource endpoints require tenant context.
-- Bootstrap and clinic switch do not require the tenant filter before clinic
-  selection is complete.
-
-Missing tenant context:
+Missing context on tenant resources returns JSON without redirect.
 
 ```http
 HTTP 422
@@ -251,23 +128,7 @@ HTTP 404
 
 ## Control Plane Behavior
 
-Future React control-plane APIs should use:
-
-```text
-/controlplane-app-api/v1/*
-```
-
-Rules:
-
-- `global_mode=true` is required.
-- `active_clinic_id` is rejected.
-- Tenant routes reject `global_mode=true`.
-- Control-plane routes reject active tenant context.
-- Control plane should use a separate React shell if rebuilt.
-- Tenant app state and control-plane app state must not be shared.
-
-`/app-api/v1/*` is tenant-app territory. `/controlplane-app-api/v1/*` is the
-reserved and recommended future React control-plane namespace.
+Reserve `/controlplane-app-api/v1/*` for a future separate React shell. Require `global_mode=true` and reject active tenant context (`active_clinic_id`). Tenant resources under `/app-api/v1/*` reject global mode. Never share state between planes.
 
 ## Error JSON Shape
 
@@ -292,6 +153,7 @@ Standard errors:
 | --- | ---: | --- |
 | `unauthenticated` | 401 | No valid session or invalid credentials. |
 | `tenant_context_missing` | 422 | No active clinic for tenant resource endpoint. |
+| `tenant_context_forbidden` | 403 | Inactive clinic, ineligible tenant role or web impersonation on a tenant resource. |
 | `control_plane_required` | 403 | Global mode required. |
 | `tenant_plane_required` | 403 | Tenant mode required. |
 | `forbidden` | 403 | Missing permission. |
@@ -301,6 +163,7 @@ Standard errors:
 | `csrf_failed` | 419 | CSRF missing, expired, or invalid. |
 | `not_found` | 404 | Resource absent or concealed. |
 | `conflict` | 409 | State conflict or stale update. |
+| `https_required` | 426 | Insecure request where HTTPS is enforced. |
 | `rate_limited` | 429 | Too many requests. |
 | `server_error` | 500 | Unexpected server error. |
 
@@ -504,22 +367,11 @@ Rules:
 
 ## Initial Required Endpoints
 
+See [Routes](../app/Config/Routes.php) and [Foundation](../app/Controllers/AppApi/V1/Foundation.php) for the registered filters and returned fields. All routes share `apphttps`. The error lists are contract requirements. Verify individual responses against the target revision. Login and clinic switch return the bootstrap data shape with `meta.message`, `meta.request_id` and refreshed `meta.csrf`.
+
 ### `GET /app-api/v1/bootstrap`
 
-Purpose: initialize React app state.
-
-Filters:
-
-```text
-auth
-```
-
-Bootstrap must not require `tenant` or `subscription` filters. It reports the
-current app state instead.
-
-Request body: none.
-
-Response:
+Initialize React with `appauth` and no request body. Omit tenant and subscription filters so the response can report blocked states.
 
 ```json
 {
@@ -534,7 +386,8 @@ Response:
       {
         "id": 3,
         "name": "Palsync.net Ramallah",
-        "status": "active"
+        "status": "active",
+        "role_id": null
       }
     ],
     "active_clinic": {
@@ -573,12 +426,12 @@ Response:
 }
 ```
 
-Error cases:
+**Error cases**
 
 - 401 `unauthenticated`
 - 500 `server_error`
 
-Likely reused backend pieces:
+**Original reuse candidates**
 
 - `BaseController::getUserDataForView()`
 - `ClinicService`
@@ -589,30 +442,11 @@ Likely reused backend pieces:
 - `LocaleResolverService`
 - session service
 
-Required tests:
-
-- unauthenticated returns JSON 401
-- authenticated user with no clinics returns `app_state=no_clinic`
-- multiple clinics and no active clinic returns `app_state=clinic_required`
-- active clinic returns `app_state=tenant_ready`
-- global mode returns `app_state=controlplane_ready`
-- suspended clinic returns `app_state=suspended`
-- inactive subscription returns `app_state=subscription_inactive`
-- CSRF token present
-- RTL locale present for Arabic session
-- no private file paths or secrets are returned
+Test JSON 401 without authentication, all [six states](#bootstrap-and-app-state), CSRF presence and Arabic RTL. Assert the response discloses no private paths or secrets.
 
 ### `POST /app-api/v1/auth/login`
 
-Purpose: JSON login for React.
-
-Filters:
-
-```text
-csrf
-```
-
-Request:
+Send credentials with `appcsrf`.
 
 ```json
 {
@@ -622,33 +456,9 @@ Request:
 }
 ```
 
-Response:
+On success read `data.session.authenticated`, `data.app_state` and `data.clinics` from the [bootstrap shape](#get-app-apiv1bootstrap). A sole membership selects its clinic. With multiple memberships expect `clinic_required` when none is selected. The success message is `Signed in.`
 
-```json
-{
-  "data": {
-    "authenticated": true,
-    "app_state": "clinic_required",
-    "clinics": [
-      {
-        "id": 3,
-        "name": "Clinic Name",
-        "role": "doctor"
-      }
-    ]
-  },
-  "meta": {
-    "message": "Signed in.",
-    "csrf": {
-      "header": "X-CSRF-TOKEN",
-      "name": "csrf_test_name",
-      "hash": "..."
-    }
-  }
-}
-```
-
-Error cases:
+**Error cases**
 
 - 422 `validation_failed`
 - 401 `unauthenticated`
@@ -656,14 +466,14 @@ Error cases:
 - 419 `csrf_failed`
 - 429 `rate_limited`
 
-Likely reused backend pieces:
+**Original reuse candidates**
 
 - existing `Auth`/IonAuth login logic
 - `ClinicUserModel`
 - `ClinicService`
 - session regeneration logic
 
-Required tests:
+**Required tests**
 
 - successful login regenerates session
 - invalid credentials return JSON 401
@@ -674,17 +484,7 @@ Required tests:
 
 ### `POST /app-api/v1/auth/logout`
 
-Purpose: JSON logout.
-
-Filters:
-
-```text
-auth, csrf
-```
-
-Request body: empty.
-
-Response:
+Sign out with `appauth`, `appcsrf` and an empty request body.
 
 ```json
 {
@@ -692,22 +492,23 @@ Response:
     "authenticated": false
   },
   "meta": {
+    "request_id": "req_...",
     "message": "Signed out."
   }
 }
 ```
 
-Error cases:
+**Error cases**
 
 - 419 `csrf_failed`
 - 500 `server_error`
 
-Likely reused backend pieces:
+**Original reuse candidates**
 
 - existing `Auth::logout` logic
 - session destroy/regeneration
 
-Required tests:
+**Required tests**
 
 - logs out current user
 - clears active clinic context
@@ -716,17 +517,7 @@ Required tests:
 
 ### `GET /app-api/v1/csrf`
 
-Purpose: refresh CSRF token.
-
-Filters:
-
-```text
-none
-```
-
-This endpoint is unauthenticated-safe and must reveal no private data.
-
-Response:
+Refresh with no session or CSRF prerequisite. Return only token and response metadata. Never expose private user, clinic, permission, plan or tenant data.
 
 ```json
 {
@@ -737,15 +528,15 @@ Response:
       "hash": "..."
     }
   },
-  "meta": {}
+  "meta": {"request_id": "req_..."}
 }
 ```
 
-Error cases:
+**Error cases**
 
 - 500 `server_error`
 
-Required tests:
+**Required tests**
 
 - returns valid token before login
 - returns valid token after login
@@ -754,18 +545,7 @@ Required tests:
 
 ### `POST /app-api/v1/clinic/switch`
 
-Purpose: select or switch tenant context.
-
-Filters:
-
-```text
-auth, csrf
-```
-
-Do not run the `tenant` filter before this endpoint. The endpoint must work
-from the clinic wall.
-
-Request:
+Select or switch a clinic using `appauth` and `appcsrf` before tenant filtering.
 
 ```json
 {
@@ -773,34 +553,9 @@ Request:
 }
 ```
 
-Response:
+On success read `data.active_clinic.id` and `data.session.global_mode` from the [bootstrap shape](#get-app-apiv1bootstrap). The success message is `Clinic selected.`
 
-```json
-{
-  "data": {
-    "app_state": "tenant_ready",
-    "active_clinic": {
-      "id": 3,
-      "name": "Clinic Name",
-      "status": "active"
-    },
-    "session": {
-      "active_clinic_id": 3,
-      "global_mode": false
-    }
-  },
-  "meta": {
-    "message": "Clinic selected.",
-    "csrf": {
-      "header": "X-CSRF-TOKEN",
-      "name": "csrf_test_name",
-      "hash": "..."
-    }
-  }
-}
-```
-
-Error cases:
+**Error cases**
 
 - 401 `unauthenticated`
 - 403 `forbidden` if user is not a clinic member
@@ -809,7 +564,7 @@ Error cases:
 - 419 `csrf_failed`
 - 422 `validation_failed`
 
-Likely reused backend pieces:
+**Original reuse candidates**
 
 - `ClinicSelector::processSelect`
 - `ClinicSelector::switchClinic`
@@ -817,7 +572,7 @@ Likely reused backend pieces:
 - `ClinicUserModel`
 - session regeneration logic
 
-Required tests:
+**Required tests**
 
 - valid switch sets active clinic
 - session id regenerates
@@ -828,47 +583,20 @@ Required tests:
 
 ## Forbidden Frontend Assumptions
 
-React and Lovable-generated code must not assume:
-
-- clinic id in UI state is authoritative
-- permissions in UI are security
-- plan gates in UI are security
-- finance totals can be calculated client-side
-- provider shares can be calculated client-side
-- supplier payable balances can be calculated client-side
-- inventory COGS can be calculated client-side
-- odontogram saved state can bypass backend validation
-- file URLs can be public
-- WhatsApp can be dispatched directly
-- control plane and tenant plane can share state
-- public `/api/v1/*` can be used as logged-in app API
+React and Lovable clients cannot authorize clinic identity, permissions or plan gates. Leave finance totals, provider shares, supplier balances, inventory COGS, chart validation and WhatsApp dispatch to the backend. Keep files private, separate tenant and global state, and never use the public API for a signed-in app session.
 
 ## Minimum Foundation Tests
 
-- unauthenticated app API returns JSON
-- CSRF failure returns JSON
-- missing tenant session on tenant resource endpoint returns JSON
-- bootstrap handles `no_clinic`
-- bootstrap handles `clinic_required`
-- bootstrap handles `tenant_ready`
-- bootstrap handles `controlplane_ready`
-- bootstrap handles `suspended`
-- bootstrap handles `subscription_inactive`
-- tenant/control-plane mismatch returns JSON
-- permission denial returns JSON
-- cross-tenant record concealment returns 404
-- bootstrap correctness
-- clinic switch session regeneration
-- validation error shape
+Run the [endpoint acceptance cases](#initial-required-endpoints), including every bootstrap state and session regeneration on switch. Require JSON on authentication, CSRF, missing tenant, plane mismatch and permission failures. Verify cross-tenant concealment with 404 and check the [validation error shape](#validation-error-shape).
 
 ### P0 role eligibility at tenant resource entry (2026-10-15 review correction)
 
-`AppApiTenant` requires `PermissionService::getTenantRoleId()` eligibility, including active account, clinic, membership and correctly scoped active role; inactive, missing, foreign-clinic or platform-spoofing roles fail with JSON `tenant_context_forbidden` before resource controllers and clear stale tenant context. This does not add a tenant filter to bootstrap or clinic-switch discovery endpoints, nor authorize web impersonation on App API mutations.
+[AppApiTenant](../app/Filters/AppApiTenant.php) requires an active account, clinic, membership and scoped active role via `PermissionService::getTenantRoleId()`. An inactive account receives 401. Missing, inactive, foreign or platform-spoofing roles and web impersonation receive JSON 403 `tenant_context_forbidden`. These failures clear stale tenant context before resource controllers run. Bootstrap and clinic switch remain outside this filter.
 
 ## 2026-10-22 - Bounded patient module histories (development)
 
-`GET /app-api/v1/patients/{id}/history/{section}` accepts only `appointments`, `examinations` and `treatments`. Each route uses the existing App HTTPS/auth/tenant/subscription filters and requires `patients:view`; the controller additionally checks current `{section}:view`. Patient and related rows are clinic-scoped, with soft-deletion exclusion where the supported schema has that column. Missing/foreign patients return JSON 404. Financial records, narrative clinical notes and attachments are not exposed by this projection.
+The [three registered sections](refactor/APP_API_ROUTE_INVENTORY.md#implemented) use `GET /app-api/v1/patients/{id}/history/{section}`. Each requires App HTTPS, session, tenant, subscription and `patients:view` checks. [Patients::history](../app/Controllers/AppApi/V1/Patients.php) also checks current `{section}:view`. Scope parent and rows to the clinic and exclude soft-deleted records where supported. Missing or foreign patients return JSON 404. Exclude finance, clinical narratives and attachments.
 
-Query parameters: `per_page` is an integer 1-100 (default 25), `before_id` is an optional positive record ID. Arrays, signs, fractions and overflow are rejected with JSON 422. Response data contains `section` and explicit fields in `items`; `meta.pagination` contains `per_page`, `has_more`, `next_before_id` and `order: id_desc`. This is insertion-identity ordering, not a reconstructed business-date timeline. Continue until `has_more=false`; there is no total-history truncation. Keyset navigation avoids offset shifts when newer rows arrive, but does not claim a multi-request historical snapshot. Responses are no-store.
+Use `per_page` from 1 to 100 (default 25) and optional `before_id` from 1 to 2147483647. Use decimal digits without signs or leading zeros. Invalid parameters including arrays, fractions and overflow return JSON 422. Data contains `section` and projected `items`. Read `per_page`, `has_more`, `next_before_id` and `order: id_desc` from `meta.pagination`. Follow the cursor until `has_more=false` without truncating history. Descending insertion IDs avoid offset shifts from newer rows. Business-date ordering and multi-request snapshots are outside this contract. Responses are no-store.
 
 Focused acceptance: 25 real SQL checks (complete traversal, concurrent insertion, clinic/parent/soft-delete isolation), nine real routed session/validation/JSON/Bearer separation cases, seven additional module-permission/revocation/forged-input checks. These routes do not integrate or rebuild the separate React repository and do not change legacy PHP history rendering.

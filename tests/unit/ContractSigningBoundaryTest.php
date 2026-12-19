@@ -13,7 +13,7 @@ use CodeIgniter\Test\CIUnitTestCase;
 /** Database-free orchestration/validation checks. SQL race acceptance is a separate gate. */
 final class ContractSigningBoundaryTest extends CIUnitTestCase
 {
-    private const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG5kAAAAASUVORK5CYII=';
+    private const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR4nGNgAAJBCfX/AAHiAVDDH9pGAAAAAElFTkSuQmCC';
 
     private function rowsResult(array $rows): BaseResult
     {

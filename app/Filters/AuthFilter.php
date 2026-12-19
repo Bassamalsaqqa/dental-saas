@@ -5,7 +5,9 @@ namespace App\Filters;
 use CodeIgniter\Filters\FilterInterface;
 use CodeIgniter\HTTP\RequestInterface;
 use CodeIgniter\HTTP\ResponseInterface;
+use CodeIgniter\Exceptions\PageNotFoundException;
 use App\Libraries\IonAuth;
+use App\Services\PermissionService;
 
 /**
  * Authentication Filter
@@ -90,9 +92,53 @@ class AuthFilter implements FilterInterface
                 || str_starts_with($path, 'controlplane');
 
             if (!$isAllowed && !$isApi && !$request->isAJAX()) {
+                // The selector sends impersonators back to the dashboard. The
+                // active ID may already have been cleared by a tenant denial.
+                if ($session->get('is_impersonating') === true) {
+                    return self::impersonationExitPage($request) ?? throw PageNotFoundException::forPageNotFound();
+                }
                 return redirect()->to('/clinic/select');
             }
         }
+    }
+
+    /**
+     * Offer only the existing audited POST on a denied HTML page. This never
+     * enters global mode, restores a clinic, or continues to a tenant action.
+     */
+    public static function impersonationExitPage(RequestInterface $request): ?ResponseInterface
+    {
+        $session = session();
+        if ($session->get('is_impersonating') !== true || $session->get('global_mode') !== false
+            || strtoupper($request->getMethod()) !== 'GET' || $request->isAJAX()
+            || preg_match('#(^|/)(app-)?api(/|$)#i', $request->getUri()->getPath())
+            || str_contains(strtolower($request->getHeaderLine('Accept')), 'json')) {
+            return null;
+        }
+
+        $target = (int) $session->get('impersonated_clinic_id');
+        $active = $session->get('active_clinic_id');
+        $auth = new IonAuth();
+        if ($target <= 0 || ($active !== null && (int) $active !== $target)
+            || !$auth->loggedIn() || !(service('permission') ?? new PermissionService())->isSuperAdmin($auth->getUserId())) {
+            return null;
+        }
+
+        // Filters run before BaseController. Resolve the language without reading tenant settings.
+        $resolver = service('localeResolver');
+        $app = config('App');
+        $locale = $resolver->resolve($request, [
+            'supported' => $app->supportedLocales,
+            'session_key' => 'cp_ui_locale',
+            'default' => $app->defaultLocale,
+        ]);
+        $resolver->apply($request, $locale);
+        return service('response')->setStatusCode(404)->noCache()->setBody(view('control_plane/clinics', [
+            'impersonation_exit_only' => true,
+            'localLanguageSwitch' => true,
+            'title' => lang('Studio.status404Title'),
+            'locale' => $locale,
+        ], ['saveData' => false]));
     }
 
     /**

@@ -8,9 +8,12 @@ namespace CodeIgniter\Database;
 final class BaseConnection
 {
     public int $transDepth = 0;
+    public array $events = [];
     public array $journal = [];
     public array $links = [];
     public array $jobs = [];
+    public array $notifications = [];
+    public array $attempts = [];
     private array $handoff = [];
     private ?array $snapshot = null;
 
@@ -18,15 +21,18 @@ final class BaseConnection
     {
         \check($this->snapshot === null, 'no nested transaction');
         $this->transDepth++;
-        $this->snapshot = [$this->links, $this->jobs];
+        $this->snapshot = [$this->events, $this->journal, $this->links, $this->jobs];
         return true;
     }
 
-    public function transStatus(): bool { return true; }
+    public bool $valid = true;
+    public function transStatus(): bool { return $this->valid; }
+    public function resetTransStatus(): void { $this->valid = true; }
+    public function error(): array { return ['code' => 1062]; }
     public function transCommit(): bool { $this->transDepth = 0; $this->snapshot = null; return true; }
     public function transRollback(): bool
     {
-        [$this->links, $this->jobs] = $this->snapshot;
+        [$this->events, $this->journal, $this->links, $this->jobs] = $this->snapshot;
         $this->transDepth = 0;
         $this->snapshot = null;
         return true;
@@ -51,7 +57,15 @@ final class BaseConnection
         \check($this->transDepth === 1 && substr_count($sql, '?') === count($args), 'transaction and bind count');
         if (str_starts_with($sql, 'SELECT')) {
             \check(str_ends_with($sql, ' FOR UPDATE'), 'locked read');
+            if (str_contains($sql, 'notification_attempts')) {
+                return new class($this->attempts[$args[1]] ?? []) {
+                    public function __construct(private array $rows) {}
+                    public function getNumRows(): int { return count($this->rows); }
+                    public function getRowArray(): ?array { return $this->rows[0] ?? null; }
+                };
+            }
             $row = match (true) {
+                str_contains($sql, 'notifications') => $this->notifications[$args[0]] ?? null,
                 str_contains($sql, 'whatsapp_delivery_events') => $this->journal[$args[0]] ?? null,
                 str_contains($sql, 'whatsapp_staff_links') => $this->links[$args[0]][$args[1]] ?? null,
                 str_contains($sql, 'message_digest') => array_values(array_filter($this->jobs,

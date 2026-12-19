@@ -57,12 +57,18 @@
         case '/examinations': {
             if (location.pathname !== '/prescription') {
             const cell = document.querySelector('#clinical-table tbody .row-actions');
-            check(visible(cell?.querySelector('a[href*="/edit"] svg')), 'direct edit icon');
+            const config = JSON.parse(document.getElementById('clinical-config').textContent);
+            const state = cell?.closest('tr')?.cells[5]?.textContent.trim();
+            const editable = config.can.edit && (config.kind !== 'examination'
+                || ['draft', 'overdue_draft', 'ready_to_sign'].some(key => config.documentation[key] === state));
+            const edit = 'a[href*="/edit"]';
+            check(editable ? visible(cell?.querySelector(edit + ' svg')) : !cell?.querySelector(edit), 'row edit eligibility');
             const review = cell?.querySelector('button[type=button][data-studio-icon=more]');
             check(visible(review) && visible(review.querySelector('svg')), 'review icon');
             review?.click();
             const drawer = document.querySelector('#clinical-context[open]');
             check(visible(drawer) && !!drawer.querySelector('nav a[href]'), 'record details');
+            check(!!drawer?.querySelector(edit) === editable, 'drawer edit eligibility');
             drawer?.close();
             }
             const create = document.querySelector('a.button.primary[href*="/create"]');

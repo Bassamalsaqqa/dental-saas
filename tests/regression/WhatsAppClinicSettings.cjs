@@ -40,8 +40,8 @@ async function events(browser, locale, width) {
     console.log(locale, width, 'event copy and recovery passed');
 }
 
-async function exercise(browser, locale, width, role, evidence = 'pending') {
-    const html = execFileSync('php', ['tests/standalone/WhatsAppClinicSettings.php', locale, role, evidence], {encoding:'utf8'});
+async function openClinic(browser, locale, width, role, evidence, scenario, contact = '', workspace) {
+    const html = workspace || execFileSync('php', ['tests/standalone/WhatsAppClinicSettings.php', locale, role, evidence, scenario, contact], {encoding:'utf8'});
     assert.doesNotMatch(html, /private_|phone_number_id|body_param_keys|Warning:|Fatal error:/);
     const page = await browser.newPage({viewport:{width, height:800}, offline:true, serviceWorkers:'block'});
     page.setDefaultTimeout(3000);
@@ -49,15 +49,205 @@ async function exercise(browser, locale, width, role, evidence = 'pending') {
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => {
         const url = new URL(route.request().url());
-        if (url.origin === 'https://fixture.invalid' && /^\/assets\/(css|js)\/studio[-\w]*\.(css|js)$/.test(url.pathname)) {
+        const origin = workspace ? 'http://127.0.0.1:57591' : 'https://fixture.invalid';
+        if (url.origin === origin && /^\/assets\/(css|js)\/(studio[-\w]*|search-recovery)\.(css|js)$/.test(url.pathname)) {
             return route.fulfill({path:'public' + url.pathname});
         }
         return route.abort();
     });
     await page.setContent(html);
+    await page.evaluate(() => {
+        document.addEventListener('submit', event => {
+            event.preventDefault();
+            window.submission = Object.fromEntries(new FormData(event.target));
+        });
+    });
     assert.equal(await page.evaluate(() => document.dir), locale === 'ar' ? 'rtl' : 'ltr');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, locale + width);
-    assert.doesNotMatch(await page.locator('.settings-content').innerText(), /Studio\.|UI\./);
+    assert.doesNotMatch(await page.locator('.settings-content').textContent(), /Studio\.|UI\./);
+    return {page, errors};
+}
+
+async function settingsReflow(browser, locale, workspace) {
+    const {page, errors} = await openClinic(browser, locale, 320, 'editor', 'delivered', 'setup', '', workspace);
+    const links = page.locator('.settings-navigation a');
+    const menu = page.locator('#settings-menu');
+    assert.ok(await menu.isVisible());
+    assert.equal(await menu.getAttribute('aria-expanded'), 'false');
+    assert.ok(await links.first().isHidden());
+    assert.ok(await page.locator('#wa-status').evaluate(el => el.getBoundingClientRect().bottom < innerHeight));
+    const staff = page.locator('section[aria-labelledby="wa-staff"]');
+    assert.match(await staff.innerText(), locale === 'ar' ? /غير متاح حالياً/ : /assistant is unavailable/);
+    assert.equal(await staff.locator('input, button, a').count(), 0);
+    if (workspace) {
+        assert.ok(await page.locator('body.studio main.canvas .settings-content').isVisible());
+        assert.equal(await page.locator('.settings-content [role=switch]').count(), 0);
+        assert.ok(await page.locator('#wa-status').isVisible());
+    }
+    const labelSize = () => links.first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    const normal = await labelSize();
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    assert.equal(await labelSize(), normal * 2);
+
+    for (const width of [1280,820,390,320]) {
+        await page.setViewportSize({width, height:800});
+        await page.waitForFunction(() => document.getElementById('settings-menu').hidden === (innerWidth > 850));
+        if (await links.first().isHidden()) await menu.press('Enter');
+        assert.ok(await links.first().isVisible());
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        assert.equal(overflow, 0, `${locale} ${width}px at 200% text overflowed by ${overflow}px`);
+        const labels = page.locator('.record-heading :is(h1,p,dt,dd), .settings-navigation a span');
+        const clipped = await labels.evaluateAll(nodes => nodes.filter(el => {
+            const rect = el.getBoundingClientRect();
+            const parent = el.parentElement.getBoundingClientRect();
+            return !rect.width || !rect.height || el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1
+                || rect.left < parent.left - 1 || rect.right > parent.right + 1
+                || rect.top < parent.top - 1 || rect.bottom > parent.bottom + 1;
+        }).map(el => el.textContent.trim()));
+        assert.deepEqual(clipped, [], `${locale} ${width}px clipped labels`);
+    }
+
+    await menu.focus();
+    for (const [index, link] of (await links.all()).entries()) {
+        const steps = workspace && index === 0 ? 35 : 1;
+        for (let i = 0; i < steps; i++) {
+            await page.keyboard.press('Tab');
+            if (await link.evaluate(el => el.matches(':focus'))) break;
+        }
+        assert.ok(await link.evaluate(el => {
+            const rect = el.getBoundingClientRect();
+            const style = getComputedStyle(el);
+            const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+            return el.matches(':focus-visible') && parseFloat(style.outlineWidth) > 0
+                && rect.left >= ring && rect.right <= innerWidth - ring
+                && rect.top >= ring && rect.bottom <= innerHeight - ring;
+        }), await link.innerText());
+    }
+    await page.keyboard.press('Escape');
+    assert.ok(await menu.evaluate(el => el.matches(':focus') && el.getAttribute('aria-expanded') === 'false'));
+    await menu.press('Space');
+    await links.and(page.locator('[aria-current=page]')).press('Enter');
+    assert.ok(await links.first().isHidden());
+    assert.ok(await menu.evaluate(el => el.matches(':focus')));
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log(locale, 'Settings labels and keyboard at 200% text passed');
+}
+
+async function unavailable(browser, locale, width, scenario, contact = '', role = 'editor') {
+    const {page, errors} = await openClinic(browser, locale, width, role, 'delivered', scenario, contact);
+    const pane = page.locator('.settings-content');
+    const status = await pane.locator('#wa-status').innerText();
+    const warning = await pane.locator('.settings-warning').innerText();
+    const blocked = ['setup', 'paused', 'validation'].includes(scenario);
+    assert.match(status, scenario === 'paused' ? /paused|متوقّف/ :
+        blocked ? /not enabled|غير مفعّل/ : /needs attention|بحاجة لمراجعة/);
+    assert.equal(/unavailable right now|ما في إرسال تلقائي/.test(warning), blocked);
+    if (scenario === 'webhook') assert.match(warning, /can’t confirm|ما بنقدر نأكّد/);
+    assert.equal(await pane.locator('[role=switch],:checked,.settings-success,[data-wa-pause]').count(), 0);
+    assert.ok(await pane.locator('[data-wa-attempt]').isHidden());
+    const disclosure = pane.locator('[data-wa-preferences] summary');
+    assert.ok(await disclosure.isVisible());
+    assert.ok(await pane.locator('button[type=submit]').isHidden());
+    if (role === 'viewer') {
+        assert.equal(await pane.locator('form,input,button,a').count(), 0);
+    } else if (contact) {
+        const target = new URL(await pane.locator('[data-wa-support]').getAttribute('href'));
+        assert.equal(target.href.split('?')[0], {
+            chat:'https://wa.me/12025550147', email:'mailto:support+desk@example.invalid', phone:'tel:+12025550147',
+            website:'https://example.invalid/support'
+        }[contact]);
+        if (contact === 'chat' || contact === 'email') {
+            const message = target.searchParams.get(contact === 'chat' ? 'text' : 'body');
+            assert.match(message, locale === 'ar' ? /واتساب/ : /WhatsApp/);
+            if (scenario === 'webhook') assert.match(message, /check whether|تتأكّدوا/);
+        }
+        assert.equal(await pane.locator('[data-wa-copy]').count(), 0);
+    } else {
+        const request = pane.locator('#wa-request');
+        if (scenario === 'webhook') assert.match(await request.inputValue(), /check whether|تتأكّدوا/);
+        assert.ok(await request.evaluate(el => el.readOnly && el.scrollHeight <= el.clientHeight + 1));
+        await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+            value:{writeText:async value => { window.copied = value; }}
+        }));
+        const copy = pane.locator('[data-wa-copy]');
+        await copy.press('Enter');
+        assert.equal(await page.evaluate(() => window.copied), await request.inputValue());
+        assert.match(await pane.locator('[data-wa-copy-feedback]').innerText(), /still need to send|تبعت الطلب/);
+        await page.evaluate(() => navigator.clipboard.writeText = async () => { throw Error(); });
+        await copy.press('Space');
+        assert.match(await pane.locator('[data-wa-copy-feedback]').innerText(), /manually|يدوي/);
+        assert.ok(await request.evaluate(el => el.matches(':focus') && el.selectionEnd - el.selectionStart === el.value.length));
+    }
+    await disclosure.press('Enter');
+    assert.equal(await pane.locator('[data-wa-preferences] strong').count(), 5);
+    if (scenario === 'webhook') {
+        assert.match(await pane.locator('[data-wa-saved]').innerText(), /may still|لسه/);
+        const labels = await pane.locator('[data-wa-preferences] small,[data-wa-preferences] p').allInnerTexts();
+        assert.equal(labels.length, 5);
+        for (const label of labels) assert.match(label, /^Saved choice|^خيار محفوظ/);
+        assert.doesNotMatch(await pane.innerText(), /Saved for later|لوقت التفعيل|activation request|طلب تفعيل/);
+    }
+    assert.equal(await pane.locator(':checked').count(), 0);
+    if (role === 'editor') {
+        const disable = pane.getByRole('checkbox');
+        assert.equal(await disable.count(), 5);
+        assert.equal(await page.evaluate(() => window.submission), undefined);
+        const save = pane.locator('button[type=submit]');
+        assert.ok(await save.isDisabled());
+        await page.keyboard.press('Tab');
+        assert.ok(await disable.first().evaluate(el => el.matches(':focus-visible')));
+        await page.keyboard.press('Space');
+        assert.ok(await save.isEnabled());
+        await page.keyboard.press('Space');
+        assert.ok(await save.isDisabled());
+        await page.keyboard.press('Space');
+        await save.press('Enter');
+        const {csrf, rendered_clinic_id, workflow_revision, ...changes} = await page.evaluate(() => window.submission);
+        assert.deepEqual([csrf, rendered_clinic_id], ['synthetic','7']);
+        assert.match(workflow_revision, /^[a-f0-9]{64}$/);
+        assert.deepEqual(changes, {'trigger_toggles[appointment_reminder]':'0'});
+    }
+    await pane.locator('[data-wa-history] summary').press('Enter');
+    assert.ok(await pane.locator('[data-wa-attempt]').isVisible());
+    assert.equal(await pane.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log(locale, width, role, scenario, contact || 'no contact', 'passed');
+}
+
+async function pause(browser, locale, width) {
+    const {page, errors} = await openClinic(browser, locale, width, 'editor', 'pending', 'checked');
+    const switches = page.getByRole('switch');
+    assert.equal(await switches.count(), 2);
+    assert.equal(await page.locator('[role=switch]:checked').count(), 2);
+    assert.ok(await page.locator('[data-wa-attempt]').isVisible());
+    await page.locator('[data-wa-pause]').press('Enter');
+    assert.equal(await page.locator(':checked').count(), 0);
+    assert.match(await page.locator('[data-wa-pause-feedback]').innerText(), /Other saved choices|الخيارات الثانية/);
+    assert.ok(await page.locator('[data-wa-saved]').isVisible());
+    assert.equal(await page.evaluate(() => window.submission), undefined);
+    const opener = page.locator('.settings-navigation a').first();
+    if (await opener.isHidden()) await page.locator('#settings-menu').press('Enter');
+    await opener.click();
+    await page.locator('#settings-discard[open]').evaluate(dialog => {
+        dialog.addEventListener('close', () => { window.discardClosed = true; }, {once:true});
+    });
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => window.discardClosed);
+    assert.ok(await opener.evaluate(el => el.matches(':focus')));
+    await page.locator('button[type=submit]').press('Enter');
+    const form = await page.evaluate(() => window.submission);
+    assert.equal(form['trigger_toggles[appointment_reminder]'], '0');
+    assert.equal(form['trigger_toggles[appointment_confirmation]'], '0');
+    assert.equal(form['trigger_toggles[follow_up]'], undefined);
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log(locale, width, 'pause and review passed');
+}
+
+async function exercise(browser, locale, width, role, evidence = 'pending') {
+    const {page, errors} = await openClinic(browser, locale, width, role, evidence, 'off');
     const expected = {
         recorded: {ar:'سُجّل الإرسال ولم يتأكد وصول الرسالة بعد.', en:'Send recorded. Delivery is unconfirmed.'},
         blocked: {ar:'تم إيقاف الاختبار قبل إرسال الرسالة.', en:'Test blocked before sending.'},
@@ -72,8 +262,9 @@ async function exercise(browser, locale, width, role, evidence = 'pending') {
     if (evidence === 'empty') assert.equal(testStatus, locale === 'ar' ? 'لا توجد رسالة اختبار مسجّلة' : 'No test message recorded');
     else assert.equal(testStatus, expected[evidence][locale]);
     const switches = page.getByRole('switch');
-    assert.equal(await switches.count(), 5);
-    assert.ok(await switches.nth(1).isDisabled());
+    assert.equal(await switches.count(), 1);
+    assert.ok(!(await switches.first().isChecked()));
+    assert.equal(await page.locator('[data-wa-pause],[data-wa-copy],[data-wa-support]').count(), 0);
     const check = page.locator('[data-settings-test]');
     const save = page.locator('button[type=submit]');
     if (role === 'viewer') {
@@ -92,10 +283,6 @@ async function exercise(browser, locale, width, role, evidence = 'pending') {
                 }
                 return {ok:true, json:async () => ({success:true, message:'offline', csrf_token:'fresh'})};
             };
-            document.addEventListener('submit', event => {
-                event.preventDefault();
-                window.submission = Object.fromEntries(new FormData(event.target));
-            });
         });
         await check.focus();
         await page.keyboard.press('Enter');
@@ -117,14 +304,18 @@ async function exercise(browser, locale, width, role, evidence = 'pending') {
         assert.deepEqual(await page.evaluate(() => window.checkRequest),
             ['https://fixture.invalid/settings/testWhatsAppChannel','POST','rotated','rotated','7']);
         await page.waitForSelector('[data-settings-test]:focus');
-        await page.keyboard.press('Tab');
+        await switches.first().focus();
         assert.ok(await switches.first().evaluate(el => el.matches(':focus-visible')));
         await page.keyboard.press('Space');
         assert.ok(await switches.first().isChecked());
         await page.keyboard.press('Tab');
-        assert.ok(await switches.nth(2).isChecked());
+        assert.ok(await page.locator('[data-wa-preferences] summary').evaluate(el => el.matches(':focus-visible')));
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Tab');
+        const disable = page.getByRole('checkbox').first();
+        assert.ok(await disable.evaluate(el => el.name === 'trigger_toggles[follow_up]' && el.matches(':focus-visible')));
         await page.keyboard.press('Space');
-        assert.ok(!(await switches.nth(2).isChecked()));
+        assert.ok(await disable.isChecked());
         await save.focus();
         await page.keyboard.press('Enter');
         const form = await page.evaluate(() => window.submission);
@@ -143,7 +334,25 @@ async function exercise(browser, locale, width, role, evidence = 'pending') {
 (async () => {
     const browser = await chromium.launch({chromiumSandbox:true, executablePath:process.env.CHROMIUM});
     try {
+        if (process.argv[2] === '--workspace') {
+            const html = require('node:fs').readFileSync(0, 'utf8');
+            assert.ok(html.includes('data-wa-attempt'));
+            await settingsReflow(browser, process.argv[3], html);
+            return;
+        }
         for (const locale of ['en','ar']) {
+            await settingsReflow(browser, locale);
+            for (const width of [320,390,820,1280]) await unavailable(browser, locale, width, 'setup');
+            await unavailable(browser, locale, 320, 'setup', 'chat', 'viewer');
+            await unavailable(browser, locale, 390, 'paused', 'chat');
+            await unavailable(browser, locale, 390, 'webhook', 'chat');
+            await unavailable(browser, locale, 320, 'webhook');
+            await unavailable(browser, locale, 390, 'webhook', '', 'viewer');
+            await unavailable(browser, locale, 820, 'plan', 'email');
+            await unavailable(browser, locale, 1280, 'validation', 'phone');
+            await unavailable(browser, locale, 320, 'limits', 'website');
+            await unavailable(browser, locale, 320, 'restricted');
+            for (const width of [320,820,1280]) await pause(browser, locale, width);
             for (const width of [360,768,1366]) await events(browser, locale, width);
             for (const width of [360,768,1366]) await exercise(browser, locale, width, 'editor');
             for (const status of ['empty','recorded','blocked','failed','pending','delivered']) {

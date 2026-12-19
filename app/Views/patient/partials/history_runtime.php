@@ -174,6 +174,9 @@
         }
 
         showTab(initialTab);
+        if (patientProfileUrl.searchParams.has('history_ref') && initialTab === requestedPatientTab) {
+            document.getElementById(initialTab + '-tab')?.focus();
+        }
         // Restore focus only for an intentional server-backed tab switch.
         try {
             const pending = JSON.parse(sessionStorage.getItem('patientHistorySwitch'));
@@ -290,6 +293,7 @@
         const url = new URL(window.location.href);
         url.searchParams.set('tab', currentTab);
         url.searchParams.delete('history_before');
+        url.searchParams.delete('history_ref');
         url.searchParams.delete('ledger_page');
         url.searchParams.delete('ledger_query');
         const filters = {history_q: document.getElementById('historySearch').value, history_start: document.getElementById('startDate').value, history_end: document.getElementById('endDate').value};

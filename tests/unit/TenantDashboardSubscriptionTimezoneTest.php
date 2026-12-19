@@ -485,7 +485,33 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         // Request actual GET /dashboard
         $dashResult = $this->withSession(session()->get())->get('/dashboard');
         $dashResult->assertStatus(200);
-        $this->assertStringContainsString('Dashboard', $dashResult->response()->getBody());
+        $this->assertStringContainsString('<h1>' . lang('Studio.clinicWork'), $dashResult->response()->getBody());
+
+        // A suspension during an active visit must still leave the audited way out.
+        $this->db->table('clinics')->where('id', $fixture['clinic_id'])->update(['status' => 'suspended']);
+        $blocked = $this->withSession(session()->get())->get('/dashboard');
+        $blocked->assertStatus(404);
+        $body = $blocked->response()->getBody();
+        $this->assertStringContainsString('/controlplane/impersonation/exit', $body);
+        $this->assertStringNotContainsString('dashboard-header', $body);
+        $this->assertFalse(session()->get('global_mode'));
+        $this->assertTrue(session()->get('is_impersonating'));
+        $events = fn() => $this->db->table('control_plane_audits')->where('event_type','impersonation_end')->countAllResults();
+        $before = $events();
+        $exit = $this->postWithCsrf('/controlplane/impersonation/exit', [], session()->get());
+        $exit->assertStatus(302);
+        $this->assertSame($before + 1, $events());
+        $this->assertTrue(session()->get('global_mode'));
+        $this->assertNull(session()->get('is_impersonating'));
+
+        try {
+            $denial = $this->postWithCsrf('/controlplane/impersonate', ['clinic_id' => $fixture['clinic_id']], session()->get());
+            $denial->assertStatus(404);
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $exception) {
+            $this->assertSame(404, $exception->getCode());
+        }
+        $this->assertTrue(session()->get('global_mode'));
+        $this->assertNull(session()->get('active_clinic_id'));
     }
 
     // -------------------------------------------------------------------------
@@ -686,13 +712,11 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         ];
 
         $url = '/controlplane/clinics/' . $fixture['clinic_id'] . '/subscription/start';
-        $res = $this->postWithCsrf($url, [
-            'plan_id' => $baselineSub['plan_id'],
-            'duration' => 'invalid_or_overflow_duration',
-        ], $operatorSession);
-
-        $res->assertStatus(302);
-        $this->assertNotEmpty(session()->getFlashdata('error'), 'Invalid duration must redirect with error.');
+        foreach ([[], ['duration' => ''], ['duration' => 'invalid_or_overflow_duration']] as $term) {
+            $res = $this->postWithCsrf($url, ['plan_id' => $baselineSub['plan_id']] + $term, $operatorSession);
+            $res->assertStatus(302);
+            $this->assertNotEmpty(session()->getFlashdata('error'), 'Invalid duration must redirect with error.');
+        }
 
         // Assert zero mutation on existing subscription
         $currentSub = $subModel->find($fixture['subscription_id']);

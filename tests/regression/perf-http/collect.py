@@ -100,6 +100,9 @@ class Client:
             keys = json.loads((self.sample.parent/'history').read_bytes(), object_pairs_hook=unique)
             self.events = history.oracle(int(self.env['PERF_SIZE']),keys)
         self.patient = '/patient/'+str(self.fixture['focus'])
+        self.login()
+
+    def login(self):
         stats, login = self.request("/auth/login")
         assert stats["status"] == 200
         self.csrf = re.search(r'name="csrf_test_name"\s+value="([^"]+)"', login)[1]

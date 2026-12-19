@@ -20,7 +20,10 @@ $settingsErrors = in_array($settingsTab, ['clinic', 'system', 'subscription'], t
 $settingsError = $settingsRecovery['message'] ?? session('error');
 if ($settingsError || $settingsErrors): ?><section class="form-notice form-notice--error" role="alert"><h2><?= esc(lang('Studio.checkFields')) ?></h2><?php if($settingsError): ?><p><?= esc($settingsError) ?></p><?php endif; ?><ul><?php foreach($settingsErrors as $key=>$message): ?><li><a href="#setting-<?= esc($key,'attr') ?>"><?= esc($message) ?></a></li><?php endforeach; ?></ul></section><?php endif; ?>
 <div class="settings-layout">
-<nav class="settings-navigation" aria-label="<?= esc(lang('UI.settingsMenu'),'attr') ?>">
+<button id="settings-menu" class="button secondary" type="button" aria-controls="settings-sections" aria-expanded="true" hidden>
+    <?= $studioIcon('menu') ?> <?= esc(lang('UI.settingsMenu')) ?>
+</button>
+<nav class="settings-navigation" id="settings-sections" aria-label="<?= esc(lang('UI.settingsMenu'),'attr') ?>">
     <?php foreach ($settingsNav as $tab => [$label, $icon]): ?>
         <?php if ($tab === 'communications'): ?>
             <?php foreach ($communicationLabels as $channel => $key): ?>

@@ -15,6 +15,7 @@ use App\Models\PrescriptionModel;
 use App\Models\FileAttachmentModel;
 use App\Models\TreatmentContractModel;
 use App\Models\ClinicUserModel;
+use App\Libraries\PatientHistoryReturn;
 use App\Libraries\TreatmentCatalog;
 use App\Services\ActivityLogger;
 use App\Services\MoneyTrailService;
@@ -347,30 +348,13 @@ class Patient extends BaseController
             $searchValue = trim($params['search']['value'] ?? '');
             $orderDir = strtolower($params['order'][0]['dir'] ?? '') === 'asc' ? 'asc' : 'desc';
 
-            // Base builder scoped to clinic
-            $baseBuilder = $this->patientModel->forClinic($clinicId);
-
-            // Get total records count scoped to clinic
-            $totalRecords = $baseBuilder->countAllResults(false);
+            $totalRecords = $this->patientModel->forClinic($clinicId)->countAllResults();
             log_message('debug', 'Patient getData - Total records (scoped): ' . $totalRecords);
-            
-            // If no patients exist, return empty result
-            if ($totalRecords == 0) {
-                log_message('debug', 'Patient getData - No records found, returning empty data');
-                return $this->response->setJSON([
-                    'draw' => $draw,
-                    'recordsTotal' => 0,
-                    'recordsFiltered' => 0,
-                    'data' => []
-                ]);
-            }
-            
-            // Build query
-            $baseBuilder = $this->patientModel->forClinic($clinicId);
 
-            // Apply search filter
-            if (!empty($searchValue)) {
-                $baseBuilder->groupStart()
+            $page = $this->patientModel->forClinic($clinicId);
+            $filteredRecords = $totalRecords;
+            if ($totalRecords > 0 && $searchValue !== '') {
+                $page->groupStart()
                     ->like('first_name', $searchValue)
                     ->orLike('last_name', $searchValue)
                     ->orLike('email', $searchValue)
@@ -378,16 +362,23 @@ class Patient extends BaseController
                     ->orLike('patient_id', $searchValue)
                     ->orLike('city', $searchValue)
                     ->groupEnd();
+                $filteredRecords = $page->countAllResults(false);
             }
-
-            // Get filtered count
-            $filteredBuilder = clone $baseBuilder;
-            $filteredRecords = $filteredBuilder->countAllResults(false);
             log_message('debug', 'Patient getData - Filtered records: ' . $filteredRecords);
 
-            // Get data with ordering and pagination
-            $dataBuilder = clone $filteredBuilder;
-            $patients = $dataBuilder->orderBy('created_at', $orderDir)
+            if ($start >= $filteredRecords) {
+                // No get() will run to clear the model's retained predicates.
+                $page->resetQuery();
+                return $this->response->setJSON([
+                    'draw' => $draw,
+                    'recordsTotal' => $totalRecords,
+                    'recordsFiltered' => $filteredRecords,
+                    'data' => []
+                ]);
+            }
+
+            $patients = $page->select('id, patient_id, first_name, last_name, gender, email, phone, status, date_of_birth, created_at')
+                ->orderBy('created_at', $orderDir)->orderBy('id', $orderDir)
                 ->limit($length, $start)
                 ->get()
                 ->getResultArray();
@@ -801,12 +792,13 @@ class Patient extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
         }
 
-        $attachmentsEnabled = $this->planGuard->isFeatureEnabled($clinicId, 'attachments.enabled', false);
-        $contractsEnabled = $this->planGuard->isFeatureEnabled($clinicId, 'contracts.enabled', false);
+        $documents = $this->planGuard->patientDocumentOptions((int) $clinicId);
+        $attachmentsEnabled = $documents['attachments'];
+        $contractsEnabled = $documents['contracts'];
+        $storageLimitGb = $documents['storage_gb'];
+        $maxAttachmentMb = $documents['attachments_max_file_mb'];
         $attachments = [];
         $storageUsageBytes = 0;
-        $storageLimitGb = $this->planGuard->getLimitValue($clinicId, 'storage_gb', 0);
-        $maxAttachmentMb = $this->planGuard->getLimitValue($clinicId, 'attachments_max_file_mb', 5);
         $contracts = [];
 
         if ((int) $maxAttachmentMb === -1) {
@@ -855,8 +847,19 @@ class Patient extends BaseController
 
         // Bounded candidate batches preserve explicit continuation, including sparse searches.
         $historyQuery = ['q' => '', 'start' => null, 'end' => null, 'tab' => 'details', 'before' => null];
+        $historyRef = $this->request->getGet('history_ref');
+        // A newly submitted search replaces the whole selection, including its cursor.
+        if ($historyRef !== null && ($this->request->getGet('history_q') !== null || $this->request->getGet('history_start') !== null
+            || $this->request->getGet('history_end') !== null || $this->request->getGet('ledger_query') !== null)) {
+            $historyRef = null;
+        }
+        $savedHistory = PatientHistoryReturn::restore(session(), (int) $id, $historyRef);
+        $historyExpired = $historyRef !== null && $savedHistory === null;
         foreach (['q' => 'history_q', 'start' => 'history_start', 'end' => 'history_end', 'tab' => 'tab'] as $key => $parameter) {
             $raw = $this->request->getGet($parameter);
+            if ($key !== 'tab' && $raw === null) {
+                $raw = $savedHistory[$key] ?? null;
+            }
             // Internal return paths accept ASCII only. Validate decoded filters exactly like direct input.
             if ($key === 'q' && $raw === null && $this->request->getGet('tab') === 'finances') {
                 $encoded = $this->request->getGet('ledger_query');
@@ -878,7 +881,7 @@ class Patient extends BaseController
         if ($historyQuery['start'] !== null && $historyQuery['end'] !== null && $historyQuery['start'] > $historyQuery['end']) {
             return $this->response->setStatusCode(400)->setBody('Invalid history date range.');
         }
-        $historyCursor = $this->request->getGet('history_before');
+        $historyCursor = $historyExpired ? null : $this->request->getGet('history_before');
         if ($historyCursor !== null) {
             if (!is_string($historyCursor) || strlen($historyCursor) > 512 || !preg_match('/^[a-zA-Z0-9_-]+$/D', $historyCursor)
                 || !in_array($historyQuery['tab'], ['timeline', 'examinations', 'appointments', 'treatments'], true)) {
@@ -889,11 +892,23 @@ class Patient extends BaseController
             if (!is_array($historyQuery['before'])) {
                 return $this->response->setStatusCode(400)->setBody('Invalid history cursor.');
             }
+        } elseif (($savedHistory['tab'] ?? null) === $historyQuery['tab']) {
+            // A resident timeline shares the filters, never another tab's continuation.
+            $historyQuery['before'] = $savedHistory['before'];
         }
         $historyDb = \Config\Database::connect();
         $canViewFinance = has_permission('finance', 'view');
         $canCreateFinance = has_permission('finance', 'create');
         $canCreateTreatment = has_permission('treatments', 'create');
+        $canChooseDoctor = $canCreateTreatment || has_permission('examinations', 'create');
+        $booking = has_permission('appointments', 'create')
+            ? \App\Services\ProviderDirectoryService::bookingContextForView((int) $clinicId) : null;
+        // Booking and clinical entry use the same active roster. A room lookup failure
+        // should not disable clinical entry when the roster itself is available.
+        $doctors = !empty($booking['schema_ready']) ? $booking['providers'] : null;
+        if ($canChooseDoctor && $doctors === null) {
+            $doctors = (new \App\Services\ProviderDirectoryService())->listForClinic((int) $clinicId);
+        }
         $drawerDraft = $canCreateTreatment ? \App\Services\TreatmentStock::drawerDraft((int) $id) : [];
         $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb, $canViewFinance);
         $historyLimit = 100;
@@ -932,7 +947,7 @@ class Patient extends BaseController
         $clinicNow = \App\Services\ClinicTemporalPolicyService::now($clinicTimezone);
         $clinicToday = $clinicNow->format('Y-m-d');
         $clinicNowTime = $clinicNow->format('H:i:s');
-        $historySummary = $historyService->summary((int) $clinicId, (int) $id, $clinicToday, $clinicNowTime);
+        $historySummary = $historyService->summary((int) $clinicId, (int) $id, $clinicToday, $clinicNowTime, false);
         $historySummary['clinic_today'] = $clinicToday;
         $historySummary['clinic_now_time'] = $clinicNowTime;
         $historyDates = [];
@@ -990,14 +1005,14 @@ class Patient extends BaseController
             'attachments_storage_limit_gb' => $storageLimitGb,
             'attachments_max_file_mb' => $maxAttachmentMb,
             'attachment_category_options' => $this->getAttachmentCategoryOptions(),
-            'treatingDoctors' => ($canCreateTreatment || has_permission('examinations', 'create'))
-                ? (new \App\Services\ProviderDirectoryService())->listForClinic((int) $clinicId) : [],
+            'booking_context' => $booking,
+            'treatingDoctors' => $canChooseDoctor ? $doctors : [],
             'patient_command_treatment_types' => $canCreateTreatment ? TreatmentCatalog::forSelection() : [],
             'patient_command_base_currency' => settings()->get('currency', 'ILS'),
             'patient_command_currency_options' => ['ILS', 'USD', 'JOD', 'EUR', 'GBP'],
             'patient_treatment_draft' => $drawerDraft,
             'patient_command_inventory_items' => \App\Services\TreatmentStock::selected((int) $clinicId, $drawerDraft['usage_items'] ?? []),
-            'patient_command_clinic_providers' => ($canCreateTreatment || $canCreateFinance) ? (new ClinicUserModel())->getActiveUserDirectoryByClinic((int) $clinicId) : [],
+            'patient_command_clinic_providers' => ($canCreateTreatment || $canCreateFinance) ? (new ClinicUserModel())->getActiveUserDirectoryByClinic((int) $clinicId, $doctors) : [],
             'patient_command_clinical_charge_lines' => ($canViewFinance && $canCreateFinance) ? (new \App\Services\ClinicalChargeLineService())->getInvoiceableForPatient((int) $clinicId, (int) $id) : [],
             'patient_command_liquidity_account_options' => $canCreateFinance ? $this->getPatientCommandLiquidityAccountOptions() : [],
             'latest_imaging_attachment' => $latestImagingAttachment,
@@ -1017,6 +1032,11 @@ class Patient extends BaseController
                 ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations']
             ),
             'loadSelect2' => true,
+        ];
+
+        $data['workspace_history'] += PatientHistoryReturn::remember(session(), (int) $id, $historyQuery) + [
+            'resumed' => $savedHistory !== null,
+            'expired' => $historyExpired,
         ];
 
         return $this->view('patient/show', $data);
@@ -1921,5 +1941,15 @@ class Patient extends BaseController
         }
     }
 
+    public function clinicalAlerts($id)
+    {
+        $this->response->setCache(['no-store', 'private']);
+        $patientId = \App\Services\ClinicSchedulingSettings::positiveInt($id, PHP_INT_MAX);
+        $data = $patientId ? (new \App\Services\PatientMedicalAlerts())->read($patientId) : null;
+        if ($data === null) {
+            return $this->response->setStatusCode(404)->setJSON([]);
+        }
+        return $this->response->setJSON($data);
+    }
 
 }

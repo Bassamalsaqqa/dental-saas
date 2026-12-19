@@ -74,7 +74,8 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
                                                         $appointmentTypeRaw = trim((string) ($apt['appointment_type'] ?? ''));
                                                         $appointmentTypeLabel = $appointmentTypeRaw !== '' ? ucfirst(str_replace('_', ' ', $appointmentTypeRaw)) : lang('UI.patientGeneral');
                                                         $appointmentChairLabel = trim((string) ($apt['chair_name'] ?? '')) !== '' ? (string) $apt['chair_name'] : lang('UI.appointmentChairDefault');
-                                                        $appointmentUrl = workflow_context_url('appointment/' . $apt['id'], $patientContextReturnTo);
+                                                        $appointmentReturn = $historyNavigation['appointments']['return'] ?? $patientContextReturnTo;
+                                                        $appointmentUrl = workflow_context_url('appointment/' . $apt['id'], $appointmentReturn);
                                                         ?>
                                                         <tr class="patient-record-row" data-href="<?= esc($appointmentUrl) ?>" data-date="<?= esc($appointmentDateKey, 'attr') ?>">
                                                             <td >
@@ -95,13 +96,13 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
                                                                             <span><?= esc(lang('UI.patientSameDayClinicalWork')) ?>: <?= esc((string) $appointmentClinicalCount) ?></span>
                                                                         </span>
                                                                         <?php foreach (array_slice(($appointmentClinical['examinations'] ?? []), 0, 1) as $clinicalItem): ?>
-                                                                            <a href="<?= esc($clinicalItem['url']) ?>" >
+                                                                            <a href="<?= esc(workflow_context_url('examination/' . (int) $clinicalItem['id'], $appointmentReturn)) ?>">
 
                                                                                 <span><?= esc($clinicalItem['label']) ?></span>
                                                                             </a>
                                                                         <?php endforeach; ?>
                                                                         <?php foreach (array_slice(($appointmentClinical['treatments'] ?? []), 0, 1) as $clinicalItem): ?>
-                                                                            <a href="<?= esc($clinicalItem['url']) ?>" >
+                                                                            <a href="<?= esc(workflow_context_url('treatment/' . (int) $clinicalItem['id'], $appointmentReturn)) ?>">
 
                                                                                 <span><?= esc($clinicalItem['label']) ?></span>
                                                                             </a>

@@ -1,48 +1,38 @@
 # Product Workflow Optimization Roadmap
 
-Last updated: 2026-08-02
+Historical roadmap dated August 2, 2026. Use the [work register](../WORK_PROGRAM.md) for current priorities and [installed state](../PROJECT_STATE.md) for releases.
 
 ## Goal
 
-Make DentaCare a fast clinic operating system: preserve patient/visit context, show one clear next action, keep exceptions visible, and leave business truth in canonical backend modules.
+Preserve visit context, show one clear next action, keep exceptions visible and leave each fact with its owning service.
 
 ## Operating Loops
 
-1. **Visit:** schedule -> arrive -> chair -> checkout -> complete.
-2. **Care plan:** finding -> procedure proposal -> acceptance -> performance -> completion.
-3. **Checkout:** review work -> invoice selected charges -> payment/defer -> follow-up.
-4. **Recall:** due/no-show/cancelled -> contact -> reschedule.
-5. **Supply:** low stock -> reorder -> receive -> movement/payable.
-6. **Communication:** governed template -> queue -> dispatch -> delivery/opt-out evidence.
-7. **Governance:** permissions, tenant boundaries, audit, signatures, and exceptions.
+| Workflow | Sequence |
+|---|---|
+| Visit | Schedule → arrive → chair → checkout → complete |
+| Care | Finding → proposal → acceptance → performance → completion |
+| Checkout | Review work → invoice selected charges → pay or defer → follow up |
+| Recall | Due, missed or cancelled → contact → reschedule |
+| Supply | Low stock → reorder → receive → movement and payable |
+| Communication | Governed template → queue → dispatch → delivery or opt-out evidence |
+| Governance | Permissions, tenant boundaries, audit, signatures and exceptions throughout |
 
 ## Completed Foundations
 
-The visit lifecycle (Phase 1), procedure state machine (Phase 2), and checkout boundary (Phase 3) foundations are authoritative in [PATIENT_CLINICAL_WORKFLOW_PLAN](PATIENT_CLINICAL_WORKFLOW_PLAN.md) and [CLINICAL_FINANCE_TRACEABILITY_PLAN](CLINICAL_FINANCE_TRACEABILITY_PLAN.md). Canonical highlights:
-- Server-owned appointment stages, operational queues, and context-preserving quick actions.
-- First-class procedure records with append-only status history and atomic optional charge capture.
-- Appointment checkout reviewing clinical work and balances with audited exception reasons; no automatic billing or clinical inference.
+Phases 1–3 cover the [visit and procedure lifecycle](PATIENT_CLINICAL_WORKFLOW_PLAN.md) and [checkout boundary](CLINICAL_FINANCE_TRACEABILITY_PLAN.md).
 
 ## Next Phases
 
+The original phase numbers describe proposals. They confer no approval or completion status.
+
 ### Phase 4 - Signed Clinical Notes
 
-Implementation contract:
-
-- A completed Examination owns one immutable signed clinical-note snapshot.
-- Signing is an explicit provider attestation with actor, timestamp, snapshot, and SHA-256 evidence.
-- Signed Examinations cannot be edited or deleted; corrections are append-only, reasoned, actor-attributed addenda.
-- Addenda are hash-chained to the signature and preceding addendum.
-- Existing Examination permissions govern signing and addenda; tenant scope, CSRF, and activity logging remain authoritative.
-- Signing does not sign treatments, odontogram findings, prescriptions, contracts, attachments, or financial records.
-- Dashboard and Examination registry now expose completed unsigned notes and older unfinished drafts through one tenant-scoped read model. Bulk signing and inferred content deficiencies remain forbidden.
+[Clinical state](../CLINICAL_CURRENT_STATE.md#implemented-workflow) records the implemented signature, addendum, print and documentation queue rules. The [signing decision](../DECISIONS.md#2026-08-02---signed-clinical-notes-are-immutable-and-corrected-by-addendum) limits attestation to the examination note.
 
 ### Phase 5 - Recall and Unscheduled Work
 
-- Recare rules and due dates.
-- Accepted-unscheduled treatment queue is implemented: explicit acceptance, tenant-scoped recovery lists, canonical appointment popup handoff, and atomic `accepted -> scheduled` linkage.
-- No-show/cancellation recovery and contact attempts.
-- Scheduling handoff; WhatsApp only through governed dispatch contracts.
+[Accepted care and missed visits](../CLINICAL_CURRENT_STATE.md#implemented-workflow) have scheduling handoffs. [Recall and contact history](../CLINICAL_CURRENT_STATE.md#remaining-clinical-work) remain open. Any WhatsApp contact must follow [governed dispatch](../WHATSAPP_CURRENT_STATE.md).
 
 ### Phase 6 - Ordering and Receiving
 
@@ -77,16 +67,18 @@ Implementation contract:
 ## Product Rules
 
 - One owner for each fact and one primary action per stage.
-- Prefer drawers for contextual medium forms; full pages for complex review/reconciliation.
+- Use drawers for contextual medium forms and full pages for complex review or reconciliation.
 - Every handoff retains source context and a safe return path.
 - Never auto-sign, auto-complete clinical work, auto-bill, force payment, or calculate finance/permissions in views.
 - Irreversible clinical/financial transitions record actor, time, and reason.
 
 ## Deferred QA
 
+Retain these acceptance scenarios. Check the [recorded results](../WORK_PROGRAM.md) before assigning coverage. Live work requires separate authorization.
+
 - Production clinic-day workflow in English/Arabic and view-only/edit roles.
 - Treatment intent with optional inventory/charge capture and completion.
-- Accepted Treatment -> schedule popup -> linked Appointment -> queue removal in English and Arabic.
+- Accepted Treatment → canonical booking → linked Appointment → queue removal in English and Arabic. The original scenario used a popup.
 - Appointment -> Examination -> Treatment -> invoice/payment -> checkout trace.
 - Clean, blocked, and acknowledged checkout completion, including AJAX and activity evidence.
 

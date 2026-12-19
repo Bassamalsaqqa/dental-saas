@@ -82,8 +82,8 @@ namespace App\Models {
                     'appointment_reminder' => ['name' => 'private_template'],
                     'appointment_confirmation' => ['name' => 'private_template'],
                 ],
-                'whatsapp_global_trigger_toggles' => ['appointment_confirmation' => 0],
-                default => $default,
+                'whatsapp_global_trigger_toggles' => $GLOBALS['globalToggles'] ?? ['appointment_confirmation' => 0],
+                default => $GLOBALS['support'][$key] ?? $default,
             };
         }
     }
@@ -96,7 +96,10 @@ namespace App\Models {
             return $this;
         }
         public function first() { return $GLOBALS['channel']; }
-        public function getConfig($id, $type) { check($id === 7 && $type === 'whatsapp', 'config'); return $GLOBALS['config']; }
+        public function getConfig($id, $type) {
+            check($id === 7 && $type === 'whatsapp', 'config');
+            return $GLOBALS['channel'] ? $GLOBALS['config'] : null;
+        }
     }
     class TenantAwareModel {
         protected $db;
@@ -209,7 +212,8 @@ namespace {
     $context = (new ReflectionMethod($controller, 'communicationsContext'))->invoke($controller, 7, 'whatsapp');
     $wa = $context['wa'];
     $post['workflow_revision'] = $wa['revision'];
-    check($wa === setup() + ['revision'=>$wa['revision'], 'attempt'=>'recorded','test'=>'pending'], 'page-only evidence');
+    check($wa === setup() + ['request'=>lang('Studio.wa_reviewRequest'), 'support'=>null,
+        'revision'=>$wa['revision'], 'attempt'=>'recorded','test'=>'pending'], 'page-only evidence');
     foreach ([null, '8', '07', '7abc', ['7']] as $invalid) {
         $post['rendered_clinic_id'] = $invalid;
         $reply = $controller->testWhatsAppChannel();
@@ -303,6 +307,9 @@ namespace {
     }
     $channel['enabled_by_superadmin'] = 0;
     check(setup()['state'] === 'paused' && $controller->updateWhatsAppAutomationSettings() === 'error' && !$write, 'platform pause');
+    $channel['configured_by_clinic'] = 0;
+    check(setup()['state'] === 'setup', 'unconfigured channel was never enabled');
+    $channel['configured_by_clinic'] = 1;
     $channel['enabled_by_superadmin'] = 1;
     foreach ([true, 2.5, '1e2', [], null] as $invalid) {
         $policy['daily_limit'] = $invalid;
@@ -333,7 +340,66 @@ namespace {
     check(str_contains($routes, "get('whatsapp', 'Settings::whatsapp', ['filter' => 'permission:settings,view']"), 'view gate');
     check(str_contains($routes, "group('settings', ['filter' => ['auth', 'tenant', 'subscription']]"), 'tenant gate');
     check(str_contains(file_get_contents(APPPATH . 'Config/Filters.php'), "'csrf' => ['except' => ['api/*', 'api/v1/*', 'app-api/*', 'webhooks/*']]"), 'csrf gate');
+    $contextForClinic = static fn () => (new ReflectionMethod($controller, 'communicationsContext'))
+        ->invoke($controller, 7, 'whatsapp')['wa'];
+    $policy = $initial;
+    $policy['trigger_toggles_json'] = json_encode((new App\Services\WhatsAppTriggerCatalog())->defaultTriggerToggles());
+    $configuredChannel = $channel;
+    $channel = null;
+    $blocked = $contextForClinic();
+    check($blocked['state'] === 'setup' && $blocked['sender'] === 'missing' && !$blocked['configured'] && !$blocked['validated']
+        && array_sum(array_column($blocked['workflows'], 'selected')) === 5
+        && !array_filter(array_column($blocked['workflows'], 'available')), 'five choices without a channel');
+    $support = ['platform_support_whatsapp_primary'=>'+123456789?text=private_text',
+        'platform_support_whatsapp_secondary'=>['private_value'], 'platform_support_phone'=>'12345678;ext=42',
+        'platform_support_email'=>"user@example.invalid\r\nBcc:private@example.invalid"];
+    foreach (['javascript:private_value','https://private_user@example.invalid','http://example.invalid'] as $url) {
+        $support['platform_support_website'] = $url;
+        check($contextForClinic()['support'] === null && !isset(setup()['support']), 'unsafe support details');
+    }
+    $support['platform_support_whatsapp_secondary'] = '+1 202-555-0147';
+    check($contextForClinic()['support'] === ['action'=>'chat','url'=>'https://wa.me/12025550147?text='
+        . rawurlencode(lang('Studio.wa_request'))], 'safe backup support number');
+    $support = [];
+    $post['workflow_revision'] = $blocked['revision'];
+    $post['trigger_toggles'] = ['follow_up'=>'0'];
+    check($controller->updateWhatsAppAutomationSettings() === 'success' && $write['follow_up'] === 0
+        && array_sum($write) === 4, 'turn off one choice without changing the other four');
+    $policy['trigger_toggles_json'] = json_encode($write);
+    $write = null;
+    $post['workflow_revision'] = $contextForClinic()['revision'];
+    $post['trigger_toggles'] = ['follow_up'=>'1'];
+    check($controller->updateWhatsAppAutomationSettings() === 'error' && !$write, 'cannot opt back in while blocked');
     if (!isset($argv[1])) exit("WhatsApp clinic settings passed\n");
+
+    $channel = $configuredChannel;
+    $policy = $initial;
+    $scenario = $argv[4] ?? 'off';
+    if ($scenario !== 'off') {
+        $policy['trigger_toggles_json'] = json_encode((new App\Services\WhatsAppTriggerCatalog())->defaultTriggerToggles());
+        match ($scenario) {
+            'setup' => $channel = null,
+            'webhook' => $secrets['wa_app_secret'] = '',
+            'plan' => $allowed = false,
+            'paused' => $policy['suspended'] = 1,
+            'validation' => $channel['validated'] = 0,
+            'limits' => $policy['quota_history_verified_at'] = null,
+            'restricted' => $globalToggles = ['appointment_confirmation'=>0,'appointment_reminder'=>0],
+            'checked' => $globalToggles = ['appointment_confirmation'=>1],
+        };
+    }
+    $support = match ($argv[5] ?? '') {
+        'chat' => ['platform_support_whatsapp_primary'=>'+1 202-555-0147'],
+        'email' => ['platform_support_email'=>'support+desk@example.invalid'],
+        'phone' => ['platform_support_phone'=>'+1 202-555-0147'],
+        'website' => ['platform_support_website'=>'https://example.invalid/support'],
+        default => [],
+    };
+    $wa = $contextForClinic();
+    check($wa['state'] === ($scenario === 'webhook' ? 'setup' : $scenario), 'render state');
+    if ($scenario === 'webhook') {
+        check(!$wa['inactive'] && !$wa['configured'] && $wa['validated'], 'webhook does not stop sending');
+    }
 
     if (($argv[2] ?? '') === 'viewer') {
         $status = match ($argv[3]) {
@@ -357,7 +423,11 @@ namespace {
     class FixtureView {
         function getData() { return ['wa'=>$GLOBALS['wa'], 'renderedClinicId'=>7]; }
         function extend($layout) {}
-        function section($section) {}
+        function section($section) {
+            if ($section === 'content') {
+                echo '<link rel="stylesheet" href="'.base_url('assets/css/studio-controls.css').'"><body class="studio">';
+            }
+        }
         function endSection() {}
         function render() {
             $active_tab = 'communications';
@@ -367,7 +437,7 @@ namespace {
     }
     echo '<!doctype html><html lang="'.$locale.'" dir="'.($locale === 'ar' ? 'rtl' : 'ltr').'"><meta charset="utf-8">
         <meta name="csrf-header" content="X-CSRF"><meta name="csrf-name" content="csrf"><meta name="csrf-token" content="synthetic">';
-    foreach (['studio','studio-theme','studio-workspace','studio-scale','studio-controls'] as $css) {
+    foreach (['studio','studio-theme','studio-workspace','studio-scale'] as $css) {
         echo '<link rel="stylesheet" href="'.base_url("assets/css/$css.css").'">';
     }
     (new FixtureView())->render();

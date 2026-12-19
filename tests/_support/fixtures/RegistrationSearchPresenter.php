@@ -193,7 +193,7 @@ if ($mode === 'inventory') {
         'clinic' => ['name' => 'Synthetic Clinic A', 'id' => 1],
         'user' => (object) ['first_name' => 'Staff', 'last_name' => 'Operator'],
         'item' => ['id' => 901, 'item_name' => 'Synthetic stock item', 'quantity' => 4, 'min_quantity' => 2, 'unit_price' => 10, 'unit' => 'pieces', 'category' => 'consumables', 'status' => 'active'],
-        'supplier_links' => [], 'movements' => [], 'batches' => [], 'suppliers' => [],
+        'supplier_links' => [], 'movements' => [], 'batches' => [], 'suppliers' => [], 'expiryAlerts' => [],
     ]);
     exit(0);
 }

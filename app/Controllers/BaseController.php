@@ -325,6 +325,23 @@ abstract class BaseController extends Controller
         return $this->permissionService->hasPermission($user->id, $module, $action);
     }
 
+    protected function strictDateOnly(mixed $value): ?string
+    {
+        // Date controls submit ISO. Also accept the configured slash format on older links.
+        if (!is_string($value) || !preg_match('~^(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4})$~', trim($value))) {
+            return null;
+        }
+        if (str_contains($value, '/') && !in_array(settings()->get('date_format', 'd/m/Y'), ['d/m/Y', 'm/d/Y'], true)) {
+            return null;
+        }
+        $date = $this->normalizeDateOnly($value);
+        if (!$date) {
+            return null;
+        }
+        [$year, $month, $day] = array_map('intval', explode('-', $date));
+        return checkdate($month, $day, $year) ? $date : null;
+    }
+
     /**
      * Normalize a date-only value to ISO (Y-m-d) using clinic/global date format settings.
      * Returns null when the input is empty or invalid.
@@ -575,6 +592,17 @@ abstract class BaseController extends Controller
             (string) $this->request->getPost('return_to'),
             $allowedPrefixes
         );
+    }
+
+    /** The caller has already validated the destination against the saved workflow. */
+    protected function redirectAfterClinicalSave(int $patientId, string $fallback, ?string $returnTo)
+    {
+        if ($returnTo !== null && preg_match('#^patients?/#', $returnTo)
+            && !\App\Libraries\PatientHistoryReturn::isDestination($patientId, $returnTo)) {
+            $returnTo = null;
+        }
+        // A rejected destination must stay rejected even if another patient was selected in the form.
+        return $this->redirectAfterWorkflow($fallback, returnToOverride: $returnTo, readPostedReturnTo: false);
     }
 
     protected function redirectAfterWorkflow(string $fallback, array $allowedPrefixes = [], ?string $returnToOverride = null, bool $readPostedReturnTo = true)

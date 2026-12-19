@@ -8,10 +8,12 @@ use App\Models\InventoryModel;
 use App\Models\InventoryUsageModel;
 use App\Models\ClinicUserModel;
 use App\Libraries\TreatmentCatalog;
+use App\Libraries\ClinicalFormRetry;
 use App\Services\ActivityLogger;
 use App\Services\ClinicalWriteTransaction;
 use App\Services\ClinicalChargeLineService;
 use App\Services\ClinicalAppointmentContextService;
+use App\Services\ClinicSchedulingSettings;
 use App\Services\InventoryUsageService;
 use App\Services\MoneyTrailService;
 use App\Services\StorageService;
@@ -48,12 +50,23 @@ class Treatment extends BaseController
 
     public function index()
     {
-        try {
-            $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
-                return redirect()->to('/clinic/select');
-            }
+        $clinicId = (int) session()->get('active_clinic_id');
+        if ($clinicId <= 0) {
+            return redirect()->to('/clinic/select');
+        }
 
+        $canCreate = has_permission('treatments', 'create');
+        $retry = $canCreate ? ClinicalFormRetry::take(session(), 'treatments', $this->request->getGet('retry')) : null;
+        $patient = null;
+        if ($retry && $retry['patient']) {
+            $patient = $this->patientModel->where('clinic_id', $clinicId)->find($retry['patient']);
+            if ($patient) {
+                $retry['draft']['patient_id'] = $patient['id'];
+            } else {
+                $retry['errors']['patient_id'] = lang('Treatment.reselect_patient');
+            }
+        }
+        try {
             // Get filter parameters from URL
             $search = $this->request->getGet('search') ?? '';
             $statusFilter = $this->request->getGet('status') ?? '';
@@ -62,7 +75,6 @@ class Treatment extends BaseController
             // The DataTable owns filtered, paginated rows; do not hydrate an unused clinic history.
             $treatmentStats = $this->treatmentModel->getTreatmentStatsByClinic((int) $clinicId);
 
-            $canCreate = has_permission('treatments', 'create');
             $data = [
                 'treatingDoctors' => $canCreate
                     ? (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId) : [],
@@ -76,27 +88,36 @@ class Treatment extends BaseController
                 'selected_type' => $typeFilter,
                 'loadSelect2' => true,
                 'treatment_types' => $this->getTreatmentTypes(),
-                'inventory_items' => $this->selectedStock((int) $clinicId, $canCreate ? old('usage_items', [], false) : []),
+                'inventory_items' => $this->selectedStock((int) $clinicId, $retry['draft']['usage_items'] ?? []),
                 'clinic_providers' => $canCreate ? $this->getClinicProviders((int) $clinicId) : [],
-                'validation' => session()->getFlashdata('validation'),
-                'accepted_treatment_queue' => (new AcceptedTreatmentQueueService($this->db))->summary((int) $clinicId, 8),
             ];
-
-            return $this->view('treatment/index', $data);
-        } catch (\Exception $e) {
+        } catch (Throwable) {
             log_message('error', 'TREATMENT_INDEX_FAILED');
             
             $data = [
                 'title' => 'Treatment Management',
                 'treatments' => [],
-                'total_treatments' => 0,
-                'active_treatments' => 0,
-                'completed_treatments' => 0,
-                'error' => 'Unable to load treatment data. Please check the database connection.'
+                'error' => lang('Studio.listFailed'),
             ];
-
-            return $this->view('treatment/index', $data);
         }
+        // Keep the registry preview short. The dashboard and full queue use the standard page size.
+        if (has_permission('treatments', 'view')) {
+            $requested = $this->request->getGet('accepted_page');
+            $page = $requested === null ? null : (ClinicSchedulingSettings::positiveInt($requested) ?? 1);
+            try {
+                $limit = $page === null ? 8 : AcceptedTreatmentQueueService::PAGE_SIZE;
+                $queue = (new AcceptedTreatmentQueueService($this->db))->summary($clinicId, $limit, $page ?? 1);
+                $data['accepted_treatment_queue'] = $queue;
+                $data['accepted_page'] = $page === null ? null : $queue['page'];
+            } catch (Throwable) {
+                log_message('error', 'ACCEPTED_TREATMENT_QUEUE_FAILED');
+                $data['accepted_queue_unavailable'] = true;
+                $data['accepted_page'] = $page;
+            }
+        }
+        $data['patients'] = $patient ? [$patient] : [];
+        $data['languageRetry'] = $retry['languageRetry'] ?? null;
+        return ClinicalFormRetry::render(session(), $retry, fn() => $this->view('treatment/index', $data));
     }
 
     public function getTreatmentsData()
@@ -249,70 +270,144 @@ class Treatment extends BaseController
             return $this->stockOptions((int) $clinicId);
         }
 
-        $examinationId = $this->request->getGet('examination_id');
-        $examinationId = is_numeric($examinationId) ? (int)$examinationId : null;
-        $exam = null;
-        $selectedToothNumber = trim((string) $this->request->getGet('tooth_number'));
-        if ($selectedToothNumber !== '' && !preg_match('/^[A-Za-z0-9-]{1,10}$/', $selectedToothNumber)) {
-            $selectedToothNumber = '';
+        $retry = ClinicalFormRetry::take(session(), 'treatment/create', $this->request->getGet('retry'));
+        return $this->createForm((int) $clinicId, $retry['context'] ?? $this->request->getGet(), $retry);
+    }
+
+    private function formErrors(?array $retry)
+    {
+        if ($retry === null) {
+            return null;
         }
-        $selectedPatient = null;
-        if ($examinationId) {
-            $exam = (new \App\Models\ExaminationModel())->where('clinic_id', $clinicId)->find($examinationId);
-            if ($exam) {
-                $selectedPatient = $this->patientModel->where('clinic_id', $clinicId)->find($exam['patient_id']);
-            } else {
+        $validation = single_service('validation');
+        foreach ($retry['errors'] ?? [] as $key => $message) {
+            $validation->setError($key, $message);
+        }
+        if (isset($retry['error'])) {
+            $validation->setError('treatment-form', $retry['error']);
+        }
+        return $validation;
+    }
+
+    private function createForm(int $clinicId, array $context, ?array $retry = null)
+    {
+        $draft = $retry['draft'] ?? null;
+        $failure = $retry['error'] ?? null;
+        $validating = $draft !== null && $failure === null;
+        $examRaw = $context['examination_id'] ?? '';
+        $examinationId = ClinicSchedulingSettings::positiveInt($examRaw);
+        $patientRaw = $context['patient_id'] ?? '';
+        $patientId = ClinicSchedulingSettings::positiveInt($patientRaw);
+        $appointmentId = $context['appointment_id'] ?? '';
+        $exam = null;
+        if ($examRaw !== '') {
+            $exam = $examinationId ? (new \App\Models\ExaminationModel())->where('clinic_id', $clinicId)->find($examinationId) : null;
+            if (!$exam) {
                 return redirect()->to('/treatment')->with('error', 'Examination not found.');
             }
-        } else {
-            $patientId = $this->request->getGet('patient_id');
-            $patientId = is_numeric($patientId) ? (int)$patientId : null;
-            if ($patientId) {
-                $selectedPatient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
-                if (!$selectedPatient) {
+            if ($draft === null && $patientRaw === '') {
+                $patientId = (int) $exam['patient_id'];
+            }
+            if ((int) $exam['patient_id'] !== $patientId) {
+                if (!$validating) {
                     throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
                 }
+                // Keep the existing explicit re-selection prompt. Never select a different patient for the draft.
+                $patientId = null;
+            }
+            if (isset($context['exam_appointment_id']) && $retry !== null
+                && (int) ($exam['appointment_id'] ?? 0) !== $context['exam_appointment_id']) {
+                throw new \CodeIgniter\Exceptions\PageNotFoundException(lang('DoctorScheduleSettings.changedVisit'));
+            }
+            if ($appointmentId === '' && $failure === null && !empty($exam['appointment_id'])) {
+                $appointmentId = $exam['appointment_id'];
             }
         }
 
-        $appointmentIdRaw = $this->request->getGet('appointment_id');
-        if (($appointmentIdRaw === null || $appointmentIdRaw === '') && !empty($exam['appointment_id'])) {
-            $appointmentIdRaw = $exam['appointment_id'];
+        $selectedPatient = $patientId ? $this->patientModel->where('clinic_id', $clinicId)->find($patientId) : null;
+        if (!$selectedPatient && !$validating && ($patientRaw !== '' || $exam || $failure !== null)) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
         }
+
         try {
-            $appointmentContext = $selectedPatient
-                ? $this->appointmentContextService->resolve((int) $clinicId, (int) $selectedPatient['id'], $appointmentIdRaw)
-                : null;
+            $visit = $this->appointmentContextService->resolve($clinicId, (int) ($exam['patient_id'] ?? $patientId), $appointmentId);
+            if ((!empty($exam['appointment_id']) && (int) $exam['appointment_id'] !== (int) ($visit['id'] ?? 0))
+                || (!$visit && $draft !== null && (isset($context['source_schedule_revision']) || isset($context['source_provider_user_id'])))) {
+                throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
+            }
         } catch (DomainException $e) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException($e->getMessage());
         }
 
-        $returnTo = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments']);
-        if (!$returnTo) {
+        $validation = $this->formErrors($retry);
+        if ($draft !== null && $visit && (
+            !is_scalar($context['source_schedule_revision'] ?? null)
+            || !is_scalar($context['source_provider_user_id'] ?? null)
+            || (string) $context['source_schedule_revision'] !== (string) ($visit['schedule_revision'] ?? '')
+            || (string) $context['source_provider_user_id'] !== (string) (int) ($visit['provider_user_id'] ?? 0)
+        )) {
+            // Let the operator review the current booking before the locked attribution check runs again.
+            unset($draft['treating_user_id']);
+            if ($failure !== lang('DoctorScheduleSettings.changedVisit')) {
+                $validation->setError('treating_user_id', lang('DoctorScheduleSettings.changedVisit'));
+            }
+        }
+
+        $returnTo = $this->resolveReturnTo(
+            (int) ($exam['patient_id'] ?? $selectedPatient['id'] ?? 0), $examinationId,
+            $context['return_to'] ?? null, $visit['id'] ?? null
+        );
+        if (!$returnTo && $draft === null) {
             if ($examinationId) {
                 $returnTo = 'examination/' . $examinationId;
-            } elseif (!empty($selectedPatient['id'])) {
+            } elseif ($selectedPatient) {
                 $returnTo = 'patient/' . (int) $selectedPatient['id'];
             }
         }
 
+        $tooth = is_string($context['tooth_number'] ?? null) ? trim($context['tooth_number']) : '';
+        try {
+            $treatingDoctors = (new \App\Services\ProviderDirectoryService($this->db))->listForClinic($clinicId);
+        } catch (Throwable $e) {
+            log_message('error', 'TREATMENT_DOCTOR_LIST_FAILED');
+            $treatingDoctors = null;
+        }
         $data = [
             'title' => 'Create New Treatment',
-            'patients' => $selectedPatient ? [$selectedPatient] : [], // S4-02f: No bulk preload
+            'patients' => $selectedPatient ? [$selectedPatient] : [],
             'treatment_types' => $this->getTreatmentTypes(),
-            'validation' => null, // Initialize validation as null
+            'validation' => $validation,
+            'treatmentDraft' => $draft,
             'loadSelect2' => true,
             'selected_examination_id' => $examinationId,
-            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
-            'visit' => $appointmentContext ?? null,
-            'selected_appointment_id' => $appointmentContext['id'] ?? null,
-            'selected_tooth_number' => $selectedToothNumber,
-            'inventory_items' => $this->selectedStock((int) $clinicId, old('usage_items', [], false)),
-            'clinic_providers' => $this->getClinicProviders((int) $clinicId),
-            'return_to' => $returnTo
+            'treatingDoctors' => $treatingDoctors,
+            'visit' => $visit,
+            'selected_appointment_id' => $visit['id'] ?? null,
+            'selected_tooth_number' => preg_match('/^[A-Za-z0-9-]{1,10}$/D', $tooth) ? $tooth : '',
+            'inventory_items' => $this->selectedStock($clinicId, $draft['usage_items'] ?? []),
+            'clinic_providers' => $this->getClinicProviders($clinicId),
+            'return_to' => $returnTo,
         ];
 
-        return $this->view('treatment/create', $data);
+        if ($retry !== null) {
+            // An inline validation response is served on the POST path. Language links need the GET form.
+            $context['exam_appointment_id'] = (int) ($exam['appointment_id'] ?? 0);
+            $retry['context'] = array_filter($context, 'is_scalar');
+            $data['languageRetryPath'] = 'treatment/create';
+            $data['languageRetry'] = $retry['languageRetry'] ?? ClinicalFormRetry::issue(session(), 'treatment/create', $retry);
+        }
+        return ClinicalFormRetry::render(session(), null, fn() => $this->view('treatment/create', $data));
+    }
+
+    private function retryQuickTreatment(string $returnTo, string $error, array $errors = [])
+    {
+        $token = ClinicalFormRetry::issue(session(), 'treatments', [
+            'patient' => ClinicSchedulingSettings::positiveInt($this->request->getPost('patient_id')),
+            'draft' => ['source_modal'=>'treatment_quick_create'] + $this->validationDraft(),
+            'error' => $error,
+            'errors' => $errors,
+        ]);
+        return redirect()->to(base_url($returnTo . (str_contains($returnTo, '?') ? '&' : '?') . 'retry=' . $token));
     }
 
     public function store()
@@ -335,75 +430,55 @@ class Treatment extends BaseController
         ];
         $rules = array_merge($rules, $this->chargeLineValidationRules());
 
+        $context = $this->request->getPost([
+            'patient_id', 'examination_id', 'appointment_id', 'source_schedule_revision', 'source_provider_user_id', 'return_to',
+        ]);
+        $hasSource = isset($context['source_schedule_revision']) || isset($context['source_provider_user_id']);
+        $quickCreate = $this->request->getPost('source_modal') === 'treatment_quick_create'
+            && ($context['appointment_id'] ?? '') === '' && ($context['examination_id'] ?? '') === '' && !$hasSource;
+        if ($quickCreate) {
+            $modalReturnTo = $this->resolveReturnTo(0, null, $context['return_to'] ?? null, null);
+            if (!$modalReturnTo || !preg_match('#^treatments?(\?|$)#', $modalReturnTo)) {
+                $modalReturnTo = 'treatment';
+            }
+        }
         if (!$this->validate($rules)) {
-            if ($this->request->getPost('source_modal') === 'treatment_quick_create') {
-                $modalReturnTo = $this->sanitizeInternalReturnTo(
-                    $this->request->getPost('return_to'),
-                    ['patient', 'patients', 'examination', 'treatment', 'treatments']
-                ) ?: 'treatment';
-                return redirect()->to(base_url($modalReturnTo))
-                    ->withInput()
-                    ->with('errors', $this->validator->getErrors())
-                    ->with('error', lang('Studio.checkFields'));
+            if ($quickCreate) {
+                return $this->retryQuickTreatment($modalReturnTo, lang('Studio.checkFields'), $this->validator->getErrors());
             }
 
-            $examId = $this->request->getPost('examination_id');
-            $examId = is_numeric($examId) ? (int)$examId : null;
-            $patientId = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getPost('patient_id'));
-            if ($examId) {
-                $exam = (new \App\Models\ExaminationModel())->where('clinic_id', $clinicId)->find($examId);
-                if (!$exam || (int) $exam['patient_id'] !== $patientId) {
-                    $patientId = null;
-                }
-            }
-            $selectedPatient = $patientId
-                ? $this->patientModel->where('clinic_id', $clinicId)->find($patientId)
-                : null;
-            $data = [
-                'title' => 'Create New Treatment',
-                'patients' => $selectedPatient ? [$selectedPatient] : [], 
-                'treatment_types' => $this->getTreatmentTypes(),
-                'validation' => $this->validator,
-                'treatmentDraft' => $this->validationDraft(),
-                'loadSelect2' => true,
-                'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
-                'visit' => ['provider_user_id' => $this->request->getPost('source_provider_user_id'), 'schedule_revision' => $this->request->getPost('source_schedule_revision')],
-                'selected_examination_id' => $examId,
-                'selected_appointment_id' => is_numeric($this->request->getPost('appointment_id')) ? (int) $this->request->getPost('appointment_id') : null,
-                'inventory_items' => $this->selectedStock((int) $clinicId, $this->request->getPost('usage_items')),
-                'clinic_providers' => $this->getClinicProviders((int) $clinicId),
-                'return_to' => $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-            ];
-            return $this->view('treatment/create', $data);
+            return $this->createForm((int) $clinicId, $context, [
+                'draft' => $this->validationDraft(), 'errors' => $this->validator->getErrors(),
+            ]);
         }
 
-        $examinationId = $this->request->getPost('examination_id');
-        $examinationId = is_numeric($examinationId) ? (int)$examinationId : null;
-        if ($examinationId) {
-            $exam = (new \App\Models\ExaminationModel())->where('clinic_id', $clinicId)->find($examinationId);
-            if (!$exam || (int)$exam['patient_id'] !== (int)$this->request->getPost('patient_id')) {
-                return redirect()->back()->withInput()->with('error', 'Invalid examination selection.');
+        $patientId = ClinicSchedulingSettings::positiveInt($context['patient_id'] ?? null);
+        if (!$patientId) {
+            return redirect()->to('/treatment')->with('error', lang('Treatment.reselect_patient'));
+        }
+        $examinationId = ClinicSchedulingSettings::positiveInt($context['examination_id'] ?? null);
+        if (($context['examination_id'] ?? '') !== '') {
+            $exam = $examinationId ? (new \App\Models\ExaminationModel())->where('clinic_id', $clinicId)->find($examinationId) : null;
+            if (!$exam || (int) $exam['patient_id'] !== $patientId) {
+                return redirect()->to('/treatment')->with('error', 'Invalid examination selection.');
             }
         }
 
         try {
-            $appointmentContext = $this->appointmentContextService->resolve(
-                (int) $clinicId,
-                (int) $this->request->getPost('patient_id'),
-                $this->request->getPost('appointment_id')
-            );
+            $appointmentContext = $this->appointmentContextService->resolve((int) $clinicId, $patientId, $context['appointment_id'] ?? null);
         } catch (DomainException $e) {
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
+            return redirect()->to('/treatment')->with('error', $e->getMessage());
         }
 
-        if ($examinationId && !empty($exam['appointment_id']) && (int) $exam['appointment_id'] !== (int) ($appointmentContext['id'] ?? 0)) {
-            return redirect()->back()->withInput()->with('error', 'Appointment context does not match the selected examination.');
+        if ((!$appointmentContext && $hasSource)
+            || (!empty($exam['appointment_id']) && (int) $exam['appointment_id'] !== (int) ($appointmentContext['id'] ?? 0))) {
+            return redirect()->to('/treatment')->with('error', lang('DoctorScheduleSettings.changedVisit'));
         }
 
         $currentUser = $this->getCurrentUser();
         $currentUserId = $currentUser ? (int) $currentUser->id : (session()->get('user_id') ? (int) session()->get('user_id') : null);
         if (!$currentUserId) {
-            return redirect()->back()->withInput()->with('error', 'Authenticated user context is required.');
+            return redirect()->to('/treatment')->with('error', 'Authenticated user context is required.');
         }
 
         $treatmentData = [
@@ -472,16 +547,21 @@ class Treatment extends BaseController
         } catch (Throwable $e) {
             log_message('error', 'TREATMENT_CREATE_FAILED');
 
-            $fallback = $this->request->getPost('source_modal') === 'treatment_quick_create'
-                ? ($this->sanitizeInternalReturnTo(
-                    $this->request->getPost('return_to'),
-                    ['patient', 'patients', 'examination', 'treatment', 'treatments']
-                ) ?: 'treatment')
-                : 'treatment/create';
+            if ($quickCreate) {
+                return $this->retryQuickTreatment($modalReturnTo, $e->getMessage());
+            }
 
-            return redirect()->to(base_url($fallback))
-                ->withInput()
-                ->with('error', $e->getMessage());
+            // Preserve both the explicit encounter and the examination's link, including an absent link.
+            $context['patient_id'] = $patientId;
+            $context['examination_id'] = $examinationId;
+            $context['appointment_id'] = $appointmentContext['id'] ?? null;
+            $context['exam_appointment_id'] = (int) ($exam['appointment_id'] ?? 0);
+            $retry = ClinicalFormRetry::issue(session(), 'treatment/create', [
+                'context' => array_filter($context, 'is_scalar'),
+                'draft' => $this->validationDraft(),
+                'error' => $e->getMessage(),
+            ]);
+            return redirect()->to(base_url('treatment/create?retry=' . $retry));
         }
 
         $patient = $this->patientModel->where('clinic_id', $clinicId)->find($treatmentData['patient_id']);
@@ -492,21 +572,10 @@ class Treatment extends BaseController
             "New {$treatmentData['treatment_type']} treatment created for {$patientName}"
         );
 
-        $returnTo = $this->resolveCreateReturnTo(
-            (int) $treatmentData['patient_id'],
-            $examinationId,
-            $this->request->getPost('return_to')
-        );
-        if ($returnTo) {
-            return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-                ->with('success', lang('Treatment.created'));
-        }
-
-        if ($examinationId) {
-            return $this->redirectAfterWorkflow('examination/' . $examinationId, ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-                ->with('success', lang('Treatment.created'));
-        }
-        return $this->redirectAfterWorkflow('treatment', ['patient', 'patients', 'examination', 'treatment', 'treatments'])
+        $returnTo = $this->resolveReturnTo(
+            (int) $treatmentData['patient_id'], $examinationId, $context['return_to'] ?? null, $appointmentContext['id'] ?? null
+        ) ?? ($examinationId ? 'examination/' . $examinationId : 'treatment');
+        return $this->redirectAfterWorkflow($returnTo, [], null, false)
             ->with('success', lang('Treatment.created'));
     }
 
@@ -534,8 +603,15 @@ class Treatment extends BaseController
         }
 
         $canViewFinance = has_permission('finance', 'view');
+        $patientId = (int) $treatment['patient_id'];
+        $examId = (int) ($treatment['examination_id'] ?? 0);
+        // Both the context action and Back must use the same current patient binding.
+        $examTarget = $examId && has_permission('examinations', 'view')
+            ? $this->resolveReturnTo($patientId, $examId, "examination/$examId", null) : null;
+        $requested = $this->request->getGet('return_to');
         $data = [
             'title' => 'Treatment Details',
+            'examination_target' => $examTarget,
             'loadSelect2' => true,
             'treatment' => $treatment,
             'usage_records' => $usageRecords,
@@ -551,8 +627,9 @@ class Treatment extends BaseController
                 'bank' => lang('Finance.liquidityAccount.bank') !== 'Finance.liquidityAccount.bank' ? lang('Finance.liquidityAccount.bank') : 'Bank',
                 'undeposited_checks' => lang('Finance.liquidityAccount.undeposited_checks') !== 'Finance.liquidityAccount.undeposited_checks' ? lang('Finance.liquidityAccount.undeposited_checks') : 'Checks on Hand',
             ],
-            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'treatments')
-                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments']),
+            'return_to' => $requested === $examTarget ? $examTarget
+                : (\App\Services\DoctorWorkspace::returnTarget($requested, 'treatments')
+                    ?? $this->resolveReturnTo($patientId, null, $requested, null)),
         ];
 
         return $this->view('treatment/show', $data);
@@ -568,39 +645,51 @@ class Treatment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
         }
 
+        $detail = 'treatment/' . (int) $id;
+        $returnTo = $this->resolveReturnTo((int) $treatment['patient_id'], (int) ($treatment['examination_id'] ?? 0),
+            $this->request->getPost('return_to'), null) ?? $detail;
         try {
             $this->treatmentProcedureService->acceptForTreatment($clinicId, (int) $id, $actorId);
             $this->activityLogger->logTreatmentActivity('accept', (int) $id, 'Treatment work accepted for scheduling');
-            return $this->redirectAfterWorkflow('treatment/' . (int) $id, ['patient', 'patients', 'examination', 'treatment', 'treatments'])
+            return $this->redirectAfterWorkflow($returnTo, readPostedReturnTo: false)
                 ->with('success', lang('Treatment.accepted_for_scheduling'));
         } catch (\Throwable $e) {
-            return redirect()->back()->with('error', $e->getMessage());
+            return redirect()->to(base_url($detail))->with('error', $e->getMessage());
         }
     }
 
-    private function resolveCreateReturnTo(int $patientId, ?int $examinationId, $returnToRaw): ?string
+    private function resolveReturnTo(int $patientId, ?int $examinationId, $returnToRaw, ?int $appointmentId): ?string
     {
-        $returnTo = $this->sanitizeInternalReturnTo((string) $returnToRaw, ['patient', 'patients', 'examination', 'treatment', 'treatments']);
+        $returnTo = $this->sanitizeInternalReturnTo(is_string($returnToRaw) ? $returnToRaw : null,
+            ['patient', 'patients', 'examination', 'appointment', 'treatment', 'treatments']);
         if (!$returnTo) {
             return null;
         }
 
-        if (preg_match('#^(patients|treatment|treatments)(\\?|$)#', $returnTo)) {
+        if (preg_match('#^(patients|treatment|treatments)(\?|$)#', $returnTo)) {
+            return $returnTo;
+        }
+        if (\App\Libraries\PatientHistoryReturn::isDestination($patientId, $returnTo)) {
+            return $returnTo;
+        }
+        if ($examinationId && $returnTo === 'examination/' . $examinationId) {
+            // An unsigned examination can move after the treatment was recorded.
+            $exam = (new \App\Models\ExaminationModel())->where('clinic_id', (int) session()->get('active_clinic_id'))
+                ->find($examinationId);
+            return $exam && empty($exam['deleted_at']) && (int) $exam['patient_id'] === $patientId ? $returnTo : null;
+        }
+        if ($appointmentId && $returnTo === 'appointment/' . $appointmentId && has_permission('appointments', 'view')) {
             return $returnTo;
         }
 
-        if (preg_match('#^patient/(\\d+)$#', $returnTo, $matches)) {
-            return ((int) $matches[1] === $patientId) ? $returnTo : null;
-        }
-
-        if (preg_match('#^examination/(\\d+)$#', $returnTo, $matches)) {
-            if (!$examinationId) {
-                return null;
-            }
-            return ((int) $matches[1] === $examinationId) ? $returnTo : null;
-        }
-
         return null;
+    }
+
+    private function editDestination(int $id, int $patientId, array $treatment, mixed $target): ?string
+    {
+        return $target === 'treatment/' . $id ? $target
+            : (\App\Services\DoctorWorkspace::returnTarget($target, 'treatments')
+                ?? $this->resolveReturnTo($patientId, (int) ($treatment['examination_id'] ?? 0), $target, null));
     }
 
     public function edit($id)
@@ -620,25 +709,56 @@ class Treatment extends BaseController
             return $this->stockOptions((int) $clinicId);
         }
 
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($treatment['patient_id']);
+        $retry = ClinicalFormRetry::takeEdit(session(), 'treatment/' . (int) $id . '/edit', $this->request->getGet('retry'), doctorRecord: $treatment);
+        return $this->editForm((int) $clinicId, $treatment, $retry);
+    }
 
+    private function editDraft(array $treatment, array $problem): array
+    {
+        $returnTo = $this->request->getPost('return_to');
+        return ClinicalFormRetry::doctorRetry($treatment, $this->request->getPost(), [
+            'record_patient_id' => (int) $treatment['patient_id'],
+            'patient_id' => ClinicSchedulingSettings::positiveInt($this->request->getPost('patient_id')),
+            'return_to' => is_string($returnTo) ? $returnTo : null,
+            'draft' => $this->validationDraft(),
+        ] + $problem);
+    }
+
+    private function editForm(int $clinicId, array $treatment, ?array $retry)
+    {
+        $id = (int) $treatment['id'];
+        $patientId = (int) $treatment['patient_id'];
+        $returnTo = $this->request->getGet('return_to');
+        $path = "treatment/$id/edit";
+        if ($retry !== null) {
+            if ($retry['record_patient_id'] !== $patientId) {
+                throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
+            }
+            // Never render one patient's draft under a different patient's name.
+            if ($retry['patient_id'] !== $patientId) {
+                $patientId = null;
+            }
+            $returnTo = $retry['return_to'];
+        }
+        $patient = $patientId ? $this->patientModel->where('clinic_id', $clinicId)->find($patientId) : null;
         $data = [
-            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
-            'doctorLocked' => $this->appointmentContextService->billed((int) $clinicId, 'treatment', (int) $id),
+            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic($clinicId),
+            'doctorLocked' => $this->appointmentContextService->billed($clinicId, 'treatment', $id),
             'title' => 'Edit Treatment',
             'treatment' => $treatment,
-            'patients' => $patient ? [$patient] : [], // Only emit current patient
+            'patients' => $patient ? [$patient] : [],
             'treatment_types' => $this->getTreatmentTypes($treatment['treatment_type'] ?? null),
-            'validation' => null,
+            'validation' => $this->formErrors($retry),
+            'treatmentDraft' => $retry['draft'] ?? null,
+            'languageRetryPath' => $path,
+            'languageRetry' => $retry ? ($retry['languageRetry'] ?? ClinicalFormRetry::issue(session(), $path, $retry)) : null,
             'loadSelect2' => true,
-            'inventory_items' => $this->selectedStock((int) $clinicId, old('usage_items', [], false)),
-            'clinic_providers' => $this->getClinicProviders((int) $clinicId),
-            ...$this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id),
-            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'treatments')
-                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments'])
+            'inventory_items' => $this->selectedStock($clinicId, $retry['draft']['usage_items'] ?? []),
+            'clinic_providers' => $this->getClinicProviders($clinicId),
+            ...$this->chargeLineService->treatmentChargeState($clinicId, $id),
+            'return_to' => $this->editDestination($id, (int) $treatment['patient_id'], $treatment, $returnTo),
         ];
-
-        return $this->view('treatment/edit', $data);
+        return ClinicalFormRetry::render(session(), null, fn() => $this->view('treatment/edit', $data));
     }
 
     public function update($id)
@@ -653,6 +773,7 @@ class Treatment extends BaseController
         if (!$treatment) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
         }
+        ClinicalFormRetry::checkPatient($treatment, $this->request->getPost());
 
         $keepUnknown = ($treatment['treatment_type'] ?? null) === ''
             && $this->request->getPost('treatment_type') === TreatmentCatalog::KEEP_UNKNOWN;
@@ -668,27 +789,8 @@ class Treatment extends BaseController
         $rules = array_merge($rules, $this->chargeLineValidationRules());
 
         if (!$this->validate($rules)) {
-            // Never put a draft for a different patient back under the stored name.
-            $patientId = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getPost('patient_id'));
-            $patient = $patientId !== null && $patientId === (int) $treatment['patient_id']
-                ? $this->patientModel->where('clinic_id', $clinicId)->find($patientId)
-                : null;
-            $data = [
-                'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
-                'doctorLocked' => $this->appointmentContextService->billed((int) $clinicId, 'treatment', (int) $id),
-                'title' => 'Edit Treatment',
-                'treatment' => $treatment,
-                'patients' => $patient ? [$patient] : [],
-                'treatment_types' => $this->getTreatmentTypes($treatment['treatment_type'] ?? null),
-                'validation' => $this->validator,
-                'treatmentDraft' => $this->validationDraft(),
-                'inventory_items' => $this->selectedStock((int) $clinicId, $this->request->getPost('usage_items')),
-                'clinic_providers' => $this->getClinicProviders((int) $clinicId),
-                ...$this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id),
-                'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'treatments')
-                    ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-            ];
-            return $this->view('treatment/edit', $data);
+            return $this->editForm((int) $clinicId, $treatment,
+                $this->editDraft($treatment, ['errors' => $this->validator->getErrors()]));
         }
 
         $treatmentData = [
@@ -711,7 +813,7 @@ class Treatment extends BaseController
         $currentUser = $this->getCurrentUser();
         $currentUserId = $currentUser ? (int) $currentUser->id : (int) session()->get('user_id');
         if ($currentUserId <= 0) {
-            return redirect()->back()->withInput()->with('error', 'Authenticated user context is required.');
+            return redirect()->to('/clinic/select')->with('error', 'Authenticated user context is required.');
         }
 
         try {
@@ -755,7 +857,9 @@ class Treatment extends BaseController
             }, true);
         } catch (Throwable $e) {
             log_message('error', 'TREATMENT_UPDATE_FAILED');
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
+            $path = 'treatment/' . (int) $id . '/edit';
+            $token = ClinicalFormRetry::issue(session(), $path, $this->editDraft($treatment, ['error' => $e->getMessage()]));
+            return redirect()->to(base_url($path . '?retry=' . $token));
         }
 
         $patient = $this->patientModel->where('clinic_id', $clinicId)->find($treatmentData['patient_id']);
@@ -766,14 +870,9 @@ class Treatment extends BaseController
             "Treatment updated for {$patientName} - " . ($keepUnknown ? 'historical unknown category preserved' : $treatmentData['treatment_type'])
         );
 
-        $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'treatments')
-                ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments']);
-        if ($returnTo) {
-            return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-                ->with('success', lang('Treatment.updated'));
-        }
-
-        return $this->redirectAfterWorkflow('treatment', ['patient', 'patients', 'examination', 'treatment', 'treatments'])
+        $target = $this->request->getPost('return_to');
+        $returnTo = $this->editDestination((int) $id, (int) $treatmentData['patient_id'], $treatment, $target);
+        return $this->redirectAfterClinicalSave((int) $treatmentData['patient_id'], 'treatment', $returnTo)
             ->with('success', lang('Treatment.updated'));
     }
 
@@ -999,7 +1098,7 @@ class Treatment extends BaseController
     private function validationDraft(): array
     {
         $draft = array_filter($this->request->getPost([
-            'treating_user_id', 'treatment_type', 'tooth_number', 'start_date', 'estimated_duration',
+            'treating_user_id', 'treatment_type', 'procedure_intent', 'tooth_number', 'start_date', 'estimated_duration',
             'description', 'treatment_notes', 'usage_enabled', 'usage_date', 'usage_notes',
             'charge_enabled', 'charge_procedure_name', 'charge_status', 'charge_quantity',
             'charge_currency', 'charge_unit_price', 'charge_discount_amount', 'charge_tax_amount',

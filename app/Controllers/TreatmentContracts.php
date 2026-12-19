@@ -79,9 +79,12 @@ class TreatmentContracts extends BaseController
             $exam['id'] ?? null
         );
 
+        $retry = \App\Libraries\FormRetry::take(session(), 'contracts/create/' . (int) $patientId, $this->request->getGet('retry'));
         $data = [
             'title' => 'Create Treatment Contract',
             'mode' => 'create',
+            'createError' => $retry ? lang($retry['errorKey']) : null,
+            'languageRetry' => $retry['languageRetry'] ?? null,
             'contract' => null,
             'patient' => $patient,
             'examination_id' => $exam['id'] ?? null,
@@ -217,16 +220,21 @@ class TreatmentContracts extends BaseController
             );
         } catch (\Throwable $error) {
             log_message('error', 'Contract creation failed: event=CONTRACT_CREATE_FAILED');
-            return redirect()->back()->withInput()->with('error', lang('DoctorScheduleSettings.clinicalFailure'));
+            // The previous URL may belong to another patient in a different tab.
+            $query = array_filter([
+                'examination_id' => $exam['id'] ?? null,
+                'return_to' => $returnTo === 'patient/' . (int) $patientId ? null : $returnTo,
+            ]);
+            $path = 'contracts/create/' . (int) $patientId;
+            $query['retry'] = \App\Libraries\FormRetry::issue(session(), $path, [
+                'errorKey' => $error instanceof \App\Services\PatientWriteUnconfirmed
+                    ? 'Studio.cbCreateUnconfirmed' : 'DoctorScheduleSettings.clinicalFailure',
+            ]);
+            return redirect()->to(base_url($path . '?' . http_build_query($query)));
         }
 
-        if ($returnTo) {
-            return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'examinations', 'contracts'])
-                ->with('success', 'Treatment plan contract created successfully.');
-        }
-
-        return $this->redirectAfterWorkflow('contracts/' . $contractId, ['patient', 'patients', 'examination', 'examinations', 'contracts'])
-            ->with('contracts_flash', '1');
+        return $this->redirectAfterWorkflow($returnTo, readPostedReturnTo: false)
+            ->with('success', 'Treatment plan contract created successfully.');
     }
 
     public function edit($contractId)
@@ -321,18 +329,20 @@ class TreatmentContracts extends BaseController
         return $this->odontogramModel->getOdontogramByPatient($patientId);
     }
 
-    private function resolveContractReturnTo($returnToRaw, int $patientId, ?int $examinationId): string
+    private function resolveContractReturnTo($returnToRaw, int $patientId, ?int $examinationId, ?int $savedContractId = null): string
     {
-        $returnTo = $this->sanitizeInternalReturnTo((string) $returnToRaw, ['patient', 'patients', 'examination', 'examinations', 'contracts']);
-        if ($returnTo) {
+        $returnTo = $this->sanitizeInternalReturnTo(is_string($returnToRaw) ? $returnToRaw : null,
+            ['patient', 'patients', 'examination', 'examinations']);
+        if ($returnTo && (\App\Libraries\PatientHistoryReturn::isDestination($patientId, $returnTo)
+            || ($examinationId && $returnTo === 'examination/' . $examinationId)
+            || preg_match('#^(patients|examination|examinations)(\?|$)#', $returnTo))) {
             return $returnTo;
         }
 
-        if ($examinationId) {
-            return 'examination/' . $examinationId;
+        if ($savedContractId) {
+            return 'contracts/' . $savedContractId;
         }
-
-        return 'patient/' . $patientId;
+        return $examinationId ? 'examination/' . $examinationId : 'patient/' . $patientId;
     }
 
     public function update($contractId)
@@ -506,7 +516,9 @@ class TreatmentContracts extends BaseController
         }
 
 
-        return $this->redirectAfterWorkflow('contracts/' . $contractId, ['patient', 'patients', 'examination', 'examinations', 'contracts'])
+        $target = $this->resolveContractReturnTo($this->request->getPost('return_to'), (int) $contract['patient_id'],
+            (int) ($contract['examination_id'] ?? 0), (int) $contractId);
+        return $this->redirectAfterWorkflow($target, readPostedReturnTo: false)
             ->with('success', 'Contract updated.')
             ->with('contracts_flash', '1');
     }
@@ -582,13 +594,15 @@ class TreatmentContracts extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
         }
 
-        $returnTo = $this->request->getGet('return');
-        if ($returnTo && !preg_match('#^examination/\\d+$#', $returnTo)) {
-            $returnTo = null;
+        $linkedExam = !empty($contract['examination_id']) ? 'examination/' . (int) $contract['examination_id'] : null;
+        $returnTo = $this->request->getGet('return') === $linkedExam ? $linkedExam : null;
+        $history = $this->request->getGet('return_to');
+        if (!$returnTo && is_string($history)
+            && \App\Libraries\PatientHistoryReturn::isDestination((int) $patient['id'], $history)
+            && has_permission('patients', 'view')) {
+            $returnTo = $history;
         }
-        if (!$returnTo && !empty($contract['examination_id'])) {
-            $returnTo = 'examination/' . $contract['examination_id'];
-        }
+        $returnTo ??= $linkedExam;
 
         $items = $this->itemModel->where('contract_id', $contractId)->findAll();
         $snapshot = $this->snapshotModel->where('contract_id', $contractId)->first();
@@ -639,7 +653,7 @@ class TreatmentContracts extends BaseController
         $signerName    = trim((string) $this->request->getPost('signer_name'));
 
         if ($signatureData === '' || $signerName === '') {
-            return redirect()->back()->with('error', 'Signature and name are required.');
+            return redirect()->to(base_url('contracts/' . $contractId))->with('error', lang('Kiosk.msgSignatureRequired'));
         }
 
         $staffUserId = session()->get('user_id') ? (int) session()->get('user_id') : null;
@@ -665,21 +679,21 @@ class TreatmentContracts extends BaseController
         } catch (\RuntimeException $e) {
             $code = explode(':', $e->getMessage())[0];
             if (in_array($code, ['SIGN_ERR_STALE', 'SIGN_ERR_CHANGED'], true)) {
-                return redirect()->back()->with('error', lang('Kiosk.draftChanged'));
+                return redirect()->to(base_url('contracts/' . $contractId))->with('error', lang('Kiosk.draftChanged'));
             }
             if ($code === 'SIGN_ERR_MISSING_INPUT') {
-                return redirect()->back()->with('error', 'Signature and name are required.');
+                return redirect()->to(base_url('contracts/' . $contractId))->with('error', lang('Kiosk.msgSignatureRequired'));
             }
             if ($code === 'SIGN_ERR_PARTIAL_STATE') {
-                return redirect()->back()->with('error', 'Contract has inconsistent signed state. Please contact support.');
+                return redirect()->to(base_url('contracts/' . $contractId))->with('error', 'Contract has inconsistent signed state. Please contact support.');
             }
             // Fail closed for all other signing errors
             log_message('error', 'TREATMENT_CONTRACT_SIGN_FAILED');
-            return redirect()->back()->with('error', 'Contract signing failed. Please try again or contact support.');
+            return redirect()->to(base_url('contracts/' . $contractId))->with('error', 'Contract signing failed. Please try again or contact support.');
         }
 
         $returnTo = $this->request->getGet('return') ?: $this->request->getPost('return');
-        if ($returnTo && preg_match('#^examination/\d+$#', $returnTo)) {
+        if (!empty($contract['examination_id']) && $returnTo === 'examination/' . (int) $contract['examination_id']) {
             return redirect()
                 ->to(base_url($returnTo))
                 ->with('success', 'Contract signed successfully.')

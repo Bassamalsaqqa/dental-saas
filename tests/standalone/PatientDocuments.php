@@ -5,7 +5,7 @@ namespace Config {
 }
 namespace App\Services {
     class PatientWorkspaceHistoryService {
-        const TYPES = ['examination','appointment','treatment','prescription','contract','imaging'];
+        const TYPES = ['examination','appointment','treatment','prescription','contract','imaging','finance'];
         public static array $events = [], $calls = [];
         function keys($clinic, $patient, $limit, $before, $contracts, $attachments, $categories, $type) {
             if ($clinic !== 1 || $patient !== 101 || $limit !== 100) throw new \Error('History scope');
@@ -28,7 +28,12 @@ namespace App\Services {
                 $rows[$name] = ['appointments'=>[], 'examinations'=>[], 'treatments'=>[]];
                 foreach ($page['items'] as $key) {
                     if ($key['event_type'] === 'appointment') {
-                        $rows[$name]['appointments'][] = ['id'=>$key['id'], 'appointment_date'=>substr($key['event_at'],0,10)];
+                        $rows[$name]['appointments'][] = ['id'=>$key['id'], 'appointment_date'=>substr($key['event_at'],0,10),
+                            'appointment_time'=>'10:00', 'status'=>'completed', 'appointment_type'=>'consultation'];
+                    }
+                    if ($key['event_type'] === 'treatment') {
+                        $rows[$name]['treatments'][] = ['id'=>$key['id'], 'start_date'=>substr($key['event_at'],0,10),
+                            'status'=>'completed', 'treatment_type'=>'filling', 'treatment_name'=>'Filling'];
                     }
                     if ($key['event_type'] !== 'examination') continue;
                     $rows[$name]['examinations'][] = ['id'=>$key['id'], 'status'=>'completed',
@@ -49,21 +54,20 @@ namespace App\Services {
     class MoneyTrailService { static function patientFinanceRows() { return []; } }
     class ChartEvidence { const COLORS = [], SHAPES = []; static function valid() { return true; } }
     class TreatmentStock { static function selected() { return []; } }
-    class DoctorWorkspace { static function returnTarget() { return 'patient'; } }
 }
-namespace App\Controllers {
-    class BaseController {
-        protected $request;
-        function view($path, $data) { return $data; }
-    }
-}
+namespace CodeIgniter { class Controller {} }
 namespace {
     if (PHP_SAPI !== 'cli') exit(2);
     $argv[2] = 'directory';
     ob_start();
     require __DIR__.'/../_support/fixtures/PatientWorkflowPresenter.php';
     ob_end_clean();
+    require APPPATH.'Controllers/BaseController.php';
     require APPPATH.'Controllers/Patient.php';
+    require APPPATH.'Libraries/PatientHistoryReturn.php';
+    require APPPATH.'Libraries/DirectoryReturn.php';
+    require APPPATH.'Services/DoctorWorkspace.php';
+    require APPPATH.'Services/NavigationService.php';
     require APPPATH.'Services/PatientWorkspaceTimelinePresenter.php';
 
     class DocumentRows {
@@ -107,6 +111,15 @@ namespace {
         }
     }
     class DocumentController extends App\Controllers\Patient {
+        private array $data;
+        protected function view(string $name, array $data = [], array $options = []): string {
+            $this->data = $data;
+            return '';
+        }
+        public function read(int $id): array {
+            $this->show($id);
+            return $this->data;
+        }
         function __construct(public DocumentRows $files, public DocumentRows $agreements, private bool $enabled) {
             $this->attachmentModel = $files;
             $this->contractModel = $agreements;
@@ -121,6 +134,8 @@ namespace {
                 'first' => $GLOBALS['patient'],
                 'isFeatureEnabled' => $this->enabled,
                 'getLimitValue' => $args[2],
+                'patientDocumentOptions' => ['attachments'=>$this->enabled, 'contracts'=>$this->enabled,
+                    'storage_gb'=>0, 'attachments_max_file_mb'=>5],
                 'findByPatient' => null,
                 'blocksRecipient' => false,
                 'findAll','getOdontogramByPatient','buildStatsFromRows','getPrescriptionsByPatient' => [],
@@ -147,7 +162,7 @@ namespace {
             ['id'=>7,'created_at'=>'2026-01-03','patient_id'=>102] + $contract,
         ]);
         $permissionMode = 'none';
-        $data = (new DocumentController($files, $agreements, $case !== 'disabled'))->show(101);
+        $data = (new DocumentController($files, $agreements, $case !== 'disabled'))->read(101);
         $permissionMode = 'all';
         $visible = $populated && $case !== 'disabled';
         if (array_column($data['attachments'],'id') !== ($visible ? [3,2,1] : [])
@@ -163,6 +178,16 @@ namespace {
             $keys = [['event_type'=>'contract','id'=>5,'source_rank'=>4,'source_order'=>0,'event_at'=>'2026-01-01 00:00:00']];
             $page = App\Services\PatientWorkspaceTimelinePresenter::page($data, $keys, null, $locale === 'ar' ? 'موعد' : 'review');
             if (array_column($page['items'], 'description') !== ['Review موعد']) throw new Error('Missing timeline contract note');
+            $keys[0]['event_type'] = 'finance';
+            $keys[0]['source_rank'] = 6;
+            $invoice = ['id'=>5, 'created_at'=>$keys[0]['event_at'], 'payment_status'=>'cancelled',
+                'transaction_type'=>'invoice', 'description'=>'Synthetic', 'total_amount'=>10];
+            $word = lang('Studio.cancelled');
+            $page = App\Services\PatientWorkspaceTimelinePresenter::page(['finances'=>[$invoice]] + $data, $keys, null, $word);
+            if ($word === 'Studio.cancelled' || array_column($page['items'], 'id') !== [5]
+                || App\Services\PatientWorkspaceTimelinePresenter::displayStatus($page['items'][0]) !== $word) {
+                throw new Error('Cancelled invoice missing from localized timeline search');
+            }
         }
         $html = $case === 'disabled' ? '' : view('patient/partials/workspace_attachments',$data).view('patient/partials/workspace_contracts',$data);
         $expectedFiles = $case === 'disabled' ? [] : [
@@ -209,7 +234,7 @@ namespace {
             }
         }
         $history::$calls = [];
-        $actual = $controller->show(101)['workspace_history'];
+        $actual = $controller->read(101)['workspace_history'];
         if ($expected !== $actual['pages'] || $actual['query']['q'] !== 'rare') throw new Error('History mismatch');
         if ($dates != $actual['same_day']) throw new Error('Lost same-day clinical context');
         $calls = count($history::$calls);
@@ -219,7 +244,7 @@ namespace {
 
     $controller->query = [];
     $history::$calls = [];
-    $overview = $controller->show(101)['workspace_history'];
+    $overview = $controller->read(101)['workspace_history'];
     if (array_keys($overview['pages']) !== ['timeline'] || count($history::$calls) !== 1
         || count($overview['same_day']) !== 25) throw new Error('Overview history');
     echo "450 events details 1 key read, 25 appointment dates\n";

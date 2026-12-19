@@ -3,7 +3,9 @@
 namespace App\Models;
 
 use App\Services\AppointmentRecoveryQueueService;
-use CodeIgniter\Model;
+use App\Services\ClinicSchedulingSettings;
+use App\Services\ClinicTemporalPolicyService;
+use CodeIgniter\Database\BaseBuilder;
 
 class AppointmentModel extends TenantAwareModel
 {
@@ -134,11 +136,37 @@ class AppointmentModel extends TenantAwareModel
         $query = $this->scheduleBuilder()->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email');
         $this->filterDirectory($query, $clinicId, $search, $status);
 
-        return $query->orderBy('appointment_date', 'DESC')
+        $rows = $query->orderBy('appointment_date', 'DESC')
             ->orderBy('appointment_time', 'ASC')
             ->orderBy('appointments.id', 'ASC')
             ->limit($limit, $offset)
             ->get()->getResultArray();
+
+        if ($status === 'recent_missed' && $rows) {
+            $next = $this->nextBookingsForPage((int) $clinicId, array_unique(array_column($rows, 'patient_id')));
+            foreach ($rows as $index => $row) {
+                $rows[$index]['next_appointment'] = $next[$row['patient_id']] ?? null;
+            }
+        }
+        return $rows;
+    }
+
+    /** Only the first effective booking for each patient on this page, independent of the missed-visit search. */
+    private function nextBookingsForPage(int $clinicId, array $patientIds): array
+    {
+        $ranked = $this->upcomingBookings($clinicId, $this->clinicNow($clinicId))
+            ->join('patients', 'patients.id = appointments.patient_id AND patients.clinic_id = appointments.clinic_id')
+            ->where('patients.deleted_at', null)
+            ->where('appointments.deleted_at', null)
+            ->whereIn('appointments.patient_id', $patientIds)
+            ->select('appointments.patient_id, appointments.appointment_date, appointments.appointment_time')
+            ->select('ROW_NUMBER() OVER (PARTITION BY appointments.patient_id
+                ORDER BY appointments.appointment_date, appointments.appointment_time, appointments.id) AS booking_order', false);
+
+        $bookings = $this->db->newQuery()->fromSubquery($ranked, 'bookings')
+            ->select('patient_id, appointment_date, appointment_time')
+            ->where('booking_order', 1)->get()->getResultArray();
+        return array_column($bookings, null, 'patient_id');
     }
 
     public function countAppointmentsByClinic($clinicId, $search = '', $status = '')
@@ -229,15 +257,22 @@ class AppointmentModel extends TenantAwareModel
         }
     }
 
+    private function clinicDay(int $clinicId, string $date): \CodeIgniter\Database\BaseBuilder
+    {
+        $day = $this->scheduleBuilder($clinicId, $date, $date);
+        $this->filterDirectory($day, $clinicId, '', '');
+        return $day->where('appointments.appointment_date', $date);
+    }
+
+    public function countAppointmentsOnDate(int $clinicId, string $date): int
+    {
+        return $this->clinicDay($clinicId, $date)->countAllResults();
+    }
+
     public function getAppointmentsByDateByClinic($clinicId, $date)
     {
-        return $this->scheduleBuilder((int) $clinicId, $date, $date)->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
-            ->join('patients', 'patients.id = appointments.patient_id')
-            ->where('appointments.clinic_id', $clinicId)
-            ->where('patients.clinic_id', $clinicId) // Join guard
-            ->where('patients.deleted_at', null)
-            ->where('appointments.deleted_at', null)
-            ->where('appointments.appointment_date', $date)
+        return $this->clinicDay((int) $clinicId, $date)
+            ->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
             ->orderBy('appointment_time', 'ASC')
             ->orderBy('appointments.id', 'ASC')
             ->get()->getResultArray();
@@ -369,29 +404,36 @@ class AppointmentModel extends TenantAwareModel
     public function getNextAppointmentForPatient($clinicId, $patientId)
     {
         try {
-            $tz = (new \App\Services\ClinicSchedulingSettings($this->db))->timezone((int) $clinicId);
-            $now = \App\Services\ClinicTemporalPolicyService::now($tz);
-            $today = $now->format('Y-m-d');
-            $nowTime = $now->format('H:i:s');
+            $now = $this->clinicNow((int) $clinicId);
         } catch (\Throwable) {
-            $today = date('Y-m-d');
-            $nowTime = date('H:i:s');
+            $now = new \DateTimeImmutable();
         }
 
-        return $this->scheduleBuilder((int) $clinicId, $today)->select('appointments.*')
-            ->where('appointments.clinic_id', $clinicId)
+        return $this->upcomingBookings((int) $clinicId, $now)->select('appointments.*')
             ->where('appointments.patient_id', $patientId)
+            ->orderBy('appointments.appointment_date', 'ASC')
+            ->orderBy('appointments.appointment_time', 'ASC')
+            ->limit(1)->get()->getRowArray();
+    }
+
+    private function clinicNow(int $clinicId): \DateTimeImmutable
+    {
+        return ClinicTemporalPolicyService::now((new ClinicSchedulingSettings($this->db))->timezone($clinicId));
+    }
+
+    private function upcomingBookings(int $clinicId, \DateTimeImmutable $now): BaseBuilder
+    {
+        $today = $now->format('Y-m-d');
+        return $this->scheduleBuilder($clinicId, $today)
+            ->where('appointments.clinic_id', $clinicId)
             ->groupStart()
                 ->where('appointments.appointment_date >', $today)
                 ->orGroupStart()
                     ->where('appointments.appointment_date', $today)
-                    ->where('appointments.appointment_time >=', $nowTime)
+                    ->where('appointments.appointment_time >=', $now->format('H:i:s'))
                 ->groupEnd()
             ->groupEnd()
-            ->whereIn('appointments.status', ['scheduled', 'confirmed'])
-            ->orderBy('appointments.appointment_date', 'ASC')
-            ->orderBy('appointments.appointment_time', 'ASC')
-            ->limit(1)->get()->getRowArray();
+            ->whereIn('appointments.status', ['scheduled', 'confirmed']);
     }
 
     public function getUpcomingAppointments($limit = 10)

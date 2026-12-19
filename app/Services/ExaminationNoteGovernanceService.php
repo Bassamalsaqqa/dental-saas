@@ -114,12 +114,14 @@ class ExaminationNoteGovernanceService
             ->countAllResults() > 0;
     }
 
-    /** Older examinations can have a narrative without any structured answers. */
+    /** Patient-specific narratives can exist without any structured answers. */
     public static function hasHealthHistory(array $exam): bool
     {
-        return trim((string) ($exam['medical_history'] ?? '')) !== ''
-            || trim((string) ($exam['health_update_details'] ?? '')) !== ''
-            || !empty($exam['health_update_medical_changes'])
+        foreach (['medical_history', 'health_update_details', 'history_of_present_illness', 'dental_history',
+            'clinical_findings', 'diagnosis', 'prognosis', 'recommendations', 'examination_notes'] as $field) {
+            if (trim((string) ($exam[$field] ?? '')) !== '') return true;
+        }
+        return !empty($exam['health_update_medical_changes'])
             || !empty($exam['health_update_medication_changes'])
             || !empty($exam['health_update_allergies_reactions'])
             || !empty($exam['health_update_pregnancy'])

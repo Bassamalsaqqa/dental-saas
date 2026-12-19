@@ -11,6 +11,9 @@ use App\Models\ApiTokenModel;
 use App\Models\AppointmentModel;
 use App\Services\AppointmentSchedulingService;
 use App\Services\AppointmentSlotEditContext;
+use App\Services\ClinicTemporalPolicyService;
+use App\Services\ClinicWorkflowClaimService;
+use App\Services\ClinicWorkflowFormatter;
 use CodeIgniter\Database\MySQLi\Builder as MySQLiBuilder;
 use CodeIgniter\Database\MySQLi\Connection as MySQLiConnection;
 use CodeIgniter\Database\MySQLi\Result as MySQLiResult;
@@ -92,24 +95,93 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
         Time::setTestNow('2030-01-07 10:00:00', 'UTC'); // 12:00:00 Asia/Hebron
     }
 
+    private function postAjax(string $path, array $fields, int $status = 200): array
+    {
+        $hash = service('security')->getHash();
+        $config = config('Security');
+        $response = $this->withSession(session()->get())->withHeaders([
+            'X-Requested-With' => 'XMLHttpRequest', 'Cookie' => $config->cookieName . '=' . $hash,
+            'X-CSRF-TOKEN' => $hash,
+        ])->post($path, $fields + [$config->tokenName => $hash]);
+        $response->assertStatus($status);
+        return json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    public function testRoutedYesterdayAndOngoingBookingsPreserveScheduleAndAudit(): void
+    {
+        $formatter = ClinicWorkflowFormatter::forClinic($this->db, $this->clinic);
+        $now = ClinicTemporalPolicyService::now($formatter->timezone);
+        // The fixture freezes scheduling at clinic noon. The writer records actual local entry time.
+        $entryTime = static fn (): string => (new \DateTimeImmutable('now', $formatter->timezone))->format('Y-m-d H:i:s');
+        $cases = [
+            [$now->modify('-1 day')->format('Y-m-d'), '10:00', ClinicTemporalPolicyService::STATE_ELAPSED],
+            [$now->format('Y-m-d'), '11:45', ClinicTemporalPolicyService::STATE_IN_PROGRESS],
+        ];
+        foreach ($cases as [$date, $time, $state]) {
+            $fields = $this->payload([
+                'appointment_date' => $date, 'appointment_time' => $time, 'provider_user_id' => $this->providers[1],
+            ]);
+            unset($fields['status']); // The booking form leaves the initial status to the writer.
+            $before = $entryTime();
+            $saved = $this->postAjax('/appointment/store', $fields);
+            $after = $entryTime();
+            self::assertTrue($saved['success']);
+            $id = (int) $saved['id'];
+            self::assertGreaterThan(0, $id);
+            $visit = $this->db->table('appointments')->where(['clinic_id' => $this->clinic, 'id' => $id])->get()->getRowArray();
+            self::assertNotNull($visit);
+            self::assertSame($this->patient, (int) $visit['patient_id']);
+            self::assertSame($this->providers[1], (int) $visit['provider_user_id']);
+            self::assertSame('Duplicate Doctor', $visit['chair_name']);
+            self::assertSame($this->room, (int) $visit['room_id']);
+            self::assertSame('Room A', $visit['room_name_snapshot']);
+            self::assertSame($date, $visit['appointment_date']);
+            self::assertSame($time . ':00', $visit['appointment_time']);
+            self::assertSame($fields['duration'], (int) $visit['duration']);
+            self::assertSame($fields['appointment_type'], $visit['appointment_type']);
+            self::assertSame('scheduled', $visit['status']);
+            self::assertSame($state, ClinicTemporalPolicyService::classifyAppointment(
+                $visit['appointment_date'], $visit['appointment_time'], (int) $visit['duration'], $formatter->timezone, $now
+            ));
+
+            $audits = $this->db->table('activity_logs')->where([
+                'clinic_id' => $this->clinic, 'entity_type' => 'appointment', 'entity_id' => $id,
+            ])->get()->getResultArray();
+            self::assertSame(['create'], array_column($audits, 'action'));
+            self::assertSame($this->actor, (int) $visit['created_by']);
+            self::assertSame($this->actor, (int) $audits[0]['user_id']);
+            self::assertSame($visit['created_at'], $audits[0]['created_at']);
+            self::assertGreaterThanOrEqual($before, $audits[0]['created_at']);
+            self::assertLessThanOrEqual($after, $audits[0]['created_at']);
+
+            // Exercise the claim policy even with outbound messaging disabled in the fixture.
+            $start = $formatter->instant($visit['appointment_date'], $visit['appointment_time']);
+            foreach (['appointment_confirmation', 'appointment_reminder'] as $trigger) {
+                $canClaim = fn (\DateTimeImmutable $at): bool => ClinicWorkflowClaimService::sourceMatches(
+                    ['clinic_id' => $this->clinic, 'recipient_type' => 'patient', 'recipient_id' => $this->patient],
+                    ['workflow_trigger' => $trigger, 'workflow_key' => ClinicWorkflowClaimService::scheduleKey($trigger, $visit)],
+                    $visit, ['clinic_id' => $this->clinic, 'id' => $this->patient], $this->clinic, $formatter, $at
+                );
+                self::assertTrue($canClaim($start->modify('-1 minute')), $trigger);
+                self::assertFalse($canClaim($now), $trigger);
+            }
+        }
+
+        $visits = $this->db->table('appointments')->select('status')->where('clinic_id', $this->clinic)->get()->getResultArray();
+        self::assertSame(['scheduled', 'scheduled'], array_column($visits, 'status'));
+        foreach (['clinical_charge_lines', 'finances', 'finance_payments', 'notifications'] as $table) {
+            self::assertSame(0, $this->db->table($table)->where('clinic_id', $this->clinic)->countAllResults(), $table);
+        }
+    }
+
     public function testIntakeSurvivesSlotConflictAndBooksOnceOnRetry(): void
     {
         $this->db->table('plans')->where('id', $this->plan)->update(['limits_json' => '{"patients_active_max":10}']);
         $grant = $this->db->table('permissions')->where(['module' => 'patients', 'action' => 'create'])->get()->getRow('id');
         self::assertGreaterThan(0, (int) $grant);
         $this->db->table('role_permissions')->insert(['role_id' => $this->role, 'permission_id' => $grant, 'granted' => 1]);
-        $post = function (string $path, array $fields, int $status = 200): array {
-            $hash = service('security')->getHash();
-            $config = config('Security');
-            $response = $this->withSession(session()->get())->withHeaders([
-                'X-Requested-With' => 'XMLHttpRequest', 'Cookie' => $config->cookieName . '=' . $hash,
-                'X-CSRF-TOKEN' => $hash,
-            ])->post($path, $fields + [$config->tokenName => $hash]);
-            $response->assertStatus($status);
-            return json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
-        };
         $email = $this->prefix . '@example.test';
-        $intake = $post('/patient/store', [
+        $intake = $this->postAjax('/patient/store', [
             'first_name' => 'Synthetic', 'last_name' => 'Intake', 'email' => $email,
             'phone' => '0598123456', 'date_of_birth' => '1988-10-20', 'gender' => 'female',
         ]);
@@ -117,7 +189,7 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
         $patient = (int) $intake['patient_id'];
         self::assertGreaterThan(0, $patient);
         $slot = $this->payload();
-        $other = $post('/appointment/store', $slot);
+        $other = $this->postAjax('/appointment/store', $slot);
         self::assertTrue($other['success']);
         $original = fn() => $this->db->table('appointments')->where([
             'clinic_id' => $this->clinic, 'id' => $other['id'], 'patient_id' => $this->patient,
@@ -125,13 +197,13 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
         $before = $original();
         self::assertNotNull($before);
         $slot['patient_id'] = $patient;
-        $conflict = $post('/appointment/store', $slot, 422);
+        $conflict = $this->postAjax('/appointment/store', $slot, 422);
         self::assertFalse($conflict['success']);
         self::assertSame('SLOT_UNAVAILABLE', $conflict['code']);
         $visits = fn() => $this->db->table('appointments')->where(['clinic_id' => $this->clinic, 'patient_id' => $patient]);
         self::assertSame(0, $visits()->countAllResults());
         $slot['appointment_time'] = '10:30';
-        $saved = $post('/appointment/store', $slot);
+        $saved = $this->postAjax('/appointment/store', $slot);
         self::assertTrue($saved['success']);
         self::assertSame($before, $original());
         self::assertSame(1, $visits()->countAllResults());

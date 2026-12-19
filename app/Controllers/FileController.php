@@ -36,6 +36,7 @@ class FileController extends BaseController
     ];
 
     private const ALLOWED_REPORT_PURPOSES = [
+        'report_activity',
         'report_html',
         'report_excel',
         'report_csv',
@@ -348,6 +349,12 @@ class FileController extends BaseController
             }
             if (!$this->permissionService->hasPermission($userId, 'reports', 'export')) {
                 return $this->failForbidden('You do not have permission to access report files.');
+            }
+            // Legacy exports have no trustworthy column scope. Never infer access from the filename.
+            $includesFinance = $purpose !== 'report_activity';
+            if (($includesFinance && !$this->permissionService->hasPermission($userId, 'finance', 'reports'))
+                || !(new \App\Services\PlanGuard())->canExportReport($clinicId, $includesFinance)) {
+                throw new PageNotFoundException('File not found');
             }
         } elseif ($entityType === 'logo') {
             // Logo: prove attachment is current clinic_logo_path referenced by active clinic settings

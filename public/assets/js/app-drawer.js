@@ -8,8 +8,8 @@
     }
 
     function getFocusable(root) {
-        return Array.from(root.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
-            .filter((element) => element.offsetParent !== null || element === document.activeElement);
+        return Array.from(root.querySelectorAll('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+            .filter((element) => !element.matches(':disabled') && (element.offsetParent !== null || element === document.activeElement));
     }
 
     function setBodyLock() {

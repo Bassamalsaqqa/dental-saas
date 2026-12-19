@@ -1,4 +1,16 @@
-<?php $categories=\App\Config\Permissions::getCategories();$actionDescriptions=\App\Config\Permissions::getActionDescriptions();$actionLabels=\App\Config\Permissions::getActionLabels(); ?>
+<?php
+$categories = \App\Config\Permissions::getCategories();
+$actionDescriptions = \App\Config\Permissions::getActionDescriptions();
+$actionLabels = \App\Config\Permissions::getActionLabels();
+$savedPermissions = $roleEditing ? $role_permissions : [];
+$submittedPermissions = old('permissions');
+$selectedPermissions = is_array($submittedPermissions) && $submittedPermissions ? $submittedPermissions : $savedPermissions;
+$moduleLabels = [];
+foreach ($permissions as $module => $items) {
+    $moduleLabels[$module] = $categories[$module] ?? ucwords(str_replace('_', ' ', $module));
+}
+?>
+<link rel="stylesheet" href="<?= base_url('assets/css/studio-role-permissions.css') ?>?v=<?= esc(asset_version('assets/css/studio-role-permissions.css')) ?>">
 <section class="form-section">
 <header>
 <h2>
@@ -60,35 +72,69 @@
 </p>
 <?php endif; ?>
 </section>
-<section class="form-section">
+<section class="form-section role-permissions">
 <header>
 <h2>
 <?= esc(lang('UserRole.permissions')) ?>
 </h2>
+<?php if ($permissions): ?>
+<div class="role-permission-tools" data-permission-tools hidden
+     data-added="<?= esc(lang('UserRole.permissionAdded'), 'attr') ?>"
+     data-removed="<?= esc(lang('UserRole.permissionRemoved'), 'attr') ?>">
+    <div class="form-field">
+        <label for="role-category"><?= esc(lang('UserRole.permissionCategory')) ?></label>
+        <select id="role-category" aria-controls="role-categories">
+            <option value=""><?= esc(lang('UserRole.allPermissionCategories')) ?></option>
+            <?php foreach ($moduleLabels as $module => $label): ?>
+                <option value="<?= esc($module, 'attr') ?>"><?= esc($label) ?></option>
+            <?php endforeach ?>
+        </select>
+    </div>
+    <button type="button" class="button secondary" data-permission-review aria-controls="role-categories"
+            data-back="<?= esc(lang('UserRole.backToPermissions'), 'attr') ?>"><?= esc(lang('UserRole.reviewPermissions')) ?></button>
+    <p role="status">
+        <?= esc(lang('UserRole.selectedAcrossCategories')) ?> <bdi dir="ltr" data-permission-count></bdi>
+        <?php if ($savedPermissions): ?>
+            <strong data-permission-retained hidden><?= esc(lang('UserRole.emptyPermissionEdit')) ?></strong>
+        <?php endif ?>
+    </p>
+</div>
+<script src="<?= base_url('assets/js/studio-role-permissions.js') ?>?v=<?= esc(asset_version('assets/js/studio-role-permissions.js')) ?>" defer></script>
+<?php endif ?>
 </header>
-<p class="field-error" data-role-error role="alert" hidden>
+<p class="field-error" id="permissions" data-role-error role="alert" hidden>
 </p>
-<div class="permission-modules">
-<?php foreach($permissions as $module=>$modulePermissions): ?>
-<section class="permission-module" data-permission-module>
+<div class="permission-modules" id="role-categories">
+<?php $categoryIndex = 0; foreach($permissions as $module=>$modulePermissions): $categoryIndex++; ?>
+<section class="permission-module" data-permission-module="<?= esc($module, 'attr') ?>" aria-labelledby="role-category-<?= $categoryIndex ?>">
 <header>
-<h3>
-<?= esc($categories[$module]??ucwords(str_replace('_',' ',$module))) ?>
+<h3 id="role-category-<?= $categoryIndex ?>">
+<?= esc($moduleLabels[$module]) ?>
+<bdi dir="ltr" data-category-count></bdi>
 </h3>
-<div>
-<button class="button secondary" type="button" data-permission-select="1">
+<div data-category-actions>
+<button class="button secondary" type="button" data-permission-select="1"
+        aria-label="<?= esc(lang('UserRole.selectAll').' · '.$moduleLabels[$module], 'attr') ?>">
 <?= esc(lang('UserRole.selectAll')) ?>
 </button>
-<button class="button secondary" type="button" data-permission-select="0">
+<button class="button secondary" type="button" data-permission-select="0"
+        aria-label="<?= esc(lang('UserRole.deselectAll').' · '.$moduleLabels[$module], 'attr') ?>">
 <?= esc(lang('UserRole.deselectAll')) ?>
 </button>
 </div>
+<button type="button" class="button secondary" data-category-edit hidden
+        aria-label="<?= esc(lang('UserRole.edit').' '.$moduleLabels[$module], 'attr') ?>"><?= esc(lang('UserRole.edit')) ?></button>
 </header>
+<p data-category-review hidden></p>
 <div class="permission-grid">
 <?php foreach($modulePermissions as $permission): ?>
-<?php $selected=$roleEditing?(old('permissions')?in_array($permission['id'],old('permissions')):in_array($permission['id'],$role_permissions)):in_array($permission['id'],old('permissions',[]));$action=$permission['action']??null;$system=$roleEditing&&!empty($role['is_system'])&&!empty($permission['is_system']); ?>
+<?php
+$selected = in_array($permission['id'], $selectedPermissions);
+$action = $permission['action'] ?? null;
+$system = $roleEditing && !empty($role['is_system']) && !empty($permission['is_system']);
+?>
 <label class="permission-choice">
-<input type="checkbox" name="permissions[]" value="<?= (int)$permission['id'] ?>" class="permission-checkbox" data-module="<?= esc($module,'attr') ?>" <?= $selected?'checked':'' ?>>
+<input type="checkbox" name="permissions[]" value="<?= (int)$permission['id'] ?>" class="permission-checkbox" data-module="<?= esc($module,'attr') ?>" <?= $selected?'checked':'' ?> <?= in_array($permission['id'], $savedPermissions) ? 'data-saved' : '' ?>>
 <span>
 <strong>
 <?= esc($actionLabels[$action]??$permission['name']) ?>

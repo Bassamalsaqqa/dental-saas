@@ -15,7 +15,7 @@ async function check(browser, studio, locale) {
     const origin = 'https://fixture.invalid';
     const script = studio ? read('public/assets/js/studio-platform.js') : legacy;
     const markup = studio ? `<dialog open id="platform-search-dialog"><input id="platform-search"
-        data-base="${origin}/" data-url="/search" data-start="Start" data-recent-label="Recent">
+        data-base="${origin}/" data-url="/search" data-start="Start" data-recent-label="Recent" data-error="Unavailable">
         <p data-search-status data-denied="Denied"></p><div id="platform-search-results"></div></dialog>`
         : '<div id="cp-command-palette"><input id="cp-command-input"><p id="cp-command-status"></p><div id="cp-command-results"></div></div>';
     const term = locale==='ar'?'عيادة تجريبية':'Demo clinic';
@@ -26,6 +26,7 @@ async function check(browser, studio, locale) {
             `<html lang="${locale}" dir="${locale==='ar'?'rtl':'ltr'}"><body>${markup}
             <script>localStorage.setItem('cp_command_recent','["Previous operator"]');
             window.StudioLoading={begin:()=>()=>{}};</script><script>${script}</script></body></html>`});
+        if(url.searchParams.get('q')==='failure') return route.fulfill({status:503,json:{}});
         if(url.searchParams.get('q')==='deny') return route.fulfill({status:403,json:{}});
         return route.fulfill({json:{results:{clinics:[{id:7,name:'Match'}]}}});
     });
@@ -38,6 +39,17 @@ async function check(browser, studio, locale) {
         return results.innerText();
     };
     assert(!(await recent()).includes('Previous operator'));
+    if(studio) {
+        await input.fill(term);
+        await results.getByText('Match',{exact:true}).waitFor();
+        await input.fill('failure');
+        assert.equal(await results.locator('a').count(), 0);
+        await input.press('Enter');
+        await page.getByText('Unavailable',{exact:true}).waitFor();
+        assert.equal(await results.locator('a').count(), 0);
+        await input.press('Enter');
+        assert.equal(page.url(),origin+'/');
+    }
     for(const action of ['deny','pagehide']){
         await input.fill(term);
         await results.getByText('Match',{exact:true}).waitFor();

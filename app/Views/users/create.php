@@ -8,7 +8,8 @@
 <script src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-picker.js')) ?>" defer></script>
 <script src="<?= base_url('assets/js/studio-management.js') ?>?v=<?= esc(asset_version('assets/js/studio-management.js')) ?>" defer></script>
 <?php $userEditing=false; $doctorOnly=$doctorOnly??$fromHours;
-$back = $fromHours ? base_url('settings?tab=hours') : workflow_back('users',$return_to??null); ?>
+$back = !empty($resumeBooking) ? base_url('appointment/create?resume_booking=' . $resumeBooking)
+    : ($fromHours ? base_url('settings?tab=hours') : workflow_back('users',$return_to??null)); ?>
 <header class="page-title-row">
 <div>
 <h1>
@@ -16,23 +17,29 @@ $back = $fromHours ? base_url('settings?tab=hours') : workflow_back('users',$ret
 </h1>
 </div>
 <a href="<?= esc($back,'attr') ?>" class="button secondary">
-<?= esc(lang($fromHours ? 'DoctorScheduleSettings.pageTitle' : 'UserRole.backToUsers')) ?>
+<?= esc(lang(!empty($resumeBooking) ? 'DoctorScheduleSettings.backToBooking' : ($fromHours ? 'DoctorScheduleSettings.pageTitle' : 'UserRole.backToUsers'))) ?>
 </a>
 </header>
-<?php $managementErrors=is_array(session('errors'))?session('errors'):[];$managementValidation=session('validation');if($managementValidation instanceof \CodeIgniter\Validation\Validation)$managementErrors=array_merge($managementErrors,$managementValidation->getErrors());if(session('error')||$managementErrors): ?>
+<?php
+$managementError = $doctorOnly ? ($doctorRetry['error'] ?? null) : session('error');
+$managementErrors = $doctorOnly ? ($doctorRetry['errors'] ?? []) : (is_array(session('errors')) ? session('errors') : []);
+if (!$doctorOnly && session('validation') instanceof \CodeIgniter\Validation\Validation) {
+    $managementErrors = array_merge($managementErrors, session('validation')->getErrors());
+}
+if ($managementError || $managementErrors): ?>
 <section class="form-notice form-notice--error" role="alert">
 <h2>
 <?= esc(lang('Studio.checkFields')) ?>
 </h2>
-<?php if(session('error')): ?>
+<?php if($managementError): ?>
 <p>
-<?= esc(strip_tags((string)session('error'))) ?>
+<?= esc(strip_tags((string)$managementError)) ?>
 </p>
 <?php endif; ?>
 <ul>
 <?php foreach($managementErrors as $field=>$error): ?>
 <li>
-<a href="#<?= esc($field,'attr') ?>">
+<a href="#<?= $doctorOnly && in_array($field, ['email','password','password_confirm'], true) ? 'doctor-' : '' ?><?= esc($field,'attr') ?>">
 <?= esc($error) ?>
 </a>
 </li>
@@ -48,12 +55,15 @@ $back = $fromHours ? base_url('settings?tab=hours') : workflow_back('users',$ret
 <?= csrf_field() ?>
 <?php if ($fromHours): ?>
 <input type="hidden" name="from" value="hours">
+<?php if (!empty($resumeBooking)): ?>
+<input type="hidden" name="resume_booking" value="<?= esc($resumeBooking, 'attr') ?>">
+<?php endif ?>
 <?php elseif ($doctorOnly): ?>
 <input type="hidden" name="from" value="doctors">
 <?php elseif(!empty($return_to)): ?>
 <input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>">
 <?php endif; ?>
-<?= view('users/partials/studio_form',['doctorOnly'=>$doctorOnly,'userEditing'=>$userEditing,'editedUser'=>$userEditing?$user:null,'defaultRole'=>$defaultRole,'roles'=>$roles??[],'departments'=>$departments??[]]) ?>
+<?= view('users/partials/studio_form',['doctorOnly'=>$doctorOnly,'doctorRetry'=>$doctorRetry??[],'userEditing'=>$userEditing,'editedUser'=>$userEditing?$user:null,'defaultRole'=>$defaultRole,'roles'=>$roles??[],'departments'=>$departments??[]]) ?>
 <footer class="form-actions">
 <a href="<?= esc($back,'attr') ?>" class="button secondary">
 <?= esc(lang('UserRole.cancel')) ?>

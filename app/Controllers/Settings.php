@@ -134,7 +134,11 @@ class Settings extends BaseController
         if ($subtab === 'whatsapp') {
             $policy = $this->getWhatsAppPolicySettings($clinicId);
             $evidence = new \App\Services\WhatsAppDeliveryEvidence();
-            return ['wa' => $this->whatsAppSetup($clinicId, $policy) + [
+            $setup = $this->whatsAppSetup($clinicId, $policy);
+            $request = lang($setup['inactive'] ? 'Studio.wa_request' : 'Studio.wa_reviewRequest');
+            return ['wa' => $setup + [
+                'request' => $request,
+                'support' => in_array($setup['state'], ['checked', 'off'], true) ? null : $this->whatsAppSupport($request),
                 'revision' => $policy['revision'],
                 'attempt' => $evidence->latestAttempt($clinicId),
                 'test' => $evidence->latestTest($clinicId),
@@ -921,6 +925,37 @@ class Settings extends BaseController
         return redirect()->to('/settings?tab=system')->with('error', 'Security settings are not managed from a dedicated tenant section yet.');
     }
 
+    private function whatsAppSupport(string $request): ?array
+    {
+        // Only use platform support fields. Never route requests to a clinic or sender number.
+        $platform = new SettingsModel();
+        $read = static function (string $field) use ($platform): string {
+            $value = $platform->getGlobalSetting('platform_support_' . $field, '');
+            return is_string($value) ? trim($value) : '';
+        };
+        $request = rawurlencode($request);
+        foreach (['whatsapp_primary', 'whatsapp_secondary'] as $field) {
+            $number = str_replace([' ', '-'], '', $read($field));
+            if (preg_match('/^\+?([1-9][0-9]{7,14})$/D', $number, $match)) {
+                return ['action' => 'chat', 'url' => 'https://wa.me/' . $match[1] . '?text=' . $request];
+            }
+        }
+        $email = $read('email');
+        if (filter_var($email, FILTER_VALIDATE_EMAIL) && preg_match('/^[a-z0-9._+-]+@/i', $email)) {
+            return ['action' => 'email', 'url' => 'mailto:' . $email . '?body=' . $request];
+        }
+        $phone = str_replace([' ', '-'], '', $read('phone'));
+        if (preg_match('/^\+?[0-9]{8,15}$/D', $phone)) {
+            return ['action' => 'call', 'url' => 'tel:' . $phone];
+        }
+        $website = $read('website');
+        if (filter_var($website, FILTER_VALIDATE_URL) && parse_url($website, PHP_URL_SCHEME) === 'https'
+            && parse_url($website, PHP_URL_USER) === null) {
+            return ['action' => 'website', 'url' => $website];
+        }
+        return null;
+    }
+
     /** Local evidence only. Never return provider values, template details or policy records. */
     private function whatsAppSetup(int $clinicId, ?array $policy = null): array
     {
@@ -945,7 +980,8 @@ class Settings extends BaseController
         $validated = (string) ($channel['validated'] ?? '') === '1';
         $state = match (true) {
             !$channel => 'setup',
-            !empty($policy['suspended']), (string) ($channel['enabled_by_superadmin'] ?? '') !== '1' => 'paused',
+            !empty($policy['suspended']) => 'paused',
+            (string) ($channel['enabled_by_superadmin'] ?? '') !== '1' => $configured ? 'paused' : 'setup',
             !(new PlanGuard())->allowsWhatsAppSetup($clinicId) => 'plan',
             !$configured => 'setup',
             !$validated => 'validation',
@@ -968,7 +1004,10 @@ class Settings extends BaseController
                 $state = 'off';
             }
         }
-        return compact('sender', 'configured', 'validated', 'state', 'workflows');
+        // Missing webhook credentials alone do not stop outbound delivery.
+        $inactive = empty($channel['enabled_by_superadmin']) || empty($channel['configured_by_clinic'])
+            || empty($channel['validated']) || !empty($policy['suspended']);
+        return compact('sender', 'configured', 'validated', 'state', 'workflows', 'inactive');
     }
 
     private function getSettings()

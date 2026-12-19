@@ -2,6 +2,7 @@
 
 namespace App\Controllers;
 
+use App\Libraries\FormRetry;
 use App\Models\InventoryModel;
 use App\Models\InventoryItemTemplateModel;
 use App\Models\InventoryBatchModel;
@@ -12,6 +13,7 @@ use App\Models\InventoryUsageModel;
 use App\Models\SupplierModel;
 use App\Services\ActivityLogger;
 use App\Services\InventoryMovementService;
+use App\Services\InventoryStockService;
 use App\Services\InventoryUsageService;
 
 class Inventory extends BaseController
@@ -285,10 +287,10 @@ class Inventory extends BaseController
         ];
 
         try {
-            $stock = new \App\Services\InventoryStockService($this->inventoryModel->db);
+            $stock = new InventoryStockService($this->inventoryModel->db);
             $stock->transaction($clinicId,function () use ($clinicId,$inventoryData,$supplierId,$currentUserId) {
-                \App\Services\InventoryStockService::unitCost($inventoryData['unit_price']);
-                $initialQty = \App\Services\InventoryStockService::integer($inventoryData['quantity'],true);
+                InventoryStockService::unitCost($inventoryData['unit_price']);
+                $initialQty = InventoryStockService::integer($inventoryData['quantity'],true);
                 if (!$this->inventoryModel->insert($inventoryData) || $this->inventoryModel->db->affectedRows() !== 1) {
                     $rawErrors = $this->inventoryModel->errors();
                     $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
@@ -297,8 +299,8 @@ class Inventory extends BaseController
                     ]);
                     throw new \RuntimeException('Failed to add item.');
                 }
-                $inventoryId = \App\Services\InventoryStockService::integer($this->inventoryModel->getInsertID());
-                $this->upsertSupplierLinkFromRequest($clinicId,$inventoryId,$supplierId,$currentUserId);
+                $inventoryId = InventoryStockService::integer($this->inventoryModel->getInsertID());
+                $this->saveItemSupplierTerms($clinicId, $inventoryId, $supplierId, $currentUserId);
                 if ($initialQty > 0) {
                     (new InventoryMovementService($this->inventoryModel->db))->record($clinicId,$inventoryId,'initial_stock',$initialQty,0,$initialQty,(float)$inventoryData['unit_price'],'inventory_item',$inventoryId,'Initial quantity on item creation',$currentUserId);
                 }
@@ -309,9 +311,9 @@ class Inventory extends BaseController
         } catch (\Throwable $e) {
             log_message('error', 'Inventory creation failed: event=INVENTORY_CREATE_FAILED exception={exception}', ['exception' => get_class($e)]);
             if ($this->request->getPost('source_modal') === 'inventory_quick_create') {
-                return redirect()->to(base_url($this->workflowReturnTo(['inventory'])??'inventory'))->withInput()->with('error',\App\Services\InventoryStockService::failureMessage($e));
+                return redirect()->to(base_url($this->workflowReturnTo(['inventory'])??'inventory'))->withInput()->with('error',InventoryStockService::failureMessage($e));
             }
-            return redirect()->back()->withInput()->with('error',\App\Services\InventoryStockService::failureMessage($e));
+            return redirect()->back()->withInput()->with('error',InventoryStockService::failureMessage($e));
         }
     }
 
@@ -341,17 +343,40 @@ class Inventory extends BaseController
         $receiptBills = $receipt && (has_permission('finance', 'view') || has_permission('finance', 'create'))
             ? (new \App\Models\FinanceModel($this->db))->stockReceiptBills((int) $clinicId, (int) $receipt['id'])
             : [];
+        $batchPage = max(1, min(100000, (int) $this->request->getGet('batch_page')));
+        $batchSize = 100;
+        $batches = $this->batchModel->getByInventory((int) $clinicId, (int) $id, $batchSize, ($batchPage - 1) * $batchSize);
+        if (!$batches && $batchPage > 1) {
+            $batchPage = 1;
+            $batches = $this->batchModel->getByInventory((int) $clinicId, (int) $id, $batchSize);
+        }
+        if ($batches && (int) $batches[0]['recorded_qty'] !== (int) $item['quantity']) {
+            // Do not combine the old item total with balances read after a concurrent stock change.
+            $batches = null;
+        }
+        $reorder = null;
+        if (has_permission('inventory', 'edit')) {
+            $reorder = $this->reorderDefaults((int) $clinicId, (int) $id, $item);
+            if ($reorder !== null) {
+                $draft = $this->reorderItemModel->findExistingDraft((int) $clinicId, (int) $id, $reorder['supplier_id']);
+                $reorder['pending_qty'] = (int) ($draft['requested_qty'] ?? 0);
+            }
+        }
+        $today = $this->clinicToday();
         $data = [
             'received_stock' => $receipt,
-            'clinicToday' => $this->clinicToday(),
+            'clinicToday' => $today,
+            'expiryAlerts' => $batches === null ? [] : InventoryBatchModel::expiryAlerts($item + ($batches[0] ?? []), $today),
             'receipt_bills' => $receiptBills,
             'title' => 'Item Details',
             'item' => $item,
             'movements' => $movementModel->getRecentByInventory((int) $clinicId, (int) $id, 100),
             'supplier_links' => $this->supplierLinkModel->getByInventory((int) $clinicId, (int) $id),
             'supplier_directory' => $this->supplierModel->getActiveOptionsByClinic((int) $clinicId),
-            'reorder_items' => $this->reorderItemModel->where('clinic_id', (int) $clinicId)->where('inventory_id', (int) $id)->orderBy('created_at', 'DESC')->findAll(),
-            'batches' => $this->batchModel->getByInventory((int) $clinicId, (int) $id, 50),
+            'reorder' => $reorder,
+            'batches' => $batches,
+            'batchPage' => $batchPage,
+            'batchSize' => $batchSize,
             'currencies' => ['ILS', 'USD', 'EUR', 'GBP', 'JOD'],
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['inventory']),
         ];
@@ -372,19 +397,21 @@ class Inventory extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Item not found');
         }
 
+        $retry = FormRetry::take(session(), 'inventory/'.(int) $id.'/edit', $this->request->getGet('retry'));
         $data = [
+            'languageRetry' => $retry['languageRetry'] ?? null,
             'title' => 'Edit Item',
             'item' => $item,
             'categories' => $this->getCategories(),
-            'suppliers' => $this->getSuppliers(),
             'supplier_directory' => $this->supplierModel->getActiveOptionsByClinic((int) $clinicId),
-            'supplier_links' => $this->supplierLinkModel->getByInventory((int) $clinicId, (int) $id),
-            'preferred_supplier_link' => $this->supplierLinkModel->getPreferredForInventory((int) $clinicId, (int) $id),
+            'preferred_supplier_link' => !empty($item['supplier_id'])
+                ? $this->supplierLinkModel->getPreferredForInventory((int) $clinicId, (int) $id) : null,
+            'allow_initial_terms' => empty($item['supplier_id']) && !$this->hasSupplierLinks((int) $clinicId, (int) $id),
             'currencies' => ['ILS', 'USD', 'EUR', 'GBP', 'JOD'],
-            'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['inventory']),
+            'return_to' => $this->sanitizeInternalReturnTo($retry['return_to'] ?? $this->request->getGet('return_to'), ['inventory']),
         ];
 
-        return $this->view('inventory/edit', $data);
+        return FormRetry::render(session(), $retry, fn() => $this->view('inventory/edit', $data));
     }
 
     public function update($id)
@@ -418,7 +445,7 @@ class Inventory extends BaseController
         ];
 
         if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+            return $this->retryItemEdit((int) $id, $rules, $this->validator->getErrors());
         }
 
         [$supplierId, $supplierName] = $this->resolveSupplierSelection((int) $clinicId);
@@ -442,35 +469,42 @@ class Inventory extends BaseController
         ];
 
         try {
-            $stock = new \App\Services\InventoryStockService($this->inventoryModel->db);
+            $stock = new InventoryStockService($this->inventoryModel->db);
             $stock->transaction((int)$clinicId,function () use ($stock,$clinicId,$id,$inventoryData,$supplierId) {
-                \App\Services\InventoryStockService::unitCost($inventoryData['unit_price']);
-                $itemId = \App\Services\InventoryStockService::integer($id);
+                InventoryStockService::unitCost($inventoryData['unit_price']);
+                $itemId = InventoryStockService::integer($id);
                 $row = $stock->lockRow((int)$clinicId,$itemId);
-                $quantity = \App\Services\InventoryStockService::integer($inventoryData['quantity'],true);
+                $postedSupplier = $this->request->getPost('supplier_id');
+                if (!empty($row['supplier_id']) && ($postedSupplier === null || (!$supplierId && $postedSupplier === (string) $row['supplier_id']))) {
+                    // Keep an unresolved historical association. An explicit empty selection still unlinks it.
+                    $inventoryData['supplier_id'] = $row['supplier_id'];
+                    $inventoryData['supplier'] = $row['supplier'];
+                }
+                $quantity = InventoryStockService::integer($inventoryData['quantity'],true);
                 $expected = $this->request->getPost('expected_quantity');
                 if ($expected !== null && $expected !== '') {
-                    if (\App\Services\InventoryStockService::integer($expected,true) !== (int)$row['quantity']) {
+                    if (InventoryStockService::integer($expected,true) !== (int)$row['quantity']) {
                         throw new \DomainException(lang('Inventory.stockChangedRefresh'));
                     }
                 } elseif ($quantity !== (int)$row['quantity']) {
                     throw new \DomainException(lang('Inventory.stockChangedRefresh'));
                 }
+                $actor = (int)(session()->get('user_id')??0);
+                $this->saveItemSupplierTerms((int) $clinicId, $itemId, $supplierId, $actor, $row);
                 if (!$this->inventoryModel->where('clinic_id',(int)$clinicId)->update($itemId,$inventoryData)
                     || ($quantity !== (int) $row['quantity'] && $this->inventoryModel->db->affectedRows() !== 1)) {
                     throw new \RuntimeException('Failed to update inventory item.');
                 }
-                $actor = (int)(session()->get('user_id')??0);
-                $this->upsertSupplierLinkFromRequest((int)$clinicId,$itemId,$supplierId,$actor);
                 $delta = $quantity-(int)$row['quantity'];
                 if ($delta !== 0) {
                     (new InventoryMovementService($this->inventoryModel->db))->record((int)$clinicId,$itemId,$delta>0?'manual_adjust_in':'manual_adjust_out',$delta,(int)$row['quantity'],$quantity,(float)$inventoryData['unit_price'],'inventory_item',$itemId,'Quantity correction from item edit',$actor?:null);
                 }
                 $this->activityLogger->logInventoryActivity('update',$itemId,"Inventory item '{$inventoryData['item_name']}' updated - Category: {$inventoryData['category']}, Quantity: {$quantity}, Status: {$inventoryData['status']}");
             });
+            FormRetry::discard(session(), 'inventory/'.(int) $id.'/edit');
             return $this->redirectAfterWorkflow('inventory/'.(int)$id,['inventory'])->with('success','Item updated successfully!');
         } catch (\Throwable $e) {
-            return redirect()->back()->withInput()->with('error',\App\Services\InventoryStockService::failureMessage($e));
+            return $this->retryItemEdit((int) $id, $rules, [], InventoryStockService::failureMessage($e));
         }
     }
 
@@ -482,8 +516,8 @@ class Inventory extends BaseController
             return $expectsJson ? $this->response->setStatusCode(403)->setJSON(['error'=>'TENANT_CONTEXT_REQUIRED']) : redirect()->to(base_url('inventory'))->with('error','Clinic context is required.');
         }
         try {
-            $id = \App\Services\InventoryStockService::integer($id);
-            $stock = new \App\Services\InventoryStockService();
+            $id = InventoryStockService::integer($id);
+            $stock = new InventoryStockService();
             $stock->transaction($clinicId,function () use ($stock,$clinicId,$id) {
                 $row = $stock->lockRow($clinicId,$id);
                 if ((int)$row['quantity'] !== 0) {
@@ -516,7 +550,7 @@ class Inventory extends BaseController
             });
             return $expectsJson ? $this->response->setJSON(['success'=>true,'message'=>'Item deleted successfully']) : redirect()->to(base_url('inventory'))->with('success','Item deleted successfully.');
         } catch (\Throwable $e) {
-            return $expectsJson ? $this->response->setJSON(['success'=>false,'message'=>\App\Services\InventoryStockService::failureMessage($e)]) : redirect()->to(base_url('inventory'))->with('error',\App\Services\InventoryStockService::failureMessage($e));
+            return $expectsJson ? $this->response->setJSON(['success'=>false,'message'=>InventoryStockService::failureMessage($e)]) : redirect()->to(base_url('inventory'))->with('error',InventoryStockService::failureMessage($e));
         }
     }
 
@@ -533,7 +567,7 @@ class Inventory extends BaseController
                 throw new \DomainException('Invalid adjustment payload.');
             }
             $reason = trim((string)($input['reason']??'Manual adjustment'));
-            $stock = new \App\Services\InventoryStockService();
+            $stock = new InventoryStockService();
             $after = $stock->transaction($clinicId,function () use ($stock,$clinicId,$id,$input,$reason) {
                 $after = $stock->adjust($clinicId,$id,$input['adjustment']??null,$input['type']??'add',$reason,(int)(session()->get('user_id')??0)?:null);
                 $this->logAdjustment($id,$input['adjustment'],$input['type']??'add',$reason);
@@ -541,7 +575,7 @@ class Inventory extends BaseController
             });
             return $this->response->setJSON(['success'=>true,'message'=>'Inventory adjusted successfully','new_quantity'=>$after]);
         } catch (\Throwable $e) {
-            return $this->response->setJSON(['success'=>false,'message'=>\App\Services\InventoryStockService::failureMessage($e)]);
+            return $this->response->setJSON(['success'=>false,'message'=>InventoryStockService::failureMessage($e)]);
         }
     }
 
@@ -573,9 +607,29 @@ class Inventory extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $data = [
-            'title' => 'Expired Items',
-            'items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('expiry_date <', $this->clinicToday())->findAll(),
+        $today = $this->clinicToday();
+        $titles = ['expired'=>'expiredItems', 'review'=>'expiryReview', 'history'=>'expiryHistory'];
+        $scope = $this->request->getGet('scope');
+        if (!is_string($scope) || !isset($titles[$scope])) {
+            $scope = 'expired';
+        }
+        $search = $this->request->getGet('search');
+        $search = is_string($search) ? trim($search) : '';
+        $size = filter_var($this->request->getGet('size'), FILTER_VALIDATE_INT);
+        $size = in_array($size, [10, 25, 50, 100], true) ? $size : 100;
+        $page = max(1, filter_var($this->request->getGet('page'), FILTER_VALIDATE_INT));
+        $items = $this->batchModel->expiryReview((int) $clinicId, $today, false, $scope, $page, $size, $search);
+        $total = (int) ($items[0]['item_count'] ?? 0);
+        $pages = max(1, (int) ceil($total / $size));
+        $page = min($page, $pages);
+        if ($scope !== 'history') {
+            foreach ($items as $key=>$item) {
+                $items[$key]['alerts'] = InventoryBatchModel::expiryAlerts($item, $today);
+            }
+        }
+        $data = compact('items', 'scope', 'titles', 'search', 'size', 'page', 'pages', 'total') + [
+            'title' => lang('Inventory.'.$titles[$scope]),
+            'clinicToday' => $today,
         ];
 
         return $this->view('inventory/expired', $data);
@@ -588,20 +642,18 @@ class Inventory extends BaseController
             return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
         }
 
-        $totalValueData = $this->inventoryModel->select('SUM(quantity * unit_price) as total_value')
-            ->where('clinic_id', $clinicId)
-            ->where('status', 'active')
-            ->first();
-        $totalValue = $totalValueData['total_value'] ?? 0;
-
-        $stats = [
-            'total_items' => $this->inventoryModel->where('clinic_id', $clinicId)->countAllResults(),
-            'active_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('status', 'active')->countAllResults(),
-            'low_stock_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('quantity <= min_quantity', null, false)->where('status', 'active')->countAllResults(),
-            'out_of_stock_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('quantity', 0)->where('status', 'active')->countAllResults(),
-            'expired_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('expiry_date <', $this->clinicToday())->where('status', 'active')->countAllResults(),
-            'total_value' => $totalValue,
-        ];
+        $stats = $this->inventoryModel->select("
+            COUNT(*) AS total_items,
+            COUNT(CASE WHEN status = 'active' THEN 1 END) AS active_items,
+            COUNT(CASE WHEN status = 'active' AND quantity <= min_quantity THEN 1 END) AS low_stock_items,
+            COUNT(CASE WHEN status = 'active' AND quantity = 0 THEN 1 END) AS out_of_stock_items,
+            SUM(CASE WHEN status = 'active' THEN quantity * unit_price END) AS total_value", false)
+            ->where('clinic_id', $clinicId)->first();
+        $stats['total_value'] ??= 0;
+        foreach (['total_items', 'active_items', 'low_stock_items', 'out_of_stock_items'] as $count) {
+            $stats[$count] = (int) $stats[$count];
+        }
+        $stats += $this->batchModel->expiryReview((int) $clinicId, $this->clinicToday(), true);
 
         return $this->response->setJSON($stats);
     }
@@ -765,29 +817,25 @@ class Inventory extends BaseController
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
         if (!$clinicId || !$this->getCurrentUser()) {
-            return redirect()->back()->with('error', 'Clinic context is required.');
+            return $this->returnToItem((int) $inventoryId)->with('error', 'Clinic context is required.');
         }
 
         $item = $this->inventoryModel->where('clinic_id', $clinicId)->find($inventoryId);
         if (!$item) {
-            return redirect()->back()->with('error', 'Inventory item not found.');
+            return $this->returnToItem((int) $inventoryId)->with('error', 'Inventory item not found.');
         }
 
         $supplierId = (int) ($this->request->getPost('link_supplier_id') ?? 0);
         if ($supplierId <= 0) {
-            return redirect()->back()->with('error', 'Supplier is required.');
+            return $this->returnToItem((int) $inventoryId)->with('error', 'Supplier is required.');
         }
 
         $supplier = $this->supplierModel->where('clinic_id', $clinicId)->find($supplierId);
         if (!$supplier) {
-            return redirect()->back()->with('error', 'Supplier not found in this clinic.');
+            return $this->returnToItem((int) $inventoryId)->with('error', 'Supplier not found in this clinic.');
         }
 
         $isPreferred = $this->request->getPost('is_preferred') ? 1 : 0;
-        if ($isPreferred) {
-            $this->supplierLinkModel->clearPreferredForInventory($clinicId, (int) $inventoryId);
-        }
-
         $payload = [
             'clinic_id' => $clinicId,
             'inventory_id' => (int) $inventoryId,
@@ -802,40 +850,56 @@ class Inventory extends BaseController
             'created_by' => (int) (session()->get('user_id') ?? 0),
         ];
 
-        $existing = $this->supplierLinkModel->findLink($clinicId, (int) $inventoryId, $supplierId);
-        $ok = $existing
-            ? $this->supplierLinkModel->update((int) $existing['id'], $payload)
-            : $this->supplierLinkModel->insert($payload);
-
-        if (!$ok) {
-            return redirect()->back()->with('error', 'Failed to save supplier mapping.');
-        }
-
-        return redirect()->back()->with('success', lang('Studio.noticeSupplierLinked'));
+        return $this->changeSupplierLink($clinicId, (int) $inventoryId, function () use ($clinicId, $inventoryId, $supplierId, $payload) {
+            $existing = $this->supplierLinkModel->findLink($clinicId, (int) $inventoryId, $supplierId);
+            $ok = $existing
+                ? $this->supplierLinkModel->where('clinic_id', $clinicId)->update((int) $existing['id'], $payload)
+                : $this->supplierLinkModel->insert($payload);
+            if (!$ok) {
+                throw new \RuntimeException('Supplier mapping rejected.');
+            }
+            if ($payload['is_preferred']) {
+                $this->supplierLinkModel->clearOtherPreferences($clinicId, (int) $inventoryId, $supplierId);
+            }
+            return lang('Studio.noticeSupplierLinked');
+        });
     }
 
     public function deleteSupplierLink($inventoryId, $linkId)
     {
-        $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
+        $clinicId = (int) session()->get('active_clinic_id');
         if (!$clinicId || !$this->getCurrentUser()) {
-            return redirect()->back()->with('error', 'Clinic context is required.');
+            return redirect()->to(base_url('inventory'))->with('error', 'Clinic context is required.');
         }
+        return $this->changeSupplierLink($clinicId, (int) $inventoryId, function () use ($clinicId, $inventoryId, $linkId) {
+            $deleted = $this->supplierLinkModel->where('clinic_id', $clinicId)
+                ->where('inventory_id', (int) $inventoryId)->delete((int) $linkId);
+            if (!$deleted || $this->inventoryModel->db->affectedRows() !== 1) {
+                throw new \DomainException(lang('Inventory.supplierTermsChanged'));
+            }
+            return lang('Studio.noticeSupplierUnlinked');
+        });
+    }
 
-        $item = $this->inventoryModel->where('clinic_id', $clinicId)->find($inventoryId);
-        if (!$item) {
-            return redirect()->back()->with('error', 'Inventory item not found.');
+    /** Supplier Details and the item editor must serialize changes to the same purchasing terms. */
+    private function changeSupplierLink(int $clinicId, int $id, callable $change)
+    {
+        $stock = new InventoryStockService($this->inventoryModel->db);
+        try {
+            $message = $stock->transaction($clinicId, static function () use ($stock, $clinicId, $id, $change) {
+                $stock->lockRow($clinicId, $id);
+                return $change();
+            });
+        } catch (\Throwable $e) {
+            return $this->returnToItem($id)->with('error', InventoryStockService::failureMessage($e));
         }
+        return $this->returnToItem($id)->with('success', $message);
+    }
 
-        $link = $this->supplierLinkModel->where('clinic_id', $clinicId)
-            ->where('inventory_id', (int) $inventoryId)
-            ->find((int) $linkId);
-        if (!$link) {
-            return redirect()->back()->with('error', 'Supplier mapping not found.');
-        }
-
-        $this->supplierLinkModel->delete((int) $linkId);
-
-        return redirect()->back()->with('success', lang('Studio.noticeSupplierUnlinked'));
+    private function returnToItem(int $id)
+    {
+        $back = $this->workflowReturnTo(['inventory']);
+        return redirect()->to(base_url('inventory/'.$id.($back ? '?'.http_build_query(['return_to'=>$back]) : '')));
     }
 
     public function reorderList()
@@ -879,6 +943,31 @@ class Inventory extends BaseController
         return redirect()->back()->with('success', lang('Studio.noticeSupplierContactSaved'));
     }
 
+    // Both the item preview and the POST use the marked link, never the item's supplier text.
+    private function reorderDefaults(int $clinicId, int $inventoryId, array $item): ?array
+    {
+        $preferredLink = $this->supplierLinkModel->getPreferredForInventory($clinicId, $inventoryId);
+        // A broken preference is different from deliberately having no supplier.
+        $supplierId = (int) ($preferredLink['matched_supplier_id'] ?? 0) ?: null;
+        if ($preferredLink !== null && $supplierId === null) {
+            return null;
+        }
+        $name = trim((string) ($preferredLink['supplier_name'] ?? ''));
+        $suggestedQty = $preferredLink && !empty($preferredLink['preferred_order_qty'])
+            ? (int) $preferredLink['preferred_order_qty']
+            : max(1, ((int) ($item['min_quantity'] ?? 0)) - ((int) ($item['quantity'] ?? 0)));
+        if ($suggestedQty <= 0) {
+            $suggestedQty = max(1, (int) ($item['min_quantity'] ?? 1));
+        }
+
+        return [
+            'supplier_id' => $supplierId,
+            'supplier' => $supplierId === null ? lang('Inventory.noSupplier')
+                : ($name !== '' ? $name : lang('Inventory.reorderSupplierUnavailable')),
+            'suggested_qty' => $suggestedQty,
+        ];
+    }
+
     public function addToReorder()
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
@@ -889,59 +978,51 @@ class Inventory extends BaseController
         $inventoryId = (int) ($this->request->getPost('inventory_id') ?? 0);
         $item = $this->inventoryModel->where('clinic_id', $clinicId)->find($inventoryId);
         if (!$item) {
-            return $this->response->setStatusCode(404)->setJSON(['success' => false, 'message' => 'Inventory item not found']);
+            return $this->response->setStatusCode(404)->setJSON(['success' => false, 'message' => lang('Studio.stockUnavailableItem')]);
         }
 
-        $preferredLink = $this->supplierLinkModel->getPreferredForInventory($clinicId, $inventoryId);
-        $supplierId = $preferredLink ? (int) ($preferredLink['supplier_id'] ?? 0) : null;
-        $suggestedQty = $preferredLink && !empty($preferredLink['preferred_order_qty'])
-            ? (int) $preferredLink['preferred_order_qty']
-            : max(1, ((int) ($item['min_quantity'] ?? 0)) - ((int) ($item['quantity'] ?? 0)));
-        if ($suggestedQty <= 0) {
-            $suggestedQty = max(1, (int) ($item['min_quantity'] ?? 1));
+        $reorder = $this->reorderDefaults($clinicId, $inventoryId, $item);
+        if ($reorder === null) {
+            return $this->response->setStatusCode(409)->setJSON(['success' => false, 'message' => lang('Inventory.reviewReorderSupplier')]);
         }
-
         $requestedQty = $this->request->getPost('requested_qty');
-        $requestedQty = ($requestedQty !== null && $requestedQty !== '') ? (int) $requestedQty : $suggestedQty;
+        $requestedQty = ($requestedQty !== null && $requestedQty !== '') ? (int) $requestedQty : $reorder['suggested_qty'];
         if ($requestedQty <= 0) {
-            return $this->response->setStatusCode(400)->setJSON(['success' => false, 'message' => 'Requested quantity must be greater than zero']);
+            return $this->response->setStatusCode(400)->setJSON(['success' => false, 'message' => lang('Inventory.enterValidQuantity')]);
         }
 
-        $existing = $this->reorderItemModel->findExistingDraft($clinicId, $inventoryId, $supplierId ?: null);
+        $existing = $this->reorderItemModel->findExistingDraft($clinicId, $inventoryId, $reorder['supplier_id']);
         if ($existing) {
             $newQty = (int) $existing['requested_qty'] + $requestedQty;
-            $this->reorderItemModel->update((int) $existing['id'], [
+            $id = (int) $existing['id'];
+            $saved = $this->reorderItemModel->update($id, [
                 'requested_qty' => $newQty,
                 'notes' => trim((string) ($this->request->getPost('notes') ?? $existing['notes'])) ?: null,
             ]);
-
-            return $this->response->setJSON([
-                'success' => true,
-                'message' => 'Updated existing draft reorder line.',
-                'reorder_item_id' => (int) $existing['id'],
-                'requested_qty' => $newQty,
+        } else {
+            $newQty = $requestedQty;
+            $saved = $this->reorderItemModel->insert([
+                'clinic_id' => $clinicId,
+                'inventory_id' => $inventoryId,
+                'supplier_id' => $reorder['supplier_id'],
+                'requested_qty' => $requestedQty,
+                'status' => 'draft',
+                'notes' => trim((string) $this->request->getPost('notes')) ?: null,
+                'created_by' => (int) (session()->get('user_id') ?? 0),
             ]);
         }
-
-        $payload = [
-            'clinic_id' => $clinicId,
-            'inventory_id' => $inventoryId,
-            'supplier_id' => $supplierId ?: null,
-            'requested_qty' => $requestedQty,
-            'status' => 'draft',
-            'notes' => trim((string) $this->request->getPost('notes')) ?: null,
-            'created_by' => (int) (session()->get('user_id') ?? 0),
-        ];
-
-        if (!$this->reorderItemModel->insert($payload)) {
-            return $this->response->setStatusCode(400)->setJSON(['success' => false, 'message' => 'Failed to add to reorder list']);
+        if (!$saved) {
+            return $this->response->setStatusCode(400)->setJSON(['success' => false, 'message' => lang('Inventory.failedToAddToReorderList')]);
         }
 
         return $this->response->setJSON([
             'success' => true,
-            'message' => 'Added to reorder list.',
-            'reorder_item_id' => (int) $this->reorderItemModel->getInsertID(),
-            'requested_qty' => $requestedQty,
+            'message' => lang('Inventory.reorderDraftSaved', [
+                'supplier' => $reorder['supplier'], 'added' => (string) $requestedQty, 'total' => (string) $newQty,
+            ]),
+            'reorder_item_id' => $id ?? (int) $this->reorderItemModel->getInsertID(),
+            'reorder_supplier' => $reorder['supplier'],
+            'requested_qty' => $newQty,
         ]);
     }
 
@@ -1050,8 +1131,8 @@ class Inventory extends BaseController
             if (!is_array($input)) {
                 throw new \DomainException('Invalid receipt payload.');
             }
-            $id = \App\Services\InventoryStockService::integer($id);
-            $quantity = \App\Services\InventoryStockService::integer($input['quantity']??null);
+            $id = InventoryStockService::integer($id);
+            $quantity = InventoryStockService::integer($input['quantity']??null);
             $reason = trim((string)($input['reason']??'Stock received'));
             $lotNumber = trim((string)($input['lot_number']??''));
             $expiry = $this->normalizeDateOnly((string)($input['batch_expiry_date']??''));
@@ -1060,7 +1141,7 @@ class Inventory extends BaseController
             }
             $currency = $this->sanitizeSupplierLinkCurrency((string)($input['batch_currency']??'ILS'));
             $actor = (int)(session()->get('user_id')??0)?:null;
-            $stock = new \App\Services\InventoryStockService($this->inventoryModel->db);
+            $stock = new InventoryStockService($this->inventoryModel->db);
             $result = $stock->transaction($clinicId,function () use ($stock,$clinicId,$id,$quantity,$reason,$lotNumber,$expiry,$currency,$actor,$input) {
                 $row = $stock->lockRow($clinicId,$id);
                 $cost = $input['unit_cost']??$row['unit_price'];
@@ -1071,7 +1152,7 @@ class Inventory extends BaseController
                 $cost = round((float)$cost,2);
                 $before = (int)$row['quantity'];
                 $after = $before+$quantity;
-                \App\Services\InventoryStockService::integer($after,true);
+                InventoryStockService::integer($after,true);
                 $stock->writeQuantity($clinicId,$row,$after,['unit_price'=>$cost]);
                 $movement = (new InventoryMovementService($this->inventoryModel->db))->record($clinicId,$id,'receive_stock',$quantity,$before,$after,$cost,'inventory_receive',$id,$reason,$actor);
                 $batchId = null;
@@ -1085,7 +1166,7 @@ class Inventory extends BaseController
                         ]);
                         throw new \RuntimeException('Failed to record received batch.');
                     }
-                    $batchId = \App\Services\InventoryStockService::integer($this->batchModel->getInsertID());
+                    $batchId = InventoryStockService::integer($this->batchModel->getInsertID());
                     if (!(new InventoryStockMovementModel($db))->where(['clinic_id'=>$clinicId,'inventory_id'=>$id,
                         'movement_type'=>'receive_stock','batch_id'=>null])->update($movement,['batch_id'=>$batchId])
                         || $db->affectedRows() !== 1) {
@@ -1097,7 +1178,7 @@ class Inventory extends BaseController
             });
             return $this->response->setJSON(array_merge(['success'=>true,'message'=>'Stock received successfully'],$result));
         } catch (\Throwable $e) {
-            return $this->response->setJSON(['success'=>false,'message'=>\App\Services\InventoryStockService::failureMessage($e)]);
+            return $this->response->setJSON(['success'=>false,'message'=>InventoryStockService::failureMessage($e)]);
         }
     }
 
@@ -1305,15 +1386,31 @@ class Inventory extends BaseController
                 ]);
             }
             
-            // Get filtered count
-            $filteredRecords = $this->inventoryModel->countInventoryByClinic($clinicId, $searchValue);
+            $filteredRecords = $searchValue === '' ? $totalRecords : $this->inventoryModel->countInventoryByClinic($clinicId, $searchValue);
+            // Studio builds authorized row actions locally. Keep legacy table HTML for other consumers.
+            $studio = ($this->request->getPost('presentation') ?? $this->request->getGet('presentation')) === 'studio';
             
             // Get data with ordering and pagination
             $items = $this->inventoryModel->getInventoryByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir);
+            $batchDates = $this->batchModel->expiryByItem((int) $clinicId, array_column($items, 'id'));
+            $today = $this->clinicToday();
+            $expiryAlerts = [];
             
             // Format data for DataTables (array format)
             $data = [];
             foreach ($items as $item) {
+                // A receipt or withdrawal may have committed since the catalogue page was read.
+                $id = $item['id'];
+                if (isset($batchDates[$id]) && (int) $batchDates[$id]['recorded_qty'] !== (int) $item['quantity']) {
+                    $batchDates[$id] = ['stock_changed' => true];
+                } else {
+                    $alerts = InventoryBatchModel::expiryAlerts($item + ($batchDates[$id] ?? []), $today);
+                    if ($alerts) {
+                        $expiryAlerts[$id] = $alerts;
+                    }
+                }
+                unset($batchDates[$id]['recorded_qty'], $batchDates[$id]['dated_qty'], $batchDates[$id]['depleted_expiry']);
+
                 // Simple currency formatting without helper function
                 $unitPrice = '$' . number_format($item['unit_price'] ?? 0, 2);
                 
@@ -1336,14 +1433,16 @@ class Inventory extends BaseController
                     $unitPrice, // Unit Price
                     $item['supplier'] ?? '', // Supplier
                     $expiryDate, // Expiry Date
-                    $this->getStatusBadge($item['status'] ?? 'active'), // Status
-                    $this->getActionButtons($item['id']) // Actions
+                    $this->getStatusBadge($item['status'] ?? '', $studio),
+                    $studio ? '' : $this->getActionButtons($item['id'])
                 ];
             }
             
             return $this->response->setJSON([
                 'draw' => $draw,
-                'clinic_today' => $this->clinicToday(),
+                'clinic_today' => $today,
+                'batch_dates' => $batchDates,
+                'expiry_alerts' => $expiryAlerts,
                 'recordsTotal' => $totalRecords,
                 'recordsFiltered' => $filteredRecords,
                 'data' => $data
@@ -1602,14 +1701,18 @@ class Inventory extends BaseController
         }
     }
 
-    private function getStatusBadge($status)
+    private function getStatusBadge($status, bool $plain = false): string
     {
-        $badges = [
-            'active' => '<span class="px-2 py-1 text-xs font-semibold rounded-full bg-green-100 text-green-800">' . esc(lang('Inventory.statusActive')) . '</span>',
-            'inactive' => '<span class="px-2 py-1 text-xs font-semibold rounded-full bg-gray-100 text-gray-800">' . esc(lang('Inventory.statusInactive')) . '</span>',
-            'expired' => '<span class="px-2 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-800">' . esc(lang('Inventory.expiredLabel')) . '</span>',
-        ];
-        return $badges[$status] ?? '<span class="px-2 py-1 text-xs font-semibold rounded-full bg-gray-100 text-gray-800">' . esc(lang('Inventory.unknown')) . '</span>';
+        [$label, $color] = match ($status) {
+            'active' => ['statusActive', 'green'],
+            'inactive' => ['statusInactive', 'gray'],
+            'discontinued' => ['statusDiscontinued', 'gray'],
+            'expired' => ['expiredLabel', 'red'],
+            default => ['unknown', 'gray'],
+        };
+        $text = esc(lang('Inventory.' . $label));
+        return $plain ? $text : '<span class="px-2 py-1 text-xs font-semibold rounded-full bg-' . $color
+            . '-100 text-' . $color . '-800">' . $text . '</span>';
     }
 
     private function getActionButtons($id)
@@ -1655,22 +1758,9 @@ class Inventory extends BaseController
 
     private function getLowStockActionButtons($id)
     {
-        return '
-            <div class="flex space-x-2">
-                <a href="' . base_url() . 'inventory/' . $id . '" class="text-blue-600 hover:text-blue-900" title="' . esc(lang('Inventory.viewDetails')) . '">
-                    <i class="fas fa-eye"></i>
-                </a>
-                <a href="' . base_url() . 'inventory/' . $id . '/edit" class="text-green-600 hover:text-green-900" title="' . esc(lang('Inventory.edit')) . '">
-                    <i class="fas fa-edit"></i>
-                </a>
-                <button type="button" onclick="addToReorderList(' . (int) $id . ')" class="text-amber-600 hover:text-amber-900" title="' . esc(lang('Inventory.addToReorderList')) . '">
-                    <i class="fas fa-cart-plus"></i>
-                </button>
-                <button onclick="adjustStock(' . $id . ')" class="text-purple-600 hover:text-purple-900" title="' . esc(lang('Inventory.adjustStock')) . '">
-                    <i class="fas fa-plus"></i>
-                </button>
-            </div>
-        ';
+        // Keep the legacy action column read-only. Stock changes start on the item.
+        return '<a href="' . esc(base_url('inventory/' . (int) $id), 'attr') . '">'
+            . esc(lang('Inventory.viewDetails')) . '</a>';
     }
 
     private function getStockLevel($quantity, $minQuantity)
@@ -1711,38 +1801,108 @@ class Inventory extends BaseController
         return $id === null ? null : (object) ['id' => $id];
     }
 
-    private function upsertSupplierLinkFromRequest(int $clinicId, int $inventoryId, ?int $supplierId, ?int $createdBy = null): void
+    private function hasSupplierLinks(int $clinicId, int $itemId): bool
     {
-        if (!$clinicId || !$inventoryId || !$supplierId) {
+        return $this->supplierLinkModel->select('id')->where('clinic_id', $clinicId)
+            ->where('inventory_id', $itemId)->first() !== null;
+    }
+
+    private function retryItemEdit(int $id, array $rules, array $errors, ?string $error = null)
+    {
+        $path = "inventory/$id/edit";
+        $terms = ['supplier_sku', 'pack_size_label', 'preferred_order_qty', 'supplier_last_unit_price', 'supplier_price_currency'];
+        $fields = array_merge(array_keys($rules), ['expected_quantity', 'purchasing_link_id'], $terms,
+            array_map(static fn($name) => 'original_'.$name, $terms));
+        $draft = [];
+        foreach ($fields as $field) {
+            $input = $this->request->getPost($field);
+            if (is_string($input) && strlen($input) <= 4096) {
+                $draft[$field] = $input;
+            }
+        }
+        $token = FormRetry::issue(session(), $path, [
+            'draft' => $draft, 'errors' => $errors, 'error' => $error,
+            'return_to' => $this->workflowReturnTo(['inventory']),
+        ]);
+        return redirect()->to(base_url($path.'?retry='.$token));
+    }
+
+    private function saveItemSupplierTerms(int $clinicId, int $inventoryId, ?int $supplierId, ?int $createdBy, ?array $existingItem = null): void
+    {
+        if (!$supplierId) {
+            return;
+        }
+
+        // Item supplier and preferred reorder supplier are independent. The detail form changes preferences.
+        $link = null;
+        if (!empty($existingItem['supplier_id'])) {
+            if ($supplierId !== (int) $existingItem['supplier_id'] || !$this->request->getPost('purchasing_link_id')) {
+                return;
+            }
+            $link = $this->supplierLinkModel->getPreferredForInventory($clinicId, $inventoryId);
+            if ((int) ($link['matched_supplier_id'] ?? 0) !== $supplierId
+                || $this->request->getPost('purchasing_link_id') !== (string) $link['id']) {
+                throw new \DomainException(lang('Inventory.supplierTermsChanged'));
+            }
+        } elseif ($existingItem && $this->hasSupplierLinks($clinicId, $inventoryId)) {
+            if ($this->request->getPost('supplier_sku') !== null) {
+                throw new \DomainException(lang('Inventory.supplierTermsChanged'));
+            }
             return;
         }
 
         $supplier = $this->supplierModel->where('clinic_id', $clinicId)->find($supplierId);
-        if (!$supplier) {
+        if (!$supplier || empty($supplier['is_active'])) {
             return;
         }
 
         $preferredQtyRaw = $this->request->getPost('preferred_order_qty');
         $lastUnitPriceRaw = $this->request->getPost('supplier_last_unit_price');
-        $payload = [
-            'clinic_id' => $clinicId,
-            'inventory_id' => $inventoryId,
-            'supplier_id' => $supplierId,
-            'supplier_sku' => trim((string) $this->request->getPost('supplier_sku')) ?: null,
-            'pack_size_label' => trim((string) $this->request->getPost('pack_size_label')) ?: null,
+        $terms = [
+            'supplier_sku' => ($term = trim((string) $this->request->getPost('supplier_sku'))) === '' ? null : $term,
+            'pack_size_label' => ($term = trim((string) $this->request->getPost('pack_size_label'))) === '' ? null : $term,
             'preferred_order_qty' => ($preferredQtyRaw !== null && $preferredQtyRaw !== '') ? max(1, (int) $preferredQtyRaw) : null,
             'last_unit_price' => ($lastUnitPriceRaw !== null && $lastUnitPriceRaw !== '') ? max(0, (float) $lastUnitPriceRaw) : null,
             'currency' => $this->sanitizeSupplierLinkCurrency((string) $this->request->getPost('supplier_price_currency')),
-            'is_preferred' => 1,
-            'notes' => trim((string) $this->request->getPost('supplier_link_notes')) ?: null,
-            'created_by' => $createdBy ?: ((int) (session()->get('user_id') ?? 0) ?: null),
         ];
-
-        $this->supplierLinkModel->clearPreferredForInventory($clinicId, $inventoryId);
-        $existing = $this->supplierLinkModel->findLink($clinicId, $inventoryId, $supplierId);
-        $saved = $existing
-            ? $this->supplierLinkModel->update((int) $existing['id'], $payload)
-            : $this->supplierLinkModel->insert($payload);
+        if ($link) {
+            // Preserve notes, attribution and the preference itself. Skip unchanged terms entirely.
+            $changed = [];
+            foreach ($terms as $key => $value) {
+                $field = match ($key) {
+                    'currency' => 'supplier_price_currency',
+                    'last_unit_price' => 'supplier_last_unit_price',
+                    default => $key,
+                };
+                $input = $this->request->getPost($field);
+                $original = $this->request->getPost('original_'.$field);
+                if ($input === null || $input === $original || (string) $value === (string) $link[$key]) {
+                    continue;
+                }
+                if ($original !== (string) $link[$key]) {
+                    throw new \DomainException(lang('Inventory.supplierTermsChanged'));
+                }
+                $changed[$key] = $value;
+            }
+            // A new amount cannot be saved in a currency the operator did not see, or vice versa.
+            if ((array_key_exists('last_unit_price', $changed) || isset($changed['currency']))
+                && ($this->request->getPost('original_supplier_last_unit_price') !== (string) $link['last_unit_price']
+                    || $this->request->getPost('original_supplier_price_currency') !== (string) $link['currency'])) {
+                throw new \DomainException(lang('Inventory.supplierTermsChanged'));
+            }
+            if (!$changed) {
+                return;
+            }
+            $saved = $this->supplierLinkModel->where('clinic_id', $clinicId)->where('inventory_id', $inventoryId)
+                ->where('supplier_id', $supplierId)->where('is_preferred', 1)->update((int) $link['id'], $changed);
+        } else {
+            // The initial supplier on a new or previously unassigned item.
+            $saved = $this->supplierLinkModel->insert($terms + [
+                'clinic_id' => $clinicId, 'inventory_id' => $inventoryId, 'supplier_id' => $supplierId,
+                'is_preferred' => 1, 'notes' => trim((string) $this->request->getPost('supplier_link_notes')) ?: null,
+                'created_by' => $createdBy ?: ((int) (session()->get('user_id') ?? 0) ?: null),
+            ]);
+        }
         if (!$saved) {
             throw new \DomainException('Invalid supplier link details. Check SKU, pack label and notes.');
         }

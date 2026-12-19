@@ -38,9 +38,9 @@
 
     toggles.forEach(input => input.addEventListener('change', detailState));
     patient?.addEventListener('change', patientState);
-    form.addEventListener('reset', () => queueMicrotask(() => {
+    form.addEventListener('reset', () => setTimeout(() => {
         previousPatient = patient?.value;
         patientState();
-    }));
+    }, 0));
     patientState();
 })();

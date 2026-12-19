@@ -2,34 +2,6 @@
 
 declare(strict_types=1);
 
-namespace App\Libraries {
-    final class IonAuth
-    {
-        public bool $authenticated = true;
-        public mixed $actor = '42';
-        public function loggedIn(): bool { return $this->authenticated; }
-        public function getUserId(): mixed { return $this->actor; }
-    }
-}
-
-namespace CodeIgniter\Session {
-    interface SessionInterface
-    {
-        public function get(string $key): mixed;
-    }
-}
-
-namespace App\Models {
-    final class ClinicUserModel
-    {
-        public ?array $row = ['id' => '51', 'user_id' => '42', 'clinic_id' => '7', 'role_id' => '19', 'status' => 'active'];
-        public function getMembership(int $actor, int $clinic): ?array
-        {
-            return $this->row;
-        }
-    }
-}
-
 namespace {
     use App\Services\WhatsAppStaffAssistant;
     use App\Services\WhatsAppStaffSession;
@@ -63,13 +35,9 @@ namespace {
     $db = new CodeIgniter\Database\BaseConnection();
     $now = new DateTimeImmutable('2026-12-18T12:00:00Z');
     $number = '009876';
-    $signed = false;
     $owners = [];
     $assistant = new WhatsAppStaffAssistant(new WhatsAppStaffStore($db), $permissions,
         new App\Models\RoleModel(), new App\Services\PlanGuard(), str_repeat('k', 32), $selection,
-        function (array $row) use (&$signed, $number) {
-            return ['signed' => $signed, 'clinic' => 7, 'sender' => $number, 'staffOnly' => true];
-        },
         function () use (&$owners) { return $owners; }, fn () => $now, 60, 300, 10, 5, 3);
     check(!$assistant->begin($number), 'directory required');
     $owners[] = ['actor' => 42, 'clinic' => 7, 'clinicNow' => $now, 'patientMatches' => 0,
@@ -87,9 +55,9 @@ namespace {
     $db->journal[1] = ['id' => 1, 'event_type' => 'message:text', 'provider_event_id' => 'fixture',
         'payload_json' => json_encode(['message' => ['id' => 'fixture', 'from' => $number,
             'type' => 'text', 'text' => ['body' => $proof]]], JSON_THROW_ON_ERROR)];
-    check($assistant->inbound(1) === 'silent', 'unsigned');
-    $signed = true;
-    check($assistant->inbound(1) === 'linked', 'synthetic signed evidence');
+    $payload = json_decode($db->journal[1]['payload_json'], true);
+    check($assistant->inbound(1, 7, $number, false, []) === 'silent', 'mismatched journal');
+    check($assistant->inbound(1, 7, $number, false, $payload) === 'linked', 'synthetic signed evidence');
     $initial = $session->data;
     $row = $members->row;
     $links = $db->links;

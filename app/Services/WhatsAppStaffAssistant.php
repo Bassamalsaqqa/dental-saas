@@ -11,9 +11,8 @@ use DateTimeZone;
 
 /**
  * Isolated candidate. All callbacks are trusted server adapters, never request fields.
- * session() loads verified app selection. route(journal) authenticates signed provenance,
- * resolves a unique clinic and canonical sender, and checks patient overlap.
- * directory(clinic, binary sender digest) returns ALL current owner matches with fresh
+ * session() loads verified app selection. Only the signed webhook calls inbound().
+ * directory(clinic, binary sender digest, signed identifiers) returns current matches with fresh
  * access and clinicNow. Revoke under the binding lock on every directory reassignment.
  * Times are UTC. Policy durations (seconds) come from the caller, not chat.
  */
@@ -26,7 +25,6 @@ final class WhatsAppStaffAssistant
         private readonly PlanGuard $plan,
         private readonly string $key,
         private readonly Closure $session,
-        private readonly Closure $route,
         private readonly Closure $directory,
         private readonly Closure $clock,
         private readonly int $proofLifetime,
@@ -59,15 +57,16 @@ final class WhatsAppStaffAssistant
         return hash_hmac('sha256', 'sender:' . $number, $this->key, true);
     }
 
-    private function access(int $clinic, string $sender, int $actor): ?array
+    private function access(int $clinic, string $sender, int $actor, array $identity = []): ?array
     {
-        $rows = ($this->directory)($clinic, $sender);
+        $rows = ($this->directory)($clinic, $sender, $identity);
         if ($clinic < 1 || $actor < 1 || !is_array($rows) || count($rows) !== 1) {
             return null;
         }
         $row = $rows[0] ?? null;
         if (!is_array($row) || ($row['actor'] ?? null) !== $actor || ($row['clinic'] ?? null) !== $clinic
             || ($row['sender_digest'] ?? null) !== $sender || ($row['patientMatches'] ?? null) !== 0
+            || (isset($row['number']) && $this->senderDigest($row['number']) !== $sender)
             || !(($row['clinicNow'] ?? null) instanceof DateTimeImmutable) || !WhatsAppStaffText::eligible($row)) {
             return null;
         }
@@ -83,11 +82,16 @@ final class WhatsAppStaffAssistant
                 break;
             }
         }
+        $canReport = $this->roles->hasPermission($role, 'finance', 'reports');
+        $reportsEntitled = $this->plan->canAccessFinanceReports($clinic, true);
+        if (!$canView && !($canReport && $reportsEntitled)) {
+            return null;
+        }
         return [
             'appointments.view' => $canView,
             'appointments.create' => $this->roles->hasPermission($role, 'appointments', 'create'),
-            'finance.reports' => $this->roles->hasPermission($role, 'finance', 'reports'),
-            'reportsEntitled' => $this->plan->canAccessFinanceReports($clinic),
+            'finance.reports' => $canReport,
+            'reportsEntitled' => $reportsEntitled,
         ] + $row;
     }
 
@@ -153,30 +157,62 @@ final class WhatsAppStaffAssistant
         });
     }
 
-    /** Called only for a newly accepted signed journal event. Patient opt-out stays independent. */
-    public function inbound(int $event): string
+    /** The patient snapshot can omit ambiguous evidence. Staff must reject it instead. */
+    private static function staffIdentity(array $payload, string $number): ?array
     {
-        return $this->store->atomic(function () use ($event) {
+        $contact = null;
+        foreach ($payload['contacts'] ?? [] as $candidate) {
+            $id = $candidate['wa_id'] ?? null;
+            if (!is_scalar($id) || preg_replace('/\D+/', '', (string) $id) !== $number) {
+                continue;
+            }
+            if ($contact !== null) {
+                return null;
+            }
+            $contact = $candidate;
+        }
+        $identity = [];
+        foreach (['user_id' => 'bsuid', 'parent_user_id' => 'parent_bsuid'] as $source => $field) {
+            foreach ([$payload['message'][$source] ?? null, $contact[$source] ?? null] as $value) {
+                if ($value === null) {
+                    continue;
+                }
+                if (!is_string($value) || trim($value) === ''
+                    || (isset($identity[$field]) && $identity[$field] !== trim($value))) {
+                    return null;
+                }
+                $identity[$field] = trim($value);
+            }
+        }
+        return $identity;
+    }
+
+    /** Bound to WhatsAppWebhook's CLI callback. Never reconstruct a route from a stored message alone. */
+    public function inbound(int $event, int $clinic, string $number, bool $patientMatched, array $payload): string
+    {
+        if (PHP_SAPI !== 'cli' || $event < 1 || $clinic < 1 || !preg_match('/^[0-9]+$/D', $number)) {
+            return 'silent';
+        }
+        return $this->store->inbound(function () use ($event, $clinic, $number, $patientMatched, $payload) {
             $row = $this->store->journal($event);
-            if ($event < 1 || ($row['event_type'] ?? null) !== 'message:text' || (int) $row['id'] !== $event) {
+            if (($row['event_type'] ?? null) !== 'message:text' || (int) $row['id'] !== $event
+                || ($row['processed_at'] ?? null) !== null || json_decode($row['payload_json'], true) !== $payload) {
                 return 'silent';
             }
-            $route = ($this->route)($row);
-            $clinic = $route['clinic'] ?? null;
-            $number = $route['sender'] ?? null;
-            $message = json_decode($row['payload_json'], true)['message'] ?? null;
+            $message = $payload['message'] ?? null;
             $body = $message['text']['body'] ?? null;
-            if (($route['signed'] ?? null) !== true || !is_int($clinic) || $clinic < 1
-                || !is_string($number) || !preg_match('/^[0-9]+$/D', $number)
-                || ($message['type'] ?? null) !== 'text' || !is_string($body)) {
+            if (($message['type'] ?? null) !== 'text' || !is_string($body)) {
                 return 'silent';
             }
             $id = $message['id'] ?? null;
-            if (($message['from'] ?? null) !== $number
-                || !is_string($id) || trim($id) === '' || trim($id) !== $id || $id !== $row['provider_event_id']) {
+            $from = $message['from'] ?? null;
+            if (($id !== null && $id !== '' && $id !== $row['provider_event_id'])
+                || ($from !== null && (!is_scalar($from) || preg_replace('/\D+/', '', (string) $from) !== $number))) {
                 return 'silent';
             }
             $sender = $this->senderDigest($number);
+            // Honor the webhook's canonical STOP address even for a contact-only
+            // withdrawal or fallback journal ID. Neither can authorize a command.
             if (WhatsAppStaffText::isOptOut($body)) {
                 $link = $this->store->link($clinic, $sender);
                 if (($link['state'] ?? null) !== 'suppressed') {
@@ -184,7 +220,9 @@ final class WhatsAppStaffAssistant
                 }
                 return 'opt_out';
             }
-            if (($route['staffOnly'] ?? null) !== true) {
+            if ($patientMatched || $from !== $number
+                || !is_string($id) || trim($id) === '' || trim($id) !== $id
+                || ($identity = self::staffIdentity($payload, $number)) === null) {
                 return 'silent';
             }
             $digest = hash('sha256', $id, true);
@@ -197,7 +235,7 @@ final class WhatsAppStaffAssistant
                 return 'silent';
             }
             $actor = (int) $link['user_id'];
-            $access = $this->access($clinic, $sender, $actor);
+            $access = $this->access($clinic, $sender, $actor, $identity);
             if (!$access) {
                 if ($link['state'] === 'pending') {
                     $this->change($clinic, $sender, $link, 'revoked', $actor);
@@ -217,7 +255,8 @@ final class WhatsAppStaffAssistant
             if (!$parsed || str_starts_with(trim($body), 'LINK-') || !self::reply($parsed, $access)) {
                 return 'silent';
             }
-            $this->store->enqueue($parsed + [
+            $this->store->enqueue([
+                'intent' => self::storedIntent($parsed), 'locale' => $parsed['locale'],
                 'event_id' => $event, 'message_digest' => $digest, 'clinic_id' => $clinic, 'sender_digest' => $sender,
                 'user_id' => $actor, 'link_revision' => $link['revision'], 'target_date' => self::target($parsed, $access),
                 'created_at' => self::stamp($now), 'available_at' => self::stamp($now),
@@ -227,9 +266,16 @@ final class WhatsAppStaffAssistant
         });
     }
 
-    private static function target(array $job, array $access): ?string
+    // The staged enum has one dated finance category. The original signed journal
+    // retains the exact request. Keep the provider ID digest solely for replay.
+    private static function storedIntent(array $parsed): string
     {
-        return match ($job['intent']) {
+        return $parsed['intent'] === 'received' ? 'cash' : $parsed['intent'];
+    }
+
+    private static function target(array $parsed, array $access): ?string
+    {
+        return match (self::storedIntent($parsed)) {
             'schedule', 'cash' => $access['clinicNow']->format('Y-m-d'),
             'slots' => $access['clinicNow']->modify('+1 day')->format('Y-m-d'),
             default => null,
@@ -242,17 +288,81 @@ final class WhatsAppStaffAssistant
         return in_array($reply['status'], ['handoff', 'help', 'clarify', 'unsupported'], true) ? $reply : null;
     }
 
-    private function refresh(array $job): ?array
+    private function refresh(array $job, ?string $claimedText = null): ?array
     {
         $clinic = (int) $job['clinic_id'];
         $actor = (int) $job['user_id'];
+        // Only a previously admitted command may use its original journal for
+        // revalidation. Never copy the address or provider identities into a job.
+        $row = $this->store->journal((int) $job['event_id']);
+        $payload = json_decode($row['payload_json'] ?? '', true);
+        $message = $payload['message'] ?? null;
+        $number = $message['from'] ?? null;
+        $id = $message['id'] ?? null;
+        $body = $message['text']['body'] ?? null;
+        if (($row['event_type'] ?? null) !== 'message:text' || ($message['type'] ?? null) !== 'text'
+            || !is_string($id) || $id !== $row['provider_event_id'] || hash('sha256', $id, true) !== $job['message_digest']
+            || !is_string($number) || !preg_match('/^[0-9]+$/D', $number) || $this->senderDigest($number) !== $job['sender_digest']
+            || ($identity = self::staffIdentity($payload, $number)) === null
+            || !is_string($body) || !($parsed = WhatsAppStaffText::parse($body))
+            || self::storedIntent($parsed) !== $job['intent'] || $parsed['locale'] !== $job['locale']) {
+            return null;
+        }
         $link = $this->store->link($clinic, $job['sender_digest']);
         if (($link['state'] ?? null) !== 'linked' || (int) $link['user_id'] !== $actor
             || (int) $link['revision'] !== (int) $job['link_revision']) {
             return null;
         }
-        $access = $this->access($clinic, $job['sender_digest'], $actor);
-        return $access && self::target($job, $access) === $job['target_date'] ? self::reply($job, $access) : null;
+        $access = $this->access($clinic, $job['sender_digest'], $actor, $identity);
+        if (!$access || self::target($parsed, $access) !== $job['target_date']) {
+            return null;
+        }
+        $reply = self::reply($parsed, $access);
+        if (!$reply || ($claimedText !== null && $reply['text'] !== $claimedText)) {
+            return null;
+        }
+        // Keep amounts and appointment counts out of the notification and the webhook.
+        if ($claimedText !== null && isset($reply['path'])) {
+            if (isset($access['dailySummary']) && in_array($parsed['intent'], ['schedule', 'received', 'cash'], true)) {
+                $reply['summary'] = ($access['dailySummary'])($parsed['intent'], $parsed['locale']);
+            }
+            $access['clinicNow'] = $this->now()->setTimezone($access['clinicNow']->getTimezone());
+            if (self::target($parsed, $access) !== $job['target_date']) {
+                return null;
+            }
+        }
+        return $reply;
+    }
+
+    /**
+     * CLI recording driver only. DispatchService owns attempts and receipts.
+     * Keep the binding locked through the local recording. No address, provider
+     * client or network operation belongs in this callback.
+     */
+    public function recordReply(int $clinic, int $notification, int $event, string $dispatcher, Closure $record): bool
+    {
+        if (PHP_SAPI !== 'cli' || $clinic < 1 || $notification < 1 || $event < 1 || $dispatcher === '') {
+            return false;
+        }
+        return $this->store->atomic(function () use ($clinic, $notification, $event, $dispatcher, $record) {
+            $job = $this->store->job($event);
+            if (($job['status'] ?? null) !== 'completed' || (int) $job['clinic_id'] !== $clinic
+                || (int) $job['notification_id'] !== $notification) {
+                return false;
+            }
+            // Wait for the ledger locks before establishing a read snapshot for
+            // current ownership, authority, clinic date and the allowed text.
+            $text = $this->store->claimedText($job, $dispatcher);
+            $reply = $text === null ? null : $this->refresh($job, $text);
+            if (!$reply || $job['expires_at'] <= self::stamp($this->now())) {
+                return false;
+            }
+            return $record([
+                'clinic_id' => $clinic, 'user_id' => (int) $job['user_id'], 'sender_digest' => $job['sender_digest'],
+                'text' => isset($reply['summary']) ? $reply['summary'] . "\n" . $text : $text,
+                'open_event' => isset($reply['path']) ? $event : null,
+            ]) === true;
+        });
     }
 
     /** Revalidate the selected app actor before resolving a completed shortcut. */
@@ -276,13 +386,27 @@ final class WhatsAppStaffAssistant
         return $status;
     }
 
-    public function claim(int $event): ?string
+    /** One isolated worker tick. The webhook never has to retain or forward a job ID. */
+    public function workNext(int $clinic): ?array
     {
-        return $this->store->atomic(function () use ($event) {
+        if (PHP_SAPI !== 'cli' || $clinic < 1) {
+            throw new \InvalidArgumentException('An isolated worker and clinic are required');
+        }
+        $event = $this->store->nextDue($clinic, self::stamp($this->now()));
+        if (!$event || !($token = $this->claim($event, $clinic))) {
+            return null;
+        }
+        return ['event_id' => $event, 'status' => $this->process($event, $token, $this->store->queueReply(...))];
+    }
+
+    public function claim(int $event, ?int $clinic = null): ?string
+    {
+        return $this->store->atomic(function () use ($event, $clinic) {
             $job = $this->store->job($event);
             $now = $this->now();
             $stamp = self::stamp($now);
-            if (!$job || !in_array($job['status'], ['queued', 'processing'], true)
+            if (!$job || ($clinic !== null && (int) $job['clinic_id'] !== $clinic)
+                || !in_array($job['status'], ['queued', 'processing'], true)
                 || ($job['claim_until'] ?? $job['available_at']) > $stamp) {
                 return null;
             }

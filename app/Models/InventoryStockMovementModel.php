@@ -69,9 +69,9 @@ class InventoryStockMovementModel extends TenantAwareModel
 
     public function getRecentByInventory(int $clinicId, int $inventoryId, int $limit = 50): array
     {
-        return $this->select('inventory_stock_movements.*, users.first_name as actor_first_name, users.last_name as actor_last_name, inventory_batches.lot_number as batch_lot_number, inventory_batches.expiry_date as batch_expiry_date')
+        return $this->select('inventory_stock_movements.*, users.first_name as actor_first_name, users.last_name as actor_last_name, inventory_batches.id as linked_batch_id, inventory_batches.lot_number as batch_lot_number, inventory_batches.expiry_date as batch_expiry_date')
             ->join('users', 'users.id = inventory_stock_movements.created_by', 'left')
-            ->join('inventory_batches', 'inventory_batches.id = inventory_stock_movements.batch_id AND inventory_batches.clinic_id = inventory_stock_movements.clinic_id', 'left')
+            ->join('inventory_batches', 'inventory_batches.id = inventory_stock_movements.batch_id AND inventory_batches.clinic_id = inventory_stock_movements.clinic_id AND inventory_batches.inventory_id = inventory_stock_movements.inventory_id', 'left')
             ->where('inventory_stock_movements.clinic_id', $clinicId)
             ->where('inventory_stock_movements.inventory_id', $inventoryId)
             ->orderBy('inventory_stock_movements.created_at', 'DESC')
@@ -101,7 +101,7 @@ class InventoryStockMovementModel extends TenantAwareModel
         $builder = $this->select('inventory_stock_movements.*, inventory.item_name, inventory.category, inventory.unit, users.first_name as actor_first_name, users.last_name as actor_last_name, inventory_batches.lot_number as batch_lot_number, inventory_batches.expiry_date as batch_expiry_date')
             ->join('inventory', 'inventory.id = inventory_stock_movements.inventory_id AND inventory.clinic_id = inventory_stock_movements.clinic_id', 'left')
             ->join('users', 'users.id = inventory_stock_movements.created_by', 'left')
-            ->join('inventory_batches', 'inventory_batches.id = inventory_stock_movements.batch_id AND inventory_batches.clinic_id = inventory_stock_movements.clinic_id', 'left')
+            ->join('inventory_batches', 'inventory_batches.id = inventory_stock_movements.batch_id AND inventory_batches.clinic_id = inventory_stock_movements.clinic_id AND inventory_batches.inventory_id = inventory_stock_movements.inventory_id', 'left')
             ->where('inventory_stock_movements.clinic_id', $clinicId);
 
         if (!empty($filters['movement_type'])) {

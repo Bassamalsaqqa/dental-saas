@@ -19,7 +19,13 @@ namespace {
         protected function getClinicIdOrError() { return [7, null]; }
         public function getGet($key) { return null; }
         public function setJSON($data) { return $data; }
-        public function countSearchPatientsByClinic(...$args) { return 3; }
+        public function select($fields) {
+            if ($fields !== 'id, patient_id, first_name, last_name, phone') throw new RuntimeException('Picker fields changed');
+            return $this;
+        }
+        public function countSearchPatientsByClinic(...$args) {
+            throw new RuntimeException('Short first page already has the exact count');
+        }
         public function searchPatientsByClinic(...$args) {
             if ($args !== [7, null, 20, 0]) throw new RuntimeException('Search scope changed');
             $common = ['first_name'=>'اختبار', 'last_name'=>'Test', 'phone'=>'+970 000-0123', 'email'=>'hidden@example.invalid'];

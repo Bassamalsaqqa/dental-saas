@@ -4,6 +4,9 @@ declare(strict_types=1);
 use App\Services\AppointmentEffectiveSchedule;
 use App\Services\ClinicWorkflowFormatter;
 use App\Services\DispatchService;
+use App\Services\NotificationDrivers\WhatsAppDriver;
+use App\Services\WhatsAppStaffAssistant;
+use App\Services\WhatsAppStaffStore;
 use App\Services\WhatsAppWorkflowService;
 use CodeIgniter\Test\CIUnitTestCase;
 
@@ -51,6 +54,7 @@ final class OfflineRegistry
 final class OfflinePlatformSender
 {
     public function webhookSenderId(): ?string { return null; }
+    public function getSecret(string $key): ?string { return $key === 'wa_app_secret' ? 'offline-test-only' : null; }
 }
 
 final class OfflineChannel
@@ -196,6 +200,35 @@ final class OfflineDispatchSql extends CIUnitTestCase
         }
     }
 
+    /** Signed, in-process requests only. The canonical controller owns attribution, journal and replay. */
+    private static function signedStaffEvent(array $input, WhatsAppStaffStore $store, Closure $receive,
+        bool $tamper = false, bool $interrupted = false): array
+    {
+        $value = ['metadata' => ['phone_number_id' => 'offline-channel']] + $input;
+        $body = json_encode(['entry' => [['changes' => [['field' => 'messages', 'value' => $value]]]]], JSON_THROW_ON_ERROR);
+        $config = config('App');
+        $request = new CodeIgniter\HTTP\IncomingRequest($config, new CodeIgniter\HTTP\SiteURI($config),
+            $body, new CodeIgniter\HTTP\UserAgent());
+        $request->setHeader('X-Hub-Signature-256',
+            'sha256=' . hash_hmac('sha256', $body . ($tamper ? ' ' : ''), 'offline-test-only'));
+        $webhook = new App\Controllers\Webhooks\WhatsAppWebhook($receive, $store);
+        (new ReflectionProperty($webhook, 'request'))->setValue($webhook, $request);
+        (new ReflectionProperty($webhook, 'response'))->setValue($webhook, new CodeIgniter\HTTP\Response($config));
+        $response = $webhook->events();
+        self::assertSame($tamper ? 403 : ($interrupted ? 503 : 200), $response->getStatusCode());
+        $json = json_decode($response->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        if ($interrupted) {
+            self::assertSame(['error' => 'WEBHOOK_JOURNAL_UNAVAILABLE'], $json);
+            return [];
+        }
+        if ($tamper) {
+            self::assertSame(['error' => 'INVALID_SIGNATURE'], $json);
+            return [];
+        }
+        self::assertSame(0, $json['summary']['errors']);
+        return $json['summary'];
+    }
+
     private static function checkStaffWorker($db, Closure $usage, Closure $limit): void
     {
         // Only these two connection-local fixtures. Never install a staged migration.
@@ -209,9 +242,11 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $roles = new App\Models\RoleModel($db);
         $permission = (int) $db->table('permissions')->where(['module' => 'appointments', 'action' => 'view'])->get()->getRow('id');
         self::assertGreaterThan(0, $permission);
+        $number = '0000009876';
+        $password = bin2hex(random_bytes(24));
         self::assertTrue($db->table('users')->insert([
             'email' => 'staff_fixture@example.test', 'username' => 'staff_fixture', 'first_name' => 'Staff',
-            'last_name' => 'Fixture', 'password' => password_hash(bin2hex(random_bytes(32)), PASSWORD_DEFAULT),
+            'last_name' => 'Fixture', 'phone' => '+' . $number, 'password' => password_hash($password, PASSWORD_DEFAULT),
             'ip_address' => '127.0.0.1', 'active' => 1, 'created_on' => time(),
         ]));
         $staff = (int) $db->insertID();
@@ -220,27 +255,135 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $role = (int) $db->insertID();
         self::assertTrue($db->table('role_permissions')->insert(['role_id' => $role, 'permission_id' => $permission, 'granted' => 1]));
         self::assertTrue($db->table('clinic_users')->insert(['clinic_id' => 1, 'user_id' => $staff, 'role_id' => $role, 'status' => 'active']));
+        $membership = (int) $db->insertID();
         self::assertSame($role, $permissions->getTenantRoleId($staff, 1));
-        $store = new App\Services\WhatsAppStaffStore($db);
-        $number = '009876';
-        $now = new DateTimeImmutable('2026-12-18T11:00:00Z');
-        $worker = new App\Services\WhatsAppStaffAssistant($store, $permissions, $roles, new App\Services\PlanGuard($db),
-            random_bytes(32), fn() => ['verified' => true, 'actor' => $staff, 'clinic' => 1],
-            fn() => ['signed' => true, 'clinic' => 1, 'sender' => $number, 'staffOnly' => true],
-            fn($clinic, $digest) => [['actor' => $staff, 'clinic' => 1, 'sender_digest' => $digest,
-                'clinicNow' => $now, 'patientMatches' => 0, 'uniqueStaff' => true, 'clinicSelected' => true,
-                'activeMember' => true, 'entitled' => true, 'enabled' => true, 'canReceive' => true]],
-            static function () use (&$now) { return $now; }, 60, 300, 10, 5, 3);
-        $record = static function (string $body) use ($db, $number): int {
-            $id = 'fixture-' . bin2hex(random_bytes(8));
-            self::assertTrue($db->table('whatsapp_delivery_events')->insert([
-                'provider_event_id' => $id, 'event_type' => 'message:text',
-                'payload_json' => json_encode(['message' => ['from' => $number, 'id' => $id, 'type' => 'text',
-                    'text' => ['body' => $body]]], JSON_THROW_ON_ERROR),
-            ]));
-            return (int) $db->insertID();
+        $auth = new App\Libraries\IonAuth();
+        $session = new App\Services\WhatsAppStaffSession($auth, session(), new App\Models\ClinicUserModel($db), $permissions);
+        session()->set(['active_clinic_id' => 1, 'global_mode' => false,
+            'active_clinic_membership_id' => $membership, 'active_clinic_role_id' => $role]);
+        self::assertNull($session->confirm(1)());
+        self::assertTrue($auth->login('staff_fixture@example.test', $password));
+        self::assertSame($staff, (int) $auth->getUserId());
+        self::assertNull($session->confirm(2)());
+
+        $store = new WhatsAppStaffStore($db);
+        $now = ClinicWorkflowFormatter::forClinic($db, 1)->instant('2026-12-18', '00:05');
+        $clock = static function () use (&$now) { return $now; };
+        $roster = [];
+        $directory = new App\Services\WhatsAppStaffDirectory($db,
+            static function ($digest) use (&$roster) { return $roster[$digest] ?? []; }, $clock);
+        $key = random_bytes(32);
+        $restart = static fn() => new WhatsAppStaffAssistant($store, $permissions, $roles, new App\Services\PlanGuard($db),
+            $key, $session->confirm(1), $directory->lookup(...), $clock, 60, 300, 10, 5, 3);
+        $worker = $restart();
+        self::assertNull($worker->begin($number), 'An account phone is not consent');
+        $digest = $worker->senderDigest($number);
+        $roster[$digest][] = ['actor' => $staff, 'clinic' => 1, 'sender_digest' => $digest,
+            'number' => $number, 'entitled' => true, 'enabled' => true, 'canReceive' => true];
+        $roster[$digest][] = ['clinic' => 2, 'actor' => $staff + 1] + $roster[$digest][0];
+        self::assertNull($worker->begin($number), 'Another approved owner vetoes enrollment across clinics');
+        $roster[$digest][1]['actor'] = $staff;
+        session()->set('active_clinic_id', 2);
+        self::assertNull($worker->begin($number));
+        session()->set('active_clinic_id', 1);
+
+        $record = static function (string $body, string $expected = 'queued', ?string $from = null,
+            ?string $id = null, bool $tamper = false, array $identifiers = [], array $contacts = [])
+            use (&$worker, $store, $number): int {
+            $message = ['id' => $id ?? 'fixture-' . bin2hex(random_bytes(8)), 'type' => 'text',
+                'from' => $from ?? $number, 'text' => ['body' => $body]] + $identifiers;
+            $accepted = [];
+            $summary = self::signedStaffEvent(['messages' => [$message], 'contacts' => $contacts], $store,
+                static function ($event, ...$args) use ($worker, &$accepted) {
+                    $accepted[$event] = $worker->inbound($event, ...$args);
+                }, $tamper);
+            if ($tamper || $expected === 'duplicate') {
+                self::assertSame([], $accepted);
+                if (!$tamper) self::assertSame(1, $summary['duplicates']);
+                return 0;
+            }
+            self::assertSame(1, $summary['journaled']);
+            self::assertSame([$expected], array_values($accepted));
+            return array_key_first($accepted);
         };
-        self::assertSame('linked', $worker->inbound($record($worker->begin($number))));
+        $proof = $worker->begin($number);
+        self::assertIsString($proof);
+        $record($proof, tamper: true);
+        $record($proof, 'silent', '0000009877');
+        $record($proof, 'linked', id: 'offline-staff-proof');
+        $record($proof, 'duplicate', id: 'offline-staff-proof');
+        $record($proof, 'silent');
+        $record('cash today', 'silent');
+        $record('تحصيلات اليوم', 'silent');
+        $record('open slots tomorrow', 'silent');
+        $record('افتح جدول بكرا', 'silent');
+        $roster[$digest][1]['actor'] = $staff + 1;
+        $record('help', 'silent');
+        $roster[$digest][1]['actor'] = $staff;
+        // A command fails before a patient identifies their new number and withdraws.
+        self::assertTrue($db->table('patients')->insert([
+            'clinic_id' => 1, 'patient_id' => 'OfflineBatch', 'first_name' => 'Synthetic', 'last_name' => 'Batch',
+            'gender' => 'other', 'status' => 'active', 'phone' => '+0000009860', 'created_by' => $staff,
+        ]));
+        $patient = (int) $db->insertID();
+        self::assertTrue($db->table('patient_whatsapp')->insert([
+            'clinic_id' => 1, 'patient_id' => $patient, 'wa_number' => '0000009860', 'bsuid' => 'batch-patient',
+        ]));
+        $batch = ['messages' => [
+            ['id' => 'offline-worker-help', 'type' => 'text', 'from' => $number, 'text' => ['body' => 'help']],
+            ['id' => 'offline-updated-number', 'type' => 'text', 'from' => '0000009861', 'user_id' => 'batch-patient', 'text' => ['body' => 'hello']],
+            ['id' => 'offline-later-stop', 'from' => '0000009861', 'type' => 'text', 'text' => ['body' => 'STOP']],
+        ]];
+        $accepted = [];
+        $receive = static function ($event, ...$args) use (&$worker, &$accepted) {
+            $accepted[$event] = $worker->inbound($event, ...$args);
+            if ($accepted[$event] === 'queued' && count($accepted) === 1) {
+                throw new RuntimeException('Synthetic interruption after acceptance');
+            }
+        };
+        self::signedStaffEvent($batch, $store, $receive, interrupted: true);
+        self::assertSame(['queued', 'silent', 'opt_out'], array_values($accepted));
+        $lost = array_key_first($accepted);
+        self::assertSame(0, $db->transDepth);
+        self::assertSame(0, $db->table('whatsapp_delivery_events')->where('id', $lost)->countAllResults());
+        self::assertSame(0, $db->table('whatsapp_staff_commands')->where('event_id', $lost)->countAllResults());
+        self::assertSame(1, $db->table('whatsapp_optouts')->where([
+            'clinic_id' => 1, 'patient_id' => $patient, 'wa_number' => '0000009861',
+        ])->countAllResults(), 'A later STOP stays patient-linked despite the interruption');
+        $worker = $restart();
+        self::signedStaffEvent($batch, $store, $receive, tamper: true);
+        $retry = self::signedStaffEvent($batch, $store, $receive);
+        self::assertSame([1, 2], [$retry['journaled'], $retry['duplicates']]);
+        self::assertSame(['queued', 'silent', 'opt_out', 'queued'], array_values($accepted));
+        $help = array_key_last($accepted);
+        $record('hello', 'silent', '0000009862', identifiers: ['user_id' => 'batch-patient']);
+        self::assertSame('0000009862', $db->table('patient_whatsapp')->where('patient_id', $patient)->get()->getRow('wa_number'));
+        self::assertTrue((new App\Models\WhatsAppOptoutModel($db))->blocksRecipient(1, $patient, ['wa_number' => '0000009862']));
+        $worker = $restart();
+        self::assertNull($worker->workNext(2));
+        self::assertSame(['event_id' => $help, 'status' => 'completed'], $worker->workNext(1));
+        $record('help', 'duplicate', id: 'offline-worker-help');
+        self::assertNull($worker->workNext(1));
+        self::assertSame(1, $db->table('whatsapp_staff_commands')->countAllResults());
+        self::assertSame(1, $db->table('whatsapp_delivery_events')->where('provider_event_id', 'offline-worker-help')
+            ->where('processed_at IS NOT NULL')->countAllResults());
+        foreach (['bsuid' => 'user_id', 'parent_bsuid' => 'parent_user_id'] as $field => $source) {
+            $value = 'offline-' . $field;
+            $ids = $field === 'bsuid' ? [$source => $value] : [];
+            $contacts = $ids ? [] : [['wa_id' => '+' . $number, $source => $value]];
+            $pending = $record('help', identifiers: $ids, contacts: $contacts);
+            $record('STOP', 'opt_out', '0000009877', identifiers: [$source => $value]);
+            self::assertSame(1, $db->table('whatsapp_optouts')->where([
+                'clinic_id' => 1, 'wa_number' => '0000009877', $field => $value,
+            ])->countAllResults());
+            $record('help', 'silent', identifiers: $ids, contacts: $contacts);
+            self::assertNull($restart()->claim($pending));
+            $job = $db->table('whatsapp_staff_commands')->where('event_id', $pending)->get()->getRowArray();
+            self::assertSame('cancelled', $job['status']);
+            self::assertStringNotContainsString($value, serialize($job));
+        }
+        $menu = (int) $db->table('whatsapp_staff_commands')->where('event_id', $help)->get()->getRow('notification_id');
+        $queued = [];
         $snapshot = static fn() => [(int) $usage(1)[0]['metric_value'], $db->table('notifications')->countAllResults(), RecordingTransport::$calls];
         $before = $snapshot();
         // Another connection uses the last slot after authorization established a read snapshot.
@@ -253,7 +396,6 @@ final class OfflineDispatchSql extends CIUnitTestCase
                 self::assertTrue($db->query("SET SESSION innodb_snapshot_isolation = $strict"));
                 $limit($before[0] + 1);
                 $event = $record('مواعيد اليوم');
-                self::assertSame('queued', $worker->inbound($event));
                 $token = $worker->claim($event);
                 self::assertNotNull($token);
                 try {
@@ -288,8 +430,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
             $ambient = in_array($scenario, ['blocked', 'expired'], true) ? null : 2;
             if ($ambient === null) session()->remove('active_clinic_id');
             else session()->set('active_clinic_id', $ambient);
-            $event = $record('مواعيد اليوم');
-            self::assertSame('queued', $worker->inbound($event));
+            $event = $record($scenario === 'pending' ? 'schedule today' : 'مواعيد اليوم', id: 'offline-' . $scenario);
             $token = $worker->claim($event);
             self::assertNotNull($token);
             OfflineChannel::$disabledClinic = $scenario === 'blocked' ? 1 : null;
@@ -356,13 +497,313 @@ final class OfflineDispatchSql extends CIUnitTestCase
             $row = $db->table('notifications')->where(['id' => $job['notification_id'], 'clinic_id' => 1,
                 'recipient_type' => 'user', 'recipient_id' => $staff, 'status' => 'pending'])->get()->getRowArray();
             self::assertSame($event, json_decode($row['payload_json'], true)['staff_command_event']);
+            self::assertNull($worker->open($event), 'An unrelated ambient clinic cannot open a shortcut');
+            session()->set('active_clinic_id', 1);
             self::assertSame('/appointment?date=2026-12-18', $worker->open($event));
-            self::assertSame('silent', $worker->inbound($event));
+            $record('help', 'duplicate', id: 'offline-' . $scenario);
+            $queued[$event] = $row;
             self::assertSame('stale', $worker->process($event, $token, $store->queueReply(...)));
             self::assertSame([$before[0]+1, $before[1]+1, $before[2]], $snapshot());
             $before = $snapshot();
         }
         session()->set('active_clinic_id', 1);
+        self::checkStaffDelivery($db, $worker, $store, $queued, $menu, $record, $number, $staff, $role, $permission);
+        self::assertNull($restart()->begin($number), 'Suppression survives a new worker');
+    }
+
+    private static function checkStaffDelivery($db, WhatsAppStaffAssistant $worker, WhatsAppStaffStore $store,
+        array $queued, int $menu, Closure $record, string $number, int $staff, int $role, int $permission): void
+    {
+        self::assertCount(2, $queued);
+        $patientCalls = RecordingTransport::$calls;
+        $ordinary = new WhatsAppDriver();
+        $driver = new class($worker) extends WhatsAppDriver {
+            public array $recordings = [];
+            public function __construct(private WhatsAppStaffAssistant $worker) {}
+            public function send(array $notification, int $clinicId, array $context = []): array
+            {
+                $id = (int) $notification['id'];
+                $event = json_decode($notification['payload_json'], true)['staff_command_event'] ?? null;
+                if (($context['config']['offline'] ?? false) === true && is_int($event)
+                    && $this->worker->recordReply($clinicId, $id, $event, 'offline-staff', function ($reply) use ($id) {
+                        $this->recordings[] = [$id, $reply];
+                        return true;
+                    })) {
+                    return ['notification_status' => 'sent', 'attempt_status' => 'sent',
+                        'provider_message_id' => 'offline-reply-' . $id];
+                }
+                return ['notification_status' => 'blocked', 'attempt_status' => 'failed_permanent',
+                    'failure_reason' => 'STAFF_REPLY_REFUSED'];
+            }
+        };
+        $dispatcher = new class($driver) extends DispatchService {
+            public function __construct(WhatsAppDriver $driver)
+            {
+                parent::__construct();
+                $this->whatsAppDriver = $driver;
+            }
+        };
+        $dispatch = static function (int $id, bool $allowed) use ($db, $dispatcher, $driver, $store) {
+            $before = count($driver->recordings);
+            $run = static fn() => $dispatcher->dispatchWhatsAppNotification(1, $id, 'offline-staff');
+            $summary = $run();
+            $sent = hrtime(true);
+            self::assertSame(1, $summary['attempts_created']);
+            self::assertSame(1, $summary[$allowed ? 'sent' : 'blocked']);
+            if ($allowed) {
+                $receipt = ['statuses' => [['id' => 'offline-reply-' . $id, 'status' => 'delivered']]];
+                $never = static fn() => throw new LogicException('Receipt routed as a command');
+                self::assertSame(1, self::signedStaffEvent($receipt, $store, $never)['status_updates']);
+                $delivered = hrtime(true);
+                self::assertSame(1, self::signedStaffEvent($receipt, $store, $never)['duplicates']);
+            }
+            self::assertSame(0, $run()['processed'], 'Repeated dispatch is inert');
+            self::assertCount($before + (int) $allowed, $driver->recordings);
+            $row = $db->table('notifications')->where(['id' => $id, 'clinic_id' => 1])->get()->getRowArray();
+            self::assertSame($allowed ? 'delivered' : 'blocked', $row['status']);
+            $attempts = $db->table('notification_attempts')->where(['notification_id' => $id, 'clinic_id' => 1])
+                ->get()->getResultArray();
+            self::assertCount(1, $attempts);
+            self::assertSame($allowed ? 'delivered' : 'failed_permanent', $attempts[0]['status']);
+            self::assertSame($allowed ? 'offline-reply-' . $id : null, $attempts[0]['provider_message_id']);
+            return $allowed ? [$sent, $delivered] : null;
+        };
+        // These appointments arrive after enqueue. Only the effective clinic day at delivery counts.
+        $patient = (int) $db->table('patients')->where(['clinic_id'=>1, 'patient_id'=>'OfflineQA'])->get()->getRow('id');
+        self::assertGreaterThan(0, $patient);
+        foreach (['scheduled', 'cancelled', 'no_show', 'completed', 'moved', 'removed', 'tomorrow'] as $index => $slot) {
+            $schedule = ['appointment_date'=>$slot === 'tomorrow' ? '2026-12-19' : '2026-12-18',
+                'appointment_time'=>(10 + $index) . ':05:00', 'duration'=>30];
+            self::assertTrue($db->table('appointments')->insert([
+                'clinic_id'=>1, 'patient_id'=>$patient, 'appointment_id'=>'Staff-' . $slot,
+                'status'=>in_array($slot, ['cancelled', 'no_show', 'completed'], true) ? $slot : 'scheduled',
+                'appointment_type'=>'consultation',
+                'deleted_at'=>$slot === 'removed' ? '2026-12-18 10:00:00' : null,
+            ] + $schedule));
+            if ($slot === 'moved') {
+                $id = (int) $db->insertID();
+                $formatter = ClinicWorkflowFormatter::forClinic($db, 1);
+                $start = $formatter->instant('2026-12-19', $schedule['appointment_time'])->getTimestamp();
+                $key = bin2hex(random_bytes(16));
+                self::assertTrue($db->table(AppointmentEffectiveSchedule::TABLE)->insert([
+                    'clinic_id'=>1, 'appointment_id'=>$id, 'actor_user_id'=>$staff, 'revision'=>1, 'previous_revision'=>0,
+                    'request_key'=>$key, 'request_fingerprint'=>hash('sha256', $key), 'reason'=>'Synthetic day change',
+                    'recorded_at'=>'2026-12-17 12:00:00', 'prior_schedule'=>json_encode($schedule, JSON_THROW_ON_ERROR),
+                    'appointment_date'=>'2026-12-19', 'timezone'=>$formatter->timezone->getName(),
+                    'start_utc'=>gmdate('Y-m-d H:i:s', $start), 'end_utc'=>gmdate('Y-m-d H:i:s', $start + 1800),
+                ] + $schedule));
+            }
+        }
+        $headlines = [
+            'All bookings today (2026-12-18) · 4 including completed visits, cancellations and no-shows.',
+            'عدد مواعيد اليوم (2026-12-18) بكل الحالات هو 4. بنحسب كمان المواعيد اللي خلصت والملغيّة وحالات عدم الحضور.',
+        ];
+        foreach ($queued as $event => $row) {
+            $result = $ordinary->send($row, 1, ['config' => ['offline' => true]]);
+            self::assertSame('USER_WHATSAPP_NOT_CONFIGURED', $result['failure_reason']);
+            $dispatch((int) $row['id'], true);
+            [$id, $reply] = end($driver->recordings);
+            self::assertSame((int) $row['id'], $id);
+            self::assertSame([1, $staff, $event], [$reply['clinic_id'], $reply['user_id'], $reply['open_event']]);
+            self::assertSame($worker->senderDigest($number), $reply['sender_digest']);
+            $headline = $headlines[(int) ($event === array_key_first($queued))];
+            self::assertSame($headline . "\n" . json_decode($row['payload_json'], true)['text'], $reply['text']);
+            self::assertSame('/appointment?date=2026-12-18', $worker->open($reply['open_event']));
+        }
+        self::assertStringContainsString('مواعيد اليوم', $driver->recordings[0][1]['text']);
+        self::assertStringContainsString('today’s schedule', $driver->recordings[1][1]['text']);
+
+        $prepare = static function (string $text = 'schedule today') use ($record, $store, $worker, $db): int {
+            $event = $record($text);
+            self::assertSame('completed', $worker->process($event, $worker->claim($event), $store->queueReply(...)));
+            return (int) $db->table('whatsapp_staff_commands')->where('event_id', $event)->get()->getRow('notification_id');
+        };
+        $dispatch($menu, true);
+        self::assertSame("Send one of these requests\nSchedule today", $driver->recordings[2][1]['text']);
+        self::assertNull($driver->recordings[2][1]['open_event']);
+        $grant = static fn(int $value) => $db->table('role_permissions')
+            ->where(['role_id' => $role, 'permission_id' => $permission])->update(['granted' => $value]);
+        $pending = $prepare();
+        self::assertTrue($grant(0));
+        $record('schedule today', 'silent');
+        $dispatch($pending, false);
+        self::assertTrue($grant(1));
+
+        self::checkDailyInflow($db, $driver, $worker, $record, $prepare, $dispatch, $role, $staff);
+        // Claim the measured command directly. Earlier fault scenarios have their own retry queue.
+        $samples = [];
+        self::assertCount(12, $driver->recordings);
+        for ($i = 0; $i < 30; $i++) {
+            $start = hrtime(true);
+            $event = $record($i % 2 ? 'جدول اليوم' : 'schedule today');
+            $accepted = hrtime(true);
+            self::assertSame('completed', $worker->process($event, $worker->claim($event), $store->queueReply(...)));
+            $queuedAt = hrtime(true);
+            $id = (int) $db->table('whatsapp_staff_commands')->where('event_id', $event)->get()->getRow('notification_id');
+            [$sent, $delivered] = $dispatch($id, true);
+            [, $reply] = end($driver->recordings);
+            self::assertSame($event, $reply['open_event']);
+            self::assertStringStartsWith($headlines[$i % 2], $reply['text']);
+            $samples['ack'][] = $accepted - $start;
+            $samples['worker'][] = $queuedAt - $accepted;
+            $samples['dispatch'][] = $sent - $queuedAt;
+            $samples['receipt'][] = $delivered - $sent;
+            $samples['total'][] = $delivered - $start;
+        }
+        foreach ($samples as $phase => $times) {
+            sort($times);
+            fwrite(STDERR, sprintf("Synthetic staff %s (30) p50 %.2f ms, p95 %.2f ms\n", $phase, $times[14] / 1e6, $times[28] / 1e6));
+        }
+        $pending = $prepare();
+        self::assertTrue($worker->disconnect($number));
+        $record($worker->begin($number), 'linked');
+        $dispatch($pending, false);
+        self::assertNull($worker->open(array_key_first($queued)));
+        $pending = $prepare();
+        self::assertTrue($worker->revoke(1, $number, $staff));
+        $dispatch($pending, false);
+        $record('help', 'silent');
+        $record($worker->begin($number), 'linked');
+
+        $pending = $prepare();
+        self::assertTrue($db->table('patients')->insert([
+            'clinic_id' => 1, 'patient_id' => 'OfflineStaff', 'first_name' => 'Synthetic', 'last_name' => 'Overlap',
+            'gender' => 'other', 'status' => 'active', 'phone' => '+' . $number, 'created_by' => $staff,
+        ]));
+        $patient = (int) $db->insertID();
+        $record('help', 'silent');
+        $dispatch($pending, false);
+        self::assertTrue($db->table('patient_whatsapp')->insert([
+            'clinic_id' => 1, 'patient_id' => $patient, 'wa_number' => '+' . $number,
+        ]));
+        $record('مساعدة', 'silent');
+        $record('توقف', 'opt_out', id: 'offline-staff-stop');
+        $record('توقف', 'duplicate', id: 'offline-staff-stop');
+        self::assertSame(1, $db->table('whatsapp_optouts')->where([
+            'clinic_id' => 1, 'patient_id' => $patient, 'wa_number' => $number,
+        ])->countAllResults());
+        $link = $store->atomic(fn() => $store->link(1, $worker->senderDigest($number)));
+        self::assertSame('suppressed', $link['state']);
+        self::assertNull($link['user_id']);
+        self::assertCount(42, $driver->recordings);
+        self::assertSame($patientCalls, RecordingTransport::$calls);
+    }
+
+    private static function checkDailyInflow($db, $driver, $worker, $record, $prepare, $dispatch, int $role, int $staff): void
+    {
+        $plan = (new App\Models\ClinicSubscriptionModel($db))->withoutTenantScope()->getCurrentSubscription(1)['plan_id'];
+        $features = json_decode($db->table('plans')->where('id', $plan)->get()->getRow('features_json'), true);
+        $access = static fn($allow) => $db->table('plans')->where('id', $plan)->update([
+            'features_json'=>json_encode(['finance_reports'=>['enabled'=>$allow]] + $features),
+        ]);
+        $permission = (int) $db->table('permissions')->where(['module'=>'finance', 'action'=>'reports'])->get()->getRow('id');
+        if (!$permission) {
+            self::assertTrue($db->table('permissions')->insert(['module'=>'finance', 'action'=>'reports', 'name'=>'Staff report fixture']));
+            $permission = (int) $db->insertID();
+        }
+        self::assertTrue($access(true));
+        self::assertTrue((new App\Services\PlanGuard($db))->canAccessFinanceReports(1, true), 'Explicit report entitlement');
+        $record('cash today', 'silent');
+        $record('received today', 'silent');
+        $grant = ['role_id'=>$role, 'permission_id'=>$permission];
+        self::assertTrue($db->table('role_permissions')->insert($grant + ['granted'=>1]));
+        $pending = $prepare('cash today');
+        self::assertTrue($access('false'));
+        $record('كاش اليوم', 'silent');
+        $record('تحصيلات اليوم', 'silent');
+        $dispatch($pending, false);
+        self::assertTrue($access(true));
+        $pending = $prepare('received today');
+        self::assertTrue($db->table('role_permissions')->where($grant)->update(['granted'=>0]));
+        $dispatch($pending, false);
+        self::assertTrue($db->table('role_permissions')->where($grant)->update(['granted'=>1]));
+
+        $unit = ['clinic_id'=>1, 'setting_key'=>'currency'];
+        $setting = ['setting_type'=>'string', 'setting_value'=>'ILS', 'updated_at'=>'2026-12-01 00:00:00'];
+        $settings = $db->table('settings');
+        self::assertTrue($settings->where($unit)->countAllResults() ? $settings->where($unit)->update($setting) : $settings->insert($unit + $setting));
+        $read = new App\Services\FinanceCashReadService($db);
+        self::assertNull($read->dailyInflow(1, '', true));
+        self::assertNull($read->dailyInflow(1, '2026-02-30'));
+        $pending = $prepare('Received today');
+        $document = static function (string $ref, string $type, int $amount, array $fields = []) use ($db): int {
+            self::assertTrue($db->table('finances')->insert($fields + [
+                'clinic_id'=>1, 'transaction_id'=>'Staff-' . $ref, 'transaction_type'=>$type,
+                'amount'=>$amount, 'total_amount'=>$amount, 'currency'=>'ILS', 'payment_method'=>'cash',
+                'payment_status'=>'paid', 'transaction_date'=>'2026-12-18', 'created_at'=>'2026-12-18 09:00:00',
+            ]));
+            return (int) $db->insertID();
+        };
+        $receipt = static function (int $parent, string $type, string $method, float $amount, array $fields = []) use ($db): void {
+            self::assertTrue($db->table('finance_payments')->insert($fields + [
+                'clinic_id'=>1, 'finance_id'=>$parent, 'amount'=>$amount, 'type'=>$type, 'currency'=>'ILS',
+                'payment_method'=>$method, 'payment_date'=>'2026-12-18', 'created_at'=>'2026-12-18 09:00:00',
+            ]));
+        };
+        $document('cash', 'payment', 100, ['transaction_date'=>'2026-12-17', 'paid_date'=>'2026-12-18']);
+        $document('prior', 'payment', 70, ['paid_date'=>'2026-12-17']);
+        $document('refund', 'refund', 10);
+        $foreign = (int) $db->table('clinics')->where('slug', 'offline-foreign')->get()->getRow('id');
+        self::assertGreaterThan(1, $foreign);
+        $document('foreign', 'payment', 900, ['clinic_id'=>$foreign]);
+        $invoice = $document('invoice', 'invoice', 250);
+        $receipt($invoice, 'payment', 'card', 200, ['liquidity_account'=>'bank']);
+        $receipt($invoice, 'payment', 'cash', 50, ['payment_date'=>'2026-12-19']);
+        $receipt($invoice, 'refund', 'cash', 20);
+        $receipt($invoice, 'void', 'card', 25);
+        $receipt($invoice, 'adjustment', 'cash', 5);
+        $receipt($invoice, 'payment', 'card', 1, ['payment_date'=>'2026-12-16', 'liquidity_account'=>'safe_cash']);
+        $receipt($invoice, 'payment', 'cash', 2, ['payment_date'=>'2026-12-15', 'currency'=>null]);
+        self::assertNull($read->dailyInflow(1, '2026-12-16', true), 'Conflicting custody and payment method');
+        self::assertNull($read->dailyInflow(1, '2026-12-15', true), 'Unknown receipt unit');
+        $expense = $document('expense', 'expense', 30);
+        $receipt($expense, 'payment', 'cash', 30);
+        $verify = static function (int $id, string $headline, string $amount) use ($db, $worker, $dispatch, $driver): void {
+            $job = $db->table('whatsapp_staff_commands')->where('notification_id', $id)->get()->getRowArray();
+            self::assertSame(['cash', '2026-12-18'], [$job['intent'], $job['target_date']]);
+            $queued = $db->table('notifications')->where('id', $id)->get()->getRow('payload_json');
+            self::assertStringNotContainsString($amount, $queued);
+            $dispatch($id, true);
+            [, $reply] = end($driver->recordings);
+            self::assertStringStartsWith("$headline (2026-12-18) · $amount ILS.", $reply['text']);
+            self::assertSame('/finance/reports?start_date=2026-12-18&end_date=2026-12-18', $worker->open($reply['open_event']));
+        };
+        $verify($pending, 'Received today across all payment methods', '300.00');
+        $verify($prepare('Cash received today'), 'Cash received today', '100.00');
+        $verify($prepare('تحصيلات اليوم'), 'تحصيلات اليوم بكل طرق الدفع', '300.00');
+        $verify($prepare('قديش استلمنا نقدي؟'), 'استلمنا نقدي اليوم', '100.00');
+
+        // Expense reversals are incoming in the report. Use each receipt's actual method.
+        $receipt($expense, 'refund', 'cash', 4.25, ['liquidity_account'=>'safe_cash']);
+        $receipt($expense, 'void', 'card', 5, ['liquidity_account'=>'bank']);
+        $verify($prepare('قديش دخلنا كاش اليوم'), 'استلمنا نقدي اليوم', '104.25');
+        $verify($prepare('total received today'), 'Received today across all payment methods', '309.25');
+        $unconfirmed = static function (int $id, string $label) use ($dispatch, $driver, $worker): int {
+            $dispatch($id, true);
+            [, $reply] = end($driver->recordings);
+            self::assertStringContainsString($label, $reply['text']);
+            self::assertDoesNotMatchRegularExpression('/[0-9]/', $reply['text']);
+            self::assertSame('/finance/reports?start_date=2026-12-18&end_date=2026-12-18', $worker->open($reply['open_event']));
+            return $reply['open_event'];
+        };
+        // Recheck the unit between acceptance and recording while all other evidence is still valid.
+        $pending = $prepare('cash today');
+        $known = ['amount'=>104.25, 'currency'=>'ILS'];
+        self::assertSame($known, $read->dailyInflow(1, '2026-12-18', true));
+        self::assertTrue($settings->where($unit)->update(['setting_value'=>'USD', 'updated_at'=>'2026-12-19 00:00:00']));
+        $event = $unconfirmed($pending, 'cash receipts are unconfirmed');
+        self::assertTrue($settings->where($unit)->update($setting));
+        self::assertSame($known, $read->dailyInflow(1, '2026-12-18', true));
+        // A base-currency conversion cannot establish a physical cash amount in that unit.
+        $receipt($invoice, 'payment', 'cash', 40, ['currency'=>'USD', 'exchange_rate'=>4, 'amount_original'=>10]);
+        self::assertSame(['amount'=>349.25, 'currency'=>'ILS'], $read->dailyInflow(1, '2026-12-18'));
+        $unconfirmed($prepare('كاش اليوم'), 'ما قدرنا نتأكّد قديش استلمنا نقدي');
+        $mixed = $document('mixed', 'payment', 50, ['currency'=>'USD']);
+        self::assertTrue($db->table('activity_logs')->insert(['clinic_id'=>1, 'user_id'=>$staff, 'entity_type'=>'finance',
+            'entity_id'=>$mixed, 'action'=>'create', 'created_at'=>'2026-12-18 09:00:00', 'metadata'=>'{"booked_currency":"USD"}']));
+        $unconfirmed($prepare('received today'), 'amount is unconfirmed');
+        self::assertTrue($access(false));
+        self::assertNull($worker->open($event));
     }
 
     public function testRevisionAndLateOptout(): void
@@ -1312,7 +1753,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
         }
         OfflineChannel::$owners = [1];
         self::assertSame($calls, RecordingTransport::$calls);
-        // Last: never dispatch the pending synthetic staff replies.
+        // Last: only the explicitly installed in-memory driver may record staff replies.
         self::checkStaffWorker($db, $usage, $limit);
     }
 }

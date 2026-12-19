@@ -11,13 +11,24 @@ if (isset($workspace_history)) {
             $parameters += ['ledger_page' => $ledger_page ?? 1, 'ledger_sort' => $ledger_sort ?? 0, 'ledger_dir' => $ledger_dir ?? 'desc'];
         }
         if (!empty($return_to)) { $parameters['return_to'] = $return_to; }
-        foreach (['q' => 'history_q', 'start' => 'history_start', 'end' => 'history_end'] as $key => $parameter) {
-            if ($historyFilter[$key] !== null && $historyFilter[$key] !== '') { $parameters[$parameter] = $historyFilter[$key]; }
+        if (!empty($workspace_history['resumed'])) {
+            // Latest and older links must not replay the record's saved cursor.
+            $parameters['history_ref'] = $workspace_history['filter_ref'];
+        } else {
+            foreach (['q' => 'history_q', 'start' => 'history_start', 'end' => 'history_end'] as $key => $parameter) {
+                if ($historyFilter[$key] !== null && $historyFilter[$key] !== '') { $parameters[$parameter] = $historyFilter[$key]; }
+            }
         }
         $historyNavigation[$section] = ['latest' => base_url('patient/' . (int) $patient['id']) . '?' . http_build_query($parameters, '', '&', PHP_QUERY_RFC3986), 'next' => null];
         if (!isset($workspace_history['pages'][$section])) { continue; }
+        $activeHistoryPage = $section === ($historyFilter['tab'] ?? '');
+        $ref = $workspace_history[$activeHistoryPage ? 'page_ref' : 'filter_ref'] ?? null;
+        $historyNavigation[$section]['ref'] = $ref;
+        $historyNavigation[$section]['return'] = $patientContextReturnTo . '?tab=' . $section . ($ref ? '&history_ref=' . $ref : '');
+        $historyNavigation[$section]['expired'] = !empty($workspace_history['expired']) && $activeHistoryPage;
         $candidatePage = $workspace_history['pages'][$section];
         $context = array_replace($workspaceContext, $workspace_history['rows'][$section]);
+        $context['patientContextReturnTo'] = $historyNavigation[$section]['return'];
         $workspaceHistoryPages[$section] = \App\Services\PatientWorkspaceTimelinePresenter::page(
             $context, $candidatePage['items'], $candidatePage['next'],
             $historyFilter['q'], $historyFilter['start'], $historyFilter['end'], $workspace_history['limit'], $section !== 'timeline'

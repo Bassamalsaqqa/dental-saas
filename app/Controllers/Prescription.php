@@ -5,6 +5,9 @@ namespace App\Controllers;
 use App\Models\PrescriptionModel;
 use App\Models\PatientModel;
 use App\Services\ActivityLogger;
+use App\Services\ClinicSchedulingSettings;
+use App\Libraries\ClinicalFormRetry;
+use CodeIgniter\Exceptions\PageNotFoundException;
 
 class Prescription extends BaseController
 {
@@ -28,14 +31,17 @@ class Prescription extends BaseController
 
     public function index()
     {
-        try {
-            $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
-                return redirect()->to('/clinic/select');
-            }
+        $clinicId = session()->get('active_clinic_id');
+        if (!$clinicId) {
+            return redirect()->to('/clinic/select');
+        }
 
+        $canCreate = has_permission('prescriptions', 'create');
+        $retry = $canCreate ? $this->takeRetry('prescriptions') : null;
+        $retryPatient = $retry ? $this->resolveActiveClinicPatient((int) $clinicId, $retry['patient_id']) : null;
+        try {
             $data = [
-                'treatingDoctors' => has_permission('prescriptions', 'create')
+                'treatingDoctors' => $canCreate
                     ? (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId) : [],
                 'title' => 'Prescription Management',
                 'prescriptions' => [], // Will be loaded via AJAX
@@ -44,8 +50,6 @@ class Prescription extends BaseController
                 'expired_prescriptions' => $this->prescriptionModel->where('clinic_id', $clinicId)->where('status', 'expired')->countAllResults(),
                 'loadSelect2' => true  // Load Select2 for patient selection dropdowns
             ];
-
-            return $this->view('prescription/index', $data);
         } catch (\Exception $e) {
             log_message('error', 'Prescription index load failed: event=PRESCRIPTION_INDEX_LOAD_FAILED exception={exception}', [
                 'exception' => get_class($e),
@@ -61,9 +65,9 @@ class Prescription extends BaseController
                 'error' => 'Unable to load prescription data. Please check the database connection.',
                 'loadSelect2' => true  // Load Select2 for patient selection dropdowns
             ];
-
-            return $this->view('prescription/index', $data);
         }
+        $data['retryPatient'] = $retryPatient;
+        return $this->prescriptionForm('prescription/index', $data, $retry);
     }
 
     public function getPrescriptionsData()
@@ -183,34 +187,37 @@ class Prescription extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic to create a prescription.');
         }
 
-        $patientId = $this->request->getGet('patient_id');
-        $selectedPatient = null;
-        if ($patientId) {
-            $selectedPatient = $this->patientModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($patientId);
-            if (!$selectedPatient) {
-                throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
-            }
+        $retry = $this->takeRetry('prescription/create');
+        // A missing appointment in a retry is intentional. Never fill gaps from a different tab's URL.
+        $context = $retry ?? $this->request->getGet();
+        $patientId = $context['patient_id'] ?? '';
+        $selectedPatient = $this->resolveActiveClinicPatient((int) $clinicId, $patientId);
+        if (!$retry && $patientId !== '' && !$selectedPatient) {
+            throw new PageNotFoundException('Patient not found');
         }
 
         try {
             $appointmentContext = (new \App\Services\ClinicalAppointmentContextService($this->db))->resolve(
-                (int) $clinicId, (int) ($selectedPatient['id'] ?? 0), $this->request->getGet('appointment_id')
+                (int) $clinicId, (int) ($selectedPatient['id'] ?? 0), $context['appointment_id'] ?? null
             );
         } catch (\DomainException $e) {
-            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            throw PageNotFoundException::forPageNotFound();
         }
-        if (!$appointmentContext && old('patient_id', null, false) !== null) {
-            $selectedPatient = $this->resolveActiveClinicPatient((int) $clinicId, old('patient_id', null, false));
-        }
-        $returnTo = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']);
+        $returnTo = $this->resolveReturnTo((int) ($selectedPatient['id'] ?? 0), $context['return_to'] ?? null);
         if ($appointmentContext) {
             $returnTo = 'appointment/' . (int) $appointmentContext['id'];
         } elseif (!$returnTo && !empty($selectedPatient['id'])) {
             $returnTo = 'patient/' . (int) $selectedPatient['id'];
         }
 
+        try {
+            $doctors = (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId);
+        } catch (\Exception $e) {
+            log_message('error', 'PRESCRIPTION_DOCTOR_LIST_FAILED');
+            $doctors = null;
+        }
         $data = [
-            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
+            'treatingDoctors' => $doctors,
             'visit' => $appointmentContext ?? null,
             'title' => 'Create New Prescription',
             'patients' => [], // S4-02f: No bulk preload
@@ -220,7 +227,7 @@ class Prescription extends BaseController
             'return_to' => $returnTo
         ];
 
-        return $this->view('prescription/create', $data);
+        return $this->prescriptionForm('prescription/create', $data, $retry);
     }
 
     private function expiryDateIso(mixed $value): ?string
@@ -249,6 +256,90 @@ class Prescription extends BaseController
         };
     }
 
+    private function retryPrescription(string|array $problem, ?array $prescription = null)
+    {
+        $post = $this->request->getPost();
+        $path = 'prescription/create';
+        $draft = array_filter(array_intersect_key($post, array_flip([
+            'instructions', 'prescribed_date', 'expiry_date', 'treating_user_id', 'status',
+        ])), 'is_scalar');
+        $draft['medicines'] = [];
+        foreach ((array) ($post['medicines'] ?? []) as $row) {
+            if (is_array($row)) {
+                $draft['medicines'][] = array_filter(array_intersect_key($row, array_flip([
+                    'name', 'dosage', 'frequency', 'duration',
+                ])), 'is_scalar');
+            }
+        }
+
+        $appointment = $post['appointment_id'] ?? '';
+        $hasEvidence = isset($post['source_provider_user_id']) || isset($post['source_schedule_revision']);
+        if ($prescription) {
+            $path = 'prescription/' . (int) $prescription['id'] . '/edit';
+        } elseif ($appointment !== '' || $hasEvidence) {
+            if (!ClinicSchedulingSettings::positiveInt($appointment)) {
+                throw PageNotFoundException::forPageNotFound();
+            }
+        } elseif (($post['source_modal'] ?? '') === 'studio_prescription_create') {
+            $path = 'prescriptions';
+            $draft['source_modal'] = 'studio_prescription_create';
+        }
+
+        $postedString = static fn(string $key) => is_scalar($post[$key] ?? null) ? (string) $post[$key] : null;
+        $token = ClinicalFormRetry::issue(session(), $path, [
+            'patient_id' => ClinicSchedulingSettings::positiveInt($post['patient_id'] ?? null),
+            'record_patient_id' => (int) ($prescription['patient_id'] ?? 0),
+            'appointment_id' => $prescription ? $prescription['source_appointment_id'] : $appointment,
+            'source_provider_user_id' => $postedString('source_provider_user_id'),
+            'source_schedule_revision' => $postedString('source_schedule_revision'),
+            'original_treating_user_id' => $postedString('original_treating_user_id'),
+            'return_to' => $postedString('return_to'),
+            'draft' => $draft,
+            'errors' => is_array($problem) ? $problem : [],
+            'error' => is_string($problem) ? $problem : null,
+        ]);
+        return redirect()->to(base_url($path . '?retry=' . $token));
+    }
+
+    private function takeRetry(string $path): ?array
+    {
+        return ClinicalFormRetry::take(session(), $path, $this->request->getGet('retry'));
+    }
+
+    private function prescriptionForm(string $view, array $data, ?array $retry): string
+    {
+        $draft = $retry['draft'] ?? [];
+        $errors = $retry['errors'] ?? [];
+        if ($retry) {
+            $visit = $data['visit'] ?? null;
+            $current = (int) ($data['prescription']['treating_user_id'] ?? 0);
+            $changed = ($visit && ($retry['source_schedule_revision'] !== (string) ($visit['schedule_revision'] ?? '')
+                || $retry['source_provider_user_id'] !== (string) (int) ($visit['provider_user_id'] ?? 0)))
+                || (isset($data['prescription']) && $retry['original_treating_user_id'] !== (string) $current);
+            $eligible = array_map('intval', array_column($data['treatingDoctors'] ?? [], 'user_id'));
+            if ($current) {
+                $eligible[] = $current; // An existing prescription may retain its historical clinician.
+            }
+            $selection = $draft['treating_user_id'] ?? '';
+            if ($changed || ($selection !== '' && !in_array(ClinicSchedulingSettings::positiveInt($selection), $eligible, true))) {
+                unset($draft['treating_user_id']);
+                $message = lang($changed
+                    ? ($visit ? 'DoctorScheduleSettings.changedVisit' : 'DoctorScheduleSettings.changedDoctor')
+                    : 'DoctorScheduleSettings.invalidDoctor');
+                if ($retry['error'] !== $message) {
+                    $errors['treating_user_id'] = $message;
+                }
+            }
+        }
+
+        $data['languageRetry'] = $retry['languageRetry'] ?? null;
+        if ($retry) {
+            $retry['draft'] = $draft;
+            $retry['errors'] = $errors;
+        }
+        return ClinicalFormRetry::render(session(), $retry, fn() => $this->view($view, $data));
+    }
+
     public function store()
     {
         $clinicId = session()->get('active_clinic_id');
@@ -267,25 +358,25 @@ class Prescription extends BaseController
             'expiry_date' => ['required'=>'Prescription.expiry_required'],
             'instructions' => ['min_length' => 'Prescription.instructions_min_length'],
         ])) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+            return $this->retryPrescription($this->validator->getErrors());
         }
 
         $patient = $this->resolveActiveClinicPatient((int) $clinicId, $this->request->getPost('patient_id'));
         if (!$patient) {
-            return redirect()->back()->withInput()->with('error', 'Selected patient does not belong to the active clinic.');
+            return $this->retryPrescription('Selected patient does not belong to the active clinic.');
         }
 
         // Get medicines data
         $medicines = $this->request->getPost('medicines');
         
         if (empty($medicines) || !is_array($medicines)) {
-            return redirect()->back()->withInput()->with('error', 'Please add at least one medicine to the prescription.');
+            return $this->retryPrescription('Please add at least one medicine to the prescription.');
         }
 
         // Validate medicines
         foreach ($medicines as $index => $medicine) {
             if (empty($medicine['name']) || empty($medicine['dosage']) || empty($medicine['frequency']) || empty($medicine['duration'])) {
-                return redirect()->back()->withInput()->with('error', 'Please fill in all medicine details completely.');
+                return $this->retryPrescription('Please fill in all medicine details completely.');
             }
         }
 
@@ -330,20 +421,15 @@ class Prescription extends BaseController
                 }
             );
         } catch (\DomainException $e) {
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
+            return $this->retryPrescription($e->getMessage());
         }
         if ($inserted) {
             $prescriptionId = $this->prescriptionModel->getInsertID();
-            $returnTo = $visit ? 'appointment/' . (int) $visit['id'] : $this->resolveCreateReturnTo((int) $prescriptionData['patient_id'], $this->request->getPost('return_to'));
-            if ($returnTo) {
-                return $this->redirectAfterWorkflow($returnTo, ['appointment', 'patient', 'patients', 'prescription', 'prescriptions'])
-                    ->with('success', lang('Studio.noticePrescriptionCreated'));
-            }
-            
-            return $this->redirectAfterWorkflow('prescription', ['patient', 'patients', 'prescription', 'prescriptions'])
+            $returnTo = $visit ? 'appointment/' . (int) $visit['id'] : $this->resolveReturnTo((int) $prescriptionData['patient_id'], $this->request->getPost('return_to'));
+            return $this->redirectAfterClinicalSave((int) $prescriptionData['patient_id'], 'prescription', $returnTo)
                 ->with('success', lang('Studio.noticePrescriptionCreated'));
         } else {
-            return redirect()->back()->withInput()->with('error', 'Failed to create prescription. Please check your input and try again.');
+            return $this->retryPrescription('Failed to create prescription. Please check your input and try again.');
         }
     }
 
@@ -372,15 +458,15 @@ class Prescription extends BaseController
             'title' => 'Prescription Details',
             'prescription' => $prescription,
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'prescriptions')
-                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']),
+                ?? $this->resolveReturnTo((int) $prescription['patient_id'], $this->request->getGet('return_to')),
         ];
 
         return $this->view('prescription/show', $data);
     }
 
-    private function resolveCreateReturnTo(int $patientId, $returnToRaw): ?string
+    private function resolveReturnTo(int $patientId, $returnToRaw): ?string
     {
-        $returnTo = $this->sanitizeInternalReturnTo((string) $returnToRaw, ['patient', 'patients', 'prescription', 'prescriptions']);
+        $returnTo = $this->sanitizeInternalReturnTo(is_string($returnToRaw) ? $returnToRaw : null, ['patient', 'patients', 'prescription', 'prescriptions']);
         if (!$returnTo) {
             return null;
         }
@@ -389,11 +475,18 @@ class Prescription extends BaseController
             return $returnTo;
         }
 
-        if (preg_match('#^patient/(\\d+)$#', $returnTo, $matches)) {
-            return ((int) $matches[1] === $patientId) ? $returnTo : null;
+        if (\App\Libraries\PatientHistoryReturn::isDestination($patientId, $returnTo)) {
+            return $returnTo;
         }
 
         return null;
+    }
+
+    private function editDestination(int $id, int $patientId, mixed $target): ?string
+    {
+        return $target === 'prescription/' . $id ? $target
+            : (\App\Services\DoctorWorkspace::returnTarget($target, 'prescriptions')
+                ?? $this->resolveReturnTo($patientId, $target));
     }
 
     public function edit($id)
@@ -409,26 +502,38 @@ class Prescription extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Prescription not found');
         }
 
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($prescription['patient_id']);
-        if ($prescription['source_appointment_id'] === null && old('patient_id', null, false) !== null) {
-            $patient = $this->resolveActiveClinicPatient((int) $clinicId, old('patient_id', null, false));
+        $retry = $this->takeRetry('prescription/' . (int) $id . '/edit');
+        if ($retry && ($retry['record_patient_id'] !== (int) $prescription['patient_id']
+            || $retry['appointment_id'] !== $prescription['source_appointment_id'])) {
+            throw new PageNotFoundException('Prescription not found');
         }
-        if (!$patient && $prescription['source_appointment_id'] !== null) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Prescription not found');
+        $owner = $this->resolveActiveClinicPatient((int) $clinicId, $prescription['patient_id']);
+        $patient = $retry && $retry['patient_id'] !== (int) $prescription['patient_id']
+            ? $this->resolveActiveClinicPatient((int) $clinicId, $retry['patient_id']) : $owner;
+        if ($prescription['source_appointment_id'] !== null && (!$owner || !$patient || $patient['id'] !== $owner['id'])) {
+            throw new PageNotFoundException('Prescription not found');
         }
 
+        // Unlinked records keep the correction picker. Never send an unmatched patient ID to the browser.
+        if (!$owner) {
+            $unmatchedPatient = ClinicalFormRetry::issue(session(), 'prescription/' . (int) $id . '/update', [
+                'record_patient_id' => (string) $prescription['patient_id'],
+            ]);
+            unset($prescription['patient_id']);
+        }
+        $returnTo = $retry ? $retry['return_to'] : $this->request->getGet('return_to');
         $data = [
             'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
             'title' => 'Edit Prescription',
             'prescription' => $prescription,
+            'unmatchedPatient' => $unmatchedPatient ?? null,
             'patients' => $patient ? [$patient] : [],
             'medications' => $this->getMedications(),
             'loadSelect2' => true,
-            'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'prescriptions')
-                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'prescription', 'prescriptions'])
+            'return_to' => $this->editDestination((int) $id, (int) ($prescription['patient_id'] ?? 0), $returnTo)
         ];
 
-        return $this->view('prescription/edit', $data);
+        return $this->prescriptionForm('prescription/edit', $data, $retry);
     }
 
     public function update($id)
@@ -443,6 +548,20 @@ class Prescription extends BaseController
         if (!$prescription) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Prescription not found');
         }
+        $input = $this->request->getPost();
+        $owner = $this->resolveActiveClinicPatient((int) $clinicId, $prescription['patient_id']);
+        if (!$owner) {
+            // A guessed raw ID must not distinguish an unmatched owner from any other patient.
+            if ($prescription['source_appointment_id'] !== null || !isset($input['unmatched_patient'])) {
+                throw new PageNotFoundException();
+            }
+            $evidence = ClinicalFormRetry::take(session(), 'prescription/' . (int) $id . '/update',
+                $input['unmatched_patient'], languageSwitch: false);
+            $input['original_patient_id'] = $evidence['record_patient_id'];
+        } elseif (isset($input['unmatched_patient'])) {
+            throw new PageNotFoundException();
+        }
+        ClinicalFormRetry::checkPatient($prescription, $input);
 
         $rules = [
             'patient_id' => 'required|integer',
@@ -456,25 +575,27 @@ class Prescription extends BaseController
             'expiry_date' => ['required'=>'Prescription.expiry_required'],
             'instructions' => ['min_length' => 'Prescription.instructions_min_length'],
         ])) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+            return $this->retryPrescription($this->validator->getErrors(), $prescription);
         }
 
-        $patient = $this->resolveActiveClinicPatient((int) $clinicId, $this->request->getPost('patient_id'));
+        $patientId = ClinicSchedulingSettings::positiveInt($input['patient_id'] ?? null);
+        $patient = $patientId === (int) $prescription['patient_id']
+            ? $owner : $this->resolveActiveClinicPatient((int) $clinicId, $patientId);
         if (!$patient) {
-            return redirect()->back()->withInput()->with('error', 'Selected patient does not belong to the active clinic.');
+            return $this->retryPrescription('Selected patient does not belong to the active clinic.', $prescription);
         }
 
         // Get medicines data
         $medicines = $this->request->getPost('medicines');
         
         if (empty($medicines) || !is_array($medicines)) {
-            return redirect()->back()->withInput()->with('error', 'Please add at least one medicine to the prescription.');
+            return $this->retryPrescription('Please add at least one medicine to the prescription.', $prescription);
         }
 
         // Validate medicines
         foreach ($medicines as $index => $medicine) {
             if (empty($medicine['name']) || empty($medicine['dosage']) || empty($medicine['frequency']) || empty($medicine['duration'])) {
-                return redirect()->back()->withInput()->with('error', 'Please fill in all medicine details completely.');
+                return $this->retryPrescription('Please fill in all medicine details completely.', $prescription);
             }
         }
 
@@ -497,7 +618,7 @@ class Prescription extends BaseController
 
         try {
             $updated = $this->prescriptionModel->updateForPatient(
-                (int) $clinicId, (int) $id, $prescriptionData, $this->request->getPost(),
+                (int) $clinicId, (int) $id, $prescriptionData, $input,
                 function ($id) use ($patient, $medicines, $prescriptionData) {
                     $patientName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')) ?: 'Unknown Patient';
 
@@ -513,21 +634,16 @@ class Prescription extends BaseController
                 }
             );
         } catch (\DomainException $e) {
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
+            return $this->retryPrescription($e->getMessage(), $prescription);
         }
 
         if ($updated) {
-            $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'prescriptions')
-                ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']);
-            if ($returnTo) {
-                return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'prescription', 'prescriptions'])
-                    ->with('success', lang('Studio.noticePrescriptionUpdated'));
-            }
-            
-            return $this->redirectAfterWorkflow('prescription', ['patient', 'patients', 'prescription', 'prescriptions'])
+            $target = $this->request->getPost('return_to');
+            $returnTo = $this->editDestination((int) $id, (int) $prescriptionData['patient_id'], $target);
+            return $this->redirectAfterClinicalSave((int) $prescriptionData['patient_id'], 'prescription', $returnTo)
                 ->with('success', lang('Studio.noticePrescriptionUpdated'));
         } else {
-            return redirect()->back()->withInput()->with('error', 'Failed to update prescription. Please check your input and try again.');
+            return $this->retryPrescription('Failed to update prescription. Please check your input and try again.', $prescription);
         }
     }
 

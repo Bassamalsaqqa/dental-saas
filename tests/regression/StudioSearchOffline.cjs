@@ -14,6 +14,9 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
             const page = await browser.newPage({offline:true,serviceWorkers:'block',viewport:{width,height:850}});
             const errors = [], blocked = [];
             let bytes = 0;
+            const delayed = width === 360;
+            let release;
+            const heldResponse = new Promise(resolve => { release = resolve; });
             page.on('pageerror', error => errors.push(error.message));
             page.setDefaultTimeout(4000);
             const origin = 'http://127.0.0.1:57526';
@@ -21,6 +24,9 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
                 const url = new URL(route.request().url());
                 if (url.origin !== origin) {
                     blocked.push(url.href);
+                    if (delayed && url.hostname === 'fonts.googleapis.com') {
+                        return heldResponse.then(() => route.fulfill({contentType:'text/css',body:':root{--delayed-sheet:applied}'}));
+                    }
                     return route.abort();
                 }
                 if (url.pathname === '/') return route.fulfill({body:html,contentType:'text/html'});
@@ -40,7 +46,25 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
                 if (url.searchParams.get('q') === 'fail') return route.fulfill({status:503});
                 return route.fulfill({json:patients});
             });
-            await page.goto(origin);
+            await page.goto(origin, {waitUntil:'commit'});
+            if (delayed) {
+                // Keep the external stylesheet pending through the first genuine keyboard interaction.
+                try {
+                    await page.waitForLoadState('domcontentloaded');
+                    const action = page.locator(shell==='login'?'#identity':'[data-nav-open]');
+                    await action.focus();
+                    assert(await action.evaluate(el=>document.activeElement === el));
+                    if (shell==='studio') {
+                        await action.press('Enter');
+                        await page.locator('[data-nav-open][aria-expanded=true]').waitFor({state:'attached'});
+                        await page.keyboard.press('Escape');
+                        await page.locator('[data-nav-open][aria-expanded=false]').waitFor({state:'attached'});
+                    }
+                    await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0);
+                } finally { release(); }
+                await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--delayed-sheet') === 'applied');
+            }
+            await page.waitForLoadState('load');
             const ar = locale === 'ar';
             assert.equal(await page.locator('html').getAttribute('dir'),ar?'rtl':'ltr');
             await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0);

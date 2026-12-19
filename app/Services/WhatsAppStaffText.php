@@ -56,13 +56,18 @@ final class WhatsAppStaffText
         $ar = preg_match('/\p{Arabic}/u', $command) === 1;
         $intent = match (preg_replace('/[ ?؟!]+$/u', '', $command)) {
             'help', '/help', 'menu', 'what can i ask', 'شو أكتب', 'شو اكتب', 'مساعدة', 'ساعدني', 'شو بتقدر تعمل' => 'help',
+            'today’s visits', "today's visits", 'all bookings today', 'كل مواعيد اليوم',
             'appointments today', 'show me today’s schedule', "show me today's schedule", 'شو عنا مواعيد اليوم', 'ورجيني مواعيد اليوم',
             'schedule today', 'today’s schedule', "today's schedule", 'مواعيد اليوم', 'جدول اليوم', 'شو مواعيد اليوم' => 'schedule',
-            'any openings tomorrow', 'any slots tomorrow', 'في مواعيد فاضية بكرا', 'شو في فاضي بكره',
+            'open tomorrow’s booking form', "open tomorrow's booking form", 'افتح جدول بكرا', 'افتح جدول بكره',
+            'openings tomorrow', 'any openings tomorrow', 'any slots tomorrow', 'في مواعيد فاضية بكرا', 'شو في فاضي بكره',
             'open slots tomorrow', 'slots tomorrow', 'مواعيد فاضية بكرا', 'شو في فاضي بكرا', 'المواعيد المتاحة غدا' => 'slots',
+            'received today', 'total received today', 'how much did we receive today', 'تحصيلات اليوم', 'قديش استلمنا اليوم' => 'received',
+            'cash received today', 'cash receipts today', 'قديش استلمنا نقدي', 'قديش استلمنا نقدي اليوم', 'نقدي اليوم',
+            'قديش استلمنا اليوم نقدي', 'قديش استلمنا كاش اليوم',
             'today’s cash summary', "today's cash summary", 'قديش الكاش اليوم',
             'cash today', 'cash summary today', 'كاش اليوم', 'ملخص الكاش اليوم', 'قديش دخلنا كاش اليوم' => 'cash',
-            'appointments', 'open slots', 'cash summary', 'جدول', 'مواعيد فاضية',
+            'appointments', 'open slots', 'cash summary', 'جدول', 'مواعيد فاضية', 'received', 'تحصيلات', 'نقدي',
             'schedule', 'slots', 'cash', 'today', 'tomorrow', 'مواعيد', 'كاش', 'اليوم', 'بكرا' => 'clarify',
             default => 'unsupported',
         };
@@ -79,13 +84,14 @@ final class WhatsAppStaffText
         $ar = $locale === 'ar';
         $allowed = [
             'schedule' => ($access['appointments.view'] ?? null) === true,
-            'cash' => ($access['finance.reports'] ?? null) === true && ($access['reportsEntitled'] ?? null) === true,
+            'received' => ($access['finance.reports'] ?? null) === true && ($access['reportsEntitled'] ?? null) === true,
         ];
+        $allowed['cash'] = $allowed['received'];
         $allowed['slots'] = $allowed['schedule'] && ($access['appointments.create'] ?? null) === true;
         if (in_array($intent, ['help', 'clarify', 'unsupported'], true)) {
             $choices = $ar
-                ? ['schedule' => 'مواعيد اليوم', 'slots' => 'مواعيد فاضية بكرا', 'cash' => 'كاش اليوم']
-                : ['schedule' => 'Schedule today', 'slots' => 'Open slots tomorrow', 'cash' => 'Cash today'];
+                ? ['schedule' => 'مواعيد اليوم', 'slots' => 'افتح جدول بكرا', 'received' => 'تحصيلات اليوم', 'cash' => 'قديش استلمنا نقدي اليوم؟']
+                : ['schedule' => 'Schedule today', 'slots' => 'Open tomorrow’s booking form', 'received' => 'Received today', 'cash' => 'Cash received today'];
             $choices = array_intersect_key($choices, array_filter($allowed));
             if ($choices) {
                 $intro = match ($intent) {
@@ -105,12 +111,14 @@ final class WhatsAppStaffText
         $today = $access['clinicNow']->format('Y-m-d');
         $tomorrow = $access['clinicNow']->modify('+1 day')->format('Y-m-d');
         [$path, $instruction] = match ($intent) {
-            'schedule' => ["/appointment?date=$today", $ar ? 'شوف مواعيد اليوم.' : 'View today’s schedule.'],
+            'schedule' => ["/appointment?date=$today", $ar ? 'شوف كل مواعيد اليوم.' : 'View today’s schedule.'],
             'slots' => ["/appointment/create?appointment_date=$tomorrow", $ar
-                ? 'اختار الطبيب والغرفة والمدة عشان تشوف المواعيد الفاضية بكرا. ما حجزنا إشي.'
-                : 'Choose a doctor, room and duration to check tomorrow’s openings. Nothing is booked.'],
+                ? "افتح نموذج الحجز لبكرا ($tomorrow). اختار الطبيب والغرفة والمدة عشان تتأكّد شو في فاضي. ما حجزنا إشي."
+                : "Open tomorrow’s booking form ($tomorrow). Choose a doctor, room and duration to check availability. Nothing is booked."],
+            'received' => ["/finance/reports?start_date=$today&end_date=$today", $ar
+                ? 'شوف تحصيلات اليوم بكل طرق الدفع في التقرير.' : 'Review today’s receipts across all payment methods in the report.'],
             'cash' => ["/finance/reports?start_date=$today&end_date=$today", $ar
-                ? 'راجع ملخص حركة الكاش اليوم.' : 'Review today’s cash movement summary.'],
+                ? 'راجع دفعات اليوم المسجّلة نقدي في التقرير.' : 'Check today’s payments marked as cash in the report.'],
         };
         return ['status' => 'handoff', 'text' => ($ar ? 'سجّل دخولك وتأكد من العيادة. ' : 'Sign in and check the clinic. ') . $instruction,
             'path' => $path];

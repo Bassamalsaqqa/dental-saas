@@ -2,7 +2,19 @@
 (() => {
 const config=JSON.parse(document.getElementById('stock-config').textContent);let pendingMapping=null;
 document.querySelectorAll('[data-stock-cancel]').forEach(b=>b.addEventListener('click',()=>b.closest('dialog').close()));
-document.querySelectorAll('[data-reorder-qty]').forEach(b=>b.addEventListener('click',()=>{const dialog=document.getElementById('stock-reorder');dialog.querySelector('[name=requested_qty]').value=String(Math.max(1,Number(b.dataset.reorderQty)||1));dialog.showModal();}));
+const reorder = document.querySelector('#stock-reorder form');
+function previewReorder(confirmation) {
+    const pending = reorder.querySelector('[data-reorder-pending]');
+    if (confirmation) {
+        pending.textContent = Number.isSafeInteger(confirmation.requested_qty) ? String(confirmation.requested_qty) : '—';
+        reorder.querySelector('[data-reorder-supplier]').textContent = confirmation.reorder_supplier || '—';
+    }
+    const input = reorder.elements.requested_qty;
+    const total = Number(pending.textContent) + input.valueAsNumber;
+    reorder.querySelector('[data-reorder-total]').value =
+        input.validity.valid && Number.isSafeInteger(total) ? String(total) : '—';
+}
+reorder?.elements.requested_qty.addEventListener('input', () => previewReorder());
 document.querySelectorAll('[data-confirm-mapping]').forEach(form=>form.addEventListener('submit',e=>{e.preventDefault();pendingMapping=form;document.getElementById('stock-mapping-confirm').showModal();}));
 document.querySelector('[data-mapping-remove]')?.addEventListener('click',e=>{if(!pendingMapping)return;e.currentTarget.disabled=true;pendingMapping.submit();});
 document.querySelectorAll('[data-stock-action]').forEach(form=>{
@@ -12,7 +24,9 @@ input.addEventListener('input',()=>{if(input.validity.valid)input.removeAttribut
 });
 form.addEventListener('submit',async e=>{
 e.preventDefault();if(!form.reportValidity())return;
-const action=form.dataset.stockAction,button=form.querySelector('[type=submit]'),error=form.querySelector('[data-stock-error]');button.disabled=true;error.hidden=true;
+const action=form.dataset.stockAction,button=form.querySelector('[type=submit]'),error=form.querySelector('[data-stock-error]');
+if(button.disabled)return;
+button.disabled=true;error.hidden=true;
 try{const data=new FormData(form),token=document.querySelector('meta[name=csrf-token]')?.content,name=document.querySelector('meta[name=csrf-name]')?.content;const headers={'X-Requested-With':'XMLHttpRequest'};if(token)headers['X-CSRF-TOKEN']=token;if(name&&token)data.set(name,token);let body;
 if(action==='receive'||action==='adjust'){headers['Content-Type']='application/json';const values=Object.fromEntries(data);if(action==='receive'){values.quantity=Number(values.quantity);values.reason=values.reason||'Stock received';}else{values.adjustment=Number(values.adjustment);values.reason=values.reason||'Manual adjustment';}body=JSON.stringify(values);}else body=data;
 const response=await fetch(form.action,{method:action==='delete'?'DELETE':'POST',credentials:'same-origin',headers,body});const result=await response.json();
@@ -25,7 +39,17 @@ if (action === 'receive' && Number.isSafeInteger(result.movement_id) && result.m
     location.assign(target.href);
     return;
 }
-if(action==='delete'){location.assign(config.inventoryUrl);return;}if(action==='reorder'){const feedback=document.getElementById('stock-feedback');feedback.textContent=result.message||config.reorderDone;feedback.hidden=false;form.closest('dialog').close();feedback.scrollIntoView({block:'nearest'});return;}location.reload();
+if(action==='delete'){location.assign(config.inventoryUrl);return;}
+if (action === 'reorder') {
+    previewReorder(result);
+    const feedback = document.getElementById('stock-feedback');
+    feedback.textContent = result.message || config.reorderDone;
+    feedback.hidden = false;
+    form.closest('dialog').close();
+    feedback.scrollIntoView({block:'nearest'});
+    return;
+}
+location.reload();
 }catch(failure){error.textContent=failure.message||config.failed;error.hidden=false;}finally{button.disabled=false;}
 });});
 })();

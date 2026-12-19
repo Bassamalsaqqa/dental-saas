@@ -18,7 +18,7 @@ Following independent review, schema evidence from `synthetic-schema-metadata.js
 
 ### 2.1. Canonical Export Permissions Enforcement
 - **Finance Exports (`entity_id = 0`):** Purposes `finance_export`, `finance_ledger_export`, and `invoice_print` strictly require canonical permission `finance:export`. No view shortcut or fallback (`finance:view` alone is denied with HTTP 403 Forbidden).
-- **Report Exports (`entity_id = 0`):** Allowed report purposes `report_html`, `report_excel`, `report_csv`, and `background_report` strictly require `reports:export`. No view shortcut (`reports:view` alone is denied with HTTP 403 Forbidden).
+- Report files require `entity_id = 0`, `reports:export` and an explicit export grant. Only the server can mark new activity-only exports as `report_activity`. Other allowlisted report files can contain receipts, including historical files without column metadata. Recheck `finance:reports` and require financial reporting and export grants on the same plan. An authorized operator can regenerate an activity-only file without financial data.
 - **Strict Report Object ID & Purpose Validation:** Any non-zero `entity_id` on reports or unlisted/empty purpose fails closed with HTTP 404 `PageNotFoundException`.
 - **Entity Module Permissions:** Each clinical module enforces its own canonical module view permission via `ENTITY_MAP`:
   - `patient` -> `patients:view`
@@ -81,7 +81,7 @@ Following independent review, schema evidence from `synthetic-schema-metadata.js
 | `finance` (Record) | `entity_id > 0` | `finance:view` | `deleted_at IS NULL` | Must exist in `finances` where `clinic_id = active_clinic_id`. If `patient_id` present, must exist in same clinic with `deleted_at IS NULL`. |
 | `finance` (Export) | `entity_id === 0` | `finance:export` | N/A | Purpose must be in `['finance_export', 'finance_ledger_export', 'invoice_print']`. |
 | `inventory_usage` / `inventory` | `entity_id > 0` | `inventory:view` | N/A (no column) | Must exist in `inventory_usage` where `clinic_id = active_clinic_id`. |
-| `report` | `entity_id === 0` | `reports:export` | N/A | Purpose must be in `['report_html', 'report_excel', 'report_csv', 'background_report']`. |
+| `report` | `entity_id === 0` | `reports:export` | Explicit export grant | `report_activity` only. For `report_html`, `report_excel`, `report_csv` and `background_report` also require financial reporting permission and plan entitlement. |
 | `logo` | Scoped to clinic | Active membership | N/A | Attachment ID must match active clinic setting `clinic_logo_path` (`file/download/{id}`, `file/inline/{id}`, or `{id}`). Orphan logo fails 404. |
 | *Other / Unknown* | Any | None | N/A | Fail closed with HTTP 404 `PageNotFoundException`. |
 
@@ -127,7 +127,7 @@ The routed integration test suite in `tests/unit/ClinicalFileAuthorizationTest.p
    5. `testInactiveRoleFailsUnauthorizedOrForbidden`: Role with `is_active = 0` rejected (403 or redirect). *(Verified PASS)*
    6. `testGlobalControlPlaneModeFailsNotFound`: Control-plane `global_mode = true` returns 404 Airlock. *(Verified PASS)*
    7. `testFinanceExportRequiresExportPermissionNotView`: `finance:view` denied 403, `finance:export` permitted 200. *(Verified PASS)*
-   8. `testReportExportRequiresExportPermissionNotView`: `reports:view` denied 403, `reports:export` permitted 200. *(Verified PASS)*
+   8. `testReportExportRequiresExportPermissionNotView` covers view-only denial, activity-only access, restricted historical downloads and changes to plan entitlements.
    9. `testReportPositiveEntityIdFailsNotFound`: Report with positive `entity_id` fails closed with 404. *(Verified PASS)*
    10. `testReferencedLogoAllowedAndOrphanLogoDenied`: Referenced logo returns 200; unreferenced orphan logo fails 404. *(Verified PASS)*
    11. `testInlineActiveUploadAndForgedMimeDenied`: Active HTML upload denied inline (403), downloaded safely as `application/octet-stream`. *(Verified PASS)*

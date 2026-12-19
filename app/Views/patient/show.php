@@ -70,103 +70,13 @@ if (!empty($patient['date_of_birth'])) {
     }
 }
 
-$medicalAlerts = [
-    [
-        'enabled' => !empty($patient['alert_has_allergies'] ?? 0),
-        'icon' => 'fas fa-allergies',
-        'icon_class' => 'text-red-600',
-        'label' => lang('UI.patientAllergies'),
-        'details' => $patient['alert_allergies_details'] ?? null,
-    ],
-    [
-        'enabled' => !empty($patient['alert_taking_medications'] ?? 0),
-        'icon' => 'fas fa-pills',
-        'icon_class' => 'text-blue-600',
-        'label' => lang('UI.patientTakingMedications'),
-        'details' => $patient['alert_medications_details'] ?? null,
-    ],
-    [
-        'enabled' => !empty($patient['alert_blood_thinners'] ?? 0),
-        'icon' => 'fas fa-tint',
-        'icon_class' => 'text-rose-600',
-        'label' => lang('UI.patientTakingBloodThinners'),
-        'details' => $patient['alert_blood_thinners_details'] ?? null,
-    ],
-    [
-        'enabled' => !empty($patient['alert_diabetes'] ?? 0),
-        'icon' => 'fas fa-syringe',
-        'icon_class' => 'text-amber-600',
-        'label' => lang('UI.patientDiabetes'),
-        'details' => $patient['alert_diabetes_details'] ?? null,
-    ],
-    [
-        'enabled' => !empty($patient['alert_high_blood_pressure'] ?? 0),
-        'icon' => 'fas fa-heartbeat',
-        'icon_class' => 'text-pink-600',
-        'label' => lang('UI.patientHighBloodPressure'),
-        'details' => $patient['alert_blood_pressure_details'] ?? null,
-    ],
-    [
-        'enabled' => !empty($patient['alert_heart_condition'] ?? 0),
-        'icon' => 'fas fa-heart',
-        'icon_class' => 'text-red-700',
-        'label' => lang('UI.patientHeartCondition'),
-        'details' => $patient['alert_heart_condition_details'] ?? null,
-    ],
-    [
-        'enabled' => !empty($patient['alert_pregnant'] ?? 0),
-        'icon' => 'fas fa-baby',
-        'icon_class' => 'text-fuchsia-600',
-        'label' => lang('UI.patientPregnant'),
-        'details' => $patient['alert_pregnancy_details'] ?? null,
-    ],
-    [
-        'enabled' => !empty($patient['alert_anesthesia_problem'] ?? 0),
-        'icon' => 'fas fa-mask-face',
-        'icon_class' => 'text-indigo-600',
-        'label' => lang('UI.patientAnesthesiaProblem'),
-        'details' => $patient['alert_anesthesia_problem_details'] ?? null,
-    ],
-];
-$activeMedicalAlerts = array_values(array_filter($medicalAlerts, static fn ($row) => !empty($row['enabled'])));
+require_once APPPATH . 'Services/PatientMedicalAlerts.php';
+$activeMedicalAlerts = \App\Services\PatientMedicalAlerts::active($patient);
 $hasStructuredMedicalAlerts = !empty($activeMedicalAlerts);
 $medicalAlertCount = count($activeMedicalAlerts);
 
-$lastVisitLabel = lang('UI.patientNoVisitsYet');
-$lastVisitSubLabel = lang('UI.patientClinicalHistoryState');
-$latestTimestamp = null;
-$latestTimestampLabel = null;
-
-$updateLatest = static function (?string $dateValue, string $label) use (&$latestTimestamp, &$latestTimestampLabel): void {
-    if (!$dateValue) {
-        return;
-    }
-
-    $timestamp = strtotime($dateValue);
-    if ($timestamp === false) {
-        return;
-    }
-
-    if ($latestTimestamp === null || $timestamp > $latestTimestamp) {
-        $latestTimestamp = $timestamp;
-        $latestTimestampLabel = $label;
-    }
-};
-
-foreach (array_filter([$workspaceSummary['latest']['appointments'] ?? null]) as $appointmentItem) {
-    $updateLatest($appointmentItem['appointment_date'] ?? null, $appointmentItem['appointment_type'] ?? lang('UI.patientAppointments'));
-}
-foreach (array_filter([$workspaceSummary['latest']['examinations'] ?? null]) as $examinationItem) {
-    $updateLatest($examinationItem['examination_date'] ?? null, $examinationItem['examination_type'] ?? lang('UI.patientExaminations'));
-}
-foreach (array_filter([$workspaceSummary['latest']['treatments'] ?? null]) as $treatmentItem) {
-    $updateLatest($treatmentItem['start_date'] ?? null, $treatmentItem['treatment_name'] ?? lang('UI.patientTreatments'));
-}
-if ($latestTimestamp !== null) {
-    $lastVisitLabel = formatDate(date('Y-m-d', $latestTimestamp));
-    $lastVisitSubLabel = $latestTimestampLabel ?: lang('UI.patientClinicalHistoryState');
-}
-$lastVisitChipValue = $latestTimestamp !== null ? $lastVisitLabel : lang('UI.patientNoneShort');
+$completedDate = $workspaceSummary['last_completed_appointment'] ?? null;
+$lastVisitLabel = $completedDate ? formatDate($completedDate) : lang('UI.patientNoVisitsYet');
 
 $nextAppointmentLabel = lang('UI.patientNoUpcomingAppointment');
 $nextAppointmentSubLabel = lang('UI.patientAppointmentScheduleState');
@@ -375,15 +285,6 @@ $inventoryUsageSummary = static function (array $row): string {
 
 if (isset($workspace_history)) {
     $sameDayClinicalByDate = $workspace_history['same_day'];
-    foreach ($sameDayClinicalByDate as &$clinicalDay) {
-        foreach (['examinations' => 'examination', 'treatments' => 'treatment'] as $plural => $routeName) {
-            foreach ($clinicalDay[$plural] as &$clinicalLink) {
-                $clinicalLink['url'] = workflow_context_url($routeName . '/' . $clinicalLink['id'], $patientContextReturnTo);
-            }
-            unset($clinicalLink);
-        }
-    }
-    unset($clinicalDay);
 }
 
 foreach (($moneyTrailForPatient['inventory_usage_rows'] ?? []) as $usageRow) {
@@ -864,6 +765,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             'attachment_category_options' => $attachment_category_options ?? [],
             'patient_command_treatment_types' => $patient_command_treatment_types ?? [],
             'patient_command_chair_options' => $patient_command_chair_options ?? [],
+            'booking_context' => $booking_context ?? null,
             'patient_command_base_currency' => $patient_command_base_currency ?? null,
             'patient_command_currency_options' => $patient_command_currency_options ?? [],
             'patient_treatment_draft' => $patient_treatment_draft ?? [],

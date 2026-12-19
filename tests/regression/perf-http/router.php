@@ -4,6 +4,7 @@ $dir = getenv('DENTA_LIVE');
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $clinical = getenv('PERF_WORKLOAD') === 'administrator' && getenv('CLINICAL_HTTP') === '1';
 $workspace = getenv('PERF_WORKLOAD') === 'administrator' && getenv('WORKSPACE_PAGES');
+$interactive = getenv('PERF_WORKLOAD') === 'mixed-v1' && getenv('PERF_INTERACTION') === '1';
 if (PHP_SAPI !== 'cli-server' || !$dir || $_SERVER['REMOTE_ADDR'] !== '127.0.0.1'
     || $_SERVER['HTTP_HOST'] !== '127.0.0.1:57591'
     || !getenv('PERF_KEY') || !hash_equals(getenv('PERF_KEY'), $_SERVER['HTTP_X_PERF'] ?? '')
@@ -13,10 +14,14 @@ if (PHP_SAPI !== 'cli-server' || !$dir || $_SERVER['REMOTE_ADDR'] !== '127.0.0.1
         default => false,
     } : match ($_SERVER['REQUEST_METHOD']) {
         'GET' => in_array($path, ['/auth/login', '/providers', '/snapshot'], true)
+            || ($interactive && in_array($path, ['/dashboard', '/patients', '/patient/get-statistics',
+                '/api/search/patients', '/finance/statements', '/examination/create',
+                '/language/switch/en', '/language/switch/ar'], true))
             || ($workspace && in_array($path, array_map(static fn ($page) => '/' . $page,
                 explode(' ', getenv('WORKSPACE_PAGES') . ' language/switch/en language/switch/ar')), true))
             || preg_match('#^/patient/[1-9][0-9]*$#D', $path),
-        'POST' => in_array($path, ['/auth/login', '/providers/data', '/fixture'], true),
+        'POST' => in_array($path, ['/auth/login', '/providers/data', '/fixture'], true)
+            || ($interactive && $path === '/patient/get-data'),
         default => false,
     })) {
     http_response_code(403);
@@ -43,7 +48,7 @@ class PerfBoot extends \CodeIgniter\Boot
     protected static function initializeCodeIgniter(): \CodeIgniter\CodeIgniter
     {
         verifyProviderCopy();
-        global $dir, $path, $started, $clinical, $workspace;
+        global $dir, $path, $started, $clinical, $workspace, $interactive;
         if ((int)file_get_contents($dir.'/m.pid') !== (int)getenv('PERF_PID')
             || !is_dir('/proc/'.getenv('PERF_PID'))
             || realpath(config('Session')->savePath) !== $dir.'/runtime/session') {
@@ -79,12 +84,16 @@ class PerfBoot extends \CodeIgniter\Boot
             $seconds += (float)$query->getDuration(9);
         });
         $dispatch = hrtime(true);
-        register_shutdown_function(static function () use ($dir, $started, $dispatch, &$count, &$errors, &$seconds) {
+        register_shutdown_function(static function () use ($dir, $started, $dispatch, $interactive, $path, &$count, &$errors, &$seconds) {
             $metrics = [
                 'app_ms'=>(hrtime(true)-$dispatch)/1e6, 'guard_ms'=>($dispatch-$started)/1e6,
                 'queries'=>$count, 'errors'=>$errors, 'db_ms'=>$seconds*1000,
                 'peak_bytes'=>memory_get_peak_usage(true),
             ];
+            if ($interactive && isset($_SERVER['HTTP_X_INTERACTION'])) {
+                file_put_contents($dir.'/interactions', json_encode([$path, $metrics], JSON_THROW_ON_ERROR)."\n", FILE_APPEND | LOCK_EX);
+                return;
+            }
             file_put_contents($dir.'/sample.tmp', json_encode($metrics, JSON_THROW_ON_ERROR));
             rename($dir.'/sample.tmp', $dir.'/sample');
         });

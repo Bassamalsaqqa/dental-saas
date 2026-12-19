@@ -50,9 +50,9 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
                                             $examComplaintPreview = $examComplaint !== ''
                                                 ? (function_exists('mb_strimwidth') ? mb_strimwidth($examComplaint, 0, 130, '...') : (strlen($examComplaint) > 127 ? substr($examComplaint, 0, 127) . '...' : $examComplaint))
                                                 : lang('UI.patientNoComplaint');
-                                            $examDoctorName = trim(((string) ($examination['doctor_first_name'] ?? '')) . ' ' . ((string) ($examination['doctor_last_name'] ?? '')));
+                                            $examDoctorName = \App\Libraries\ProviderDisplayLabel::forOption($examination['treating_user_id'] ?? null, $examination['treating_name_snapshot'] ?? null);
                                             $examDateIso = !empty($examination['examination_date']) ? substr((string) $examination['examination_date'], 0, 10) : '';
-                                            $examUrl = workflow_context_url('examination/' . $examination['id'], $patientContextReturnTo);
+                                            $examUrl = workflow_context_url('examination/' . $examination['id'], $historyNavigation['examinations']['return'] ?? $patientContextReturnTo);
                                             ?>
                                             <tr class="patient-record-row" data-href="<?= esc($examUrl) ?>" data-date="<?= esc($examDateIso,'attr') ?>"><td><?= esc(formatDate($examination['examination_date'])) ?></td><td><strong><?= esc($examTypeLabel) ?></strong><small><?= esc(lang('UI.patientExam')) ?></small></td><td><span class="patient-record-status"><?= esc($examStatusLabel) ?></span></td><td><?= esc($examComplaintPreview) ?></td><td><?= esc($examDoctorName) ?></td><td><a class="patient-table-action" href="<?= esc($examUrl) ?>"><?= esc(lang('UI.patientView')) ?></a></td></tr>
                                         <?php endforeach; ?>

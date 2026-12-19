@@ -7,7 +7,7 @@
  *  - Native incremental migration batch validation (batch >= 1, not forced to 1)
  *  - Exact migration source set validation against historical manifest (7427b4a4) plus separately reviewed room source
  *  - Dynamic RBAC derivation from App\Config\Permissions (zero hardcoding, duplicates/extras/mapping checks)
- *  - Defined application tables validation (18 foundation + 50 migrated [or 58 all-source] + 1 marker)
+ *  - Baseline table validation (18 foundation + 49 migrated + tracking + marker). All-source table certification is unavailable.
  *  - Fail-closed outbound messaging lockdown validation (delegated to shared production validator)
  *  - Canonical settings verification (no invented keys, verified against Executor canonical settings)
  *  - Schema constraints, CHECK TABLE fail-closed integrity, and FK orphan verification
@@ -47,7 +47,7 @@ final class DeveloperSandboxTrialController
      *  - Exact per-mode filename version and class identity set derived from reviewed manifest
      *  - Native CodeIgniter incremental batch numbers (strict positive integer, batch >= 1)
      *  - Strict positive integer migration id (rejects floats/strings like 1.5)
-     *  - Excludes dormant 9 migrations for baseline mode
+     *  - Baseline mode excludes the executor's explicit list of dormant migrations
      *  - Rejects arbitrary fake classes and duplicate entries
      *
      * @param array<int, array<string, mixed>> $rows

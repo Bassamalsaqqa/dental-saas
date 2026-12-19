@@ -53,8 +53,47 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         service('validation')->reset();
         $hash = service('security')->getHash();
         $config = config('Security');
-        return $this->withSession(session()->get())->withHeaders(['Cookie'=>$config->cookieName.'='.$hash,
+        return $this->withSession()->withHeaders(['Cookie'=>$config->cookieName.'='.$hash,
             'X-CSRF-TOKEN'=>$hash])->post($url, $data + [$config->tokenName=>$hash]);
+    }
+
+    private function retryHtml(string $location, string $path, string $extraQuery = ''): string
+    {
+        self::assertMatchesRegularExpression('#^'.preg_quote(base_url($path), '#').'\?retry=[a-f0-9]{32}$#D', $location);
+        $page = $this->withSession()->get(parse_url($location, PHP_URL_PATH).'?'.parse_url($location, PHP_URL_QUERY).$extraQuery);
+        $page->assertStatus(200);
+        return $page->response()->getBody();
+    }
+
+    public function testQuickPrescriptionValidationRetainsOnlyAnAuthorizedPatient(): void
+    {
+        $this->db->table('patients')->insert(['clinic_id'=>$this->otherClinic,
+            'patient_id'=>$this->prefix.'Foreign', 'first_name'=>'Foreign', 'last_name'=>'Sentinel',
+            'gender'=>'other', 'status'=>'active', 'created_by'=>$this->actor]);
+        $foreign = $this->db->insertID();
+        $form = [
+            'source_modal'=>'studio_prescription_create', 'prescribed_date'=>'2026-12-02',
+            'expiry_date'=>'2026-12-31', 'instructions'=>'A&B', 'treating_user_id'=>(string)$this->providers[0],
+            'medicines'=>[['name'=>'A & B', 'dosage'=>'Dose', 'frequency'=>'Once', 'duration'=>'Week']],
+        ];
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            foreach ([$this->patient, $foreign] as $patient) {
+                // A page in another tab must not become the target of the quick form.
+                session()->set('_ci_previous_url', base_url('patient/' . $this->patient));
+                $response = $this->submit('/prescription/store', $form + ['patient_id'=>(string)$patient]);
+                $html = $this->retryHtml($response->getRedirectUrl(), 'prescriptions');
+                self::assertStringContainsString('data-open-on-load="true"', $html);
+                self::assertStringContainsString('>A&amp;B</textarea>', $html);
+                self::assertStringContainsString('value="'.esc('A & B', 'attr').'"', $html);
+                self::assertStringNotContainsString('Foreign Sentinel', $html);
+                $dom = new \DOMDocument();
+                $dom->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR);
+                $selected = (new \DOMXPath($dom))->evaluate('string(//dialog[@id="prescription-create-dialog"]//select[@name="patient_id"]/option[@selected]/@value)');
+                self::assertSame($patient === $this->patient ? (string)$this->patient : '', $selected);
+                self::assertSame(0, $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->countAllResults());
+            }
+        }
     }
 
     public function testRejectedPatientChangeAndRetry(): void
@@ -80,11 +119,12 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
                 $before = $read();
                 $path = $edit ? '/prescription/'.$before['id'] : '/prescription';
                 $post = $path.($edit ? '/update' : '/store');
-                $form = $path.($edit ? '/edit' : '/create?patient_id='.$this->patient);
+                $form = $path.($edit ? '/edit' : '/create');
+                $evidence = $edit ? ['original_patient_id'=>(string)$before['patient_id']] : [];
                 foreach (['Deleted','Foreign','Chosen'] as $name) {
-                    $this->submit($post, ['patient_id'=>$ids[$name]] + $data)->assertRedirect();
+                    $failure = $this->submit($post, ['patient_id'=>$ids[$name]] + $evidence + $data);
                     self::assertSame($before, $read());
-                    $html = $this->withSession($_SESSION)->get($form)->response()->getBody();
+                    $html = $this->retryHtml($failure->getRedirectUrl(), $form, '&patient_id='.$this->patient);
                     self::assertStringContainsString(lang('Prescription.instructions_min_length', ['param'=>10], $locale), $html);
                     self::assertStringContainsString('autofocus aria-invalid="true"', $html);
                     self::assertStringContainsString('>A&amp;B</textarea>', $html);
@@ -98,17 +138,119 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
                         self::assertStringNotContainsString(' selected', $picker[1]);
                     }
                 }
-                $this->submit($post, ['instructions'=>'Use after meals', 'patient_id'=>$edit ? $ids['Chosen'] : (string)$this->patient] + $data)->assertRedirect();
+                $this->submit($post, ['instructions'=>'Use after meals',
+                    'patient_id'=>$edit ? $ids['Chosen'] : (string)$this->patient] + $evidence + $data)->assertRedirect();
                 self::assertNotNull($read(), (string)session()->getFlashdata("error").json_encode(session()->getFlashdata("errors")));
                 self::assertSame($edit ? (int)$ids['Chosen'] : $this->patient, (int)$read()['patient_id']);
                 self::assertSame([$medicine], json_decode($read()['medication_name'], true));
+            }
+            $record = $read();
+            $path = '/prescription/'.$record['id'];
+            $editData = ['original_patient_id'=>(string)$record['patient_id']] + $data;
+            $first = $this->submit($path.'/update', $editData);
+            $opened = $this->retryHtml($first->getRedirectUrl(), $path.'/edit');
+            $doc = new \DOMDocument();
+            $doc->loadHTML($opened, LIBXML_NONET | LIBXML_NOERROR);
+            $original = (new \DOMXPath($doc))->evaluate('string(//form[@id="prescription-form"]//input[@name="original_patient_id"]/@value)');
+            $rejected = $this->submit($path.'/update', $editData);
+            $rejected->assertRedirect();
+            $location = $rejected->getRedirectUrl();
+            self::assertSame($path.'/edit', parse_url($location, PHP_URL_PATH));
+            // An authorized reassignment in another tab invalidates this edit, even without a visit.
+            $this->submit($path.'/update', ['instructions'=>'Different patient instructions',
+                'patient_id'=>(string)$this->patient] + $editData)->assertRedirect();
+            self::assertSame($this->patient, (int)$read()['patient_id']);
+            $moved = $read();
+            try {
+                $this->withSession()->get($path.'/edit?'.parse_url($location, PHP_URL_QUERY));
+                self::fail('The reassigned prescription accepted a retry for the previous patient');
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+                self::assertSame(404, $e->getCode());
+                self::assertSame('Prescription not found', $e->getMessage());
+            }
+            // Neither an earlier tab nor an invalid pre-release form may obtain a retry for the new owner.
+            self::assertSame((string)$record['patient_id'], $original);
+            $writer = new \App\Models\PrescriptionModel($this->db);
+            foreach ([['original_patient_id'=>$original, 'instructions'=>'Must never commit'], []] as $prior) {
+                $keys = session()->getTempKeys();
+                try {
+                    $this->submit($path.'/update', $prior + $data);
+                    self::fail('A stale prescription submission was accepted');
+                } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+                    self::assertSame(404, $e->getCode());
+                }
+                self::assertSame($keys, session()->getTempKeys());
+                // Exercise the locked writer independently of the controller's pre-validation check.
+                try {
+                    $writer->updateForPatient($this->clinic, (int)$record['id'], [
+                        'patient_id'=>$record['patient_id'], 'instructions'=>'Must roll back',
+                    ], $prior + $data);
+                    self::fail('The locked writer accepted a stale patient');
+                } catch (\DomainException $e) {
+                    self::assertSame(lang('DoctorScheduleSettings.changedVisit'), $e->getMessage());
+                }
+                self::assertSame(0, $this->db->transDepth);
+                self::assertSame($moved, $read());
             }
             $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->delete();
         }
     }
 
+    public function testUnmatchedPrescriptionKeepsCorrectionPickerWithoutDisclosingPatient(): void
+    {
+        $this->login();
+        $this->db->table('patients')->insert(['clinic_id'=>$this->otherClinic, 'patient_id'=>$this->prefix.'foreign',
+            'first_name'=>'Foreign','last_name'=>'Sentinel','gender'=>'other','status'=>'active','created_by'=>$this->actor]);
+        $foreign = (string)$this->db->insertID();
+        $data = ['patient_id'=>(string)$this->patient, 'treating_user_id'=>(string)$this->providers[0],
+            'prescribed_date'=>'2026-12-01', 'expiry_date'=>'2026-12-31', 'instructions'=>'Original instructions',
+            'medicines'=>[['name'=>'One','dosage'=>'Dose','frequency'=>'Once','duration'=>'One day']]];
+        $this->submit('/prescription/store', $data)->assertRedirect();
+        $read = fn() => $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->get()->getRowArray();
+        $id = $read()['id'];
+        $this->db->table('prescriptions')->where(['clinic_id'=>$this->clinic,'id'=>$id])->update(['patient_id'=>$foreign]);
+        $before = $read();
+        self::assertSame($foreign, (string)$before['patient_id']);
+        $path = "/prescription/$id";
+        $evidence = static function (string $html) use ($foreign): string {
+            $doc = new \DOMDocument();
+            $doc->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR);
+            $xpath = new \DOMXPath($doc);
+            $form = '//form[@id="prescription-form"]';
+            self::assertStringNotContainsString('Foreign Sentinel', $html);
+            self::assertSame(0, $xpath->query($form.'//input[@name="original_patient_id" or @name="patient_id"]')->length);
+            self::assertSame(1, $xpath->query($form.'//select[@name="patient_id" and @required]')->length);
+            self::assertSame(0, $xpath->query($form.'//select[@name="patient_id"]/option[@value="'.$foreign.'"]')->length);
+            $token = $xpath->evaluate('string('.$form.'//input[@name="unmatched_patient"]/@value)');
+            self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/D', $token);
+            return $token;
+        };
+        $edit = $this->withSession()->get($path.'/edit');
+        $edit->assertOK();
+        $token = $evidence($edit->getBody());
+        $data += ['status'=>'active', 'original_treating_user_id'=>$data['treating_user_id']];
+        try {
+            $this->submit($path.'/update', ['original_patient_id'=>$foreign, 'instructions'=>'Short'] + $data);
+            self::fail('A guessed foreign patient ID was accepted as evidence');
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            self::assertSame(404, $e->getCode());
+        }
+        $invalid = $this->submit($path.'/update', ['unmatched_patient'=>$token, 'instructions'=>'Short'] + $data);
+        $html = $this->retryHtml($invalid->getRedirectUrl(), $path.'/edit');
+        self::assertStringContainsString('value="'.$this->patient.'" selected>Synthetic Patient', $html);
+        $next = $evidence($html);
+        self::assertNotSame($token, $next);
+
+        // A local selection cannot waive the writer's existing lock on both patients.
+        $blocked = $this->submit($path.'/update', ['unmatched_patient'=>$next] + $data);
+        $html = $this->retryHtml($blocked->getRedirectUrl(), $path.'/edit');
+        self::assertStringContainsString(lang('DoctorScheduleSettings.clinicalFailure'), $html);
+        $evidence($html);
+        self::assertSame($before, $read());
+    }
+
     /** Read successful controls from the rejected form, including hidden attribution evidence. */
-    private function controls(string $html, string $patient, string $name, bool $linked): array
+    private function controls(string $html, string $patient, string $name, bool $linked, string $expiry = ''): array
     {
         $doc = new \DOMDocument();
         @$doc->loadHTML('<?xml encoding="UTF-8">'.$html);
@@ -132,8 +274,8 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         }
         parse_str(implode('&', $pairs), $values);
         self::assertSame($patient, $values['patient_id']);
-        self::assertSame('', $values['expiry_date']);
-        self::assertSame(1, $xpath->query('.//input[@name="expiry_date" and @required and @aria-invalid="true" and @autofocus]', $form)->length);
+        self::assertSame($expiry, $values['expiry_date']);
+        self::assertSame($expiry === '' ? 1 : 0, $xpath->query('.//input[@name="expiry_date" and @required and @aria-invalid="true" and @autofocus]', $form)->length);
         return $values;
     }
 
@@ -165,6 +307,145 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertSame('2028-02-29', $after[0]['expiry_date']);
     }
 
+    public function testInterleavedPrescriptionRetriesKeepPatientVisitAndMedicinesTogether(): void
+    {
+        $this->db->table('patients')->insert(['clinic_id'=>$this->clinic, 'patient_id'=>$this->prefix.'b',
+            'first_name'=>'Second', 'last_name'=>'Patient', 'gender'=>'other', 'status'=>'active', 'created_by'=>$this->actor]);
+        $second = (int) $this->db->insertID();
+        $forms = [];
+        foreach ([$this->patient, $second] as $index => $patient) {
+            $booked = $this->providers[$index];
+            $this->db->table('appointments')->insert($this->payload([
+                'patient_id'=>$patient, 'provider_user_id'=>$booked,
+            ]) + ['clinic_id'=>$this->clinic, 'appointment_id'=>'RX'.bin2hex(random_bytes(6)), 'created_by'=>$this->actor]);
+            $visit = (string) $this->db->insertID();
+            $forms[] = [
+                'patient_id'=>(string) $patient, 'appointment_id'=>$visit, 'return_to'=>'appointment/'.$visit,
+                'source_provider_user_id'=>(string) $booked, 'source_schedule_revision'=>'0',
+                'treating_user_id'=>(string) $this->providers[2 + $index],
+                'prescribed_date'=>'2026-12-01', 'expiry_date'=>'', 'instructions'=>"Instructions for case $index",
+                'medicines'=>[['name'=>"SyntheticRx$index", 'dosage'=>'A & B', 'frequency'=>'Daily', 'duration'=>'Week']],
+            ];
+            $url = "prescription/create?patient_id=$patient&appointment_id=$visit";
+            $this->withSession()->get($url)->assertOK();
+        }
+        [$a, $b] = $forms;
+        $read = fn() => $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
+        session()->set('_ci_previous_url', base_url($url));
+        $rejectedA = $this->submit('/prescription/store', $a)->getRedirectUrl();
+        $other = $this->withSession()->get($url)->response()->getBody();
+        self::assertStringContainsString('Second Patient', $other);
+        self::assertStringNotContainsString('SyntheticRx0', $other);
+        self::assertStringNotContainsString(lang('Prescription.expiry_required'), $other);
+
+        // B's stale booking failure and an unrelated form's flash are both pending when A follows its redirect.
+        $rejectedB = $this->submit('/prescription/store', ['expiry_date'=>'2027-01-01','source_schedule_revision'=>'1'] + $b)
+            ->getRedirectUrl();
+        self::assertSame([], $read());
+        $unrelated = ['post'=>['source_modal'=>'studio_prescription_create', 'instructions'=>'Unrelated text',
+            'patient_id'=>$second, 'treating_user_id'=>$b['treating_user_id'], 'medicines'=>$b['medicines']]];
+        session()->set(['_ci_old_input'=>$unrelated, 'errors'=>['expiry_date'=>'Unrelated validation'], 'error'=>'Unrelated failure']);
+        $html = $this->retryHtml($rejectedA, 'prescription/create');
+        self::assertStringNotContainsString('Unrelated', $html);
+        self::assertStringNotContainsString('SyntheticRx1', $html);
+        self::assertStringNotContainsString(lang('DoctorScheduleSettings.changedVisit'), $html);
+        self::assertSame($unrelated, session('_ci_old_input'));
+        self::assertSame('Unrelated failure', session('error'));
+        $retry = $this->controls($html, $a['patient_id'], 'Synthetic Patient', true);
+        foreach ($a as $key => $value) self::assertSame($value, $retry[$key], $key);
+        $retry['expiry_date'] = '2027-01-02';
+        $this->submit('/prescription/store', $retry)->assertRedirectTo(base_url($a['return_to']));
+        $saved = $read();
+        self::assertCount(1, $saved);
+        self::assertSame($a['patient_id'], (string) $saved[0]['patient_id']);
+        self::assertSame($a['appointment_id'], (string) $saved[0]['source_appointment_id']);
+        self::assertSame($a['treating_user_id'], (string) $saved[0]['treating_user_id']);
+        self::assertSame('0', (string) $saved[0]['source_schedule_revision']);
+        self::assertSame($a['medicines'], json_decode($saved[0]['medication_name'], true));
+        self::assertSame($a['instructions'], $saved[0]['instructions']);
+
+        $html = $this->retryHtml($rejectedB, 'prescription/create');
+        self::assertStringContainsString(lang('DoctorScheduleSettings.changedVisit'), $html);
+        self::assertStringNotContainsString('Unrelated', $html);
+        $review = $this->controls($html, $b['patient_id'], 'Second Patient', true, '2027-01-01');
+        self::assertSame($b['appointment_id'], $review['appointment_id']);
+        self::assertSame($b['source_provider_user_id'], $review['treating_user_id']);
+        self::assertSame('0', $review['source_schedule_revision']);
+        self::assertSame($b['medicines'], $review['medicines']);
+
+        // A submitted patient/visit mismatch must never reappear under the appointment's patient.
+        $mismatch = $this->submit('/prescription/store', ['patient_id'=>$b['patient_id']] + $a)->getRedirectUrl();
+        self::assertSame($saved, $read());
+        $this->expectException(\CodeIgniter\Exceptions\PageNotFoundException::class);
+        $this->retryHtml($mismatch, 'prescription/create');
+    }
+
+    public function testPrescriptionSaveCannotReturnToThePreviouslySelectedPatient(): void
+    {
+        $this->login('en');
+        $this->db->table('patients')->insert(['clinic_id'=>$this->clinic, 'patient_id'=>$this->prefix.'b',
+            'first_name'=>'Selected', 'last_name'=>'Patient', 'gender'=>'other', 'status'=>'active', 'created_by'=>$this->actor]);
+        $patient = (string) $this->db->insertID();
+        $original = "patient/$this->patient?tab=prescriptions";
+        $page = $this->withSession()->get('/prescription/create?patient_id='.$this->patient.'&return_to='.rawurlencode($original));
+        $page->assertOK();
+        $doc = new \DOMDocument();
+        $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+        $target = (new \DOMXPath($doc))->evaluate('string(//form[@id="prescription-form"]//input[@name="return_to"]/@value)');
+        self::assertSame($original, $target);
+        $input = ['patient_id'=>$patient, 'treating_user_id'=>(string) $this->providers[2], 'return_to'=>$target,
+            'prescribed_date'=>'2026-12-01', 'expiry_date'=>'2027-01-03', 'instructions'=>'Synthetic instructions',
+            'medicines'=>[['name'=>'Example', 'dosage'=>'Dose', 'frequency'=>'Daily', 'duration'=>'Week']]];
+        $response = $this->submit('/prescription/store', $input);
+        $rows = $this->db->table('prescriptions')->where('clinic_id', $this->clinic)->get()->getResultArray();
+        self::assertCount(1, $rows);
+        self::assertSame($patient, (string) $rows[0]['patient_id']);
+        $response->assertRedirectTo(base_url('prescription'));
+        $post = '/prescription/'.$rows[0]['id'].'/update';
+        $input += ['original_patient_id'=>$patient, 'original_treating_user_id'=>$input['treating_user_id'], 'status'=>'active'];
+        $input['instructions'] = 'Updated synthetic instructions';
+        $this->submit($post, $input)->assertRedirectTo(base_url('prescription'));
+        $input['return_to'] = "patients/$this->patient?tab=prescriptions";
+        $input['instructions'] = 'Updated synthetic prescription';
+        $this->submit($post, $input)->assertRedirectTo(base_url('prescription'));
+        $input['return_to'] = "patients/$patient?tab=prescriptions";
+        $input['instructions'] = 'Current synthetic instructions';
+        $this->submit($post, $input)->assertRedirectTo(base_url($input['return_to']));
+        self::assertSame($input['instructions'], $this->db->table('prescriptions')
+            ->where(['clinic_id'=>$this->clinic,'patient_id'=>$patient])->get()->getRow('instructions'));
+    }
+
+    public function testVisitFreeRetryCannotAcquireAnAppointmentFromTheUrl(): void
+    {
+        $this->db->table('appointments')->insert($this->payload() + ['clinic_id'=>$this->clinic,
+            'appointment_id'=>'RX'.bin2hex(random_bytes(6)), 'created_by'=>$this->actor]);
+        $visit = (string) $this->db->insertID();
+        $read = fn() => $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->get()->getResultArray();
+        $unlinked = [
+            'patient_id'=>(string) $this->patient, 'treating_user_id'=>(string) $this->providers[2],
+            'return_to'=>"patient/$this->patient?tab=prescriptions", 'prescribed_date'=>'2026-12-01', 'expiry_date'=>'2027-01-03',
+            'instructions'=>'Unlinked instructions',
+            'medicines'=>[['name'=>'UnlinkedRx', 'dosage'=>'Dose', 'frequency'=>'Daily', 'duration'=>'Week']],
+        ];
+        session()->set('_ci_previous_url', base_url("prescription/create?patient_id=$this->patient&appointment_id=$visit"));
+        $failure = $this->submit('/prescription/store', ['treating_user_id'=>(string) $this->actor] + $unlinked);
+        self::assertSame([], $read());
+        $html = $this->retryHtml($failure->getRedirectUrl(), 'prescription/create', "&patient_id=$this->patient&appointment_id=$visit");
+        self::assertStringContainsString(lang('DoctorScheduleSettings.invalidDoctor'), $html);
+        $retry = $this->controls($html, $unlinked['patient_id'], 'Synthetic Patient', false, $unlinked['expiry_date']);
+        self::assertSame('', $retry['treating_user_id']);
+        $retry['treating_user_id'] = $unlinked['treating_user_id'];
+        self::assertEquals($unlinked, $retry);
+        $this->submit('/prescription/store', $retry)->assertRedirectTo(base_url($unlinked['return_to']));
+        $saved = $read();
+        self::assertCount(1, $saved);
+        self::assertSame($unlinked['patient_id'], (string) $saved[0]['patient_id']);
+        self::assertNull($saved[0]['source_appointment_id']);
+        self::assertNull($saved[0]['source_schedule_revision']);
+        self::assertSame($unlinked['treating_user_id'], (string) $saved[0]['treating_user_id']);
+        self::assertSame($unlinked['medicines'], json_decode($saved[0]['medication_name'], true));
+    }
+
     public function testBlankExpiryRoundTrip(): void
     {
         $this->db->table('patients')->insert(['clinic_id'=>$this->clinic,'patient_id'=>$this->prefix.'b',
@@ -189,27 +470,29 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
                     $before = $read();
                     $id = $edit ? end($before)['id'] : null;
                     $post = $edit ? "/prescription/$id/update" : '/prescription/store';
-                    $url = $edit ? "/prescription/$id/edit" : '/prescription/create'.$query;
-                    $posted = $edit && !$linked ? (string)$this->patient : $chosen;
-                    $expected = $linked ? (string)$this->patient : $posted;
+                    $url = $edit ? "/prescription/$id/edit" : '/prescription/create';
+                    session()->set('_ci_previous_url', base_url($url.($edit ? '' : $query)));
+                    $expected = $linked || $edit ? (string)$this->patient : $chosen;
                     $rows = $edit ? array_reverse($medicines) : $medicines;
-                    $data = ['patient_id'=>$posted, 'treating_user_id'=>(string)$this->providers[0],
+                    $data = ['patient_id'=>$expected, 'treating_user_id'=>(string)$this->providers[0],
                         'prescribed_date'=>'2026-12-01','expiry_date'=>'','medicines'=>[1=>$rows[0],3=>$rows[1]],
                         'instructions'=>'Use after meals & مساءً '.($edit ? 'updated' : 'original')];
-                    if ($edit) $data += ['original_treating_user_id'=>$data['treating_user_id'],'status'=>'active'];
-                    elseif ($linked) $data['appointment_id'] = $visit;
-                    $this->submit($post,$data)->assertRedirect();
+                    if ($edit) $data += ['original_patient_id'=>(string)end($before)['patient_id'],
+                        'original_treating_user_id'=>$data['treating_user_id'],'status'=>'active'];
+                    elseif ($linked) $data += ['appointment_id'=>$visit, 'source_schedule_revision'=>'0',
+                        'source_provider_user_id'=>$data['treating_user_id']];
+                    $failure = $this->submit($post,$data);
                     self::assertSame($before, $read());
-                    $html = $this->withSession($_SESSION)->get($url)->response()->getBody();
+                    $html = $this->retryHtml($failure->getRedirectUrl(), $url);
                     self::assertStringContainsString(lang('Prescription.expiry_required', [], $locale), $html);
                     $retry = $this->controls($html, $expected, $expected === $chosen ? 'Chosen Example' : 'Synthetic Patient', $linked);
                     self::assertSame($rows, $retry['medicines']);
                     self::assertSame($data['instructions'], $retry['instructions']);
                     foreach (['tomorrow', '2026-02-30', '2027-02-29', '31/02/2026'] as $invalid) {
                         $retry['expiry_date'] = $invalid;
-                        $this->submit($post, $retry)->assertRedirect();
+                        $failure = $this->submit($post, $retry);
                         self::assertSame($before, $read());
-                        $html = $this->withSession($_SESSION)->get($url)->response()->getBody();
+                        $html = $this->retryHtml($failure->getRedirectUrl(), $url);
                         self::assertStringContainsString(lang('Prescription.expiry_invalid', [], $locale), $html);
                     }
                     $retry['expiry_date'] = $edit ? '2028-02-29' : ($locale === 'ar' ? '29/02/2028' : '02/29/2028');
@@ -225,6 +508,13 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
                     self::assertSame($data['instructions'], $saved['instructions']);
                     $response->assertRedirectTo(base_url($edit ? 'prescription' : ($linked ? 'appointment/'.$visit : 'patient/'.$expected)));
                     if ($edit) {
+                        // A subsequent edit starts with the just-saved patient, including after reassignment.
+                        $reopen = $this->withSession()->get($url);
+                        $reopen->assertOK();
+                        $doc = new \DOMDocument();
+                        $doc->loadHTML($reopen->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+                        $retry['original_patient_id'] = (new \DOMXPath($doc))->evaluate('string(//form[@id="prescription-form"]//input[@name="original_patient_id"]/@value)');
+                        self::assertSame($expected, $retry['original_patient_id']);
                         unset($retry['expiry_date']);
                         $retry['instructions'] .= ' omitted date';
                         $this->submit($post,$retry)->assertRedirect();
@@ -247,8 +537,8 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         $this->db->table('patients')->insert(['clinic_id'=>$this->otherClinic,'patient_id'=>$this->prefix.'b',
             'first_name'=>'Other','last_name'=>'Patient','gender'=>'other','status'=>'active','created_by'=>$this->actor]);
         $foreign = (string)$this->db->insertID();
-        $this->submit('/prescription/store', ['patient_id'=>$foreign] + $data)->assertRedirect();
-        self::assertSame('Selected patient does not belong to the active clinic.', session()->getFlashdata('error'));
+        $rejected = $this->submit('/prescription/store', ['patient_id'=>$foreign] + $data);
+        self::assertStringContainsString('Selected patient does not belong to the active clinic.', $this->retryHtml($rejected->getRedirectUrl(), 'prescription/create'));
         $create = $this->submit('/prescriptions/store', $data);
         $create->assertRedirect();
         self::assertSame('Prescription has been created successfully!', session()->getFlashdata('success'), (string)session()->getFlashdata('error'));
@@ -262,11 +552,19 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         $data['instructions'] = 'Verified active clinic update instructions';
         $data['medicines'] = [3=>$two];
         $data['original_treating_user_id'] = $data['treating_user_id'];
+        $data['original_patient_id'] = (string)$row['patient_id'];
         $data['status'] = 'active';
-        $this->submit("/prescriptions/$id/update", ['patient_id'=>$foreign] + $data)->assertRedirect();
-        self::assertSame('Selected patient does not belong to the active clinic.', session()->getFlashdata('error'));
+        $data['return_to'] = "prescription/$id";
+        $hidden = 'name="return_to" value="'.$data['return_to'].'"';
+        $page = $this->withSession()->get("/prescription/$id/edit?return_to=prescription%2F$id");
+        $page->assertOK();
+        self::assertStringContainsString($hidden, html_entity_decode($page->getBody()));
+        $rejected = $this->submit("/prescriptions/$id/update", ['patient_id'=>$foreign] + $data);
+        $retry = $this->retryHtml($rejected->getRedirectUrl(), "prescription/$id/edit");
+        self::assertStringContainsString('Selected patient does not belong to the active clinic.', $retry);
+        self::assertStringContainsString($hidden, html_entity_decode($retry));
         self::assertSame($row, $read());
-        $this->submit("/prescription/$id/update", $data)->assertRedirect();
+        $this->submit("/prescription/$id/update", $data)->assertRedirectTo(base_url($data['return_to']));
         self::assertSame('Prescription has been updated successfully!', session()->getFlashdata('success'), (string)session()->getFlashdata('error'));
         self::assertSame($data['instructions'], $read()['instructions']);
         self::assertSame($row['treating_name_snapshot'], $read()['treating_name_snapshot']);

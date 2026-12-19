@@ -294,7 +294,7 @@ final class FinanceCashReadService
     }
 
     /** Same signed inflows as ledger(), before resolving the historical unit. */
-    private function positiveEvents(int $clinic, ?string $start, string $end): \CodeIgniter\Database\BaseBuilder
+    private function positiveEvents(int $clinic, ?string $start, string $end, bool $cashEvidence = false): \CodeIgniter\Database\BaseBuilder
     {
         [$direct, $payments] = $this->sources($clinic, $start, $end);
         $normalized = FinanceBookedCurrency::normalizedUnit('booked_currency');
@@ -311,6 +311,12 @@ final class FinanceCashReadService
                 CASE WHEN (finance_transaction_type='expense') = (type IN ('refund','void'))
                      THEN amount ELSE -amount END, {$normalized}", false)
             ->where('type !=', 'adjustment');
+        if ($cashEvidence) {
+            // Keep receipts.* unchanged for report consumers. A converted base
+            // amount alone cannot establish which banknotes were received.
+            $documents->select('BINARY liquidity_account AS custody, BINARY currency AS received_unit, exchange_rate AS rate', false);
+            $settlements->select('BINARY liquidity_account, BINARY settlement_currency, settlement_exchange_rate', false);
+        }
         return $this->db->newQuery()->fromSubquery($documents->unionAll($settlements), 'receipts')
             ->where('total_amount >', 0);
     }
@@ -327,6 +333,53 @@ final class FinanceCashReadService
     public function comparisonInflow(int $clinic, string $start, string $end): ?float
     {
         $unit = ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
+        return $this->inflowForUnit($clinic, $start, $end, $unit);
+    }
+
+    /** Gross external receipts on one clinic day. Never subtract outflows or include transfers. */
+    public function dailyInflow(int $clinic, string $date, bool $cashOnly = false): ?array
+    {
+        if ($clinic <= 0 || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $parts)
+            || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+            return null;
+        }
+        $unit = (new FinanceBookedCurrency($this->db))->reportingUnit($clinic);
+        if ($unit === null) return null;
+        $amount = $cashOnly ? $this->cashReceiptsForUnit($clinic, $date, $unit)
+            : $this->inflowForUnit($clinic, $date, $date, $unit);
+        return $amount === null ? null : ['amount' => $amount, 'currency' => $unit];
+    }
+
+    private function cashReceiptsForUnit(int $clinic, string $date, string $unit): ?float
+    {
+        $groups = $this->positiveEvents($clinic, $date, $date, true)
+            ->select('booked_currency, BINARY payment_method AS method, custody, received_unit, rate', false)
+            ->selectSum('total_amount')->groupBy('booked_currency, method, custody, received_unit, rate')
+            ->get()->getResultArray();
+        $treasury = new FinanceTreasuryService();
+        $total = 0.0;
+        foreach ($groups as $row) {
+            $method = strtolower(trim((string) $row['method']));
+            $account = $treasury->defaultLiquidityAccount($method, 'in');
+            // Legacy receipts may lack custody. Never infer the method from
+            // custody, or silently omit an unclassified or contradictory receipt.
+            if ($row['booked_currency'] !== $unit || $account === null
+                || ($row['custody'] !== null && $row['custody'] !== '' && $row['custody'] !== $account)) {
+                return null;
+            }
+            if ($method !== 'cash') {
+                continue;
+            }
+            if ($row['received_unit'] !== $unit || ($row['rate'] !== null && (float) $row['rate'] !== 1.0)) {
+                return null;
+            }
+            $total += (float) $row['total_amount'];
+        }
+        return round($total, 2);
+    }
+
+    private function inflowForUnit(int $clinic, string $start, string $end, string $unit): ?float
+    {
         $groups = $this->positiveEvents($clinic, $start, $end)
             ->select('booked_currency')->selectSum('total_amount')->groupBy('booked_currency')->get()->getResultArray();
         $total = 0.0;

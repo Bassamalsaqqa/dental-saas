@@ -3,17 +3,13 @@
 <!-- proprietary-license-notice: Bassamalsaqqa -->
 > **License:** Proprietary. Copyright (c) 2026 Bassamalsaqqa. All rights reserved. Third-party components retain their own licenses. See [LICENSE](../LICENSE) and [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
-This guide is a practical companion to [`README.md`](../README.md), [`docs/START_HERE.md`](START_HERE.md), and [`docs/OPERATIONS_RUNBOOK.md`](OPERATIONS_RUNBOOK.md). It outlines stack boundaries, release truth, environment setup, test tiers, domain invariants, and operational procedures for engineers taking over development of DentaCare SaaS.
-
-Start with [the document map](START_HERE.md#fresh-thread). Use the installed state and work register instead of historical transfer notes.
-
----
+Start with the [handover checklist](START_HERE.md#fresh-thread) and [local setup](../README.md#local-setup-and-continuing-on-another-machine).
 
 ## 1. Stack & Architecture Boundaries
 
 - **Backend:** CodeIgniter 4 requires PHP 8.2+. The installed Hostinger CLI ran PHP 8.3.38 and local checks used PHP 8.4.29.
-- **Presentation:** Native server-rendered PHP views (`app/Views`) with shadcn-inspired Studio components ([`docs/UI_STUDIO_COMPONENTS.md`](UI_STUDIO_COMPONENTS.md)) and Tailwind CSS 3.
-- **Enhanced UI Controls:** jQuery 3.7.1, Select2, and Font Awesome Free 6.4.0 vendored under `public/assets/vendor/fontawesome` (CDN loading prohibited by [DECISIONS.md](DECISIONS.md)).
+- **Presentation:** Native server-rendered PHP views (`app/Views`) with [Studio components](UI_STUDIO_COMPONENTS.md) ported from shadcn patterns and Tailwind CSS 3.
+- **Controls and icons** use native Studio pickers and locally served Font Awesome Free 6.4.0 under `public/assets/vendor/fontawesome`. Historical `main_auth` and `main_control_plane` templates still reference external jQuery and Select2. Keep Studio independent of them and follow [asset policy](DECISIONS.md).
 - **Database:** Check the [installed runtime](PROJECT_STATE.md). Local synthetic MariaDB 11.8.6 evidence does not imply cross-version schema parity.
 - **Authentication & RBAC:** IonAuth handles session identity; `PermissionService` enforces tenant and platform permissions.
 - **Session Management:** CodeIgniter FileHandler defaults to `writable/session/`, with cookie name `ci_session_saas`; verify runtime cookie settings and deployment overrides.
@@ -101,7 +97,8 @@ npm test
 - **Port Rules:** Business MySQL on port 3306 must remain **OFF**. Synthetic test listeners run on loopback port 3307.
 - **Datadir Protection:** Port 3307 prior recovery datadir is strictly protected, not categorically disposable. This machine must independently prove synthetic database isolation (dedicated disposable schema, loopback binding, verified ownership, clean teardown) before running database-backed tests.
 - **Lifecycle & Teardown:** Test runners must verify ownership, clean up synthetic fixtures, and shut down isolated test instances upon completion.
-- On the prepared local test machine only, set `MARIADB_BASE` to the matching private MariaDB 11.8.6 `usr` directory. Run `python3 -B tests/regression/administrator/run.py --workspace` for bilingual signed-in HTTP checks, `--routes` for route and filter records (lines starting with `{"method"`), `--workflows` for focused SQL tests, `--history` for clinical preservation or `--dispatch` for isolated queue tests with fake transport. With Playwright Core and sandboxed Chromium configured, set `DENTA_STOCK_BROWSER=1` for the optional catalogue midnight check in `--workspace`. Run serially. The supervisor requires the pinned synthetic donor and free ports, then retires its own copy. Do not substitute an existing database.
+- On the prepared local test machine only, set `MARIADB_BASE` to the matching private MariaDB 11.8.6 `usr` directory. Run `python3 -B tests/regression/administrator/run.py --workspace` for bilingual signed-in HTTP checks, `--routes` for route and filter records (lines starting with `{"method"`), `--workflows` for focused SQL tests, `--history` for clinical preservation or `--dispatch` for isolated queue tests with fake transport. Run serially. The supervisor requires the pinned synthetic donor and free ports, then retires its own copy. Do not substitute an existing database.
+- For `--workspace`, set `DENTA_WORKSPACE_BROWSER=1` to check inventory rollover, batch dates, the CSV and Settings navigation. `DENTA_WORKSPACE_REFLOW=1` checks HTML, toolbar and main content widths with local assets after shutdown. Both use Playwright Core and sandboxed Chromium. Run [HTTP sampling](../tests/regression/perf-http/README.md#signed-in-workspace) separately.
 - **Focused DB-Backed Unit Command (outside canonical `npm test`):**
   ```bash
   php scripts/safe_test_runner.php --no-coverage --no-logging --do-not-cache-result tests/unit/Issue29PostCommitAndSlotAdviceTest.php
@@ -121,53 +118,24 @@ The corrected synthetic baseline passed 77 of 90 reviewed migration definitions,
 
 ## 6. Domain Authority & Security Invariants
 
-- **Tenant Isolation:** Tenant operations must be scoped by server-owned `active_clinic_id`. Cross-tenant record lookups fail closed (HTTP 404/403). Consult [`docs/SaaS/TENANT_CONTEXT_CONTRACT.md`](SaaS/TENANT_CONTEXT_CONTRACT.md).
-- **Control Plane Separation:** Control plane requires superadmin role and `global_mode = true`. Impersonating a clinic displays an unoverrideable security banner; exiting impersonation regenerates session state.
-- **Public API (`/api/v1/*`):** Stateless Bearer token + `X-Clinic-Id` header. Excluded from CSRF. Never return HTML or redirects. See [`docs/API_CONTRACT.md`](API_CONTRACT.md).
-- **First-Party App API (`/app-api/v1/*`):** Session cookie authentication + CSRF validation on all mutations. See [`docs/APP_API_CONTRACT.md`](APP_API_CONTRACT.md) and [`docs/refactor/APP_API_ROUTE_INVENTORY.md`](refactor/APP_API_ROUTE_INVENTORY.md).
-- **Clinical & Financial Invariants:**
-  - Canonical fact-owner chain: Examination -> Procedure -> Charge Line -> Invoice -> Payment Allocation -> Provider Payout -> COGS. See [`docs/refactor/CLINICAL_FINANCE_TRACEABILITY_PLAN.md`](refactor/CLINICAL_FINANCE_TRACEABILITY_PLAN.md).
-  - Preserve signed clinical evidence, original receipts, journal history, and authoritative calculations. Editing/correction rules differ by record type; use clinical and finance contracts rather than treating all ordinary records as immutable.
-  - Provider compensation allocations and supplier payables belong to distinct ledgers and must never be merged.
-  - Guardrails allow 28 reviewed raw tenant queries in controllers; new raw queries require explicit review.
-- **Feature controls:** See [installed state](PROJECT_STATE.md). A deployed schema does not authorize clinic transitions, theme changes or message delivery. Never assume delivery is mocked.
-- **Security & Evidence Governance:**
-  - Dev-dependency advisories were repaired through a compatible `sucrase` update while preserving `package.json` and pinned Tailwind bytes (`npm audit` and GitHub alerts were zero at the last verified check).
-  - UI evidence in `docs/ui-evidence/` is retained as operational and audit verification.
+Use the [tenant contract](SaaS/TENANT_CONTEXT_CONTRACT.md) for server-owned clinic scope and 403/404 denials. Control Plane requires superadmin and `global_mode=true`. Keep the impersonation banner visible and non-dismissible. Regenerate the session on exit. New raw tenant queries require explicit review. See [exact exceptions](SaaS/guardrails/raw-tenant-queries.allowlist).
 
----
+Keep [public Bearer requests](API_CONTRACT.md) with `X-Clinic-Id` separate from [session App API requests](APP_API_CONTRACT.md#app-api-vs-public-api) with CSRF on writes. Both return JSON without redirects.
+
+Follow [clinical evidence](CLINICAL_CURRENT_STATE.md), [charge and allocation ownership](refactor/CLINICAL_FINANCE_TRACEABILITY_PLAN.md#canonical-chain) and [finance corrections](FINANCE_CURRENT_STATE.md). Preserve signed records, receipts, journals and service calculations. Keep provider compensation separate from supplier payables. A schema alone cannot authorize clinic transitions, theme persistence or delivery. Never assume delivery is mocked.
 
 ## 7. Release, Maintenance & Recovery Procedures
 
-- **Release Deployment:** Applied via pinned `git merge --ff-only` under controlled maintenance mode. Protected overlays (`.env`, root `.htaccess`, `public/.htaccess`, `public/uploads/`, `writable/`) are preserved. Deployment does not swap application archives.
-- **Owner authorization:** Obtain separate explicit approval for publication, deployment, migrations and feature changes. Earlier completed releases do not authorize another.
-- **Schema Migrations:** Releases with schema migrations require their own reviewed migration procedure; do not assume all releases are source-only.
-- **Recovery & Rollback:** On failure, retain maintenance and fix forward on compatible 74/87 source and current ENV guards (pre-expansion source rollback is unsafe). Encrypted backups and isolated restore proofs provide separate operational recovery evidence; restoring a database is not part of routine source recovery. See [`docs/OPERATIONS_RUNBOOK.md`](OPERATIONS_RUNBOOK.md).
+Publication, deployment, migrations and activation each need explicit Owner authorization. Follow the [controlled release](OPERATIONS_RUNBOOK.md#controlled-production-release) for the exact installed SHA/tree and approved ref. Only the reviewed release helper may update source. Never pull, merge manually or overwrite the checkout with an archive. Preserve `.env`, `.htaccess`, `public/.htaccess`, `public/uploads/` and `writable/`. Review any migration separately.
 
----
+On failure keep maintenance in place and follow [rollback guidance](OPERATIONS_RUNBOOK.md#rollback-guidance). Prefer a compatible fix forward under the [post-expansion constraints](#2-release-truth--git-reference). Retain encrypted checkpoints and isolated restore proofs. Never restore an older business database over later activity.
 
 ## 8. Ownership & Asset Handover
 
-- **Access Delegation:** The Owner provides repository collaborator permissions and Hostinger hPanel/SSH access separately.
-- **Zero Secrets in Git:** Keys, database passwords, session secrets, and customer data are never committed.
-- **Private Recovery Materials:** Encrypted customer backups and recovery vaults (`DentaPrivateRecovery`) reside off-repository and are transferred exclusively through private, authenticated channels.
+The Owner grants repository and Hostinger hPanel/SSH access separately. Keep credentials, keys, session secrets and customer data out of Git. Transfer encrypted backups and `DentaPrivateRecovery` vaults only through private authenticated channels outside the repository.
 
----
+Retain all `docs/ui-evidence/` records, including [UI acceptance](ui-evidence/product-ux/README.md). The historical `sucrase` update preserved `package.json` and pinned Tailwind bytes. That check recorded zero npm audit findings and GitHub alerts. Recheck before making a current advisory claim.
 
 ## 9. Key Documentation Map
 
-| Need | Document |
-|---|---|
-| Master Document Index | [`docs/START_HERE.md`](START_HERE.md) |
-| Active Release & Baseline Truth | [`docs/PROJECT_STATE.md`](PROJECT_STATE.md) |
-| Current Task Register | [`docs/WORK_PROGRAM.md`](WORK_PROGRAM.md) |
-| Durable Architectural Decisions | [`docs/DECISIONS.md`](DECISIONS.md) |
-| Refactor & Modernization Architecture Index | [`docs/refactor/README.md`](refactor/README.md) |
-| Clinical-Finance Traceability Plan | [`docs/refactor/CLINICAL_FINANCE_TRACEABILITY_PLAN.md`](refactor/CLINICAL_FINANCE_TRACEABILITY_PLAN.md) |
-| Entity Workspace & Command Drawers Plan | [`docs/refactor/ENTITY_CENTERED_COMMAND_WORKSPACE_PLAN.md`](refactor/ENTITY_CENTERED_COMMAND_WORKSPACE_PLAN.md) |
-| Studio Component System & Journey Contracts | [`docs/UI_STUDIO_COMPONENTS.md`](UI_STUDIO_COMPONENTS.md) |
-| Operations & Runbook | [`docs/OPERATIONS_RUNBOOK.md`](OPERATIONS_RUNBOOK.md) |
-| Public API Specification | [`docs/API_CONTRACT.md`](API_CONTRACT.md) |
-| First-Party App API Specification | [`docs/APP_API_CONTRACT.md`](APP_API_CONTRACT.md) |
-| Tenant Isolation & SaaS Contracts | [`docs/SaaS/TENANT_CONTEXT_CONTRACT.md`](SaaS/TENANT_CONTEXT_CONTRACT.md) |
-| Historical Acceptance Evidence Index | [`docs/ui-evidence/product-ux/README.md`](ui-evidence/product-ux/README.md) |
+[Start Here](START_HERE.md) indexes domain contracts, [architecture references](refactor/README.md) and [decisions](DECISIONS.md).

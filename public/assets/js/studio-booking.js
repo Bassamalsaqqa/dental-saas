@@ -5,7 +5,7 @@ const config=JSON.parse(node.textContent),date=document.getElementById('appointm
 let request=0,abort,initialized=false;
 const normalizeValidTime=value=>{const raw=String(value??'').trim();const match=raw.match(/^((?:[01]\d|2[0-3]):[0-5]\d)(?::00)?$/);return match?match[1]:'';};
 const originalTime=normalizeValidTime(config.originalTime);
-const initialSelectedTime=normalizeValidTime(config.selectedTime)||String(config.selectedTime||'');
+let preferredTime=normalizeValidTime(config.selectedTime)||String(config.selectedTime||'');
 const markReady=()=>{if(!initialized){initialized=true;time.form?.dispatchEvent(new Event('studio:initial-values-ready'));}};
 const hasClinicalProcedure=()=>{if(config.requiresUpcoming||Number(config.clinicalProcedureId)>0)return true;const procInput=(time.form||date?.form)?.querySelector?.('input[name="clinical_procedure_id"]');return /^[1-9]\d*$/.test(String(procInput?.value??'').trim());};
 function refreshCsrf(data){if(!data||typeof data.csrf_token!=='string'||!data.csrf_token)return;if(typeof window.refreshCsrfToken==='function')window.refreshCsrfToken(data.csrf_token);const name=document.querySelector('meta[name=csrf-name]')?.content,meta=document.querySelector('meta[name=csrf-token]');if(meta)meta.content=data.csrf_token;if(name)document.querySelectorAll('input[type=hidden]').forEach(input=>{if(input.name===name)input.value=data.csrf_token;});}
@@ -16,7 +16,7 @@ async function load(){
  const owner=node.closest('dialog');if(owner&&!owner.open)return;
  syncPastDateHint();
  if(config.editing&&config.reschedulable===false&&time.disabled){markReady();return;}
- const desiredTime=initialized?(normalizeValidTime(time.value)||initialSelectedTime):initialSelectedTime;
+ const desiredTime=initialized?(normalizeValidTime(time.value)||preferredTime):preferredTime;
  const version=++request;abort?.abort();abort=new AbortController();feedback.hidden=true;retry.hidden=true;
  const unchangedContext=Boolean(config.editing&&config.reschedulable===true&&originalTime!==''&&date.value===config.originalDate&&Number(duration.value)===Number(config.originalDuration)&&String(resource?.value??'')===String(config.originalResource??'')&&(!room||String(room.value)===String(config.originalRoom??'')));
  const currentSlot={value:originalTime,display:originalTime+' ('+config.labels.current+')'};
@@ -46,11 +46,20 @@ async function load(){
   const slots=extractSlots(data).map(row=>{const norm=normalizeValidTime(row.value);return norm?{...row,value:norm}:row;});
   if(unchangedContext&&!slots.some(row=>normalizeValidTime(row.value)===originalTime))slots.push(currentSlot);
   options([{value:'',label:slots.length?config.labels.select:config.labels.empty},...slots],desiredTime);time.disabled=false;markReady();
+  if(!config.editing&&desiredTime&&!time.value){
+   feedback.textContent=config.labels.timeUnavailable;
+   feedback.hidden=false;
+  }
  }catch(error){
   if(error.name==='AbortError'||version!==request)return;
   showAvailabilityError(config.labels.failed);
  }
 }
+time.addEventListener('change',()=>{
+ if(config.editing)return;
+ if(config.selectedTime)preferredTime=normalizeValidTime(time.value);
+ if(time.value)feedback.hidden=true;
+});
 node.closest('dialog')?.addEventListener('studio:create-open',load);document.addEventListener('studio:appointment-created',()=>{const notice=document.getElementById('booking-created-refresh');if(notice)notice.hidden=false;});
 [date,duration,resource,room].forEach(element=>element?.addEventListener('change',load));retry.addEventListener('click',load);load();
 })();

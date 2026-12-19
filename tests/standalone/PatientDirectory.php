@@ -53,7 +53,11 @@ namespace {
         public function countByPatientIdsForClinic() { return []; }
         public function setJSON($data) { return $data; }
         public function __call($method,$args) {
-            $GLOBALS['calls'][$method] = $args;
+            if ($method === 'orderBy') {
+                $GLOBALS['calls']['orders'][] = $args;
+            } else {
+                $GLOBALS['calls'][$method] = $args;
+            }
             return $this;
         }
     }
@@ -77,7 +81,7 @@ namespace {
         $response = $path === 'index' ? $controller->index() : $controller->getData();
         if ($reads || ($response['draw'] ?? null) !== 7 || isset($response['error'])
             || ($calls['like'] ?? []) !== ['first_name','Demo']
-            || ($calls['orderBy'] ?? []) !== ['created_at','asc']
+            || ($calls['orders'] ?? []) !== [['created_at','asc'], ['id','asc']]
             || ($calls['limit'] ?? []) !== [5,10]) throw new Error("Directory parameters lost on $path");
     }
 }

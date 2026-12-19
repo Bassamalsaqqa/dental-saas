@@ -413,6 +413,67 @@ class MockNode {
   assert.equal(direct.total.value, '120.00');
 }
 
+// The real picker clears its submitted value during a search, and silently restores it on Escape.
+for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'أمل', 'سلمى']]) {
+  const doc = new MockNode('document');
+  doc.documentElement = { dir };
+  doc.createElement = tag => new MockNode(tag);
+  doc.createElementNS = (_, tag) => doc.createElement(tag);
+  doc.getElementById = () => null;
+  const form = new MockNode('form', { 'data-finance-calc': '' });
+  const type = new MockNode('select', { name: 'transaction_type', value: 'payment' });
+  const patient = new MockNode('select', { id: 'patientSelect', name: 'patient_id', 'data-studio-patient-picker': '', value: '263' });
+  patient.form = form;
+  patient.options = [{ value: '', textContent: '' }, { value: '263', textContent: selected }, { value: '264', textContent: replacement }];
+  Object.defineProperty(patient, 'selectedOptions', { get: () => patient.options.filter(o => o.value === patient.value) });
+  const help = new MockNode('p', { 'data-payment-only': '' });
+  const link = new MockNode('a', { 'data-patient-statement': '' });
+  link.href = 'https://example.test/finance/statements?kind=patient&account=263';
+  help.append(link);
+  form.append(help, patient, type);
+  const dialog = new MockNode('dialog', { 'data-native-create-dialog': '' });
+  const full = new MockNode('a', { 'data-native-fullpage': '' });
+  full.href = 'https://example.test/finance/create?transaction_type=payment';
+  dialog.append(form, full);
+  doc.append(dialog);
+  const timers = [];
+  const sandbox = {
+    document: doc, URL, queueMicrotask,
+    window: { addEventListener() {}, visualViewport: { width: 390, height: 760, addEventListener() {} } },
+    Event: class { constructor(type, opts = {}) { this.type = type; this.bubbles = !!opts.bubbles; } },
+    setTimeout: (fn, ms) => { if (!ms) timers.push(fn); },
+    clearTimeout() {},
+  };
+  for (const script of ['finance-calc.js', 'studio-patient-picker.js']) {
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'public/assets/js', script), 'utf8'), sandbox);
+  }
+  const check = (id) => {
+    while (timers.length) timers.shift()();
+    assert.equal(link.href, 'https://example.test/finance/statements?kind=patient' + (id ? '&account=' + id : ''), dir);
+    assert.equal(full.href, 'https://example.test/finance/create?transaction_type=payment' + (id ? '&patient_id=' + id : ''), dir);
+  };
+  const [search, clear] = patient.parentElement.children;
+  check('263');
+  search.value = replacement;
+  search.fire('input');
+  assert.equal(patient.value, '');
+  check('');
+  search.fire('keydown', { key: 'Escape' });
+  assert.equal(patient.value, '263');
+  check('263');
+  patient.value = '264';
+  patient.fire('change');
+  check('264');
+  clear.fire('click');
+  check('');
+  type.value = 'invoice';
+  type.fire('change');
+  assert.equal(help.hidden, true);
+  type.value = 'payment';
+  type.fire('change');
+  assert.equal(help.hidden, false);
+}
+
 // 2. Regression test for studio-create-dialog autofocus + studio-patient-picker remote/local separation
 {
   const dialogSource = fs.readFileSync(path.join(root, 'public/assets/js/studio-create-dialog.js'), 'utf8');
@@ -476,6 +537,7 @@ class MockNode {
 
     let fetchCount = 0;
     const timers = [];
+    let lastDelay;
     const windowObj = {
       visualViewport: { width: 768, height: 900, addEventListener() {} },
       addEventListener() {},
@@ -488,7 +550,7 @@ class MockNode {
       queueMicrotask,
       URL,
       location: { origin: 'https://example.test' },
-      setTimeout: (fn) => { timers.push(fn); return timers.length; },
+      setTimeout: (fn, delay) => { lastDelay = delay; timers.push(fn); return timers.length; },
       clearTimeout() {},
       Event: class { constructor(type, opts = {}) { this.type = type; this.bubbles = !!opts.bubbles; } },
       CustomEvent: class { constructor(type, opts = {}) { this.type = type; this.detail = opts.detail; } },
@@ -530,9 +592,16 @@ class MockNode {
     patientSearch.fire('keydown', { key: 'Escape' });
     assert.equal(patientSearch.getAttribute('aria-expanded'), 'false');
 
-    // Typing triggers debounced remote search
+    // Short prefixes keep the longer debounce. A precise term still schedules just one read.
+    patientSearch.value = 'أم';
+    patientSearch.fire('input');
+    assert.equal(lastDelay, 250);
+    assert.equal(fetchCount, 1);
+    timers.length = 0;
     patientSearch.value = 'Amal';
     patientSearch.fire('input');
+    assert.equal(lastDelay, 160);
+    assert.equal(fetchCount, 1);
     while (timers.length) timers.shift()();
     assert.equal(patientSearch.getAttribute('aria-expanded'), 'true');
     assert.equal(fetchCount, 2);
@@ -760,7 +829,10 @@ class MockNode {
   const sizes = execFileSync('php', [path.join(root, 'app/Views/components/page_sizes.php')], { encoding: 'utf8' });
   assert.equal((sizes.match(/selected/g) || []).length, 1);
   assert.match(sizes, /value="100" selected/);
-  for (const view of ['patient/index', 'examination/index', 'treatment/index', 'prescription/index', 'components/studio_money_table']) {
+  for (const view of ['examination/index', 'treatment/index']) {
+    assert.ok(fs.readFileSync(path.join(root, 'app/Views', view + '.php'), 'utf8').includes('components/studio_clinical_registry.php'), view);
+  }
+  for (const view of ['patient/index', 'components/studio_clinical_registry', 'prescription/index', 'components/studio_money_table']) {
     assert.ok(fs.readFileSync(path.join(root, 'app/Views', view + '.php'), 'utf8').includes('components/page_sizes'), view);
   }
 }

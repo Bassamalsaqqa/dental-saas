@@ -81,16 +81,28 @@
                                 <span><?= esc($ui['methodRequired']) ?></span>
                             </label>
                             <div >
-                                <select id="paymentModalField4" name="payment_method" class="finance-show-select finance-modal-select" data-searchable-select data-minimum-input-length="0" data-allow-clear="false" data-placeholder="<?= esc(lang('Finance.paymentMethod')) ?>">
-                                    <option value="cash"><?= lang('Finance.cash') ?></option>
-                                    <option value="card"><?= lang('Finance.card') ?></option>
-                                    <option value="bank_transfer"><?= lang('Finance.bankTransferShort') ?></option>
-                                    <option value="check"><?= lang('Finance.check') ?></option>
-                                    <option value="other"><?= lang('Finance.other') ?></option>
+                                <select id="paymentModalField4" name="payment_method" class="finance-show-select finance-modal-select" data-searchable-select data-minimum-input-length="0" data-allow-clear="false" data-placeholder="<?= esc(lang('Finance.paymentMethod')) ?>"<?= $isInvoice ? ' aria-describedby="paymentReceivingAccount"' : '' ?>>
+                                    <?php
+                                    $treasury = $isInvoice ? new \App\Services\FinanceTreasuryService() : null;
+                                    foreach (['cash', 'card', 'bank_transfer', 'check', 'other'] as $method):
+                                        $receivingAccount = null;
+                                        if ($treasury) {
+                                            $compatible = array_filter($treasury::ACCOUNTS, static fn(string $account): bool =>
+                                                $treasury->isCompatibleLiquidityAccount($method, 'in', $account, 'invoice'));
+                                            $default = $treasury->normalizeLiquidityAccount($method, 'in', null, 'invoice');
+                                            if (count($compatible) === 1 && in_array($default, $compatible, true)) {
+                                                $receivingAccount = $liquidity_account_options[$default] ?? null;
+                                            }
+                                        }
+                                    ?>
+                                    <option value="<?= esc($method, 'attr') ?>"<?php if ($receivingAccount): ?> data-receiving-account="<?= esc($receivingAccount, 'attr') ?>"<?php endif ?>><?= esc(lang('Finance.' . ($method === 'bank_transfer' ? 'bankTransferShort' : $method))) ?></option>
+                                    <?php endforeach ?>
                                 </select>
-                                <div >
-
-                                </div>
+                                <?php if ($isInvoice): ?>
+                                <p id="paymentReceivingAccount" aria-live="polite" aria-atomic="true" hidden>
+                                    <?= esc(lang('Finance.receivingAccount')) ?> · <strong data-receiving-account-label></strong>
+                                </p>
+                                <?php endif ?>
                             </div>
                         </div>
                         <?php if ($isExpense): ?>
@@ -118,7 +130,7 @@
                                 <span><?= lang('Finance.dateRequired') ?></span>
                             </label>
                             <div >
-                                <input id="paymentModalField6" type="text" name="payment_date" data-clinic-date="1" value="<?= date('Y-m-d') ?>"
+                                <input id="paymentModalField6" type="text" name="payment_date" data-clinic-date="1" required value="<?= date('Y-m-d') ?>"
                                        class="finance-show-input">
                             </div>
                         </div>

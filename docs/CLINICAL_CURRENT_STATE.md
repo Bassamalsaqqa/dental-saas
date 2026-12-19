@@ -1,56 +1,52 @@
 # Clinical Current State
 
+Use [PROJECT_STATE](PROJECT_STATE.md) to identify the installed release. The [visit contract](refactor/PATIENT_CLINICAL_WORKFLOW_PLAN.md) defines the workflow and [acceptance scenarios](refactor/PRODUCT_WORKFLOW_OPTIMIZATION_ROADMAP.md#deferred-qa) retain the original review scope.
+
 ## Treating doctor (2026-12-13)
 
 New examinations, treatments and prescriptions require a clinic doctor even without an appointment or charge. Keep the creator, signer, booked doctor and financial allocation separate. Revalidate visit evidence and clinician eligibility under lock. Audit authorized changes on unlocked, unbilled work and keep procedure attribution in sync. Never infer missing historical attribution.
 
 ## Working Model
 
-- Patient baseline odontogram is the current known chart.
-- Examination odontogram stores visit-specific overrides layered over that baseline.
-- Treatment owns procedure intent, provider, tooth, dates, lifecycle, inventory use, and optional charge capture.
-- Treatment contracts own presented/accepted plans, consent/signature, items, and frozen chart snapshots.
-- Finance owns charges, invoices, payments, allocations, payouts, and all money math.
-- Attachments use private tenant storage.
-
-The odontogram is a clinical index. Tooth color/status must not infer diagnosis, treatment, completion, provider, fee, or billing.
+| Record | Authority |
+|---|---|
+| Appointment | Schedule and visit stage. Booking alone has no financial effect. |
+| Patient odontogram | Current baseline. Tooth status or color alone establishes no diagnosis, procedure, completion, provider, fee or bill. |
+| Examination | Encounter findings, narrative and visit chart overrides layered over baseline. |
+| Treatment and procedure | Explicit intent, provider, teeth, dates, lifecycle, stock use and optional charge capture. |
+| Treatment contract | Presented or accepted plan, consent, signature, items and frozen chart snapshot. Acceptance creates no revenue. |
+| [Finance](refactor/CLINICAL_FINANCE_TRACEABILITY_PLAN.md#canonical-chain) | Charges, invoices, receipts, refunds, allocations, payouts and money calculations. |
+| Attachments | Private clinic files with no financial effect. |
 
 ## Implemented Workflow
 
-1. Appointment advances through server-owned visit stages.
-2. Examination records encounter details and can open an examination-scoped chart.
-3. Visit chart overlays baseline findings without mutating the baseline.
-4. New Treatment records explicit plan/start intent and creates an audited procedure lifecycle.
-5. Optional charge and inventory capture commit with the Treatment transaction.
-6. Appointment checkout reviews clinical state, open charges, invoice/payment state, and legacy contextual links.
-7. Clean checkout completes normally; unresolved items require an acknowledged reason retained in appointment activity.
-8. A completed Examination can be signed once. Its clinical narrative is snapshotted and locked; later corrections are attributed append-only addenda and appear in printed records.
-9. Dashboard and Examination registry identify completed unsigned notes and older unfinished drafts for follow-up without bulk signing.
-10. Proposed/presented Treatment work can be explicitly accepted; accepted work without a scheduled visit appears in Dashboard and Treatments recovery queues.
-11. Scheduling from that queue reuses the canonical Appointment workflow, preserves the original encounter link, records the future scheduled appointment separately, and advances the procedure to `scheduled` only after the appointment succeeds.
+The following workflows were present at the December 19 installation (`5b69670e`).
 
-New appointment-context Examinations, procedures, and charge lines preserve explicit appointment identity. Ambiguous historical records are not backfilled.
+- **Visit and checkout.** Appointment stages are server-owned. An examination can open its visit chart without changing baseline. Treatment records plan/start intent and append-only procedure history. Optional inventory and charge lines commit with Treatment. New visit-linked records preserve the appointment ID. Checkout reviews work, charges, invoices, payments and legacy links. A clean visit can complete directly. Exceptions require acknowledgement and a reason in appointment activity.
+- **[Signed notes](../app/Services/ExaminationNoteGovernanceService.php).** An authenticated clinic user with `examinations:edit` explicitly attests once to a completed examination. Store the immutable snapshot, actor, time and SHA-256 hash. Reject edits, repeat completion and deletion. The same permission governs reasoned, attributed, append-only addenda chained to the signature and then the previous entry. Print includes the verified evidence. Signing covers only the examination note. Procedures, charts, prescriptions, contracts, attachments and finance retain separate lifecycles.
+- **[Documentation queue](../app/Services/ClinicalDocumentationQueueService.php).** The dashboard links to completed unsigned notes. The examination registry also lists earlier `pending` and `in_progress` drafts and can filter signed notes. Never infer missing content or bulk-sign.
+- **[Accepted care](../app/Services/AcceptedTreatmentQueueService.php).** Explicit acceptance of proposed or presented work requires `treatments:edit`. The dashboard counts accepted treatment procedures without a scheduled visit. The treatment registry lists them. With `appointments:create`, staff can book an upcoming visit for the same patient. [Booking](../app/Services/TreatmentProcedureIntegrationService.php) atomically sets `scheduled_appointment_id` and advances `accepted` to `scheduled` while preserving the original `appointment_id`.
+- **[Visit recovery](../app/Services/AppointmentRecoveryQueueService.php).** The dashboard links to cancelled and missed visits over 30 clinic days including today. Authorized staff can rebook the same patient while preserving the original visit and list context.
+
+### Unsigned examination history
+
+At `5b69670e`, omitted or unchanged answers preserved the narrative. Explicit edits could still replace it. [PR 32 checks](WORK_PROGRAM.md#candidate-since-29d91adc) verified separate structured updates through clearing, signing, Details and Print in EN/AR. The change preserves existing narratives, including text matching a generated summary. No historical repair was performed.
+
+In PR 32, [validation retries](../app/Libraries/ClinicalFormRetry.php) for examinations, treatments and prescriptions expire after three minutes. Each token is single-use and bound to the session, clinic, actor, impersonation mode and form path. Switching language rotates the retry token without extending the deadline. Edits recheck the original patient and treating doctor before saving. Completing a draft preserves omitted notes. Signed Details and Print use verified evidence. See the [handoff cases](../tests/unit/ClinicalHandoffWorkflowHttpTest.php) for retry and tab isolation. [Selected patient alerts](../app/Services/PatientMedicalAlerts.php) require patient viewing, a clinical grant and an eligible clinician operating directly in their clinic. Show positive answers, earlier patient history and allergies separately. Unanswered questions cannot establish a completed assessment. Earlier examination narrative is separate and read-only in the form.
 
 ## Safety Boundaries
 
-- No automatic diagnosis, treatment recommendation, clinical completion, billing, or payment.
-- Conditions and accepted plans are not revenue.
-- Visit overrides never silently replace patient baseline state.
-- Signed Examination notes are immutable; correction happens only through an attributed addendum.
-- Tenant scope, CSRF, permissions, PlanGuard, audit logging, and private storage remain authoritative.
+Enforce clinic scope, CSRF, permissions, PlanGuard, private storage and activity logging. Never automate diagnosis, recommendations, signing, completion, billing or payment. Preserve legacy links without guessing missing ones. Never promote visit findings silently or infer completion or revenue from conditions or accepted plans.
 
 ## Remaining Clinical Work
 
-1. Reasoned procedure correction/reopen/cancellation UI.
-2. Recall and no-show/cancellation recovery queues.
-3. Perio charting, mixed dentition, referral tracking, and controlled baseline promotion.
-4. Imaging linked to teeth/procedures and richer longitudinal clinical reporting.
-5. Broader clinical-document signature coverage beyond Examinations.
-
-Contracts and scenarios are in `refactor/PATIENT_CLINICAL_WORKFLOW_PLAN.md` and `refactor/PRODUCT_WORKFLOW_OPTIMIZATION_ROADMAP.md`.
+- Reasoned correction, reopening and cancellation UI. [Procedure transitions](../app/Services/ClinicalProcedureLifecycleService.php) already require reasons for rejection, referral and cancellation and reject transitions out of terminal states.
+- Recall rules, due dates and contact-attempt history.
+- Periodontal charting, mixed dentition, referral tracking, controlled baseline promotion, tooth/procedure imaging and longitudinal reports.
+- Clinical review of signing scope, attribution and the audience for patient alerts. The [visit and correction regression](../tests/unit/PatientWorkflowRoutingHttpTest.php) distinguishes the booked doctor, treating doctor, creator, signer and addendum author. See [remaining work](WORK_PROGRAM.md#task-index).
 
 ## Treatment catalog storage correction (deployed in PR22)
 
-The pre-PR22 eight-key ENUM could not store 41 of 43 offered catalog keys. A dedicated forward-only migration `2026-10-29-120000_WidenTreatmentTypeStorage.php` widens only that column to VARCHAR100 while retaining strict catalog validation and historical string bytes. No remapping, autocharge, classification or retrospective write is introduced. The production-schema synthetic clone includes all67 tables/26 foreign keys and actual indexes; zero triggers exist in the inspected production schema. [Exact fail-before/pass-after and43 routed create/edit/read/filter results](ui-evidence/product-ux/treatment-storage.json).
+The eight-key ENUM rejected 41 of 43 catalog keys. The [forward-only migration](../app/Database/Migrations/2026-10-29-120000_WidenTreatmentTypeStorage.php) shipped October 30, 2026. It widened only that column to `VARCHAR(100)`, retaining strict validation and historical bytes without remapping, autocharging, classifying or rewriting records. [Before/after and all 43 routed create, edit, read and filter checks](ui-evidence/product-ux/treatment-storage.json) used a synthetic clone with all 67 tables, 26 foreign keys and actual indexes. The inspected schema had zero triggers.
 
-The migration requires standalone DDL, reviewed exact existing metadata, known historical keys and supported indexes. It takes an explicit treatment-table WRITE lock across preservation snapshots and COPY ALTER; reads/writes pause. Local/Hostinger timings are rehearsal measurements, not a downtime promise. Automatic down refuses ENUM narrowing. Prior compatible source may run against the wider string column; preserve it on source rollback. This exact migration was deployed on 2026-10-30; see PROJECT_STATE.md. The evidence above describes its isolated acceptance. Do not rerun it or infer authorization for other schema changes.
+Do not rerun the migration. [Recovery constraints](OPERATIONS_RUNBOOK.md#treatment-type-migration-recovery-constraints-already-deployed-in-pr22) cover standalone DDL, exact metadata, known keys and supported indexes. The treatment-table WRITE lock paused reads and writes through snapshots and COPY ALTER. Local and Hostinger timings were rehearsals. Automatic down refuses narrowing. Preserve the wider column on compatible source rollback. Any further schema work needs separate approval.

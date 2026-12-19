@@ -21,7 +21,7 @@ use Config\Database;
  * 6. Global control-plane mode denial (404 Airlock enforcement).
  * 7. Canonical export permission enforcement:
  *    - Finance exports (entity_id=0, finance_export) require finance:export (view-only denied 403).
- *    - Report exports (entity_id=0, report_excel) require reports:export (view-only denied 403).
+ *    - Report downloads recheck export permission, plan and financial scope.
  *    - Report with positive entity_id fails 404.
  * 8. Clinic Logo referencing:
  *    - Logo referenced in active clinic settings (clinic_logo_path) allowed for ordinary tenant users (200).
@@ -840,19 +840,42 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
 
     public function testReportExportRequiresExportPermissionNotView(): void
     {
-        // 1. User with only reports:view
         [$userViewOnly, $clinicId] = $this->createTenantUserWithPermissions(['reports' => ['view']]);
+        $this->db->table('plans')->insert([
+            'name' => 'Reports ' . bin2hex(random_bytes(4)), 'status' => 'active',
+            'features_json' => '{"exports":{"enabled":true},"finance_reports":{"enabled":true}}',
+            'limits_json' => '{}',
+            'created_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $plan = $this->createdPlans[] = (int) $this->db->insertID();
+        $this->db->table('clinic_subscriptions')->where('clinic_id', $clinicId)->update(['plan_id' => $plan]);
         $exportId = $this->createPhysicalAttachment($clinicId, 'report', 0, 'report_excel.csv', 'text/csv', 'report_excel', $userViewOnly['id'], "rep1,rep2\n10,20");
+        $activityId = $this->createPhysicalAttachment($clinicId, 'report', 0, 'report.csv', 'text/csv', 'report_activity', $userViewOnly['id'], "visits\n3");
 
         $sessionView = $this->buildSession($userViewOnly, $clinicId);
         $resDenied = $this->withSession($sessionView)->get('/file/download/' . $exportId);
         $resDenied->assertStatus(403);
 
-        // 2. User with reports:export
-        [$userExport, $clinicId2] = $this->createTenantUserWithPermissions(['reports' => ['export']], $clinicId);
+        $this->withSession($sessionView)->get('/file/download/' . $activityId)->assertStatus(403);
+        [$userExport] = $this->createTenantUserWithPermissions(['reports' => ['export']], $clinicId);
         $sessionExport = $this->buildSession($userExport, $clinicId);
-        $resAllowed = $this->withSession($sessionExport)->get('/file/download/' . $exportId);
-        $resAllowed->assertStatus(200);
+        $this->withSession($sessionExport)->get('/file/download/' . $activityId)->assertStatus(200);
+        $this->assertRouteFailsNotFound(fn() => $this->withSession($sessionExport)->get('/file/download/' . $exportId));
+
+        [$finance] = $this->createTenantUserWithPermissions(['reports' => ['export'], 'finance' => ['reports']], $clinicId);
+        $sessionFinance = $this->buildSession($finance, $clinicId);
+        $this->withSession($sessionFinance)->get('/file/download/' . $exportId)->assertStatus(200);
+        foreach ([false, 'false', 1] as $disabled) {
+            $features = ['exports'=>['enabled'=>true], 'finance_reports'=>['enabled'=>$disabled]];
+            $this->db->table('plans')->where('id', $plan)->update(['features_json' => json_encode($features)]);
+            $this->assertRouteFailsNotFound(fn() => $this->withSession($sessionFinance)->get('/file/download/' . $exportId));
+            $this->withSession($sessionFinance)->get('/file/download/' . $activityId)->assertStatus(200);
+            $features = ['exports'=>['enabled'=>$disabled], 'finance_reports'=>['enabled'=>true]];
+            $this->db->table('plans')->where('id', $plan)->update(['features_json' => json_encode($features)]);
+            foreach ([$activityId, $exportId] as $id) {
+                $this->assertRouteFailsNotFound(fn() => $this->withSession($sessionFinance)->get('/file/download/' . $id));
+            }
+        }
     }
 
     public function testReportPositiveEntityIdFailsNotFound(): void
@@ -1184,7 +1207,7 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
         ]);
         $htmlContent = "<!doctype html><html><body>Signed synthetic agreement #$contractId</body></html>";
         $signed = (new \App\Services\ContractSigningService())->sign($clinicId,$contractId,$patientId,'Synthetic',
-            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG5kAAAAASUVORK5CYII=',
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR4nGNgAAJBCfX/AAHiAVDDH9pGAAAAAElFTkSuQmCC',
             'staff',$user['id'],'127.0.0.1','Synthetic test',fn() => $htmlContent);
         $file = $signed['attachment'];
         $this->createdAttachments[] = $contractAttachmentId = (int)$file['id'];

@@ -83,7 +83,7 @@ class ContractSigningService
         string $signatureData, string $actorType, ?int $staffUserId, string $ipAddress,
         string $userAgent, callable $renderHtml, ?int $examinationId = null, ?string $expectedRevision = null): array
     {
-        $this->validateInput($signerName, $signatureData);
+        $png = $this->validateInput($signerName, $signatureData);
         if (!in_array($actorType, [self::ACTOR_STAFF, self::ACTOR_KIOSK], true)
             || ($actorType === self::ACTOR_STAFF && (!$staffUserId || $staffUserId < 1))
             || ($actorType === self::ACTOR_KIOSK && $staffUserId !== null)) {
@@ -103,6 +103,8 @@ class ContractSigningService
             return $this->existing($capture, $signerName, $signatureData, $actorType, $staffUserId);
         }
         $this->assertDraft($capture);
+        // Only fresh consent needs ink. Exact retries above must keep accepting original evidence.
+        $this->assertVisibleSignature($png);
         $fingerprint = $this->fingerprint($capture);
         $consentFingerprint = $this->immutableConsentFingerprint($capture['contract'], $capture['items'], $capture['snapshot']);
         $now = date('Y-m-d H:i:s');
@@ -492,7 +494,7 @@ class ContractSigningService
         $this->checked($userId === null ? $this->audit->insertKioskContractSigning($data) : $this->audit->insert($data), 'audit');
     }
 
-    private function validateInput(string $name, string $signature): void
+    private function validateInput(string $name, string $signature): string
     {
         if (trim($name) === '' || strlen($name) > 255 || !preg_match('//u', $name)
             || preg_match('/[\x00-\x1f\x7f]/u', $name) || strlen($signature) > 1400000
@@ -506,6 +508,37 @@ class ContractSigningService
             || $size[0] < 1 || $size[1] < 1 || $size[0] > 4096 || $size[1] > 4096 || $size[0] * $size[1] > 4194304) {
             throw new \RuntimeException('SIGN_ERR_MISSING_INPUT: Invalid PNG signature.');
         }
+        return $bytes;
+    }
+
+    /** Decode only after the byte, dimension and pixel limits, outside both transactions. */
+    private function assertVisibleSignature(string $png): void
+    {
+        if (!function_exists('imagecreatefromstring') || !function_exists('imagecreatefrompng')) {
+            throw new \RuntimeException('SIGN_ERR_DECODER: PNG support unavailable.');
+        }
+        // Some decoders tolerate a missing end chunk. Never publish a truncated canvas.
+        $image = str_ends_with($png, "\x00\x00\x00\x00IEND\xae\x42\x60\x82")
+            ? @imagecreatefromstring($png) : false;
+        if (!$image || (!imageistruecolor($image) && !imagepalettetotruecolor($image))) {
+            throw new \RuntimeException('SIGN_ERR_MISSING_INPUT: Unreadable PNG signature.');
+        }
+        $width = imagesx($image);
+        $height = imagesy($image);
+        $transparent = imagecolortransparent($image);
+        for ($y = 0; $y < $height; $y++) {
+            for ($x = 0; $x < $width; $x++) {
+                $pixel = imagecolorat($image, $x, $y);
+                if ($pixel === false) {
+                    throw new \RuntimeException('SIGN_ERR_MISSING_INPUT: Unreadable PNG pixel.');
+                }
+                // GD truecolor is 0xAARRGGBB with 127 fully transparent. Also honor PNG color keys.
+                if ($pixel !== $transparent && ($pixel >> 24) < 127 && ($pixel & 0xffffff) !== 0xffffff) {
+                    return;
+                }
+            }
+        }
+        throw new \RuntimeException('SIGN_ERR_MISSING_INPUT: Blank PNG signature.');
     }
 
     private function rows(string $sql, array $args): array

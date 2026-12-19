@@ -3,28 +3,47 @@
 declare(strict_types=1);
 
 use App\Services\WhatsAppStaffAssistant;
-use App\Services\WhatsAppStaffStore;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Model;
 
 if (PHP_SAPI !== 'cli') exit;
 require __DIR__ . '/WhatsAppWebhookJournal.php';
-require __DIR__ . '/../_support/fixtures/WhatsAppStaffConnection.php';
-require __DIR__ . '/../../app/Services/WhatsAppStaffStore.php';
-require __DIR__ . '/../../app/Services/WhatsAppStaffAssistant.php';
+require __DIR__ . '/../../app/Services/WhatsAppStaffSession.php';
 
 $db = new BaseConnection();
+Model::useJournal($db);
+$db->valid = false;
+try {
+    Model::$store->accept($db, fn() => true, fn() => throw new LogicException('unexpected acceptance'));
+    throw new LogicException('entered a failed transaction');
+} catch (RuntimeException $error) {
+    check(!$db->transStatus() && $error->getMessage() === 'Staff transaction unavailable', 'preserve caller failure');
+}
+$db->resetTransStatus();
 $now = new DateTimeImmutable('2026-12-18T19:00:00Z');
-$app = ['verified' => true, 'actor' => 42, 'clinic' => 7];
-$routes = $owners = [];
+$app = new class implements CodeIgniter\Session\SessionInterface {
+    public int $clinic = 7;
+    public function get(string $key): mixed {
+        return match ($key) {
+            'global_mode' => false, 'active_clinic_id' => $this->clinic,
+            'active_clinic_membership_id' => 51, 'active_clinic_role_id' => 19, default => null,
+        };
+    }
+};
+$auth = new App\Libraries\IonAuth();
+$membership = new App\Models\ClinicUserModel();
+$owners = [];
+$withdrawals = [];
 $permissions = new App\Services\PermissionService();
 $roles = new App\Models\RoleModel();
 $plan = new App\Services\PlanGuard();
-$restart = function () use ($permissions, $roles, $plan, &$db, &$app, &$routes, &$owners, &$now) {
-    return new WhatsAppStaffAssistant(new WhatsAppStaffStore($db), $permissions, $roles, $plan, str_repeat('k', 32),
-        function () use (&$app) { return $app; },
-        function ($row) use (&$routes) { return $routes[$row['id']] ?? null; },
-        function () use (&$owners) { return $owners; },
+$session = new App\Services\WhatsAppStaffSession($auth, $app, $membership, $permissions);
+$restart = function () use ($permissions, $roles, $plan, $session, &$owners, &$withdrawals, &$now) {
+    return new WhatsAppStaffAssistant(Model::$store, $permissions, $roles, $plan, str_repeat('k', 32),
+        $session->confirm(7),
+        function ($clinic, $sender, $identity) use (&$owners, &$withdrawals) {
+            return array_intersect_assoc($identity, $withdrawals) ? [] : $owners;
+        },
         function () use (&$now) { return $now; }, 60, 300, 10, 5, 3);
 };
 $assistant = $restart();
@@ -34,22 +53,31 @@ $owners[] = ['sender_digest' => $assistant->senderDigest($number), 'patientMatch
     'clinicNow' => new DateTimeImmutable('2026-12-18T23:59:00+02:00')] + $staffRow;
 
 // Feed only fresh rows accepted by the canonical signed webhook in its synthetic environment.
-$send = function (int $event, string $body, bool $tamper = false, string $from = '009876')
-    use (&$assistant, &$db, &$routes, $controller, $direct) {
+$send = function (int $event, string $body, bool $tamper = false, string $from = '009876',
+    array $identifiers = [], array $contacts = [])
+    use (&$assistant, $db, $direct) {
     $id = "candidate-$event";
-    $message = ['id' => $id, 'type' => 'text', 'from' => $from, 'text' => ['body' => $body]];
-    signedStaffRequest($controller, new OfflineStaffLink(), $message, $direct, $tamper);
-    $key = "$id/message:text";
-    if (!isset(Model::$observations[$key])) return 'silent';
-    [$clinic, $criteria, $matches] = Model::$observations[$key]['queries'][0];
-    $routes[$event] = ['signed' => true, 'clinic' => $clinic, 'sender' => $criteria['wa_number'][0],
-        'staffOnly' => $matches === 0];
-    $db->journal[$event] = ['id' => $event] + Model::$rows[$key];
-    return $assistant->inbound($event);
+    $message = ['id' => $id, 'type' => 'text', 'from' => $from, 'text' => ['body' => $body]] + $identifiers;
+    Model::$sequence = $event - 1;
+    $result = signedBatch(function ($row, ...$args) use ($db, $assistant) {
+        $db->journal[$row['id']] = $row;
+        return ['status' => $assistant->inbound($row['id'], ...$args)];
+    }, [['metadata' => $direct, 'messages' => [$message], 'contacts' => $contacts]], $tamper);
+    return $result[$id]['status'] ?? 'silent';
 };
-$app['verified'] = false;
+$replay = static function (int $event) use (&$assistant, $db, $number) {
+    return $assistant->inbound($event, 7, $number, false, json_decode($db->journal[$event]['payload_json'], true));
+};
+$auth->authenticated = false;
 check(!$assistant->begin($number), 'unverified app');
-$app['verified'] = true;
+$auth->authenticated = true;
+$grants = $roles->grants;
+$roles->grants = [];
+check(!$assistant->begin($number), 'no authorized shortcut');
+$roles->grants = $grants;
+$owners[0]['number'] = '000123';
+check(!$assistant->begin($number), 'approved profile must match the keyed sender');
+$owners[0]['number'] = $number;
 $owners[] = $owners[0];
 check(!$assistant->begin($number), 'ambiguous sender');
 array_pop($owners);
@@ -64,16 +92,29 @@ $permissions->active = true;
 check($send(50, $proof) === 'silent', 'restored access must not revive an invalidated challenge');
 $proof = $assistant->begin($number);
 check($send(5, $proof) === 'linked' && $send(6, $proof) === 'silent', 'single use');
+$interrupted = null;
+signedBatch(static function ($row, ...$args) use ($db, $assistant, &$interrupted) {
+    $db->journal[$row['id']] = $row;
+    $interrupted = $assistant->inbound($row['id'], ...$args);
+    $db->valid = false; // CI marks a failed statement before the callback unwinds.
+    throw new RuntimeException('private interruption after enqueue');
+}, [['metadata' => $direct, 'messages' => [['id' => 'candidate-7', 'type' => 'text', 'from' => $number,
+    'text' => ['body' => 'شو في فاضي بكرا']]], 'contacts' => []]], interrupted: true);
+check($interrupted === 'queued' && !$db->jobs && !isset($db->journal[7]) && !$db->transDepth, 'no orphan command');
+check($db->transStatus(), 'rolled back acceptance permits retry on the isolated connection');
+check($send(7, 'help', true) === 'silent' && !$db->jobs, 'retry still requires a signature');
+$assistant = $restart();
 check($send(7, 'شو في فاضي بكرا') === 'queued' && $db->jobs[7]['target_date'] === '2026-12-19', 'clinic day');
+check($send(7, 'help') === 'silent' && count($db->jobs) === 1 && $db->transStatus(), 'one command after retry');
 check(!str_contains(serialize([$db->jobs, $db->links]), $number)
     && !str_contains(serialize([$db->jobs, $db->links]), $proof)
     && !str_contains(serialize($db->jobs), 'شو في فاضي بكرا'), 'no source data copies');
 $assistant = $restart();
 $db->journal[8] = ['id' => 8] + $db->journal[7];
-$routes[8] = $routes[7];
-check($assistant->inbound(7) === 'silent' && $assistant->inbound(8) === 'silent', 'event and provider replay');
+check($replay(7) === 'silent' && $replay(8) === 'silent', 'event and provider replay');
 $db->journal[8]['provider_event_id'] = 'different';
-check($assistant->inbound(8) === 'silent', 'mismatched provider id');
+check($replay(8) === 'silent', 'mismatched provider id');
+check(!$assistant->claim(7, 8), 'another clinic cannot claim the command');
 $token = $assistant->claim(7);
 check($token && !$assistant->claim(7), 'exclusive lease');
 $now = $now->modify('+10 seconds');
@@ -91,12 +132,25 @@ check($assistant->process(7, $token, function ($job, $reply) use ($receipt) {
     return $receipt($job);
 }) === 'completed' && !$assistant->claim(7), 'confirmed queue only');
 check($assistant->open(7) === '/appointment/create?appointment_date=2026-12-19', 'authenticated handoff');
-$app['clinic'] = 8;
+$app->clinic = 8;
 check(!$assistant->open(7), 'explicit selection required');
-$app['clinic'] = 7;
+$app->clinic = 7;
 $roles->grants['appointments.create'] = false;
 check(!$assistant->open(7) && $send(9, 'slots tomorrow') === 'silent', 'no stale directory grant');
 $roles->grants['appointments.create'] = true;
+$subject = ['user_id' => 'private-subject'];
+$contacts = [['wa_id' => '00222', 'user_id' => 'other'], ['wa_id' => '+' . $number, 'parent_user_id' => 'private-parent']];
+foreach (['bsuid' => 'private-subject', 'parent_bsuid' => 'private-parent'] as $key => $withdrawal) {
+    $event = $key === 'bsuid' ? 80 : 82;
+    $withdrawals = [$key => $withdrawal];
+    check($send($event, 'help', identifiers: $subject, contacts: $contacts) === 'silent', 'withdrawn ' . $key);
+    $withdrawals = [];
+    check($send(++$event, 'help', identifiers: $subject, contacts: $contacts) === 'queued', 'clean identifiers');
+    check(!str_contains(serialize([$db->jobs, $db->links]), $withdrawal), 'no identity copies');
+    $withdrawals = [$key => $withdrawal];
+    check(!$restart()->claim($event) && $db->jobs[$event]['status'] === 'cancelled', 'late withdrawal ' . $key);
+    $withdrawals = [];
+}
 $gates = [&$owners[0]['enabled'], &$plan->whatsApp, &$owners[0]['canReceive'], &$plan->reports,
     &$roles->grants['finance.reports'], &$permissions->active];
 foreach ($gates as $i => &$gate) {
@@ -150,20 +204,142 @@ foreach ([60 => 'lease', 61 => 'midnight', 62 => 'both'] as $event => $case) {
     check($outcome === ($case === 'midnight' ? 'cancelled' : 'stale') && empty($db->jobs[$event]['notification_id']), $case);
     $owners[0]['clinicNow'] = $before;
 }
+// Model one claimed DispatchService notification per completed command.
+// The guarded SQL scenario below the CLI tier uses DispatchService itself.
+$prepare = static function (int $event, string $text, array $contacts = []) use ($send, $assistant, $receipt, $db): int {
+    check($send($event, $text, contacts: $contacts) === 'queued', 'accepted signed command');
+    $id = 1000 + $event;
+    $status = $assistant->process($event, $assistant->claim($event), function ($job, $reply) use ($receipt, $db, $id, $event) {
+        $db->notifications[$id] = ['id' => $id, 'clinic_id' => 7, 'recipient_type' => 'user', 'recipient_id' => 42,
+            'channel_type' => 'whatsapp', 'initiated_by_user_id' => 42, 'recipient_address' => null,
+            'parent_notification_id' => null, 'locked_by' => 'recorder', 'locked_at' => 'claimed', 'status' => 'processing',
+            'payload_json' => json_encode(['text' => $reply['text'], 'staff_command_event' => $event], JSON_THROW_ON_ERROR)];
+        $db->attempts[$id] = [['status' => 'sending', 'provider_message_id' => null]];
+        return ['notification_id' => $id] + $receipt($job);
+    });
+    check($status === 'completed', 'reply queued');
+    return $id;
+};
+$recorded = [];
+$record = static function (int $event) use ($assistant, &$recorded): bool {
+    return $assistant->recordReply(7, 1000 + $event, $event, 'recorder', static function ($reply) use (&$recorded) {
+        $recorded[] = $reply;
+        return true;
+    });
+};
+foreach ([70 => ['help', 'Cash received today', null], 71 => ['شو في فاضي بكرا', 'الطبيب', 71],
+    72 => ['cash today', 'marked as cash', 72], 73 => ['جدول اليوم', 'مواعيد اليوم', 73]] as $event => [$text, $expected, $open]) {
+    $id = $prepare($event, $text);
+    check(!$assistant->recordReply(8, $id, $event, 'recorder', $never)
+        && !$assistant->recordReply(7, $id + 1, $event, 'recorder', $never)
+        && !$assistant->recordReply(7, $id, $event, 'former', $never), 'exact scope, receipt and claim');
+    check($record($event), 'recorded fresh reply');
+    $last = end($recorded);
+    check($last['sender_digest'] === $assistant->senderDigest($number) && $last['user_id'] === 42
+        && $last['clinic_id'] === 7 && str_contains($last['text'], $expected)
+        && !isset($last['path']) && $last['open_event'] === $open, 'localized reply to enrolled actor only');
+    $db->notifications[$id]['status'] = $db->attempts[$id][0]['status'] = 'sent';
+    check(!$record($event) && $send($event, 'help') === 'silent' && !$assistant->claim($event), 'no repeat delivery');
+}
+$reads = [];
+$owners[0]['dailySummary'] = static function ($intent, $locale) use (&$reads) {
+    $reads[] = [$intent, $locale];
+    return $intent === 'cash' ? '100.00 ILS' : '300.00 ILS';
+};
+foreach ([84 => ['Received today', 'received', 'en', '300.00 ILS'], 85 => ['قديش استلمنا نقدي؟', 'cash', 'ar', '100.00 ILS']]
+    as $event => [$command, $intent, $locale, $amount]) {
+    $reads = [];
+    $id = $prepare($event, $command);
+    $job = $db->jobs[$event];
+    check($job['intent'] === 'cash' && $job['target_date'] === '2026-12-18' && $job['locale'] === $locale
+        && $job['message_digest'] === hash('sha256', "candidate-$event", true), 'staged finance category, date and replay identity');
+    check(!str_contains(serialize([$job, $db->notifications[$id]]), $amount) && !$reads, 'defer amount');
+    $fresh = $restart();
+    check($fresh->open($event) === '/finance/reports?start_date=2026-12-18&end_date=2026-12-18' && !$reads, 'open only');
+    $plan->reports = false;
+    check(!$fresh->open($event) && !$record($event) && !$reads, 'report entitlement refreshed');
+    $plan->reports = true;
+    $roles->grants['finance.reports'] = false;
+    check(!$fresh->open($event) && !$record($event) && !$reads, 'report permission refreshed');
+    $roles->grants['finance.reports'] = true;
+    check($fresh->recordReply(7, $id, $event, 'recorder', static fn($reply) => str_starts_with($reply['text'], "$amount\n"))
+        && $reads === [[$intent, $locale]], 'exact summary after restart');
+    $db->notifications[$id]['status'] = 'sent';
+    check(!$record($event) && $send($event, 'cash today') === 'silent' && !$fresh->claim($event)
+        && count($reads) === 1, 'no duplicate summary');
+}
+$reads = [];
+$id = $prepare(87, 'Openings tomorrow');
+check($assistant->recordReply(7, $id, 87, 'recorder', static fn($reply) => str_contains($reply['text'], 'booking form')
+    && str_contains($reply['text'], 'Nothing is booked.')) && !$reads, 'no openings summary or reservation');
+$prepare(86, 'received today');
+foreach (['cash today', 'تحصيلات اليوم', 'schedule today', 'help', 'STOP', null] as $changed) {
+    $payload = json_decode($db->journal[86]['payload_json'], true);
+    $payload['message']['text']['body'] = $changed;
+    $db->journal[86]['payload_json'] = json_encode($payload, JSON_THROW_ON_ERROR);
+    check(!$record(86) && !$reads, 'mismatched request cannot switch the queued summary');
+}
+unset($owners[0]['dailySummary']);
+$savedTime = $now;
+$localTime = $owners[0]['clinicNow'];
+$owners[0]['clinicNow'] = new DateTimeImmutable('2026-12-18T23:59:59+02:00');
+foreach ([95 => 'schedule today', 96 => 'received today', 97 => 'كاش اليوم'] as $event => $text) {
+    $now = $owners[0]['clinicNow']->setTimezone(new DateTimeZone('UTC'));
+    $prepare($event, $text);
+    $owners[0]['dailySummary'] = static function () use (&$now) {
+        $now = $now->modify('+2 seconds');
+        return 'Private summary';
+    };
+    check(!$record($event) && count($recorded) === 4, 'summary crossing clinic midnight is discarded');
+}
+unset($owners[0]['dailySummary']);
+$owners[0]['clinicNow'] = $localTime;
+$now = $savedTime;
+$id = $prepare(74, 'schedule today');
+$original = $db->notifications[$id];
+foreach (['recipient_type' => 'patient', 'recipient_id' => 43, 'recipient_address' => 'external',
+    'parent_notification_id' => 77, 'payload_json' => '{"text":"forged"}'] as $field => $value) {
+    $db->notifications[$id][$field] = $value;
+    check(!$record(74), 'forged reply ' . $field);
+    $db->notifications[$id] = $original;
+}
+$db->attempts[$id][] = $db->attempts[$id][0];
+check(!$record(74), 'no repeat after uncertain attempt');
+$prepare(78, 'schedule today', $contacts);
+check($assistant->open(78) !== null, 'completed shortcut with matching contact');
+$withdrawals = ['parent_bsuid' => 'private-parent'];
+check(!$record(78) && !$assistant->open(78), 'late parent withdrawal prevents both delivery and opening');
+$withdrawals = [];
+$db->journal[78]['provider_event_id'] = 'different';
+check(!$record(78) && !$assistant->open(78), 'mismatched original evidence cannot authorize a reply');
+$prepare(75, 'schedule today');
+$roles->grants['appointments.view'] = false;
+check(!$record(75), 'permission lost after enqueue');
+$roles->grants['appointments.view'] = true;
+$owners[0]['patientMatches'] = 1;
+check(!$record(75), 'late patient overlap');
+$owners[0]['patientMatches'] = 0;
+$now = $now->modify('+300 seconds');
+check(!$record(75), 'late delivery');
+$prepare(76, 'help');
 check($send(21, 'schedule today') === 'queued', 'schedule');
 $owners[0]['clinicNow'] = $owners[0]['clinicNow']->modify('+1 minute');
 check(!$assistant->claim(21) && $db->jobs[21]['status'] === 'cancelled', 'midnight');
 check($send(22, 'help') === 'queued' && $assistant->disconnect($number), 'disconnect');
 check($send(23, $assistant->begin($number)) === 'linked' && !$assistant->claim(22), 'revision fence');
+check(!$record(76), 'relink cannot revive an old notification');
+$prepare(77, 'help');
 check($send(24, 'help') === 'queued', 'before stop');
 $token = $assistant->claim(24);
 $db->journal[51] = ['id' => 51, 'provider_event_id' => 'unexpected'] + $db->journal[24];
-$routes[51] = $routes[24];
 $db->journal[51]['payload_json'] = json_encode(['message' => [
     'type' => 'text', 'id' => 'wrong', 'from' => '000111', 'text' => ['body' => 'STOP']]]);
-check($assistant->inbound(51) === 'silent', 'inconsistent withdrawal routing');
+check($replay(51) === 'silent', 'inconsistent withdrawal routing');
+$db->journal[51]['provider_event_id'] = 'wrong';
+check($replay(51) === 'silent', 'matching provider id cannot override a different address');
 check($send(25, 'توقف') === 'opt_out' && $assistant->process(24, $token, $never) === 'cancelled', 'withdrawal');
-$owners[0]['actor'] = $app['actor'] = 43;
+check(!$record(77) && count($recorded) === 4, 'withdrawal cancels confirmed handoff before delivery');
+$owners[0]['actor'] = $auth->actor = $membership->row['user_id'] = 43;
 check(!$restart()->begin($number), 'suppression survives reassignment and service recreation');
 check($send(26, 'STOP', false, '001234') === 'opt_out', 'patient-only withdrawal');
 check($db->links[7][bin2hex($assistant->senderDigest('001234'))]['state'] === 'suppressed', 'no owner needed');

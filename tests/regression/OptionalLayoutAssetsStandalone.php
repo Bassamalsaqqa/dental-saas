@@ -47,12 +47,17 @@ foreach (['patient', 'appointment', 'examination'] as $module) {
         && str_contains(source($module . '/partials/quick_create_modal'), 'data-select2-dropdown-parent'),
         "$module quick-create dependency");
 }
-foreach (['appointment', 'inventory', 'prescription'] as $module) {
+foreach (['prescription', 'appointment'] as $module) {
     $form = source($module . '/studio_form_page');
-    check(str_contains($form, 'select2@4.1.0-rc.0/dist/css/select2.min.css')
-        && preg_match('~jquery-3\.7\.1\.min\.js.*select2@4\.1\.0-rc\.0/dist/js/select2.min.js.*studio-(?:patient-picker|items)\.js~s', $form),
-        "$module picker vendor order");
+    $fields = source($module . '/partials/' . ($module === 'appointment' ? 'studio_booking_fields' : 'studio_form_fields'));
+    check(!preg_match('/jquery|select2/i', $form) && str_contains($form, 'studio-patient-picker.js')
+        && str_contains($fields, 'data-studio-patient-picker') && str_contains($fields, 'data-show-patient-code'),
+        "$module uses the native patient picker with patient codes");
 }
+$inventory = source('inventory/studio_form_page') . source('inventory/partials/studio_item_fields');
+check(!preg_match('~(?:jquery|select2)[^"]*\.(?:css|js)~i', $inventory)
+    && str_contains($inventory, 'studio-patient-picker.js') && str_contains($inventory, 'data-studio-local-picker'),
+    'Inventory uses the shared native supplier search');
 
 foreach (['patient/show', 'appointment/studio_form_page', 'dashboard/index', 'reports/index',
           'finance/reports', 'finance/index', 'appointment/calendar', 'examination/calendar'] as $view) {

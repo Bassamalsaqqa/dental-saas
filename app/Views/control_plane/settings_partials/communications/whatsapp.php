@@ -1,28 +1,16 @@
 
 <?php
 $waGlobalTemplates = is_array($wa_global_templates ?? null) ? $wa_global_templates : [];
-$waGlobalTriggerTemplates = is_array($waGlobalTemplates['trigger_templates'] ?? null) ? $waGlobalTemplates['trigger_templates'] : [];
-$waGlobalFallback = is_array($waGlobalTemplates['fallback_template'] ?? null) ? $waGlobalTemplates['fallback_template'] : [];
+$editor = $wa_editor ?? $waGlobalTemplates;
+$editorFallback = $editor['fallback_template'] ?? [];
 $waGlobalTriggerToggles = is_array($waGlobalTemplates['trigger_toggles'] ?? null) ? $waGlobalTemplates['trigger_toggles'] : [];
 $waTriggerCatalog = is_array($wa_trigger_catalog ?? null) ? $wa_trigger_catalog : [];
 $waTriggerReadiness = is_array($wa_trigger_readiness ?? null) ? $wa_trigger_readiness : [];
 $waPolicies = is_array($wa_policies ?? null) ? $wa_policies : [];
 
-$configuredCount = 0;
-$enabledCount = 0;
-$readyCount = 0;
-foreach ($waTriggerCatalog as $triggerKey => $triggerMeta) {
-    $triggerConfig = is_array($waGlobalTriggerTemplates[$triggerKey] ?? null) ? $waGlobalTriggerTemplates[$triggerKey] : [];
-    if (trim((string) ($triggerConfig['name'] ?? '')) !== '') {
-        $configuredCount++;
-    }
-    if ((int) ($waGlobalTriggerToggles[$triggerKey] ?? ($triggerMeta['default_enabled'] ?? 1)) === 1) {
-        $enabledCount++;
-    }
-    if (!empty($waTriggerReadiness[$triggerKey]['ready'])) {
-        $readyCount++;
-    }
-}
+$configuredCount = count(array_filter(array_column($waTriggerReadiness, 'configured')));
+$enabledCount = count(array_filter(array_column($waTriggerReadiness, 'enabled')));
+$readyCount = count(array_filter(array_column($waTriggerReadiness, 'ready')));
 ?>
 
 <section id="tab-whatsapp-templates" class="settings-content" hidden aria-labelledby="nav-whatsapp-templates">
@@ -68,6 +56,10 @@ foreach ($waTriggerCatalog as $triggerKey => $triggerMeta) {
 </section>
 <div id="wa-settings-pane-templates" class="wa-settings-pane" hidden>
 <?php $settingOpen('controlplane/settings/whatsapp-templates','Templates'); ?>
+<input type="hidden" name="wa_section" value="templates">
+<?php if ($editor !== $waGlobalTemplates): ?>
+<p class="form-notice" role="status"><?= $st('TemplatesDraft') ?></p>
+<?php endif ?>
 <p class="settings-context">
 <?= $st('MetaNote') ?>
 </p>
@@ -92,31 +84,29 @@ foreach ($waTriggerCatalog as $triggerKey => $triggerMeta) {
 <label for="wa-fallback-name">
 <?= $st('MetaName') ?>
 </label>
-<input id="wa-fallback-name" name="fallback_template.name" value="<?= esc(($waGlobalFallback['name']??'')!==''?$waGlobalFallback['name']:($waGlobalFallback['suggested_name']??'general_reengagement_ar_v1'),'attr') ?>">
+<input id="wa-fallback-name" name="fallback_template[name]" value="<?= esc($editorFallback['name'] ?? '', 'attr') ?>" placeholder="<?= esc($editorFallback['suggested_name'] ?? '', 'attr') ?>">
 </div>
 <div class="form-field settings-wide">
 <label for="wa-fallback-body">
 <?= $st('ReferenceBody') ?>
 </label>
-<textarea id="wa-fallback-body" name="fallback_template.reference_body_text" rows="7" dir="rtl">
-<?= esc($waGlobalFallback['reference_body_text']??'') ?>
+<textarea id="wa-fallback-body" name="fallback_template[reference_body_text]" rows="7" dir="rtl">
+<?= esc($editorFallback['reference_body_text']??'') ?>
 </textarea>
 </div>
 </div>
 </section>
 <?php foreach($waTriggerCatalog as $triggerKey=>$triggerMeta): ?>
 <?php
-                            $triggerConfig = is_array($waGlobalTriggerTemplates[$triggerKey] ?? null) ? $waGlobalTriggerTemplates[$triggerKey] : [];
-                            $bodyParamKeys = is_array($triggerConfig['body_param_keys'] ?? null) ? $triggerConfig['body_param_keys'] : [];
-                            $availableVars = is_array($triggerMeta['available_vars'] ?? null) ? $triggerMeta['available_vars'] : [];
-                            $platformEnabled = (int) ($waGlobalTriggerToggles[$triggerKey] ?? ($triggerMeta['default_enabled'] ?? 1)) === 1;
-                            $suggestedTemplateName = (string) ($triggerMeta['suggested_template_name'] ?? ($triggerKey . '_ar_v1'));
-                            $displayTemplateName = trim((string) ($triggerConfig['name'] ?? '')) !== '' ? (string) $triggerConfig['name'] : $suggestedTemplateName;
-                            $referenceHeader = trim((string) ($triggerConfig['reference_header_text'] ?? '')) !== '' ? (string) ($triggerConfig['reference_header_text'] ?? '') : (string) ($triggerMeta['reference_header_text'] ?? '');
-                            $referenceBody = trim((string) ($triggerConfig['reference_body_text'] ?? '')) !== '' ? (string) ($triggerConfig['reference_body_text'] ?? '') : (string) ($triggerMeta['reference_body_text'] ?? '');
-                            $referenceButton = trim((string) ($triggerConfig['reference_button_text'] ?? '')) !== '' ? (string) ($triggerConfig['reference_button_text'] ?? '') : (string) ($triggerMeta['reference_button_text'] ?? '');
-                            $readiness = is_array($waTriggerReadiness[$triggerKey] ?? null) ? $waTriggerReadiness[$triggerKey] : ['ready' => false, 'errors' => []];
-                            ?>
+    $triggerConfig = $editor['trigger_templates'][$triggerKey] ?? [];
+    $bodyParamKeys = is_array($triggerConfig['body_param_keys'] ?? null) ? $triggerConfig['body_param_keys'] : [];
+    $availableVars = is_array($triggerMeta['available_vars'] ?? null) ? $triggerMeta['available_vars'] : [];
+    $suggestedTemplateName = (string) ($triggerMeta['suggested_template_name'] ?? ($triggerKey . '_ar_v1'));
+    $referenceHeader = trim((string) ($triggerConfig['reference_header_text'] ?? '')) !== '' ? (string) ($triggerConfig['reference_header_text'] ?? '') : (string) ($triggerMeta['reference_header_text'] ?? '');
+    $referenceBody = trim((string) ($triggerConfig['reference_body_text'] ?? '')) !== '' ? (string) ($triggerConfig['reference_body_text'] ?? '') : (string) ($triggerMeta['reference_body_text'] ?? '');
+    $referenceButton = trim((string) ($triggerConfig['reference_button_text'] ?? '')) !== '' ? (string) ($triggerConfig['reference_button_text'] ?? '') : (string) ($triggerMeta['reference_button_text'] ?? '');
+    $readiness = $wa_editor_readiness[$triggerKey] ?? $waTriggerReadiness[$triggerKey] ?? [];
+?>
 <section class="wa-template-editor-pane" id="wa-template-editor-<?= esc($triggerKey) ?>" hidden>
 <header>
 <h3>
@@ -143,31 +133,31 @@ foreach ($waTriggerCatalog as $triggerKey => $triggerMeta) {
 <label for="wa-<?= esc($triggerKey) ?>-name">
 <?= $st('MetaName') ?>
 </label>
-<input type="text" id="wa-<?= esc($triggerKey) ?>-name" name="trigger_templates.<?= esc($triggerKey) ?>.name" value="<?= esc($displayTemplateName) ?>" placeholder="<?= esc($suggestedTemplateName) ?>">
+<input type="text" id="wa-<?= esc($triggerKey) ?>-name" name="trigger_templates[<?= esc($triggerKey) ?>][name]" value="<?= esc($triggerConfig['name'] ?? '') ?>" placeholder="<?= esc($suggestedTemplateName) ?>">
 </div>
 <div class="form-field ">
 <label for="wa-<?= esc($triggerKey) ?>-header_param_key">
 <?= $st('HeaderKey') ?>
 </label>
-<input type="text" id="wa-<?= esc($triggerKey) ?>-header_param_key" name="trigger_templates.<?= esc($triggerKey) ?>.header_param_key" value="<?= esc($triggerConfig['header_param_key'] ?? '') ?>">
+<input type="text" id="wa-<?= esc($triggerKey) ?>-header_param_key" name="trigger_templates[<?= esc($triggerKey) ?>][header_param_key]" value="<?= esc($triggerConfig['header_param_key'] ?? '') ?>">
 </div>
 <div class="form-field ">
 <label for="wa-<?= esc($triggerKey) ?>-reference_header_text">
 <?= $st('ReferenceHeader') ?>
 </label>
-<input type="text" id="wa-<?= esc($triggerKey) ?>-reference_header_text" name="trigger_templates.<?= esc($triggerKey) ?>.reference_header_text" value="<?= esc($referenceHeader) ?>">
+<input type="text" id="wa-<?= esc($triggerKey) ?>-reference_header_text" name="trigger_templates[<?= esc($triggerKey) ?>][reference_header_text]" value="<?= esc($referenceHeader) ?>">
 </div>
 <div class="form-field ">
 <label for="wa-<?= esc($triggerKey) ?>-body_param_keys">
 <?= $st('BodyKeys') ?>
 </label>
-<input type="text" id="wa-<?= esc($triggerKey) ?>-body_param_keys" name="trigger_templates.<?= esc($triggerKey) ?>.body_param_keys" value="<?= esc(implode(', ', $bodyParamKeys)) ?>" placeholder="<?= esc(implode(', ', $triggerMeta['body_param_keys'] ?? [])) ?>">
+<input type="text" id="wa-<?= esc($triggerKey) ?>-body_param_keys" name="trigger_templates[<?= esc($triggerKey) ?>][body_param_keys]" value="<?= esc(implode(', ', $bodyParamKeys)) ?>" placeholder="<?= esc(implode(', ', $triggerMeta['body_param_keys'] ?? [])) ?>">
 </div>
 <div class="form-field settings-wide">
 <label for="wa-<?= esc($triggerKey) ?>-reference_body_text">
 <?= $st('ReferenceBody') ?>
 </label>
-<textarea id="wa-<?= esc($triggerKey) ?>-reference_body_text" name="trigger_templates.<?= esc($triggerKey) ?>.reference_body_text" rows="7" dir="rtl">
+<textarea id="wa-<?= esc($triggerKey) ?>-reference_body_text" name="trigger_templates[<?= esc($triggerKey) ?>][reference_body_text]" rows="7" dir="rtl">
 <?= esc($referenceBody) ?>
 </textarea>
 </div>
@@ -175,7 +165,7 @@ foreach ($waTriggerCatalog as $triggerKey => $triggerMeta) {
 <label for="wa-<?= esc($triggerKey) ?>-button_type">
 <?= $st('ButtonType') ?>
 </label>
-<select id="wa-<?= esc($triggerKey) ?>-button_type" name="trigger_templates.<?= esc($triggerKey) ?>.button_type">
+<select id="wa-<?= esc($triggerKey) ?>-button_type" name="trigger_templates[<?= esc($triggerKey) ?>][button_type]">
 <option value="" <?= ($triggerConfig['button_type'] ?? '') === '' ? 'selected' : '' ?>>
 <?= $st('NoButton') ?>
 </option>
@@ -191,19 +181,19 @@ foreach ($waTriggerCatalog as $triggerKey => $triggerMeta) {
 <label for="wa-<?= esc($triggerKey) ?>-button_index">
 <?= $st('ButtonIndex') ?>
 </label>
-<input type="text" id="wa-<?= esc($triggerKey) ?>-button_index" name="trigger_templates.<?= esc($triggerKey) ?>.button_index" value="<?= esc($triggerConfig['button_index'] ?? '0') ?>" placeholder="0">
+<input type="text" id="wa-<?= esc($triggerKey) ?>-button_index" name="trigger_templates[<?= esc($triggerKey) ?>][button_index]" value="<?= esc($triggerConfig['button_index'] ?? '0') ?>" placeholder="0">
 </div>
 <div class="form-field ">
 <label for="wa-<?= esc($triggerKey) ?>-button_param_key">
 <?= $st('ButtonKey') ?>
 </label>
-<input type="text" id="wa-<?= esc($triggerKey) ?>-button_param_key" name="trigger_templates.<?= esc($triggerKey) ?>.button_param_key" value="<?= esc($triggerConfig['button_param_key'] ?? '') ?>">
+<input type="text" id="wa-<?= esc($triggerKey) ?>-button_param_key" name="trigger_templates[<?= esc($triggerKey) ?>][button_param_key]" value="<?= esc($triggerConfig['button_param_key'] ?? '') ?>">
 </div>
 <div class="form-field ">
 <label for="wa-<?= esc($triggerKey) ?>-reference_button_text">
 <?= $st('ReferenceButton') ?>
 </label>
-<input type="text" id="wa-<?= esc($triggerKey) ?>-reference_button_text" name="trigger_templates.<?= esc($triggerKey) ?>.reference_button_text" value="<?= esc($referenceButton) ?>">
+<input type="text" id="wa-<?= esc($triggerKey) ?>-reference_button_text" name="trigger_templates[<?= esc($triggerKey) ?>][reference_button_text]" value="<?= esc($referenceButton) ?>">
 </div>
 </div>
 <section class="settings-context">
@@ -234,13 +224,15 @@ foreach ($waTriggerCatalog as $triggerKey => $triggerMeta) {
 </div>
 <div id="wa-settings-pane-rollout" class="wa-settings-pane" hidden>
 <?php $settingOpen('controlplane/settings/whatsapp-templates','Rollout','data-sensitive-settings="true"'); ?>
+<input type="hidden" name="wa_section" value="rollout">
 <p class="settings-context">
 <?= $st('RolloutNote') ?>
 </p>
 <div class="settings-rollout">
 <?php foreach($waTriggerCatalog as $triggerKey=>$triggerMeta):$platformEnabled=(int)($waGlobalTriggerToggles[$triggerKey]??($triggerMeta['default_enabled']??1))===1;$readiness=$waTriggerReadiness[$triggerKey]??[]; ?>
 <label>
-<input type="checkbox" role="switch" class="studio-switch-input" name="global_trigger_toggles[<?= esc($triggerKey) ?>]" value="1" <?= $platformEnabled?'checked':'' ?>>
+<input type="hidden" name="global_trigger_toggles[<?= esc($triggerKey) ?>]" value="0">
+<input type="checkbox" role="switch" class="studio-switch-input" data-review-on="<?= $st('RolloutOn') ?>" data-review-off="<?= $st('RolloutOff') ?>" name="global_trigger_toggles[<?= esc($triggerKey) ?>]" value="1" <?= $platformEnabled?'checked':'' ?>>
 <span>
 <strong>
 <?= esc(lang('Studio.psTrigger_'.$triggerKey) === 'Studio.psTrigger_'.$triggerKey ? ($triggerMeta['label']??$triggerKey) : lang('Studio.psTrigger_'.$triggerKey)) ?>
@@ -252,21 +244,6 @@ foreach ($waTriggerCatalog as $triggerKey => $triggerMeta) {
 </label>
 <?php endforeach; ?>
 </div>
-<?php foreach ($waTriggerCatalog as $triggerKey => $triggerMeta): ?>
-                        <?php $triggerConfig = is_array($waGlobalTriggerTemplates[$triggerKey] ?? null) ? $waGlobalTriggerTemplates[$triggerKey] : []; $displayTemplateName = trim((string) ($triggerConfig['name'] ?? '')) !== '' ? (string) ($triggerConfig['name'] ?? '') : (string) ($triggerMeta['suggested_template_name'] ?? ($triggerKey . '_ar_v1')); ?>
-                        <input type="hidden" name="trigger_templates.<?= esc($triggerKey) ?>.name" value="<?= esc($displayTemplateName) ?>">
-                        <input type="hidden" name="trigger_templates.<?= esc($triggerKey) ?>.header_param_key" value="<?= esc($triggerConfig['header_param_key'] ?? '') ?>">
-                        <input type="hidden" name="trigger_templates.<?= esc($triggerKey) ?>.body_param_keys" value="<?= esc(implode(', ', is_array($triggerConfig['body_param_keys'] ?? null) ? $triggerConfig['body_param_keys'] : ($triggerMeta['body_param_keys'] ?? []))) ?>">
-                        <input type="hidden" name="trigger_templates.<?= esc($triggerKey) ?>.button_type" value="<?= esc($triggerConfig['button_type'] ?? '') ?>">
-                        <input type="hidden" name="trigger_templates.<?= esc($triggerKey) ?>.button_index" value="<?= esc($triggerConfig['button_index'] ?? '0') ?>">
-                        <input type="hidden" name="trigger_templates.<?= esc($triggerKey) ?>.button_param_key" value="<?= esc($triggerConfig['button_param_key'] ?? '') ?>">
-                        <input type="hidden" name="trigger_templates.<?= esc($triggerKey) ?>.reference_header_text" value="<?= esc($triggerConfig['reference_header_text'] ?? ($triggerMeta['reference_header_text'] ?? '')) ?>">
-                        <input type="hidden" name="trigger_templates.<?= esc($triggerKey) ?>.reference_body_text" value="<?= esc($triggerConfig['reference_body_text'] ?? ($triggerMeta['reference_body_text'] ?? '')) ?>">
-                        <input type="hidden" name="trigger_templates.<?= esc($triggerKey) ?>.reference_button_text" value="<?= esc($triggerConfig['reference_button_text'] ?? ($triggerMeta['reference_button_text'] ?? '')) ?>">
-                    <?php endforeach; ?>
-                    <input type="hidden" name="fallback_template.name" value="<?= esc(($waGlobalFallback['name'] ?? '') !== '' ? ($waGlobalFallback['name'] ?? '') : ($waGlobalFallback['suggested_name'] ?? 'general_reengagement_ar_v1')) ?>">
-                    <input type="hidden" name="fallback_template.reference_body_text" value="<?= esc($waGlobalFallback['reference_body_text'] ?? '') ?>">
-
                     <?php $settingClose(); ?>
 <section class="form-section">
 <header>

@@ -35,7 +35,7 @@ if (!empty($finance['due_date'])) {
 $details += [
     'Finance.status' => $labelFor((string) $finance['payment_status']),
     'Finance.createdByLabel' => $creatorName ?: lang('Finance.unknown'),
-    'Finance.paymentMethodLabel' => $labelFor((string) $finance['payment_method']),
+    ($isInvoice ? 'Finance.invoicePaymentMethod' : 'Finance.paymentMethodLabel') => $labelFor((string) $finance['payment_method']),
     'Finance.currency' => $baseCurrency,
 ];
 if ($noncash) {

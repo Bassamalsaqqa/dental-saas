@@ -717,6 +717,8 @@ $session = new class {
     public function get($k = null) { return $k === null ? $this->store : ($this->store[$k] ?? null); }
     public function set($k, $v = null) { $this->store[$k] = $v; }
     public function getFlashdata($k = null) { return null; }
+    public function getTempKeys() { return array_keys($this->store); }
+    public function setTempdata($key, $value, $ttl) { $this->store[$key] = $value; }
 };
 \Config\Services::injectMock('session', $session);
 \Config\Services::injectMock('settings', new class {
@@ -746,7 +748,8 @@ $render = static function (string $view, array $data): string {
         $html = preg_replace('/name="checkout_request_key" value="[a-f0-9]{48}"/', 'name="checkout_request_key" value="FIXED_KEY"', $html);
         $html = preg_replace('/name="print_request" value="[a-f0-9]{32}"/', 'name="print_request" value="FIXED_KEY"', $html);
     }
-    return $html;
+    // The missing-resource setup link is unique to each render.
+    return preg_replace('/(resume_booking(?:=|&#x3D;))[a-f0-9]{48}/i', '${1}FIXED_KEY', $html);
 };
 
 $common = [
@@ -898,6 +901,8 @@ $session = new class {
     public function get($k = null) { return $k === null ? $this->store : ($this->store[$k] ?? null); }
     public function set($k, $v = null) { $this->store[$k] = $v; }
     public function getFlashdata($k = null) { return null; }
+    public function getTempKeys() { return array_keys($this->store); }
+    public function setTempdata($key, $value, $ttl) { $this->store[$key] = $value; }
 };
 \Config\Services::injectMock('session', $session);
 \Config\Services::injectMock('settings', new class {
@@ -977,6 +982,7 @@ $data = [
     'attachments_storage_limit_gb' => 1,
     'attachments_max_file_mb' => 10,
     'attachment_category_options' => [],
+    'booking_context' => ['providers'=>[], 'rooms'=>[], 'schema_ready'=>true],
     'patient_command_treatment_types' => [],
     'patient_command_chair_options' => ['Doctor 1'],
     'patient_command_base_currency' => 'ILS',

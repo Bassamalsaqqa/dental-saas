@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use CodeIgniter\Database\BaseBuilder;
 use CodeIgniter\Database\BaseConnection;
 
 class ClinicalDocumentationQueueService
@@ -11,14 +12,17 @@ class ClinicalDocumentationQueueService
         $this->db ??= \Config\Database::connect();
     }
 
+    public function readyToSignCount(int $clinicId): int
+    {
+        return $clinicId > 0 ? $this->readyToSignQuery($clinicId)->countAllResults() : 0;
+    }
+
     public function summary(int $clinicId, int $limit = 5): array
     {
         $limit = max(1, min(20, $limit));
         $today = date('Y-m-d');
 
-        $readyBuilder = $this->baseQuery($clinicId)
-            ->where('examinations.status', 'completed')
-            ->where('examination_note_signatures.id IS NULL', null, false);
+        $readyBuilder = $this->readyToSignQuery($clinicId);
         $overdueBuilder = $this->baseQuery($clinicId)
             ->whereIn('examinations.status', ['pending', 'in_progress'])
             ->where('examinations.examination_date <', $today);
@@ -29,6 +33,13 @@ class ClinicalDocumentationQueueService
             'ready_to_sign' => $this->items($readyBuilder, $limit),
             'overdue_drafts' => $this->items($overdueBuilder, $limit),
         ];
+    }
+
+    private function readyToSignQuery(int $clinicId): BaseBuilder
+    {
+        return $this->baseQuery($clinicId)
+            ->where('examinations.status', 'completed')
+            ->where('examination_note_signatures.id IS NULL', null, false);
     }
 
     private function baseQuery(int $clinicId)

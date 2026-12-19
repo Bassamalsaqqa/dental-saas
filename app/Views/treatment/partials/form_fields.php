@@ -6,12 +6,13 @@ $input = static fn(string $key, $fallback = '') => $treatmentDraft[$key] ?? $fal
 $tr = static fn(string $key) => lang('Treatment.'.$key);
 $editing = false;
 $usageRows = $input('usage_items', []) ?: [[]];
+$selectedType = $input('treatment_type');
 $selectedToothNumber = $input('tooth_number', $selected_tooth_number ?? '');
 $inputClass = 'context-field-control';
 $usageEnabledByOld = $input('usage_enabled');
 $procedureIntent = (string) $input('procedure_intent', 'planned');
 ?>
-<div class="contextual-fields context-treatment-fields" data-contextual-treatment-form>
+<div class="contextual-fields context-treatment-fields"<?php if (empty($reviewDoctorDraft)): ?> data-contextual-treatment-form<?php endif ?>>
     <input type="hidden" name="source_modal" value="patient_treatment_drawer">
     <input type="hidden" name="examination_id" value="<?= esc($selected_examination_id ?? '') ?>">
     <?php if ($contextual && !empty($selectedPatient['id'])): ?>
@@ -26,33 +27,13 @@ $procedureIntent = (string) $input('procedure_intent', 'planned');
             </select>
         </div>
     <?php endif; ?>
-    <fieldset class="context-intent">
-        <legend><?= esc(lang('Treatment.procedure_intent')) ?></legend>
-        <p ><?= esc(lang('Treatment.procedure_intent_help')) ?></p>
-        <div class="context-intent-options">
-            <label>
-                <input type="radio" name="procedure_intent" value="planned"  <?= $procedureIntent !== 'start_now' ? 'checked' : '' ?>>
-                <span>
-                    <span ><?= esc(lang('Treatment.procedure_intent_planned')) ?></span>
-                    <span ><?= esc(lang('Treatment.procedure_intent_planned_hint')) ?></span>
-                </span>
-            </label>
-            <label >
-                <input type="radio" name="procedure_intent" value="start_now"  <?= $procedureIntent === 'start_now' ? 'checked' : '' ?>>
-                <span>
-                    <span ><?= esc(lang('Treatment.procedure_intent_start_now')) ?></span>
-                    <span ><?= esc(lang('Treatment.procedure_intent_start_now_hint')) ?></span>
-                </span>
-            </label>
-        </div>
-    </fieldset>
+    <?php include __DIR__ . '/procedure_intent.php' ?>
+    <span class="visit-action-group" role="group" aria-labelledby="treatment-browse" data-treatment-shortcuts hidden>
+        <span id="treatment-browse"><?= esc($tr('browse_procedures')) ?></span>
+    </span>
     <div class="context-field-grid">
         <div>
-            <label ><?= esc(lang('Treatment.treatment_type_required')) ?></label>
-            <select name="treatment_type" id="treatment_type" class="<?= esc($inputClass) ?>" data-searchable-select data-minimum-input-length="0" data-limit="5" data-search-url="<?= base_url('api/search/treatment-types') ?>" data-placeholder="<?= esc(lang('Treatment.search_treatment_types_placeholder')) ?>" required>
-                <option value=""><?= esc(lang('Treatment.select_treatment_type')) ?></option>
-                <?php foreach (($treatment_types ?? []) as $key => $value): ?><option value="<?= esc($key) ?>" <?= $input('treatment_type') == $key ? 'selected' : '' ?>><?= esc($value) ?></option><?php endforeach; ?>
-            </select>
+            <?php include __DIR__ . '/treatment_catalog.php' ?>
         </div>
         <div>
             <label ><?= esc(lang('Treatment.tooth_number')) ?></label>

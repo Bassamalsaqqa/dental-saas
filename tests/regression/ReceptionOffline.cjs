@@ -34,17 +34,155 @@ function parity(locale) {
     }
 }
 
+async function enlargedControls(page,locale,anchor,scope) {
+    const viewport = page.viewportSize();
+    await page.setViewportSize({width:320,height:640});
+    assert.equal(await page.evaluate(() => document.dir), locale === 'ar' ? 'rtl' : 'ltr');
+    const size = () => page.locator(anchor).evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    const normal = await size();
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    assert.equal(await size(), normal * 2);
+    const fits = async () => {
+        const overflow = await page.locator(scope)
+            .evaluateAll(nodes => nodes.filter(el => el.scrollWidth > el.clientWidth + 1)
+                .map(el => [el.id || el.className || el.tagName, el.scrollWidth - el.clientWidth]));
+        assert.deepEqual(overflow, [], locale + ' 320px at 200% text');
+    };
+    const focused = async selector => {
+        assert(await page.locator(selector).evaluate(el => {
+            const r = el.getBoundingClientRect(), style = getComputedStyle(el);
+            const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+            const x = r.left + r.width / 2;
+            return el.matches(':focus-visible') && parseFloat(style.outlineWidth) > 0 &&
+                r.left >= ring && r.right <= innerWidth - ring && r.top >= ring && r.bottom <= innerHeight - ring &&
+                [r.top + 1, r.bottom - 1].every(y => el.contains(document.elementFromPoint(x, y))) &&
+                (!el.matches('.button') || el.scrollWidth <= el.clientWidth + 1);
+        }), locale + ' 200% focus or clipping on ' + selector);
+    };
+    const tabTo = async selector => {
+        // Allow for native date segments and the calendar trigger.
+        for (let i = 0; i < 8; i++) {
+            await page.keyboard.press('Tab');
+            if (await page.locator(selector + ':focus').count()) break;
+        }
+        await focused(selector);
+    };
+    const fillPatient = async () => {
+        for (const [id,value] of Object.entries({first_name:'Demo',last_name:'New',phone:'0590000000',date_of_birth:'1990-01-01'})) {
+            await tabTo('#'+id);
+            await page.fill('#'+id,value);
+        }
+        await tabTo('#gender');
+        await page.selectOption('#gender','male');
+        await tabTo('#optionalEnabled');
+    };
+    return {viewport,fits,focused,tabTo,fillPatient};
+}
+
+async function enlargedIntake(page,locale,respond) {
+    const open = '[data-booking-create-open]';
+    const {viewport,fits,focused,tabTo,fillPatient} = await enlargedControls(page,locale,open,
+        'html, dialog[open], dialog[open] :is(.studio-create-dialog-body, [data-create-success])');
+    await fits();
+    await page.keyboard.press('Shift+Tab');
+    await tabTo(open);
+    await page.keyboard.press('Enter');
+    await focused('#patientSelect-search');
+    await fits();
+    await page.keyboard.press('Shift+Tab');
+    await focused('[data-booking-patient]');
+    await page.keyboard.press('Enter');
+    await focused('#first_name');
+    await fits();
+    await page.keyboard.press('Shift+Tab');
+    await focused('#patient-intake-dialog [data-dialog="search-dialog"]');
+    await fillPatient();
+    await tabTo('#patient-intake-form button[type=submit]');
+    respond({success:true,patient_id:9017});
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-booking-confirmation]:visible');
+    await focused('[data-booking-patient]');
+    await tabTo('#appointmentType');
+    await page.selectOption('#appointmentType','consultation');
+    for (const id of ['providerSelect','roomSelect','appointmentDate','duration','appointmentTime']) await tabTo('#'+id);
+    await page.selectOption('#appointmentTime','10:00');
+    await tabTo('#booking-create-dialog button[type=submit]');
+    respond({success:true,id:802});
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#booking-create-dialog [data-create-success]:focus');
+    await fits();
+    for (const action of ['record','another','close']) await tabTo('#booking-create-dialog [data-create-success] [data-intake-'+action+']');
+    await page.keyboard.press('Enter');
+    await focused(open);
+    await page.setViewportSize(viewport);
+}
+
+async function enlargedRegistration(page,locale,action,back) {
+    const pairedNames = () => page.evaluate(() => document.getElementById('first_name').offsetTop === document.getElementById('last_name').offsetTop);
+    assert(await pairedNames(),locale + ' paired names at normal text');
+    const {viewport,fits,focused,tabTo,fillPatient} = await enlargedControls(page,locale,'#optionalEnabled',
+        'html, .toolbar, .toolbar-actions, main, main *');
+    const dismiss = async opener => {
+        // Native focus returns before the queued close handler restores the opener again.
+        await page.locator('dialog[open]').evaluate(dialog => {
+            window.registrationDialogClosed = false;
+            dialog.addEventListener('close', () => { window.registrationDialogClosed = true; }, {once:true});
+        });
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => window.registrationDialogClosed);
+        await focused(opener);
+    };
+    await fits();
+    assert(!await pairedNames(),locale + ' stacked names at 200% text');
+    assert(await page.locator('.form-field--date').evaluate(field => field.offsetWidth === field.parentElement.clientWidth),
+        locale + ' room for date segments and calendar at 200% text');
+    await tabTo('.toolbar .language-switch');
+    await tabTo('.toolbar .avatar');
+    await tabTo('.registration-heading .button');
+    const search = '.registration-basics [data-dialog="search-dialog"]';
+    await tabTo(search);
+    await page.keyboard.press('Enter');
+    await focused('#patient-search');
+    await dismiss(search);
+    await fillPatient();
+    await page.keyboard.press('Enter');
+    await fits();
+    await tabTo('#email');
+    await page.fill('#email','a@demo.test');
+    await page.keyboard.press('Shift+Tab');
+    await focused('#optionalEnabled');
+    await page.keyboard.press('Enter');
+    await tabTo('[value=save_only]');
+    await page.keyboard.press('Tab');
+    await focused('[value=save_and_book]');
+    await page.keyboard.press('Tab');
+    await focused('[data-form-cancel]');
+    await page.keyboard.press('Enter');
+    await tabTo('[data-discard-stay]');
+    await tabTo('[data-discard-confirm]');
+    await dismiss('[data-form-cancel]');
+    await page.keyboard.press('Shift+Tab');
+    if (action === 'save_only') await page.keyboard.press('Shift+Tab');
+    await focused('[value=' + action + ']');
+    const [result] = await Promise.all([page.waitForResponse(origin+'/patient/store'),page.keyboard.press('Enter')]);
+    const data = new URLSearchParams(result.request().postData());
+    assert.deepEqual(data.getAll('post_submit_action'),[action]);
+    assert.equal(data.get('return_to') || '',back);
+    assert.equal(data.get('email'),'a@demo.test');
+    await page.setViewportSize(viewport);
+}
+
 async function check(browser,locale,width) {
     const page = await browser.newPage({offline:true,serviceWorkers:'block',viewport:{width,height:840}});
     page.setDefaultTimeout(3000);
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
-    let html, posts=0, response;
+    let html, posts=0, response, patientSearch;
     const writes = [];
     await page.route('**/*',route=>{
         const url=new URL(route.request().url());
         if(url.origin!==origin) return route.abort();
-        if(url.pathname==='/') return route.fulfill({contentType:'text/html;charset=utf-8',body:html});
+        if(url.pathname==='/' || url.pathname==='/appointment/create') return route.fulfill({contentType:'text/html;charset=utf-8',body:html});
         if(/^\/assets\/(css|js)\/[\w-]+\.(css|js)$/.test(url.pathname)) return route.fulfill({path:'public'+url.pathname});
         if(['/treatment/create','/treatment/301/edit'].includes(url.pathname) && url.searchParams.get('lookup')==='stock'){
             const second = url.searchParams.get('page')==='2';
@@ -53,7 +191,7 @@ async function check(browser,locale,width) {
             return route.fulfill({json:{results:[{id:second?6:5,text:text+' · 10',price:'2.50'}],
                 pagination:{more:!second && !search}}});
         }
-        if(url.pathname==='/api/search/patients') return route.fulfill({json:patients});
+        if(url.pathname==='/api/search/patients') return route.fulfill(patientSearch ? patientSearch(url) : {json:patients});
         if(url.pathname==='/appointment/available-time-slots') return route.fulfill({json:[{value:'10:00',display:'10:00'},{value:'11:00',display:'11:00'}]});
         if(url.pathname==='/appointment/store' || url.pathname==='/patient/store'){
             assert.equal(route.request().method(),'POST');
@@ -107,30 +245,62 @@ async function check(browser,locale,width) {
         assert.match(await page.inputValue('#usage-total-1'), /17[.]50/);
         assert.deepEqual(await fields(), ['102',...notes]);
     }
+    // Start after the calendar has supplied a slot. Count choices separately from typing or physical taps.
+    const slot = visit(locale, 'visit-create', 'all', 'slot');
+    const calendar = 'appointment/calendar?date=2030-06-17';
+    html = `<!doctype html><html lang="${locale}" dir="${locale==='ar'?'rtl':'ltr'}"><head>
+        <link rel="stylesheet" href="/assets/css/studio.css"></head><body class="studio">
+        <main id="studio-workspace">${slot}</main></body></html>`;
+    await page.goto(origin + '/appointment/create?appointment_date=2030-06-17&appointment_time=10:00&return_to=' + encodeURIComponent(calendar));
+    const slotForm = page.locator('form[action$="/appointment/store"]');
+    const patient = slotForm.locator('#patientSelect-search');
+    const chosen = slotForm.locator('[role=option]').filter({hasText:'PAT9001'});
+    await patient.click();
+    await patient.fill('000');
+    await chosen.click();
+    await slotForm.locator('#appointmentType').selectOption('consultation');
+    await page.waitForFunction(() => document.querySelector('#appointmentTime').value === '10:00');
+    const url = origin + '/appointment/store';
+    await page.route(url, route=>route.fulfill({status:204}), {times:1});
+    const [sent] = await Promise.all([page.waitForRequest(url), slotForm.locator('button[type=submit]').click()]);
+    assert.equal(sent.method(), 'POST');
+    const posted = new URLSearchParams(sent.postData());
+    for (const [key, value] of Object.entries({patient_id:'102', provider_user_id:'7', room_id:'3',
+        appointment_type:'consultation', appointment_date:'2030-06-17', appointment_time:'10:00', duration:'30', return_to:calendar})) {
+        assert.deepEqual(posted.getAll(key), [value], key);
+    }
+    console.log('Free slot',locale,width,'patient, type, confirm');
+
     if (width === 390) {
-        // Capture the adapter contract without downloading or simulating the vendor UI.
-        await load(`<!doctype html><html dir="${locale==='ar'?'rtl':'ltr'}"><body>
-          <select data-studio-patient-picker data-show-patient-code><option value=""></option></select>
-          <script>
-            window.jQuery = () => ({
-              select2(options) { window.adapter = options.ajax; return this; },
-              data() { return {dropdown: {$search: [document.createElement('input')]}}; },
-              on() { return this; }
-            });
-            jQuery.fn = {select2:true};
-          </script>
-          <script src="/assets/js/search-recovery.js"></script>
-          <script src="/assets/js/studio-patient-picker.js"></script>`);
-        const result = await page.evaluate(({results}) => {
-            const first = adapter.processResults({results:[results[0]], pagination:{more:true}});
-            const last = adapter.processResults({results:[results[1]], pagination:{more:false}});
-            return {first, last, request:adapter.data({term:'Test', page:2})};
-        }, patients);
-        assert.equal(result.first.pagination?.more, true);
-        assert.deepEqual(result.request, {q:'Test', limit:5, page:2});
-        assert.equal(result.last.pagination?.more, false);
-        assert.equal(result.last.results[0].id, 102);
-        assert(result.last.results[0].text.includes('PAT9001'));
+        const bookingPage = visit(locale, 'visit-create');
+        assert.doesNotMatch(bookingPage, /jquery|select2@/i);
+        let expired = false;
+        const queries = [];
+        patientSearch = url => {
+            if (expired) return {status:401, json:{error:'expired'}};
+            const query = Object.fromEntries(url.searchParams);
+            if (query.q !== 'Test') return {json:patients};
+            queries.push(query);
+            const first = query.page === '1';
+            return {json:{results:[patients.results[first ? 0 : 1]], pagination:{more:first}}};
+        };
+        html = `<!doctype html><html lang="${locale}" dir="${locale==='ar'?'rtl':'ltr'}"><head>
+          <script src="/assets/js/search-recovery.js"></script></head><body class="studio">` + bookingPage + '</body></html>';
+        await page.goto(origin + '/appointment/create');
+        await require('./SessionPicker.cjs')(page, () => { expired = true; });
+        expired = false;
+        const picker = page.locator('#patientSelect-search');
+        const options = page.locator('#patientSelect-options [role=option]');
+        await picker.fill('Test');
+        await options.filter({hasText:'PAT9002'}).waitFor();
+        await picker.press('PageDown');
+        await options.filter({hasText:'PAT9001'}).waitFor();
+        assert.deepEqual(queries, ['1','2'].map(page => ({q:'Test', limit:'5', page})));
+        await picker.press('ArrowDown');
+        await picker.press('Enter');
+        assert.equal(await page.inputValue('#patientSelect'), '102');
+        assert.match(await picker.inputValue(), /PAT9001/);
+        patientSearch = null;
     }
     const focus=async selector=>assert(await page.locator(selector).evaluate(e=>e===document.activeElement),selector);
     for (const type of ['visit','visit-calendar','dashboard']) {
@@ -224,11 +394,11 @@ async function check(browser,locale,width) {
         assert.equal((await draft()).patient_id,'');
         assert(await booking.locator('[data-booking-confirmation]').isHidden());
     }
+    const styles=names=>names.map(n=>`<link rel="stylesheet" href="/assets/css/studio${n}.css">`).join('');
     for (const type of ['visit','visit-all','visit-empty']) {
-        const styles=names=>names.map(n=>`<link rel="stylesheet" href="/assets/css/studio${n}.css">`).join('');
         await load(`<!doctype html><html lang="${locale}" dir="${locale==='ar'?'rtl':'ltr'}">
-          ${styles(['','-theme','-workspace'])}<body class="studio"><main class="canvas">
-          ${visit(locale,type,type==='visit-empty'?'none':'all')}${styles(['-scale','-controls'])}
+          ${styles(['','-theme','-workspace','-scale'])}<body class="studio"><main class="canvas">
+          ${visit(locale,type,type==='visit-empty'?'none':'all')}${styles(['-security','-controls'])}
           <script defer src="/assets/js/studio-controls.js"></script>
           <script defer src="/assets/js/studio-grid.js"></script></main></body></html>`);
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
@@ -316,13 +486,30 @@ async function check(browser,locale,width) {
         await page.keyboard.press('Escape');
         await page.waitForSelector('#booking-create-dialog:not([open])',{state:'attached'});
         await focus('[data-booking-create-open]');
+        if (!all && width === 320) {
+            const start = writes.length;
+            await enlargedIntake(page,locale,json => { response = {json}; });
+            assert.deepEqual(writes.slice(start), [['/patient/store',undefined,undefined],['/appointment/store','9017','10:00']]);
+        }
     }
     for (const [role,context] of [['none',''],['all','fixed'],['all','exam'],['all','procedure']])
         assert(!visit(locale,'visit-create',role,context).includes('data-patient-create-open'));
     await load(`<!doctype html><html lang="${locale}" dir="${locale==='ar'?'rtl':'ltr'}">
         <meta name="csrf-name" content="csrf_test_name"><meta name="csrf-token" content="synthetic">
-        <link rel="stylesheet" href="/assets/css/studio.css"><body class="studio"><main class="canvas">
-        ${visit(locale,'visit-create')}<script defer src="/assets/js/studio-controls.js"></script></main></body></html>`);
+        ${styles(['','-theme','-workspace','-scale'])}<body class="studio"><main class="canvas">
+        ${visit(locale,'visit-create')}${styles(['-security','-controls'])}
+        <script defer src="/assets/js/studio-controls.js"></script></main></body></html>`);
+    assert.equal(await page.textContent('label[for=providerSelect]'),locale==='ar'?'الطبيب *':'Doctor *');
+    if (width === 320) {
+        assert(await page.evaluate(() => {
+            const root = document.documentElement;
+            root.style.fontSize = '200%';
+            const submit = document.querySelector('[data-unsaved-form] button[type=submit]');
+            const fits = root.scrollWidth <= innerWidth && submit.scrollWidth <= submit.clientWidth + 1;
+            root.style.removeProperty('font-size');
+            return fits;
+        }), locale + ' standalone booking at 200% text');
+    }
     const add = page.locator('[data-booking-patient]');
     assert(await page.evaluate(() => {
         const ids = [...document.querySelectorAll('[id]')].map(e=>e.id);
@@ -404,7 +591,20 @@ async function check(browser,locale,width) {
         await load(registration(locale,'fullshell','allowed','allowed',access,back));
         assert.equal(await page.locator('[name=post_submit_action].primary').getAttribute('value'),action);
         assert.equal(await page.locator('[value=save_and_book]').count(),Number(access==='allowed'));
+        if (width===320 && access==='allowed') {
+            response={status:204};
+            await enlargedRegistration(page,locale,action,back);
+        }
     }
+    html=visit(locale,'treatment-reopen');
+    await page.goto(origin+'/?status=active&retry='+('a'.repeat(32)));
+    await focus('[data-native-errors]');
+    await page.keyboard.press('Escape');
+    html='<main>Registry</main>';
+    await Promise.all([
+        page.waitForURL(origin+'/?status=active'),
+        page.locator('[data-native-confirm-discard]:visible').click()
+    ]);
     await load(visit(locale,'treatment-reopen'));
     await focus('[data-native-errors]');
     const originalPatient=await page.inputValue('#patientSelect');

@@ -20,18 +20,18 @@ function render(layout, mode, locale) {
         assert(a >= 0 && b > a);
         return view.slice(a, b);
     }
-    const setup = rx ? fragment('$showPatientPicker =', '?>') : layout === 'main_auth'
+    const setup = layout === 'main_auth'
         ? fragment('$layoutQuickCreateUri =', '$resolvedPageTitle =') : '';
     const head = rx ? `<html lang="<?= $locale ?>" dir="<?= $is_rtl ? 'rtl' : 'ltr' ?>">
-        ${fragment('<?php if ($showPatientPicker)', '<?= $this->endSection()')}`
+        ${fragment('<link ', '<?= $this->endSection()', view.indexOf("section('styles')"))}`
         : view.split('\n').filter(line => /^\s*<(html |link |script src=)/.test(line)
             && !/preconnect|assets\/js|select2@|code\.jquery/.test(line)).join('\n')
         + fragment('<?php if (', '<meta name=', view.lastIndexOf('<?php if (', view.indexOf('select2@')));
-    const footer = rx ? fragment('<?php if ($showPatientPicker)', '<?= $this->endSection()', view.indexOf("section('scripts')"))
+    const footer = rx ? fragment('<script ', '<?= $this->endSection()', view.indexOf("section('scripts')"))
         : view.slice(view.lastIndexOf('<?php if (', view.indexOf("assets/js/search-recovery.js")));
-    assert(footer.startsWith('<?php if ('));
+    assert(footer.startsWith(rx ? '<script ' : '<?php if ('));
     const fields = source('app/Views/prescription/partials/studio_form_fields.php');
-    const identity = fields.slice(fields.indexOf('<section class="form-section">'), fields.indexOf('<section class="form-section"><header class="care-actions">'));
+    const identity = fields.slice(fields.indexOf('<section class="form-section">'), fields.indexOf('<?php if (!$needsDoctor):'));
     return execFileSync('php', [], { encoding: 'utf8', input: `<?php
         define('FCPATH', getcwd().'/public/');
         require 'app/Helpers/asset_helper.php';
@@ -90,7 +90,7 @@ async function check(browser, layout, mode, locale, width) {
     await page.goto(origin);
     assert.equal(await page.evaluate(() => getComputedStyle(document.body).direction), locale === 'ar' ? 'rtl' : 'ltr');
     const rx = layout === 'prescription';
-    const vendors = !['default', 'linked', 'visit'].includes(mode);
+    const vendors = !rx && mode !== 'default';
     assert.equal(remote.filter(url => url.startsWith('https://fonts.googleapis.com/css2?')).length, rx ? 0 : 1);
     assert.deepEqual(remote.filter(url => !url.startsWith('https://fonts.googleapis.com/')).sort(), vendors ? [
         'https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css',
@@ -114,7 +114,9 @@ async function check(browser, layout, mode, locale, width) {
     }
     assert.deepEqual(local.sort(), expected.map(path => '/assets/' + path).sort());
     if (rx) {
-        assert.equal(await page.locator('[data-studio-patient-picker]').count(), Number(vendors));
+        assert.equal(await page.locator('[data-studio-patient-picker][data-show-patient-code]').count(), Number(mode === 'editable'));
+        assert.equal(await page.locator('#patientSelect-search').count(), Number(mode === 'editable'));
+        assert.equal(await page.locator('input[type=hidden][name=patient_id]').count(), Number(mode !== 'editable'));
         assert.equal(await page.locator('[name=patient_id]').inputValue(), '9');
         const doctor = page.locator('#treating_user_id-search');
         await doctor.press('ArrowDown');

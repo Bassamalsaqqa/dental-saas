@@ -1,6 +1,21 @@
 <?php include APPPATH.'Views/layouts/partials/view_permissions.php'; include APPPATH.'Views/layouts/partials/studio_icons.php'; if($v4Can('finance','create')):
 $financeReopen=(string)old('source_modal');$financeModes=['studio_finance_transaction'=>'transaction','studio_finance_transaction_reselect'=>'transaction','studio_finance_expense'=>'expense'];
-$composeData=array_merge($this->getData(),['studioEditing'=>false,'studioInDialog'=>true,'return_to'=>'finance','can_initial_receipt'=>config('FinanceCheckout')->enabled&&$v4Can('finance','edit'),'checkout_request_key'=>bin2hex(random_bytes(24))]);
+$canEdit = $v4Can('finance', 'edit');
+$composeData = array_merge($this->getData(), [
+    'studioEditing' => false,
+    'studioInDialog' => true,
+    'return_to' => 'finance',
+    'canReceiveInvoicePayment' => $v4Can('finance', 'view') && $canEdit,
+    'can_initial_receipt' => config('FinanceCheckout')->enabled && $canEdit,
+    'checkout_request_key' => bin2hex(random_bytes(24)),
+]);
+// Only the full expense page receives the employee directory and request key.
+// Keep any salary draft that was already submitted before this change.
+$salaryRetry = $financeReopen === 'studio_finance_expense' && old('expense_category') === 'salaries';
+if (!$salaryRetry && empty($composeData['employee_request_key']) && isset($composeData['expense_category_options']['salaries'])) {
+    unset($composeData['expense_category_options']['salaries']);
+    $composeData['salaryFullPage'] = workflow_context_url('finance/expenses/create?category=salaries', 'finance');
+}
 ?>
 <dialog id="finance-create-dialog" class="studio-create-dialog studio-native-create" data-native-create-dialog data-pending="<?= esc(lang('Studio.submittingForm'),'attr') ?>" data-template-mode data-open-on-load="<?= isset($financeModes[$financeReopen])?'true':'false' ?>" data-reopen-mode="<?= esc($financeModes[$financeReopen]??'transaction','attr') ?>" data-full-page="<?= base_url('finance/create?return_to=finance') ?>" data-expense-full-page="<?= base_url('finance/expenses/create?return_to=finance') ?>" data-salary-full-page="<?= base_url('finance/expenses/create?category=salaries&return_to=finance') ?>" data-transaction-title="<?= esc(lang('Finance.createTransaction'),'attr') ?>" data-transaction-submit="<?= esc(lang('Finance.createTransaction'),'attr') ?>" data-expense-submit="<?= esc(lang('Finance.recordExpense'),'attr') ?>" data-expense-title="<?= esc(lang('Finance.newExpense'),'attr') ?>" data-salary-title="<?= esc(lang('Finance.recordSalary'),'attr') ?>" data-salary-submit="<?= esc(lang('Finance.recordSalary'),'attr') ?>" aria-labelledby="finance-create-title">
 <header><h2 id="finance-create-title" data-native-title><?= esc(lang('Finance.createTransaction')) ?></h2><button type="button" class="icon-button" data-native-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>"><?= $studioIcon('close') ?></button></header>

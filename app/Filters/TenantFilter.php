@@ -114,6 +114,7 @@ class TenantFilter implements FilterInterface
         // Validate active clinic
         $clinicRow = $db->table('clinics')->where('id', $activeClinicId)->where('status', 'active')->get()->getRowArray();
         if (!$clinicRow) {
+            $exit = AuthFilter::impersonationExitPage($request);
             $session->remove(['active_clinic_id', 'active_clinic_role_id', 'active_clinic_membership_id']);
             if ($request->isAJAX() || $isApi) {
                 return service('response')->setStatusCode(403)->setJSON([
@@ -123,7 +124,7 @@ class TenantFilter implements FilterInterface
                     ]
                 ]);
             }
-            return redirect()->to('/clinic/select');
+            return $exit ?? redirect()->to('/clinic/select');
         }
 
         $permissionService = service('permission');

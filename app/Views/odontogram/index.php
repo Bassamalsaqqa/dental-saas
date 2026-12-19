@@ -49,32 +49,22 @@ use App\Services\ChartEvidence;
     stroke-width: 2;
 }
 
-/* Animation classes for tooth updates */
-.updating {
-    animation: pulse 1s infinite;
-    opacity: 0.7;
+#chartOutcome[data-attention], #chartOutcome[data-stale], .chart-modal [data-chart-feedback] {
+    background: var(--color-warning-soft);
+    color: var(--color-warning);
 }
 
-.success {
-    animation: bounce 0.6s ease-in-out;
-    background: linear-gradient(135deg, #10b981, #34d399) !important;
-    border-color: #059669 !important;
+#chartResult {
+    flex: 1 1 18rem;
+    overflow-wrap: anywhere;
 }
 
-@keyframes bounce {
-    0%, 20%, 53%, 80%, 100% {
-        transform: translate3d(0,0,0);
-    }
-    40%, 43% {
-        transform: translate3d(0, -8px, 0);
-    }
-    70% {
-        transform: translate3d(0, -4px, 0);
-    }
-    90% {
-        transform: translate3d(0, -2px, 0);
-    }
+.chart-modal [data-chart-feedback] {
+    margin: 0;
+    padding: 12px;
+    border-radius: 8px;
 }
+
 </style><?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <?php
@@ -104,6 +94,16 @@ $contractCreateUrl = $isExaminationChart
 <section class="chart-context"><div><span><?= esc(lang('UI.currentPatient')) ?></span><strong><?= esc(trim($patient['first_name'].' '.$patient['last_name'])) ?></strong><bdi><?= esc($patient['patient_id']) ?></bdi></div><nav aria-label="<?= esc(lang('Studio.chartActions'),'attr') ?>"><?php if(has_permission('treatments','create')): ?><a class="button secondary" href="<?= esc($treatmentCreateUrl,'attr') ?>"><?= esc(lang('Examination.add_treatment')) ?></a><?php endif; ?><?php if(has_permission('patients','edit')): ?><a class="button secondary" href="<?= esc($contractCreateUrl,'attr') ?>"><?= esc(lang('Examination.create_treatment_plan')) ?></a><?php endif; ?><?= view('odontogram/action', ['action' => 'print', 'patient' => $patient, 'examination_id' => $examination_id]) ?></nav></section>
 <p><?= esc(lang('Studio.chartCurrent')) ?></p>
 <div class="chart-layout"><section class="chart-canvas-panel"><header><div><h2><?= esc(lang('Studio.chartInteractive')) ?></h2><p><?= esc(lang('Studio.chartInstruction')) ?></p></div><div class="chart-toolbar"><button type="button" id="legendToggleBtn" aria-controls="legendContent" aria-expanded="false"><span id="legendToggleIcon" hidden></span><span id="legendToggleText"><?= esc(lang('Studio.chartShowLegend')) ?></span></button><button type="button" id="batchModeToggleBtn" onclick="toggleBatchMode()"><span id="batchModeToggleText"><?= esc(lang('Studio.chartBatchSelect')) ?></span></button></div></header>
+<div id="chartOutcome" class="chart-batch-tools hidden">
+    <div id="chartResult" role="status" aria-atomic="true" tabindex="-1">
+        <?php foreach (['saved' => 'saved', 'removed' => 'chartRemoved', 'rejected' => 'chartRejected', 'unknown' => 'chartUnconfirmed', 'unsent' => 'chartUnsent'] as $outcome => $label): ?>
+            <div data-outcome="<?= $outcome ?>" hidden><strong><?= esc(lang('Studio.' . $label)) ?></strong> · <bdi dir="ltr"></bdi></div>
+        <?php endforeach ?>
+        <div id="chartReadResult"></div>
+        <div id="chartReviewSelection" hidden><?= esc(lang('Studio.chartReviewSelection')) ?></div>
+    </div>
+    <button type="button" id="chartReload" aria-describedby="chartResult" hidden><?= esc(lang('Studio.chartReload')) ?></button>
+</div>
 <div id="batchTopControls" class="hidden chart-batch-tools"><span id="batchTopCount">0 <?= esc(lang('Studio.chartSelected')) ?></span><button type="button" id="batchApplyBtn" onclick="openBatchModal()" disabled><?= esc(lang('Studio.chartApply')) ?></button><button type="button" id="batchClearBtn" onclick="clearBatchSelection()"><?= esc(lang('Studio.stockClearSearch')) ?></button><button type="button" id="batchExitBtn" onclick="toggleBatchMode(false)"><?= esc(lang('Studio.chartExitBatch')) ?></button></div>
 <div id="legendContent" class="hidden chart-legend"><?php foreach(['healthy','cavity','filling','crown','root_canal','extracted','implant','bridge','partial_denture','full_denture','other'] as $condition): ?><div><span class="chart-condition-swatch chart-swatch-<?= esc($condition,'attr') ?>" aria-hidden="true"></span><span><?= esc(lang('UI.patientCondition'.str_replace(' ','',ucwords(str_replace('_',' ',$condition))))) ?></span></div><?php endforeach; ?></div>
 <div class="chart-svg-scroll" role="region" tabindex="0" aria-label="<?= esc(lang('Studio.chartInteractive'),'attr') ?>"><div id="odontogramSvgWrapper" dir="ltr">
@@ -204,6 +204,7 @@ $contractCreateUrl = $isExaminationChart
                         <?= esc(lang('Examination.odontogram_record_boundary')) ?>
                     </div>
 
+                    <p data-chart-feedback role="status" tabindex="-1" hidden></p>
                     <div >
                         <div >
                             <button type="button" onclick="closeToothModal()" >
@@ -251,6 +252,7 @@ $contractCreateUrl = $isExaminationChart
                             <option value="needs_attention"><?= esc(lang('Studio.chartNeedsAttention')) ?></option>
                         </select>
                     </div>
+                    <p data-chart-feedback role="status" tabindex="-1" hidden></p>
                     <div >
                         <div >
                             <button type="button" onclick="closeBatchModal()" >
@@ -285,13 +287,15 @@ let activeTooth = null;
 let tooltipEl = null;
 let batchModeEnabled = false;
 const batchSelectedTeeth = new Set();
+let chartBusy = false;
+let chartNeedsRefresh = false;
+let batchReviewTooth = null;
 
 document.addEventListener('DOMContentLoaded', () => {
     setupSvgOdontogram();
     initializeOdontogram();
     attachModalBehavior();
-    attachFormHandler();
-    attachBatchHandler();
+    attachChartHandlers();
     updateBatchUi();
 });
 
@@ -336,6 +340,7 @@ function syncBatchToothVisual(toothNumber) {
         return;
     }
     const selected = isToothBatchSelected(tooth);
+    toothHits.get(tooth)?.setAttribute('aria-pressed', String(selected));
     group.classList.toggle('is-batch-selected', selected);
     if (selected) {
         setOutlineVisible(tooth, true);
@@ -351,8 +356,15 @@ function updateBatchUi() {
     const countEl = document.getElementById('batchTopCount');
     const applyBtn = document.getElementById('batchApplyBtn');
     const count = batchSelectedTeeth.size;
+    const locked = chartBusy || chartNeedsRefresh;
+    if (!batchSelectedTeeth.has(batchReviewTooth)) batchReviewTooth = null;
+    document.getElementById('chartReviewSelection').hidden = !batchReviewTooth || locked;
+    for (const id of ['batchModeToggleBtn', 'batchClearBtn', 'batchExitBtn']) {
+        document.getElementById(id).disabled = locked;
+    }
 
     if (toggleBtn) {
+        toggleBtn.setAttribute('aria-pressed', String(batchModeEnabled));
         toggleBtn.classList.toggle('bg-amber-500', batchModeEnabled);
         toggleBtn.classList.toggle('hover:bg-amber-600', batchModeEnabled);
         toggleBtn.classList.toggle('border-amber-300', batchModeEnabled);
@@ -373,7 +385,7 @@ function updateBatchUi() {
         countEl.textContent = `${count} selected`;
     }
     if (applyBtn) {
-        const enabled = count > 0;
+        const enabled = count > 0 && !locked && !batchReviewTooth;
         applyBtn.disabled = !enabled;
         applyBtn.classList.toggle('bg-gradient-to-r', enabled);
         applyBtn.classList.toggle('from-emerald-500', enabled);
@@ -393,6 +405,7 @@ function updateBatchUi() {
 }
 
 function clearBatchSelection() {
+    if (chartBusy || chartNeedsRefresh) return;
     Array.from(batchSelectedTeeth).forEach(tooth => {
         batchSelectedTeeth.delete(tooth);
         syncBatchToothVisual(tooth);
@@ -401,6 +414,7 @@ function clearBatchSelection() {
 }
 
 function toggleBatchMode(forceState = null) {
+    if (chartBusy || chartNeedsRefresh) return;
     const shouldEnable = forceState === null ? !batchModeEnabled : !!forceState;
     if (shouldEnable === batchModeEnabled) {
         return;
@@ -409,16 +423,18 @@ function toggleBatchMode(forceState = null) {
     batchModeEnabled = shouldEnable;
     if (batchModeEnabled) {
         closeToothModal();
+        toothHits.forEach(hit => hit.setAttribute('aria-pressed', 'false'));
     } else {
         clearBatchSelection();
         closeBatchModal();
+        toothHits.forEach(hit => hit.removeAttribute('aria-pressed'));
     }
     updateBatchUi();
 }
 
 function toggleBatchTooth(toothNumber) {
     const tooth = parseInt(toothNumber, 10);
-    if (!batchModeEnabled || !tooth) {
+    if (chartBusy || chartNeedsRefresh || !batchModeEnabled || !tooth) {
         return;
     }
     if (batchSelectedTeeth.has(tooth)) {
@@ -720,14 +736,6 @@ function applyToothVisual(toothNumber) {
     }
 }
 
-function getToothNode(toothNumber) {
-    if (!toothNumber) {
-        return null;
-    }
-
-    return toothGroups.get(parseInt(toothNumber, 10));
-}
-
 function updateStats() {
     const stats = {
         total_conditions: odontogramData.length,
@@ -790,8 +798,9 @@ function clearSelectedTooth() {
 }
 
 function openToothModal(toothNumber) {
+    if (chartBusy || chartNeedsRefresh) return;
     if (batchModeEnabled) {
-        showNotification('Exit batch mode to edit a single tooth.', 'warning');
+        document.getElementById('batchExitBtn').focus();
         return;
     }
 
@@ -831,43 +840,21 @@ function openToothModal(toothNumber) {
         statusEl.value = '';
     }
 
+    modal.querySelector('[data-chart-feedback]').hidden = true;
     modal.classList.remove('hidden');
-    setTimeout(() => {
-        modalContent.style.transform = 'scale(1)';
-        modalContent.style.opacity = '1';
-    }, 10);
-
     setSelectedTooth(toothNumber);
 }
 
 function closeToothModal() {
-    const modal = document.getElementById('toothModal');
-    const modalContent = document.getElementById('modalContent');
-
-    if (!modal || !modalContent) {
-        return;
-    }
-
-    modalContent.style.transform = 'scale(0.95)';
-    modalContent.style.opacity = '0';
-
-    setTimeout(() => {
-        modal.classList.add('hidden');
-    }, 300);
-
+    if (chartBusy) return;
+    document.getElementById('toothModal').classList.add('hidden');
     clearSelectedTooth();
 }
 
 function openBatchModal() {
-    if (!batchModeEnabled) {
-        showNotification('Enable batch mode first.', 'warning');
-        return;
-    }
+    if (chartBusy || chartNeedsRefresh || batchReviewTooth || !batchModeEnabled) return;
     const selected = batchSelectedTeeth.size;
-    if (selected === 0) {
-        showNotification('Select at least one tooth first.', 'warning');
-        return;
-    }
+    if (selected === 0) return;
 
     const modal = document.getElementById('batchModal');
     const content = document.getElementById('batchModalContent');
@@ -878,31 +865,24 @@ function openBatchModal() {
     if (countEl) {
         countEl.textContent = String(selected);
     }
+    modal.querySelector('[data-chart-feedback]').hidden = true;
     modal.classList.remove('hidden');
-    setTimeout(() => {
-        content.style.transform = 'scale(1)';
-        content.style.opacity = '1';
-    }, 10);
 }
 
 function closeBatchModal() {
-    const modal = document.getElementById('batchModal');
-    const content = document.getElementById('batchModalContent');
-    if (!modal || !content) {
-        return;
-    }
-    content.style.transform = 'scale(0.95)';
-    content.style.opacity = '0';
-    setTimeout(() => {
-        modal.classList.add('hidden');
-    }, 250);
+    if (chartBusy) return;
+    document.getElementById('batchModal').classList.add('hidden');
 }
 
 async function fetchChart() {
-    const response = await fetch(<?= json_encode($chartDataUrl, JSON_HEX_TAG) ?>, {cache:'no-store'});
+    const response = await fetch(<?= json_encode($chartDataUrl, JSON_HEX_TAG) ?>, {
+        cache:'no-store', redirect:'error', signal:AbortSignal.timeout(12000)
+    });
     if (!response.ok) throw new Error(<?= json_encode(lang('Studio.chartOutputError'), JSON_HEX_TAG) ?>);
     const {clinic_id, patient, examination_id, scope, odontogram, stats} = await response.json();
-    if (patient?.id !== patientId || examination_id !== examinationId || !Array.isArray(odontogram)) {
+    if (clinic_id !== <?= (int) ($clinic_id ?? session('active_clinic_id')) ?> || patient?.id !== patientId
+        || examination_id !== examinationId || scope !== (examinationId ? 'current_visit' : 'current_baseline')
+        || !Array.isArray(odontogram)) {
         throw new Error(<?= json_encode(lang('Studio.chartOutputError'), JSON_HEX_TAG) ?>);
     }
     return {clinic_id, patient, examination_id, scope, odontogram, stats};
@@ -961,31 +941,158 @@ async function refreshChart() {
     }
 }
 
-async function submitToothUpdate(toothNumber, values) {
-    const form = document.getElementById('toothForm');
-    const payload = form ? new FormData(form) : new FormData();
+async function postToothChange(tooth, changes) {
+    const payload = new FormData();
+    payload.set(window.csrfConfig.name, window.getCsrfToken());
     payload.set('patient_id', String(patientId));
     payload.set('examination_id', examinationId ? String(examinationId) : '');
-    payload.set('tooth_number', String(toothNumber));
-    payload.set('condition_type', values.condition_type);
-    payload.set('condition_description', values.condition_description || '');
-    payload.set('treatment_notes', values.treatment_notes || '');
-    payload.set('treatment_status', values.treatment_status || '');
+    payload.set('tooth_number', String(tooth));
+    if (changes) {
+        for (const field of ['condition_type', 'condition_description', 'treatment_notes', 'treatment_status']) {
+            payload.set(field, changes.get(field) || '');
+        }
+    }
 
-    const response = await fetch('<?= base_url('odontogram/update-tooth') ?>', {
-        method: 'POST',
-        body: payload
-    });
-    if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+    const url = changes ? <?= json_encode(base_url('odontogram/update-tooth'), JSON_HEX_TAG) ?>
+        : <?= json_encode(base_url('odontogram/reset-tooth'), JSON_HEX_TAG) ?>;
+    try {
+        const response = await fetch(url, {
+            method: 'POST', body: payload, headers: {Accept: 'application/json'},
+            redirect: 'error', signal: AbortSignal.timeout(30000)
+        });
+        if (response.status === 401 || response.status === 403) return 'denied';
+        const data = await response.json();
+        if (data?.csrf_token) window.refreshCsrfToken(data.csrf_token);
+        if (response.ok && data?.success === true) return changes ? 'saved' : 'removed';
+        if (data?.success === false && (response.ok || [400, 422].includes(response.status))) return 'rejected';
+        if (response.status === 409 && data?.error) return 'conflict';
+    } catch {
+        // A missing or unreadable response does not establish whether this tooth was written.
     }
-    const data = await response.json();
-    if (data.csrf_token) {
-        window.refreshCsrfToken(data.csrf_token);
+    return 'unknown';
+}
+
+function updateChartLock() {
+    const locked = chartNeedsRefresh || chartBusy;
+    for (const button of document.querySelectorAll('#teethTableBody td:last-child button, #odontogramSvgWrapper > button')) {
+        button.disabled = locked;
     }
-    if (!data.success) {
-        throw new Error(data.message || 'Failed to update tooth condition');
+    toothHits.forEach(hit => hit.setAttribute('aria-disabled', String(locked)));
+    document.getElementById('chartReload').hidden = !chartNeedsRefresh;
+    document.getElementById('chartOutcome').toggleAttribute('data-stale', chartNeedsRefresh);
+    updateBatchUi();
+}
+
+function focusChartOutcome() {
+    // Let the Studio modal adapter restore the original trigger first.
+    queueMicrotask(() => requestAnimationFrame(() => {
+        document.getElementById(chartNeedsRefresh ? 'chartReload' : 'chartResult').focus();
+    }));
+}
+
+async function reloadRecordedChart() {
+    if (chartBusy || !chartNeedsRefresh) return;
+    const button = document.getElementById('chartReload');
+    const readResult = document.getElementById('chartReadResult');
+    chartBusy = true;
+    button.disabled = true;
+    readResult.textContent = <?= json_encode(lang('Studio.refreshingList'), JSON_HEX_TAG) ?>;
+    try {
+        await refreshChart();
+        chartNeedsRefresh = false;
+        readResult.textContent = <?= json_encode(lang('Studio.chartReloaded'), JSON_HEX_TAG) ?>;
+    } catch {
+        // Keep the confirmed write result and the read-only recovery action together.
+        readResult.textContent = <?= json_encode(lang('Studio.chartReadFailed'), JSON_HEX_TAG) ?>;
+    } finally {
+        chartBusy = false;
+        button.disabled = false;
+        updateChartLock();
+        focusChartOutcome();
     }
+}
+
+async function submitChartChanges(form, reset = false) {
+    const modal = form.closest('.chart-modal');
+    const batch = form.id === 'batchForm';
+    if (chartBusy || chartNeedsRefresh || modal.classList.contains('hidden')
+        || batch !== batchModeEnabled || (batch && batchReviewTooth)) return;
+    const teeth = batch ? Array.from(batchSelectedTeeth) : [activeTooth];
+    if (!teeth.length || !teeth[0] || (!reset && !form.reportValidity())) return;
+    const changes = reset ? null : new FormData(form);
+    const panel = document.getElementById('chartOutcome');
+    const feedback = form.querySelector('[data-chart-feedback]');
+    const controls = modal.querySelectorAll('button:enabled, select:enabled, textarea:enabled');
+    const link = modal.querySelector('#createTreatmentForToothLink');
+    const results = {saved: [], removed: [], rejected: [], unknown: [], unsent: []};
+    let rejection = <?= json_encode(lang('Studio.chartRejected'), JSON_HEX_TAG) ?>;
+    chartBusy = true;
+    panel.classList.add('hidden');
+    controls.forEach(control => control.disabled = true);
+    if (link) link.inert = true;
+    feedback.textContent = <?= json_encode(lang('Studio.chartSaving'), JSON_HEX_TAG) ?>;
+    feedback.hidden = false;
+    feedback.focus();
+    try {
+        for (const [index, tooth] of teeth.entries()) {
+            const outcome = await postToothChange(tooth, changes);
+            if (outcome === 'denied' || outcome === 'conflict') {
+                rejection = outcome === 'denied' ? <?= json_encode(lang('Studio.requestDenied'), JSON_HEX_TAG) ?>
+                    : <?= json_encode(lang('Studio.chartConflict'), JSON_HEX_TAG) ?>;
+                results.rejected.push(tooth);
+            } else {
+                results[outcome].push(tooth);
+            }
+            if (outcome === 'saved' || outcome === 'removed') {
+                if (batch) {
+                    batchSelectedTeeth.delete(tooth);
+                    syncBatchToothVisual(tooth);
+                }
+            } else if (outcome !== 'rejected') {
+                // Stop at the first ambiguous or blocked request. Never replay the selection.
+                results.unsent = teeth.slice(index + 1);
+                break;
+            }
+        }
+    } finally {
+        chartBusy = false;
+        controls.forEach(control => control.disabled = false);
+        if (link) link.inert = false;
+    }
+
+    if (!batch && results.rejected.length) {
+        feedback.textContent = rejection;
+        feedback.focus();
+        return;
+    }
+
+    if (batch) closeBatchModal();
+    else closeToothModal();
+    for (const row of panel.querySelectorAll('[data-outcome]')) {
+        const numbers = results[row.dataset.outcome];
+        row.hidden = !numbers.length;
+        row.querySelector('bdi').textContent = numbers.map(number => '#' + number).join(', ');
+    }
+    panel.querySelector('[data-outcome="rejected"] strong').textContent = rejection;
+    panel.classList.remove('hidden');
+    panel.toggleAttribute('data-attention', Boolean(results.rejected.length || results.unknown.length));
+    document.getElementById('chartReadResult').textContent = '';
+    batchReviewTooth = batch ? results.unknown[0] ?? null : null;
+    chartNeedsRefresh = Boolean(results.saved.length || results.removed.length || results.unknown.length);
+    updateChartLock();
+    if (chartNeedsRefresh && !results.unknown.length) {
+        await reloadRecordedChart();
+    } else {
+        focusChartOutcome();
+    }
+}
+
+function resetTooth() {
+    return submitChartChanges(document.getElementById('toothForm'), true);
+}
+
+function batchResetSelected() {
+    return submitChartChanges(document.getElementById('batchForm'), true);
 }
 
 function attachModalBehavior() {
@@ -1023,89 +1130,20 @@ function attachModalBehavior() {
         const modalOpen = modal && !modal.classList.contains('hidden');
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && modalOpen) {
             event.preventDefault();
-            document.getElementById('toothForm').dispatchEvent(new Event('submit', { cancelable: true }));
+            if (!chartBusy) document.getElementById('toothForm').requestSubmit();
         }
     });
 }
 
-function attachFormHandler() {
-    const form = document.getElementById('toothForm');
-    if (!form) {
-        return;
+function attachChartHandlers() {
+    for (const id of ['toothForm', 'batchForm']) {
+        const form = document.getElementById(id);
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            submitChartChanges(form);
+        });
     }
-
-    form.addEventListener('submit', function (event) {
-        event.preventDefault();
-        const formData = new FormData(this);
-        const submitButton = this.querySelector('button[type="submit"]');
-
-        if (!submitButton) {
-            return;
-        }
-
-        if (!submitButton._originalChildren) {
-            submitButton._originalChildren = Array.from(submitButton.childNodes).map(node => node.cloneNode(true));
-        }
-
-        submitButton.disabled = true;
-        submitButton.classList.add('opacity-75');
-
-        const spinnerIcon = document.createElement('i');
-        spinnerIcon.className = 'fas fa-spinner fa-spin mr-2';
-        submitButton.replaceChildren(spinnerIcon, document.createTextNode('Saving...'));
-
-        const toothNumber = parseInt(formData.get('tooth_number'), 10);
-        const toothElement = getToothNode(toothNumber);
-        if (toothElement) {
-            toothElement.classList.add('updating');
-        }
-
-        fetch('<?= base_url('odontogram/update-tooth') ?>', {
-            method: 'POST',
-            body: formData
-        })
-            .then(response => {
-                if (!response.ok) {
-                    throw new Error(`HTTP error! status: ${response.status}`);
-                }
-                return response.json();
-            })
-            .then(async data => {
-                if (data.csrf_token) {
-                    window.refreshCsrfToken(data.csrf_token);
-                }
-
-                if (data.success) {
-                    await refreshChart();
-                    if (toothElement) {
-                        toothElement.classList.remove('updating');
-                        toothElement.classList.add('success');
-                        setTimeout(() => {
-                            toothElement.classList.remove('success');
-                        }, 600);
-                    }
-
-                    applyToothVisual(toothNumber);
-
-                    showNotification('Tooth condition updated successfully!', 'success');
-                    closeToothModal();
-                    updateStats();
-                } else {
-                    throw new Error(data.message || 'Failed to update tooth condition');
-                }
-            })
-            .catch(error => {
-                if (toothElement) {
-                    toothElement.classList.remove('updating');
-                }
-                showNotification('Error: ' + error.message, 'error');
-            })
-            .finally(() => {
-                submitButton.disabled = false;
-                submitButton.replaceChildren(...submitButton._originalChildren.map(node => node.cloneNode(true)));
-                submitButton.classList.remove('opacity-75');
-            });
-    });
+    document.getElementById('chartReload').addEventListener('click', reloadRecordedChart);
 
     const legendToggleBtn = document.getElementById('legendToggleBtn');
     const legendContent = document.getElementById('legendContent');
@@ -1127,161 +1165,6 @@ function attachFormHandler() {
             legendToggleText.textContent = willShow ? 'Hide Legend' : 'Show Legend';
         }
     });
-}
-
-function attachBatchHandler() {
-    const form = document.getElementById('batchForm');
-    const submitBtn = document.getElementById('batchSubmitBtn');
-    if (!form || !submitBtn) {
-        return;
-    }
-
-    form.addEventListener('submit', async event => {
-        event.preventDefault();
-        const selectedTeeth = Array.from(batchSelectedTeeth);
-        if (!selectedTeeth.length) {
-            showNotification('Select at least one tooth first.', 'warning');
-            return;
-        }
-
-        const values = {
-            condition_type: form.condition_type.value,
-            condition_description: form.condition_description.value,
-            treatment_notes: form.treatment_notes.value,
-            treatment_status: form.treatment_status.value
-        };
-        if (!values.condition_type) {
-            showNotification('Condition type is required.', 'warning');
-            return;
-        }
-
-        submitBtn.disabled = true;
-        const originalNodes = Array.from(submitBtn.childNodes).map((node) => node.cloneNode(true));
-        submitBtn.replaceChildren();
-        const spinnerIcon = document.createElement('i');
-        spinnerIcon.className = 'fas fa-spinner fa-spin mr-2';
-        submitBtn.appendChild(spinnerIcon);
-        submitBtn.appendChild(document.createTextNode('Applying...'));
-
-        let successCount = 0;
-        const failedTeeth = [];
-
-        for (const toothNumber of selectedTeeth) {
-            try {
-                await submitToothUpdate(toothNumber, values);
-                successCount++;
-            } catch (error) {
-                failedTeeth.push(toothNumber);
-            }
-        }
-
-        await refreshChart().catch(error => showNotification(error.message, 'error'));
-        clearBatchSelection();
-        closeBatchModal();
-
-        if (successCount > 0) {
-            showNotification(`Updated ${successCount} teeth successfully.`, 'success');
-        }
-        if (failedTeeth.length > 0) {
-            showNotification(`Failed on teeth: ${failedTeeth.join(', ')}`, 'warning');
-        }
-
-        submitBtn.disabled = false;
-        submitBtn.replaceChildren(...originalNodes);
-    });
-}
-
-async function batchResetSelected() {
-    const selectedTeeth = Array.from(batchSelectedTeeth);
-    if (!selectedTeeth.length) {
-        showNotification('Select at least one tooth first.', 'warning');
-        return;
-    }
-
-    let successCount = 0;
-    const failedTeeth = [];
-
-    for (const toothNumber of selectedTeeth) {
-        try {
-            const payload = new FormData(document.getElementById('toothForm'));
-            payload.set('tooth_number', String(toothNumber));
-            const result = await fetch('<?= base_url('odontogram/reset-tooth') ?>', {method: 'POST', body: payload});
-            if (!result.ok || !(await result.json()).success) throw new Error();
-            successCount++;
-        } catch (error) {
-            failedTeeth.push(toothNumber);
-        }
-    }
-
-    await refreshChart().catch(error => showNotification(error.message, 'error'));
-    clearBatchSelection();
-    closeBatchModal();
-
-    if (successCount > 0) {
-        showNotification(`Removed status on ${successCount} teeth.`, 'success');
-    }
-    if (failedTeeth.length > 0) {
-        showNotification(`Failed on teeth: ${failedTeeth.join(', ')}`, 'warning');
-    }
-}
-
-function resetTooth() {
-    const toothNumber = document.getElementById('toothNumber').value;
-    if (!toothNumber) {
-        return;
-    }
-
-    const toothElement = getToothNode(toothNumber);
-    if (toothElement) {
-        toothElement.classList.add('updating');
-    }
-
-    const headers = {
-        'Content-Type': 'application/x-www-form-urlencoded'
-    };
-
-    if (window.csrfConfig?.header && typeof window.getCsrfToken === 'function') {
-        headers[window.csrfConfig.header] = window.getCsrfToken();
-    }
-
-    fetch('<?= base_url('odontogram/reset-tooth') ?>', {
-        method: 'POST',
-        headers,
-        body: `patient_id=${patientId}&tooth_number=${toothNumber}${examinationId ? `&examination_id=${examinationId}` : ''}`
-    })
-        .then(response => {
-            if (!response.ok) {
-                throw new Error(`HTTP error! status: ${response.status}`);
-            }
-            return response.json();
-        })
-        .then(async data => {
-            if (data.csrf_token) {
-                window.refreshCsrfToken(data.csrf_token);
-            }
-
-            if (data.success) {
-                if (toothElement) {
-                    toothElement.classList.remove('updating');
-                    toothElement.classList.add('success');
-                    setTimeout(() => {
-                        toothElement.classList.remove('success');
-                    }, 600);
-                }
-
-                await refreshChart();
-                showNotification('Tooth condition removed successfully!', 'success');
-                closeToothModal();
-            } else {
-                throw new Error(data.message || 'Failed to reset tooth condition');
-            }
-        })
-        .catch(error => {
-            if (toothElement) {
-                toothElement.classList.remove('updating');
-            }
-            showNotification('Error: ' + error.message, 'error');
-        });
 }
 
 function showNotification(message, type = 'info') {
