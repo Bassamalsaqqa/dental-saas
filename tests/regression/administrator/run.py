@@ -269,6 +269,7 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         if sys.argv[1:] == ['--finance-boundary']:
             cases = (
                 'testHistoricalRateFirstExpensePaymentOnEditAndReplay',
+                'testDiscountedInvoiceMixedMethodPartialReceiptsAndPrint',
                 'testLinkedRefundVoidAndClosePreserveBookedReceiptProofAndReplay',
                 'testProviderCutsPaymentAndHistoryUseRegisteredWriters',
                 'testWebPrecisionIsCheckedAfterExactPaymentReplay',

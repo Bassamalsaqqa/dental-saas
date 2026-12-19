@@ -1584,6 +1584,144 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testDiscountedInvoiceMixedMethodPartialReceiptsAndPrint(): void
+    {
+        $this->postFinance('/finance/store', [
+            'patient_id'=>$this->patient, 'transaction_type'=>'invoice', 'service_type'=>'consultation',
+            'transaction_date'=>'2026-11-01', 'description'=>'Synthetic discounted consultation',
+            'amount_original'=>'123.45', 'discount_amount'=>'6.78', 'tax_percentage'=>'0.00',
+            'currency'=>'ILS', 'exchange_rate'=>'1.00', 'payment_method'=>'card',
+        ])->assertRedirect();
+        $invoices = $this->db->table('finances')->where(['clinic_id'=>$this->clinic, 'transaction_type'=>'invoice'])
+            ->get()->getResultArray();
+        self::assertCount(1, $invoices, (string) session()->getFlashdata('error'));
+        $invoice = $invoices[0];
+        $id = (int) $invoice['id'];
+        $url = "/finance/$id";
+        $payments = fn () => $this->db->table('finance_payments')->where(['clinic_id'=>$this->clinic, 'finance_id'=>$id])
+            ->orderBy('id')->get()->getResultArray();
+        self::assertSame($this->patient, (int) $invoice['patient_id']);
+        self::assertSame('card', $invoice['payment_method']);
+        self::assertSame('ILS', $invoice['currency']);
+        self::assertSame('1.000000', $invoice['exchange_rate']);
+        self::assertSame('123.45', $invoice['amount_original']);
+        self::assertSame('123.45', $invoice['amount']);
+        self::assertSame('6.78', $invoice['discount_amount']);
+        self::assertSame('116.67', $invoice['total_amount']);
+        self::assertSame('pending', $invoice['payment_status']);
+        self::assertSame('0.00', $invoice['amount_paid']);
+        self::assertSame('116.67', $invoice['balance_due']);
+        self::assertNull($invoice['liquidity_account']);
+        self::assertSame([], $payments());
+
+        // 12345 - 678 = 11667 cents. Both receipts leave a balance.
+        $receipts = [];
+        foreach ([
+            ['2026-11-02', 'cash', 'safe_cash', '37.89', '37.89', '78.78'],
+            ['2026-11-03', 'bank_transfer', 'bank', '54.32', '92.21', '24.46'],
+        ] as [$date, $method, $account, $amount, $paid, $due]) {
+            $this->login('en');
+            $context = $this->get("/finance/settlement-context?operation=payment&targets=$id");
+            $context->assertOK();
+            $wire = json_decode($context->getJSON(), true, flags: JSON_THROW_ON_ERROR)['context'];
+            self::assertSame('ILS', $wire['currency']);
+            self::assertSame(['paid'=>$invoice['amount_paid'], 'due'=>$invoice['balance_due'], 'total'=>'116.67'], $wire['facts']);
+            $terms = [
+                'request_key'=>$wire['request_key'], 'settlement_revision'=>$wire['settlement_revision'],
+                'payment_date'=>$date, 'amount_original'=>$amount, 'currency'=>'ILS', 'exchange_rate'=>'1.00',
+                'payment_method'=>$method, 'liquidity_account'=>$account,
+            ];
+            $response = $this->postFinance("$url/payments", $terms);
+            $response->assertOK();
+            $result = json_decode($response->getJSON(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertTrue($result['success'], $result['message'] ?? '');
+            self::assertFalse($result['request_replayed']);
+            $new = $result['settlement_result']['receipts']['finance'];
+            self::assertCount(1, $new);
+            $receipt = $new[0];
+            self::assertSame('payment', $receipt['type']);
+            self::assertSame($date, $receipt['payment_date']);
+            self::assertSame($method, $receipt['payment_method']);
+            self::assertSame($account, $receipt['liquidity_account']);
+            self::assertSame('ILS', $receipt['currency']);
+            self::assertSame('1.000000', $receipt['exchange_rate']);
+            self::assertSame($amount, $receipt['amount_original']);
+            self::assertSame($amount, $receipt['amount']);
+            $receipts[] = $receipt;
+            self::assertSame($receipts, $payments(), 'Each confirmation must add one receipt and preserve all previous rows.');
+            $invoice = $this->db->table('finances')->where(['clinic_id'=>$this->clinic, 'id'=>$id])->get()->getRowArray();
+            self::assertSame('card', $invoice['payment_method']);
+            self::assertSame('partial', $invoice['payment_status']);
+            self::assertSame($paid, $invoice['amount_paid']);
+            self::assertSame($due, $invoice['balance_due']);
+
+            foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale=>$direction) {
+                if ($locale === 'ar') {
+                    $this->login($locale);
+                }
+                $detail = $this->withSession($_SESSION)->withHeaders([])->get($url);
+                $detail->assertOK();
+                $html = $detail->response()->getBody();
+                if ($locale === 'en') {
+                    self::assertStringContainsString(lang('Finance.paymentRecordedNotice'), $html);
+                    self::assertStringContainsString('href="#receipt-'.$receipt['id'].'"', $html);
+                }
+                $print = $this->postFinance("$url/invoice/print", ['print_request'=>bin2hex(random_bytes(16))]);
+                $print->assertOK();
+                self::assertStringContainsString('window.print()', $print->response()->getBody());
+                foreach (['detail'=>$html, 'print'=>$print->response()->getBody()] as $view=>$body) {
+                    self::assertStringContainsString('lang="'.$locale.'" dir="'.$direction.'"', $body);
+                    self::assertStringContainsString($invoice['transaction_id'], $body);
+                    $this->assertPartialInvoiceDocument($body, $view === 'print', $receipts, $paid, $due);
+                }
+            }
+        }
+        self::assertSame($receipts, $payments());
+    }
+
+    private function assertPartialInvoiceDocument(string $html, bool $print, array $receipts, string $paid, string $due): void
+    {
+        $dom = new \DOMDocument();
+        $dom->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new \DOMXPath($dom);
+        $fields = [];
+        foreach ($xpath->query('//div[dt and dd] | //div[@class="fr-breakdown"]//div[span]') as $pair) {
+            $label = $xpath->evaluate('normalize-space(dt | span[1])', $pair);
+            $fields[$label] = $xpath->evaluate('normalize-space(dd | span[2])', $pair);
+        }
+        foreach ([
+            'invoicePaymentMethod'=>lang('Finance.card'), 'status'=>lang('Finance.partial'),
+            ($print ? 'serviceAmountLabel' : 'subtotal')=>'123.45 ILS',
+            ($print ? 'discountLabel' : 'discount')=>'-6.78 ILS',
+            ($print ? 'totalAmountUpper' : 'totalAmount')=>'116.67 ILS',
+            'netCashReceived'=>"$paid ILS", 'totalSettled'=>"$paid ILS",
+            ($print ? 'balanceDueLabel' : 'balanceDue')=>"$due ILS",
+        ] as $key=>$value) {
+            self::assertSame($value, $fields[lang('Finance.'.$key)] ?? null, $key);
+        }
+        $rows = $print ? '//section[h2="'.lang('Finance.paymentHistory').'"]' : '//tr[starts-with(@id,"receipt-")]';
+        self::assertCount(count($receipts), $xpath->query($rows));
+        foreach ($receipts as $receipt) {
+            $amount = '+'.$receipt['amount'].' ILS';
+            $match = $print ? '[.//dd/bdi="'.$amount.'"]' : '[@id="receipt-'.$receipt['id'].'"]';
+            $row = $xpath->query($rows.$match);
+            self::assertCount(1, $row);
+            $method = lang('Finance.'.$receipt['payment_method']);
+            $date = formatDate($receipt['payment_date']);
+            if ($print) {
+                foreach (['date'=>$date, 'method'=>$method, 'amount'=>$amount] as $key=>$value) {
+                    $path = 'normalize-space(.//div[dt="'.lang('Finance.'.$key).'"]/dd)';
+                    self::assertSame($value, $xpath->evaluate($path, $row->item(0)), $key);
+                }
+            } else {
+                $account = lang('Finance.liquidityAccount.'.$receipt['liquidity_account']);
+                foreach (['td[1]/bdi[1]'=>$date, 'td[3]'=>$method, 'td[4]'=>$account, 'td[6]'=>$amount, 'td[7]'=>$amount] as $path=>$value) {
+                    self::assertSame($value, $xpath->evaluate("normalize-space($path)", $row->item(0)), $path);
+                }
+            }
+        }
+    }
+
     public function testInvoiceEvidenceInBothLanguagesAndPrint(): void
     {
         $db = $this->db;

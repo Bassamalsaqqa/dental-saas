@@ -110,16 +110,19 @@ foreach (['en', 'ar'] as $locale) {
         'full salary form has the employee choices, server key and return');
 
     $query = [];
-    $record = ['transaction_id' => 'S1', 'amount' => 20, 'discount_amount' => 0, 'tax_amount' => 0,
+    $record = ['transaction_id' => 'S1', 'amount' => 20, 'tax_amount' => 0,
         'payment_status' => 'partial', 'payment_method' => 'card', 'description' => '', 'service_details' => '', 'notes' => ''];
     foreach (['invoice' => 'invoicePaymentMethod', 'payment' => 'paymentMethodLabel'] as $kind => $method) {
-        $print = view('finance/invoice', $data + ['finance' => $record + ['transaction_type' => $kind],
+        $print = view('finance/invoice', $data + ['finance' => ['transaction_type' => $kind, 'discount_amount' => $kind === 'invoice' ? 2 : 0] + $record,
             'patient' => null, 'examination' => null, 'clinic' => ['name' => 'Demo'], 'booked_unit' => 'ILS',
             'payments' => $kind === 'invoice' ? [['type' => 'payment', 'amount' => 5, 'booked_unit' => 'ILS',
                 'payment_method' => 'cash', 'notes' => '']] : []]);
         check(str_contains($print, '<dt>' . esc(lang("Finance.$method")) . '</dt><dd><bdi>' . esc(lang('Finance.card')) . '</bdi>'),
             "$kind original method");
         if ($kind === 'invoice') {
+            foreach ($locale === 'ar' ? ['قيمة الخدمة', 'الخصم'] : ['Service amount', 'Discount'] as $caption) {
+                check(str_contains($print, '<dt>' . $caption . '</dt>'), "invoice $caption");
+            }
             check(str_contains($print, '<dt>' . esc(lang('Finance.method')) . '</dt><dd><bdi>' . esc(lang('Finance.cash')) . '</bdi>')
                 && str_contains($print, '+5.00 ILS'), 'receipt retains its own method and amount');
         }
