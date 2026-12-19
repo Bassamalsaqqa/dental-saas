@@ -13,8 +13,8 @@ import isolate
 
 traces = {'--trace-role': 'assign admin role disabled', '--trace-grant': 'assign grant'}
 trace = traces.get(sys.argv[1]) if len(sys.argv) == 2 else None
-if not trace and sys.argv[1:] not in ([], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--clinical-files'], ['--clinical-browser']):
-    raise SystemExit('Usage: run.py [--dispatch|--whatsapp|--finance-csv|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
+if not trace and sys.argv[1:] not in ([], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
@@ -45,12 +45,44 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         env['ADMIN_WAIT_TRACE'] = '1'
         command[command.index('--filter') + 1] = f'/::testAdministratorContention with data set "{trace}"$/'
         command.insert(2, '--fail-on-empty-test-suite')
-    elif sys.argv[1:] == ['--finance-csv']:
+    elif sys.argv[1:] == ['--registration']:
+        # The audit fault case installs a trigger. Select only the DML scenarios.
+        command[1] = 'scripts/safe_test_runner.php'
+        command[command.index('--filter') + 1] = (
+            '/::test(?:InvalidNativeSubmissionReturnsRedirectAndInsertsZeroRows|'
+            'ValidSaveOnlyCreatesExactlyOnePatientAndRedirects|'
+            'ValidSaveAndBookCreatesExactlyOnePatientAndRedirectsToAppointmentCreate|'
+            'SharedPhoneNeedsReviewOnlyForAuthorizedIntake|'
+            'BookingPermissionLossAfterIntake|CreateOnlyIntakeAfterPermissionLoss|'
+            'QuickIntakeAjaxValidationFailureReturnsJson|AppApiV1ValidationFailureReturns422Json|'
+            'FalseCommitAndRollbackFailureThroughRoutedPatientStoreEmitUncertainWithoutIdOrBooking)$/')
+        command[-1] = 'tests/unit/PatientRegistrationNavigationRouteTest.php'
+        command.insert(2, '--fail-on-empty-test-suite')
+    elif sys.argv[1:] == ['--api']:
+        command = command[:command.index('--filter')] + [
+            '--fail-on-empty-test-suite', 'tests/unit/AppApiFoundationTest.php', 'tests/unit/AppApiPatientsTest.php']
+    elif sys.argv[1:] in (['--finance-csv'], ['--finance-boundary']):
         # Other methods in this suite include DDL. Keep this selection exact.
         command[1] = 'scripts/safe_test_runner.php'
         command[command.index('--filter') + 1] = (
             '/::(?:testFinanceDocumentCsvBatchesAndCleanup|testFinanceCsvNativeDenialReplay|'
             'testFinanceCsvRoutesMatchEveryAnalysisPageAndReplay)$/')
+        if sys.argv[1:] == ['--finance-boundary']:
+            cases = (
+                'testHistoricalRateFirstExpensePaymentOnEditAndReplay',
+                'testLinkedRefundVoidAndClosePreserveBookedReceiptProofAndReplay',
+                'testLedgerAndSupplierUseIndependentBookedUnits',
+                'testSupplierDirectoryAndDetailUseTheSamePostedBalancesAsStatements',
+                'testStrictClinicalSelectionsBeforeInvoiceFallback',
+                'testOpenTreatmentChargeEditRepeatAndVoid',
+                'testRoutedStockMovementEvidence',
+                'testDoctorVisitStockInvoiceAndReceiptShareSourceRecords',
+                'testStockReceiptBillHandoffDoesNotCreateDuplicateDocuments',
+                'testUndatedExpenseIsUnknownAcrossWindowsUntilDatedOrSuperseded',
+                'testCashConsumersUseDatedLegacyReceiptsRefundVoidAndExcludeNoncashAndTransfers',
+                'testReceivableUsesDatedRefundVoidAndCreditEvidence',
+            )
+            command[command.index('--filter') + 1] = '/::(?:' + '|'.join(cases) + ')$/'
         command[-1] = 'tests/unit/FinanceSalaryWorkflowHttpTest.php'
         command.insert(2, '--fail-on-empty-test-suite')
     elif sys.argv[1:] == ['--whatsapp']:

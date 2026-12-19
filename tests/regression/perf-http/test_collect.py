@@ -71,6 +71,18 @@ def fixture(n):
 
 
 class EvidenceTest(unittest.TestCase):
+    def test_debian_database_version_preserves_provenance(self):
+        snapshot = fixture(100)
+        version = '11.8.6-MariaDB-0+deb13u1 from Debian'
+        snapshot['identity']['database'] = version
+        collect.validate_snapshot(snapshot, 100)
+        self.assertEqual(snapshot['identity']['database'], version)
+        for key in ('database', 'php'):
+            invalid = fixture(100)
+            invalid['identity'][key] = version + (' extra' if key == 'database' else '')
+            with self.assertRaises(AssertionError):
+                collect.validate_snapshot(invalid, 100)
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

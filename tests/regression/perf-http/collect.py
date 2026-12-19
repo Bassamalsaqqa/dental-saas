@@ -264,7 +264,10 @@ def validate_snapshot(snapshot, n, workload="legacy", private=False):
     for key in ('schema','indexes','migrations'):
         digest(identity[key])
     for key in ('php','database'):
-        assert re.fullmatch(r'[0-9]+(?:\.[0-9]+)+[\w.+~-]*',identity[key])
+        version = identity[key]
+        if key == 'database':
+            version = version.removesuffix(' from Debian')
+        assert re.fullmatch(r'[0-9]+(?:\.[0-9]+)+[\w.+~-]*', version)
 
 
 def layout(workload):

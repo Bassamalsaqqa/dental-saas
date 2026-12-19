@@ -97,7 +97,8 @@ def launch(port, args, env):
     assert port not in children and not listeners(port)
     proc = subprocess.Popen(args, cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     children[port] = proc
-    for _ in range(100):
+    # Fresh MariaDB copies can take longer than the PHP listener to start.
+    for _ in range(400 if port == db_port else 100):
         checkpoint()
         assert proc.poll() is None
         if listeners(port):

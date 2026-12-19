@@ -107,6 +107,7 @@ final class TestableFinanceStoreController extends Finance
         WhatsAppWorkflowService $whatsAppWorkflowService
     ) {
         $this->db = $db;
+        $this->storageService = new \App\Services\StorageService($db);
         $this->financeModel = $financeModel;
         $this->financePaymentModel = $financePaymentModel;
         $this->patientModel = $patientModel;

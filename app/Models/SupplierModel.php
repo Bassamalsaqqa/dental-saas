@@ -80,7 +80,7 @@ class SupplierModel extends TenantAwareModel
 
         $builder = $this->db->table('suppliers s')
             ->select('
-                s.*,
+                s.id, s.name, s.whatsapp, s.phone, s.email, s.is_active, s.created_at,
                 COALESCE(inv.item_count, 0) + COALESCE(links.linked_item_count, 0) AS item_count
             ', false)
             ->join("({$inventorySummary}) inv", 'inv.supplier_id = s.id', 'left', false)

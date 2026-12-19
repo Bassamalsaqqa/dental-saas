@@ -2450,6 +2450,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
         $model = new \App\Models\SupplierModel($this->db);
         $inventory = $model->getDirectoryDataByClinic($this->clinic, 'Directory balances')[0];
+        self::assertSame(['id', 'name', 'whatsapp', 'phone', 'email', 'is_active', 'created_at', 'item_count'],
+            array_keys($inventory));
         self::assertArrayNotHasKey('open_balance', $inventory);
         self::assertArrayNotHasKey('bill_count', $inventory);
         $directory = $model->getDirectoryDataByClinic($this->clinic, 'Directory balances', true)[0];
