@@ -424,17 +424,29 @@ class Examination extends BaseController
             session()->removeTempdata($key);
         }
 
-        // Only load the specific patient for this examination (scoped)
-        $patient = $this->patientModel->where('clinic_id', $clinicId)->find($examination['patient_id']);
+        $fields = $retry ? $draft['fields'] : [];
+        $historyLocked = ExaminationNoteGovernanceService::hasHealthHistory($examination);
+        $selectedId = (int) ($fields['patient_id'] ?? $examination['patient_id']);
+        $patient = null;
+        if ($selectedId !== (int) $examination['patient_id']) {
+            // Revalidate the alternate picker selection before showing any draft with it.
+            if ($selectedId > 0 && !$historyLocked && empty($examination['appointment_id']) && has_permission('patients', 'view')) {
+                $patient = $this->patientModel->where('clinic_id', $clinicId)->where('status', 'active')->find($selectedId);
+            }
+            if (!$patient) {
+                $fields = [];
+            }
+        }
+        $patient ??= $this->patientModel->where('clinic_id', $clinicId)->find($examination['patient_id']);
 
         $data = [
             'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
             'doctorLocked' => $this->appointmentContextService->billed((int) $clinicId, 'examination', (int) $id),
             'title' => 'Edit Examination - ' . ($examination['examination_id'] ?? $examination['id']),
             'examination' => $examination,
-            'editDraft' => $retry ? $draft['fields'] : [],
+            'editDraft' => $fields,
             'editErrors' => $retry ? $draft['errors'] : [],
-            'historyPatientLocked' => ExaminationNoteGovernanceService::hasHealthHistory($examination),
+            'historyPatientLocked' => $historyLocked,
             'patients' => $patient ? [$patient] : [], // Only emit current patient
             'selected_patient_id' => $patient['id'] ?? null,
             'selected_patient' => $patient,
@@ -508,9 +520,9 @@ class Examination extends BaseController
         $editUrl = base_url('examination/' . (int) $id . '/edit');
         $query = $returnTo ? ['return_to' => $returnTo] : [];
         $patientChanged = (int) $this->request->getPost('patient_id') !== (int) $examination['patient_id'];
-        if ($patientChanged && ExaminationNoteGovernanceService::hasHealthHistory($examination)) {
+        if ($patientChanged && (ExaminationNoteGovernanceService::hasHealthHistory($examination) || !empty($examination['appointment_id']))) {
             return redirect()->to($editUrl . ($query ? '?' . http_build_query($query) : ''))
-                ->with('error', lang('Examination.history_patient_locked'));
+                ->with('error', lang(!empty($examination['appointment_id']) ? 'DoctorScheduleSettings.linkedPatient' : 'Examination.history_patient_locked'));
         }
 
         $rules = [
@@ -521,19 +533,17 @@ class Examination extends BaseController
         ];
 
         // The session's previous URL and old input can belong to another open note.
-        $retry = function (array $errors = []) use ($clinicId, $id, $examination, $patientChanged, $editUrl, $query) {
-            if (!$patientChanged) {
-                // Keep one short-lived retry per note. An unrelated tab must neither consume nor display it.
-                $query['retry'] = bin2hex(random_bytes(12));
-                $fields = array_intersect_key($this->request->getPost(), $examination);
-                session()->setTempdata('exam_retry_' . (int) $clinicId . '_' . (int) $id, [
-                    'ref' => $query['retry'],
-                    'user' => (int) session('user_id'),
-                    'patient' => (int) $examination['patient_id'],
-                    'fields' => array_filter($fields, 'is_scalar'),
-                    'errors' => $errors,
-                ], 180);
-            }
+        $retry = function (array $errors = []) use ($clinicId, $id, $examination, $editUrl, $query) {
+            // Keep one short-lived retry per note. An unrelated tab must neither consume nor display it.
+            $query['retry'] = bin2hex(random_bytes(12));
+            $fields = array_intersect_key($this->request->getPost(), $examination);
+            session()->setTempdata('exam_retry_' . (int) $clinicId . '_' . (int) $id, [
+                'ref' => $query['retry'],
+                'user' => (int) session('user_id'),
+                'patient' => (int) $examination['patient_id'],
+                'fields' => array_filter($fields, 'is_scalar'),
+                'errors' => $errors,
+            ], 180);
             return redirect()->to($editUrl . ($query ? '?' . http_build_query($query) : ''));
         };
         if (!$this->validate($rules)) {

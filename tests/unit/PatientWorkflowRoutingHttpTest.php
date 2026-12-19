@@ -401,6 +401,25 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         self::assertStringNotContainsString('Private draft A', $this->withSession()->get($retryUrl)->getBody());
         self::assertSame($row, $this->db->table('examinations')
             ->where(['clinic_id' => $this->clinic, 'id' => $id])->get()->getRowArray());
+
+        // An unlinked note with no health history still permits changing the patient.
+        $this->grantPermission('patients', 'view');
+        self::assertTrue($this->db->table('examinations')->insert($fields + [
+            'clinic_id' => $this->clinic, 'examination_id' => 'EMPTY_' . bin2hex(random_bytes(4)),
+            'chief_complaint' => 'Unlinked synthetic complaint',
+            'created_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
+        ]));
+        $unlinked = (int) $this->db->insertID();
+        $changed = ['patient_id' => $other, 'chief_complaint' => 'New short'] + $fields;
+        $failure = $this->postWithCsrf("/examination/$unlinked/update", $changed);
+        $failure->assertRedirect();
+        $form = $this->withSession()->get("/examination/$unlinked/edit?" . parse_url($failure->getRedirectUrl(), PHP_URL_QUERY));
+        $form->assertOK();
+        self::assertStringContainsString('Other Patient', $form->getBody());
+        self::assertStringContainsString('New short', $form->getBody());
+        self::assertStringContainsString('href="#chief_complaint"', $form->getBody());
+        self::assertStringNotContainsString('Second tab details', $form->getBody());
+        self::assertSame($this->patient, (int) $this->db->table('examinations')->where('id', $unlinked)->get()->getRow('patient_id'));
     }
 
     #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
