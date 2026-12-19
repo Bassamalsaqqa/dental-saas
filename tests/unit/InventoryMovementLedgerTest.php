@@ -27,6 +27,51 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $this->db->transBegin();
     }
 
+    public function testExpiryChangesAtClinicMidnight(): void
+    {
+        $permission = $this->db->table('permissions')->where(['module'=>'inventory', 'action'=>'view'])->get()->getRow('id');
+        self::assertGreaterThan(0, (int) $permission);
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role, 'permission_id'=>$permission, 'granted'=>1]);
+        $this->setting('timezone', 'Asia/Tokyo');
+        $ids = [];
+        foreach (['Inactive'=>'2030-01-01', 'Yesterday'=>'2030-01-06', 'Today'=>'2030-01-07', 'Unknown'=>null, 'ForeignSentinel'=>'2030-01-01'] as $name=>$expiry) {
+            $this->db->table('inventory')->insert([
+                'clinic_id'=>$name === 'ForeignSentinel' ? $this->otherClinic : $this->clinic,
+                'item_name'=>'Expiry' . $name, 'category'=>'supplies', 'quantity'=>1, 'expiry_date'=>$expiry, 'status'=>$name === 'Inactive' ? 'inactive' : 'active',
+            ]);
+            $ids[$name] = $this->db->insertID();
+        }
+
+        // Tokyo crosses midnight while UTC and the application fallback remain on January 7.
+        foreach (['14:59:59'=>1, '15:00:00'=>2] as $utc=>$count) {
+            \CodeIgniter\I18n\Time::setTestNow('2030-01-07 ' . $utc, 'UTC');
+            $this->login();
+            $stats = $this->get('/inventory/stats');
+            $stats->assertStatus(200);
+            self::assertSame($count, (int) json_decode($stats->getJSON(), true, 512, JSON_THROW_ON_ERROR)['expired_items']);
+            $list = $this->get('/inventory/expired');
+            $list->assertStatus(200);
+            $list->assertSee('ExpiryYesterday');
+            $list->assertSee('ExpiryInactive'); // The list includes inactive records. Stats count active items only.
+            $catalogue = $this->get('/inventory/getInventoryData');
+            $catalogue->assertStatus(200);
+            $data = json_decode($catalogue->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            self::assertSame($count === 1 ? '2030-01-07' : '2030-01-08', $data['clinic_today']);
+            self::assertContains('ExpiryToday', array_column($data['data'], 1));
+            $list->assertDontSee('ExpiryUnknown');
+            $list->assertDontSee('ForeignSentinel');
+            $detail = $this->get('/inventory/' . $ids['Today']);
+            $detail->assertStatus(200);
+            if ($count === 1) {
+                $list->assertDontSee('ExpiryToday');
+                $detail->assertDontSee('record-expired-notice');
+            } else {
+                $list->assertSee('ExpiryToday');
+                $detail->assertSee('record-expired-notice');
+            }
+        }
+    }
+
     public function testTiedPagesAndHistoricalOptionsAreClinicScoped(): void
     {
         $ledger = new InventoryStockMovementModel($this->db);

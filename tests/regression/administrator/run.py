@@ -73,6 +73,8 @@ def workspace(work, env):
             heading = re.search(r'<h1\b[^>]*>([^<]*)', html)
             assert heading and heading[1].strip() == titles[int(language == 'ar')], (page, language)
             assert 'ForeignSentinel' not in html, (page, language)
+            if page == 'inventory' and os.environ.get('DENTA_STOCK_BROWSER') == '1':
+                subprocess.run(['node', here/'StockRollover.cjs'], input=html, text=True, check=True, timeout=20)
             if page == 'inventory/low-stock':
                 assert 'data-low-stock-source="' + collect.origin + '/inventory/getLowStockData"' in html
             if page == 'inventory/usage-history':

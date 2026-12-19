@@ -24,9 +24,9 @@ app/Controllers/Finance.php:4027:            $finance = $this->db->query(
 app/Controllers/Finance.php:4368:        return (bool) $this->db->table('finances')
 
 # Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
-app/Controllers/Inventory.php:493:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
-app/Controllers/Inventory.php:499:                $history = $this->db->query(
-app/Controllers/Inventory.php:645:        $paymentRows = $this->db->table('finance_payments fp')
+app/Controllers/Inventory.php:494:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
+app/Controllers/Inventory.php:500:                $history = $this->db->query(
+app/Controllers/Inventory.php:652:        $paymentRows = $this->db->table('finance_payments fp')
 
 # Settings authority; canonical active clinic roster and clinic-scoped profiles.
 

@@ -343,6 +343,7 @@ class Inventory extends BaseController
             : [];
         $data = [
             'received_stock' => $receipt,
+            'clinicToday' => $this->clinicToday(),
             'receipt_bills' => $receiptBills,
             'title' => 'Item Details',
             'item' => $item,
@@ -559,6 +560,12 @@ class Inventory extends BaseController
         return $this->view('inventory/low_stock', $data);
     }
 
+    private function clinicToday(): string
+    {
+        // BaseController already applied the current clinic's validated timezone.
+        return \CodeIgniter\I18n\Time::now(date_default_timezone_get())->format('Y-m-d');
+    }
+
     public function expired()
     {
         $clinicId = session()->get('active_clinic_id');
@@ -568,7 +575,7 @@ class Inventory extends BaseController
 
         $data = [
             'title' => 'Expired Items',
-            'items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('expiry_date <', date('Y-m-d'))->findAll(),
+            'items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('expiry_date <', $this->clinicToday())->findAll(),
         ];
 
         return $this->view('inventory/expired', $data);
@@ -592,7 +599,7 @@ class Inventory extends BaseController
             'active_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('status', 'active')->countAllResults(),
             'low_stock_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('quantity <= min_quantity', null, false)->where('status', 'active')->countAllResults(),
             'out_of_stock_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('quantity', 0)->where('status', 'active')->countAllResults(),
-            'expired_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('expiry_date <', date('Y-m-d'))->where('status', 'active')->countAllResults(),
+            'expired_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('expiry_date <', $this->clinicToday())->where('status', 'active')->countAllResults(),
             'total_value' => $totalValue,
         ];
 
@@ -1290,6 +1297,7 @@ class Inventory extends BaseController
             if ($totalRecords == 0) {
                 return $this->response->setJSON([
                     'draw' => $draw,
+                    'clinic_today' => $this->clinicToday(),
                     'recordsTotal' => 0,
                     'recordsFiltered' => 0,
                     'data' => [],
@@ -1335,6 +1343,7 @@ class Inventory extends BaseController
             
             return $this->response->setJSON([
                 'draw' => $draw,
+                'clinic_today' => $this->clinicToday(),
                 'recordsTotal' => $totalRecords,
                 'recordsFiltered' => $filteredRecords,
                 'data' => $data
