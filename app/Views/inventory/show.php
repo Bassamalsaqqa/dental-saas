@@ -4,6 +4,7 @@ $tr=static fn(string $key)=>lang('Inventory.'.$key);$canEdit=$v4Can('inventory',
 $stockLabel=$tr((int)$item['quantity']===0?'outOfStockStatus':((int)$item['quantity']<=(int)$item['min_quantity']?'lowStockStatus':'inStockStatus'));
 $unallocated = (int) ($batches[0]['unallocated_qty'] ?? $item['quantity']);
 $display=static fn($v)=>esc($v===null||$v===''?'—':(string)$v);
+$backLabel = strtok($return_to ?? '', '?') === 'inventory/low-stock' ? 'backToLowStock' : 'backToInventory';
 $fieldPrefix='detail';
 $field=static function(string $name,string $label,string $type='text',string $attrs='',string $value='')use(&$fieldPrefix){ ?>
 <div class="form-field"><label for="<?= esc($fieldPrefix) ?>-<?= esc($name,'attr') ?>"><?= esc($label) ?></label><input id="<?= esc($fieldPrefix) ?>-<?= esc($name,'attr') ?>" name="<?= esc($name,'attr') ?>" type="<?= esc($type,'attr') ?>" value="<?= esc($value,'attr') ?>" <?= $attrs ?>></div>
@@ -12,7 +13,7 @@ $field=static function(string $name,string $label,string $type='text',string $at
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-item-detail.css') ?>?v=<?= esc(asset_version('assets/css/studio-item-detail.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
-<div class="record-workspace item-workspace"><header class="record-heading"><div><h1><?= esc($item['item_name']) ?></h1><p><?= esc(lang('Studio.recordId')) ?> #<?= $id ?> · <?= esc($stockLabel) ?></p></div><div class="detail-actions"><a class="button secondary" href="<?= esc(workflow_back('inventory',$return_to??null),'attr') ?>"><?= esc($tr('backToInventory')) ?></a><?php if($canEdit): ?><a class="button primary" href="<?= esc(workflow_context_url('inventory/'.$id.'/edit',$return_to??'inventory/'.$id),'attr') ?>"><?= esc($tr('edit')) ?></a><?php endif; ?></div></header>
+<div class="record-workspace item-workspace"><header class="record-heading"><div><h1><?= esc($item['item_name']) ?></h1><p><?= esc(lang('Studio.recordId')) ?> #<?= $id ?> · <?= esc($stockLabel) ?></p></div><div class="detail-actions"><a class="button secondary" href="<?= esc(workflow_back('inventory',$return_to??null),'attr') ?>"><?= esc($tr($backLabel)) ?></a><?php if($canEdit): ?><a class="button primary" href="<?= esc(workflow_context_url('inventory/'.$id.'/edit',$return_to??'inventory/'.$id),'attr') ?>"><?= esc($tr('edit')) ?></a><?php endif; ?></div></header>
 <?php foreach(['error'] as $flash):if(session($flash)): ?><p role="<?= $flash==='error'?'alert':'status' ?>" class="form-notice <?= $flash==='error'?'form-notice--error':'' ?>"><?= esc(session($flash)) ?></p><?php endif;endforeach; ?>
 <?php if (!empty($received_stock) && ($v4Can('finance', 'view') || $v4Can('finance', 'create'))): ?>
 <section class="record-panel" id="stock-received" tabindex="-1">
@@ -54,7 +55,13 @@ $field=static function(string $name,string $label,string $type='text',string $at
     <?php endforeach ?>
     <?php if ($batches): ?><a class="button secondary" href="#batches"><?= esc($tr('batchReview')) ?></a><?php endif ?>
 <?php endif ?>
-<?php if($canEdit): ?><div class="record-operation-actions"><?php foreach(['receive'=>'receiveStock','adjust'=>'adjustStock','reorder'=>'addToReorderList'] as $action=>$label): ?><button type="button" class="button <?= $action==='receive'?'primary':'secondary' ?>" data-dialog="stock-<?= $action ?>"><?= $studioIcon($action==='receive'?'box':'plus') ?><?= esc($tr($label)) ?></button><?php endforeach; ?></div><?php endif; ?>
+<?php if ($canEdit): ?>
+<div class="record-operation-actions">
+    <button type="button" class="button primary" data-dialog="stock-receive"><?= $studioIcon('box') ?><?= esc($tr('receiveStock')) ?></button>
+    <button type="button" class="button secondary" data-dialog="stock-adjust"><?= $studioIcon('plus') ?><?= esc($tr('adjustStock')) ?></button>
+    <button type="button" class="button secondary" id="reorder" data-dialog="stock-reorder" aria-haspopup="dialog"><?= $studioIcon('plus') ?><?= esc($tr('addToReorderList')) ?></button>
+</div>
+<?php endif ?>
 <a class="button secondary" href="<?= esc(workflow_context_url('inventory/usage-history','inventory/'.$id),'attr') ?>"><?= esc(lang('Studio.allClinicUsage')) ?></a>
 <?php if($canDelete): ?><button class="button destructive" type="button" data-dialog="stock-delete"><?= esc($tr('delete')) ?></button><?php endif; ?></section></div>
 <section class="record-panel detail-suppliers"><header class="detail-actions"><h2><?= esc($tr('supplierMappings')) ?></h2><?php if($canEdit): ?><button class="button secondary" type="button" data-dialog="stock-mapping"><?= esc($tr('addUpdateMapping')) ?></button><?php endif; ?></header>
@@ -62,7 +69,7 @@ $field=static function(string $name,string $label,string $type='text',string $at
 <div class="detail-supplier-grid"><?php foreach($supplier_links??[] as $link): ?><article><h3><a href="<?= base_url('inventory/suppliers/'.(int)$link['supplier_id']) ?>"><?= $display($link['supplier_name']??'') ?></a></h3><?php if(!empty($link['is_preferred'])): ?><span class="detail-tag"><?= esc($tr('preferred')) ?></span><?php endif; ?><dl class="record-summary">
 <?php foreach(['supplier_sku'=>'supplierSku','pack_size_label'=>'packSize','preferred_order_qty'=>'preferredQty'] as $key=>$label): ?><div><dt><?= esc($tr($label)) ?></dt><dd><?= $display($link[$key]??'') ?></dd></div><?php endforeach; ?>
 <div><dt><?= esc($tr('lastPrice')) ?></dt><dd><?= isset($link['last_unit_price'])?esc(($link['currency']??'ILS').' '.number_format((float)$link['last_unit_price'],2)):'—' ?></dd></div></dl><?php if(!empty($link['notes'])): ?><p><?= esc($link['notes']) ?></p><?php endif; ?>
-<?php if($canEdit): ?><div class="detail-actions"><button type="button" class="button secondary" data-reorder-qty="<?= (int)($link['preferred_order_qty']??1) ?>"><?= esc($tr('addToReorderList')) ?></button><form method="post" action="<?= base_url('inventory/'.$id.'/supplier-link/'.(int)$link['id'].'/delete') ?>" data-confirm-mapping><?= csrf_field() ?><button class="button destructive" type="submit"><?= esc($tr('removeItem')) ?></button></form></div><?php endif; ?></article><?php endforeach; ?></div></section>
+<?php if($canEdit): ?><div class="detail-actions"><form method="post" action="<?= base_url('inventory/'.$id.'/supplier-link/'.(int)$link['id'].'/delete') ?>" data-confirm-mapping><?= csrf_field() ?><button class="button destructive" type="submit"><?= esc($tr('removeItem')) ?></button></form></div><?php endif; ?></article><?php endforeach; ?></div></section>
 <?php
 $tables=[['movementsTitle',$movements??[],['created_at'=>'date','movement_type'=>'status','quantity_change'=>'change','quantity_before'=>'Studio.quantityBefore','quantity_after'=>'Studio.quantityAfter','unit_cost'=>'cost','reference'=>'reference','actor'=>'actor']],['batchesLotsFoundation',$batches??[],['lot_number'=>'lot','expiry_date'=>'expiry','received_qty'=>'receivedQty','balance_qty'=>'remainingQty','unit_cost'=>'cost','created_at'=>'created']]];
 foreach($tables as [$title,$records,$columns]): ?>
@@ -100,13 +107,25 @@ if($key==='movement_type')$value=ucwords(str_replace('_',' ',$value));if($key===
 <?php endif; ?></section><?php endforeach; ?>
 <?php if($canEdit): ?>
 <?php foreach(['receive'=>'receiveStock','adjust'=>'adjustStock','reorder'=>'addToReorderList','mapping'=>'addUpdateMapping'] as $action=>$label): $fieldPrefix='stock-'.$action; ?>
-<dialog class="help-dialog detail-dialog" id="stock-<?= $action ?>" aria-labelledby="stock-<?= $action ?>-title"><header><h2 id="stock-<?= $action ?>-title"><?= esc($tr($label)) ?></h2><button class="icon-button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>"><?= $studioIcon('close') ?></button></header>
+<dialog class="detail-dialog" id="stock-<?= $action ?>" aria-labelledby="stock-<?= $action ?>-title"><header><h2 id="stock-<?= $action ?>-title"><?= esc($tr($label)) ?></h2><button class="icon-button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>"><?= $studioIcon('close') ?></button></header>
 <form class="detail-dialog-form" method="post" action="<?= base_url($action==='reorder'?'inventory/reorder-list/add':'inventory/'.$id.'/'.($action==='mapping'?'supplier-link':$action)) ?>" <?= $action!=='mapping'?'data-stock-action="'.$action.'"':'' ?>><?= csrf_field() ?>
 <?php if($action==='receive'):$field('quantity',$tr('receivedQty'),'number','min="1" step="1" required');$field('unit_cost',$tr('unitCost'),'number','min="0" step="0.01"',(string)$item['unit_price']);$field('lot_number',$tr('lot'));$field('batch_expiry_date',$tr('expiry'),'date'); ?>
 <!-- The existing receive workflow uses ILS; no new costing/currency policy is introduced. --><input type="hidden" name="batch_currency" value="ILS">
 <?php elseif($action==='adjust'): ?>
 <div class="form-field"><label for="detail-type"><?= esc($tr('change')) ?></label><select name="type" id="detail-type"><option value="add"><?= esc(lang('Studio.stockAdd')) ?></option><option value="subtract"><?= esc(lang('Studio.stockSubtract')) ?></option></select></div><?php $field('adjustment',$tr('quantity'),'number','min="1" step="1" required'); ?>
-<?php elseif($action==='reorder'): ?><input type="hidden" name="inventory_id" value="<?= $id ?>"><?php $field('requested_qty',$tr('preferredQty'),'number','min="1" step="1" required','1'); ?>
+<?php elseif ($action === 'reorder'): ?>
+<input type="hidden" name="inventory_id" value="<?= $id ?>">
+<dl class="record-summary detail-wide" id="reorder-context">
+    <div><dt><?= esc($tr('item')) ?></dt><dd><bdi><?= esc($item['item_name']) ?></bdi> · <?= esc($tr('unit'.ucfirst($item['unit'] ?? 'pieces'))) ?></dd></div>
+    <div><dt><?= esc($tr('reorderSupplier')) ?></dt><dd><bdi data-reorder-supplier><?= $display($reorder['supplier'] ?? null) ?></bdi></dd></div>
+    <div><dt><?= esc($tr('reorderPending')) ?></dt><dd><bdi data-reorder-pending><?= $display($reorder['pending_qty'] ?? null) ?></bdi></dd></div>
+</dl>
+<?php $field('requested_qty', $tr('reorderAddQty'), 'number', 'min="1" step="1" required aria-describedby="reorder-context reorder-help"', (string) ($reorder['suggested_qty'] ?? '')); ?>
+<div class="form-field">
+    <label for="reorder-total"><?= esc($tr('reorderTotal')) ?></label>
+    <output id="reorder-total" data-reorder-total for="stock-reorder-requested_qty" dir="ltr"><?= isset($reorder) ? $reorder['pending_qty'] + $reorder['suggested_qty'] : '—' ?></output>
+</div>
+<p id="reorder-help" class="detail-wide"><?= esc($tr(isset($reorder) ? 'reorderDraftHelp' : 'stockOperationFailed')) ?></p>
 <?php else: ?>
 <div class="form-field detail-wide"><label for="detail-link_supplier_id"><?= esc($tr('supplier')) ?></label><select name="link_supplier_id" id="detail-link_supplier_id" required><option value=""><?= esc(lang('Studio.chooseOption')) ?></option><?php foreach($supplier_directory??[] as $supplier): ?><option value="<?= (int)$supplier['id'] ?>"><?= esc($supplier['name']) ?></option><?php endforeach; ?></select></div>
 <?php $field('supplier_sku',$tr('supplierSku'));$field('pack_size_label',$tr('packSize'));$field('preferred_order_qty',$tr('preferredQty'),'number','min="1" step="1"');$field('last_unit_price',$tr('lastPrice'),'number','min="0" step="0.01"'); ?>
@@ -114,7 +133,13 @@ if($key==='movement_type')$value=ucwords(str_replace('_',' ',$value));if($key===
 <label class="detail-wide detail-checkbox"><input type="checkbox" name="is_preferred" value="1" checked><?= esc($tr('setAsPreferredSupplier')) ?></label>
 <?php endif; ?>
 <?php if(in_array($action,['receive','adjust'],true)):$field('reason',$tr('notes'));endif; ?>
-<p class="form-notice form-notice--error detail-wide" role="alert" data-stock-error hidden></p><footer class="detail-actions detail-wide"><button class="button secondary" data-stock-cancel type="button"><?= esc(lang('Studio.cancel')) ?></button><button class="button primary" type="submit"><?= esc($tr($action==='mapping'?'saveSupplierMapping':$label)) ?></button></footer></form></dialog><?php endforeach; ?>
+<p class="form-notice form-notice--error detail-wide" role="alert" data-stock-error hidden></p>
+<footer class="detail-actions detail-wide">
+    <button class="button secondary" data-stock-cancel type="button"><?= esc(lang('Studio.cancel')) ?></button>
+    <button class="button primary" type="submit" <?= $action === 'reorder' && !isset($reorder) ? 'disabled' : '' ?>><?= esc($tr(match ($action) {
+        'mapping' => 'saveSupplierMapping', 'reorder' => 'reorderAdd', default => $label,
+    })) ?></button>
+</footer></form></dialog><?php endforeach; ?>
 <dialog class="help-dialog detail-dialog" id="stock-mapping-confirm" aria-labelledby="mapping-confirm-title"><header><h2 id="mapping-confirm-title"><?= esc($tr('removeSupplierMappingConfirm')) ?></h2></header><div class="detail-dialog-form"><button class="button secondary" data-close><?= esc(lang('Studio.cancel')) ?></button><button class="button destructive" data-mapping-remove><?= esc($tr('removeItem')) ?></button></div></dialog>
 <?php endif; ?>
 <?php if($canDelete): ?><dialog class="help-dialog detail-dialog" id="stock-delete" aria-labelledby="stock-delete-title"><header><h2 id="stock-delete-title"><?= esc(lang('Studio.confirmDelete')) ?></h2><button class="icon-button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>"><?= $studioIcon('close') ?></button></header><form class="detail-dialog-form" method="post" action="<?= base_url('inventory/'.$id) ?>" data-stock-action="delete"><?= csrf_field() ?><p class="detail-wide"><?= esc($item['item_name']) ?></p><p class="form-notice form-notice--error detail-wide" role="alert" data-stock-error hidden></p><button class="button secondary" type="button" data-stock-cancel><?= esc(lang('Studio.cancel')) ?></button><button class="button destructive" type="submit"><?= esc($tr('delete')) ?></button></form></dialog><?php endif; ?>

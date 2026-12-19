@@ -14,9 +14,11 @@ final class DirectoryReturn
             'prescriptions' => ['search', 'size', 'page'],
             'inventory' => ['search', 'size', 'page', 'sort'],
             'inventory/expired' => ['scope', 'search', 'size', 'page'],
+            'inventory/low-stock' => ['search', 'size', 'page'],
             default => [],
         };
-        $section = $path === 'inventory/expired' ? 'inventory' : $path;
+        $stockList = in_array($path, ['inventory/expired', 'inventory/low-stock'], true);
+        $section = $stockList ? 'inventory' : $path;
         if (!$keys || !in_array($section, $allowed, true)) {
             return null;
         }
@@ -40,7 +42,7 @@ final class DirectoryReturn
             // Only search accepts apostrophes, Arabic commas and embedded single slashes.
             $pattern = match (true) {
                 $key !== 'search' => '~^[\p{L}\p{M}\p{N} ._@%+\-]*$~uD',
-                $path === 'inventory/expired' => '~^(?!/)(?!.*//)[\p{L}\p{M}\p{N}\p{Sc} (),·._@%+\x27’،/\-]*$~uD',
+                $stockList => '~^(?!/)(?!.*//)[\p{L}\p{M}\p{N}\p{Sc} (),·._@%+\x27’،/\-]*$~uD',
                 default => '~^(?!/)(?!.*//)[\p{L}\p{M}\p{N} ._@%+\x27’،/\-]*$~uD',
             };
             if (!preg_match($pattern, $value)

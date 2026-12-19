@@ -352,6 +352,12 @@ class Inventory extends BaseController
             // Do not combine the old item total with balances read after a concurrent stock change.
             $batches = null;
         }
+        $reorder = null;
+        if (has_permission('inventory', 'edit')) {
+            $reorder = $this->reorderDefaults((int) $clinicId, (int) $id, $item);
+            $draft = $this->reorderItemModel->findExistingDraft((int) $clinicId, (int) $id, $reorder['supplier_id']);
+            $reorder['pending_qty'] = (int) ($draft['requested_qty'] ?? 0);
+        }
         $today = $this->clinicToday();
         $data = [
             'received_stock' => $receipt,
@@ -363,7 +369,7 @@ class Inventory extends BaseController
             'movements' => $movementModel->getRecentByInventory((int) $clinicId, (int) $id, 100),
             'supplier_links' => $this->supplierLinkModel->getByInventory((int) $clinicId, (int) $id),
             'supplier_directory' => $this->supplierModel->getActiveOptionsByClinic((int) $clinicId),
-            'reorder_items' => $this->reorderItemModel->where('clinic_id', (int) $clinicId)->where('inventory_id', (int) $id)->orderBy('created_at', 'DESC')->findAll(),
+            'reorder' => $reorder,
             'batches' => $batches,
             'batchPage' => $batchPage,
             'batchSize' => $batchSize,
@@ -912,6 +918,27 @@ class Inventory extends BaseController
         return redirect()->back()->with('success', lang('Studio.noticeSupplierContactSaved'));
     }
 
+    // Both the item preview and the POST use the marked link, never the item's supplier text.
+    private function reorderDefaults(int $clinicId, int $inventoryId, array $item): array
+    {
+        $preferredLink = $this->supplierLinkModel->getPreferredForInventory($clinicId, $inventoryId);
+        $supplierId = (int) ($preferredLink['supplier_id'] ?? 0) ?: null;
+        $name = trim((string) ($preferredLink['supplier_name'] ?? ''));
+        $suggestedQty = $preferredLink && !empty($preferredLink['preferred_order_qty'])
+            ? (int) $preferredLink['preferred_order_qty']
+            : max(1, ((int) ($item['min_quantity'] ?? 0)) - ((int) ($item['quantity'] ?? 0)));
+        if ($suggestedQty <= 0) {
+            $suggestedQty = max(1, (int) ($item['min_quantity'] ?? 1));
+        }
+
+        return [
+            'supplier_id' => $supplierId,
+            'supplier' => $supplierId === null ? lang('Inventory.noSupplier')
+                : ($name !== '' ? $name : lang('Inventory.reorderSupplierUnavailable')),
+            'suggested_qty' => $suggestedQty,
+        ];
+    }
+
     public function addToReorder()
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
@@ -922,59 +949,48 @@ class Inventory extends BaseController
         $inventoryId = (int) ($this->request->getPost('inventory_id') ?? 0);
         $item = $this->inventoryModel->where('clinic_id', $clinicId)->find($inventoryId);
         if (!$item) {
-            return $this->response->setStatusCode(404)->setJSON(['success' => false, 'message' => 'Inventory item not found']);
+            return $this->response->setStatusCode(404)->setJSON(['success' => false, 'message' => lang('Studio.stockUnavailableItem')]);
         }
 
-        $preferredLink = $this->supplierLinkModel->getPreferredForInventory($clinicId, $inventoryId);
-        $supplierId = $preferredLink ? (int) ($preferredLink['supplier_id'] ?? 0) : null;
-        $suggestedQty = $preferredLink && !empty($preferredLink['preferred_order_qty'])
-            ? (int) $preferredLink['preferred_order_qty']
-            : max(1, ((int) ($item['min_quantity'] ?? 0)) - ((int) ($item['quantity'] ?? 0)));
-        if ($suggestedQty <= 0) {
-            $suggestedQty = max(1, (int) ($item['min_quantity'] ?? 1));
-        }
-
+        $reorder = $this->reorderDefaults($clinicId, $inventoryId, $item);
         $requestedQty = $this->request->getPost('requested_qty');
-        $requestedQty = ($requestedQty !== null && $requestedQty !== '') ? (int) $requestedQty : $suggestedQty;
+        $requestedQty = ($requestedQty !== null && $requestedQty !== '') ? (int) $requestedQty : $reorder['suggested_qty'];
         if ($requestedQty <= 0) {
-            return $this->response->setStatusCode(400)->setJSON(['success' => false, 'message' => 'Requested quantity must be greater than zero']);
+            return $this->response->setStatusCode(400)->setJSON(['success' => false, 'message' => lang('Inventory.enterValidQuantity')]);
         }
 
-        $existing = $this->reorderItemModel->findExistingDraft($clinicId, $inventoryId, $supplierId ?: null);
+        $existing = $this->reorderItemModel->findExistingDraft($clinicId, $inventoryId, $reorder['supplier_id']);
         if ($existing) {
             $newQty = (int) $existing['requested_qty'] + $requestedQty;
-            $this->reorderItemModel->update((int) $existing['id'], [
+            $id = (int) $existing['id'];
+            $saved = $this->reorderItemModel->update($id, [
                 'requested_qty' => $newQty,
                 'notes' => trim((string) ($this->request->getPost('notes') ?? $existing['notes'])) ?: null,
             ]);
-
-            return $this->response->setJSON([
-                'success' => true,
-                'message' => 'Updated existing draft reorder line.',
-                'reorder_item_id' => (int) $existing['id'],
-                'requested_qty' => $newQty,
+        } else {
+            $newQty = $requestedQty;
+            $saved = $this->reorderItemModel->insert([
+                'clinic_id' => $clinicId,
+                'inventory_id' => $inventoryId,
+                'supplier_id' => $reorder['supplier_id'],
+                'requested_qty' => $requestedQty,
+                'status' => 'draft',
+                'notes' => trim((string) $this->request->getPost('notes')) ?: null,
+                'created_by' => (int) (session()->get('user_id') ?? 0),
             ]);
         }
-
-        $payload = [
-            'clinic_id' => $clinicId,
-            'inventory_id' => $inventoryId,
-            'supplier_id' => $supplierId ?: null,
-            'requested_qty' => $requestedQty,
-            'status' => 'draft',
-            'notes' => trim((string) $this->request->getPost('notes')) ?: null,
-            'created_by' => (int) (session()->get('user_id') ?? 0),
-        ];
-
-        if (!$this->reorderItemModel->insert($payload)) {
-            return $this->response->setStatusCode(400)->setJSON(['success' => false, 'message' => 'Failed to add to reorder list']);
+        if (!$saved) {
+            return $this->response->setStatusCode(400)->setJSON(['success' => false, 'message' => lang('Inventory.failedToAddToReorderList')]);
         }
 
         return $this->response->setJSON([
             'success' => true,
-            'message' => 'Added to reorder list.',
-            'reorder_item_id' => (int) $this->reorderItemModel->getInsertID(),
-            'requested_qty' => $requestedQty,
+            'message' => lang('Inventory.reorderDraftSaved', [
+                'supplier' => $reorder['supplier'], 'added' => (string) $requestedQty, 'total' => (string) $newQty,
+            ]),
+            'reorder_item_id' => $id ?? (int) $this->reorderItemModel->getInsertID(),
+            'reorder_supplier' => $reorder['supplier'],
+            'requested_qty' => $newQty,
         ]);
     }
 
@@ -1710,22 +1726,9 @@ class Inventory extends BaseController
 
     private function getLowStockActionButtons($id)
     {
-        return '
-            <div class="flex space-x-2">
-                <a href="' . base_url() . 'inventory/' . $id . '" class="text-blue-600 hover:text-blue-900" title="' . esc(lang('Inventory.viewDetails')) . '">
-                    <i class="fas fa-eye"></i>
-                </a>
-                <a href="' . base_url() . 'inventory/' . $id . '/edit" class="text-green-600 hover:text-green-900" title="' . esc(lang('Inventory.edit')) . '">
-                    <i class="fas fa-edit"></i>
-                </a>
-                <button type="button" onclick="addToReorderList(' . (int) $id . ')" class="text-amber-600 hover:text-amber-900" title="' . esc(lang('Inventory.addToReorderList')) . '">
-                    <i class="fas fa-cart-plus"></i>
-                </button>
-                <button onclick="adjustStock(' . $id . ')" class="text-purple-600 hover:text-purple-900" title="' . esc(lang('Inventory.adjustStock')) . '">
-                    <i class="fas fa-plus"></i>
-                </button>
-            </div>
-        ';
+        // Keep the legacy action column read-only. Stock changes start on the item.
+        return '<a href="' . esc(base_url('inventory/' . (int) $id), 'attr') . '">'
+            . esc(lang('Inventory.viewDetails')) . '</a>';
     }
 
     private function getStockLevel($quantity, $minQuantity)
