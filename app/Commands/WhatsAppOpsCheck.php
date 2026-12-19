@@ -2,6 +2,7 @@
 
 namespace App\Commands;
 
+use App\Libraries\ClinicCommandOptions;
 use App\Models\NotificationAttemptModel;
 use App\Models\WhatsAppTenantPolicyModel;
 use CodeIgniter\CLI\BaseCommand;
@@ -25,13 +26,18 @@ class WhatsAppOpsCheck extends BaseCommand
 
     public function run(array $params)
     {
-        $hours = max(1, min(168, (int) (CLI::getOption('hours') ?? 24)));
-        $clinicId = (int) (CLI::getOption('clinic-id') ?? 0);
-        $minAttempts = max(0, (int) (CLI::getOption('min-attempts') ?? 10));
-        $maxFailureRate = max(0, min(100, (float) (CLI::getOption('max-failure-rate') ?? 30)));
-        $maxRateLimited = max(0, (int) (CLI::getOption('max-rate-limited') ?? 10));
-        $maxStuck = max(0, (int) (CLI::getOption('max-stuck') ?? 0));
-        $asJson = CLI::getOption('json') !== null;
+        $options = ClinicCommandOptions::parse($params, $this->options, ['json']);
+        if ($options === null) {
+            CLI::error('Invalid options. Supply one positive --clinic-id when targeting a clinic.');
+            return EXIT_ERROR;
+        }
+        $hours = max(1, min(168, (int) ($options['hours'] ?? 24)));
+        $clinicId = $options['clinic-id'] ?? 0;
+        $minAttempts = max(0, (int) ($options['min-attempts'] ?? 10));
+        $maxFailureRate = max(0, min(100, (float) ($options['max-failure-rate'] ?? 30)));
+        $maxRateLimited = max(0, (int) ($options['max-rate-limited'] ?? 10));
+        $maxStuck = max(0, (int) ($options['max-stuck'] ?? 0));
+        $asJson = isset($options['json']);
 
         $windowSince = date('Y-m-d H:i:s', time() - ($hours * 3600));
         $attemptModel = new NotificationAttemptModel();

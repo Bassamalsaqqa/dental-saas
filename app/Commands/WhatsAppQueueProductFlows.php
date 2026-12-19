@@ -2,6 +2,7 @@
 
 namespace App\Commands;
 
+use App\Libraries\ClinicCommandOptions;
 use App\Services\WhatsAppWorkflowService;
 use CodeIgniter\CLI\BaseCommand;
 use CodeIgniter\CLI\CLI;
@@ -20,9 +21,14 @@ class WhatsAppQueueProductFlows extends BaseCommand
 
     public function run(array $params)
     {
-        $clinicId = (int) (CLI::getOption('clinic-id') ?? 0);
-        $appointmentsOnly = CLI::getOption('appointments') !== null;
-        $paymentsOnly = CLI::getOption('payments') !== null;
+        $options = ClinicCommandOptions::parse($params, $this->options, ['appointments', 'payments']);
+        if ($options === null) {
+            CLI::error('Invalid options. Supply one positive --clinic-id when targeting a clinic.');
+            return EXIT_ERROR;
+        }
+        $clinicId = $options['clinic-id'] ?? 0;
+        $appointmentsOnly = isset($options['appointments']);
+        $paymentsOnly = isset($options['payments']);
 
         $workflowService = new WhatsAppWorkflowService();
 

@@ -25,6 +25,7 @@ class PruneExports extends BaseCommand
         } catch (\Exception $e) {
             CLI::error("ERROR during pruning: " . $e->getMessage());
             log_message('error', 'CLI_PRUNE_EXPORTS_FAILED');
+            return EXIT_ERROR;
         }
     }
 }

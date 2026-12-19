@@ -3,6 +3,7 @@
 namespace App\Commands;
 
 use App\Libraries\ApiRuntimeContext;
+use App\Libraries\ClinicCommandOptions;
 use App\Models\ClinicNotificationChannelModel;
 use App\Models\ClinicSubscriptionModel;
 use App\Models\PlanModel;
@@ -28,22 +29,26 @@ class WhatsAppSeedLocalTest extends BaseCommand
 
     public function run(array $params)
     {
-        $clinicId = (int) (CLI::getOption('clinic-id') ?? 0);
-        $accessToken = (string) (CLI::getOption('wa-access-token') ?? '');
-        $appSecret = (string) (CLI::getOption('wa-app-secret') ?? '');
-        $verifyToken = (string) (CLI::getOption('wa-verify-token') ?? '');
-        $phoneNumberId = (string) (CLI::getOption('wa-phone-number-id') ?? '');
-        $explicitPlanId = (int) (CLI::getOption('plan-id') ?? 0);
-        $skipPlanPatch = CLI::getOption('no-plan-patch') !== null;
-
-        if ($clinicId <= 0) {
-            CLI::error('FAIL-CLOSED: --clinic-id is required.');
-            return;
+        if (!in_array(ENVIRONMENT, ['development', 'testing'], true)) {
+            CLI::error('Local WhatsApp setup is disabled in this environment.');
+            return EXIT_ERROR;
         }
+        $options = ClinicCommandOptions::parse($params, $this->options, ['no-plan-patch']);
+        if (!isset($options['clinic-id'])) {
+            CLI::error('Invalid options. Supply one positive --clinic-id when targeting a clinic.');
+            return EXIT_ERROR;
+        }
+        $clinicId = $options['clinic-id'];
+        $accessToken = (string) ($options['wa-access-token'] ?? '');
+        $appSecret = (string) ($options['wa-app-secret'] ?? '');
+        $verifyToken = (string) ($options['wa-verify-token'] ?? '');
+        $phoneNumberId = (string) ($options['wa-phone-number-id'] ?? '');
+        $explicitPlanId = (int) ($options['plan-id'] ?? 0);
+        $skipPlanPatch = isset($options['no-plan-patch']);
 
         if (trim($accessToken) === '' || trim($appSecret) === '' || trim($verifyToken) === '' || trim($phoneNumberId) === '') {
             CLI::error('FAIL-CLOSED: all WhatsApp secret options are required.');
-            return;
+            return EXIT_ERROR;
         }
 
         $secrets = new PlatformSecretModel();
@@ -55,7 +60,7 @@ class WhatsAppSeedLocalTest extends BaseCommand
         $clinic = $db->table('clinics')->where('id', $clinicId)->get()->getRowArray();
         if (!$clinic) {
             CLI::error("Clinic {$clinicId} not found.");
-            return;
+            return EXIT_ERROR;
         }
 
         $secrets->setSecret('wa_access_token', $accessToken, null, 'Local WhatsApp test setup');
@@ -82,7 +87,7 @@ class WhatsAppSeedLocalTest extends BaseCommand
 
             if (!$channel) {
                 CLI::error('Failed to create/read whatsapp channel config row.');
-                return;
+                return EXIT_ERROR;
             }
 
             $channelModel->withoutTenantScope()->update((int) $channel['id'], [

@@ -2,6 +2,7 @@
 
 namespace App\Commands;
 
+use App\Libraries\ClinicCommandOptions;
 use CodeIgniter\CLI\BaseCommand;
 use CodeIgniter\CLI\CLI;
 
@@ -23,28 +24,21 @@ class RunTenantJob extends BaseCommand
     public function run(array $params)
     {
         $jobName = $params[0] ?? 'UnknownJob';
-        $clinicId = CLI::getOption('clinic-id');
+        unset($params[0]);
+        $overrides = array_intersect_key($params, array_flip(['user-id', 'user', 'acting-user', 'member-id']));
+        $options = ClinicCommandOptions::parse(array_diff_key($params, $overrides), $this->options);
+        $clinicId = $options['clinic-id'] ?? null;
+
+        // Record refusals too, without assigning ambiguous input to a clinic.
         $auditModel = new \App\Models\JobAuditModel();
-        
-        // Start audit (even if we fail fast)
-        $auditId = $auditModel->startAudit($jobName, $clinicId ? (int)$clinicId : null);
-
-        // Check for forbidden user overrides
-        $forbiddenOptions = ['user-id', 'user', 'acting-user', 'member-id'];
-        foreach ($forbiddenOptions as $opt) {
-            if (CLI::getOption($opt)) {
-                $error = "REJECTED: Per-user overrides (--{$opt}) are not allowed in this execution model.";
-                CLI::error($error);
-                $auditModel->finishAudit($auditId, 'fail', $error);
-                exit(1);
-            }
-        }
-
-        if (!$clinicId) {
-            $error = "FAIL-CLOSED: --clinic-id is REQUIRED for tenant-aware jobs.";
+        $auditId = $auditModel->startAudit($jobName, $clinicId);
+        if ($overrides || $clinicId === null) {
+            $error = $overrides
+                ? 'REJECTED: Per-user overrides are not allowed for tenant jobs.'
+                : 'Invalid job options. Supply one positive --clinic-id.';
             CLI::error($error);
             $auditModel->finishAudit($auditId, 'fail', $error);
-            exit(1);
+            return EXIT_ERROR;
         }
 
         $className = "\\App\\Jobs\\" . $jobName;
@@ -52,7 +46,7 @@ class RunTenantJob extends BaseCommand
             $error = "Job class {$className} not found.";
             CLI::error($error);
             $auditModel->finishAudit($auditId, 'fail', $error);
-            exit(1);
+            return EXIT_ERROR;
         }
 
         try {
@@ -62,8 +56,8 @@ class RunTenantJob extends BaseCommand
             $job = new $className((int)$clinicId);
             
             $jobParams = [
-                'start_date' => CLI::getOption('start-date'),
-                'end_date'   => CLI::getOption('end-date')
+                'start_date' => $options['start-date'] ?? null,
+                'end_date'   => $options['end-date'] ?? null
             ];
 
             CLI::write("Running job...");
@@ -83,7 +77,7 @@ class RunTenantJob extends BaseCommand
             CLI::error("Job failed: " . $e->getMessage());
             $auditModel->finishAudit($auditId, 'fail', $e->getMessage());
             log_message('error', 'CLI_TENANT_JOB_FAILED');
-            exit(1);
+            return EXIT_ERROR;
         }
     }
 }

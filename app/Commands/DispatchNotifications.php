@@ -2,6 +2,7 @@
 
 namespace App\Commands;
 
+use App\Libraries\ClinicCommandOptions;
 use App\Libraries\TenantJob;
 use App\Services\DispatchService;
 use CodeIgniter\CLI\BaseCommand;
@@ -22,19 +23,19 @@ class DispatchNotifications extends BaseCommand
 
     public function run(array $params)
     {
-        $clinicId = (int) ($this->readOption('clinic-id') ?? 0);
-        $channel = $this->readOption('channel');
-        $limit = (int) ($this->readOption('limit') ?? 100);
-        $dispatcherId = $this->readOption('dispatcher-id') ?: null;
-
-        if ($clinicId <= 0) {
-            CLI::error('FAIL-CLOSED: --clinic-id is REQUIRED.');
-            return;
+        $options = ClinicCommandOptions::parse($params, $this->options);
+        if (!isset($options['clinic-id'])) {
+            CLI::error('Invalid options. Supply one positive --clinic-id when targeting a clinic.');
+            return EXIT_ERROR;
         }
+        $clinicId = $options['clinic-id'];
+        $channel = $options['channel'] ?? null;
+        $limit = (int) ($options['limit'] ?? 100);
+        $dispatcherId = $options['dispatcher-id'] ?? null;
 
         if ($channel !== null && !in_array($channel, ['email', 'sms', 'whatsapp'], true)) {
             CLI::error('Invalid --channel. Expected one of: email, sms, whatsapp.');
-            return;
+            return EXIT_ERROR;
         }
 
         // Reuse TenantJob bootstrap behavior without creating a separate wrapper job.
@@ -72,36 +73,5 @@ class DispatchNotifications extends BaseCommand
                 ));
             }
         }
-    }
-
-    private function readOption(string $name): ?string
-    {
-        $value = CLI::getOption($name);
-
-        // CI CLI may parse `--flag value` as boolean true in some cases.
-        if (is_string($value) && $value !== '') {
-            return $value;
-        }
-
-        $argv = $_SERVER['argv'] ?? [];
-        $needle = '--' . $name;
-        $count = count($argv);
-
-        for ($i = 0; $i < $count; $i++) {
-            $arg = (string) $argv[$i];
-            if ($arg === $needle) {
-                $next = $argv[$i + 1] ?? null;
-                if (is_string($next) && !str_starts_with($next, '--')) {
-                    return $next;
-                }
-            }
-
-            if (str_starts_with($arg, $needle . '=')) {
-                $parts = explode('=', $arg, 2);
-                return $parts[1] ?? null;
-            }
-        }
-
-        return null;
     }
 }
