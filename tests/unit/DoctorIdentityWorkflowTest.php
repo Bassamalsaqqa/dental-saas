@@ -40,6 +40,10 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
     protected function tearDown(): void
     {
         if (isset($this->payroll)) config('ClinicOperations')->employeeSalaryPayees = $this->payroll;
+        if (isset($this->actor)) {
+            $this->db->table('control_plane_audits')->where('actor_user_id', $this->actor)
+                ->whereIn('event_type', ['doctor_scheduling_settings_update', 'schedule_impact_bundle_part', 'clinic_room_create', 'clinic_room_retire'])->delete();
+        }
         if (isset($this->clinic)) {
             foreach (['examinations','prescriptions','clinic_doctor_employees','clinic_employees'] as $table) {
                 $this->db->table($table)->where('clinic_id', $this->clinic)->delete();
@@ -55,9 +59,9 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         $db->table('clinic_users')->where('clinic_id', $this->clinic)->whereIn('user_id', $this->providers)
             ->update(['status' => 'inactive']);
         $this->membership($this->providers[1], $this->otherClinic, (int) $role);
-        $db->table('clinic_rooms')->insert(['clinic_id' => $this->clinic, 'name' => 'Room A', 'is_active' => 1,
-            'created_at' => '2026-01-01 09:00:00', 'updated_at' => '2026-01-01 09:00:00']);
-        $room = (string) $db->insertID();
+        $calendarPermission = $db->table('permissions')->where(['module' => 'appointments', 'action' => 'calendar'])->get()->getRow('id');
+        self::assertNotEmpty($calendarPermission);
+        $db->table('role_permissions')->insert(['role_id' => $this->role, 'permission_id' => $calendarPermission, 'granted' => 1]);
         $newDoctors = function () use ($db) {
             $members = $db->table('clinic_users')->where('clinic_id', $this->clinic)
                 ->whereNotIn('user_id', [$this->actor, ...$this->providers])->get()->getResultArray();
@@ -74,17 +78,17 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
             return $this->withSession()->withHeaders(['Cookie' => config('Security')->cookieName . '=' . $hash,
                 'X-CSRF-TOKEN' => $hash])->post($path, [csrf_token() => $hash] + $fields);
         };
-        $page = static function (string $path) use ($get): \DOMXPath {
-            $response = $get($path);
+        $html = static function ($response): \DOMXPath {
             $response->assertStatus(200);
             $doc = new \DOMDocument();
             $doc->loadHTML($response->response()->getBody(), LIBXML_NOERROR | LIBXML_NONET);
             return new \DOMXPath($doc);
         };
+        $page = static fn(string $path) => $html($get($path));
         $fields = static function (\DOMXPath $page, string $action): array {
             $form = '//form[@action="' . base_url($action) . '"]';
             $values = [];
-            foreach ($page->query("$form//*[@name and not(@disabled) and not(@type='checkbox')]") as $node) {
+            foreach ($page->query("$form//*[@name and not(@disabled) and not(@type='checkbox') and not(self::button)]") as $node) {
                 $values[$node->getAttribute('name')] = match ($node->tagName) {
                     'select' => $page->evaluate('string(option[@selected]/@value)', $node),
                     'textarea' => $node->textContent,
@@ -95,6 +99,24 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
             unset($values[csrf_token()]);
             return $values;
         };
+
+        $settings = $page('settings?tab=hours');
+        $hours = $fields($settings, 'settings/save-schedule');
+        $hours['working_hours_start'] = '10:00';
+        $hours['working_hours_end'] = '11:45';
+        $hours['appointment_duration'] = '60';
+        $post('settings/save-schedule', $hours + ['working_days' => ['monday']])->assertRedirectTo(base_url('settings?tab=hours'));
+        $roomForm = $fields($settings, 'settings/rooms');
+        $addRoom = static function (string $name) use ($post, $roomForm): void {
+            $post('settings/rooms', ['room_name' => $name] + $roomForm)->assertRedirectTo(base_url('settings?tab=hours#treatment-rooms'));
+        };
+        $addRoom('Room A');
+        $settings = $page('settings?tab=hours');
+        self::assertSame($hours, $fields($settings, 'settings/save-schedule'));
+        self::assertSame(1, $settings->query('//input[@name="working_days[]" and @checked]')->length);
+        self::assertSame('monday', $settings->evaluate('string(//input[@name="working_days[]" and @checked]/@value)'));
+        $room = $settings->evaluate('string(//form[.//input[@name="room_name" and @value="Room A"]]/input[@name="room_id"]/@value)');
+        self::assertGreaterThan(0, (int) $room);
 
         $draft = ['patient_id' => (string) $this->patient, 'appointment_date' => $this->futureWorkingDate(),
             'appointment_type' => 'cleaning', 'duration' => '45', 'room_id' => $room,
@@ -135,6 +157,10 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertSame($members, $newDoctors());
         $replay->assertRedirectTo(base_url('appointment/create'));
 
+        // A fresh form has no draft or resource IDs to supply the sole selections.
+        $sole = $fields($page('appointment/create'), 'appointment/store');
+        self::assertSame([$id, $room, '60'], [$sole['provider_user_id'], $sole['room_id'], $sole['duration']]);
+
         // A second eligible doctor prevents sole-option selection from masking lost identity.
         $db->table('clinic_users')->where(['clinic_id' => $this->clinic, 'user_id' => $this->providers[0]])->update(['status' => 'active']);
         $path = 'appointment/create?' . parse_url($resume, PHP_URL_QUERY);
@@ -153,13 +179,15 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         $config = json_decode($arabic->evaluate('string(//script[@id="booking-config"])'), true, 512, JSON_THROW_ON_ERROR);
         self::assertSame('10:15', $config['selectedTime']);
         self::assertSame(base_url('appointment/available-time-slots'), $config['url']);
-        $times = static function () use ($get, $booking): array {
-            $slots = $get('appointment/available-time-slots?' . http_build_query(['date' => $booking['appointment_date'],
+        $times = static function (array $resources = []) use ($get, $booking): array {
+            $slots = $get('appointment/available-time-slots?' . http_build_query($resources + ['date' => $booking['appointment_date'],
                 'duration' => $booking['duration'], 'provider_user_id' => $booking['provider_user_id'], 'room_id' => $booking['room_id']]));
             $slots->assertStatus(200);
             return array_column(json_decode($slots->getJSON(), true, 512, JSON_THROW_ON_ERROR), 'value');
         };
-        self::assertContains($config['selectedTime'], $times());
+        $available = $times();
+        self::assertSame(['10:00', '10:15', '10:30', '10:45', '11:00'], $available);
+        self::assertContains($config['selectedTime'], $available);
         self::assertSame([], $visits());
         $booking['appointment_time'] = $config['selectedTime'];
         $post('appointment/store', $booking)->assertRedirectTo(base_url($draft['return_to']));
@@ -167,12 +195,59 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         $saved = $visits();
         self::assertCount(1, $saved);
         $remaining = $times();
+        self::assertNotContains($config['selectedTime'], $remaining);
         self::assertNotContains('10:45', $remaining);
         self::assertContains('11:00', $remaining);
         foreach (['clinic_id' => $this->clinic, 'created_by' => $this->actor, 'provider_user_id' => $id,
-            'appointment_time' => '10:15:00', 'chair_name' => 'New Doctor'] + array_diff_key($draft, ['return_to' => true]) as $key => $value) {
+            'appointment_time' => '10:15:00', 'chair_name' => 'New Doctor', 'room_name_snapshot' => 'Room A'] + array_diff_key($draft, ['return_to' => true]) as $key => $value) {
             self::assertSame((string) $value, (string) $saved[0][$key], $key);
         }
+
+        $date = $draft['appointment_date'];
+        $visit = (string) $saved[0]['id'];
+        $calendar = static function () use ($get, $page, $date, $visit, $id, $room): array {
+            $board = $page('appointment/calendar?date=' . $date);
+            $card = "//*[@data-chosen-day='$date']//*[@data-provider-user-id='$id']//article/a";
+            self::assertSame('Synthetic Patient', $board->evaluate("string($card/h4)"));
+            self::assertStringContainsString("#$room - Room A", $board->evaluate("string($card)"));
+            self::assertSame(base_url('appointment/' . $visit), explode('?', $board->evaluate("string($card/@href)"))[0]);
+            $feed = $get("appointment/calendar-events?start=$date&end=$date");
+            $feed->assertStatus(200);
+            $events = json_decode($feed->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            unset($events['csrf_token']);
+            self::assertCount(1, $events);
+            return $events[0];
+        };
+        $event = $calendar();
+        foreach (['id' => $visit, 'patient_id' => $draft['patient_id'], 'provider_user_id' => $id, 'room_id' => $room,
+            'start' => $date . 'T10:15:00', 'end' => $date . 'T11:00', 'duration' => '45',
+            'room_name_snapshot' => 'Room A', 'doctor_name' => 'New Doctor'] as $key => $value) {
+            self::assertSame($value, (string) $event[$key], $key);
+        }
+
+        // Retiring the booked room requires an explicit decision for this visit.
+        $addRoom('Room B');
+        $addRoom('Room C');
+        $roomOptions = '//select[@name="room_id"]/option[@value!=""]';
+        $multi = $page('appointment/create');
+        self::assertSame(3, $multi->query($roomOptions)->length);
+        $roomB = $multi->evaluate("string({$roomOptions}[.='Room B']/@value)");
+        $secondDoctor = ['provider_user_id' => $this->providers[0]];
+        self::assertNotContains('10:15', $times($secondDoctor));
+        self::assertNotContains('10:15', $times(['room_id' => $roomB]));
+        self::assertContains('10:15', $times($secondDoctor + ['room_id' => $roomB]));
+        $preview = $html($post('settings/preview-schedule-impact', ['target_type' => 'room_retirement', 'room_id' => $room]));
+        parse_str(http_build_query($fields($preview, 'settings/apply-schedule-impact')), $apply);
+        self::assertSame('retain', $apply['dispositions'][$visit]['action']);
+        self::assertSame($saved, $visits());
+        $apply['acknowledged'] = '1';
+        $apply['dispositions'][$visit]['reason'] = 'Reviewed existing Room A booking';
+        $post('settings/apply-schedule-impact', $apply)->assertRedirectTo(base_url('settings/schedule-impact-recheck'));
+        $fresh = $page('appointment/create');
+        self::assertSame(2, $fresh->query($roomOptions)->length);
+        self::assertSame(0, $fresh->query($roomOptions . "[@value='$room']")->length);
+        self::assertSame($saved, $visits());
+        self::assertSame($event, $calendar());
     }
 
     public function testDoctorProfileAndLoginStayOnTheSameMembership(): void
