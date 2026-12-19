@@ -29,7 +29,7 @@ function base_url($path = '') {
     return 'http://127.0.0.1:57526/' . ltrim($path, '/');
 }
 function workflow_context_url($path, $returnTo = null) {
-    if (str_starts_with($GLOBALS['pageType'], 'visit')) {
+    if (defined('PATIENT_HISTORY_FIXTURE') || str_starts_with($GLOBALS['pageType'], 'visit')) {
         if ($returnTo === null && $GLOBALS['pageType'] === 'visit-detail') $returnTo = 'appointment/301';
         return (new \App\Services\NavigationService())->withReturnTo($path, $returnTo);
     }
@@ -39,6 +39,9 @@ function workflow_cancel($fallback, $returnTo = null) {
     return base_url($fallback);
 }
 function workflow_back($fallback, $returnTo = null) {
+    if (defined('PATIENT_HISTORY_FIXTURE')) {
+        return (new \App\Services\NavigationService())->previousSafe($fallback, $returnTo);
+    }
     return base_url($fallback);
 }
 function asset_version($path) {
@@ -47,6 +50,7 @@ function asset_version($path) {
 function has_permission($module, $action) {
     return match ($GLOBALS['permissionMode']) {
         'none' => false,
+        'history-view' => $action === 'view' && in_array($module, ['patients', 'examinations', 'appointments', 'treatments'], true),
         'finance-view' => $module === 'finance' && $action === 'view',
         'book-only' => $module === 'appointments',
         'no-treatment-create' => !($module === 'treatments' && $action === 'create'),
@@ -96,6 +100,9 @@ function old($key, $fallback = '', $escape = 'html') {
     return $fallback;
 }
 function session($key = null) {
+    if (isset($GLOBALS['historySession'])) {
+        return $key === null ? $GLOBALS['historySession'] : $GLOBALS['historySession']->get($key);
+    }
     if (isset($GLOBALS['syntheticSession'][$key])) return $GLOBALS['syntheticSession'][$key];
     if ($GLOBALS['pageType'] === 'treatment-reopen' && $key === 'errors') return ['patient_id'=>'Check patient'];
     $sess = new class {

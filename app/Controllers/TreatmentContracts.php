@@ -583,8 +583,14 @@ class TreatmentContracts extends BaseController
         }
 
         $returnTo = $this->request->getGet('return');
-        if ($returnTo && !preg_match('#^examination/\\d+$#', $returnTo)) {
+        if (!is_string($returnTo) || !preg_match('#^examination/\\d+$#D', $returnTo)) {
             $returnTo = null;
+        }
+        $history = $this->request->getGet('return_to');
+        if (!$returnTo && is_string($history)
+            && preg_match('#^patient/' . (int) $patient['id'] . '\?tab=timeline(?:&history_ref=[a-f0-9]{32})?$#D', $history)
+            && has_permission('patients', 'view')) {
+            $returnTo = $history;
         }
         if (!$returnTo && !empty($contract['examination_id'])) {
             $returnTo = 'examination/' . $contract['examination_id'];

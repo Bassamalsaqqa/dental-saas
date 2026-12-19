@@ -285,15 +285,6 @@ $inventoryUsageSummary = static function (array $row): string {
 
 if (isset($workspace_history)) {
     $sameDayClinicalByDate = $workspace_history['same_day'];
-    foreach ($sameDayClinicalByDate as &$clinicalDay) {
-        foreach (['examinations' => 'examination', 'treatments' => 'treatment'] as $plural => $routeName) {
-            foreach ($clinicalDay[$plural] as &$clinicalLink) {
-                $clinicalLink['url'] = workflow_context_url($routeName . '/' . $clinicalLink['id'], $patientContextReturnTo);
-            }
-            unset($clinicalLink);
-        }
-    }
-    unset($clinicalDay);
 }
 
 foreach (($moneyTrailForPatient['inventory_usage_rows'] ?? []) as $usageRow) {

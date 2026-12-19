@@ -15,6 +15,7 @@ use App\Models\PrescriptionModel;
 use App\Models\FileAttachmentModel;
 use App\Models\TreatmentContractModel;
 use App\Models\ClinicUserModel;
+use App\Libraries\PatientHistoryReturn;
 use App\Libraries\TreatmentCatalog;
 use App\Services\ActivityLogger;
 use App\Services\MoneyTrailService;
@@ -845,8 +846,19 @@ class Patient extends BaseController
 
         // Bounded candidate batches preserve explicit continuation, including sparse searches.
         $historyQuery = ['q' => '', 'start' => null, 'end' => null, 'tab' => 'details', 'before' => null];
+        $historyRef = $this->request->getGet('history_ref');
+        // A newly submitted search replaces the whole selection, including its cursor.
+        if ($historyRef !== null && ($this->request->getGet('history_q') !== null || $this->request->getGet('history_start') !== null
+            || $this->request->getGet('history_end') !== null || $this->request->getGet('ledger_query') !== null)) {
+            $historyRef = null;
+        }
+        $savedHistory = PatientHistoryReturn::restore(session(), (int) $id, $historyRef);
+        $historyExpired = $historyRef !== null && $savedHistory === null;
         foreach (['q' => 'history_q', 'start' => 'history_start', 'end' => 'history_end', 'tab' => 'tab'] as $key => $parameter) {
             $raw = $this->request->getGet($parameter);
+            if ($key !== 'tab' && $raw === null) {
+                $raw = $savedHistory[$key] ?? null;
+            }
             // Internal return paths accept ASCII only. Validate decoded filters exactly like direct input.
             if ($key === 'q' && $raw === null && $this->request->getGet('tab') === 'finances') {
                 $encoded = $this->request->getGet('ledger_query');
@@ -868,7 +880,7 @@ class Patient extends BaseController
         if ($historyQuery['start'] !== null && $historyQuery['end'] !== null && $historyQuery['start'] > $historyQuery['end']) {
             return $this->response->setStatusCode(400)->setBody('Invalid history date range.');
         }
-        $historyCursor = $this->request->getGet('history_before');
+        $historyCursor = $historyExpired ? null : $this->request->getGet('history_before');
         if ($historyCursor !== null) {
             if (!is_string($historyCursor) || strlen($historyCursor) > 512 || !preg_match('/^[a-zA-Z0-9_-]+$/D', $historyCursor)
                 || !in_array($historyQuery['tab'], ['timeline', 'examinations', 'appointments', 'treatments'], true)) {
@@ -879,6 +891,9 @@ class Patient extends BaseController
             if (!is_array($historyQuery['before'])) {
                 return $this->response->setStatusCode(400)->setBody('Invalid history cursor.');
             }
+        } elseif (($savedHistory['tab'] ?? null) === $historyQuery['tab']) {
+            // A resident timeline shares the filters, never another tab's continuation.
+            $historyQuery['before'] = $savedHistory['before'];
         }
         $historyDb = \Config\Database::connect();
         $canViewFinance = has_permission('finance', 'view');
@@ -1014,6 +1029,11 @@ class Patient extends BaseController
                 ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations']
             ),
             'loadSelect2' => true,
+        ];
+
+        $data['workspace_history'] += PatientHistoryReturn::remember(session(), (int) $id, $historyQuery) + [
+            'resumed' => $savedHistory !== null,
+            'expired' => $historyExpired,
         ];
 
         return $this->view('patient/show', $data);

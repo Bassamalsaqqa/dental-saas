@@ -7,7 +7,9 @@ const contextRows=[...root.querySelectorAll('[data-href]')];
 function rememberContext(tab){
  if(!/^patient\/[1-9][0-9]*$/.test(returnBase||''))return;
  const ledger = tab === 'finances' && document.getElementById('ledger-pages');
- const target = ledger?.dataset?.ledgerReturn || returnBase + (tab === 'details' ? '' : '?tab=' + encodeURIComponent(tab));
+ const ref = document.getElementById(tab + '-content')?.querySelector('[data-history-ref]')?.dataset.historyRef;
+ const history = /^[a-f0-9]{32}$/.test(ref || '') ? '&history_ref=' + ref : '';
+ const target = ledger?.dataset?.ledgerReturn || returnBase + (tab === 'details' ? '' : '?tab=' + encodeURIComponent(tab) + history);
  for(const input of contextInputs)input.value=target;
  function contextual(value){
   try{const url=new URL(value,location.href);if(url.origin!==location.origin)return value;const previous=url.searchParams.get('return_to');if(previous!==returnBase&&!previous?.startsWith(returnBase+'?tab='))return value;url.searchParams.set('return_to',target);return url.href;}catch(_){return value;}

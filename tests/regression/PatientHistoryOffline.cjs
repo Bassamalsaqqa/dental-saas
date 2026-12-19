@@ -1,22 +1,103 @@
 // Intercept every request. Render the controller and workspace with synthetic model doubles.
-const {chromium} = require('playwright-core');
 const {execFileSync} = require('node:child_process');
 const assert = require('node:assert/strict');
 const origin = 'http://127.0.0.1:57526';
+
+function fixture() {
+    let session = {};
+    return (url, locale, role = '') => {
+        assert.equal(url.origin, origin);
+        const output = execFileSync('php', ['tests/_support/fixtures/PatientHistory.php', locale, url.search.slice(1), role, url.pathname],
+            {input:JSON.stringify(session), maxBuffer:5*1024*1024});
+        const result = JSON.parse(output);
+        session = result.session;
+        return result.body;
+    };
+}
+
+function recordReturn(record, tab) {
+    const target = record.searchParams.get('return_to');
+    assert.deepEqual([...record.searchParams.keys()], ['return_to']);
+    assert.match(target, new RegExp('^patient/101[?]tab='+tab+'&history_ref=[a-f0-9]{32}$'));
+    return new URL('/'+target, origin);
+}
+
+// Exercise actual PHP producers, destination controllers, and Back links without a browser.
+function sourceChecks(locale) {
+    const render = fixture();
+    const q = locale === 'ar' ? 'موعد' : 'rare';
+    const link = (html, pattern) => new URL(html.match(pattern)[1].replaceAll('&amp;', '&'));
+    const otherLocale = locale === 'ar' ? 'en' : 'ar';
+    const role = 'contracts';
+    const backLink = /class="(?:contract-top-actions|clinical-actions)">\s*<a [^>]*href="([^"]+)"/;
+    const cursor = {event_at:'2023-11-14 22:14:11',source_rank:0,source_order:0,id:51};
+    for (const tab of ['timeline', 'examinations']) {
+        const url = new URL('/patient/101', origin);
+        url.search = new URLSearchParams({tab, history_start:'2023-11-14', history_end:'2023-11-15',
+            history_q:q, history_before:Buffer.from(JSON.stringify(cursor)).toString('base64url')});
+        const panel = body => body.split('id="'+tab+'-content"')[1].split(/<div id="\w+-content"/)[0];
+        const body = panel(render(url, locale, role));
+        const record = link(body, tab === 'timeline' ? /<a href="([^"]+)" class="patient-timeline-link"/ : /data-href="([^"]+)"/);
+        assert.equal(record.pathname, tab === 'timeline' ? '/contracts/5' : '/examination/4');
+        const expected = recordReturn(record, tab);
+        const back = link(render(record, otherLocale, role), backLink);
+        assert.equal(back.href, expected.href);
+        const returned = render(back, otherLocale, role);
+        assert(returned.includes('id="historySearch" maxlength="200" value="'+q+'"'));
+        for (const [id, date] of [['startDate','2023-11-14'],['endDate','2023-11-15']]) {
+            assert.match(returned, new RegExp('id="'+id+'"[^>]*value="'+date+'"'));
+        }
+        assert(panel(returned).includes('rare موعد'));
+        assert(!panel(returned).includes('history_q'));
+        const latest = link(panel(returned), /<nav[^>]*>[\s\S]*?<a href="([^"]+)"/);
+        const first = panel(render(latest, otherLocale, role));
+        assert(!first.includes('rare موعد'));
+        const older = link(first, /rel="next" href="([^"]+)"/);
+        assert(older.searchParams.has('history_before') && !older.searchParams.has('history_q'));
+        const expired = fixture()(back, locale, role);
+        assert.match(panel(expired), /<p role="status">[^<]+<\/p>/);
+        assert(!panel(expired).includes('rare موعد'));
+        if (tab === 'timeline') {
+            const fallback = origin+'/examination/4';
+            assert.equal(link(render(record, locale, 'restricted'), backLink).href, fallback);
+            for (const value of ['patient/102?tab=timeline','//foreign.invalid/','patient/101?tab=timeline&return_to=users']) {
+                record.searchParams.set('return_to', value);
+                assert.equal(link(render(record, locale, role), backLink).href, fallback);
+            }
+        }
+    }
+    const visits = new URL('/patient/101?tab=appointments&history_start=2023-11-14',origin);
+    const related = render(visits,locale,'related');
+    const appointments = related.split('id="appointments-content"')[1].split('</table>')[0];
+    const visit = link(appointments,/data-href="([^"]+)"/);
+    const exam = link(appointments,/href="([^"]+\/examination\/4[?][^"]+)"/);
+    const treatment = link(appointments,/href="([^"]+\/treatment\/6[?][^"]+)"/);
+    const visitBack = recordReturn(visit,'appointments');
+    assert.equal(recordReturn(exam,'appointments').href,visitBack.href);
+    assert.equal(recordReturn(treatment,'appointments').href,visitBack.href);
+    const back = link(render(exam,locale,'related'),backLink);
+    assert.equal(back.href,visitBack.href);
+    const resumed = render(back,locale,'related');
+    assert.match(resumed,/id="startDate"[^>]*value="2023-11-14"/);
+    assert.match(resumed.split('id="appointments-content"')[1],/Exam 4/);
+    const treatments = related.split('id="treatments-content"')[1].split('</table>')[0];
+    recordReturn(link(treatments,/data-href="([^"]+)"/),'treatments');
+    console.log('PASS', locale, 'history source, record Back, locale change, continuation and expiry');
+}
 
 async function check(browser, locale, width, javaScriptEnabled) {
     const page = await browser.newPage({offline:true, serviceWorkers:'block', javaScriptEnabled, viewport:{width,height:840}});
     page.setDefaultTimeout(4000);
     const errors = [];
+    const render = fixture();
     page.on('pageerror', e => errors.push(e.message));
     let loads = 0, role = "";
     await page.route('**/*', route => {
         const url = new URL(route.request().url());
         if (url.origin !== origin || route.request().method() !== 'GET') return route.abort();
-        if (url.pathname === '/patient/101') {
-            assert(++loads < 16, 'navigation loop');
-            const body = execFileSync('php',['tests/_support/fixtures/PatientHistory.php',locale,url.search.slice(1),role],
-                {maxBuffer:5*1024*1024});
+        if (['/patient/101','/examination/4'].includes(url.pathname)) {
+            assert(++loads < 20, 'navigation loop');
+            const body = render(url, locale, role);
             return route.fulfill({contentType:'text/html;charset=utf-8',body});
         }
         if (/^\/assets\/(css|js)\/[\w-]+\.(css|js)$/.test(url.pathname)) return route.fulfill({path:'public'+url.pathname});
@@ -55,7 +136,35 @@ async function check(browser, locale, width, javaScriptEnabled) {
     assert(params.has('history_before'));
     for (const [key,value] of new URL(url).searchParams) assert.equal(params.get(key),value);
     assert.match(await page.locator('#examinations-content tbody').innerText(), /rare موعد/);
+    const row = page.locator('#examinations-content tbody tr').first();
+    const record = new URL(await row.getAttribute('data-href'));
+    const back = recordReturn(record, 'examinations');
+    assert.equal(await row.locator('a').getAttribute('href'),record.href);
+    await Promise.all([page.waitForNavigation(), row.locator(javaScriptEnabled ? 'td:first-child' : 'a').click()]);
+    assert.equal(page.url(),record.href);
+    const backLink = page.locator('.clinical-actions a').first();
+    assert.equal(await backLink.getAttribute('href'), back.href);
+    await Promise.all([page.waitForNavigation(),backLink.click()]);
+    await selected('examinations');
+    assert.equal(page.url(),back.href);
+    assert.equal(await page.inputValue('#historySearch'),q);
+    for (const [id, iso] of [['startDate','2023-11-14'],['endDate','2023-11-15']]) {
+        const shown = await page.inputValue('#'+id);
+        if (javaScriptEnabled) {
+            assert.equal(shown, await page.evaluate(value => window.formatClinicDateFromIso(value), iso));
+            assert.equal(await page.evaluate(value => window.parseClinicDateToIso(value), shown), iso);
+        } else {
+            assert.equal(shown, iso);
+        }
+    }
+    assert.match(await row.innerText(),/rare موعد/);
     if (javaScriptEnabled) {
+        assert.equal(await page.evaluate(()=>document.activeElement.id),'examinations-tab');
+        await Promise.all([page.waitForNavigation(),page.click('[data-patient-history-clear]')]);
+        assert(!new URL(page.url()).searchParams.has('history_ref'));
+        assert.equal(await page.inputValue('#historySearch'),'');
+        assert.equal(await page.locator('#examinations-content tbody tr').count(),100);
+        await page.goto(deep);
         await page.click('#timeline-tab');
         await selected('timeline');
         assert(!new URL(page.url()).searchParams.has('history_before'));
@@ -95,6 +204,9 @@ async function check(browser, locale, width, javaScriptEnabled) {
     console.log('PASS',locale,width,{javaScriptEnabled});
 }
 (async()=>{
+    for (const locale of ['en','ar']) sourceChecks(locale);
+    if (process.argv.includes('--source-only')) return;
+    const {chromium} = require('playwright-core');
     const browser = await chromium.launch({executablePath:process.env.CHROMIUM,chromiumSandbox:true,args:['--host-resolver-rules=MAP * ~NOTFOUND']});
     try {
         for (const locale of ['en','ar']) {
