@@ -639,7 +639,7 @@ class TreatmentContracts extends BaseController
         $signerName    = trim((string) $this->request->getPost('signer_name'));
 
         if ($signatureData === '' || $signerName === '') {
-            return redirect()->back()->with('error', 'Signature and name are required.');
+            return redirect()->back()->with('error', lang('Kiosk.msgSignatureRequired'));
         }
 
         $staffUserId = session()->get('user_id') ? (int) session()->get('user_id') : null;
@@ -668,7 +668,7 @@ class TreatmentContracts extends BaseController
                 return redirect()->back()->with('error', lang('Kiosk.draftChanged'));
             }
             if ($code === 'SIGN_ERR_MISSING_INPUT') {
-                return redirect()->back()->with('error', 'Signature and name are required.');
+                return redirect()->back()->with('error', lang('Kiosk.msgSignatureRequired'));
             }
             if ($code === 'SIGN_ERR_PARTIAL_STATE') {
                 return redirect()->back()->with('error', 'Contract has inconsistent signed state. Please contact support.');

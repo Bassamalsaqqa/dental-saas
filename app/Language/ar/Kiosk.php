@@ -110,7 +110,7 @@ return [
     'msgInvalidContract' => 'اختيار عقد غير صالح.',
     'msgContractNotFound' => 'العقد غير موجود.',
     'msgContractAlreadySigned' => 'تم توقيع هذا العقد مسبقاً.',
-    'msgSignatureRequired' => 'الاسم والتوقيع مطلوبان.',
+    'msgSignatureRequired' => 'أدخل اسم الموقّع وارسم التوقيع.',
     'msgContractSigned' => 'تم توقيع العقد بنجاح.',
     'msgContractSignFailed' => 'فشل توقيع العقد. يرجى مراجعة الاستقبال.',
     'msgContractPartialState' => 'حالة العقد غير متسقة. يرجى مراجعة الاستقبال.',

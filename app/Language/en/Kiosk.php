@@ -110,7 +110,7 @@ return [
     'msgInvalidContract' => 'Invalid contract selection.',
     'msgContractNotFound' => 'Contract not found.',
     'msgContractAlreadySigned' => 'This contract is already signed.',
-    'msgSignatureRequired' => 'Signature and name are required.',
+    'msgSignatureRequired' => 'Enter the signer’s name and draw a signature.',
     'msgContractSigned' => 'Contract signed successfully.',
     'msgContractSignFailed' => 'Contract signing failed. Please ask reception for help.',
     'msgContractPartialState' => 'This contract has an inconsistent state. Please contact reception.',

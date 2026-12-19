@@ -7,6 +7,11 @@
 <?= $this->section('content') ?>
 <?php $return_to = $return_to ?? null; ?>
 <?php
+include APPPATH . 'Views/layouts/partials/view_permissions.php';
+$canEditDraft = ($contract['status'] ?? null) === 'draft' && empty($signature)
+    && empty($contract['signed_attachment_id']) && empty($contract['signed_at'])
+    && empty($contract['signature_hash']) && empty($contract['signature_meta_json'])
+    && $v4Can('patients', 'edit');
 $snapshotRows = [];
 if (!empty($snapshot['data_snapshot_json'])) {
     $decodedSnapshotRows = json_decode($snapshot['data_snapshot_json'], true);
@@ -197,7 +202,7 @@ if (!empty($snapshot['data_snapshot_json'])) {
 <h2>
 <?= $ct('Actions') ?>
 </h2>
-<?php if(($contract['status']??'draft')==='draft'): ?>
+<?php if ($canEditDraft): ?>
 <a class="button primary" href="<?= esc(workflow_context_url('contracts/'.$contract['id'].'/edit',$return_to??null)) ?>">
 <?= $ct('EditDraft') ?>
 </a>
@@ -233,8 +238,14 @@ if (!empty($snapshot['data_snapshot_json'])) {
 <?php if(!empty($signature['signature_data'])): ?>
 <img class="contract-signed-evidence" src="<?= esc($signature['signature_data']) ?>" alt="<?= $ct('Signature') ?>">
 <?php endif; ?>
-<?php elseif(($contract['status']??'draft')==='draft'&&!empty($signature_enabled)):$signAction=base_url('contracts/'.$contract['id'].'/sign');if(!empty($return_to))$signAction.='?return='.urlencode($return_to);$defaultSignerName=trim(($patient['first_name']??'').' '.($patient['last_name']??'')); ?>
-<form class="studio-form" action="<?= $signAction ?>" method="post" id="signatureForm">
+<?php elseif ($canEditDraft && ($signature_enabled ?? false) === true):
+    $signAction = base_url('contracts/' . $contract['id'] . '/sign');
+    if (!empty($return_to)) {
+        $signAction .= '?return=' . urlencode($return_to);
+    }
+    $defaultSignerName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? ''));
+?>
+<form class="studio-form" action="<?= esc($signAction, 'attr') ?>" method="post" id="signatureForm">
 <?= csrf_field() ?>
 <input type="hidden" name="revision" value="<?= esc($revision??'','attr') ?>">
 <input type="hidden" name="signature_data" id="signatureData">
@@ -248,11 +259,14 @@ if (!empty($snapshot['data_snapshot_json'])) {
 <input id="contract-signer" name="signer_name" type="text" required value="<?= esc($defaultSignerName,'attr') ?>">
 </div>
 <div class="form-field">
-<label for="signatureCanvas">
+<label id="signatureLabel">
 <?= $ct('Draw') ?>
 </label>
-<canvas id="signatureCanvas" height="150" style="touch-action:none;-ms-touch-action:none">
+<canvas id="signatureCanvas" aria-labelledby="signatureLabel" aria-describedby="signatureError" tabindex="-1" height="150" style="touch-action:none;-ms-touch-action:none">
 </canvas>
+<span id="signatureError" class="field-error" role="alert"
+      data-required="<?= esc(lang('Kiosk.msgSignatureRequired'), 'attr') ?>"
+      data-unreadable="<?= esc(lang('Studio.crSignatureUnreadable'), 'attr') ?>"></span>
 </div>
 <div class="contract-signing-actions">
 <button class="button secondary" type="button" id="clearSignatureBtn">
@@ -275,6 +289,8 @@ if (!empty($snapshot['data_snapshot_json'])) {
     const canvas = document.getElementById('signatureCanvas');
     if (canvas) {
         const ctx = canvas.getContext('2d');
+        const data = document.getElementById('signatureData');
+        const error = document.getElementById('signatureError');
         let drawing = false;
         canvas.style.touchAction = 'none';
 
@@ -287,6 +303,7 @@ if (!empty($snapshot['data_snapshot_json'])) {
 
         const startDraw = (e) => {
             if (e.cancelable) e.preventDefault();
+            if (!ctx) return;
             drawing = true;
             ctx.beginPath();
             ctx.moveTo(getX(e), getY(e));
@@ -303,6 +320,8 @@ if (!empty($snapshot['data_snapshot_json'])) {
             ctx.strokeStyle = '#111827';
             ctx.lineTo(getX(e), getY(e));
             ctx.stroke();
+            data.value = '';
+            error.textContent = '';
         };
         const getX = (e) => {
             const point = e.touches ? e.touches[0] : e;
@@ -325,12 +344,30 @@ if (!empty($snapshot['data_snapshot_json'])) {
         canvas.addEventListener('touchmove', draw, { passive: false });
 
         document.getElementById('clearSignatureBtn')?.addEventListener('click', () => {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawing = false;
+            ctx?.clearRect(0, 0, canvas.width, canvas.height);
+            data.value = '';
+            error.textContent = '';
         });
 
-        document.getElementById('signatureForm')?.addEventListener('submit', () => {
-            const dataUrl = canvas.toDataURL('image/png');
-            document.getElementById('signatureData').value = dataUrl;
+        document.getElementById('signatureForm').addEventListener('submit', (event) => {
+            data.value = '';
+            try {
+                const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+                const hasInk = pixels.some((alpha, i) => i % 4 === 3 && alpha > 0
+                    && Math.min(pixels[i - 3], pixels[i - 2], pixels[i - 1]) < 255);
+                const png = hasInk ? canvas.toDataURL('image/png') : '';
+                if (png.startsWith('data:image/png;base64,')) {
+                    data.value = png;
+                    error.textContent = '';
+                    return;
+                }
+                error.textContent = hasInk ? error.dataset.unreadable : error.dataset.required;
+            } catch {
+                error.textContent = error.dataset.unreadable;
+            }
+            event.preventDefault();
+            canvas.focus();
         });
     }
 </script>

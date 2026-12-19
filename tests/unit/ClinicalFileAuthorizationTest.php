@@ -1207,7 +1207,7 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
         ]);
         $htmlContent = "<!doctype html><html><body>Signed synthetic agreement #$contractId</body></html>";
         $signed = (new \App\Services\ContractSigningService())->sign($clinicId,$contractId,$patientId,'Synthetic',
-            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG5kAAAAASUVORK5CYII=',
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR4nGNgAAJBCfX/AAHiAVDDH9pGAAAAAElFTkSuQmCC',
             'staff',$user['id'],'127.0.0.1','Synthetic test',fn() => $htmlContent);
         $file = $signed['attachment'];
         $this->createdAttachments[] = $contractAttachmentId = (int)$file['id'];

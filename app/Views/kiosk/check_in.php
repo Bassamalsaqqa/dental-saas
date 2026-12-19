@@ -329,10 +329,10 @@ if ($value!==''): ?>
 <p>
 <?= esc(lang('Kiosk.signHint')) ?>
 </p>
-<label for="kioskSignatureCanvas">
+<label id="kioskSignatureLabel">
 <?= esc(lang('Kiosk.drawSignature')) ?>
 </label>
-<canvas id="kioskSignatureCanvas" height="160" style="touch-action:none;-ms-touch-action:none">
+<canvas id="kioskSignatureCanvas" aria-labelledby="kioskSignatureLabel" aria-describedby="signMessage" tabindex="-1" height="160" style="touch-action:none;-ms-touch-action:none">
 </canvas>
 <div class="kiosk-modal-actions">
 <button class="kiosk-button secondary" type="button" id="kioskClearSignature">
@@ -357,6 +357,7 @@ const kioskI18n = <?= json_encode([
     'unableSignPlanNow' => lang('Kiosk.unableSignPlanNow'),
     'planPrefix' => lang('Kiosk.planPrefix'),
     'required' => lang('Kiosk.msgSignatureRequired'),
+    'unreadable' => lang('Studio.crSignatureUnreadable'),
 ], JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?>;
 const kioskActionBar = document.getElementById('kioskActionBar');
 const kioskActionButtons = Array.from(document.querySelectorAll('[data-kiosk-action-btn]'));
@@ -544,7 +545,20 @@ const kioskSignatureCanvas = document.getElementById('kioskSignatureCanvas');
 const kioskSignatureData = document.getElementById('kioskSignatureData');
 const kioskClearSignature = document.getElementById('kioskClearSignature');
 
-let hasInk = false;
+const signMessage = document.getElementById('signMessage');
+const signatureContext = kioskSignatureCanvas?.getContext('2d');
+let drawing = false;
+const signatureChanged = () => {
+    kioskSignatureData.value = '';
+    if (signMessage.textContent === kioskI18n.required || signMessage.textContent === kioskI18n.unreadable) {
+        signMessage.textContent = '';
+    }
+};
+const clearSignature = () => {
+    drawing = false;
+    signatureContext?.clearRect(0, 0, kioskSignatureCanvas.width, kioskSignatureCanvas.height);
+    signatureChanged();
+};
 const openContractModal = (contract) => {
     if (!kioskModal) return;
     kioskContractId.value = contract.id;
@@ -603,15 +617,11 @@ const openContractModal = (contract) => {
         empty.appendChild(emptyCell);
         kioskItems.appendChild(empty);
     }
-    if (kioskSignatureCanvas) {
-        const ctx = kioskSignatureCanvas.getContext('2d');
-        ctx.clearRect(0, 0, kioskSignatureCanvas.width, kioskSignatureCanvas.height);
-    }
+    clearSignature();
+    signMessage.textContent = '';
     if (kioskSignerName) {
         kioskSignerName.value = contract.patient_name || '';
     }
-    kioskSignatureData.value = '';
-    hasInk = false;
     kioskModal.classList.remove('hidden');
 };
 
@@ -634,9 +644,8 @@ kioskModal?.addEventListener('click', (event) => {
     }
 });
 
-if (kioskSignatureCanvas) {
-    const ctx = kioskSignatureCanvas.getContext('2d');
-    let drawing = false;
+if (signatureContext) {
+    const ctx = signatureContext;
     kioskSignatureCanvas.style.touchAction = 'none';
     const getPos = (e) => {
         const rect = kioskSignatureCanvas.getBoundingClientRect();
@@ -664,7 +673,7 @@ if (kioskSignatureCanvas) {
         ctx.strokeStyle = '#111827';
         ctx.lineTo(pos.x, pos.y);
         ctx.stroke();
-        hasInk = true;
+        signatureChanged();
     };
     const end = (e) => {
         if (e && e.cancelable) e.preventDefault();
@@ -680,25 +689,32 @@ if (kioskSignatureCanvas) {
     kioskSignatureCanvas.addEventListener('touchend', end, { passive: false });
     kioskSignatureCanvas.addEventListener('touchcancel', end, { passive: false });
 
-    kioskClearSignature?.addEventListener('click', () => {
-        hasInk = false;
-        ctx.clearRect(0, 0, kioskSignatureCanvas.width, kioskSignatureCanvas.height);
-    });
+    kioskClearSignature?.addEventListener('click', clearSignature);
 }
 
 if (kioskForm) {
     kioskForm.addEventListener('submit', async (event) => {
         event.preventDefault();
-        const message = document.getElementById('signMessage');
-        if (!hasInk) {
-            message.textContent = kioskI18n.required;
+        const message = signMessage;
+        kioskSignatureData.value = '';
+        try {
+            const pixels = signatureContext.getImageData(0, 0, kioskSignatureCanvas.width, kioskSignatureCanvas.height).data;
+            const hasInk = pixels.some((alpha, i) => i % 4 === 3 && alpha > 0
+                && Math.min(pixels[i - 3], pixels[i - 2], pixels[i - 1]) < 255);
+            const png = hasInk ? kioskSignatureCanvas.toDataURL('image/png') : '';
+            if (!png.startsWith('data:image/png;base64,')) {
+                message.textContent = hasInk ? kioskI18n.unreadable : kioskI18n.required;
+                kioskSignatureCanvas.focus();
+                message.scrollIntoView({block: 'nearest'});
+                return;
+            }
+            kioskSignatureData.value = png;
+        } catch {
+            message.textContent = kioskI18n.unreadable;
             message.scrollIntoView({block: 'nearest'});
             return;
         }
         try {
-            if (kioskSignatureCanvas) {
-                kioskSignatureData.value = kioskSignatureCanvas.toDataURL('image/png');
-            }
             const formData = new FormData(kioskForm);
             const csrfName = kioskForm.dataset.csrfName || '';
             const csrfToken = kioskForm.dataset.csrfToken || '';
