@@ -2454,6 +2454,20 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(0, $this->db->table('provider_payout_payments')->where('clinic_id', $this->clinic)->countAllResults());
     }
 
+    private function staffFinanceTotals(int $doctor): array
+    {
+        $page = $this->withSession(session()->get())->withHeaders([])->get('/users/'.$doctor.'?tab=finance');
+        $page->assertOK();
+        $xpath = $this->htmlXPath((string) $page->getBody());
+        $totals = [];
+        foreach ($xpath->query('//section[@class="staff-provider-section"]//dl[@class="account-facts"]/div
+            | //div[@class="staff-provider-totals"]/div') as $pair) {
+            $label = $xpath->evaluate('normalize-space(dt | span)', $pair);
+            $totals[$label] = $xpath->evaluate('normalize-space(dd | strong)', $pair);
+        }
+        return $totals;
+    }
+
     public function testProviderCutsPaymentAndHistoryUseRegisteredWriters(): void
     {
         [$finance, $payouts] = $this->siblingPayouts();
@@ -2515,6 +2529,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $providerStatements->assertOK();
         self::assertStringContainsString(lang('Finance.providerStatementScope'), (string) $providerStatements->getBody());
         self::assertStringContainsString('/finance/payouts', (string) $providerStatements->getBody());
+
+        $permission = $this->db->table('permissions')->where(['module'=>'users','action'=>'view'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        $this->login();
+        $staff = $this->staffFinanceTotals($this->providers[0]);
+        self::assertSame([
+            lang('Finance.providerShare')=>'200.00 ILS', lang('Finance.paidToProvider')=>'200.00 ILS',
+            lang('Finance.providerPayable')=>'0.00 ILS', lang('Finance.providerPayoutCount')=>'1',
+        ], $staff, 'The unpaid 100 ILS guest allocation must stay off the staff account.');
     }
 
     public function testRecordingBillWithoutPaymentDetailsKeepsItOpen(): void
@@ -2633,15 +2656,23 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($filtered['events'], \App\Services\FinanceCashReadService::filterEvents($filtered['events'], '', 'out'));
         self::assertSame([], \App\Services\FinanceCashReadService::filterEvents($filtered['events'], '', 'in'));
         self::assertSame([$usd], array_keys($filtered['current_settlements']));
-        $csv = $this->statementCsv('kind=provider&account='.$this->providers[0].'&currency=USD');
+        $query = 'kind=provider&account='.$this->providers[0];
+        $csv = $this->statementCsv($query.'&currency=USD');
         self::assertSame(['USD', '0.00', '15.00', '15.00'], $csv[2]);
         self::assertSame(lang('Finance.historicalBalanceUnavailable'), $csv[8][3]);
         self::assertSame(['5.00', 'USD'], array_slice($csv[8], 5));
+        [, , $dated] = $this->assertStatementFormats($query.'&currency=USD&start_date=2026-12-01&end_date=2026-12-05',
+            ['USD', '20.00', '-5.00', '15.00']);
+        self::assertSame(['2026-12-01', '2026-12-05', 'USD'], array_slice($dated[0], 2));
+        self::assertCount(9, $dated);
+        self::assertSame($csv[8], $dated[8]);
         $db->table('provider_payouts')->where('id', $usd)->update(['currency' => 'U S']);
         $unknown = $read->statement(...$args, page: 1, currency: 'UNKNOWN');
         self::assertNull($unknown['totals']['UNKNOWN']['closing']);
         self::assertSame('UNKNOWN', $unknown['events'][0]['currency']);
-
+        $unavailable = lang('Finance.historicalBalanceUnavailable');
+        $this->assertStatementFormats($query.'&currency=UNKNOWN',
+            [lang('Finance.providerCurrencyUnknown'), $unavailable, $unavailable, $unavailable]);
     }
 
     public function testSupplierDirectoryAndDetailUseTheSamePostedBalancesAsStatements(): void
@@ -2767,7 +2798,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     {
         $db = $this->db;
         $permission = $db->table('permissions')->where(['module'=>'finance', 'action'=>'export'])->get()->getRow('id');
-        $db->table('role_permissions')->insert(['role_id'=>$this->role, 'permission_id'=>$permission, 'granted'=>1]);
+        $grant = ['role_id'=>$this->role, 'permission_id'=>$permission, 'granted'=>1];
+        if (!$db->table('role_permissions')->where($grant)->countAllResults()) {
+            $db->table('role_permissions')->insert($grant);
+        }
         $db->table('plans')->where('id', $this->plan)->update(['features_json'=>'{"exports":{"enabled":true}}']);
         $this->login();
         $download = $this->withSession(session()->get())->get('/finance/statements/export?'.$query);
@@ -2789,6 +2823,29 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
         fclose($file);
         return $csv;
+    }
+
+    private function htmlXPath(string $html): \DOMXPath
+    {
+        $dom = new \DOMDocument();
+        $dom->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+        return new \DOMXPath($dom);
+    }
+
+    private function assertStatementFormats(string $query, array $expected): array
+    {
+        $csv = $this->statementCsv($query);
+        self::assertSame(str_replace(',', '', $expected), $csv[2]);
+        $html = [];
+        foreach (['', '/print'] as $suffix) {
+            $result = $this->withSession(session()->get())->get('/finance/statements'.$suffix.'?'.$query);
+            $result->assertStatus(200);
+            $html[$suffix] = $this->statementBody($result);
+            $xpath = $this->htmlXPath($html[$suffix]);
+            $cells = $xpath->query('//table[caption="'.lang('Finance.statementTotals').'"]/tbody/tr/*');
+            self::assertSame($expected, array_map(static fn($cell) => trim($cell->textContent), iterator_to_array($cells)), $suffix ?: 'screen');
+        }
+        return [$html[''], $html['/print'], $csv];
     }
 
     public function testStatementPagesAndBatchesRetainFullScope(): void
@@ -2865,15 +2922,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($full['rows'], $export['rows']);
         self::assertSame($full['events'], $export['events']);
 
-        $print = $this->withSession(session()->get())->get('/finance/statements/print?kind=supplier&account='.$supplier.'&page=2&event_page=3');
-        $html = $this->statementBody($print);
-        self::assertStringContainsString('3,514.00', $html);
+        [$screen, $html, $csv] = $this->assertStatementFormats('kind=supplier&account='.$supplier.'&page=2&event_page=3',
+            ['ILS', '0.00', '3,514.00', '3,514.00']);
+        preg_match_all('~=ST[a-f0-9]{12}(?: / EXP-\d+)?~', $screen, $references);
+        self::assertSame([...array_slice(array_column($full['rows'], 'reference'), 100, 100),
+            ...array_slice(array_column($full['events'], 'reference'), 200, 100)], $references[0]);
         preg_match_all('~=ST[a-f0-9]{12}(?: / EXP-\d+)?~', $html, $references);
         self::assertSame([...array_column($full['rows'], 'reference'), ...array_column($full['events'], 'reference')], $references[0]);
 
-        $csv = $this->statementCsv('kind=supplier&account='.$supplier.'&page=2&event_page=3');
         self::assertCount(1011, $csv);
-        self::assertSame(['ILS', '0.00', '3514.00', '3514.00'], $csv[2]);
         foreach ($full['rows'] as $index => $row) {
             self::assertSame(["'" . $row['reference'], '2026-11-01', 'ILS', '0.00', '7.00', '7.00'], $csv[5 + $index]);
         }
@@ -2951,8 +3008,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         ]);
         $changed = $first->statement($this->clinic, 'supplier', $supplier, '2026-11-01', '2026-11-30', 'ILS');
         self::assertSame(['opening'=>null,'movement'=>null,'closing'=>null], $changed['totals']['ILS']);
-        $print = $this->withSession(session()->get())->get('/finance/statements/print'.$path);
-        self::assertStringContainsString(lang('Finance.historicalBalanceUnavailable'), $this->statementBody($print));
+        $unavailable = lang('Finance.historicalBalanceUnavailable');
+        $this->assertStatementFormats(ltrim($path, '?'), ['ILS', $unavailable, $unavailable, $unavailable]);
         $deleted = $base;
         $deleted['id'] = 999999;
         $db->table('activity_logs')->insert([
@@ -5124,9 +5181,27 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'receive_stock','usage_consume','usage_consume'],array_column($moves,'movement_type'));
         self::assertSame([5,1,-2,4,-1,2,-1,-2],array_map('intval',array_column($moves,'quantity_change')));
         self::assertSame($before['inventory_stock_movements'],array_slice($moves,0,6));
+        $balances = [$first=>0, $item=>0];
+        foreach ($moves as $move) {
+            $id = (int) $move['inventory_id'];
+            self::assertArrayHasKey($id, $balances);
+            self::assertSame($balances[$id], (int) $move['quantity_before']);
+            $balances[$id] += (int) $move['quantity_change'];
+            self::assertSame($balances[$id], (int) $move['quantity_after']);
+        }
+        self::assertSame(array_map('intval', array_column($after['inventory'], 'quantity', 'id')), $balances);
         $usage = (int)$after['inventory_usage'][0]['id'];
         self::assertSame([$item,$item,$item,$first,$first,$item,$usage,$usage],array_map('intval',array_column($moves,'reference_id')));
         self::assertSame([], $after['finances']);
+
+        // A shortage on the second item must also leave the first withdrawal unapplied.
+        $lots = $batches();
+        $failed = $this->postFinance('/inventory/record-usage', ['usage_date'=>date('Y-m-d'),
+            'items'=>[['item_id'=>$first, 'quantity'=>1], ['item_id'=>$item, 'quantity'=>5]]]);
+        $failed->assertRedirect();
+        $failed->assertSessionHas('error', 'Insufficient stock for Edited.');
+        self::assertSame(0, $this->db->transDepth);
+        self::assertSame([$after, $lots], [$snapshot(), $batches()]);
     }
 
     public function testStockCostsAndUnconfirmedCommit(): void
@@ -5583,6 +5658,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame(250.0,(float) $salary[0]['paid']);
             self::assertSame(550.0,(float) $salary[0]['outstanding']);
             self::assertSame('ILS', $salary[0]['currency']);
+            $staff = $this->staffFinanceTotals($doctor);
+            self::assertSame([
+                lang('DoctorScheduleSettings.paid', [], $locale)=>'250.00 ILS',
+                lang('DoctorScheduleSettings.outstanding', [], $locale)=>'550.00 ILS',
+                lang('Finance.providerShare', [], $locale)=>'20.00 ILS',
+                lang('Finance.paidToProvider', [], $locale)=>'20.00 ILS',
+                lang('Finance.providerPayable', [], $locale)=>'0.00 ILS',
+                lang('Finance.providerPayoutCount', [], $locale)=>'1',
+            ], $staff);
             $read = new \App\Services\FinanceStatementReadService($db);
             $today = date('Y-m-d');
             $statement = $read->statement($clinic, 'employee', (int) $employee, $today, $today, 'ILS', page: 1);

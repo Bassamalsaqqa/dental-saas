@@ -304,9 +304,25 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                 'testUndatedExpenseIsUnknownAcrossWindowsUntilDatedOrSuperseded',
                 'testCashConsumersUseDatedLegacyReceiptsRefundVoidAndExcludeNoncashAndTransfers',
                 'testReceivableUsesDatedRefundVoidAndCreditEvidence',
+                'testStatementPagesAndBatchesRetainFullScope',
+                'testStatementsShareUnpaginatedDatedPositionsAndCurrencyEvidence',
+                'testHistoricalBalancesAgainstIndependentExpectedDocumentsAndEvents',
+                'testEmployeeSelectionIsExplicitAndSurvivesDeactivation',
+                'testSalaryInitialStatesPersistWithDatedReceipts with data set "(?:unpaid|paid)"',
+                'testStatementHeadingAndEligibilityShareAccountSnapshot',
+                'testSalaryStatementSelectionSurvivesModalRefreshButCannotPayRenamedBill',
+                'testTreasuryAndOwnerTotalsAtDatedCutoffs',
+                'testFinanceViewOnlyOverviewWithReportsDisabledKeepsOtherAuthoritiesDenied',
+                'testDetailedFinanceReportPermissionDoesNotOverrideDisabledPlan',
+                'testPreferenceChangeDoesNotRelabelRecordedBookingCurrency',
+                'testStandaloneUsageAuditFailureRollsBackAllEvidence',
+                'testMovementContractsAndTransactionOwnership',
+                'testStockCostsAndUnconfirmedCommit',
             )
             command[command.index('--filter') + 1] = '/::(?:' + '|'.join(cases) + ')$/'
         command[-1] = 'tests/unit/FinanceSalaryWorkflowHttpTest.php'
+        if sys.argv[1:] == ['--finance-boundary']:
+            command.append('tests/unit/ClinicTreasuryReconciliationTest.php')
         command.insert(2, '--fail-on-empty-test-suite')
     elif sys.argv[1:] == ['--whatsapp']:
         env['OFFLINE_WHATSAPP'] = '1'
