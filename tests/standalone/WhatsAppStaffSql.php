@@ -51,12 +51,11 @@ foreach (['WhatsAppCallQuota', 'WhatsAppOptOutText', 'WhatsAppStaffText', 'Whats
 
 $number = '009876';
 $now = new DateTimeImmutable('2026-12-18T19:00:00Z');
-$make = static function (Connection $connection, int $elapsed = 0, ?Closure $clock = null) use ($number, $now): WhatsAppStaffAssistant {
+$make = static function (Connection $connection, int $elapsed = 0, ?Closure $clock = null) use ($now): WhatsAppStaffAssistant {
     $now = $now->modify("+$elapsed seconds");
     return new WhatsAppStaffAssistant(new WhatsAppStaffStore($connection), new App\Services\PermissionService(),
         new App\Models\RoleModel(), new App\Services\PlanGuard(), str_repeat('k', 32),
         fn () => ['verified' => true, 'actor' => 42, 'clinic' => 7],
-        fn () => ['signed' => true, 'clinic' => 7, 'sender' => $number, 'staffOnly' => true],
         fn ($clinic, $digest) => [['actor' => 42, 'clinic' => 7, 'sender_digest' => $digest,
             'clinicNow' => $now, 'patientMatches' => 0, 'uniqueStaff' => true, 'clinicSelected' => true,
             'activeMember' => true, 'entitled' => true, 'enabled' => true, 'canReceive' => true]],
@@ -80,6 +79,20 @@ if (($argv[3] ?? '') === '--quota') {
 if (($argv[3] ?? '') === '--claim') {
     echo $db->connID->thread_id, PHP_EOL;
     echo $make($db)->claim(8) === null ? 'busy' : 'claimed';
+    exit;
+}
+if (($argv[3] ?? '') === 'restarted') {
+    $after = $make($db, 30);
+    check($db->query("SELECT state FROM whatsapp_staff_links WHERE clinic_id = 7")->getRow('state') === 'suppressed'
+        && $after->begin($number) === null, 'suppression survives server restart');
+    $command = $db->query('SELECT status, notification_id FROM whatsapp_staff_commands WHERE event_id = 8')->getRowArray();
+    check($command['status'] === 'completed' && (int) $command['notification_id'] === 88
+        && $after->claim(8) === null, 'completed delivery cannot be reclaimed');
+    check($db->query('SELECT status FROM whatsapp_staff_commands WHERE event_id = 5')->getRow('status') === 'cancelled'
+        && $after->claim(5) === null, 'withdrawn job stays cancelled');
+    check($db->query('SELECT id FROM whatsapp_provider_calls WHERE clinic_id = 7 AND patient_id = 42')->getNumRows() === 3,
+        'admission records survive server restart');
+    echo "Suppression, completed and cancelled jobs and admission records survived server restart.\n";
     exit;
 }
 check(Preflight::verifyOwnershipForReset($db)['allowed'] && !$db->listTables(), 'fresh synthetic database');
@@ -138,31 +151,35 @@ try {
 }
 check($db->transDepth === 0 && !$db->query('SELECT id FROM whatsapp_delivery_events')->getNumRows(), 'rollback');
 
-$record = static function (int $event, string $body, string $id) use ($peer, $number) {
-    $payload = json_encode(['message' => ['from' => $number, 'id' => $id, 'type' => 'text',
+$payloads = [];
+$inbound = static function (WhatsAppStaffAssistant $worker, int $event) use (&$payloads, $number) {
+    return $worker->inbound($event, 7, $number, false, $payloads[$event]);
+};
+$record = static function (int $event, string $body, string $id) use ($peer, $number, &$payloads) {
+    $payload = json_encode($payloads[$event] = ['message' => ['from' => $number, 'id' => $id, 'type' => 'text',
         'text' => ['body' => $body]]], JSON_THROW_ON_ERROR);
     $peer->query('INSERT INTO whatsapp_delivery_events VALUES (?, ?, ?, ?)', [$event, $id, 'message:text', $payload]);
 };
 $worker = $make($peer);
 $record(1, $make($db)->begin($number), 'proof');
 $db->close();
-check($worker->inbound(1) === 'linked', 'persistent proof');
+check($inbound($worker, 1) === 'linked', 'persistent proof');
 $record(2, 'help', 'first');
 $record(3, 'help', 'first');
-check($worker->inbound(2) === 'queued', 'enqueue');
+check($inbound($worker, 2) === 'queued', 'enqueue');
 $fresh = $make($connect());
-check($fresh->inbound(2) === 'silent' && $fresh->inbound(3) === 'silent', 'event and message replay');
+check($inbound($fresh, 2) === 'silent' && $inbound($fresh, 3) === 'silent', 'event and message replay');
 $token = $fresh->claim(2);
 check($token !== null && !$worker->claim(2), 'exclusive claim');
 check($worker->disconnect($number) && !$fresh->disconnect($number), 'revocation');
 $record(4, $fresh->begin($number), 'relink');
-check($worker->inbound(4) === 'linked', 'new binding');
+check($inbound($worker, 4) === 'linked', 'new binding');
 $never = fn () => throw new LogicException('unexpected handoff');
 check($fresh->process(2, $token, $never) === 'cancelled', 'old revision fenced');
 foreach ([10 => null, 11 => ['status' => 'blocked'], 12 => ['status' => 'queued'],
     13 => ['notification_id' => 4294967296], 14 => ['notification_id' => 4294967295]] as $event => $evidence) {
     $record($event, 'help', "handoff-$event");
-    check($worker->inbound($event) === 'queued', 'handoff input');
+    check($inbound($worker, $event) === 'queued', 'handoff input');
     $result = $worker->process($event, $worker->claim($event), function ($job) use ($peer, $event, $evidence) {
         $peer->query('INSERT INTO whatsapp_delivery_events (id) VALUES (?)', [100 + $event]);
         if ($event < 13) return $evidence;
@@ -177,7 +194,7 @@ foreach ([10 => null, 11 => ['status' => 'blocked'], 12 => ['status' => 'queued'
 $tick = $now;
 $slow = $make($peer, 0, static function () use (&$tick) { return $tick; });
 $record(15, 'help', 'lease-expiry');
-check($slow->inbound(15) === 'queued', 'lease fixture');
+check($inbound($slow, 15) === 'queued', 'lease fixture');
 $result = $slow->process(15, $slow->claim(15), function ($job) use ($peer, &$tick) {
     $peer->query('INSERT INTO whatsapp_delivery_events (id) VALUES (115)');
     $tick = $tick->modify('+10 seconds');
@@ -189,7 +206,7 @@ check($result === 'stale' && !$peer->query('SELECT id FROM whatsapp_delivery_eve
 check($slow->claim(15) !== null, 'expired work can be reclaimed');
 // Hold the row until both independent PHP workers are waiting in InnoDB.
 $record(8, 'help', 'contended');
-check($worker->inbound(8) === 'queued', 'contended command');
+check($inbound($worker, 8) === 'queued', 'contended command');
 $compete = static function (string $mode, string $lock) use ($peer, $socket, $root, $argv): array {
     check($peer->transBegin(), 'block workers');
     check($peer->query($lock)->getNumRows() === 1, 'locked one row');
@@ -242,13 +259,13 @@ check($recovery->process(8, $replacement, static fn ($job) => [
 ]) === 'completed', 'replacement handoff');
 check($make($connect(), 21)->claim(8) === null, 'completed job stays terminal');
 $record(5, 'help', 'second');
-check($worker->inbound(5) === 'queued', 'post-relink command');
+check($inbound($worker, 5) === 'queued', 'post-relink command');
 $token = $fresh->claim(5);
 $record(6, 'توقف', 'stop');
-check($worker->inbound(6) === 'opt_out' && $fresh->process(5, $token, $never) === 'cancelled', 'suppression');
+check($inbound($worker, 6) === 'opt_out' && $fresh->process(5, $token, $never) === 'cancelled', 'suppression');
 $record(7, 'help', 'third');
 $restart = $make($connect());
-check(!$restart->begin($number) && $restart->inbound(7) === 'silent', 'durable suppression');
+check(!$restart->begin($number) && $inbound($restart, 7) === 'silent', 'durable suppression');
 $db = $connect();
 $quota = new WhatsAppCallQuota();
 $db->query('INSERT INTO whatsapp_tenant_policies VALUES (7, 0, 20, 50, 1000, 3, NULL),

@@ -12,6 +12,7 @@ use App\Models\PlatformSecretModel;
 use App\Models\WhatsAppDeliveryEventModel;
 use App\Models\WhatsAppOptoutModel;
 use App\Services\WhatsAppClient;
+use App\Services\WhatsAppStaffStore;
 
 class WhatsAppWebhook extends BaseController
 {
@@ -25,8 +26,14 @@ class WhatsAppWebhook extends BaseController
     protected WhatsAppOptoutModel $optoutModel;
     protected ClinicNotificationChannelModel $channelModel;
 
-    public function __construct()
-    {
+    /** Only an isolated CLI harness can attach the staff candidate. */
+    public function __construct(
+        private readonly ?\Closure $staffInbound = null,
+        private readonly ?WhatsAppStaffStore $staffStore = null,
+    ) {
+        if (($staffInbound === null) !== ($staffStore === null) || ($staffInbound !== null && PHP_SAPI !== 'cli')) {
+            throw new \LogicException('Staff routing is offline only');
+        }
         $this->platformSecretModel = new PlatformSecretModel();
         $this->eventModel = new WhatsAppDeliveryEventModel();
         $this->attemptModel = new NotificationAttemptModel();
@@ -115,12 +122,26 @@ class WhatsAppWebhook extends BaseController
             'errors' => 0,
         ];
 
+        $journalFailed = false;
         foreach ($this->extractEvents($payload) as $event) {
+            // In the isolated harness, a failed command must be retryable with
+            // a fresh signature. Keep patient withdrawals independent of staff.
+            $atomic = $this->staffStore !== null && $event['event_type'] === 'message:text'
+                && !WhatsAppOptOutText::matches($event['payload']['message']['text']['body'] ?? null);
             try {
-                $inserted = $this->journalEvent($event);
+                $inserted = $atomic ? $this->staffStore->accept(
+                    $this->eventModel->db,
+                    fn() => $this->journalEvent($event),
+                    function () use ($event, &$summary) { $this->processEvent($event, $summary); }
+                ) : $this->journalEvent($event);
             } catch (\Throwable) {
                 log_message('error', 'WHATSAPP_WEBHOOK_JOURNAL_FAILED');
-                return $this->response->setStatusCode(503)->setJSON(['error' => 'WEBHOOK_JOURNAL_UNAVAILABLE']);
+                $journalFailed = true;
+                if ($this->staffStore === null) {
+                    break;
+                }
+                // Later patient messages may identify the sender of a following STOP.
+                continue;
             }
             if (!$inserted) {
                 $summary['duplicates']++;
@@ -129,7 +150,9 @@ class WhatsAppWebhook extends BaseController
             $summary['journaled']++;
 
             try {
-                $this->processEvent($event, $summary);
+                if (!$atomic) {
+                    $this->processEvent($event, $summary);
+                }
                 $summary['processed']++;
             } catch (\Throwable $e) {
                 $summary['errors']++;
@@ -137,6 +160,9 @@ class WhatsAppWebhook extends BaseController
             }
         }
 
+        if ($journalFailed) {
+            return $this->response->setStatusCode(503)->setJSON(['error' => 'WEBHOOK_JOURNAL_UNAVAILABLE']);
+        }
         return $this->response->setStatusCode(200)->setJSON([
             'success' => true,
             'summary' => $summary,
@@ -282,11 +308,14 @@ class WhatsAppWebhook extends BaseController
             }
         }
 
-        $this->eventModel
+        $processed = $this->eventModel
             ->where('provider_event_id', (string) $event['provider_event_id'])
             ->where('event_type', (string) $event['event_type'])
             ->set('processed_at', 'NOW()', false)
             ->update();
+        if ($this->staffStore !== null && $processed === false) {
+            throw new \RuntimeException('Staff journal completion failed');
+        }
     }
 
     private function processStatusEvent(array $event): bool
@@ -481,8 +510,21 @@ class WhatsAppWebhook extends BaseController
         }
 
         $identity = $this->extractIdentitySnapshot($event['payload']);
-        $patientRow = $this->upsertPatientIdentityFromWebhookPayload($clinicId, $identity);
+        $patientRow = $this->upsertPatientIdentityFromWebhookPayload($clinicId, $identity, $patientMatched);
+        $withdrawn = $this->recordPatientWithdrawal($event, $clinicId, $identity, $patientRow, $textBody);
 
+        // Only reached for a fresh, signature-verified event. An ambiguous match
+        // vetoes staff access just as a unique patient does. Keep STOP independent.
+        if ($this->staffInbound !== null && ($event['event_type'] ?? null) === 'message:text'
+            && $patientMatched !== null && $identity['wa_number'] !== null) {
+            ($this->staffInbound)((int) $this->eventModel->getInsertID(), $clinicId,
+                $identity['wa_number'], $patientMatched, $event['payload']);
+        }
+        return $withdrawn;
+    }
+
+    private function recordPatientWithdrawal(array $event, int $clinicId, array $identity, ?array $patientRow, mixed $textBody): bool
+    {
         if (!in_array($event['event_type'] ?? 'message:inbound', WhatsAppOptOutText::EVENT_TYPES, true)
             || !WhatsAppOptOutText::matches($textBody)) {
             return false;
@@ -619,7 +661,7 @@ class WhatsAppWebhook extends BaseController
     }
 
     // All supplied identifiers must resolve to at most one clinic row before any write.
-    private function uniqueWebhookPatient(int $clinicId, string $number, array $subjects, array $parents): ?array
+    private function uniqueWebhookPatient(int $clinicId, string $number, array $subjects, array $parents, ?bool &$patientMatched = null): ?array
     {
         $keys = array_filter([
             'wa_number' => $number === '' ? [] : [$number, '+' . $number],
@@ -635,17 +677,18 @@ class WhatsAppWebhook extends BaseController
             $builder->orWhereIn($column, $values);
         }
         $matches = $builder->groupEnd()->findAll(2);
+        $patientMatched = $matches !== [];
         return count($matches) === 1 ? $matches[0] : null;
     }
 
-    private function upsertPatientIdentityFromWebhookPayload(int $clinicId, array $identity): ?array
+    private function upsertPatientIdentityFromWebhookPayload(int $clinicId, array $identity, ?bool &$patientMatched = null): ?array
     {
         $waNumber = trim((string) ($identity['wa_number'] ?? ''));
         $bsuid = trim((string) ($identity['bsuid'] ?? ''));
         $parentBsuid = trim((string) ($identity['parent_bsuid'] ?? ''));
         $username = trim((string) ($identity['username'] ?? ''));
 
-        $row = $this->uniqueWebhookPatient($clinicId, $waNumber, [$bsuid], [$parentBsuid]);
+        $row = $this->uniqueWebhookPatient($clinicId, $waNumber, [$bsuid], [$parentBsuid], $patientMatched);
         if (!$row) {
             return null;
         }
