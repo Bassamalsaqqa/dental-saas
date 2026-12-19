@@ -1,5 +1,7 @@
 <?php
 return [
+    'phoneAlreadyUsed' => 'This phone number is already on a patient file. Search for the patient first.',
+    'sharedPhoneConfirmation' => 'This is a different patient who shares the number.',
     'dashboardChartUnavailable' => 'Chart data is unavailable.',
     'dashboardChartRetry' => 'Try loading the dashboard again.',
     'activateAccount' => 'Activate account',
@@ -26,7 +28,7 @@ return [
     'noticeKioskSaved' => 'Kiosk settings updated successfully.',
     'noticePasswordSaved' => 'Password updated successfully!',
     'noticePatientAdded' => 'Patient has been added successfully!',
-    'noticePatientAddedNoBooking' => 'Patient has been added successfully! Appointment booking was skipped because you do not have appointment create permission.',
+    'noticePatientAddedNoBooking' => 'Patient saved. No appointment was booked. Ask a colleague with booking access to schedule it.',
     'noticePatientAddedBook' => 'Patient has been added successfully! Continue by booking an appointment.',
     'noticePatientDeleted' => 'Patient has been deleted successfully!',
     'noticePatientUpdated' => 'Patient information has been updated successfully!',

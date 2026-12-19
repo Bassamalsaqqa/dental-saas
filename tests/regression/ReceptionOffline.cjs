@@ -343,13 +343,32 @@ async function check(browser,locale,width) {
     await save.press('Enter');
     await page.waitForSelector('#intake-feedback a[href="#phone"]');
     assert.deepEqual(await draft(),{...before,csrf_test_name:'retry'});
+    const shared = page.locator('#confirm_shared_phone');
+    assert(!await shared.isVisible());
+    response={json:{success:false,errors:{confirm_shared_phone:'Shared number'}}};
+    await save.press('Enter');
+    const warning = page.locator('#intake-feedback a[href="#confirm_shared_phone"]');
+    await warning.press('Enter');
+    await focus('#confirm_shared_phone');
+    await shared.press('Space');
+    assert.equal(await shared.evaluate(c=>new FormData(c.form).get(c.name)), '0590000000');
+    await page.fill('#phone','0590000001');
+    assert(!await shared.isVisible() && !await shared.isChecked());
+    assert.equal(await warning.count(),0);
+    assert(await page.isHidden('#intake-feedback'));
+    assert.equal(await shared.getAttribute('aria-invalid'),null);
+    assert.equal(await shared.getAttribute('aria-describedby'),null);
+    await save.press('Enter');
+    await warning.press('Enter');
+    await shared.press('Space');
+    assert.equal(await shared.evaluate(c=>new FormData(c.form).get(c.name)), '0590000001');
     response={json:{success:true,patient_id:9017,csrf_token:'rotated'}};
     await save.press('Enter');
     await page.waitForSelector('[data-booking-confirmation]:visible');
     await focus('[data-booking-patient]');
     assert.deepEqual(await draft(),{...before,patient_id:'9017',csrf_test_name:'rotated'});
     assert.equal(await page.inputValue('#patientSelect-search'),'Demo New · #9017');
-    assert.equal(posts,count+2);
+    assert.equal(posts,count+4);
     assert.equal(page.url(),origin+'/');
     assert.equal(await add.getAttribute('aria-describedby'),'booking-confirmation');
     if (width === 390) {
@@ -364,7 +383,7 @@ async function check(browser,locale,width) {
         await save.evaluate(button=>button.form.requestSubmit());
         assert(await save.isDisabled());
         assert.deepEqual(await draft(),confirmed);
-        assert.equal(posts,count+3);
+        assert.equal(posts,count+5);
     }
     for(const [access,back,action] of [['denied','','save_only'],['allowed','','save_only'],['allowed','appointment/create','save_and_book']]){
         await load(registration(locale,'fullshell','allowed','allowed',access,back));
@@ -402,6 +421,13 @@ async function check(browser,locale,width) {
     await load(registration(locale,'fullshell','allowed','allowed','allowed','','errors'));
     assert.equal(await page.getAttribute('#optionalEnabled','aria-expanded'),'false');
     const summary = page.locator('[aria-labelledby=form-error-title]');
+    const duplicate = summary.locator('a[href="#confirm_shared_phone"]');
+    await duplicate.press('Enter');
+    await focus('#confirm_shared_phone');
+    await page.fill('#phone','0590000002');
+    assert.equal(await duplicate.count(),0);
+    assert.equal(await page.getAttribute('#confirm_shared_phone','aria-invalid'),null);
+    assert.equal(await page.getAttribute('#confirm_shared_phone','aria-describedby'),null);
     await summary.locator('a[href="#email"]').press('Enter');
     await focus('#email');
     assert.equal(await page.getAttribute('#optionalEnabled','aria-expanded'),'true');

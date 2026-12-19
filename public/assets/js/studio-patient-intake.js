@@ -142,6 +142,24 @@ window.initPatientCreateForms = function (root) {
     });
     syncOptionalState();
 
+    const confirmation = patientForm.querySelector('[name="confirm_shared_phone"]');
+    if (confirmation) {
+        const clearSharedPhone = () => {
+            const summary = patientForm.querySelector('[data-create-feedback]') ||
+                patientForm.previousElementSibling?.closest('[aria-labelledby="form-error-title"]');
+            const warning = summary?.querySelector('a[href="#confirm_shared_phone"]');
+            if (warning) {
+                warning.closest('li').remove();
+                if (!summary.querySelector('li')) summary.hidden = true;
+                confirmation.removeAttribute('aria-invalid');
+                confirmation.removeAttribute('aria-describedby');
+            }
+            confirmation.checked = false;
+            confirmation.closest('[data-shared-phone]').hidden = true;
+        };
+        phoneInput.addEventListener('input', clearSharedPhone);
+        patientForm.addEventListener('reset', clearSharedPhone);
+    }
     if (phoneInput) {
         phoneInput.addEventListener('input', function () { validatePhoneField(false); });
         phoneInput.addEventListener('blur', function () { validatePhoneField(false); });

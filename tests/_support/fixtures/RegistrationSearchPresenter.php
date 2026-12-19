@@ -201,7 +201,7 @@ if ($mode === 'inventory') {
 if ($mode === 'fullshell') {
     // Renders the real full patient/create view extending layouts/studio
     echo view('patient/create', [
-        'errors' => ($argv[7] ?? '') === 'errors' ? ['email'=>'Check email', 'alert_diabetes'=>'Check switch'] : [],
+        'errors' => ($argv[7] ?? '') === 'errors' ? ['email'=>'Check email', 'alert_diabetes'=>'Check switch', 'confirm_shared_phone'=>lang('Studio.phoneAlreadyUsed')] : [],
         'return_to' => $argv[6] ?? null,
         'locale' => $locale,
         'title' => lang('UI.patientCreateTitle'),

@@ -200,6 +200,94 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
 
         $afterCount = $this->db->table('patients')->where('clinic_id', $clinicId)->countAllResults();
         $this->assertSame($beforeCount + 1, $afterCount, 'Exactly 1 patient row must be created');
+
+        // A rejected second step must preserve the original registration and its booking draft.
+        $this->withLoggedInSession($user, ['active_clinic_id' => $clinicId, 'logged_in' => true]);
+        $draft = [
+            'patient_id' => (string) $created['id'], 'appointment_date' => date('Y-m-d', strtotime('+1 day')),
+            'appointment_time' => '10:00', 'duration' => '30', 'appointment_type' => 'consultation',
+            'provider_user_id' => (string) $user['id'], 'room_id' => '',
+            'source_modal' => 'appointment_quick_create', 'return_to' => 'appointment',
+        ];
+        $rejected = $this->postWithCsrf('/appointment/store', $draft);
+        $rejected->assertStatus(302);
+        $rejected->assertSessionHas('error', lang('UI.validationReviewHighlightedFields'));
+        $this->assertSame(['room_id'], array_keys(session('errors')));
+        foreach ($draft as $field => $value) {
+            $this->assertSame($value, old($field, null, false), $field);
+        }
+        $this->assertSame(0, $this->db->table('appointments')->where('clinic_id', $clinicId)
+            ->where('patient_id', $created['id'])->countAllResults());
+        $this->assertSame(1, $this->db->table('patients')->where('clinic_id', $clinicId)
+            ->where('id', $created['id'])->where('email', $validPayload['email'])->countAllResults());
+    }
+
+    public function testSharedPhoneNeedsReviewOnlyForAuthorizedIntake(): void
+    {
+        [$user, $clinicId, $role] = $this->createTenantFixture();
+        $phone = '0598' . random_int(100000, 999999);
+        $submit = function (string $name, string $confirmation = '') use ($user, $clinicId, $phone) {
+            $this->withLoggedInSession($user, ['active_clinic_id' => $clinicId, 'logged_in' => true]);
+            return $this->postWithCsrf('/patient/store', [
+                'first_name' => $name, 'last_name' => 'Family', 'phone' => $phone,
+                'date_of_birth' => '1990-05-15', 'gender' => 'female',
+                'review_phone' => '1', 'confirm_shared_phone' => $confirmation,
+            ]);
+        };
+        $count = fn () => $this->db->table('patients')->where('clinic_id', $clinicId)
+            ->where('phone', $phone)->countAllResults();
+        $submit('First')->assertSessionHas('success');
+        $foreign = $this->createClinic('active');
+        $this->assertFalse((new \App\Models\PatientModel())->activePhoneInClinic($foreign, $phone));
+        $submit('Second')->assertSessionHas('errors');
+        $this->assertSame(['confirm_shared_phone' => lang('Studio.phoneAlreadyUsed')], session('errors'));
+        $this->assertSame('Second', old('first_name'));
+        $submit('Second', '0590000000')->assertSessionHas('errors');
+        $this->assertSame(1, $count());
+        $submit('Second', $phone)->assertSessionHas('success');
+        $this->assertSame(2, $count());
+        $this->db->table('role_permissions')->where('role_id', $role)
+            ->where('permission_id', $this->permissionId('patients', 'view'))->delete();
+        $this->assertSame(1, $this->db->affectedRows());
+        $submit('Third')->assertSessionHas('success');
+        $this->assertSame(3, $count());
+    }
+
+    public function testBookingPermissionLossAfterIntake(): void
+    {
+        $this->assertIntakeAfterPermissionLoss(true);
+    }
+
+    public function testCreateOnlyIntakeAfterPermissionLoss(): void
+    {
+        $this->assertIntakeAfterPermissionLoss(false);
+    }
+
+    private function assertIntakeAfterPermissionLoss(bool $canView): void
+    {
+        [$user, $clinicId, $role] = $this->createTenantFixture();
+        $this->withLoggedInSession($user, ['active_clinic_id' => $clinicId, 'logged_in' => true]);
+        $this->db->table('role_permissions')->where('role_id', $role)
+            ->where('permission_id', $this->permissionId('appointments', 'create'))->delete();
+        $this->assertSame(1, $this->db->affectedRows());
+        if (!$canView) {
+            $this->db->table('role_permissions')->where('role_id', $role)
+                ->where('permission_id', $this->permissionId('patients', 'view'))->delete();
+            $this->assertSame(1, $this->db->affectedRows());
+        }
+        $response = $this->postWithCsrf('/patient/store', [
+            'first_name' => 'Synthetic', 'last_name' => 'Reception',
+            'phone' => '0598' . random_int(100000, 999999),
+            'date_of_birth' => '1988-10-20', 'gender' => 'female',
+            'post_submit_action' => 'save_and_book', 'return_to' => 'appointment/create',
+        ]);
+        $patients = $this->db->table('patients')->where('clinic_id', $clinicId)->get()->getResultArray();
+        $this->assertCount(1, $patients);
+        $id = (int) $patients[0]['id'];
+        $this->createdPatients[] = $id;
+        $response->assertStatus(302);
+        $response->assertSessionHas('success', lang('Studio.noticePatientAddedNoBooking'));
+        $this->assertSame(base_url($canView ? 'patient/' . $id : 'patient/create'), $response->getRedirectUrl());
     }
 
     public function testQuickIntakeAjaxValidationFailureReturnsJson(): void

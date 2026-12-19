@@ -194,6 +194,18 @@ for (const locale of ['en', 'ar']) {
   assert.equal(search.value, initialName);
   assert.equal(changes, 0);
 
+  // Reopening with an arrow activates an option without committing a change.
+  for (const [key, index] of [['ArrowDown', 0], ['ArrowUp', variants.length - 1]]) {
+    assert.equal(search.fire('keydown', { key }).prevented, true);
+    assert.equal(search.getAttribute('aria-activedescendant'), list.children[index].id);
+    search.fire('keydown', { key: key === 'ArrowDown' ? 'ArrowUp' : 'ArrowDown' });
+    assert.equal(list.children[index].classList.contains('is-active'), false);
+    assert.equal(list.children.filter(node => node.classList.contains('is-active')).length, 1);
+    search.fire('keydown', { key: 'Escape' });
+    assert.equal(select.value, initialId);
+    assert.equal(changes, 0);
+  }
+
   // Typing no-match then outside click resets displayed query to committed name with no change
   search.fire('click');
   search.value = 'no match';
@@ -343,10 +355,10 @@ for (const locale of ['en', 'ar']) {
 async function patientRecovery(locale) {
   const names = locale === 'ar' ? ['أمل', 'ليلى'] : ['Amal', 'Leila'];
   const response = { ok: true, status: 200, json: async () => ({ results: [{ id: 2, text: names[1] }] }) };
-  let mode, finish, calls = 0;
+  let mode, finish, calls = 0, expectedQuery = names[1];
   const lookup = async url => {
     calls++;
-    assert.equal(url.searchParams.get('q'), names[1]);
+    assert.equal(url.searchParams.get('q'), expectedQuery);
     if (mode === 'late') return new Promise(resolve => { finish = resolve; });
     if (mode === 'offline') throw Error('offline');
     return mode === 200 ? response : { status: mode };
@@ -415,6 +427,21 @@ async function patientRecovery(locale) {
   await flush();
   assert.equal(list.children.length, 0);
   assert.equal(select.value, '');
+
+  // A remote arrow-open waits for its own results and respects cancellation.
+  expectedQuery = '';
+  key('ArrowDown');
+  key('Escape');
+  finish(response);
+  await flush();
+  assert.equal(list.children.length, 0);
+  key('ArrowUp');
+  finish(response);
+  await flush();
+  assert.equal(search.getAttribute('aria-activedescendant'), list.children[0].id);
+  assert.equal(select.value, '');
+  key('Enter');
+  assert.equal(select.value, '2');
 }
 Promise.all(['en', 'ar'].map(patientRecovery)).then(() => {
   console.log('Studio doctor and patient pickers passed EN/AR selection, cancellation, recovery and delayed response checks.');

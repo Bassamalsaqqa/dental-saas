@@ -531,17 +531,27 @@ class Patient extends BaseController
                 $email = null;
             }
 
+            $phone = (string) $validationData['phone'];
+            $errors = [];
             if ($this->patientModel->emailExistsInClinic($email, (int) $clinicId)) {
+                $errors['email'] = lang('UI.patientEmailInClinic');
+            } elseif (($validationData['review_phone'] ?? null) === '1'
+                && ($validationData['confirm_shared_phone'] ?? null) !== $phone
+                && $this->hasPermission('patients', 'view')
+                && $this->patientModel->activePhoneInClinic((int) $clinicId, $phone)) {
+                $errors['confirm_shared_phone'] = lang('Studio.phoneAlreadyUsed');
+            }
+            if ($errors) {
                 if (!$db->transRollback() || (int) $db->transDepth !== 0) {
                     $rollbackFailed = true;
                     throw new \RuntimeException('Unable to confirm patient transaction rollback.');
                 }
                 $transStarted = false;
-                $message = lang('UI.patientEmailInClinic');
                 if ($this->request->isAJAX()) {
-                    return $this->response->setJSON(['success' => false, 'message' => 'Validation failed', 'errors' => ['email' => $message]]);
+                    return $this->response->setJSON(['success' => false, 'message' => 'Validation failed', 'errors' => $errors]);
                 }
-                return redirect()->back()->withInput()->with('errors', ['email' => $message])->with('error', $message);
+                $back = redirect()->back()->withInput()->with('errors', $errors);
+                return isset($errors['email']) ? $back->with('error', $errors['email']) : $back;
             }
 
             $currentUser = $this->getCurrentUser();
@@ -681,7 +691,9 @@ class Patient extends BaseController
                             ->with('success', lang('Studio.noticePatientAddedBook'));
                     }
 
-                    return $this->redirectAfterWorkflow($returnTo ?: 'patient', ['dashboard', 'patient', 'patients', 'appointment', 'appointments', 'examination', 'examinations'])
+                    // The posted destination may be the booking page that is no longer available.
+                    $destination = $this->hasPermission('patients', 'view') ? 'patient/' . (int) $patientId : 'patient/create';
+                    return $this->redirectAfterWorkflow($destination, [], null, false)
                         ->with('success', lang('Studio.noticePatientAddedNoBooking'));
                 }
 

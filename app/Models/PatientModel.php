@@ -35,6 +35,14 @@ class PatientModel extends TenantAwareModel
         return $query->limit(1)->get()->getRowArray() !== null;
     }
 
+    public function activePhoneInClinic(int $clinicId, string $phone): bool
+    {
+        if ($clinicId <= 0) { throw new \DomainException('Clinic context required.'); }
+        return $this->db->table($this->table)->select('id')
+            ->where('clinic_id', $clinicId)->where('status', 'active')->where('deleted_at', null)
+            ->where('phone', $phone)->limit(1)->get()->getRowArray() !== null;
+    }
+
     protected $table = 'patients';
     protected $primaryKey = 'id';
     protected $useAutoIncrement = true;

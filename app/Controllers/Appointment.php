@@ -301,7 +301,7 @@ class Appointment extends BaseController
             if ($this->request->isAJAX()) {
                 return $this->response->setStatusCode(422)->setJSON([
                     'success' => false,
-                    'message' => 'Please review the highlighted fields and try again.',
+                    'message' => lang('UI.validationReviewHighlightedFields'),
                     'errors'  => $this->validator->getErrors(),
                 ]);
             }
@@ -313,7 +313,7 @@ class Appointment extends BaseController
                 return redirect()->to(base_url($modalReturnTo))
                     ->withInput()
                     ->with('errors', $this->validator->getErrors())
-                    ->with('error', 'Please review the highlighted fields and try again.');
+                    ->with('error', lang('UI.validationReviewHighlightedFields'));
             }
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
@@ -647,7 +647,7 @@ class Appointment extends BaseController
             if ($this->request->isAJAX()) {
                 return $this->response->setStatusCode(422)->setJSON([
                     'success' => false,
-                    'message' => 'Please review the highlighted fields and try again.',
+                    'message' => lang('UI.validationReviewHighlightedFields'),
                     'errors'  => $this->validator->getErrors(),
                 ]);
             }

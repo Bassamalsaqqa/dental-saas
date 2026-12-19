@@ -1,5 +1,7 @@
 <?php
 return [
+    'phoneAlreadyUsed' => 'رقم الهاتف مسجّل في ملف مريض. ابحث عن المريض أولاً.',
+    'sharedPhoneConfirmation' => 'هذا مريض آخر يستخدم نفس الرقم.',
     'dashboardChartUnavailable' => 'بيانات الرسم البياني غير متاحة.',
     'dashboardChartRetry' => 'حاول تحميل لوحة المعلومات مرة أخرى.',
     'activateAccount' => 'تفعيل الحساب',

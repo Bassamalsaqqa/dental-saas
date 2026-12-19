@@ -96,6 +96,12 @@
      if(!Object.values(errors).some(value=>typeof value==='string'&&value.trim()))throw new Error('unconfirmed');
     }
     if(errors&&typeof errors==='object'&&!Array.isArray(errors)){
+     if(patient && errors.confirm_shared_phone && form.elements.confirm_shared_phone){
+      const confirmation = form.elements.confirm_shared_phone;
+      confirmation.value = data.get('phone');
+      confirmation.checked = false;
+      confirmation.closest('[data-shared-phone]').hidden = false;
+     }
      feedback.querySelector('p').textContent=dialog.dataset.failed;
      for(const[key,message]of Object.entries(errors)){
       if(typeof message!=='string')continue;

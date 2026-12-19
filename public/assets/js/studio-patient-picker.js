@@ -75,8 +75,20 @@ function choose(record){const id=String(record.id);let option=Array.from(select.
     option.dataset.price = record.price ?? '';
 }
 if(showCode && record.patient_code)option.textContent=record.text;if(record.gender)option.dataset.gender=record.gender;const changed=!local||select.value!==id;select.value=id;if(changed)select.dispatchEvent(new Event('change',{bubbles:true}));sync();close();search.focus({preventScroll:true});}
-function highlight(index){const options=Array.from(list.children);if(!options.length)return;activeIndex=(index+options.length)%options.length;options.forEach((node,i)=>node.classList.toggle('is-active',i===activeIndex));const item=options[activeIndex];search.setAttribute('aria-activedescendant',item.id);item.scrollIntoView({block:'nearest'});}
-function renderChoices(records) {
+function highlight(index) {
+    const options = list.children;
+    if (!options.length) return;
+    const nextIndex = (index + options.length) % options.length;
+    const item = options[nextIndex];
+    if (nextIndex !== activeIndex) {
+        options[activeIndex]?.classList.toggle('is-active', false);
+        activeIndex = nextIndex;
+        item.classList.toggle('is-active', true);
+        search.setAttribute('aria-activedescendant', item.id);
+    }
+    item.scrollIntoView({block: 'nearest'});
+}
+function renderChoices(records, openingKey) {
     choices = records;
     choices.forEach((record, index) => {
         const option = document.createElement('button');
@@ -93,14 +105,15 @@ function renderChoices(records) {
     });
     status.textContent = choices.length ? '' : select.dataset.searchEmpty || '';
     position();
+    if (openingKey) highlight(openingKey === 'ArrowUp' ? -1 : 0);
 }
-async function load(){if(denied){show();return;}pending?.abort();pending=new AbortController();const request=++version;activeIndex=-1;choices=[];prev.hidden=next.hidden=retry.hidden=true;list.replaceChildren();search.removeAttribute('aria-activedescendant');status.textContent=select.dataset.searchLoading||'';show();
+async function load(openingKey){if(denied){show();return;}pending?.abort();pending=new AbortController();const request=++version;activeIndex=-1;choices=[];prev.hidden=next.hidden=retry.hidden=true;list.replaceChildren();search.removeAttribute('aria-activedescendant');status.textContent=select.dataset.searchLoading||'';show();
 if (local) {
     const terms = normalizeName(searchTerm).split(/\s+/).filter(Boolean);
     renderChoices(localOptions.filter(record => {
         const name = normalizeName(record.text + ' ' + record.alias);
         return terms.every(term => name.includes(term));
-    }));
+    }), openingKey);
     return;
 }
 let failureStatus;
@@ -114,7 +127,7 @@ try {
     const data=await response.json();if(!response.ok||!Array.isArray(data.results))throw Error('Lookup unavailable');if(request!==version)return;
 choices=data.results.filter(r=>(Number.isSafeInteger(Number(r.id))&&Number(r.id)>0) ||
     (select.hasAttribute('data-picker-salary-keys') && /^salary-\d{4}-\d{2}-\d{2}-[1-9]\d*(?:-[a-f0-9]{64})?$/.test(r.id)));
-if(!treatmentStock&&select.value&&!searchTerm&&!choices.some(r=>String(r.id)===select.value)){const current=select.selectedOptions[0];if(current)choices.unshift({id:select.value,text:current.textContent});}prev.hidden=page===1;next.hidden=!data.pagination?.more;renderChoices(choices.map(pickerResult));
+if(!treatmentStock&&select.value&&!searchTerm&&!choices.some(r=>String(r.id)===select.value)){const current=select.selectedOptions[0];if(current)choices.unshift({id:select.value,text:current.textContent});}prev.hidden=page===1;next.hidden=!data.pagination?.more;renderChoices(choices.map(pickerResult), openingKey);
 }catch(error){if(error.name==='AbortError'||request!==version)return;denied = failureStatus === 403;status.textContent=window.searchRecovery(failureStatus);retry.hidden=failureStatus===403;position();}}
 if (local && typeof MutationObserver !== 'undefined') {
     new MutationObserver(sync).observe(select, {attributes: true, attributeFilter: ['disabled', 'required']});
@@ -130,7 +143,7 @@ if (patient) {
     }
     if (!expanded) show();
 } else if(!preserveSelection){select.value='';select.dispatchEvent(new Event('change',{bubbles:true}));search.value=typed;}searchTerm=typed.trim();denied=false;validate();if(local){load();return;}pending?.abort();version++;choices=[];prev.hidden=next.hidden=retry.hidden=true;list.replaceChildren();search.removeAttribute('aria-activedescendant');status.textContent=select.dataset.searchLoading||'';clearTimeout(timer);timer=setTimeout(()=>{page=1;load();},250);});
-search.addEventListener('keydown',event=>{if(event.isComposing)return;if(['ArrowDown','ArrowUp'].includes(event.key)&&!expanded){event.preventDefault();searchTerm=select.value?'':search.value.trim();page=1;load();return;}if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)&&expanded&&choices.length){event.preventDefault();highlight(event.key==='Home'?0:event.key==='End'?choices.length-1:(event.key==='ArrowUp'&&activeIndex<0?choices.length-1:activeIndex+(event.key==='ArrowDown'?1:-1)));}else if(event.key==='Enter'&&expanded){event.preventDefault();if(denied)return;if(!retry.hidden)load();else if(activeIndex>=0&&choices[activeIndex])choose(choices[activeIndex]);else{clearTimeout(timer);page=1;load();}}else if(event.key==='Escape'&&(expanded||previousPatient!==null)){event.preventDefault();event.stopPropagation();restorePatient();close();}else if(event.key==='Tab'&&prev.hidden&&next.hidden&&retry.hidden)close();else if(expanded && (event.key==='PageDown' || event.key==='PageUp')){
+search.addEventListener('keydown',event=>{if(event.isComposing)return;if(['ArrowDown','ArrowUp'].includes(event.key)&&!expanded){event.preventDefault();searchTerm=select.value?'':search.value.trim();page=1;load(event.key);return;}if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)&&expanded&&choices.length){event.preventDefault();highlight(event.key==='Home'?0:event.key==='End'?choices.length-1:(event.key==='ArrowUp'&&activeIndex<0?choices.length-1:activeIndex+(event.key==='ArrowDown'?1:-1)));}else if(event.key==='Enter'&&expanded){event.preventDefault();if(denied)return;if(!retry.hidden)load();else if(activeIndex>=0&&choices[activeIndex])choose(choices[activeIndex]);else{clearTimeout(timer);page=1;load();}}else if(event.key==='Escape'&&(expanded||previousPatient!==null)){event.preventDefault();event.stopPropagation();restorePatient();close();}else if(event.key==='Tab'&&prev.hidden&&next.hidden&&retry.hidden)close();else if(expanded && (event.key==='PageDown' || event.key==='PageUp')){
     event.preventDefault();
     const button = event.key==='PageDown' ? next : prev;
     if(!button.hidden) button.click();

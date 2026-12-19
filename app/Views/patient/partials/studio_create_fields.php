@@ -51,6 +51,13 @@ $medicalAlerts=[
             <label for="phone"><?= esc(lang('UI.patientPhone')) ?> <span aria-hidden="true">*</span></label>
             <input id="phone" name="phone" type="tel" inputmode="numeric" pattern="[0-9]{9,15}" minlength="9" maxlength="15" autocomplete="tel" dir="ltr" required value="<?= esc($studioValue('phone'),'attr') ?>" aria-invalid="<?= isset($studioFormErrors['phone'])?'true':'false' ?>" <?= isset($studioFormErrors['phone'])?'aria-describedby="phone-error"':'' ?>>
             <?php if(isset($studioFormErrors['phone'])): ?><p class="field-error" id="phone-error"><?= esc($studioFormErrors['phone']) ?></p><?php endif; ?>
+            <?php if (!$studioEditing && $v4Can('patients', 'view')): ?>
+                <input type="hidden" name="review_phone" value="1">
+                <label <?= isset($studioFormErrors['confirm_shared_phone']) ? '' : 'hidden' ?> data-shared-phone>
+                    <input type="checkbox" id="confirm_shared_phone" name="confirm_shared_phone" value="<?= esc($studioValue('phone'), 'attr') ?>">
+                    <?= esc(lang('Studio.sharedPhoneConfirmation')) ?>
+                </label>
+            <?php endif; ?>
         </div>
         <div class="form-field form-field--date">
             <label for="date_of_birth"><?= esc(lang('UI.patientDateOfBirth')) ?> <span aria-hidden="true">*</span></label>
