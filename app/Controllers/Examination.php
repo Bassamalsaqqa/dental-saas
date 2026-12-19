@@ -155,58 +155,14 @@ class Examination extends BaseController
             return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
 
-        $boolField = static function ($value): int {
-            return in_array($value, ['1', 1, true, 'true', 'on', 'yes'], true) ? 1 : 0;
-        };
-        $textField = static function ($value): ?string {
-            $value = trim((string) $value);
-            return $value === '' ? null : $value;
-        };
-
-        $healthMedicalChanges = $boolField($this->request->getPost('health_update_medical_changes'));
-        $healthMedicationChanges = $boolField($this->request->getPost('health_update_medication_changes'));
-        $healthAllergiesReactions = $boolField($this->request->getPost('health_update_allergies_reactions'));
-        $healthPregnancy = $boolField($this->request->getPost('health_update_pregnancy'));
-        $healthCurrentSymptoms = $boolField($this->request->getPost('health_update_current_symptoms'));
-        $healthUpdateDetails = ($healthMedicalChanges || $healthMedicationChanges || $healthAllergiesReactions || $healthPregnancy || $healthCurrentSymptoms)
-            ? $textField($this->request->getPost('health_update_details'))
-            : null;
-
-        $legacyMedicalHistoryLines = [];
-        if ($healthMedicalChanges) {
-            $legacyMedicalHistoryLines[] = 'Medical changes since last visit';
-        }
-        if ($healthMedicationChanges) {
-            $legacyMedicalHistoryLines[] = 'Started or stopped medications';
-        }
-        if ($healthAllergiesReactions) {
-            $legacyMedicalHistoryLines[] = 'New allergies or reactions';
-        }
-        if ($healthPregnancy) {
-            $legacyMedicalHistoryLines[] = 'Pregnant / possibly pregnant';
-        }
-        if ($healthCurrentSymptoms) {
-            $legacyMedicalHistoryLines[] = 'Current pain / swelling / bleeding';
-        }
-        if ($healthUpdateDetails) {
-            $legacyMedicalHistoryLines[] = 'Details: ' . $healthUpdateDetails;
-        }
-        $legacyMedicalHistory = !empty($legacyMedicalHistoryLines) ? implode("\n", $legacyMedicalHistoryLines) : null;
-
-        $examinationData = [
+        $health = self::medicalHistoryPatch([], $this->request->getPost());
+        $examinationData = $health + [
             'patient_id' => $this->request->getPost('patient_id'),
             'appointment_id' => $appointmentContext['id'] ?? null,
             'examination_date' => $examinationDate,
             'examination_type' => $this->request->getPost('examination_type'),
             'chief_complaint' => $this->request->getPost('chief_complaint'),
             'history_of_present_illness' => $this->request->getPost('history_of_present_illness'),
-            'medical_history' => $legacyMedicalHistory,
-            'health_update_medical_changes' => $healthMedicalChanges,
-            'health_update_medication_changes' => $healthMedicationChanges,
-            'health_update_allergies_reactions' => $healthAllergiesReactions,
-            'health_update_pregnancy' => $healthPregnancy,
-            'health_update_current_symptoms' => $healthCurrentSymptoms,
-            'health_update_details' => $healthUpdateDetails,
             'dental_history' => $this->request->getPost('dental_history'),
             'clinical_findings' => $this->request->getPost('clinical_findings'),
             'diagnosis' => $this->request->getPost('diagnosis'),
@@ -459,41 +415,34 @@ class Examination extends BaseController
         return $this->view('examination/edit', $data);
     }
 
-    // Older notes can contain independent text. Only regenerate the compatibility
-    // summary when the structured health answers actually change.
+    // Historical text has no provenance marker. Even an exact match with an
+    // answer label can be an independent note. Never write it from checkboxes.
     private static function medicalHistoryPatch(array $locked, array $submitted): array
     {
-        $labels = [
-            'health_update_medical_changes' => 'Medical changes since last visit',
-            'health_update_medication_changes' => 'Started or stopped medications',
-            'health_update_allergies_reactions' => 'New allergies or reactions',
-            'health_update_pregnancy' => 'Pregnant / possibly pregnant',
-            'health_update_current_symptoms' => 'Current pain / swelling / bleeding',
-        ];
-        $lines = $patch = [];
-        foreach ($labels as $key => $label) {
-            // A hidden question is absent. Only an explicit answer can change it.
-            $was = !empty($locked[$key]);
+        $patch = [];
+        $any = false;
+        foreach (['medical_changes', 'medication_changes', 'allergies_reactions', 'pregnancy', 'current_symptoms'] as $field) {
+            $key = 'health_update_' . $field;
+            $old = !empty($locked[$key]);
             $on = isset($submitted[$key])
                 ? in_array($submitted[$key], ['1', 1, true, 'true', 'on', 'yes'], true)
-                : $was;
-            if ($on) $lines[] = $label;
-            if ($on !== $was) $patch[$key] = (int) $on;
+                : $old;
+            if (!$locked || $on !== $old) $patch[$key] = (int) $on;
+            $any = $any || $on;
         }
 
         $before = $locked['health_update_details'] ?? null;
         $details = $before;
-        if ($lines && isset($submitted['health_update_details'])) {
+        if ($any && isset($submitted['health_update_details'])) {
             $details = trim((string) $submitted['health_update_details']);
             if ($details === '') $details = null;
-        } elseif (!$lines && $patch) {
+        } elseif (!$any && $patch) {
             $details = null;
         }
         $normalize = static fn($value) => str_replace(["\r\n", "\r"], "\n", trim((string) $value));
-        if ($normalize($details) !== $normalize($before)) $patch['health_update_details'] = $details;
-        if (!$patch) return [];
-        if ($lines && $details !== null && $details !== '') $lines[] = 'Details: ' . $details;
-        $patch['medical_history'] = $lines ? implode("\n", $lines) : null;
+        if (!$locked || $normalize($details) !== $normalize($before)) {
+            $patch['health_update_details'] = $details;
+        }
         return $patch;
     }
 

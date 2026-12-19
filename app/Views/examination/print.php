@@ -18,7 +18,7 @@ $sections = [
         'DoctorScheduleSettings.treating' => $note['treating_name_snapshot'] ?? null,
         'Examination.chief_complaint' => $note['chief_complaint'],
         'Examination.history_of_present_illness' => $note['history_of_present_illness'],
-        'Examination.medical_history' => $note['medical_history'],
+        'Examination.earlier_medical_history' => $note['medical_history'],
         'Examination.dental_history' => $note['dental_history'],
     ]],
 ];
