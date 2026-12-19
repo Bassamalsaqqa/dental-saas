@@ -1,6 +1,6 @@
 # WhatsApp Current State
 
-Last reviewed December 18, 2026 against the local Revision C candidate.
+Last reviewed December 19, 2026 against the local Revision C candidate.
 
 Activation remains gated. Clinic settings describe local configuration and observed message outcomes. A successful settings check does not prove delivery. The staff assistant runs only in isolated tests.
 
@@ -38,6 +38,8 @@ Clinic defaults are 20 calls per rolling hour, 50 per rolling 24 hours, 1,000 pe
 The [link](../app/Database/StagedMigrations/2026-12-18-000002_WhatsAppStaffLinks.php) and [command](../app/Database/StagedMigrations/2026-12-18-000003_WhatsAppStaffCommands.php) definitions are outside automatic migration discovery. The [isolated assistant](../app/Services/WhatsAppStaffAssistant.php) uses both through [the staff store](../app/Services/WhatsAppStaffStore.php). Production has no staff wiring. The [offline check](../tests/standalone/WhatsAppStaffSchema.php) records statements without connecting to a database.
 
 The [socket-only SQL test](../tests/standalone/WhatsAppStaffSql.sh) creates an empty synthetic database with the staged staff and provider-call definitions and a minimal policy fixture. Independent sessions verify persisted links, replay refusal, revocation, suppression and rollback of partial handoffs. Two PHP workers waited on the same command row. One claimed it. After that worker exited, a replacement took over at simulated lease expiry and the previous token was rejected. With two prior patient admissions, two competing processes reserved exactly one remaining slot. A retry was refused while another patient and clinic remained eligible. The journal, directory and session are synthetic. A command can complete only when the local adapter confirms the correct user, clinic, digest, quota and queued notification. Null and invalid receipts roll back adapter writes within the same transaction.
+
+The [session adapter](../app/Services/WhatsAppStaffSession.php) rechecks IonAuth and selected membership. The isolated workspace run exercises it after login. It does not prove phone possession, staff consent or the provenance of a webhook. The isolated dispatch suite verified rollback of real notification and plan usage writes for pending, blocked and interrupted staff enqueue. It invoked the storage operations directly. The driver still rejects user recipients. Never substitute an external address.
 
 Before integration, verify these rules with real application adapters.
 

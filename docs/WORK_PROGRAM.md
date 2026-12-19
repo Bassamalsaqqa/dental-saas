@@ -4,7 +4,7 @@
 
 ## Release status
 
-[December 18 release](PROJECT_STATE.md) is live in normal operation. GitHub defaults to `main`. The source-only deployment preserved both histories, data, schema and feature settings. The results below cover local work after release. The next engineering check is the authenticated staff directory and queue handoff against isolated application services.
+[December 18 release](PROJECT_STATE.md) is live in normal operation. GitHub defaults to `main`. The source-only deployment preserved both histories, data, schema and feature settings. The results below cover local work after release. The next engineering check is to run the command worker and notification ledger in one isolated transaction. The authenticated session adapter alone cannot authorize a sender.
 
 - **Clinic isolation.** Direct settings reads now check the active clinic before using cached settings. Fresh models avoid carrying global scope into tenant reads. The direct-read regression failed before the fix. The clinic context probe and 72 synthetic booking and document renders passed. Authenticated switching remains open.
 - **Reception and clinical workflows.** Bilingual browser fixtures cover Today, registration during booking, stock selection, long history navigation and chart display. Independent clinical mapping, physical device and representative operator acceptance remain open.
@@ -20,6 +20,25 @@
 - **Keyboard.** The shared picker highlights the first or last option when opened by arrow key. Synthetic EN/AR tests covered Enter and Escape. On 100 choices, measured median time for 200 arrow presses fell from 22.3 to 6.2 ms in English and 14.3 to 6.9 ms in Arabic. Reception, search and WhatsApp settings browser fixtures passed.
 - **Cleanup.** Verified all obsolete remote branch tips in main, retained local refs and the recovery bundle, and removed the three approved remote refs. Retired the seven approved disposable interruption rehearsal artifacts. The private directory shrank from 207,168,707 to 503,596 apparent bytes. Recovery tool and manifest checksums passed. Five tags remain.
 
+### December 19 checks
+
+- **Signed-in application.** The isolated runner with `--workspace` checked 41 destinations in each language on MariaDB 11.8.6, including clinic hours, WhatsApp, recent missed visits and creation forms for staff, roles, inventory, billing and visits. The fixture adds activity-log view permission when missing. Without that grant the operator was redirected. Foreign patients, suppliers, users and roles are synthetic. It requires the matching heading, language and direction, no SQL error or foreign fixture marker, fresh staff selection evidence and unchanged fixture snapshots. The earlier browser walkthrough covered 19 destinations at 360, 768 and 1280 px. Booking cancellation and two-level registration/search dismissal restored focus. No physical device or full save coverage follows from opening pages.
+- **Routes and staff.** The isolated `--routes` probe matched synthetic paths for 281 GET, 15 HEAD, 269 POST, one PATCH, four PUT and 20 DELETE registrations. Removing the duplicate GET profile left the ordered method, pattern, name, handler and filter digest unchanged (`085c0d518a308394079c09f33fa26503a8a597f16f49ea4ed24df2d89eb42b0f`). Reflection checked public controller actions and required argument counts. No handler or filter execution is implied by that probe. Both signed-in profile renders passed. Staff directory pagination and eligibility passed 35 assertions in MariaDB. Synthetic staff forms and role boundaries passed 14 tests with 123 assertions.
+- **Visit recovery.** The dashboard count now links to the corresponding 30 clinic days of cancelled and missed visits. Staff with booking rights can choose a new slot for the same patient. A successful simulated booking preserves the all-visits filter and page. Nine focused suites passed 96 tests and 1,181 assertions including visit transitions, resource conflicts, checkout, permissions and presentation. The `--workflows` run passed 42 tests and 516 assertions including web/API post-commit failure, slot advice, handoff, procedure history and correction restrictions, documentation and accepted care queues, stock movement and report snapshot consistency. A routed intake retained one patient after a 422 occupied-slot refusal. The corrected booking at 10:30 preserved the original visit and created one visit for the new patient. Concurrent booking and complete patient-to-payment reconciliation remain separate.
+- **Dashboard.** Thirty warm local HTTP samples per case before and after the restricted patient read change gave median/p95 times of 56.27/76.37 → 57.80/71.36 ms with view permission and 52.07/67.33 → 45.31/58.86 ms without. Response sizes stayed 59,445 and 34,590 bytes respectively. Allowed requests held at 61 queries. Restricted requests went from 61 to 62 but no longer fetch recent patients. The primary gain is data minimization.
+- **Language and runtime.** All 5,905 keys in 24 groups passed the locale check after removing six auth exceptions. The framework upload checks, 48 proxy assertions, 11 fake transport assertions, offline Composer validation and npm lock listing passed. No dependency change or current advisory assessment. The historical transport harness now models quota admission on each POST. A startup race exposed an absent PID file after the listener bound. The isolated runner now waits within the original deadline and retains the owner and PID checks. All 22 collector tests passed.
+- **Staff.** The actual signed-in app confirmed the selected clinic and refused a different clinic in both languages. Synthetic command checks and a private socket MariaDB test verified appointment read aliases, permission loss and removal of a staged marker when the lease expired. The handoff is still isolated. Authority over staff numbers, patient overlap, durable notification admission, quota and release evidence remain separate.
+
+- **Clinical records.** The signed-in `--history` cases passed 4 tests and 100 assertions. Before the fix, an unrelated edit erased earlier text when a hidden answer was omitted. Omitted answers and unchanged details now preserve the locked narrative. Explicit changes still regenerate the summary. Earlier patient summaries have distinct EN/AR labels. The [browser check](../tests/regression/ExaminationDetailsOffline.cjs) exercises hidden details, search cancellation, switching patients, clearing and resetting. No signed-note changes. Alert display on other screens still needs a clinical access decision.
+- **Inventory.** The three table actions share request parsing. Controllers and views together are 69 lines shorter than f7aaacc4. The overall patch adds code, mainly staff functionality and regression coverage. [SQLite parity](../tests/standalone/InventoryTableParity.php) covers GET/POST, literal zero, ties, paging and clinic scope. Thirty warm local samples per page before and after removing redundant reads gave low stock 20 → 19 queries and median/p95 24.43/25.30 → 23.62/24.45 ms, usage history 19 → 18 and 24.43/24.81 → 23.03/24.44 ms. Response sizes stayed 23,676 and 25,067 bytes respectively. These are page loads, excluding data requests. A different clinic timezone verified midnight on the catalogue, detail, expired list and statistics routes. The list includes inactive items while the count includes only active ones. The 390 px EN/AR browser replay used signed-in HTML and simulated delayed data to verify the refreshed badge and count, including a failed refresh and retry. Receipt capture accepts lot and expiry, but the expired list reads the item date. Batch reconciliation and near-expiry rules remain open. Supplier links and contacted state do not establish purchase orders or scanning demand.
+- **Queue recovery.** Isolated `--dispatch` passed 1,652 assertions. Real enqueue wrote both usage and a notification, including a blocked row with an ID. Explicit savepoint rollback and an exception after enqueue each restored usage and notification count without transport. This exercised the storage primitives separately from the command worker.
+
+### Remaining product evidence
+
+- **BASE-06/07, ENG-05.** Reproduced reports include lost rebooking context, unsigned narrative loss and missing sandbox constraints. No measured complaint frequency. Public descriptions from [WePalestine](https://www.wepalestine.com/en), [WeCare](https://wecaresys.io/ar) and [CareStack](https://carestack.com/dental-software/features/patient-kiosk) identify import, booking and kiosk workflows for comparison. These are vendor descriptions. No comparative task times, operator confidence, pricing or demand for a patient portal are established.
+- **COM-02, REL-06.** The registered inventory template import is not a patient, balance or attachment migration. No consented source sample or accepted duplicate and reconciliation rules. Clinic backup guidance and scoped exports do not establish a support SLA or full portability. No public claims or launch approval.
+- **DX-02, PERF-09.** Keep the scoped table parser and dashboard changes. Finance and Patient still span 5,325 and 1,925 lines, and the two legacy layouts span 2,791 and 1,237. Extraction requires parity evidence. Release records establish PHP CLI 8.3.38 and MariaDB 12.3.4 only. Web runtime limits, OPcache and current host headroom are unknown.
+
 ## Issue 29 verification
 
 [Developer sandbox #29](https://github.com/Bassamalsaqqa/dental-saas/issues/29) remains open pending integration. The [sandbox executor](../scripts/DeveloperSandboxExecutor.php) now clears stale column metadata between migrations, restores the missing roles constraint and checks all 12 required clinic relationships. The first physical trial had passed its count checks while missing 11 relationships. Both trial records remain private.
@@ -32,23 +51,23 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 
 |Area|E|S|I|H / G|Evidence or outstanding scope|
 |---|---|---|---|---|---|
-|Baseline|BASE-03|BASE-01 BASE-02 BASE-04|BASE-05 BASE-06 BASE-07| |Census in linked evidence, dictionary and customer evidence open|
-|Boundaries|SEC-01 SEC-02 SEC-03 SEC-04 SEC-05 SEC-06 SEC-07 SEC-08 SEC-09| |SEC-10| |Framework, confirmations, subscription, diagnostics limited kiosk abuse controls and clinical file references|
+|Baseline|BASE-03 BASE-05|BASE-01 BASE-02 BASE-04 BASE-06 BASE-07| | |Bootstrap and public comparisons above. Interviews and hands-on comparisons open|
+|Boundaries|SEC-01 SEC-02 SEC-03 SEC-04 SEC-05 SEC-06 SEC-07 SEC-08 SEC-09 SEC-10| | | |Lock validation and runtime probes above. Supply chain review incomplete|
 |Experience|UX-02 UX-03 UX-04 UX-05 UX-06 UX-07 UX-08 UX-09 UX-10| | |H UX-01|Locale parity, Studio search, session picker, report paging, movement ledger, drawer recovery and print|
-|Clinic|OPS-02 OPS-04 OPS-06 OPS-07| |OPS-01 OPS-03 OPS-05 OPS-08 OPS-09 OPS-10| |Scheduling replay, DoctorIdentityWorkflow and doctor workspace|
-|Patients|PAT-01 PAT-02 PAT-03 PAT-04| |PAT-05 PAT-06 PAT-07| |History oracle and deletion locks at c78a03f5|
-|Clinical|CLN-01 CLN-03 CLN-04 CLN-07 CLN-09| |CLN-02 CLN-05 CLN-06 CLN-08 CLN-10 CLN-11| |Handoff, addenda, chart print, expiry, signed consent|
-|Money|FIN-01 FIN-02 FIN-03 FIN-04 FIN-05 FIN-06 FIN-07 FIN-08| |FIN-09 FIN-10 FIN-11 FIN-12 FIN-14|G FIN-13|FX, charge edits, voids, dated statements, expenses and payout parity|
-|Stock|INV-02 INV-03| |INV-01 INV-04 INV-05 INV-06| |Movement provenance and clinical usage writes|
-|Administration|ADM-01 ADM-02 ADM-03 ADM-04 ADM-05 ADM-06 ADM-07| |ADM-08 ADM-09 ADM-10| |Named permissions, settings help, switching, global role and subscription checks|
-|Interfaces|API-01 API-02| |API-03 API-04 API-05| |Bearer and session subscription tests, AppApiPatients|
-|Mobile| | |MOB-02 MOB-03|H MOB-01|Real network interruption and client strategy open|
-|Engagement|ENG-04 ENG-06| |ENG-01 ENG-02 ENG-05|G ENG-03|Supervised kiosk, see C07 for revised assistant scope|
-|Performance|PERF-01 PERF-02 PERF-03 PERF-04 PERF-05 PERF-06 PERF-07 PERF-08| |PERF-09 PERF-10| |HTTP samples, chart exports, local asset versions and menu key handling|
-|Engineering|DX-01 DX-03 DX-06 DX-08 DX-09| |DX-02 DX-04 DX-05 DX-07| |Shared quota validation, source checks, active register consolidation and verified cleanup|
-|Operations|REL-01 REL-02 REL-03| |REL-04 REL-05 REL-06| |December 18 restore, source release and HTTP checks|
-|Market| | |COM-01 COM-02 COM-03 COM-04 COM-05 COM-06| |Scope decisions in §12.2, no market validation|
-|Quality|QA-01 QA-02 QA-03 QA-05| |QA-06|H QA-04|Selected replay and independent review only, final preservation open|
+|Clinic|OPS-01 OPS-02 OPS-03 OPS-04 OPS-05 OPS-06 OPS-07 OPS-08 OPS-09 OPS-10| | | |Visit and room checks above. No simultaneous booking or walk-in acceptance|
+|Patients|PAT-01 PAT-02 PAT-03 PAT-04 PAT-05 PAT-06 PAT-07| | | |Document and history fixtures, attachment recovery, patient-linked withdrawal. Clinical alert review open|
+|Clinical|CLN-01 CLN-02 CLN-03 CLN-04 CLN-05 CLN-06 CLN-07 CLN-09 CLN-11|CLN-08 CLN-10| | |Procedure transitions, terminal refusal and queues above. See [clinical gaps](CLINICAL_CURRENT_STATE.md) for signature and imaging decisions|
+|Money|FIN-01 FIN-02 FIN-03 FIN-04 FIN-05 FIN-06 FIN-07 FIN-08 FIN-09 FIN-14|FIN-10 FIN-11 FIN-12| |G FIN-13|Treasury and dated reports above. [Accounting gaps](FINANCE_CURRENT_STATE.md) require policy and reconciliation|
+|Stock|INV-01 INV-02 INV-03 INV-04 INV-05|INV-06| | |Stock table parity and receipt review above. Batch reconciliation open|
+|Administration|ADM-01 ADM-02 ADM-03 ADM-04 ADM-05 ADM-06 ADM-07 ADM-08 ADM-09 ADM-10| | | |Platform entry and activity export fixtures, login and localized account text. Live role and recovery journeys open|
+|Interfaces|API-01 API-02 API-03 API-04|API-05| | |Session pagination, stateless denial. [Public](API_CONTRACT.md) and [app](APP_API_CONTRACT.md) contracts require consumer reconciliation|
+|Mobile|MOB-02|MOB-03| |H MOB-01|Interrupted intake and blocked asset fixtures. Separate React source identified, support unresolved. Native deferred per §12.2|
+|Engagement|ENG-01 ENG-02 ENG-04 ENG-06|ENG-05| |G ENG-03|Missed visit review and clinical queues only. Contact history and recall incomplete. Portal demand-gated per §12.2|
+|Performance|PERF-01 PERF-02 PERF-03 PERF-04 PERF-05 PERF-06 PERF-07 PERF-08 PERF-10|PERF-09| | |Collector assertions, local latency and asset checks only. Shared-host budgets outstanding|
+|Engineering|DX-01 DX-02 DX-03 DX-05 DX-06 DX-08 DX-09|DX-04 DX-07| | |[Bundled runtime](FRAMEWORK_SECURITY_UPGRADE_2026-10-18.md) and probes above. Release and command inventories incomplete|
+|Operations|REL-01 REL-02 REL-03 REL-04 REL-05|REL-06| | |Diagnostic privacy probes and restore rehearsal only. Incident response and continuity drills open|
+|Market|COM-01|COM-02 COM-03 COM-04 COM-05 COM-06| | |Clinic hours and missing-room recovery. §12.2 needs pilot feedback, commercial terms and permission for public claims|
+|Quality|QA-01 QA-02 QA-03 QA-05|QA-06| |H QA-04|Reviewed local deltas and bounded reruns. Final tree, journey and operator certification open|
 
 ## Finding index
 
@@ -60,12 +79,12 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |F04|E · FIN-01 decimal cases and December 17 Owner precision decision, preserve historical rates.|
 |F05|E · SEC-01 CI 4.7.7 at f3031454, release compatibility open.|
 |F06|E · PERF-03 offline shell and icon budgets in linked evidence. Remote fonts, full routes and DX-03 remain open.|
-|F07|I · DX-02 Finance, Patient and layouts need tested extraction boundaries.|
+|F07|S · DX-02 Finance, Patient and layouts need tested extraction boundaries.|
 |F08|E · SEC-04 CLI gates and local 404 checks, host rules unresolved.|
 |F09|E · PERF-08 content versions at 1bf5b7c9, candidate CDN parity gated.|
-|F10|I · FIN-10–12 allocation, reconciliation and insurance gaps in [finance state](FINANCE_CURRENT_STATE.md) lack accepted support.|
-|F11|I · CLN-06/08/10 correction, expanded chart and referral gaps in [clinical state](CLINICAL_CURRENT_STATE.md) remain open.|
-|F12|I · API-03 [session contract](APP_API_CONTRACT.md) and compiled client need supported-consumer evidence. No Android assumption.|
+|F10|S · FIN-10–12 allocation, reconciliation and insurance gaps in [finance state](FINANCE_CURRENT_STATE.md) lack accepted support.|
+|F11|E · CLN-06/08/10 correction, expanded chart and referral gaps in [clinical state](CLINICAL_CURRENT_STATE.md) remain open.|
+|F12|S · API-03 [session contract](APP_API_CONTRACT.md) and compiled client need supported-consumer evidence. No Android assumption.|
 |F13|E · QA-01/02 scoped manifests in linked evidence, no full-suite inference.|
 |F14|H · UX-01 consented Arabic-first and low-confidence operators, physical touch and assistive technology outstanding.|
 |F15|G · ENG-03 synthetic confirmation and invoice checks in linked evidence. Live transport status and monitored pilot pending.|
@@ -76,7 +95,7 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |F20|E · PERF-05 detail hydration removed with offline parity. Picker scale and SQL measurements open.|
 |F21|E · PAT-01/02 registration and exact shared-phone review exercised on isolated SQL. Operator acceptance open.|
 |F22|E · OPS-01 responsive list and keyboard checks in linked evidence. Transition and persisted return work open.|
-|F23|E · PAT-01 permission loss and rejected booking draft covered above. Conflict recovery open.|
+|F23|E · PAT-01 permission loss and rejected booking draft covered above. Sequential conflict and corrected booking verified on MariaDB. Concurrent submits open.|
 |F24|E · ADM-03 tenant backup denial and support guidance at be9882f7.|
 |F25|E · ADM-03 fallback removal at be9882f7. Offline booking and print coverage in linked evidence. Browser and messaging verification open.|
 |F26|E · CLN-04 offline keyboard entry, localized tooth identity and disabled bulk controls in linked evidence. Synthetic 32-key display parity passed including frozen history and print HTML. Clinical and surface validation open.|
@@ -92,7 +111,7 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |C04|E|FIN-01 FIN-03 FIN-13|Decimal and reversal slices only, checkout gated|
 |C05|E|PERF-01 PERF-02|Warm loopback samples above, physical device baseline missing|
 |C06|G|ENG-03|Clinic setup checked offline in linked evidence, live delivery and pilot unverified|
-|C07|E|ENG-06|Isolated SQL lifecycle and signed synthetic commands, application adapters and pilot outstanding|
+|C07|E|ENG-06|Isolated SQL lifecycle and signed synthetic commands, authenticated selection tested, queue rollback checked separately, integrated worker and pilot outstanding|
 |C08|E|SEC-02 SEC-07|Print and file controls only, full boundary matrix open|
 |C09|S|BASE-02|Index census in linked evidence, ownership and retention unresolved|
 |C10|E|REL-03|PR 30 preserved both histories on main, installed tree verified|
@@ -101,22 +120,22 @@ Each ID has one primary disposition. **I** means OPEN with inventory only, inclu
 |J01 J02|E|SEC-05 ADM-04|Signed-in access and switching slices, reset and isolation matrix incomplete|
 |J03 J04 J06 J09 J11 J12|E|OPS-02 OPS-04 OPS-06|Scheduling replay and doctor eligibility only, complete setup and handoff pending|
 |J05|E|PAT-01 PAT-02|Exact phone review and saved patient retention verified. Normalized matching open|
-|J07 J08 J10|I|OPS-02 OPS-08|Conflict and visit-state journey evidence incomplete|
+|J07 J08 J10|E|OPS-02 OPS-04 OPS-08|In-memory scheduling, retrospective booking, missed visit filter and redirect only|
 |J13|E|PAT-03|Mixed history fixture only|
 |J14 J15 J16|E|CLN-01 CLN-04|Attribution and chart slices, full entry and recovery open|
-|J17|I|CLN-05|Treatment lifecycle proof missing|
+|J17|E|CLN-05 CLN-06 CLN-11|Procedure history and queue tests above. Full lifecycle replay outstanding|
 |J18 J19|E|CLN-09 SEC-07|Contract print and upload checks only|
 |J20|G|FIN-13|Combined checkout remains off|
 |J21 J22 J23 J24 J25|E|FIN-03 FIN-06 FIN-07 FIN-08|Payment, void, statement, payout and expense slices, reconciliation incomplete|
-|J26|I|FIN-09|Treasury journey unproven|
+|J26|E|FIN-09|Dated receipts, refunds, transfers and noncash exclusions. Full treasury reconciliation open|
 |J27|E|INV-02 INV-03|Movement and usage checks only|
-|J28|I|FIN-14|Owner totals journey outstanding|
+|J28|E|FIN-14|Report snapshot and export parity. Independent owner totals outstanding|
 |J29 J30 J31|E|ADM-01 ADM-03 ADM-05|Role edits, settings and platform entry only|
 |J32|G|ENG-03|Synthetic only, live activation separate|
 |J33 J34|E|ENG-04 API-01|Kiosk and API boundary checks, client matrix incomplete|
 |J35|H|MOB-01|Physical network interruption trial missing|
-|J36|I|BASE-05|Import and migration replay outstanding|
+|J36|S|COM-02|Import and migration replay outstanding|
 |J37|E|BASE-03|Isolated CSV file and replay checks passed, production delivery pending|
 |J38|E|REL-02 REL-03|Fresh restore, protected entry transition and HTTP checks passed|
 |J39|E|PERF-01|Local warm HTTP samples above, field validation open|
-|J40|I|COM-04|Supported demo and public claims unverified|
+|J40|S|COM-04|Supported demo and public claims unverified|
