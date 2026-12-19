@@ -33,8 +33,8 @@ class Dashboard extends BaseController
 
     public function index()
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
+        $clinicId = (int) session()->get('active_clinic_id');
+        if ($clinicId <= 0) {
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic to view the dashboard.');
         }
         
@@ -100,34 +100,42 @@ class Dashboard extends BaseController
                 'can_route_appointments' => $canViewAppointments,
                 'clinical_documentation_queue' => [
                     'ready_to_sign_count' => $canViewExams
-                        ? (new ClinicalDocumentationQueueService())->readyToSignCount((int) $clinicId) : 0,
+                        ? $this->queueCount(fn($db) => (new ClinicalDocumentationQueueService($db))->readyToSignCount($clinicId)) : 0,
                 ],
                 'appointment_recovery_queue' => [
-                    'count' => $canViewAppointments ? (new AppointmentRecoveryQueueService())->count((int) $clinicId) : 0,
+                    'count' => $canViewAppointments
+                        ? $this->queueCount(fn($db) => (new AppointmentRecoveryQueueService($db))->count($clinicId)) : 0,
                 ],
                 'accepted_treatment_queue' => [
-                    'count' => $can('treatments', 'view') ? (new AcceptedTreatmentQueueService())->count((int) $clinicId) : 0,
+                    'count' => $can('treatments', 'view')
+                        ? $this->queueCount(fn($db) => (new AcceptedTreatmentQueueService($db))->count($clinicId)) : 0,
                 ],
             ];
-
-            return $this->view('dashboard/index', $data);
-        } catch (\Exception $e) {
+        } catch (\Throwable) {
             log_message('error', 'DASHBOARD_LOAD_FAILED');
-            
             $data = [
                 'title' => 'Dental Management Dashboard',
                 'pageTitle' => 'Dashboard',
-                'recent_patients' => [],
-                'upcoming_appointments' => [],
-                'today_routing' => $this->todayRoutingService->build([]),
-                'can_route_appointments' => false,
-                'clinical_documentation_queue' => ['ready_to_sign_count' => 0],
-                'appointment_recovery_queue' => ['count' => 0],
-                'accepted_treatment_queue' => ['count' => 0],
+                'dashboard_unavailable' => true,
             ];
-
-            return $this->view('dashboard/index', $data);
         }
+        return $this->view('dashboard/index', $data);
+    }
+
+    private function queueCount(callable $read): ?int
+    {
+        try {
+            $db = \Config\Database::connect();
+            $count = $read($db);
+            // With DBDebug off countAllResults() returns 0 on failure and leaves resultID false.
+            if ($db->resultID !== false) {
+                return $count;
+            }
+        } catch (\Throwable) {
+            // A failed badge must not hide the day's visits or the other queues.
+        }
+        log_message('error', 'DASHBOARD_QUEUE_FAILED');
+        return null;
     }
 
     private function getDashboardStatsByClinic($clinicId)
@@ -262,24 +270,24 @@ class Dashboard extends BaseController
         }
     }
 
-    private function getRecentPatientsByClinic($clinicId)
+    private function getRecentPatientsByClinic($clinicId): ?array
     {
         try {
             return $this->patientModel->select('id, patient_id, first_name, last_name')
                 ->where('clinic_id', $clinicId)->orderBy('created_at', 'DESC')->findAll(4);
-        } catch (\Exception $e) {
+        } catch (\Throwable) {
             log_message('error', 'DASHBOARD_RECENT_PATIENTS_FAILED');
-            return [];
+            return null;
         }
     }
 
-    private function getUpcomingAppointmentsByClinic($clinicId)
+    private function getUpcomingAppointmentsByClinic($clinicId): ?array
     {
         try {
             return $this->appointmentModel->getFutureAppointmentsByClinic($clinicId, 5);
-        } catch (\Exception $e) {
+        } catch (\Throwable) {
             log_message('error', 'DASHBOARD_UPCOMING_APPOINTMENTS_FAILED');
-            return [];
+            return null;
         }
     }
 }

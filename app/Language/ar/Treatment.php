@@ -257,6 +257,7 @@ return [
     'accepted_for_scheduling' => 'تم اعتماد العلاج وأصبح جاهزاً للجدولة.',
     'schedule_accepted_treatment' => 'جدولة العلاج',
     'unscheduled_queue' => 'علاجات معتمدة بانتظار الجدولة',
+    'view_all_unscheduled' => 'عرض الكل ({count})',
     'unscheduled_queue_help' => 'علاجات وافق عليها المريض ولم يُحجز لها موعد بعد.',
     'no_unscheduled_treatments' => 'لا توجد علاجات معتمدة بانتظار الجدولة.',
     'accepted_on' => 'تاريخ الاعتماد',

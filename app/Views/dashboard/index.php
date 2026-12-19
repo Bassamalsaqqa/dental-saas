@@ -47,6 +47,13 @@ $waitingStages = ['arrived', 'ready'];
 $studioDocs = $clinical_documentation_queue ?? [];
 $studioRecovery = $appointment_recovery_queue ?? [];
 $studioAccepted = $accepted_treatment_queue ?? [];
+$studioUpcomingFailed = $studioCanVisits && !isset($upcoming_appointments);
+$renderUnavailable = static function (): void { ?>
+  <div class="form-notice form-notice--error" role="alert">
+    <p><?= esc(lang('Studio.listFailed')) ?></p>
+    <a class="button secondary" href="<?= esc(base_url('dashboard'), 'attr') ?>"><?= esc(lang('Studio.retry')) ?></a>
+  </div>
+<?php };
 ?>
 
 <div class="dashboard-workspace">
@@ -75,6 +82,9 @@ $studioAccepted = $accepted_treatment_queue ?? [];
     </div>
   </div>
 
+  <?php if (!empty($dashboard_unavailable)): ?>
+    <?php $renderUnavailable(); ?>
+  <?php else: ?>
   <!-- 2-Column Operational Grid -->
   <div class="dashboard-grid">
     <!-- Main Column: Today / Upcoming Schedule Desk -->
@@ -107,7 +117,9 @@ $studioAccepted = $accepted_treatment_queue ?? [];
           </button>
           <button type="button" id="tab-upcoming" class="dashboard-tab-btn" role="tab" data-tab="upcoming" aria-controls="panel-upcoming" aria-selected="<?= $studioInitialTab === 'upcoming' ? 'true' : 'false' ?>">
             <span><?= esc(lang('Studio.upcoming')) ?></span>
-            <span class="dashboard-tab-badge" id="count-tab-upcoming"><?= count($studioUpcoming) ?></span>
+            <?php if (!$studioUpcomingFailed): ?>
+              <span class="dashboard-tab-badge" id="count-tab-upcoming"><?= count($studioUpcoming) ?></span>
+            <?php endif ?>
           </button>
         </div>
 
@@ -146,7 +158,9 @@ $studioAccepted = $accepted_treatment_queue ?? [];
       <?php foreach (['today' => $studioVisits, 'upcoming' => $studioUpcoming] as $tab => $rows): ?>
         <div role="tabpanel" id="panel-<?= $tab ?>" aria-labelledby="tab-<?= $tab ?>" <?= $tab !== $studioInitialTab ? 'hidden' : '' ?>>
 
-          <?php if (!$rows): ?>
+          <?php if ($tab === 'upcoming' && $studioUpcomingFailed): ?>
+            <?php $renderUnavailable(); ?>
+          <?php elseif (!$rows): ?>
             <div class="empty-agenda">
               <div class="empty-calendar-icon"><?= $studioIcon('calendar') ?></div>
               <?php if ($tab === 'today' && $studioCompletedOnly): ?>
@@ -353,21 +367,25 @@ $studioAccepted = $accepted_treatment_queue ?? [];
 
     <!-- Side Column: 3 Canonical Attention Queues (Desktop Rail & Mobile Disclosure) + Recent Patients -->
     <aside class="dashboard-rail-panel" aria-labelledby="attention-title">
-      <?php $renderQueues = static function () use ($studioDocs, $studioRecovery, $studioAccepted, $v4Can) { ?>
+      <?php $renderQueues = static function () use ($studioDocs, $studioRecovery, $studioAccepted, $v4Can, $renderUnavailable) {
+          $missingCount = false; ?>
           <?php foreach ([
-            ['examinations', 'examination?documentation=ready_to_sign', 'notes', (int)($studioDocs['ready_to_sign_count'] ?? 0)],
-            ['appointments', 'appointments?view=all&status=recent_missed', 'recover', (int)($studioRecovery['count'] ?? 0)],
-            ['treatments', 'treatment', 'accepted', (int)($studioAccepted['count'] ?? 0)]
-          ] as [$module, $url, $label, $count]): if (!$v4Can($module, 'view')) continue; ?>
+            ['examinations', 'examination?documentation=ready_to_sign', 'notes', $studioDocs['ready_to_sign_count'] ?? null],
+            ['appointments', 'appointments?view=all&status=recent_missed', 'recover', $studioRecovery['count'] ?? null],
+            ['treatments', 'treatments?accepted_page=1#accepted-treatments', 'accepted', $studioAccepted['count'] ?? null]
+          ] as [$module, $url, $label, $count]):
+            if (!$v4Can($module, 'view')) continue;
+            if ($count === null) $missingCount = true; ?>
             <a class="attention-queue-link attention-queue-link--<?= $label ?>" href="<?= esc(base_url($url), 'attr') ?>">
               <span class="attention-queue-label">
                 <span class="attention-queue-dot"></span>
                 <span><?= esc(lang('Studio.'.$label.'Task')) ?></span>
               </span>
-              <span class="attention-queue-count" dir="ltr"><?= $count ?></span>
+              <span class="attention-queue-count" dir="ltr"><?= $count === null ? '—' : (int) $count ?></span>
             </a>
           <?php endforeach; ?>
-      <?php }; ?>
+      <?php if ($missingCount) $renderUnavailable();
+      }; ?>
       <div class="attention-rail">
         <h2 id="attention-title" class="attention-rail-heading"><?= esc(lang('Studio.attention')) ?></h2>
         <div class="attention-queue-list">
@@ -406,7 +424,9 @@ $studioAccepted = $accepted_treatment_queue ?? [];
                 </span>
               </a>
             <?php endforeach; ?>
-            <?php if (empty($recent_patients)): ?>
+            <?php if (!isset($recent_patients)): ?>
+              <?php $renderUnavailable(); ?>
+            <?php elseif (!$recent_patients): ?>
               <p class="filter-empty"><?= esc(lang('Studio.noPatients')) ?></p>
             <?php endif; ?>
           </div>
@@ -414,6 +434,7 @@ $studioAccepted = $accepted_treatment_queue ?? [];
       <?php endif; ?>
     </aside>
   </div>
+  <?php endif ?>
 </div>
 
 <?php if ($v4Can('patients', 'create')): ?>

@@ -5,18 +5,22 @@ include APPPATH . 'Views/layouts/partials/studio_icons.php';
 
 $exam = $kind === 'examination';
 $module = $exam ? 'examinations' : 'treatments';
+$canViewPatients = $v4Can('patients', 'view');
+$canViewRegistry = $v4Can($module, 'view');
+$queuePage = !$exam && $canViewRegistry ? ($accepted_page ?? null) : null;
+$returnTo = $queuePage === null ? $module : 'treatments?accepted_page=' . (int) $queuePage;
 $registry = [
     'kind' => $kind,
     'url' => base_url($exam ? 'examination/getExaminationsData' : 'treatment/get-treatments'),
     'base' => base_url($kind . '/'),
     'patientBase' => base_url('patient/'),
     'chartBase' => base_url('odontogram/'),
-    'returnTo' => $module,
+    'returnTo' => $returnTo,
     'can' => [
-        'patient' => $v4Can('patients', 'view'),
+        'patient' => $canViewPatients,
         'edit' => $v4Can($module, 'edit'),
-        'chart' => $v4Can('odontogram', 'view'),
-        'print' => $v4Can($module, 'view'),
+        'chart' => $canViewPatients,
+        'print' => $canViewRegistry,
     ],
 ];
 foreach ([
@@ -68,7 +72,7 @@ $emptyRoster = ($treatingDoctors ?? null) === [];
                 <a class="button secondary" href="<?= base_url('examination/calendar') ?>"><?= esc(lang('Studio.calendar')) ?></a>
             <?php endif ?>
             <?php if ($canCreate && !$emptyRoster): ?>
-                <a class="button primary" href="<?= esc(workflow_context_url($kind . '/create', $module)) ?>"><?= $studioIcon('plus') ?><?= esc(lang($exam ? 'Examination.new_examination' : 'Treatment.new_treatment')) ?></a>
+                <a class="button primary" href="<?= esc(workflow_context_url($kind . '/create', $returnTo)) ?>"><?= $studioIcon('plus') ?><?= esc(lang($exam ? 'Examination.new_examination' : 'Treatment.new_treatment')) ?></a>
             <?php endif ?>
         </div>
     </header>
@@ -99,35 +103,72 @@ $emptyRoster = ($treatingDoctors ?? null) === [];
                 </a>
             </div>
         </section>
-    <?php elseif (is_array($accepted_treatment_queue ?? null) && (int) ($accepted_treatment_queue['count'] ?? 0) > 0): ?>
-        <section class="registry-attention">
+    <?php elseif ($canViewRegistry && ($queuePage !== null || !empty($accepted_queue_unavailable) || !empty($accepted_treatment_queue['count']))):
+        $queueCount = (int) ($accepted_treatment_queue['count'] ?? 0);
+        $queueItems = $accepted_treatment_queue['items'] ?? [];
+        $queueUrl = static fn(int $page): string => base_url('treatments?accepted_page=' . $page . '#accepted-treatments');
+        $canBook = $v4Can('appointments', 'create');
+    ?>
+        <section class="registry-attention" id="accepted-treatments" tabindex="-1" aria-labelledby="clinical-queue-title">
             <header>
-                <h2><?= esc(lang('Treatment.unscheduled_queue')) ?></h2>
-                <span><?= (int) $accepted_treatment_queue['count'] ?></span>
+                <h2 id="clinical-queue-title">
+                    <?= esc(lang('Treatment.unscheduled_queue')) ?>
+                    <?php if ($queuePage !== null && $queueCount > 0): ?><bdi dir="ltr">(<?= $queueCount ?>)</bdi><?php endif ?>
+                </h2>
+                <?php if ($queuePage !== null): ?>
+                    <a class="button secondary" href="#clinical-records"><?= esc(lang('Treatment.treatment_registry')) ?></a>
+                <?php elseif ($queueCount > count($queueItems)): ?>
+                    <a class="button secondary" href="<?= esc($queueUrl(1), 'attr') ?>"><?= esc(lang('Treatment.view_all_unscheduled', ['count' => $queueCount])) ?></a>
+                <?php elseif ($queueCount): ?>
+                    <span dir="ltr"><?= $queueCount ?></span>
+                <?php endif ?>
             </header>
-            <div>
-                <?php foreach ($accepted_treatment_queue['items'] as $item): ?>
-                    <article class="registry-task registry-task--warning">
-                        <a href="<?= esc(workflow_context_url('treatment/' . (int) $item['treatment_id'], 'treatments')) ?>">
-                            <strong><?= esc($item['procedure_name'] ?? '') ?></strong>
-                            <small><?= esc(trim(($item['first_name'] ?? '') . ' ' . ($item['last_name'] ?? ''))) ?></small>
-                        </a>
-                        <?php if ($v4Can('appointments', 'create')):
-                            $booking = http_build_query([
-                                'patient_id' => (int) $item['patient_id'],
-                                'clinical_procedure_id' => (int) $item['procedure_id'],
-                                'appointment_type' => 'treatment',
-                                'return_to' => 'treatments',
-                            ]); ?>
-                            <a class="button secondary" href="<?= esc(base_url('appointment/create?' . $booking)) ?>"><?= esc(lang('Studio.book')) ?></a>
+            <?php if (!empty($accepted_queue_unavailable)): ?>
+                <p class="form-notice form-notice--error" role="alert"><?= esc(lang('Studio.listFailed')) ?></p>
+                <a class="button secondary" href="<?= esc(base_url($returnTo . '#accepted-treatments'), 'attr') ?>"><?= esc(lang('Studio.retry')) ?></a>
+            <?php elseif ($queueCount === 0): ?>
+                <p><?= esc(lang('Treatment.no_unscheduled_treatments')) ?></p>
+            <?php else: ?>
+                <div>
+                    <?php foreach ($queueItems as $item):
+                        $patientName = trim(($item['first_name'] ?? '') . ' ' . ($item['last_name'] ?? ''));
+                    ?>
+                        <article class="registry-task registry-task--warning">
+                            <a href="<?= esc(workflow_context_url('treatment/' . (int) $item['treatment_id'], $returnTo)) ?>">
+                                <strong><?= esc($item['procedure_name'] ?? '') ?></strong>
+                                <small><?= esc($patientName) ?></small>
+                            </a>
+                            <?php if ($canBook):
+                                $booking = http_build_query([
+                                    'patient_id' => (int) $item['patient_id'],
+                                    'clinical_procedure_id' => (int) $item['procedure_id'],
+                                    'appointment_type' => 'treatment',
+                                    'return_to' => $returnTo,
+                                ]); ?>
+                                <a class="button secondary" href="<?= esc(base_url('appointment/create?' . $booking)) ?>" aria-label="<?= esc(lang('Studio.book') . ' · ' . $patientName . ' · ' . ($item['procedure_name'] ?? ''), 'attr') ?>"><?= esc(lang('Studio.book')) ?></a>
+                            <?php endif ?>
+                        </article>
+                    <?php endforeach ?>
+                </div>
+                <?php if ($queuePage !== null && $queueCount > $accepted_treatment_queue['per_page']):
+                    $offset = ($queuePage - 1) * $accepted_treatment_queue['per_page'];
+                    $end = $offset + count($queueItems);
+                ?>
+                    <nav class="registry-pagination" aria-labelledby="clinical-queue-title">
+                        <p><?= esc(strtr(lang('Studio.listSummary'), ['_START_' => $offset + 1, '_END_' => $end, '_TOTAL_' => $queueCount])) ?></p>
+                        <?php if ($queuePage > 1): ?>
+                            <a class="button secondary" rel="prev" href="<?= esc($queueUrl($queuePage - 1), 'attr') ?>"><?= esc(lang('Studio.previous')) ?></a>
                         <?php endif ?>
-                    </article>
-                <?php endforeach ?>
-            </div>
+                        <?php if ($end < $queueCount): ?>
+                            <a class="button secondary" rel="next" href="<?= esc($queueUrl($queuePage + 1), 'attr') ?>"><?= esc(lang('Studio.next')) ?></a>
+                        <?php endif ?>
+                    </nav>
+                <?php endif ?>
+            <?php endif ?>
         </section>
     <?php endif ?>
 
-    <section class="record-panel registry-list">
+    <section class="record-panel registry-list" id="clinical-records" tabindex="-1">
         <header>
             <h2><?= esc(lang($exam ? 'Examination.examinations_registry' : 'Treatment.treatment_registry')) ?></h2>
             <div class="records-actions">
@@ -148,11 +189,11 @@ $emptyRoster = ($treatingDoctors ?? null) === [];
                 <?php endforeach ?>
             <?php else: ?>
                 <?php foreach ([
-                    'total_treatments' => $total_treatments ?? 0,
-                    'active_treatments' => $active_treatments ?? 0,
-                    'completed_treatments' => $completed_treatments ?? 0,
+                    'total_treatments' => $total_treatments ?? null,
+                    'active_treatments' => $active_treatments ?? null,
+                    'completed_treatments' => $completed_treatments ?? null,
                 ] as $key => $count): ?>
-                    <div><dt><?= esc(lang('Treatment.' . $key)) ?></dt><dd><?= (int) $count ?></dd></div>
+                    <div><dt><?= esc(lang('Treatment.' . $key)) ?></dt><dd><?= $count === null ? '—' : (int) $count ?></dd></div>
                 <?php endforeach ?>
             <?php endif ?>
         </dl>
@@ -229,17 +270,17 @@ $emptyRoster = ($treatingDoctors ?? null) === [];
         'createTitle' => lang($exam ? 'Examination.new_examination_title' : 'Treatment.create_new_treatment'),
         'createAction' => base_url($kind . '/store'),
         'createSource' => $createSource,
-        'createReturn' => $module,
+        'createReturn' => $returnTo,
         'createContext' => ['appointment_id' => $selected_appointment_id ?? ''],
         'createFields' => $fieldsView,
         'createData' => array_merge($this->getData(), ['editing' => false, 'selected_patient' => null]),
-        'createFullPage' => base_url($kind . '/create?return_to=' . $module),
+        'createFullPage' => base_url($kind . '/create?return_to=' . rawurlencode($returnTo)),
         'createSubmit' => lang($exam ? 'Examination.create_examination' : 'Treatment.create_treatment'),
     ];
-    if ($exam) {
-        $dialog['createSecondary'] = ['name' => 'after_save', 'value' => 'odontogram', 'label' => lang('Examination.create_and_open_chart')];
-    } else {
+    if (!$exam) {
         $dialog['createContext']['examination_id'] = $selected_examination_id ?? '';
+    } elseif ($canViewPatients) {
+        $dialog['createSecondary'] = ['name' => 'after_save', 'value' => 'odontogram', 'label' => lang('Examination.create_and_open_chart')];
     }
     $formScript = $exam ? 'assets/js/studio-clinical-form.js' : 'assets/js/studio-treatment-form.js';
     ?>

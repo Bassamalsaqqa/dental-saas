@@ -51,7 +51,7 @@ class Treatment extends BaseController
     public function index()
     {
         $clinicId = (int) session()->get('active_clinic_id');
-        if (!$clinicId) {
+        if ($clinicId <= 0) {
             return redirect()->to('/clinic/select');
         }
 
@@ -90,19 +90,30 @@ class Treatment extends BaseController
                 'treatment_types' => $this->getTreatmentTypes(),
                 'inventory_items' => $this->selectedStock((int) $clinicId, $retry['draft']['usage_items'] ?? []),
                 'clinic_providers' => $canCreate ? $this->getClinicProviders((int) $clinicId) : [],
-                'accepted_treatment_queue' => (new AcceptedTreatmentQueueService($this->db))->summary((int) $clinicId, 8),
             ];
-        } catch (\Exception $e) {
+        } catch (Throwable) {
             log_message('error', 'TREATMENT_INDEX_FAILED');
             
             $data = [
                 'title' => 'Treatment Management',
                 'treatments' => [],
-                'total_treatments' => 0,
-                'active_treatments' => 0,
-                'completed_treatments' => 0,
-                'error' => 'Unable to load treatment data. Please check the database connection.'
+                'error' => lang('Studio.listFailed'),
             ];
+        }
+        // Keep the registry preview short. The dashboard and full queue use the standard page size.
+        if (has_permission('treatments', 'view')) {
+            $requested = $this->request->getGet('accepted_page');
+            $page = $requested === null ? null : (ClinicSchedulingSettings::positiveInt($requested) ?? 1);
+            try {
+                $limit = $page === null ? 8 : AcceptedTreatmentQueueService::PAGE_SIZE;
+                $queue = (new AcceptedTreatmentQueueService($this->db))->summary($clinicId, $limit, $page ?? 1);
+                $data['accepted_treatment_queue'] = $queue;
+                $data['accepted_page'] = $page === null ? null : $queue['page'];
+            } catch (Throwable) {
+                log_message('error', 'ACCEPTED_TREATMENT_QUEUE_FAILED');
+                $data['accepted_queue_unavailable'] = true;
+                $data['accepted_page'] = $page;
+            }
         }
         $data['patients'] = $patient ? [$patient] : [];
         $data['languageRetry'] = $retry['languageRetry'] ?? null;
