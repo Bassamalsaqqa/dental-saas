@@ -34,6 +34,50 @@ const assert = require('node:assert/strict');
             assert.deepEqual(await fields(), {});
             await page.check('#other');
             assert.deepEqual(await fields(), {health_update_details: ''});
+            await page.route('**/*', route => route.fulfill({contentType: 'text/html', body: `
+                <html lang="${lang}" dir="${lang === 'ar' ? 'rtl' : 'ltr'}"><form id="examination-form"><label for="patientSelect">Patient</label>
+                <select id="patientSelect" data-studio-patient-picker data-url="/patients">
+                <option value=""></option></select>
+                <div data-pregnancy-only><input type="hidden" name="pregnancy" value="0">
+                <input type="checkbox" class="health-update-toggle" name="pregnancy" value="1"></div>
+                <div id="healthUpdateDetailsWrap"><textarea id="health_update_details" name="details"></textarea></div></form>`}));
+            await page.goto('http://127.0.0.1:57526/');
+            await page.route('**/patients?*', route => route.fulfill({json: {results: [
+                {id: 1, text: 'First', gender: 'female'}, {id: 2, text: 'Second', gender: 'female'},
+            ]}}));
+            page.setDefaultTimeout(3000);
+            for (const name of ['studio-patient-picker','studio-clinical-form']) {
+                await page.addScriptTag({path: 'public/assets/js/'+name+'.js'});
+            }
+            const search = page.getByRole('combobox');
+            const choose = async name => {
+                await search.fill(name);
+                await page.getByRole('option', {name, exact: true}).click();
+            };
+            await choose('First');
+            await page.check('[type=checkbox]');
+            await page.fill('textarea', text);
+            await search.fill('Second');
+            assert.equal(await page.inputValue('select'), '');
+            await search.press('Escape');
+            assert.equal(await page.inputValue('select'), '1');
+            assert.deepEqual(await fields(), {pregnancy:'1', details:text});
+            await choose('Second');
+            assert.deepEqual(await fields(), {pregnancy:'0'});
+            await page.check('[type=checkbox]');
+            assert.equal(await page.inputValue('textarea'), '');
+            await page.fill('textarea', text);
+            await page.click('.patient-picker-clear');
+            assert.deepEqual(await fields(), {pregnancy:'0'});
+            await choose('First');
+            await page.check('[type=checkbox]');
+            await page.fill('textarea', text + ' discarded');
+            await page.locator('form').evaluate(form => form.reset());
+            assert.equal(await page.isVisible('textarea'), false);
+            await page.check('[type=checkbox]');
+            await page.fill('textarea', text);
+            await choose('Second');
+            assert.deepEqual(await fields(), {pregnancy:'1', details:text});
             await page.close();
         }
         console.log('Examination details EN/AR passed');

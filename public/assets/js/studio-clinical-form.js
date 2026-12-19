@@ -16,11 +16,13 @@
     }
 
     function patientState() {
-        // The picker temporarily clears its selection while searching.
-        if (patient?.value) {
-            if (previousPatient && previousPatient !== patient.value) notes.value = '';
-            previousPatient = patient.value;
+        // Search and Escape change the select silently. Only a committed
+        // change or explicit clear should discard the prior patient's answers.
+        if (previousPatient && previousPatient !== patient.value) {
+            toggles.forEach(input => { input.checked = false; });
+            notes.value = '';
         }
+        previousPatient = patient?.value;
         const gender = (patient?.selectedOptions[0]?.dataset.gender || '').toLowerCase();
         const show = gender === '' || gender === 'female';
         form.querySelectorAll('[data-pregnancy-only]').forEach(item => {
@@ -35,5 +37,9 @@
 
     toggles.forEach(input => input.addEventListener('change', detailState));
     patient?.addEventListener('change', patientState);
+    form.addEventListener('reset', () => queueMicrotask(() => {
+        previousPatient = patient?.value;
+        patientState();
+    }));
     patientState();
 })();
