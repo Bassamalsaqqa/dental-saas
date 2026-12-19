@@ -5590,31 +5590,47 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     public function testStockReceiptBillHandoffDoesNotCreateDuplicateDocuments(): void
     {
         $db = $this->db;
-        $inventoryAccess = $db->table('permissions')->where(['module' => 'inventory', 'action' => 'view'])->get()->getRow('id');
-        $db->table('role_permissions')->insert(['role_id' => $this->role, 'permission_id' => $inventoryAccess, 'granted' => 1]);
+        foreach (['view', 'edit'] as $action) {
+            $inventoryAccess = $db->table('permissions')->where(['module' => 'inventory', 'action' => $action])->get()->getRow('id');
+            $db->table('role_permissions')->insert(['role_id' => $this->role, 'permission_id' => $inventoryAccess, 'granted' => 1]);
+        }
         $this->login();
         $db->table('suppliers')->insert(['clinic_id' => $this->clinic, 'name' => 'Synthetic bill supplier', 'is_active' => 1]);
         $supplier = (int) $db->insertID();
         $db->table('inventory')->insert([
             'clinic_id' => $this->clinic, 'item_name' => 'Synthetic receipt stock', 'category' => 'supplies',
-            'quantity' => 5, 'unit' => 'pieces', 'min_quantity' => 1, 'unit_price' => 8,
+            'quantity' => 0, 'unit' => 'pieces', 'min_quantity' => 1, 'unit_price' => 8,
             'status' => 'active', 'created_by' => $this->actor,
         ]);
         $item = (int) $db->insertID();
+        $receive = function () use ($item): int {
+            try {
+                $result = $this->withBody(json_encode(['quantity' => 3, 'unit_cost' => 8]))->withSession(session()->get())
+                    ->withHeaders(['X-Requested-With' => 'XMLHttpRequest', 'X-CSRF-TOKEN' => service('security')->getHash()])
+                    ->post("/inventory/$item/receive");
+                $result->assertOK();
+                $received = json_decode($result->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+                self::assertTrue($received['success']);
+                return (int) $received['movement_id'];
+            } finally {
+                $this->withBody('')->withHeaders([]);
+            }
+        };
         try {
-            $db->table('inventory_stock_movements')->insert([
-                'clinic_id' => $this->clinic, 'inventory_id' => $item, 'movement_type' => 'receive_stock',
-                'quantity_change' => 3, 'quantity_before' => 2, 'quantity_after' => 5, 'unit_cost' => 8,
-                'reference_type' => 'inventory_receive', 'reference_id' => $item, 'created_by' => $this->actor,
-            ]);
-            $receipt = (int) $db->insertID();
-            $terms = [
-                'stock_receipt' => (string) $receipt, 'supplier_id' => (string) $supplier,
+            $bill = [
+                'supplier_id' => (string) $supplier,
                 'counterparty_name' => 'Synthetic bill supplier', 'expense_category' => 'inventory_purchase',
                 'amount_original' => '24.00', 'currency' => 'ILS', 'exchange_rate' => '1',
-                'transaction_date' => '2026-12-01', 'payment_status' => 'partial',
-                'amount_paid' => '8.00', 'payment_method' => 'cash', 'paid_date' => '2026-12-02',
+                'transaction_date' => '2026-12-01',
             ];
+            $this->assertUnpaidStockBillSettlement($item, $receive(), $bill);
+
+            // A second delivery of the same item has its own bill and initial payment, even if confirmation is lost.
+            $receipt = $receive();
+            $terms = [
+                'stock_receipt' => (string) $receipt, 'payment_status' => 'partial',
+                'amount_paid' => '8.00', 'payment_method' => 'cash', 'paid_date' => '2026-12-02',
+            ] + $bill;
             $this->withRoutes([['post', 'finance/expenses/store',
                 '\\Tests\\unit\\FinalizedExpenseCommitFault::storeExpense',
                 ['filter' => ['auth', 'tenant', 'subscription', 'permission:finance,create']]]]);
@@ -5643,6 +5659,150 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         } finally {
             $db->table('inventory_stock_movements')->where(['clinic_id' => $this->clinic, 'inventory_id' => $item])->delete();
             $db->table('inventory')->where(['clinic_id' => $this->clinic, 'id' => $item])->delete();
+        }
+    }
+
+    private function assertUnpaidStockBillSettlement(int $item, int $receipt, array $bill): void
+    {
+        $db = $this->db;
+        $clinic = $this->clinic;
+        $supplier = (int) $bill['supplier_id'];
+        $only = static function (string $table) use ($db, $clinic): array {
+            $rows = $db->table($table)->where('clinic_id', $clinic)->get()->getResultArray();
+            self::assertCount(1, $rows, $table);
+            return $rows[0];
+        };
+        $page = function (string $path): string {
+            $result = $this->withSession(session()->get())->withHeaders([])->get($path);
+            $result->assertOK();
+            return html_entity_decode($result->getBody(), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        };
+        $movement = $only('inventory_stock_movements');
+        self::assertSame($receipt, (int) $movement['id']);
+        self::assertSame($item, (int) $movement['inventory_id']);
+        self::assertSame('receive_stock', $movement['movement_type']);
+        self::assertSame(3, (int) $movement['quantity_change']);
+        self::assertSame(3, (int) $only('inventory')['quantity']);
+        self::assertSame(8.0, (float) $movement['unit_cost']);
+        self::assertSame(24.0, (float) $movement['total_cost']);
+        foreach (['finances', 'finance_payments'] as $table) {
+            self::assertSame(0, $db->table($table)->where('clinic_id', $clinic)->countAllResults());
+        }
+
+        $source = "/inventory/$item?received=$receipt";
+        $handoff = "/finance/expenses/create?stock_receipt=$receipt";
+        self::assertStringContainsString($handoff, $page($source));
+        self::assertStringContainsString('name="stock_receipt" value="' . $receipt . '"', $page($handoff));
+        $terms = ['stock_receipt' => (string) $receipt, 'payment_status' => 'pending'] + $bill;
+        $this->postFinance('/finance/expenses/store', $terms)->assertRedirect();
+        $open = $only('finances');
+        $id = (int) $open['id'];
+        self::assertSame('expense', $open['transaction_type']);
+        self::assertSame('inventory_purchase', $open['expense_category']);
+        self::assertSame('inventory_receive', $open['source_entity_type']);
+        self::assertSame($receipt, (int) $open['source_entity_id']);
+        self::assertSame($supplier, (int) $open['supplier_id']);
+        self::assertSame('2026-12-01', $open['transaction_date']);
+        self::assertSame('ILS', $open['currency']);
+        self::assertSame(1.0, (float) $open['exchange_rate']);
+        self::assertSame((float) $movement['total_cost'], (float) $open['amount_original']);
+        self::assertSame(24.0, (float) $open['total_amount']);
+        self::assertSame('pending', $open['payment_status']);
+        self::assertSame(0.0, (float) $open['amount_paid']);
+        self::assertSame(24.0, (float) $open['balance_due']);
+        self::assertNull($open['paid_date']);
+        self::assertSame(0, $db->table('finance_payments')->where('clinic_id', $clinic)->countAllResults());
+        $before = $page("/inventory/suppliers/$supplier");
+        self::assertStringContainsString('data-supplier-pay="' . $id . '"', $before);
+        self::assertStringContainsString('data-balance="24.00"', $before);
+
+        $context = $this->withSession(session()->get())->get("/finance/settlement-context?operation=payment&targets=$id");
+        $context->assertOK();
+        $wire = json_decode($context->getJSON(), true, 512, JSON_THROW_ON_ERROR)['context'];
+        self::assertSame('24.00', $wire['facts']['due']);
+        $payment = [
+            'amount' => '10.00', 'currency' => 'ILS', 'exchange_rate' => '1', 'payment_date' => '2026-12-02',
+            'payment_method' => 'cash', 'liquidity_account' => 'safe_cash',
+            'request_key' => $wire['request_key'], 'settlement_revision' => $wire['settlement_revision'],
+        ];
+        $results = [];
+        foreach ([false, true] as $replay) {
+            $response = $this->postFinance("/finance/$id/payments", $payment);
+            $response->assertOK();
+            $body = json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            self::assertTrue($body['success']);
+            self::assertSame($replay, $body['request_replayed']);
+            $results[] = $body['settlement_result'];
+        }
+        self::assertSame($results[0], $results[1]);
+        $request = $only('finance_settlement_requests');
+        self::assertSame($wire['request_key'], $request['request_key']);
+        self::assertSame($this->actor, (int) $request['actor_id']);
+        self::assertSame($results[0], json_decode($request['result_json'], true, 512, JSON_THROW_ON_ERROR));
+        $retry = $this->postFinance('/finance/expenses/store', $terms);
+        $retry->assertRedirect();
+        self::assertStringEndsWith("/finance/$id", parse_url($retry->response()->getHeaderLine('Location'), PHP_URL_PATH));
+        $partial = $only('finances');
+        $paid = $only('finance_payments');
+        $paymentId = (int) $paid['id'];
+        self::assertSame([$paymentId], array_map('intval', array_column($results[0]['receipts']['finance'], 'id')));
+        self::assertSame($id, (int) $paid['finance_id']);
+        self::assertSame($this->actor, (int) $paid['created_by']);
+        self::assertSame('payment', $paid['type']);
+        self::assertSame('2026-12-02', $paid['payment_date']);
+        self::assertSame('cash', $paid['payment_method']);
+        self::assertSame('safe_cash', $paid['liquidity_account']);
+        self::assertSame('ILS', $paid['currency']);
+        self::assertSame(1.0, (float) $paid['exchange_rate']);
+        self::assertSame(10.0, (float) $paid['amount_original']);
+        self::assertSame(10.0, (float) $paid['amount']);
+        self::assertSame($id, (int) $partial['id']);
+        self::assertSame('partial', $partial['payment_status']);
+        self::assertSame((float) $paid['amount'], (float) $partial['amount_paid']);
+        self::assertSame(14.0, (float) $partial['balance_due']);
+        self::assertSame((float) $movement['total_cost'], (float) $paid['amount'] + (float) $partial['balance_due']);
+        self::assertSame($movement, $only('inventory_stock_movements'));
+
+        $detail = $page("/finance/$id");
+        self::assertStringContainsString($source, $detail);
+        self::assertStringContainsString('id="receipt-' . $paymentId . '"', $detail);
+        $after = $page("/inventory/suppliers/$supplier");
+        self::assertStringContainsString('data-balance="14.00"', $after);
+        $cards = explode('class="supplier-payments">', $after)[1];
+        self::assertSame(1, substr_count($cards, '<article>'));
+        self::assertStringContainsString($open['transaction_id'], $cards);
+        self::assertStringContainsString('10.00 ILS', $cards);
+        self::assertStringContainsString($paid['payment_date'], $cards);
+
+        $date = $paid['payment_date'];
+        $statement = (new \App\Services\FinanceStatementReadService($db))->statement($clinic, 'supplier', $supplier, $date, $date, 'ILS');
+        self::assertSame([$id], array_column($statement['rows'], 'finance_id'));
+        self::assertSame(['opening' => 24.0, 'movement' => -10.0, 'closing' => 14.0], $statement['totals']['ILS']);
+        $history = $page("/finance/statements?kind=supplier&account=$supplier&start_date=$date&end_date=$date");
+        self::assertStringContainsString($open['transaction_id'] . ' / EXP-' . $paymentId, $history);
+        self::assertStringContainsString('-10.00 ILS', $history);
+        $cash = (new \App\Services\FinanceCashReadService($db))->ledger($clinic, $open['transaction_date'], $date);
+        self::assertCount(1, $cash['rows']);
+        self::assertSame($cash['rows'], $statement['events']);
+        $event = $cash['rows'][0];
+        self::assertSame('expense_settlement', $event['event_source']);
+        self::assertSame($id, $event['finance_id']);
+        self::assertSame($paymentId, $event['id']);
+        self::assertSame($date, $event['report_date']);
+        self::assertSame($paid['liquidity_account'], $event['liquidity_account']);
+        self::assertSame($paid['currency'], $event['currency']);
+        self::assertSame('ILS', $event['base_currency']);
+        self::assertSame(-(float) $paid['amount'], $event['signed_amount_base']);
+        self::assertSame((float) $paid['amount'], $cash['summary']['outflow_total']);
+
+        // Reopen both days after replay. The payment must not move back to the bill date.
+        foreach ([[$open['transaction_date'], 0.0, 24.0], [$date, 10.0, 14.0]] as [$day, $outflow, $due]) {
+            $response = $this->withSession(session()->get())->get("/finance/stats?start_date=$day&end_date=$day");
+            $response->assertOK();
+            $stats = json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            self::assertNotNull($stats['money_paid']);
+            self::assertSame($outflow, (float) $stats['money_paid']);
+            self::assertSame($due, (float) $stats['outstanding_payables_balance']);
         }
     }
 

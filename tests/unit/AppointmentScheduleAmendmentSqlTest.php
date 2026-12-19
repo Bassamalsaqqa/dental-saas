@@ -79,6 +79,101 @@ final class AppointmentScheduleAmendmentSqlTest extends ScheduleImpactFixture
         }
     }
 
+    private function amendmentForm(int $id): array
+    {
+        $page = $this->withSession()->withHeaders([])->get("/appointment/$id/edit?correct_schedule=1");
+        $page->assertStatus(200);
+        $document = new \DOMDocument();
+        $document->loadHTML($page->getBody(), LIBXML_NOERROR | LIBXML_NONET);
+        $xpath = new \DOMXPath($document);
+        $form = '//form[@method="post" and @action="' . base_url("appointment/$id/update") . '"]';
+        self::assertSame(1, $xpath->query("$form//textarea[@name='amendment_reason' and @required]")->length);
+        $fields = [];
+        foreach (['patient_id', 'appointment_type', 'amendment_key', 'amendment_revision', 'appointment_date', 'appointment_time'] as $name) {
+            $fields[$name] = $xpath->evaluate("string($form//input[@name='$name' and not(@disabled)]/@value)");
+        }
+        foreach (['provider_user_id', 'room_id', 'duration'] as $name) {
+            $fields[$name] = $xpath->evaluate("string($form//select[@name='$name' and not(@disabled)]/option[@selected]/@value)");
+        }
+        return $fields;
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['scheduled'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['completed'])]
+    public function testRoutedLinkedVisitCorrectionPreservesEvidenceAndReopensAfterConflict(string $status): void
+    {
+        $initial = $this->payload([
+            'clinic_id' => $this->clinic, 'appointment_id' => $this->prefix, 'created_by' => $this->actor,
+            'status' => $status, 'appointment_date' => $status === 'completed' ? '2026-01-05' : $this->futureWorkingDate(),
+        ]);
+        self::assertTrue($this->db->table('appointments')->insert($initial));
+        $id = (int) $this->db->insertID();
+        $link = ['clinic_id' => $this->clinic, 'appointment_id' => $id];
+        self::assertTrue($this->db->table('examinations')->insert($link + [
+            'patient_id' => $this->patient, 'examination_id' => $this->prefix, 'examination_date' => $initial['appointment_date'],
+            'created_by' => $this->actor, 'status' => 'completed',
+        ]));
+        $evidence = fn() => [
+            'visit' => $this->db->table('appointments')->where(['clinic_id' => $this->clinic, 'id' => $id])->get()->getRowArray(),
+            'exams' => $this->db->table('examinations')->where($link)->get()->getResultArray(),
+        ];
+        $revisions = fn() => $this->db->table(AppointmentEffectiveSchedule::TABLE)->where($link)->get()->getResultArray();
+        $before = $evidence();
+        self::assertSame($status, $before['visit']['status']);
+        self::assertCount(1, $before['exams']);
+
+        $path = "appointment/$id";
+        $edit = $this->get("/$path/edit");
+        $edit->assertStatus(200);
+        self::assertTrue($edit->seeXPath("//a[contains(@href, '/$path/edit?correct_schedule=1')]"));
+        $change = [
+            'appointment_date' => $this->futureWorkingDate(1), 'appointment_time' => '11:30',
+            'amendment_reason' => 'Corrected start from the clinic diary',
+        ] + $this->amendmentForm($id);
+        self::assertSame('0', $change['amendment_revision']);
+        $otherTab = ['appointment_time' => '12:00', 'amendment_reason' => 'Later start'] + $this->amendmentForm($id);
+        self::assertSame('0', $otherTab['amendment_revision']);
+        self::assertNotSame($change['amendment_key'], $otherTab['amendment_key']);
+        $submit = function (array $fields) use ($path) {
+            $security = config('Security');
+            $hash = csrf_hash();
+            return $this->withSession()->withHeaders([
+                'Cookie' => $security->cookieName . '=' . $hash, $security->headerName => $hash,
+            ])->post("/$path/update", $fields + [$security->tokenName => $hash]);
+        };
+        $submit($change)->assertRedirectTo(base_url($path));
+        $saved = $revisions();
+        self::assertCount(1, $saved);
+        self::assertSame(1, (int) $saved[0]['revision']);
+        self::assertSame($change['amendment_key'], $saved[0]['request_key']);
+        self::assertSame($change['amendment_reason'], $saved[0]['reason']);
+        self::assertSame($this->actor, (int) $saved[0]['actor_user_id']);
+        $submit($change)->assertRedirectTo(base_url($path));
+
+        $conflict = $submit($otherTab);
+        $conflict->assertRedirectTo(base_url("$path/edit?correct_schedule=1"));
+        $conflict->assertSessionHas('error', lang('DoctorSchedulingOutcome.amendmentConflict'));
+        $current = $this->amendmentForm($id);
+        self::assertNotSame($change['amendment_key'], $current['amendment_key']);
+        self::assertSame('1', $current['amendment_revision']);
+        self::assertSame($change['appointment_date'], $current['appointment_date']);
+        self::assertSame($change['appointment_time'], $current['appointment_time']);
+        $details = $this->withSession()->withHeaders([])->get("/$path");
+        $details->assertStatus(200);
+        $details->assertSee($initial['appointment_id'] . ' · ' . lang('UI.appointmentStage' . ucfirst($status)), 'p');
+        $details->assertSee($change['amendment_reason'], 'dd');
+        foreach ([$initial, $change] as $schedule) {
+            $details->assertSee(formatDate($schedule['appointment_date']) . ' · ' . formatTime($schedule['appointment_time']), 'bdi');
+        }
+        $missing = $submit(['amendment_reason' => ' ', 'appointment_time' => '12:30'] + $current);
+        $missing->assertSessionHas('error', lang('DoctorSchedulingOutcome.amendmentReasonRequired'));
+        self::assertSame($saved, $revisions());
+        self::assertSame($before, $evidence());
+        self::assertSame(1, $this->db->table('activity_logs')->where([
+            'clinic_id' => $this->clinic, 'entity_type' => 'appointment', 'entity_id' => $id, 'action' => 'schedule_amendment',
+        ])->countAllResults());
+    }
+
     public function testCompletedCorrectionHasOneRevisionAndLeavesFutureSlotAvailable(): void
     {
         $service = new AppointmentSchedulingService($this->db);
