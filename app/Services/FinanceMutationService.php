@@ -176,7 +176,8 @@ class FinanceMutationService
         string $paidDate,
         string $notes,
         array $requestIdentity = [],
-        string $requestOperation = 'provider_payment'
+        string $requestOperation = 'provider_payment',
+        bool $dateValidForWrite = true
     ): array {
         if ($clinicId <= 0 || $actorId <= 0) {
             throw new \DomainException('Invalid request context.');
@@ -206,7 +207,7 @@ class FinanceMutationService
         $paidDate = trim($paidDate);
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D', $paidDate)
             || !checkdate((int) substr($paidDate, 5, 2), (int) substr($paidDate, 8, 2), (int) substr($paidDate, 0, 4))) {
-            throw new \DomainException('Invalid payout payment date.');
+            throw new \DomainException(lang('Finance.invalidSettlementDate'));
         }
 
         // Discovery is not authority: revalidate under parent -> payout locks below.
@@ -227,6 +228,9 @@ class FinanceMutationService
             if($amount!==null)$terms['paid_date']=$paidDate;
             $claim=$requests->claim($clinicId,$actorId,$requestOperation,[$payoutId],$requestIdentity,$terms);
             if($claim['replayed']){ $this->db->transRollback();return array_merge($claim['result']['outcome'],['request_replayed'=>true,'settlement_result'=>$claim['result']]); }
+            if (!$dateValidForWrite) {
+                throw new \DomainException(lang('Finance.invalidSettlementDate'));
+            }
             if ($amount !== null && !FinanceWebMoney::valid($requestIdentity['amount'] ?? $amount)) {
                 throw new \DomainException(lang('Finance.twoDecimalAmount'));
             }

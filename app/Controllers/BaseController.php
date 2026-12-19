@@ -325,6 +325,23 @@ abstract class BaseController extends Controller
         return $this->permissionService->hasPermission($user->id, $module, $action);
     }
 
+    protected function strictDateOnly(mixed $value): ?string
+    {
+        // Date controls submit ISO. Also accept the configured slash format on older links.
+        if (!is_string($value) || !preg_match('~^(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4})$~', trim($value))) {
+            return null;
+        }
+        if (str_contains($value, '/') && !in_array(settings()->get('date_format', 'd/m/Y'), ['d/m/Y', 'm/d/Y'], true)) {
+            return null;
+        }
+        $date = $this->normalizeDateOnly($value);
+        if (!$date) {
+            return null;
+        }
+        [$year, $month, $day] = array_map('intval', explode('-', $date));
+        return checkdate($month, $day, $year) ? $date : null;
+    }
+
     /**
      * Normalize a date-only value to ISO (Y-m-d) using clinic/global date format settings.
      * Returns null when the input is empty or invalid.

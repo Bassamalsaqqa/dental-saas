@@ -89,23 +89,6 @@ class Reports extends BaseController
         return in_array($value, self::ALLOWED_DATE_MODES, true) ? $value : 'relative';
     }
 
-    private function sanitizeDateInput(mixed $value): ?string
-    {
-        // Date controls submit ISO. Also accept the configured slash format on older links.
-        if (!is_string($value) || !preg_match('~^(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4})$~', trim($value))) {
-            return null;
-        }
-        if (str_contains($value, '/') && !in_array(settings()->get('date_format', 'd/m/Y'), ['d/m/Y', 'm/d/Y'], true)) {
-            return null;
-        }
-        $date = $this->normalizeDateOnly($value);
-        if (!$date) {
-            return null;
-        }
-        [$year, $month, $day] = array_map('intval', explode('-', $date));
-        return checkdate($month, $day, $year) ? $date : null;
-    }
-
     private function sanitizeCompareMode(?string $value): string
     {
         $value = strtolower((string) ($value ?? 'none'));
@@ -167,8 +150,8 @@ class Reports extends BaseController
             $customFrom = $this->request->getGet('start_date');
             $customTo = $this->request->getGet('end_date');
         }
-        $customFrom = $this->sanitizeDateInput($customFrom);
-        $customTo = $this->sanitizeDateInput($customTo);
+        $customFrom = $this->strictDateOnly($customFrom);
+        $customTo = $this->strictDateOnly($customTo);
         $patientIdRaw = $this->request->{$input}('patient_id');
         $transactionType = $this->sanitizeTokenFilter($this->request->{$input}('transaction_type'), self::ALLOWED_FINANCE_TRANSACTION_TYPES);
         $paymentMethod = $this->sanitizeTokenFilter($this->request->{$input}('payment_method'), self::ALLOWED_FINANCE_PAYMENT_METHODS);

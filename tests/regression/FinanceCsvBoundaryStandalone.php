@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Reconstruct only the two reviewed admission edits. Keep the historical Studio guard independent.
+// Reconstruct the released CSV changes independently of the subsequent date correction.
 $root = dirname(__DIR__, 2);
 $path = 'app/Controllers/Finance.php';
 $base = 'cb55959c261c6f7cfdd0a4ff2d50c7d36fdd083d';
@@ -39,7 +39,12 @@ foreach ($edits as $method => [$before, $after]) {
         throw new RuntimeException("Expected one pre-CSV admission block for $method");
     }
 }
-if (file_get_contents("$root/$path") !== $expected) {
-    throw new RuntimeException('Finance controller differs from the two reviewed CSV admission edits');
+$blob = static fn (string $source): string => sha1("blob " . strlen($source) . "\0" . $source);
+if ($blob($expected) !== 'fbe35ecbfa9a02df4e633c3fb76665377965aae5') {
+    throw new RuntimeException('CSV admission edits differ from the released Finance controller');
 }
-echo "Finance CSV controller boundary passed against $base\n";
+// Pin the whole file after invoice date checks, provider replay handling and localized rejection.
+if ($blob(file_get_contents("$root/$path")) !== 'fb6919df4ed80761c6a026368d3598ea25c63080') {
+    throw new RuntimeException('Finance controller differs from the reviewed settlement date correction');
+}
+echo "Finance CSV admission and settlement date boundaries passed against $base\n";

@@ -443,6 +443,14 @@ class Finance extends BaseController
         return $rate;
     }
 
+    private function settlementDate(string $field): string
+    {
+        $value = $this->request->getPost($field);
+        // Older callers can omit the date. Never silently replace a submitted date.
+        return $value === null ? date('Y-m-d') : ($this->strictDateOnly($value)
+            ?? throw new \DomainException(lang('Finance.invalidSettlementDate')));
+    }
+
     private function normalizeFinanceSettlementInput(array $finance, ?float $maxBaseAmount = null, ?array $input = null): array
     {
         $rawAmountOriginal = ($input !== null ? ($input['amount_original'] ?? null) : $this->request->getPost('amount_original'));
@@ -512,7 +520,7 @@ class Finance extends BaseController
             'exchange_rate' => $exchangeRate,
             'amount_base' => $amountBase,
             'payment_method' => $paymentMethod,
-            'payment_date' => $input !== null ? $input['payment_date'] : ($this->normalizePostedDateOnly('payment_date') ?: date('Y-m-d')),
+            'payment_date' => $input !== null ? $input['payment_date'] : $this->settlementDate('payment_date'),
             'notes' => ($input !== null ? ($input['notes'] ?? null) : $this->request->getPost('notes')),
         ];
     }
@@ -3466,7 +3474,12 @@ class Finance extends BaseController
 
             $method = (string) ($this->request->getPost('payment_method') ?? 'cash');
             $account = (string) ($this->request->getPost('liquidity_account') ?? '');
-            $paidDate = (string) ($this->normalizePostedDateOnly('paid_date') ?: date('Y-m-d'));
+            // The provider request fingerprint uses the historically normalized ISO date.
+            $rawDate = $this->request->getPost('paid_date');
+            if ($rawDate !== null && !is_string($rawDate)) {
+                throw new \DomainException(lang('Finance.invalidSettlementDate'));
+            }
+            $paidDate = $this->normalizeDateOnly($rawDate) ?? date('Y-m-d');
             $notes = trim((string) ($this->request->getPost('notes') ?? ''));
 
             $result = $this->financeMutationService->recordPayout(
@@ -3478,7 +3491,8 @@ class Finance extends BaseController
                 $account,
                 $paidDate,
                 $notes,
-                $this->settlementInput()
+                $this->settlementInput(),
+                dateValidForWrite: $rawDate === null || $this->strictDateOnly($rawDate) !== null
             );
 
             return $this->response->setJSON([
@@ -3727,7 +3741,7 @@ class Finance extends BaseController
             ]);
         }
         $key = 'checkSettlement';
-        foreach (['invalidPaymentAmount', 'invalidDocumentAmount', 'invalidDocumentRate', 'twoDecimalAmount'] as $candidate) {
+        foreach (['invalidPaymentAmount', 'invalidDocumentAmount', 'invalidDocumentRate', 'twoDecimalAmount', 'invalidSettlementDate'] as $candidate) {
             if ($error->getMessage() === lang('Finance.' . $candidate)) {
                 $key = $candidate === 'invalidPaymentAmount' && $operation === 'refund' ? 'invalidRefundAmount' : $candidate;
                 break;

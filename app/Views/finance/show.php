@@ -267,7 +267,16 @@
     </a>
 </section>
 <?php endif ?>
-<dl class="fr-context"><div><dt><?= esc(lang('Finance.status')) ?></dt><dd><?= esc($paymentStatusLabel) ?></dd></div><div><dt><?= esc($ui['date']) ?></dt><dd><?= !empty($finance['transaction_date'])?formatDate($finance['transaction_date']):esc(lang('Finance.unknown')) ?></dd></div><div><dt><?= esc($ui['method']) ?></dt><dd><?= esc($isExpense && !$expenseRows ? lang('Finance.inventoryNoncash') : lang('Finance.' . $finance['payment_method'])) ?></dd></div><div><dt><?= esc(lang('Finance.currency')) ?></dt><dd><?= esc($documentUnit) ?></dd></div></dl><div class="fr-layout"><div class="fr-main">                <!-- Financial Details & Breakdown -->
+<dl class="fr-context">
+    <div><dt><?= esc(lang('Finance.status')) ?></dt><dd><?= esc($paymentStatusLabel) ?></dd></div>
+    <div><dt><?= esc($ui['date']) ?></dt><dd><?= !empty($finance['transaction_date']) ? formatDate($finance['transaction_date']) : esc(lang('Finance.unknown')) ?></dd></div>
+    <div>
+        <dt><?= esc($isInvoice ? lang('Finance.invoicePaymentMethod') : $ui['method']) ?></dt>
+        <dd><?= esc($isExpense && !$expenseRows ? lang('Finance.inventoryNoncash') : lang('Finance.' . $finance['payment_method'])) ?></dd>
+    </div>
+    <div><dt><?= esc(lang('Finance.currency')) ?></dt><dd><?= esc($documentUnit) ?></dd></div>
+</dl>
+<div class="fr-layout"><div class="fr-main">                <!-- Financial Details & Breakdown -->
                 <div class="fr-panel">
                     <div class="fr-panel-heading">
                         <div >
@@ -848,7 +857,7 @@
             </div>
             <div >
                 <div >
-                <table class="studio-grid fr-table" data-grid-widths="<?= $v4Can('finance','edit')?'12,10,11,16,14,14,14,9':'14,12,12,18,15,15,14' ?>">
+                <table class="studio-grid fr-table" data-grid-widths="<?= $v4Can('finance','edit')?'11,9,10,13,14,12,12,11,8':'12,10,11,14,14,13,13,13' ?>">
                     <thead >
                         <tr>
                             <th >
@@ -869,6 +878,7 @@
                                     <span><?= lang('Finance.method') ?></span>
                                 </div>
                             </th>
+                            <th scope="col"><?= esc(lang('Finance.liquidityAccount')) ?></th>
                             <th >
                                 <div >
 
@@ -923,6 +933,9 @@
                                 <td >
                                     <?= $type === 'adjustment' ? '—' : esc(lang('Finance.' . $payment['payment_method'])) ?>
                                 </td>
+                                <td>
+                                    <span><?= $type === 'adjustment' ? '—' : esc($liquidity_account_options[$payment['liquidity_account'] ?? ''] ?? lang('Finance.unknown')) ?></span>
+                                </td>
                                 <td >
                                     <?php $paymentCreator = trim(($payment['creator_first_name'] ?? '') . ' ' . ($payment['creator_last_name'] ?? '')); ?>
                                     <?= $paymentCreator !== '' ? esc($paymentCreator) : lang('Finance.unknown') ?>
@@ -959,7 +972,7 @@
                             <?php endforeach; ?>
                         <?php else: ?>
                             <tr>
-                                <?php $emptyColspan = $v4Can('finance', 'edit') ? 8 : 7; ?>
+                                <?php $emptyColspan = $v4Can('finance', 'edit') ? 9 : 8; ?>
                                 <td colspan="<?= $emptyColspan ?>" >
                                     <?= lang('Finance.settlementHistoryEmpty') ?>
                                 </td>

@@ -25,10 +25,6 @@ const clinicDateFormat = studio_finance_fieldsConfig.value0;
         }
 
         const value = rawValue.trim();
-        if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-            return value;
-        }
-
         const isValidCalendarDate = (year, month, day) => {
             const y = Number(year);
             const m = Number(month);
@@ -39,6 +35,10 @@ const clinicDateFormat = studio_finance_fieldsConfig.value0;
             const probe = new Date(Date.UTC(y, m - 1, d));
             return probe.getUTCFullYear() === y && (probe.getUTCMonth() + 1) === m && probe.getUTCDate() === d;
         };
+
+        if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+            return isValidCalendarDate(...value.split('-')) ? value : null;
+        }
 
         if (clinicDateFormat === 'm/d/Y') {
             const match = value.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
@@ -67,6 +67,7 @@ const clinicDateFormat = studio_finance_fieldsConfig.value0;
         const scope = root || document;
         const fields = scope.querySelectorAll('input[data-clinic-date="1"]');
         const formatHint = clinicDateFormatLabel(clinicDateFormat);
+        const dateError = `${financeFieldLabels.invalidDate} \u2066${formatHint}\u2069`;
         const isRtl = document.documentElement.getAttribute('dir') === 'rtl';
 
         fields.forEach((field) => {
@@ -96,10 +97,11 @@ const clinicDateFormat = studio_finance_fieldsConfig.value0;
             };
 
             field.type = 'text';
+            field.dir = 'ltr';
             field.setAttribute('placeholder', formatHint);
             field.setAttribute('autocomplete', 'off');
             field.inputMode = 'numeric';
-            field.setAttribute('title', `${formatHint} (type manually or press Alt+Down for picker)`);
+            field.setAttribute('title', `${formatHint} ${financeFieldLabels.datePicker}`);
             syncDateFieldChrome();
 
             const switchToPickerMode = () => {
@@ -156,6 +158,8 @@ const clinicDateFormat = studio_finance_fieldsConfig.value0;
             field.addEventListener('change', () => {
                 field.setCustomValidity('');
             });
+            field.addEventListener('invalid', () => field.setCustomValidity(dateError));
+            field.form?.addEventListener('reset', () => field.setCustomValidity(''));
             field.addEventListener('blur', switchToDisplayMode);
         });
 
@@ -165,19 +169,21 @@ const clinicDateFormat = studio_finance_fieldsConfig.value0;
             }
             form.dataset.clinicDateBound = '1';
             form.addEventListener('submit', function (event) {
+                if (event.defaultPrevented) return;
                 const dateInputs = form.querySelectorAll('input[data-clinic-date="1"]');
                 for (const input of dateInputs) {
+                    if (input.disabled) continue;
                     input.setCustomValidity('');
                     const raw = (input.value || '').trim();
-                    if (raw === '') {
+                    if (raw === '' && !input.required) {
                         continue;
                     }
 
                     const iso = parseClinicDateToIso(raw);
                     if (!iso) {
-                        input.setCustomValidity(`Use date format ${formatHint}`);
-                        input.reportValidity();
                         event.preventDefault();
+                        input.setCustomValidity(dateError);
+                        input.reportValidity();
                         return;
                     }
 

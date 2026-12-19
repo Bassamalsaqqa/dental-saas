@@ -35,7 +35,7 @@ if ($checked !== 72) {
 
 // The successor includes new settlement arithmetic, extracted aging reads,
 // payout recovery and streamed exports. Pin the complete pre-CSV source,
-// then reconstruct the two authorized edits against the actual working file.
+// then verify the released CSV edits and the complete controller after date validation.
 $successor = shell_exec('git show cb55959c261c6f7cfdd0a4ff2d50c7d36fdd083d:app/Controllers/Finance.php');
 if (!is_string($successor) || sha1("blob " . strlen($successor) . "\0" . $successor) !== '17f1134cd6d2e49f7c7a4db2631684bb27f8eb21') {
     throw new RuntimeException('Finance successor source unavailable or changed');

@@ -1,7 +1,16 @@
 <script>
 const financeBaseCurrency = '<?= esc($baseCurrency) ?>';
+const financeFieldLabels = <?= json_encode([
+    'invalidDate' => lang('Finance.invalidSettlementDate'),
+    'datePicker' => lang('Finance.datePickerHint'),
+    'invalidRate' => lang('Finance.invalidDocumentRate'),
+], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 function openFinanceModal(id, trigger = null) { window.StudioFinanceTask?.open(id, trigger); }
 function closeFinanceModal(id) { window.StudioFinanceTask?.requestClose(id); }
+
+document.querySelectorAll('.finance-inline-modal-form input[data-clinic-date="1"]').forEach(field => {
+    field.required = true;
+});
 
 function syncSettlementForm(form) {
     if (!form) {
@@ -18,7 +27,14 @@ function syncSettlementForm(form) {
 
     const currency = currencyInput ? currencyInput.value : financeBaseCurrency;
     if (rateInput) {
+        // A repeated input/change or a rejected submission must preserve the current draft.
+        if (rateInput.dataset.currency !== undefined && rateInput.dataset.currency !== currency) {
+            rateInput.value = '';
+            rateInput.setCustomValidity('');
+        }
+        rateInput.dataset.currency = currency;
         rateInput.readOnly = currency === financeBaseCurrency;
+        rateInput.required = !rateInput.readOnly;
         if (rateInput.readOnly) rateInput.value = '1.00';
     }
 
@@ -30,6 +46,25 @@ function syncSettlementForm(form) {
 function initSettlementForm(form) {
     if (!form) {
         return;
+    }
+
+    const rate = form.querySelector('[data-settlement-rate]');
+    if (rate) {
+        rate.addEventListener('invalid', () => rate.setCustomValidity(financeFieldLabels.invalidRate));
+        rate.addEventListener('input', () => rate.setCustomValidity(''));
+        rate.addEventListener('change', () => rate.setCustomValidity(''));
+        form.addEventListener('reset', () => rate.setCustomValidity(''));
+    }
+    const method = form.querySelector('select[name="payment_method"]');
+    const receivingAccount = form.querySelector('[data-receiving-account-label]');
+    if (method && receivingAccount) {
+        const showAccount = () => {
+            const label = method.selectedOptions[0]?.dataset.receivingAccount || '';
+            receivingAccount.textContent = label;
+            receivingAccount.parentElement.hidden = !label;
+        };
+        method.addEventListener('change', showAccount);
+        showAccount();
     }
 
     const watchedInputs = form.querySelectorAll('input[name="amount_original"], input[name="amount"], [data-settlement-currency], [data-settlement-rate]');
@@ -146,7 +181,10 @@ for (const [id, suffix] of [['invoicePaymentForm','payments'],['invoiceRefundFor
     form.dataset.settlementUrl = <?= json_encode(base_url('finance/'.(int)$finance['id'].'/'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?> + suffix;
     initSettlementForm(form);
     form.addEventListener('submit', event => {
+        if (event.defaultPrevented) return;
         event.preventDefault();
+        syncSettlementForm(form);
+        if (!form.reportValidity()) return;
         window.StudioFinanceTask?.submit(form, <?= json_encode(base_url('finance/'.(int)$finance['id'].'/'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?> + suffix);
     });
 }
@@ -295,6 +333,7 @@ document.querySelectorAll('.provider-payout-payment-form').forEach((form) => {
     syncProviderPayoutLiquidityField();
 
     form.addEventListener('submit', function (event) {
+        if (event.defaultPrevented) return;
         event.preventDefault();
         window.StudioFinanceTask?.submit(form, form.dataset.url, data => {
             if (methodInput?.value !== 'check') data.delete('liquidity_account');

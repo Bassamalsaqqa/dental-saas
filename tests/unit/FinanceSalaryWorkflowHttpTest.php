@@ -388,6 +388,24 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $post = function ($operation, $suffix, $fields, $amount) use ($id, $requests, $url, &$history) {
             $wire = $requests->issue($this->clinic, $this->actor, $operation, [$id]);
             $input = $fields + array_intersect_key($wire, array_flip(['request_key', 'settlement_revision']));
+            if (in_array($operation, ['payment', 'refund'], true)) {
+                $snapshot = fn () => [
+                    $this->db->table('finances')->where('id', $id)->get()->getRowArray(),
+                    $this->db->table('finance_payments')->where('finance_id', $id)->orderBy('id')->get()->getResultArray(),
+                    $this->db->table('finance_settlement_requests')->where([
+                        'clinic_id' => $this->clinic, 'request_key' => $wire['request_key'],
+                    ])->countAllResults(),
+                ];
+                $before = $snapshot();
+                self::assertSame(0, $before[2]);
+                foreach (['31/02/2026', '2026-02-31', 'tomorrow', ''] as $badDate) {
+                    $bad = ['payment_date' => $badDate] + $input;
+                    $rejected = json_decode($this->postFinance($url . $suffix, $bad)->getJSON(), true);
+                    self::assertFalse($rejected['success']);
+                    self::assertSame(lang('Finance.invalidSettlementDate'), $rejected['message']);
+                    self::assertSame($before, $snapshot(), 'Invalid date must leave the same request available for correction.');
+                }
+            }
             $json = json_decode($this->postFinance($url . $suffix, $input)->getJSON(), true);
             self::assertTrue($json['success'] ?? false, json_encode($json));
             $history[] = [$suffix, $input, $json['settlement_result']];
@@ -2275,8 +2293,26 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $context=$this->withSession(session()->get())->get('/finance/settlement-context?operation=provider_payment&targets='.$id);
         $context->assertOK();$wire=json_decode($context->getJSON(),true)['context'];self::assertSame('ILS',$wire['currency']);
         $terms=['amount'=>'100.00','payment_method'=>'cash','liquidity_account'=>'safe_cash','paid_date'=>'2026-11-03','notes'=>'Synthetic provider partial']+array_intersect_key($wire,array_flip(['request_key','settlement_revision']));
-        self::assertTrue(json_decode($this->postFinance('/finance/payouts/'.$id.'/payments',$terms)->getJSON(),true)['success']??false);
-        self::assertTrue(json_decode($this->postFinance('/finance/payouts/'.$id.'/payments',$terms)->getJSON(),true)['request_replayed']??false);
+        $legacy = ['paid_date' => '2026-11-03 00:00:00'] + $terms;
+        foreach (['31/02/2026', '2026-02-31', 'tomorrow', '', $legacy['paid_date']] as $badDate) {
+            $rejected = $this->postFinance('/finance/payouts/'.$id.'/payments', ['paid_date'=>$badDate] + $terms);
+            $body = json_decode($rejected->getJSON(), true);
+            self::assertFalse($body['success']);
+            self::assertSame(lang('Finance.invalidSettlementDate'), $body['message']);
+            self::assertSame(0, $this->db->table('provider_payout_payments')->where('provider_payout_id', $id)->countAllResults());
+            self::assertSame(0, $this->db->table('finance_settlement_requests')->where('request_key', $wire['request_key'])->countAllResults());
+        }
+        $path = '/finance/payouts/'.$id.'/payments';
+        $paid = json_decode($this->postFinance($path, $terms)->getJSON(), true);
+        self::assertTrue($paid['success']);
+        foreach ([$terms, $legacy] as $repeat) {
+            $again = json_decode($this->postFinance($path, $repeat)->getJSON(), true);
+            self::assertTrue($again['success']);
+            self::assertTrue($again['request_replayed']);
+            self::assertSame($paid['settlement_result'], $again['settlement_result']);
+        }
+        self::assertSame(['2026-11-03'], array_column($this->db->table('provider_payout_payments')
+            ->where('provider_payout_id', $id)->get()->getResultArray(), 'paid_date'));
         $context=$this->withSession(session()->get())->get('/finance/settlement-context?operation=provider_mark_paid&targets='.$id);
         $wire=json_decode($context->getJSON(),true)['context'];
         $terms=['payment_method'=>'cash','liquidity_account'=>'safe_cash']+array_intersect_key($wire,array_flip(['request_key','settlement_revision']));
