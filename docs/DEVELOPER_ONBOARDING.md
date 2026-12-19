@@ -21,16 +21,16 @@ Start with [the document map](START_HERE.md#fresh-thread). Use the installed sta
   `3a51d2fffb54ae89fbb4188e3b1ddfc2bce09c7e81148adba78ce750b7fd801a`.
   Do not run routine asset builds; asset changes require temporary-directory verification.
 - **Separate React/Lovable Frontend:**
-  - Source repository: `Bassamalsaqqa/dentacare-shell-5051486e`.
+  - [Shell source](https://github.com/Bassamalsaqqa/Dentacare-Shell/tree/b5212be0) has a matching deployment layout. The exact source of the installed build and its support status are unverified.
   - When cloned locally into `frontend/`, it is git-ignored and is **not** a Git submodule or subtree. The parent repository tracks zero files beneath `frontend/`.
   - Build invariants: Vite `base: '/app/'`, `outDir: '../public/app'`, `emptyOutDir: true`, `BrowserRouter basename="/app"`, locked via `package-lock.json`.
-  - API boundary: Communicates exclusively with `/app-api/v1/*` using session cookies and CSRF tokens. React code must never use Supabase, client auth tokens (localStorage/sessionStorage), or Bearer auth. See [`docs/refactor/LOVABLE_STRATEGY_CODEX.md`](refactor/LOVABLE_STRATEGY_CODEX.md).
+  - API contract for future integration (the inspected Shell client still uses mocks). Use only `/app-api/v1/*` using session cookies and CSRF tokens. React code must never use Supabase, client auth tokens (localStorage/sessionStorage), or Bearer auth. See [`docs/refactor/LOVABLE_STRATEGY_CODEX.md`](refactor/LOVABLE_STRATEGY_CODEX.md).
 
 ---
 
 ## 2. Release Truth & Git Reference
 
-Use [PROJECT_STATE](PROJECT_STATE.md) for GitHub and Hostinger identities and [WORK_PROGRAM](WORK_PROGRAM.md) for open findings. A documentation commit can advance the release branch without an application deployment.
+Use [PROJECT_STATE](PROJECT_STATE.md) for GitHub and Hostinger identities and [WORK_PROGRAM](WORK_PROGRAM.md) for open findings. A documentation commit can advance `main` without an application deployment.
 - **Post-DDL Recovery Boundary:** Historical recovery ref `refs/recovery/447f00ce` (`fbfffc446b415a2d687f4b51ce1288b346b8be98`, old tree `49b45c80`) is preserved evidence only. After the December 13 expansion, pre-expansion source is unsafe. Preserve all evidence and use compatible 74/87 readers, the current ENV guard and a fresh verified checkpoint.
 
 ---

@@ -1607,6 +1607,11 @@ class DeveloperSandboxExecutor
             $historyCountBefore = $this->getMigrationHistoryRowCount($db, $appliedCount === 0);
 
             try {
+                // force() reuses the connection. Earlier fieldExists() calls can
+                // otherwise hide columns added by the previous migration.
+                if (!$context->isTestMockRun() || method_exists($db, 'resetDataCache')) {
+                    $db->resetDataCache();
+                }
                 $res = $migrationAdapter->runMigrationFile($meta['path'], 'App', 'default');
                 if (!$res) {
                     $context->recordJournal('stage_3', 'migration_failed', ['file' => $fileName]);
@@ -1680,6 +1685,14 @@ class DeveloperSandboxExecutor
                     ];
                 }
 
+                if ($fileName === '2026-01-28-130000_AddClinicIdToRoles.php') {
+                    // The pinned migration queues addForeignKey on a transient
+                    // Forge without calling processIndexes on the existing table.
+                    if ($db->query('ALTER TABLE roles ADD CONSTRAINT fk_roles_clinics FOREIGN KEY (clinic_id)
+                        REFERENCES clinics(id) ON DELETE CASCADE ON UPDATE CASCADE') !== true) {
+                        throw new \RuntimeException('Failed to apply roles clinic constraint.');
+                    }
+                }
                 $appliedCount++;
             } catch (\Throwable $e) {
                 $context->recordJournal('stage_3', 'migration_exception', ['file' => $fileName, 'error' => get_class($e)]);
@@ -1693,6 +1706,10 @@ class DeveloperSandboxExecutor
             }
         }
 
+        // EnforceClinicIdConstraints catches DDL exceptions. History alone
+        // cannot prove the final schema after global settings become nullable.
+        $this->verifyClinicConstraints($db);
+
         $context->recordJournal('stage_3', 'completed', ['migrations_applied' => $appliedCount]);
         $context->internalAdvancePhase(__FUNCTION__, $db);
 
@@ -1702,6 +1719,29 @@ class DeveloperSandboxExecutor
             'migrations_applied' => $appliedCount,
             'message' => "Successfully applied and recorded {$appliedCount} migrations through MigrationRunner.",
         ];
+    }
+
+    private function verifyClinicConstraints(object $db): void
+    {
+        $rows = $db->query("SELECT k.TABLE_NAME AS tbl, c.IS_NULLABLE AS nullable_flag
+            FROM information_schema.KEY_COLUMN_USAGE k
+            JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+              ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.TABLE_NAME = k.TABLE_NAME
+             AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+            JOIN information_schema.COLUMNS c
+              ON c.TABLE_SCHEMA = k.TABLE_SCHEMA AND c.TABLE_NAME = k.TABLE_NAME AND c.COLUMN_NAME = k.COLUMN_NAME
+            WHERE k.TABLE_SCHEMA = DATABASE() AND k.COLUMN_NAME = 'clinic_id'
+              AND k.REFERENCED_TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_NAME = 'clinics'
+              AND k.REFERENCED_COLUMN_NAME = 'id' AND r.UPDATE_RULE = 'CASCADE' AND r.DELETE_RULE = 'CASCADE'
+              AND r.UNIQUE_CONSTRAINT_NAME = 'PRIMARY'")->getResultArray();
+        $columns = array_column($rows, 'nullable_flag', 'tbl');
+        foreach (['patients', 'appointments', 'examinations', 'finances', 'treatments', 'prescriptions',
+                  'inventory', 'inventory_usage', 'odontograms', 'activity_logs', 'settings', 'roles'] as $table) {
+            $expected = in_array($table, ['roles', 'settings'], true) ? 'YES' : 'NO';
+            if (($columns[$table] ?? null) !== $expected) {
+                throw new \RuntimeException("Invalid sandbox clinic constraint on {$table}.");
+            }
+        }
     }
 
     /**

@@ -112,6 +112,15 @@ final class DeveloperSandboxPreflightTest extends TestCase
         return new class($executedQueries) implements \Scripts\DeveloperSandboxTestConnectionStub {
             private array $eq;
             public int $migrationCount = 0;
+            public int $cacheResets = 0;
+            public bool $rolesKey = false;
+            public array $clinicColumns = [
+                'patients' => 'NO', 'appointments' => 'NO', 'examinations' => 'NO', 'finances' => 'NO',
+                'treatments' => 'NO', 'prescriptions' => 'NO', 'inventory' => 'NO', 'inventory_usage' => 'NO',
+                'odontograms' => 'NO', 'activity_logs' => 'NO', 'settings' => 'YES', 'roles' => 'YES',
+            ];
+
+            public function resetDataCache(): void { $this->cacheResets++; }
             public array $latestRow = [];
             public bool $user1Inserted = false;
 
@@ -122,6 +131,23 @@ final class DeveloperSandboxPreflightTest extends TestCase
             public function query(string $sql, array $params = []) {
                 $this->eq[] = [$sql, $params];
                 $normalized = trim($sql);
+
+                if (str_contains($sql, 'ALTER TABLE roles ADD CONSTRAINT fk_roles_clinics')) {
+                    return $this->rolesKey = true;
+                }
+                if (str_contains($sql, 'information_schema.REFERENTIAL_CONSTRAINTS')) {
+                    return new class($this->clinicColumns) {
+                        public function __construct(private array $columns) {}
+                        public function getResultArray(): array
+                        {
+                            $rows = [];
+                            foreach ($this->columns as $table => $nullable) {
+                                $rows[] = ['tbl' => $table, 'nullable_flag' => $nullable];
+                            }
+                            return $rows;
+                        }
+                    };
+                }
 
                 if (str_contains($normalized, 'INSERT INTO `users`') || str_contains($normalized, 'INSERT INTO users')) {
                     $this->user1Inserted = true;
@@ -1179,6 +1205,29 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $this->assertStringEndsWith('.test', $data['personas'][0]['email']);
     }
 
+    public function testClinicConstraintDefectsBlockPhaseAdvanceDespiteCompleteHistory(): void
+    {
+        foreach (['patients' => null, 'roles' => null, 'inventory' => 'YES', 'settings' => 'NO'] as $table => $value) {
+            $executor = new DeveloperSandboxExecutor();
+            $db = $this->createUniversalMockDb();
+            if ($value === null) {
+                unset($db->clinicColumns[$table]);
+            } else {
+                $db->clinicColumns[$table] = $value;
+            }
+            $dir = $this->trackTestDir(sys_get_temp_dir() . '/denta_test_' . bin2hex(random_bytes(6)));
+            $context = DeveloperSandboxExecutor::createTestMockContext($db, DeveloperSandboxExecutor::MODE_PRODUCTION_BASELINE, $dir);
+            $this->advanceMockContextToPhase($executor, $context, $db, DeveloperSandboxRunContext::PHASE_STAGE2_DONE);
+            try {
+                $executor->executeStage3_ExecuteMigrations($context, $db, $this->createMockMigrationAdapter($db));
+                $this->fail("Accepted invalid constraint on {$table}");
+            } catch (\RuntimeException $e) {
+                $this->assertSame("Invalid sandbox clinic constraint on {$table}.", $e->getMessage());
+                $this->assertSame(DeveloperSandboxRunContext::PHASE_STAGE2_DONE, $context->getCurrentPhase());
+            }
+        }
+    }
+
     public function testDeveloperSandboxExecutorMockExecution(): void
     {
         $executor = new DeveloperSandboxExecutor();
@@ -1202,6 +1251,9 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $mockAdapter = $this->createMockMigrationAdapter($mockDb);
         $res3 = $executor->executeStage3_ExecuteMigrations($context, $mockDb, $mockAdapter);
         $this->assertTrue($res3['success']);
+
+        $this->assertSame($mockDb->migrationCount, $mockDb->cacheResets);
+        $this->assertTrue($mockDb->rolesKey);
 
         // Stage 4: user 1 init & rbac
         $res4 = $executor->executeStage4_InitializeUser1AndSyncRbac($context, $mockDb);
