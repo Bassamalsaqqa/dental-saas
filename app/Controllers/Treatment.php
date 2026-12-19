@@ -852,12 +852,7 @@ class Treatment extends BaseController
 
         $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'treatments')
                 ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments']);
-        if ($returnTo) {
-            return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'treatment', 'treatments'])
-                ->with('success', lang('Treatment.updated'));
-        }
-
-        return $this->redirectAfterWorkflow('treatment', ['patient', 'patients', 'examination', 'treatment', 'treatments'])
+        return $this->redirectAfterClinicalSave((int) $treatmentData['patient_id'], 'treatment', $returnTo)
             ->with('success', lang('Treatment.updated'));
     }
 

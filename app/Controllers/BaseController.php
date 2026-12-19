@@ -594,6 +594,17 @@ abstract class BaseController extends Controller
         );
     }
 
+    /** The caller has already validated the destination against the saved workflow. */
+    protected function redirectAfterClinicalSave(int $patientId, string $fallback, ?string $returnTo)
+    {
+        if ($returnTo !== null && str_starts_with($returnTo, 'patient/')
+            && !\App\Libraries\PatientHistoryReturn::isDestination($patientId, $returnTo)) {
+            $returnTo = null;
+        }
+        // A rejected destination must stay rejected even if another patient was selected in the form.
+        return $this->redirectAfterWorkflow($fallback, returnToOverride: $returnTo, readPostedReturnTo: false);
+    }
+
     protected function redirectAfterWorkflow(string $fallback, array $allowedPrefixes = [], ?string $returnToOverride = null, bool $readPostedReturnTo = true)
     {
         try {

@@ -605,6 +605,38 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $allowedPatientRes->assertStatus(200);
     }
 
+    public function testExaminationSaveCannotReturnToThePreviouslySelectedPatient(): void
+    {
+        $this->grantPermission('patients', 'view');
+        $this->login('ar');
+        $this->db->table('patients')->insert(['clinic_id'=>$this->clinic, 'patient_id'=>$this->prefix.'b',
+            'first_name'=>'Selected', 'last_name'=>'Patient', 'gender'=>'other', 'status'=>'active', 'created_by'=>$this->actor]);
+        $patient = (string) $this->db->insertID();
+        $original = "patient/$this->patient?tab=examinations&history_ref=".str_repeat('e', 32);
+        $page = $this->withSession()->get('examination/create?patient_id='.$this->patient.'&return_to='.rawurlencode($original));
+        $page->assertOK();
+        $doc = new \DOMDocument();
+        $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+        $target = (new \DOMXPath($doc))->evaluate('string(//form[@id="examination-form"]//input[@name="return_to"]/@value)');
+        self::assertSame($original, $target);
+        $input = ['patient_id'=>$patient, 'treating_user_id'=>(string) $this->providers[0], 'return_to'=>$target,
+            'examination_date'=>date('Y-m-d'), 'examination_type'=>'initial', 'chief_complaint'=>'Synthetic standalone assessment'];
+        $response = $this->postWithCsrf('examination/store', $input);
+        $rows = $this->db->table('examinations')->where('clinic_id', $this->clinic)->get()->getResultArray();
+        self::assertCount(1, $rows);
+        self::assertSame($patient, (string) $rows[0]['patient_id']);
+        $path = 'examination/'.$rows[0]['id'];
+        $response->assertRedirectTo(base_url($path));
+        $input += ['original_patient_id'=>$patient, 'original_treating_user_id'=>$input['treating_user_id']];
+        $input['chief_complaint'] = 'Updated standalone assessment';
+        $this->postWithCsrf($path.'/update', $input)->assertRedirectTo(base_url($path));
+        $input['return_to'] = "patient/$patient?tab=examinations";
+        $input['chief_complaint'] = 'Current standalone assessment';
+        $this->postWithCsrf($path.'/update', $input)->assertRedirectTo(base_url($input['return_to']));
+        self::assertSame($input['chief_complaint'], $this->db->table('examinations')
+            ->where(['clinic_id'=>$this->clinic,'patient_id'=>$patient])->get()->getRow('chief_complaint'));
+    }
+
     public function testNewExaminationRetryUsesSubmittedVisitInsteadOfAnotherTab(): void
     {
         $this->grantPermission('examinations', 'view');

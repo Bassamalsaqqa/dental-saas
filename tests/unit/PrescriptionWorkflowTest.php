@@ -380,6 +380,38 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         $this->retryHtml($mismatch, 'prescription/create');
     }
 
+    public function testPrescriptionSaveCannotReturnToThePreviouslySelectedPatient(): void
+    {
+        $this->login('en');
+        $this->db->table('patients')->insert(['clinic_id'=>$this->clinic, 'patient_id'=>$this->prefix.'b',
+            'first_name'=>'Selected', 'last_name'=>'Patient', 'gender'=>'other', 'status'=>'active', 'created_by'=>$this->actor]);
+        $patient = (string) $this->db->insertID();
+        $original = "patient/$this->patient?tab=prescriptions";
+        $page = $this->withSession()->get('/prescription/create?patient_id='.$this->patient.'&return_to='.rawurlencode($original));
+        $page->assertOK();
+        $doc = new \DOMDocument();
+        $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+        $target = (new \DOMXPath($doc))->evaluate('string(//form[@id="prescription-form"]//input[@name="return_to"]/@value)');
+        self::assertSame($original, $target);
+        $input = ['patient_id'=>$patient, 'treating_user_id'=>(string) $this->providers[2], 'return_to'=>$target,
+            'prescribed_date'=>'2026-12-01', 'expiry_date'=>'2027-01-03', 'instructions'=>'Synthetic instructions',
+            'medicines'=>[['name'=>'Example', 'dosage'=>'Dose', 'frequency'=>'Daily', 'duration'=>'Week']]];
+        $response = $this->submit('/prescription/store', $input);
+        $rows = $this->db->table('prescriptions')->where('clinic_id', $this->clinic)->get()->getResultArray();
+        self::assertCount(1, $rows);
+        self::assertSame($patient, (string) $rows[0]['patient_id']);
+        $response->assertRedirectTo(base_url('prescription'));
+        $post = '/prescription/'.$rows[0]['id'].'/update';
+        $input += ['original_patient_id'=>$patient, 'original_treating_user_id'=>$input['treating_user_id'], 'status'=>'active'];
+        $input['instructions'] = 'Updated synthetic instructions';
+        $this->submit($post, $input)->assertRedirectTo(base_url('prescription'));
+        $input['return_to'] = "patient/$patient?tab=prescriptions";
+        $input['instructions'] = 'Current synthetic instructions';
+        $this->submit($post, $input)->assertRedirectTo(base_url($input['return_to']));
+        self::assertSame($input['instructions'], $this->db->table('prescriptions')
+            ->where(['clinic_id'=>$this->clinic,'patient_id'=>$patient])->get()->getRow('instructions'));
+    }
+
     public function testVisitFreeRetryCannotAcquireAnAppointmentFromTheUrl(): void
     {
         $this->db->table('appointments')->insert($this->payload() + ['clinic_id'=>$this->clinic,

@@ -268,13 +268,7 @@ class Examination extends BaseController
 
             $returnTo = ($copyFrom ? \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'examinations') : null)
                 ?? $this->resolveCreateReturnTo((int) $examinationData['patient_id'], $this->request->getPost('return_to'), (int) $examinationData['appointment_id']);
-            if ($returnTo) {
-                return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'examinations', 'dashboard', 'appointment'])
-                    ->with('success', lang('Studio.noticeExamCreated'));
-            }
-
-            log_message('info', 'Examination created successfully with ID: ' . $examinationId);
-            return $this->redirectAfterWorkflow('examination/' . $examinationId, ['patient', 'patients', 'examination', 'examinations'])
+            return $this->redirectAfterClinicalSave((int) $examinationData['patient_id'], 'examination/' . $examinationId, $returnTo)
                 ->with('success', lang('Studio.noticeExamCreated'));
         } else {
             $rawErrors = $this->examinationModel->errors();
@@ -656,13 +650,8 @@ class Examination extends BaseController
             )
                 ->with('success', lang('Studio.noticeExamUpdated'));
         }
-        if ($returnTo) {
-            return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
-                ->with('success', lang('Studio.noticeExamUpdated'));
-        }
-
-        return $this->redirectAfterWorkflow('examination/' . $id, ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
-                ->with('success', lang('Studio.noticeExamUpdated'));
+        return $this->redirectAfterClinicalSave((int) $examinationData['patient_id'], 'examination/' . $id, $returnTo)
+            ->with('success', lang('Studio.noticeExamUpdated'));
     }
 
     public function updateToothCondition()

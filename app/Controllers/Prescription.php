@@ -428,12 +428,7 @@ class Prescription extends BaseController
         if ($inserted) {
             $prescriptionId = $this->prescriptionModel->getInsertID();
             $returnTo = $visit ? 'appointment/' . (int) $visit['id'] : $this->resolveCreateReturnTo((int) $prescriptionData['patient_id'], $this->request->getPost('return_to'));
-            if ($returnTo) {
-                return $this->redirectAfterWorkflow($returnTo, ['appointment', 'patient', 'patients', 'prescription', 'prescriptions'])
-                    ->with('success', lang('Studio.noticePrescriptionCreated'));
-            }
-            
-            return $this->redirectAfterWorkflow('prescription', ['patient', 'patients', 'prescription', 'prescriptions'])
+            return $this->redirectAfterClinicalSave((int) $prescriptionData['patient_id'], 'prescription', $returnTo)
                 ->with('success', lang('Studio.noticePrescriptionCreated'));
         } else {
             return $this->retryPrescription('Failed to create prescription. Please check your input and try again.');
@@ -641,12 +636,7 @@ class Prescription extends BaseController
         if ($updated) {
             $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'prescriptions')
                 ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']);
-            if ($returnTo) {
-                return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'prescription', 'prescriptions'])
-                    ->with('success', lang('Studio.noticePrescriptionUpdated'));
-            }
-            
-            return $this->redirectAfterWorkflow('prescription', ['patient', 'patients', 'prescription', 'prescriptions'])
+            return $this->redirectAfterClinicalSave((int) $prescriptionData['patient_id'], 'prescription', $returnTo)
                 ->with('success', lang('Studio.noticePrescriptionUpdated'));
         } else {
             return $this->retryPrescription('Failed to update prescription. Please check your input and try again.', $prescription);
