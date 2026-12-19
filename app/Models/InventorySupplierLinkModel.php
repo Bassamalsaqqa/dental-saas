@@ -57,10 +57,12 @@ class InventorySupplierLinkModel extends TenantAwareModel
             ->first();
     }
 
-    public function clearPreferredForInventory(int $clinicId, int $inventoryId): void
+    public function clearOtherPreferences(int $clinicId, int $inventoryId, int $supplierId): void
     {
         $this->where('clinic_id', $clinicId)
             ->where('inventory_id', $inventoryId)
+            ->where('supplier_id !=', $supplierId)
+            ->where('is_preferred', 1)
             ->set(['is_preferred' => 0, 'updated_at' => date('Y-m-d H:i:s')])
             ->update();
     }

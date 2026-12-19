@@ -205,6 +205,7 @@ return [
     'created' => 'Created',
     'lastUpdated' => 'Last Updated',
     'supplierMappings' => 'Supplier Details',
+    'supplierTermsChanged' => 'Purchasing details changed. Reopen the item and check the supplier before saving.',
     'reorderTermsHelp' => 'To change the reorder supplier or set terms for another supplier, open Supplier Details.',
     'supplierMappingsHelp' => 'Preferred supplier, pack size, and reorder details for this item.',
     'preferred' => 'Preferred',

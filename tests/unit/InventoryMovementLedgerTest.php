@@ -142,7 +142,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         self::assertSame($saved, $this->inventorySnapshot());
     }
 
-    public function testLocationEditPreservesRecordedSupplierAndSeparateReorderTerms(): void
+    private function linkedStockItem(): array
     {
         $this->grantInventory('view', 'edit');
         $suppliers = [];
@@ -165,28 +165,39 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
                 'notes'=>$isMain ? 'Keep the current terms' : 'Keep the earlier terms',
             ]);
         }
+        return [$item, $recorded, $preferred];
+    }
+
+    private function itemFormValues(int $item, ?string $url = null): array
+    {
+        $this->login();
+        service('superglobals')->setGlobalArray('post', []);
+        // CI Session::get() excludes all tempdata, including the target-bound recovery entry.
+        $page = $this->withSession()->get($url ?? "/inventory/$item/edit");
+        $page->assertOK();
+        $doc = new \DOMDocument();
+        $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+        $xp = new \DOMXPath($doc);
+        $values = [];
+        foreach ($xp->query('//form[contains(@action,"/inventory/'.$item.'/update")]//*[@name and not(@disabled or ancestor::fieldset[@disabled])]') as $field) {
+            $name = $field->getAttribute('name');
+            if ($name === config('Security')->tokenName) continue;
+            $values[$name] = match ($field->nodeName) {
+                'select' => $xp->evaluate('string((option[@selected] | option[1][not(../option[@selected])])[1]/@value)', $field),
+                'textarea' => $field->textContent,
+                default => $field->getAttribute('value'),
+            };
+        }
+        return $values;
+    }
+
+    public function testLocationEditPreservesRecordedSupplierAndSeparateReorderTerms(): void
+    {
+        [$item, $recorded, $preferred] = $this->linkedStockItem();
         $links = $this->inventoryRows('inventory_supplier_links');
-        $readForm = function () use ($item): array {
-            $page = $this->get("/inventory/$item/edit");
-            $page->assertOK();
-            $doc = new \DOMDocument();
-            $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
-            $xp = new \DOMXPath($doc);
-            $values = [];
-            foreach ($xp->query('//form[contains(@action,"/inventory/'.$item.'/update")]//*[@name and not(@disabled or ancestor::fieldset[@disabled])]') as $field) {
-                $name = $field->getAttribute('name');
-                if ($name === config('Security')->tokenName) continue;
-                $values[$name] = match ($field->nodeName) {
-                    'select' => $xp->evaluate('string((option[@selected] | option[1][not(../option[@selected])])[1]/@value)', $field),
-                    'textarea' => $field->textContent,
-                    default => $field->getAttribute('value'),
-                };
-            }
-            return $values;
-        };
         foreach ([0=>'Room 2', 1=>'Room 3'] as $active=>$room) {
             $this->db->table('suppliers')->where(['clinic_id'=>$this->clinic,'id'=>$recorded])->update(['is_active'=>$active]);
-            $fields = $readForm();
+            $fields = $this->itemFormValues($item);
             self::assertSame((string) $recorded, $fields['supplier_id']);
             $fields['location'] = $room;
             $this->postInventory("/inventory/$item/update", $fields)->assertRedirect();
@@ -194,7 +205,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
             self::assertSame($room, $saved['location'], (string) session('error'));
             self::assertSame($recorded, (int) $saved['supplier_id']);
             self::assertSame($links, $this->inventoryRows('inventory_supplier_links'));
-            self::assertSame($room, $readForm()['location']);
+            self::assertSame($room, $this->itemFormValues($item)['location']);
             $this->get("/inventory/$item")->assertSee('Reorder supplier', 'dl#reorder-context');
         }
         $this->postInventory('/inventory/reorder-list/add', ['inventory_id'=>$item])
@@ -204,19 +215,19 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         // Once the recorded supplier matches the active preference, only its own purchasing fields are editable here.
         $this->db->table('inventory')->where('clinic_id', $this->clinic)->where('id', $item)
             ->update(['supplier_id'=>$preferred, 'supplier'=>'Reorder supplier']);
-        $fields = $readForm();
+        $fields = $this->itemFormValues($item);
         self::assertSame('CURRENT', $fields['supplier_sku']);
         self::assertSame('8', $fields['preferred_order_qty']);
         self::assertSame('USD', $fields['supplier_price_currency']);
         $fields['location'] = 'Room 4';
         $this->postInventory("/inventory/$item/update", $fields)->assertRedirect();
-        self::assertSame('Room 4', $readForm()['location']);
+        self::assertSame('Room 4', $this->itemFormValues($item)['location']);
         self::assertSame($links, $this->inventoryRows('inventory_supplier_links'));
         $fields['preferred_order_qty'] = '12';
         $fields['supplier_sku'] = '0';
         unset($fields['supplier_price_currency'], $fields['supplier_last_unit_price']);
         $this->postInventory("/inventory/$item/update", $fields)->assertRedirect();
-        $reopened = $readForm();
+        $reopened = $this->itemFormValues($item);
         self::assertSame('12', $reopened['preferred_order_qty']);
         self::assertSame('0', $reopened['supplier_sku']);
         $linksAfter = $this->inventoryRows('inventory_supplier_links');
@@ -228,6 +239,144 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
             }
             self::assertSame($link, $linksAfter[$index]);
         }
+    }
+
+    public function testLocationEditPreservesAnUnresolvedSupplierUntilExplicitUnlink(): void
+    {
+        [$item] = $this->linkedStockItem();
+        $missing = 2147483500;
+        self::assertSame(0, $this->db->table('suppliers')->where('id', $missing)->countAllResults());
+        $this->db->table('inventory')->where('clinic_id', $this->clinic)->where('id', $item)->update(['supplier_id'=>$missing]);
+        $before = $this->inventoryRows('inventory_supplier_links');
+        $form = $this->itemFormValues($item);
+        self::assertSame((string) $missing, $form['supplier_id']);
+        $form['location'] = 'New room';
+        $this->postInventory("/inventory/$item/update", $form)->assertRedirect();
+        $now = $this->inventoryRows('inventory')[0];
+        self::assertSame('New room', $now['location']);
+        self::assertSame($missing, (int) $now['supplier_id']);
+        self::assertSame('Past supplier', $now['supplier']);
+        $form['supplier_id'] = '';
+        $this->postInventory("/inventory/$item/update", $form)->assertRedirect();
+        self::assertNull($this->inventoryRows('inventory')[0]['supplier_id']);
+        self::assertSame($before, $this->inventoryRows('inventory_supplier_links'));
+    }
+
+    public function testLocationEditCannotUndoNewerTermsForTheSameSupplier(): void
+    {
+        [$item, , $preferred] = $this->linkedStockItem();
+        $this->db->table('inventory')->where('clinic_id', $this->clinic)->where('id', $item)
+            ->update(['supplier_id'=>$preferred, 'supplier'=>'Reorder supplier']);
+        $form = $this->itemFormValues($item);
+        self::assertSame('8', $form['preferred_order_qty']);
+        $this->db->table('inventory_supplier_links')->where(['clinic_id'=>$this->clinic, 'inventory_id'=>$item, 'supplier_id'=>$preferred])
+            ->update(['preferred_order_qty'=>12, 'last_unit_price'=>7, 'supplier_sku'=>'REVISED']);
+        $newer = $this->inventoryRows('inventory_supplier_links');
+        $form['location'] = 'New room';
+        $this->postInventory("/inventory/$item/update", $form)->assertRedirect();
+        self::assertSame('New room', $this->inventoryRows('inventory')[0]['location']);
+        self::assertSame($newer, $this->inventoryRows('inventory_supplier_links'));
+        $form['preferred_order_qty'] = '9';
+        $form['location'] = 'Conflicting edit';
+        session()->set('_ci_previous_url', base_url('inventory/'.($item+1).'/edit'));
+        $failed = $this->postInventory("/inventory/$item/update", $form);
+        $failed->assertSessionHas('error', lang('Inventory.supplierTermsChanged'));
+        $retry = $failed->getRedirectUrl();
+        self::assertSame("/inventory/$item/edit", parse_url($retry, PHP_URL_PATH));
+        self::assertNull(session()->get('_ci_old_input')['post']['location'] ?? null);
+        $reopened = $this->itemFormValues($item, "/inventory/$item/edit?".parse_url($retry, PHP_URL_QUERY));
+        self::assertSame('Conflicting edit', $reopened['location']);
+        self::assertSame('12', $reopened['preferred_order_qty']);
+        self::assertSame('New room', $this->inventoryRows('inventory')[0]['location']);
+        self::assertSame($newer, $this->inventoryRows('inventory_supplier_links'));
+    }
+
+    public function testInventoryEditDoesNotCombineTwoOperatorsPriceAndCurrency(): void
+    {
+        [$item, , $preferred] = $this->linkedStockItem();
+        $this->db->table('inventory')->where(['clinic_id'=>$this->clinic,'id'=>$item])
+            ->update(['supplier_id'=>$preferred, 'supplier'=>'Reorder supplier']);
+        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic,'item_name'=>'Other item',
+            'category'=>'supplies','quantity'=>3,'min_quantity'=>2,'unit_price'=>'1.00','unit'=>'boxes',
+            'status'=>'active','location'=>'Other room']);
+        $other = (int) $this->db->insertID();
+        $where = ['clinic_id'=>$this->clinic,'inventory_id'=>$item,'supplier_id'=>$preferred];
+        foreach ([['currency','EUR','supplier_last_unit_price','6.00'],['last_unit_price','7.00','supplier_price_currency','GBP']] as [$key,$updated,$field,$input]) {
+            $form = $this->itemFormValues($item);
+            $this->itemFormValues($other);
+            session()->set('_ci_previous_url', base_url("inventory/$other/edit"));
+            $this->db->table('inventory_supplier_links')->where($where)->update([$key=>$updated]);
+            $links = $this->inventoryRows('inventory_supplier_links');
+            $items = $this->inventoryRows('inventory');
+            $form['location'] = 'New record A';
+            $form[$field] = $input;
+            $failed = $this->postInventory("/inventory/$item/update", $form);
+            $failed->assertSessionHas('error', lang('Inventory.supplierTermsChanged'));
+            self::assertSame($items, $this->inventoryRows('inventory'));
+            self::assertSame($links, $this->inventoryRows('inventory_supplier_links'));
+            $retry = $failed->getRedirectUrl();
+            self::assertSame("/inventory/$item/edit", parse_url($retry, PHP_URL_PATH));
+            $query = '?'.parse_url($retry, PHP_URL_QUERY);
+            self::assertMatchesRegularExpression('/^\?retry=[0-9a-f]{32}$/D', $query);
+            self::assertNull(session()->get('_ci_old_input')['post']['item_name'] ?? null);
+            try {
+                $this->withSession()->get("/inventory/$other/edit$query");
+                self::fail('A different item accepted the retry token');
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $error) {
+                self::assertSame(404, $error->getCode());
+            }
+            $untouched = $this->itemFormValues($other);
+            self::assertSame('Other item', $untouched['item_name']);
+            self::assertSame('Other room', $untouched['location']);
+            $reopened = $this->itemFormValues($item, "/inventory/$item/edit$query");
+            self::assertSame('New record A', $reopened['location']);
+            $stored = $this->db->table('inventory_supplier_links')->where($where)->get()->getRowArray();
+            self::assertSame($stored['currency'], $reopened['supplier_price_currency']);
+            self::assertSame($stored['last_unit_price'], $reopened['supplier_last_unit_price']);
+        }
+    }
+
+    public function testRejectedSupplierDetailsCannotClearThePreferredMapping(): void
+    {
+        [$item, $recorded, $preferred] = $this->linkedStockItem();
+        $links = $this->inventoryRows('inventory_supplier_links');
+        $path = "/inventory/$item/supplier-link";
+        $params = ['link_supplier_id'=>(string) $recorded, 'is_preferred'=>'1',
+            'preferred_order_qty'=>'4', 'last_unit_price'=>'12.00', 'link_currency'=>'EUR'];
+        $failed = $this->postInventory($path, ['supplier_sku'=>str_repeat('X', 101)] + $params);
+        $failed->assertRedirect();
+        self::assertSame($links, $this->inventoryRows('inventory_supplier_links'));
+        $this->postInventory($path, $params)->assertRedirectTo(base_url("inventory/$item"));
+        $current = $this->inventoryRows('inventory_supplier_links');
+        self::assertSame([1, 0], array_map('intval', array_column($current, 'is_preferred')));
+        self::assertSame('EUR', $current[0]['currency']);
+        self::assertSame('12.00', $current[0]['last_unit_price']);
+        self::assertSame($preferred, (int) $current[1]['supplier_id']);
+        $this->postInventory("$path/".$current[1]['id'].'/delete', [])->assertRedirectTo(base_url("inventory/$item"));
+        self::assertSame([$current[0]], $this->inventoryRows('inventory_supplier_links'));
+    }
+
+    public function testLocationEditKeepsUnpreferredLinksSeparateFromInitialSetup(): void
+    {
+        [$item, $recorded] = $this->linkedStockItem();
+        $this->db->table('inventory')->where('clinic_id', $this->clinic)->where('id', $item)
+            ->update(['supplier_id'=>null, 'supplier'=>null]);
+        $links = fn() => $this->db->table('inventory_supplier_links')->where(['clinic_id'=>$this->clinic,'inventory_id'=>$item]);
+        $links()->update(['is_preferred'=>0]);
+        $form = $this->itemFormValues($item);
+        self::assertArrayNotHasKey('preferred_order_qty', $form);
+        self::assertArrayNotHasKey('supplier_sku', $form);
+        $links()->delete();
+        $form = $this->itemFormValues($item);
+        self::assertSame('', $form['supplier_sku']);
+        $form['supplier_id'] = (string) $recorded;
+        $form['supplier_sku'] = 'INITIAL';
+        $form['preferred_order_qty'] = '4';
+        $this->postInventory("/inventory/$item/update", $form)->assertRedirect();
+        $reopened = $this->itemFormValues($item);
+        self::assertSame('INITIAL', $reopened['supplier_sku']);
+        self::assertSame('4', $reopened['preferred_order_qty']);
+        self::assertSame(1, (int) $links()->get()->getRow('is_preferred'));
     }
 
     public function testReorderDistinguishesUnassignedAndForeignPreferredSupplier(): void

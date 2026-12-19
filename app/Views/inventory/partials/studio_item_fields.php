@@ -2,8 +2,21 @@
 $item=is_array($item??null)?$item:[];$editing=!empty($editing);
 $prefLink=is_array($preferred_supplier_link??null)?$preferred_supplier_link:[];
 $errors=is_array(session('errors'))?session('errors'):[];
-$value=static function(string $name,$default='')use($item):string{$v=old($name,$item[$name]??$default,false);return is_scalar($v)?(string)$v:'';};
 $mappingDefaults=['supplier_sku'=>$prefLink['supplier_sku']??'','pack_size_label'=>$prefLink['pack_size_label']??'','preferred_order_qty'=>$prefLink['preferred_order_qty']??'','supplier_last_unit_price'=>$prefLink['last_unit_price']??'','supplier_price_currency'=>$prefLink['currency']??'ILS'];
+$value = static function (string $name, $default = '') use ($item, $mappingDefaults, $prefLink, $editing): string {
+    if ($editing && $prefLink && array_key_exists($name, $mappingDefaults)) {
+        // A rejected draft cannot silently rebase old terms on a newer preference or changed field.
+        $priceField = in_array($name, ['supplier_last_unit_price','supplier_price_currency'], true);
+        if (($priceField && (old('original_supplier_last_unit_price', null, false) !== (string) $mappingDefaults['supplier_last_unit_price']
+                || old('original_supplier_price_currency', null, false) !== (string) $mappingDefaults['supplier_price_currency']))
+            || old('purchasing_link_id', null, false) !== (string) $prefLink['id']
+            || old('original_'.$name, null, false) !== (string) $mappingDefaults[$name]) {
+            return (string) $mappingDefaults[$name];
+        }
+    }
+    $value = old($name, $item[$name] ?? $default, false);
+    return is_scalar($value) ? (string) $value : '';
+};
 $field=static function(string $name,string $label,string $type='text',string $attributes='', $default='')use($value,$errors):void{ ?>
     <div class="form-field"><label for="<?= esc($name,'attr') ?>"><?= esc(lang('Inventory.'.$label)) ?></label><input id="<?= esc($name,'attr') ?>" name="<?= esc($name,'attr') ?>" type="<?= esc($type,'attr') ?>" value="<?= esc($value($name,$default),'attr') ?>" <?= $attributes ?> aria-invalid="<?= isset($errors[$name])?'true':'false' ?>" <?= isset($errors[$name])?'aria-describedby="'.$name.'-error"':'' ?>><?php if(isset($errors[$name])): ?><p class="field-error" id="<?= esc($name,'attr') ?>-error"><?= esc($errors[$name]) ?></p><?php endif; ?></div>
 <?php };
@@ -56,15 +69,20 @@ $boundTerms = $editing && $recorded > 0 && $inDirectory && (int) $supplierId ===
     && (int) ($prefLink['matched_supplier_id'] ?? 0) === $recorded
     && in_array($prefLink['currency'] ?? null, $currencies ?? [], true);
 ?>
-<?php if ($editing && ($recorded || $prefLink)): ?>
+<?php if ($editing && empty($allow_initial_terms)): ?>
     <p><?= esc(lang('Inventory.reorderTermsHelp')) ?>
         <a href="<?= esc(base_url('inventory/'.(int) $item['id'].'#suppliers'), 'attr') ?>"><?= esc(lang('Inventory.supplierMappings')) ?></a>
     </p>
 <?php endif ?>
-<?php if (!$editing || (!$recorded && !$prefLink) || $boundTerms): ?>
+<?php if (!$editing || !empty($allow_initial_terms) || $boundTerms): ?>
 <fieldset class="item-mapping" <?php if ($boundTerms): ?>id="reorder-terms" data-supplier="<?= $recorded ?>"<?php endif ?>>
 <legend class="section-heading"><?= esc(lang('Studio.supplierTerms')) ?><?php if ($boundTerms): ?> · <bdi><?= esc($prefLink['supplier_name']) ?></bdi><?php endif ?></legend>
-<?php if ($boundTerms): ?><input type="hidden" name="purchasing_link_id" value="<?= (int) $prefLink['id'] ?>"><?php endif ?>
+<?php if ($boundTerms): ?>
+    <input type="hidden" name="purchasing_link_id" value="<?= (int) $prefLink['id'] ?>">
+    <?php foreach ($mappingDefaults as $key => $original): ?>
+        <input type="hidden" name="original_<?= $key ?>" value="<?= esc((string) $original, 'attr') ?>">
+    <?php endforeach ?>
+<?php endif ?>
 <div class="item-mapping-grid">
 <?php foreach(['supplier_sku'=>'supplierSku','pack_size_label'=>'packSize','preferred_order_qty'=>'preferredReorderQty','supplier_last_unit_price'=>'lastSupplierPrice'] as $name=>$label):$numeric=in_array($name,['preferred_order_qty','supplier_last_unit_price'],true);$field($name,$label,$numeric?'number':'text',$name==='preferred_order_qty'?'min="1" step="1"':($name==='supplier_last_unit_price'?'min="0" step="0.01"':''),$mappingDefaults[$name]);endforeach; ?>
 <div class="form-field"><label for="supplier_price_currency"><?= esc(lang('Finance.currency')) ?></label><select id="supplier_price_currency" name="supplier_price_currency"><?php foreach($currencies??['ILS'] as $currency): ?><option value="<?= esc($currency,'attr') ?>" <?= $value('supplier_price_currency',$mappingDefaults['supplier_price_currency'])===$currency?'selected':'' ?>><?= esc($currency) ?></option><?php endforeach; ?></select></div>
