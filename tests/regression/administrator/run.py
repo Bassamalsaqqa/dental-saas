@@ -100,8 +100,8 @@ def workspace(work, env):
 
 traces = {'--trace-role': 'assign admin role disabled', '--trace-grant': 'assign grant'}
 trace = traces.get(sys.argv[1]) if len(sys.argv) == 2 else None
-if not trace and sys.argv[1:] not in ([], ['--routes'], ['--history'], ['--workspace'], ['--workflows'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--clinical-files'], ['--clinical-browser']):
-    raise SystemExit('Usage: run.py [--routes|--history|--workspace|--workflows|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
+if not trace and sys.argv[1:] not in ([], ['--routes'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--routes|--booking-race|--history|--workspace|--workflows|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
@@ -142,6 +142,10 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         env['ADMIN_WAIT_TRACE'] = '1'
         command[command.index('--filter') + 1] = f'/::testAdministratorContention with data set "{trace}"$/'
         command.insert(2, '--fail-on-empty-test-suite')
+    elif sys.argv[1:] == ['--booking-race']:
+        command[1] = 'scripts/safe_test_runner.php'
+        command = command[:command.index('--filter')] + [
+            '--fail-on-empty-test-suite', 'tests/unit/PhaseBConcurrencyTest.php']
     elif sys.argv[1:] == ['--workflows']:
         suites = ('ClinicalHandoffWorkflowHttp', 'ClinicalProcedureLifecycleService',
                   'ClinicalDocumentationQueueService', 'AcceptedTreatmentQueueService',
