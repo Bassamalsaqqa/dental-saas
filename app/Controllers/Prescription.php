@@ -203,9 +203,7 @@ class Prescription extends BaseController
         } catch (\DomainException $e) {
             throw PageNotFoundException::forPageNotFound();
         }
-        $returnTo = $retry
-            ? $this->resolveCreateReturnTo((int) ($selectedPatient['id'] ?? 0), $context['return_to'])
-            : $this->sanitizeInternalReturnTo($context['return_to'] ?? null, ['patient', 'patients', 'prescription', 'prescriptions']);
+        $returnTo = $this->resolveReturnTo((int) ($selectedPatient['id'] ?? 0), $context['return_to'] ?? null);
         if ($appointmentContext) {
             $returnTo = 'appointment/' . (int) $appointmentContext['id'];
         } elseif (!$returnTo && !empty($selectedPatient['id'])) {
@@ -427,7 +425,7 @@ class Prescription extends BaseController
         }
         if ($inserted) {
             $prescriptionId = $this->prescriptionModel->getInsertID();
-            $returnTo = $visit ? 'appointment/' . (int) $visit['id'] : $this->resolveCreateReturnTo((int) $prescriptionData['patient_id'], $this->request->getPost('return_to'));
+            $returnTo = $visit ? 'appointment/' . (int) $visit['id'] : $this->resolveReturnTo((int) $prescriptionData['patient_id'], $this->request->getPost('return_to'));
             return $this->redirectAfterClinicalSave((int) $prescriptionData['patient_id'], 'prescription', $returnTo)
                 ->with('success', lang('Studio.noticePrescriptionCreated'));
         } else {
@@ -460,15 +458,15 @@ class Prescription extends BaseController
             'title' => 'Prescription Details',
             'prescription' => $prescription,
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'prescriptions')
-                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']),
+                ?? $this->resolveReturnTo((int) $prescription['patient_id'], $this->request->getGet('return_to')),
         ];
 
         return $this->view('prescription/show', $data);
     }
 
-    private function resolveCreateReturnTo(int $patientId, $returnToRaw): ?string
+    private function resolveReturnTo(int $patientId, $returnToRaw): ?string
     {
-        $returnTo = $this->sanitizeInternalReturnTo((string) $returnToRaw, ['patient', 'patients', 'prescription', 'prescriptions']);
+        $returnTo = $this->sanitizeInternalReturnTo(is_string($returnToRaw) ? $returnToRaw : null, ['patient', 'patients', 'prescription', 'prescriptions']);
         if (!$returnTo) {
             return null;
         }
@@ -526,7 +524,7 @@ class Prescription extends BaseController
             'medications' => $this->getMedications(),
             'loadSelect2' => true,
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($returnTo, 'prescriptions')
-                ?? $this->sanitizeInternalReturnTo($returnTo, ['patient', 'patients', 'prescription', 'prescriptions'])
+                ?? $this->resolveReturnTo((int) ($prescription['patient_id'] ?? 0), $returnTo)
         ];
 
         return $this->prescriptionForm('prescription/edit', $data, $retry);
@@ -634,8 +632,10 @@ class Prescription extends BaseController
         }
 
         if ($updated) {
-            $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'prescriptions')
-                ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'prescription', 'prescriptions']);
+            $target = $this->request->getPost('return_to');
+            $returnTo = $target === 'prescription/' . (int) $id ? $target
+                : (\App\Services\DoctorWorkspace::returnTarget($target, 'prescriptions')
+                    ?? $this->resolveReturnTo((int) $prescriptionData['patient_id'], $target));
             return $this->redirectAfterClinicalSave((int) $prescriptionData['patient_id'], 'prescription', $returnTo)
                 ->with('success', lang('Studio.noticePrescriptionUpdated'));
         } else {

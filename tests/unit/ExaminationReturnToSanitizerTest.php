@@ -8,7 +8,7 @@ use App\Controllers\Examination;
 use CodeIgniter\Test\CIUnitTestCase;
 
 /**
- * DB-Free unit test for Examination return_to sanitization and resolveCreateReturnTo.
+ * DB-Free unit test for Examination return_to sanitization and resolveReturnTo.
  */
 class TestableExaminationReturnSanitizer extends Examination
 {
@@ -22,9 +22,9 @@ class TestableExaminationReturnSanitizer extends Examination
         return $this->sanitizeInternalReturnTo($returnTo, $allowedPrefixes);
     }
 
-    public function testResolveCreateReturnTo(int $patientId, $returnToRaw): ?string
+    public function testResolveReturnTo(int $patientId, $returnToRaw): ?string
     {
-        $ref = new \ReflectionMethod(Examination::class, 'resolveCreateReturnTo');
+        $ref = new \ReflectionMethod(Examination::class, 'resolveReturnTo');
         return $ref->invoke($this, $patientId, $returnToRaw);
     }
 }
@@ -47,23 +47,26 @@ final class ExaminationReturnToSanitizerTest extends CIUnitTestCase
         $result2 = $this->controller->testSanitizeInternalReturnTo('dashboard?tab=today', ['patient', 'patients', 'examination', 'examinations', 'dashboard']);
         $this->assertSame('dashboard?tab=today', $result2);
 
-        $resolved = $this->controller->testResolveCreateReturnTo(501, 'dashboard?tab=today');
+        $resolved = $this->controller->testResolveReturnTo(501, 'dashboard?tab=today');
         $this->assertSame('dashboard?tab=today', $resolved);
     }
 
     public function testMatchingPatientAndTabArePermitted(): void
     {
-        $resolved = $this->controller->testResolveCreateReturnTo(501, 'patient/501?tab=examinations');
+        $resolved = $this->controller->testResolveReturnTo(501, 'patient/501?tab=examinations');
         $this->assertSame('patient/501?tab=examinations', $resolved);
 
-        $resolvedBare = $this->controller->testResolveCreateReturnTo(501, 'patient/501');
+        $resolvedBare = $this->controller->testResolveReturnTo(501, 'patient/501');
         $this->assertSame('patient/501', $resolvedBare);
     }
 
     public function testMismatchedPatientIsRejected(): void
     {
-        $resolved = $this->controller->testResolveCreateReturnTo(501, 'patient/999?tab=examinations');
+        $resolved = $this->controller->testResolveReturnTo(501, 'patient/999?tab=examinations');
         $this->assertNull($resolved, 'Cross-patient return target must be rejected.');
+        foreach (['patients/999?tab=examinations', 'examination/2', 'examinations/2'] as $record) {
+            self::assertNull($this->controller->testResolveReturnTo(501, $record));
+        }
     }
 
     public function testOpenRedirectAndProtocolInjectionAreRejected(): void
@@ -72,13 +75,13 @@ final class ExaminationReturnToSanitizerTest extends CIUnitTestCase
         $this->assertNull($this->controller->testSanitizeInternalReturnTo('http://evil.com/dashboard', ['dashboard', 'patient']));
         $this->assertNull($this->controller->testSanitizeInternalReturnTo('//evil.com', ['dashboard', 'patient']));
         $this->assertNull($this->controller->testSanitizeInternalReturnTo('javascript:alert(1)', ['dashboard', 'patient']));
-        $this->assertNull($this->controller->testResolveCreateReturnTo(501, 'https://evil.com'));
+        $this->assertNull($this->controller->testResolveReturnTo(501, 'https://evil.com'));
     }
 
     public function testIllegalCharactersAreRejected(): void
     {
         $this->assertNull($this->controller->testSanitizeInternalReturnTo('dashboard<script>', ['dashboard']));
         $this->assertNull($this->controller->testSanitizeInternalReturnTo('dashboard"onclick="alert(1)', ['dashboard']));
-        $this->assertNull($this->controller->testResolveCreateReturnTo(501, 'dashboard\0'));
+        $this->assertNull($this->controller->testResolveReturnTo(501, 'dashboard\0'));
     }
 }

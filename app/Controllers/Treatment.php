@@ -353,7 +353,7 @@ class Treatment extends BaseController
             }
         }
 
-        $returnTo = $this->resolveCreateReturnTo(
+        $returnTo = $this->resolveReturnTo(
             (int) ($exam['patient_id'] ?? $selectedPatient['id'] ?? 0), $examinationId,
             $context['return_to'] ?? null, $visit['id'] ?? null
         );
@@ -437,7 +437,7 @@ class Treatment extends BaseController
         $quickCreate = $this->request->getPost('source_modal') === 'treatment_quick_create'
             && ($context['appointment_id'] ?? '') === '' && ($context['examination_id'] ?? '') === '' && !$hasSource;
         if ($quickCreate) {
-            $modalReturnTo = $this->resolveCreateReturnTo(0, null, $context['return_to'] ?? null, null);
+            $modalReturnTo = $this->resolveReturnTo(0, null, $context['return_to'] ?? null, null);
             if (!$modalReturnTo || !preg_match('#^treatments?(\?|$)#', $modalReturnTo)) {
                 $modalReturnTo = 'treatment';
             }
@@ -572,7 +572,7 @@ class Treatment extends BaseController
             "New {$treatmentData['treatment_type']} treatment created for {$patientName}"
         );
 
-        $returnTo = $this->resolveCreateReturnTo(
+        $returnTo = $this->resolveReturnTo(
             (int) $treatmentData['patient_id'], $examinationId, $context['return_to'] ?? null, $appointmentContext['id'] ?? null
         ) ?? ($examinationId ? 'examination/' . $examinationId : 'treatment');
         return $this->redirectAfterWorkflow($returnTo, [], null, false)
@@ -621,7 +621,7 @@ class Treatment extends BaseController
                 'undeposited_checks' => lang('Finance.liquidityAccount.undeposited_checks') !== 'Finance.liquidityAccount.undeposited_checks' ? lang('Finance.liquidityAccount.undeposited_checks') : 'Checks on Hand',
             ],
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'treatments')
-                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments']),
+                ?? $this->resolveReturnTo((int) $treatment['patient_id'], (int) ($treatment['examination_id'] ?? 0), $this->request->getGet('return_to'), null),
         ];
 
         return $this->view('treatment/show', $data);
@@ -647,7 +647,7 @@ class Treatment extends BaseController
         }
     }
 
-    private function resolveCreateReturnTo(int $patientId, ?int $examinationId, $returnToRaw, ?int $appointmentId): ?string
+    private function resolveReturnTo(int $patientId, ?int $examinationId, $returnToRaw, ?int $appointmentId): ?string
     {
         $returnTo = $this->sanitizeInternalReturnTo(is_string($returnToRaw) ? $returnToRaw : null,
             ['patient', 'patients', 'examination', 'appointment', 'treatment', 'treatments']);
@@ -736,7 +736,7 @@ class Treatment extends BaseController
             'clinic_providers' => $this->getClinicProviders($clinicId),
             ...$this->chargeLineService->treatmentChargeState($clinicId, $id),
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($returnTo, 'treatments')
-                ?? $this->sanitizeInternalReturnTo($returnTo, ['patient', 'patients', 'examination', 'treatment', 'treatments']),
+                ?? $this->resolveReturnTo((int) $treatment['patient_id'], (int) ($treatment['examination_id'] ?? 0), $returnTo, null),
         ];
         return ClinicalFormRetry::render(session(), null, fn() => $this->view('treatment/edit', $data));
     }
@@ -850,8 +850,11 @@ class Treatment extends BaseController
             "Treatment updated for {$patientName} - " . ($keepUnknown ? 'historical unknown category preserved' : $treatmentData['treatment_type'])
         );
 
-        $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'treatments')
-                ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'treatment', 'treatments']);
+        $target = $this->request->getPost('return_to');
+        $returnTo = $target === 'treatment/' . (int) $id ? $target
+            : (\App\Services\DoctorWorkspace::returnTarget($target, 'treatments')
+                ?? $this->resolveReturnTo((int) $treatmentData['patient_id'], (int) ($treatment['examination_id'] ?? 0),
+                    $target, null));
         return $this->redirectAfterClinicalSave((int) $treatmentData['patient_id'], 'treatment', $returnTo)
             ->with('success', lang('Treatment.updated'));
     }

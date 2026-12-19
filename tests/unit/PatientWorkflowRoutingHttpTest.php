@@ -789,7 +789,27 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         self::assertSame(1, (int) $changed['health_update_medication_changes']);
         self::assertSame($label, $changed['medical_history']);
         self::assertSame('', (string) $changed['diagnosis']);
-        $this->postWithCsrf("/examination/$id/complete")->assertRedirect();
+        // An invalid snapshot must not send this tab's rejected values to another open examination.
+        $other = 'examination/'.($id+1);
+        $chart = new \App\Models\OdontogramModel();
+        self::assertNotFalse($chart->updateToothCondition($this->patient, 1,
+            ['condition_type'=>'healthy','created_by'=>$this->actor]));
+        $scope = ['clinic_id'=>$this->clinic,'patient_id'=>$this->patient];
+        self::assertTrue($this->db->table('odontograms')->where($scope)->update(['tooth_number'=>33]));
+        session()->set('_ci_previous_url', base_url($other));
+        try {
+            $failed = $this->postWithCsrf("/examination/$id/complete", [
+                'examination_notes'=>'Do not transfer notes', 'return_to'=>$other,
+            ]);
+            $failed->assertSessionHas('error', lang('Examination.update_not_confirmed'));
+            $failed->assertRedirectTo(base_url("examination/$id"));
+            self::assertNull(session()->get('_ci_old_input')['post']['examination_notes'] ?? null);
+            self::assertSame($changed, $read());
+        } finally {
+            $this->db->table('odontograms')->where($scope)->delete();
+        }
+        $this->postWithCsrf("/examination/$id/complete", ['return_to'=>$other])
+            ->assertRedirectTo(base_url("examination/$id"));
         $completed = $read();
         self::assertSame('completed', $completed['status']);
         self::assertSame($notes, $completed['examination_notes']);

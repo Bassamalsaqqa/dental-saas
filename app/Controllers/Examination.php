@@ -123,7 +123,7 @@ class Examination extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException($e->getMessage());
         }
 
-        $returnTo = $this->resolveCreateReturnTo(
+        $returnTo = $this->resolveReturnTo(
             (int) $patientId, $context['return_to'] ?? null, (int) ($appointmentContext['id'] ?? 0)
         );
         if (!$returnTo && !empty($selectedPatient['id'])) {
@@ -267,7 +267,7 @@ class Examination extends BaseController
             }
 
             $returnTo = ($copyFrom ? \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'examinations') : null)
-                ?? $this->resolveCreateReturnTo((int) $examinationData['patient_id'], $this->request->getPost('return_to'), (int) $examinationData['appointment_id']);
+                ?? $this->resolveReturnTo((int) $examinationData['patient_id'], $this->request->getPost('return_to'), (int) $examinationData['appointment_id']);
             return $this->redirectAfterClinicalSave((int) $examinationData['patient_id'], 'examination/' . $examinationId, $returnTo)
                 ->with('success', lang('Studio.noticeExamCreated'));
         } else {
@@ -395,7 +395,7 @@ class Examination extends BaseController
             'selected_appointment_patient' => $selectedTreatmentPatient,
             'appointment_type_prefill' => 'follow_up',
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'examinations')
-                ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard']),
+                ?? $this->resolveReturnTo((int) $examination['patient_id'], $this->request->getGet('return_to'), (int) ($examination['appointment_id'] ?? 0)),
             'clinical_note_state' => ['signed' => $signature !== null, 'signature' => $signature, 'addenda' => $addenda],
             'addendumDraft' => $addendumDraft,
         ];
@@ -403,7 +403,7 @@ class Examination extends BaseController
         return $this->view('examination/show', $data);
     }
 
-    private function resolveCreateReturnTo(int $patientId, $returnToRaw, int $appointmentId = 0): ?string
+    private function resolveReturnTo(int $patientId, $returnToRaw, int $appointmentId = 0): ?string
     {
         if ($appointmentId > 0 && $returnToRaw === 'appointment/' . $appointmentId && has_permission('appointments', 'view')) {
             return $returnToRaw;
@@ -482,7 +482,7 @@ class Examination extends BaseController
             'validation' => \Config\Services::validation(),
             'loadSelect2' => true,
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($returnTo, 'examinations')
-                ?? $this->sanitizeInternalReturnTo($returnTo, ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
+                ?? $this->resolveReturnTo((int) $examination['patient_id'], $returnTo, (int) ($examination['appointment_id'] ?? 0))
         ];
 
         if ($retry) {
@@ -542,7 +542,7 @@ class Examination extends BaseController
         ClinicalFormRetry::checkPatient($examination, $this->request->getPost());
 
         $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'examinations')
-            ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard']);
+            ?? $this->resolveReturnTo((int) $examination['patient_id'], $this->request->getPost('return_to'), (int) ($examination['appointment_id'] ?? 0));
         $path = 'examination/' . (int) $id . '/edit';
         $query = $returnTo ? ['return_to' => $returnTo] : [];
         $patientChanged = (int) $this->request->getPost('patient_id') !== (int) $examination['patient_id'];
@@ -790,7 +790,8 @@ class Examination extends BaseController
                 return $this->response->setJSON(['success' => true, 'message' => 'Examination completed successfully']);
             }
 
-            $returnTo = $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard']);
+            $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'examinations')
+                ?? $this->resolveReturnTo((int) $examination['patient_id'], $this->request->getPost('return_to'), (int) ($examination['appointment_id'] ?? 0));
             return $this->redirectAfterClinicalSave((int) $examination['patient_id'], 'examination/' . (int) $id, $returnTo)
                 ->with('success', lang('Studio.noticeExamCompleted'));
         } catch (\Throwable $e) {
@@ -802,7 +803,7 @@ class Examination extends BaseController
                     'success' => false, 'message' => lang('Examination.update_not_confirmed'),
                 ]);
             }
-            return redirect()->back()->withInput()->with('error', lang('Examination.update_not_confirmed'));
+            return redirect()->to(base_url('examination/' . (int) $id))->with('error', lang('Examination.update_not_confirmed'));
         }
     }
 
@@ -1193,7 +1194,7 @@ class Examination extends BaseController
                 'treatingDoctors' => $this->availableDoctors($clinic),
                 'copyBack' => 'examination/' . (int) $id,
                 'return_to' => \App\Services\DoctorWorkspace::returnTarget($origin, 'examinations')
-                    ?? $this->resolveCreateReturnTo((int) $patient['id'], $origin),
+                    ?? $this->resolveReturnTo((int) $patient['id'], $origin),
             ];
             return ClinicalFormRetry::render(session(), $retry, fn() => $this->view('examination/create', $data));
         }
