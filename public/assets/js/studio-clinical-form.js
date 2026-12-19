@@ -4,6 +4,7 @@
     if (!form) return;
 
     const patient = document.getElementById('patientSelect');
+    const fixedGender = form.querySelector('[data-history-gender]')?.dataset.historyGender;
     const details = document.getElementById('healthUpdateDetailsWrap');
     const notes = document.getElementById('health_update_details');
     const toggles = [...form.querySelectorAll('.health-update-toggle')];
@@ -23,7 +24,7 @@
             notes.value = '';
         }
         previousPatient = patient?.value;
-        const gender = (patient?.selectedOptions[0]?.dataset.gender || '').toLowerCase();
+        const gender = (patient?.selectedOptions[0]?.dataset.gender || fixedGender || '').toLowerCase();
         const show = gender === '' || gender === 'female';
         form.querySelectorAll('[data-pregnancy-only]').forEach(item => {
             item.hidden = !show;

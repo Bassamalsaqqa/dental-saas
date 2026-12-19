@@ -5,7 +5,10 @@ namespace App\Controllers {
 }
 
 namespace {
+    use App\Services\ExaminationNoteGovernanceService;
+
     require __DIR__ . '/../../app/Controllers/Examination.php';
+    require __DIR__ . '/../../app/Services/ExaminationNoteGovernanceService.php';
 
     function checkHistory(bool $condition, string $message): void
     {
@@ -47,6 +50,11 @@ namespace {
     ], 0);
     $empty = $flags + ['health_update_details' => null];
     $original = ['medical_history' => "  Original\nنص  "];
+    checkHistory(!ExaminationNoteGovernanceService::hasHealthHistory($empty), 'Empty note locked');
+    checkHistory(ExaminationNoteGovernanceService::hasHealthHistory($original), 'Older text unprotected');
+    foreach (array_keys($empty) as $key) {
+        checkHistory(ExaminationNoteGovernanceService::hasHealthHistory([$key => '1'] + $empty), "Unprotected $key");
+    }
     checkHistory($patch($original, $empty) === [], 'Unrelated edit cleared history');
     $active = ['health_update_medication_changes' => '1', 'health_update_details' => "first\nsecond"] + $empty;
     $posted = ['health_update_medication_changes' => 1, 'health_update_details' => "first\r\nsecond"] + $empty;

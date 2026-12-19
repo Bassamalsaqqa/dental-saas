@@ -338,6 +338,69 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         self::assertSame($original, $row['medical_history']);
         self::assertSame(1, (int) $row['health_update_pregnancy']);
         self::assertSame('Earlier detail', $row['health_update_details']);
+
+        // An unlinked note with health evidence must not offer a destructive
+        // clear/reselect cycle, or accept reassignment from a stale form.
+        $page = $this->withSession(session()->get())->get("/examination/$id/edit");
+        $page->assertOK();
+        $html = (string) $page->response()->getBody();
+        self::assertStringNotContainsString('id="patientSelect"', $html);
+        self::assertStringContainsString('name="patient_id" value="' . $this->patient . '"', $html);
+        self::assertStringContainsString('Earlier detail', $html);
+        self::assertTrue($this->db->table('patients')->insert([
+            'clinic_id' => $this->clinic, 'patient_id' => 'P_' . bin2hex(random_bytes(5)),
+            'first_name' => 'Other', 'last_name' => 'Patient', 'gender' => 'female',
+            'status' => 'active', 'created_by' => $this->actor,
+        ]));
+        $other = (int) $this->db->insertID();
+        $this->postWithCsrf("/examination/$id/update", [
+            'patient_id' => $other, 'chief_complaint' => 'Mismatched synthetic complaint',
+            'health_update_pregnancy' => '0', 'health_update_details' => '',
+        ] + $fields)->assertRedirect();
+        self::assertSame($row, $this->db->table('examinations')
+            ->where(['clinic_id' => $this->clinic, 'id' => $id])->get()->getRowArray());
+        // Verify the locked row also protects against changes after the controller read.
+        try {
+            (new \App\Services\ExaminationNoteGovernanceService($this->db))->updateUnsignedWithLock(
+                $this->clinic, $id, $other, static fn() => throw new \LogicException('Unexpected reassignment')
+            );
+            self::fail('Expected the locked examination to refuse reassignment');
+        } catch (\DomainException $error) {
+            self::assertSame(lang('Examination.history_patient_locked'), $error->getMessage());
+            self::assertSame(0, $this->db->transDepth);
+        }
+
+        // A second tab can be the last visited URL. It never owns the first tab's draft.
+        self::assertTrue($this->db->table('examinations')->insert([
+            'patient_id' => $other, 'clinic_id' => $this->clinic, 'examination_id' => 'TAB_' . bin2hex(random_bytes(4)),
+            'chief_complaint' => 'Second tab complaint', 'health_update_details' => 'Second tab details',
+            'health_update_medication_changes' => 1,
+            'created_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
+        ] + $fields));
+        $second = (int) $this->db->insertID();
+        $this->withSession(session()->get())->get("/examination/$second/edit")->assertOK();
+        $invalid = $fields + ['chief_complaint' => 'Short', 'health_update_details' => 'Private draft A',
+            'health_update_allergies_reactions' => '1'];
+        $return = "patient/{$this->patient}?tab=examinations";
+        $rejected = $this->postWithCsrf("/examination/$id/update", $invalid + ['return_to' => $return]);
+        $rejected->assertRedirect();
+        $location = $rejected->getRedirectUrl();
+        self::assertSame("/examination/$id/edit", parse_url($location, PHP_URL_PATH));
+        parse_str(parse_url($location, PHP_URL_QUERY), $query);
+        self::assertSame($return, $query['return_to']);
+        $retryUrl = "/examination/$id/edit?" . http_build_query($query);
+        $otherTab = $this->withSession()->get("/examination/$second/edit");
+        $otherTab->assertOK();
+        self::assertStringNotContainsString('Private draft A', $otherTab->getBody());
+        self::assertStringContainsString('Second tab details', $otherTab->getBody());
+        $originalTab = $this->withSession()->get($retryUrl);
+        $originalTab->assertOK();
+        self::assertStringContainsString('Private draft A', $originalTab->getBody());
+        self::assertStringContainsString($return, html_entity_decode($originalTab->getBody()));
+        self::assertStringNotContainsString('Second tab details', $originalTab->getBody());
+        self::assertStringNotContainsString('Private draft A', $this->withSession()->get($retryUrl)->getBody());
+        self::assertSame($row, $this->db->table('examinations')
+            ->where(['clinic_id' => $this->clinic, 'id' => $id])->get()->getRowArray());
     }
 
     #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]

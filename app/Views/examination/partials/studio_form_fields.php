@@ -1,15 +1,29 @@
 <?php
-$editing=!empty($editing);$record=$editing?($examination??[]):($copyDefaults??[]);$selected=$selected_patient??($patients[0]??[]);$tr=static fn(string $key)=>lang('Examination.'.$key);$value=static fn(string $key,$fallback='')=>!empty($freshCopy)?($record[$key]??$fallback):old($key,$record[$key]??$fallback);$patientId=(string)$value('patient_id',$selected['id']??'');$health=['health_update_medical_changes'=>'health_q_medical_changes','health_update_medication_changes'=>'health_q_medication_changes','health_update_allergies_reactions'=>'health_q_allergies_reactions','health_update_pregnancy'=>'health_q_pregnancy','health_update_current_symptoms'=>'health_q_current_symptoms'];$checked=static fn(string $key)=>in_array($value($key),['1',1,true,'true','on','yes'],true);
+$editing = !empty($editing);
+$record = $editing ? ($examination ?? []) : ($copyDefaults ?? []);
+$selected = $selected_patient ?? ($patients[0] ?? []);
+$tr = static fn(string $key) => lang('Examination.' . $key);
+$editDraft = $editDraft ?? [];
+$freshCopy = !empty($freshCopy);
+$value = static function (string $key, $fallback = '') use ($editing, $record, $editDraft, $freshCopy) {
+    $initial = $record[$key] ?? $fallback;
+    if ($editing) return $editDraft[$key] ?? $initial;
+    return $freshCopy ? $initial : old($key, $initial);
+};
+$patientId = (string) $value('patient_id', $selected['id'] ?? '');
+$health=['health_update_medical_changes'=>'health_q_medical_changes','health_update_medication_changes'=>'health_q_medication_changes','health_update_allergies_reactions'=>'health_q_allergies_reactions','health_update_pregnancy'=>'health_q_pregnancy','health_update_current_symptoms'=>'health_q_current_symptoms'];$checked=static fn(string $key)=>in_array($value($key),['1',1,true,'true','on','yes'],true);
 $clinicalFields=($editing||isset($copyToken))?['history_of_present_illness','dental_history','clinical_findings','diagnosis','prognosis','recommendations','examination_notes']:['dental_history','clinical_findings','diagnosis','examination_notes'];
 ?>
 <?= view('components/treating_doctor', [
     'freshCopy' => $freshCopy ?? false, 'doctors' => $treatingDoctors ?? [], 'visit' => $visit ?? null,
+    'recoveredTreatingUserId' => $editing ? $value('treating_user_id', 0) : null,
     'existing' => $editing ? $record : null, 'locked' => !empty($doctorLocked),
 ]) ?>
 
-<section class="form-section"><header><h2><?= esc($tr('required_information')) ?></h2></header><div class="clinical-core-fields"><div class="form-field clinical-patient"><?php if (isset($copyToken) || !empty($record['appointment_id'])): ?>
-<input type="hidden" name="patient_id" value="<?= (int) ($record['patient_id'] ?? $selected['id']) ?>">
+<section class="form-section"><header><h2><?= esc($tr('required_information')) ?></h2></header><div class="clinical-core-fields"><div class="form-field clinical-patient"><?php if (isset($copyToken) || !empty($record['appointment_id']) || !empty($historyPatientLocked)): ?>
+<input type="hidden" name="patient_id" value="<?= (int) ($record['patient_id'] ?? $selected['id']) ?>"<?php if (!empty($historyPatientLocked)): ?> data-history-gender="<?= esc($selected['gender'] ?? '', 'attr') ?>"<?php endif; ?>>
 <strong><?= esc(trim(($selected['first_name'] ?? '').' '.($selected['last_name'] ?? '')) ?: '#'.(int) ($record['patient_id'] ?? $selected['id'])) ?></strong>
+<?php if (!empty($historyPatientLocked)): ?><small><?= esc($tr('history_patient_locked')) ?></small><?php endif; ?>
 <?php else: ?><label for="patientSelect"><?= esc($tr('patient_required')) ?></label><select name="patient_id" id="patientSelect" required data-studio-patient-picker data-url="<?= base_url('api/search/patients') ?>" data-search-empty="<?= esc(lang('Studio.searchEmpty'),'attr') ?>" data-search-loading="<?= esc(lang('Studio.loadingList'),'attr') ?>" data-search-failed="<?= esc(lang('Studio.searchFail'),'attr') ?>" data-placeholder="<?= esc($tr('search_patients_placeholder'),'attr') ?>"><option value=""><?= esc($tr('select_patient')) ?></option><?php if($patientId!==''): ?><option value="<?= esc($patientId,'attr') ?>" data-gender="<?= esc($selected['gender']??'','attr') ?>" selected><?= esc((string)($selected['id']??'')===$patientId?trim(($selected['first_name']??'').' '.($selected['last_name']??'')).' · '.($selected['phone']??''):lang('Studio.patientNumber',['id'=>$patientId])) ?></option><?php endif; ?></select><?php endif ?></div>
 <div class="form-field"><label for="examination_type"><?= esc($tr('examination_type_required')) ?></label><select name="examination_type" id="examination_type" required><option value=""><?= esc($tr('select_type')) ?></option><?php foreach(['initial','periodic','emergency','follow_up'] as $type): ?><option value="<?= $type ?>" <?= $value('examination_type')===$type?'selected':'' ?>><?= esc($tr('type_'.$type)) ?></option><?php endforeach; ?></select></div><div class="form-field"><label for="examination_date"><?= esc($tr('examination_date_required')) ?></label><input type="date" name="examination_date" id="examination_date" value="<?= esc($value('examination_date',date('Y-m-d')),'attr') ?>" required></div>
 <?php if($editing): ?><div class="form-field"><label for="status"><?= esc($tr('status')) ?></label><select name="status" id="status"><?php foreach(['pending','in_progress','completed','cancelled'] as $status): ?><option value="<?= $status ?>" <?= $value('status')===$status?'selected':'' ?>><?= esc($tr('status_'.$status)) ?></option><?php endforeach; ?></select></div><?php endif; ?>

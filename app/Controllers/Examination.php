@@ -415,7 +415,14 @@ class Examination extends BaseController
                 ->with('error', lang('Examination.signed_note_edit_blocked'));
         }
 
-        $previousStatus = (string) ($examination['status'] ?? '');
+        $key = 'exam_retry_' . (int) $clinicId . '_' . (int) $id;
+        $draft = session()->getTempdata($key);
+        $retry = is_array($draft) && $this->request->getGet('retry') === $draft['ref']
+            && $draft['user'] === (int) session('user_id')
+            && $draft['patient'] === (int) $examination['patient_id'];
+        if ($retry) {
+            session()->removeTempdata($key);
+        }
 
         // Only load the specific patient for this examination (scoped)
         $patient = $this->patientModel->where('clinic_id', $clinicId)->find($examination['patient_id']);
@@ -425,6 +432,9 @@ class Examination extends BaseController
             'doctorLocked' => $this->appointmentContextService->billed((int) $clinicId, 'examination', (int) $id),
             'title' => 'Edit Examination - ' . ($examination['examination_id'] ?? $examination['id']),
             'examination' => $examination,
+            'editDraft' => $retry ? $draft['fields'] : [],
+            'editErrors' => $retry ? $draft['errors'] : [],
+            'historyPatientLocked' => ExaminationNoteGovernanceService::hasHealthHistory($examination),
             'patients' => $patient ? [$patient] : [], // Only emit current patient
             'selected_patient_id' => $patient['id'] ?? null,
             'selected_patient' => $patient,
@@ -493,6 +503,16 @@ class Examination extends BaseController
                 ->with('error', lang('Examination.signed_note_edit_blocked'));
         }
 
+        $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'examinations')
+            ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard']);
+        $editUrl = base_url('examination/' . (int) $id . '/edit');
+        $query = $returnTo ? ['return_to' => $returnTo] : [];
+        $patientChanged = (int) $this->request->getPost('patient_id') !== (int) $examination['patient_id'];
+        if ($patientChanged && ExaminationNoteGovernanceService::hasHealthHistory($examination)) {
+            return redirect()->to($editUrl . ($query ? '?' . http_build_query($query) : ''))
+                ->with('error', lang('Examination.history_patient_locked'));
+        }
+
         $rules = [
             'patient_id' => 'required|integer',
             'examination_date' => 'required|valid_date',
@@ -500,8 +520,24 @@ class Examination extends BaseController
             'chief_complaint' => 'required|min_length[10]|max_length[500]'
         ];
 
+        // The session's previous URL and old input can belong to another open note.
+        $retry = function (array $errors = []) use ($clinicId, $id, $examination, $patientChanged, $editUrl, $query) {
+            if (!$patientChanged) {
+                // Keep one short-lived retry per note. An unrelated tab must neither consume nor display it.
+                $query['retry'] = bin2hex(random_bytes(12));
+                $fields = array_intersect_key($this->request->getPost(), $examination);
+                session()->setTempdata('exam_retry_' . (int) $clinicId . '_' . (int) $id, [
+                    'ref' => $query['retry'],
+                    'user' => (int) session('user_id'),
+                    'patient' => (int) $examination['patient_id'],
+                    'fields' => array_filter($fields, 'is_scalar'),
+                    'errors' => $errors,
+                ], 180);
+            }
+            return redirect()->to($editUrl . ($query ? '?' . http_build_query($query) : ''));
+        };
         if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+            return $retry($this->validator->getErrors());
         }
 
         $examinationData = [
@@ -552,8 +588,7 @@ class Examination extends BaseController
             log_message('error', 'Examination update could not be confirmed: event=EXAM_UPDATE_UNCONFIRMED id={id} exception={exception}', [
                 'id' => (int) $id, 'exception' => get_class($e),
             ]);
-            return redirect()->to(base_url('examination/' . (int) $id . '/edit'))->withInput()
-                ->with('error', lang('Examination.update_not_confirmed'));
+            return $retry()->with('error', lang('Examination.update_not_confirmed'));
         }
         // Best-effort follow-up is explicitly post-commit; failure cannot undo a saved note.
         if ($newlyCompleted) {
@@ -566,24 +601,23 @@ class Examination extends BaseController
             }
         }
 
-            $returnTo = \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'examinations')
-                ?? $this->sanitizeInternalReturnTo($this->request->getPost('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard']);
-            if ($this->request->getPost('after_save') === 'odontogram') {
-                return $this->redirectAfterWorkflow(
-                    'odontogram/' . (int) $examinationData['patient_id'] . '?examination_id=' . $id . '&return_to=examination/' . $id,
-                    ['patient', 'patients', 'examination', 'examinations', 'dashboard'],
-                    null,
-                    false
-                )
-                    ->with('success', lang('Studio.noticeExamUpdated'));
-            }
-            if ($returnTo) {
-                return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
-                    ->with('success', lang('Studio.noticeExamUpdated'));
-            }
-            
-            return $this->redirectAfterWorkflow('examination/' . $id, ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
-                    ->with('success', lang('Studio.noticeExamUpdated'));
+        session()->removeTempdata('exam_retry_' . (int) $clinicId . '_' . (int) $id);
+        if ($this->request->getPost('after_save') === 'odontogram') {
+            return $this->redirectAfterWorkflow(
+                'odontogram/' . (int) $examinationData['patient_id'] . '?examination_id=' . $id . '&return_to=examination/' . $id,
+                ['patient', 'patients', 'examination', 'examinations', 'dashboard'],
+                null,
+                false
+            )
+                ->with('success', lang('Studio.noticeExamUpdated'));
+        }
+        if ($returnTo) {
+            return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
+                ->with('success', lang('Studio.noticeExamUpdated'));
+        }
+
+        return $this->redirectAfterWorkflow('examination/' . $id, ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
+                ->with('success', lang('Studio.noticeExamUpdated'));
     }
 
     public function updateToothCondition()

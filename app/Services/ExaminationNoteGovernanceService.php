@@ -114,6 +114,18 @@ class ExaminationNoteGovernanceService
             ->countAllResults() > 0;
     }
 
+    /** Older examinations can have a narrative without any structured answers. */
+    public static function hasHealthHistory(array $exam): bool
+    {
+        return trim((string) ($exam['medical_history'] ?? '')) !== ''
+            || trim((string) ($exam['health_update_details'] ?? '')) !== ''
+            || !empty($exam['health_update_medical_changes'])
+            || !empty($exam['health_update_medication_changes'])
+            || !empty($exam['health_update_allergies_reactions'])
+            || !empty($exam['health_update_pregnancy'])
+            || !empty($exam['health_update_current_symptoms']);
+    }
+
     /** Shared edit/sign serialization: clinic -> patient(s) -> examination -> signature.
      * The callback must keep all mandatory narrative/audit/snapshot writes on this DB.
      * Notifications and filesystem operations belong outside this transaction.
@@ -125,6 +137,9 @@ class ExaminationNoteGovernanceService
             $locked = $this->lockUnsignedExamination($clinicId, $examinationId, $patientId);
             if (!empty($locked['appointment_id']) && (int) $locked['patient_id'] !== $patientId) {
                 throw new DomainException(lang('DoctorScheduleSettings.linkedPatient'));
+            }
+            if ((int) $locked['patient_id'] !== $patientId && self::hasHealthHistory($locked)) {
+                throw new DomainException(lang('Examination.history_patient_locked'));
             }
             $completed = $write($locked);
             if (!is_bool($completed) || (int) $this->db->transDepth !== 1 || !$this->db->transStatus() || !$this->db->transCommit()) {

@@ -78,6 +78,18 @@ const assert = require('node:assert/strict');
             await page.fill('textarea', text);
             await choose('Second');
             assert.deepEqual(await fields(), {pregnancy:'1', details:text});
+            // Recorded health evidence fixes patient identity on edit. Hidden
+            // questions remain omitted even without an editable patient picker.
+            await page.setContent(`<html lang="${lang}" dir="${lang === 'ar' ? 'rtl' : 'ltr'}">
+                <form id="examination-form">
+                <input type="hidden" name="patient_id" value="1" data-history-gender="male">
+                <div data-pregnancy-only><input type="hidden" name="pregnancy" value="0">
+                <input type="checkbox" class="health-update-toggle" name="pregnancy" value="1" checked></div>
+                <input type="checkbox" class="health-update-toggle" name="allergy" value="1" checked>
+                <div id="healthUpdateDetailsWrap"><textarea id="health_update_details" name="details">${text}</textarea></div>
+                </form></html>`);
+            await page.addScriptTag({path:'public/assets/js/studio-clinical-form.js'});
+            assert.deepEqual(await fields(), {patient_id:'1', allergy:'1', details:text});
             await page.close();
         }
         console.log('Examination details EN/AR passed');

@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'history_patient_locked' => 'This examination contains medical history. It must stay with this patient.',
     'digest_actor' => 'User ID covered by the digest',
     'signed_name' => 'Recorded signer name (outside the digest)',
     'added_name' => 'Recorded author name (outside the digest)',
