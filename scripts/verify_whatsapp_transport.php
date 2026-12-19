@@ -15,6 +15,15 @@ namespace CodeIgniter\HTTP {
         }
     }
 }
+namespace App\Services {
+    final class WhatsAppCallQuota {
+        public static array $calls = [];
+        public function admit(int $clinic, ?int $patient): ?string {
+            self::$calls[] = [$clinic, $patient];
+            return $patient === 0 ? 'MISSING_SCOPE' : null;
+        }
+    }
+}
 namespace App\Models {
     class PlatformSecretModel {
         public function getSecret(string $key): ?string {
@@ -51,8 +60,8 @@ namespace {
     $ok = new Reply(200, '{"messages":[{"id":"synthetic-id"}]}');
     $client = new \App\Services\WhatsAppClient();
     Harness::$responses = [new \RuntimeException('synthetic failure'), $ok];
-    $first = $client->sendText(1, ['phone_number_id' => 'clinic'], ['wa_number' => '123'], 'synthetic');
-    $second = $client->sendText(1, ['phone_number_id' => 'clinic'], ['wa_number' => '123'], 'synthetic');
+    $first = $client->sendText(1, ['phone_number_id' => 'clinic'], ['wa_number' => '123'], 'synthetic', 7);
+    $second = $client->sendText(1, ['phone_number_id' => 'clinic'], ['wa_number' => '123'], 'synthetic', 7);
     Harness::check($first['error_code'] === 'WA_NETWORK_EXCEPTION', 'failure handled');
     Harness::check($second['attempt_status'] === 'sent', 'later send succeeds');
     Harness::check(Harness::$requests[0][0] !== Harness::$requests[1][0], 'failed default transport not reused');
@@ -60,7 +69,7 @@ namespace {
     Harness::check(Harness::$requests[1][2] === 'https://graph.facebook.com/v22.0/clinic/messages', 'endpoint unchanged');
     Harness::$requests = [];
     Harness::$responses = [new Reply(400, '{"error":{"code":100}}'), $ok];
-    $fallback = $client->sendText(1, ['phone_number_id' => 'clinic'], ['wa_number' => '123'], 'synthetic');
+    $fallback = $client->sendText(1, ['phone_number_id' => 'clinic'], ['wa_number' => '123'], 'synthetic', 7);
     Harness::check($fallback['attempt_status'] === 'sent', 'platform fallback retained');
     Harness::check(Harness::$requests[0][0] !== Harness::$requests[1][0], 'fallback gets fresh transport');
     Harness::check(str_ends_with(Harness::$requests[1][2], '/platform/messages'), 'platform endpoint retained');
@@ -68,9 +77,10 @@ namespace {
     Harness::$responses = [$ok, $ok];
     $injected = new \CodeIgniter\HTTP\CURLRequest();
     $injectedClient = new \App\Services\WhatsAppClient($injected);
-    $injectedClient->sendText(1, ['phone_number_id' => 'clinic'], ['wa_number' => '123'], 'synthetic');
-    $injectedClient->sendText(1, ['phone_number_id' => 'clinic'], ['wa_number' => '123'], 'synthetic');
+    $injectedClient->sendText(1, ['phone_number_id' => 'clinic'], ['wa_number' => '123'], 'synthetic', 7);
+    $injectedClient->sendText(1, ['phone_number_id' => 'clinic'], ['wa_number' => '123'], 'synthetic', 7);
     Harness::check($injected->calls === 2, 'injected transport compatibility retained');
     Harness::check(Harness::$requests[0][0] === $injected && Harness::$requests[1][0] === $injected, 'injected instance retained');
+    Harness::check(\App\Services\WhatsAppCallQuota::$calls === array_fill(0, 6, [1, 7]), 'each POST admitted for the right clinic and patient');
     echo 'PASS: ' . Harness::$assertions . " assertions; no DB or network\n";
 }
