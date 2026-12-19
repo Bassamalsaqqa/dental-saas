@@ -637,13 +637,16 @@ class Treatment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
         }
 
+        $detail = 'treatment/' . (int) $id;
+        $returnTo = $this->resolveReturnTo((int) $treatment['patient_id'], (int) ($treatment['examination_id'] ?? 0),
+            $this->request->getPost('return_to'), null) ?? $detail;
         try {
             $this->treatmentProcedureService->acceptForTreatment($clinicId, (int) $id, $actorId);
             $this->activityLogger->logTreatmentActivity('accept', (int) $id, 'Treatment work accepted for scheduling');
-            return $this->redirectAfterWorkflow('treatment/' . (int) $id, ['patient', 'patients', 'examination', 'treatment', 'treatments'])
+            return $this->redirectAfterWorkflow($returnTo, readPostedReturnTo: false)
                 ->with('success', lang('Treatment.accepted_for_scheduling'));
         } catch (\Throwable $e) {
-            return redirect()->back()->with('error', $e->getMessage());
+            return redirect()->to(base_url($detail))->with('error', $e->getMessage());
         }
     }
 
@@ -662,13 +665,23 @@ class Treatment extends BaseController
             return $returnTo;
         }
         if ($examinationId && $returnTo === 'examination/' . $examinationId) {
-            return $returnTo;
+            // An unsigned examination can move after the treatment was recorded.
+            $exam = (new \App\Models\ExaminationModel())->where('clinic_id', (int) session()->get('active_clinic_id'))
+                ->find($examinationId);
+            return $exam && empty($exam['deleted_at']) && (int) $exam['patient_id'] === $patientId ? $returnTo : null;
         }
         if ($appointmentId && $returnTo === 'appointment/' . $appointmentId && has_permission('appointments', 'view')) {
             return $returnTo;
         }
 
         return null;
+    }
+
+    private function editDestination(int $id, int $patientId, array $treatment, mixed $target): ?string
+    {
+        return $target === 'treatment/' . $id ? $target
+            : (\App\Services\DoctorWorkspace::returnTarget($target, 'treatments')
+                ?? $this->resolveReturnTo($patientId, (int) ($treatment['examination_id'] ?? 0), $target, null));
     }
 
     public function edit($id)
@@ -735,8 +748,7 @@ class Treatment extends BaseController
             'inventory_items' => $this->selectedStock($clinicId, $retry['draft']['usage_items'] ?? []),
             'clinic_providers' => $this->getClinicProviders($clinicId),
             ...$this->chargeLineService->treatmentChargeState($clinicId, $id),
-            'return_to' => \App\Services\DoctorWorkspace::returnTarget($returnTo, 'treatments')
-                ?? $this->resolveReturnTo((int) $treatment['patient_id'], (int) ($treatment['examination_id'] ?? 0), $returnTo, null),
+            'return_to' => $this->editDestination($id, (int) $treatment['patient_id'], $treatment, $returnTo),
         ];
         return ClinicalFormRetry::render(session(), null, fn() => $this->view('treatment/edit', $data));
     }
@@ -851,10 +863,7 @@ class Treatment extends BaseController
         );
 
         $target = $this->request->getPost('return_to');
-        $returnTo = $target === 'treatment/' . (int) $id ? $target
-            : (\App\Services\DoctorWorkspace::returnTarget($target, 'treatments')
-                ?? $this->resolveReturnTo((int) $treatmentData['patient_id'], (int) ($treatment['examination_id'] ?? 0),
-                    $target, null));
+        $returnTo = $this->editDestination((int) $id, (int) $treatmentData['patient_id'], $treatment, $target);
         return $this->redirectAfterClinicalSave((int) $treatmentData['patient_id'], 'treatment', $returnTo)
             ->with('success', lang('Treatment.updated'));
     }

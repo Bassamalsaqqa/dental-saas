@@ -24,7 +24,11 @@ final class PatientWorkspaceTimelinePresenter
             'contract' => match ($status) {
                 'draft' => 'Studio.crDraft', 'signed' => 'Studio.crSigned', default => null,
             },
-            'finance' => in_array($status, ['paid','pending','partial','unpaid','overdue'], true) ? 'Finance.' . $status : null,
+            'finance' => match ($status) {
+                'paid', 'pending', 'partial', 'unpaid', 'overdue' => 'Finance.' . $status,
+                'cancelled' => 'Studio.cancelled',
+                default => null,
+            },
             default => null,
         };
         if ($key !== null && ($label = lang($key)) !== $key) return $label;

@@ -482,6 +482,13 @@ class Prescription extends BaseController
         return null;
     }
 
+    private function editDestination(int $id, int $patientId, mixed $target): ?string
+    {
+        return $target === 'prescription/' . $id ? $target
+            : (\App\Services\DoctorWorkspace::returnTarget($target, 'prescriptions')
+                ?? $this->resolveReturnTo($patientId, $target));
+    }
+
     public function edit($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -523,8 +530,7 @@ class Prescription extends BaseController
             'patients' => $patient ? [$patient] : [],
             'medications' => $this->getMedications(),
             'loadSelect2' => true,
-            'return_to' => \App\Services\DoctorWorkspace::returnTarget($returnTo, 'prescriptions')
-                ?? $this->resolveReturnTo((int) ($prescription['patient_id'] ?? 0), $returnTo)
+            'return_to' => $this->editDestination((int) $id, (int) ($prescription['patient_id'] ?? 0), $returnTo)
         ];
 
         return $this->prescriptionForm('prescription/edit', $data, $retry);
@@ -633,9 +639,7 @@ class Prescription extends BaseController
 
         if ($updated) {
             $target = $this->request->getPost('return_to');
-            $returnTo = $target === 'prescription/' . (int) $id ? $target
-                : (\App\Services\DoctorWorkspace::returnTarget($target, 'prescriptions')
-                    ?? $this->resolveReturnTo((int) $prescriptionData['patient_id'], $target));
+            $returnTo = $this->editDestination((int) $id, (int) $prescriptionData['patient_id'], $target);
             return $this->redirectAfterClinicalSave((int) $prescriptionData['patient_id'], 'prescription', $returnTo)
                 ->with('success', lang('Studio.noticePrescriptionUpdated'));
         } else {

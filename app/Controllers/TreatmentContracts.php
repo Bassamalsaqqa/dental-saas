@@ -79,10 +79,12 @@ class TreatmentContracts extends BaseController
             $exam['id'] ?? null
         );
 
+        $retry = \App\Libraries\FormRetry::take(session(), 'contracts/create/' . (int) $patientId, $this->request->getGet('retry'));
         $data = [
             'title' => 'Create Treatment Contract',
             'mode' => 'create',
-            'createError' => session()->getFlashdata('contract_create_' . $clinicId . '_' . (int) $patientId),
+            'createError' => $retry ? lang($retry['errorKey']) : null,
+            'languageRetry' => $retry['languageRetry'] ?? null,
             'contract' => null,
             'patient' => $patient,
             'examination_id' => $exam['id'] ?? null,
@@ -224,9 +226,11 @@ class TreatmentContracts extends BaseController
                 'return_to' => $returnTo === 'patient/' . (int) $patientId ? null : $returnTo,
             ]);
             $path = 'contracts/create/' . (int) $patientId;
-            return redirect()->to(base_url($path . ($query ? '?' . http_build_query($query) : '')))
-                ->with('contract_create_' . $clinicId . '_' . (int) $patientId, $error instanceof \App\Services\PatientWriteUnconfirmed
-                    ? lang('Studio.cbCreateUnconfirmed') : lang('DoctorScheduleSettings.clinicalFailure'));
+            $query['retry'] = \App\Libraries\FormRetry::issue(session(), $path, [
+                'errorKey' => $error instanceof \App\Services\PatientWriteUnconfirmed
+                    ? 'Studio.cbCreateUnconfirmed' : 'DoctorScheduleSettings.clinicalFailure',
+            ]);
+            return redirect()->to(base_url($path . '?' . http_build_query($query)));
         }
 
         return $this->redirectAfterWorkflow($returnTo, readPostedReturnTo: false)

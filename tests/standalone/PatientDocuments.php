@@ -5,7 +5,7 @@ namespace Config {
 }
 namespace App\Services {
     class PatientWorkspaceHistoryService {
-        const TYPES = ['examination','appointment','treatment','prescription','contract','imaging'];
+        const TYPES = ['examination','appointment','treatment','prescription','contract','imaging','finance'];
         public static array $events = [], $calls = [];
         function keys($clinic, $patient, $limit, $before, $contracts, $attachments, $categories, $type) {
             if ($clinic !== 1 || $patient !== 101 || $limit !== 100) throw new \Error('History scope');
@@ -178,6 +178,16 @@ namespace {
             $keys = [['event_type'=>'contract','id'=>5,'source_rank'=>4,'source_order'=>0,'event_at'=>'2026-01-01 00:00:00']];
             $page = App\Services\PatientWorkspaceTimelinePresenter::page($data, $keys, null, $locale === 'ar' ? 'موعد' : 'review');
             if (array_column($page['items'], 'description') !== ['Review موعد']) throw new Error('Missing timeline contract note');
+            $keys[0]['event_type'] = 'finance';
+            $keys[0]['source_rank'] = 6;
+            $invoice = ['id'=>5, 'created_at'=>$keys[0]['event_at'], 'payment_status'=>'cancelled',
+                'transaction_type'=>'invoice', 'description'=>'Synthetic', 'total_amount'=>10];
+            $word = lang('Studio.cancelled');
+            $page = App\Services\PatientWorkspaceTimelinePresenter::page(['finances'=>[$invoice]] + $data, $keys, null, $word);
+            if ($word === 'Studio.cancelled' || array_column($page['items'], 'id') !== [5]
+                || App\Services\PatientWorkspaceTimelinePresenter::displayStatus($page['items'][0]) !== $word) {
+                throw new Error('Cancelled invoice missing from localized timeline search');
+            }
         }
         $html = $case === 'disabled' ? '' : view('patient/partials/workspace_attachments',$data).view('patient/partials/workspace_contracts',$data);
         $expectedFiles = $case === 'disabled' ? [] : [

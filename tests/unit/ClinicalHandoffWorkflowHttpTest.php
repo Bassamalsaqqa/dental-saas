@@ -9,7 +9,10 @@ require_once dirname(__DIR__, 2) . '/scripts/TestDatabasePreflight.php';
 
 use App\Models\AppointmentModel;
 use App\Models\ExaminationModel;
+use App\Services\AcceptedTreatmentQueueService;
 use App\Services\ClinicalEncounterActionResolver;
+use App\Services\ClinicalProcedureLifecycleService;
+use CodeIgniter\I18n\Time;
 use Tests\Support\PhaseBFixture;
 
 /**
@@ -48,7 +51,9 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
     protected function tearDown(): void
     {
         if (isset($this->clinic)) {
-            foreach (['activity_logs', 'appointment_status_history', 'treatments', 'examinations', 'appointments'] as $table) {
+            foreach (['activity_logs', 'appointment_status_history', 'clinical_procedure_status_history', 'clinical_procedures',
+                'clinical_charge_lines', 'finances', 'inventory_stock_movements', 'inventory_usage', 'inventory',
+                'treatments', 'examinations', 'appointments'] as $table) {
                 if ($this->db->tableExists($table) && $this->db->fieldExists('clinic_id', $table)) {
                     $this->db->table($table)->whereIn('clinic_id', [$this->clinic, $this->otherClinic])->delete();
                 }
@@ -882,6 +887,117 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         ];
     }
 
+    public function testPlannedTreatmentKeepsOneProcedureAndLedgerThroughSchedulingAndCompletionReplay(): void
+    {
+        $this->grantPermission('inventory', 'view');
+        $this->setting('finance_auto_post_inventory_cogs', 1);
+        $form = $this->treatmentForm() + ['description'=>'Synthetic treatment plan', 'tooth_number'=>'16'];
+        $source = $this->createAppointment('in_chair');
+        $rows = fn(string $table) => $this->db->table($table)->where('clinic_id', $this->clinic)
+            ->orderBy('id')->get()->getResultArray();
+        $one = static function (string $table) use ($rows): array {
+            $records = $rows($table);
+            self::assertCount(1, $records, $table);
+            return $records[0];
+        };
+        $ledger = fn() => array_map($rows, ['inventory', 'inventory_usage', 'inventory_stock_movements', 'clinical_charge_lines', 'finances']);
+        $evidence = fn() => ['ledger'=>$ledger(), 'visits'=>$rows('appointments'), 'treatment'=>$rows('treatments'),
+            'procedure'=>$rows('clinical_procedures'), 'history'=>$rows('clinical_procedure_status_history')];
+        $queue = new AcceptedTreatmentQueueService($this->db);
+        $this->postWithCsrf('treatment/store', $form + [
+            'procedure_intent'=>'planned', 'appointment_id'=>(string)$source,
+            'source_schedule_revision'=>'0', 'source_provider_user_id'=>$form['treating_user_id'],
+        ])->assertRedirectTo(base_url('treatment'));
+        $id = (int)$one('treatments')['id'];
+        $path = "treatment/$id";
+        $planned = $one('clinical_procedures');
+        $procedure = (int)$planned['id'];
+        self::assertSame($id, (int)$planned['treatment_id']);
+        self::assertSame('proposed', $planned['status']);
+        self::assertSame(0, $queue->count($this->clinic));
+        $this->postWithCsrf("$path/accept")->assertRedirectTo(base_url($path));
+        $accepted = $queue->summary($this->clinic);
+        self::assertSame(1, $accepted['count']);
+        self::assertSame($procedure, (int)$accepted['items'][0]['procedure_id']);
+
+        // Cancellation has a service guard only. A blank reason must leave the accepted work intact.
+        $before = $evidence();
+        try {
+            (new ClinicalProcedureLifecycleService($this->db))->transition($this->clinic, $procedure, 'cancelled', $this->actor, ' ');
+            self::fail('Cancellation accepted without a reason');
+        } catch (\DomainException $e) {
+            self::assertStringContainsString('reason is required', $e->getMessage());
+        }
+        self::assertSame($before, $evidence());
+
+        $day = $form['start_date'];
+        Time::setTestNow("$day 11:00:00", 'Asia/Hebron');
+        $this->db->table('clinic_rooms')->insert(['clinic_id'=>$this->clinic, 'name'=>'Room A', 'is_active'=>1,
+            'created_at'=>"$day 09:00:00", 'updated_at'=>"$day 09:00:00"]);
+        $booking = $this->payload(['appointment_type'=>'treatment', 'appointment_date'=>$day, 'appointment_time'=>'13:00',
+            'room_id'=>$this->db->insertID(), 'clinical_procedure_id'=>$procedure, 'return_to'=>$path]);
+        $this->postWithCsrf('appointment/store', $booking)->assertRedirectTo(base_url($path));
+        $visits = $rows('appointments');
+        self::assertCount(2, $visits);
+        self::assertSame($this->patient, (int)$visits[1]['patient_id']);
+        $scheduled = $one('clinical_procedures');
+        self::assertSame('scheduled', $scheduled['status']);
+        self::assertSame($visits[1]['id'], $scheduled['scheduled_appointment_id']);
+        self::assertSame(0, $queue->count($this->clinic));
+        self::assertSame([], $rows('clinical_charge_lines'));
+        self::assertSame([], $rows('inventory_usage'));
+
+        Time::setTestNow("$day 13:15:00", 'Asia/Hebron');
+        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Synthetic supply', 'category'=>'supplies',
+            'quantity'=>5, 'unit'=>'pieces', 'min_quantity'=>1, 'unit_price'=>8, 'status'=>'active', 'created_by'=>$this->actor]);
+        $edit = ['treating_user_id'=>(string)$this->providers[1], 'usage_enabled'=>'1', 'usage_date'=>$day,
+            'usage_items'=>[['item_id'=>$this->db->insertID(), 'quantity'=>2]], 'charge_enabled'=>'1',
+            'charge_quantity'=>'1', 'charge_unit_price'=>'100', 'charge_currency'=>'ILS', 'charge_status'=>'accepted'] + $form;
+        $this->postWithCsrf("$path/update", $edit)->assertRedirectTo(base_url('treatment'));
+        self::assertSame($this->providers[1], (int)$one('treatments')['treating_user_id']);
+        self::assertContains("Treating doctor #{$form['treating_user_id']} → #{$edit['treating_user_id']}",
+            array_column($rows('activity_logs'), 'description'));
+        $usage = $one('inventory_usage');
+        $charge = $one('clinical_charge_lines');
+        self::assertSame($id, (int)$usage['treatment_id']);
+        self::assertSame($id, (int)$charge['treatment_id']);
+        self::assertSame(3, (int)$one('inventory')['quantity']);
+        $movement = $one('inventory_stock_movements');
+        $expense = $one('finances');
+        self::assertSame(['inventory_usage', $usage['id']], [$movement['reference_type'], $movement['reference_id']]);
+        self::assertSame(['inventory_usage', $usage['id']], [$expense['source_entity_type'], $expense['source_entity_id']]);
+
+        // Reposting this correction still carries the previous doctor, so the whole edit must fail.
+        $saved = $evidence();
+        $stale = $this->postWithCsrf("$path/update", $edit);
+        $stale->assertRedirect();
+        self::assertSame("/$path/edit", parse_url($stale->getRedirectUrl(), PHP_URL_PATH));
+        $retry = $this->withSession()->get("$path/edit?".parse_url($stale->getRedirectUrl(), PHP_URL_QUERY));
+        $retry->assertOK();
+        self::assertStringContainsString(esc(lang('DoctorScheduleSettings.changedDoctor')), $retry->getBody());
+        self::assertSame($saved, $evidence());
+
+        // The completion route records both start and completion for scheduled work.
+        $this->postWithCsrf("$path/complete")->assertJSONFragment(['success'=>true], true);
+        $done = $one('clinical_procedures');
+        self::assertSame('completed', $one('treatments')['status']);
+        self::assertSame('completed', $done['status']);
+        self::assertSame($procedure, (int)$done['id']);
+        self::assertSame($source, (int)$done['appointment_id']);
+        self::assertSame($visits[1]['id'], $done['scheduled_appointment_id']);
+        self::assertSame($this->providers[1], (int)$done['provider_user_id']);
+        self::assertSame($form['tooth_number'], $done['tooth_numbers']);
+        self::assertSame($charge['id'], $done['clinical_charge_line_id']);
+        $history = $rows('clinical_procedure_status_history');
+        self::assertSame(['proposed', 'accepted', 'scheduled', 'in_progress', 'completed'], array_column($history, 'to_status'));
+        self::assertSame(array_fill(0, 5, $done['id']), array_column($history, 'procedure_id'));
+        self::assertSame($saved['history'], array_slice($history, 0, 3));
+        self::assertSame($saved['ledger'], $ledger());
+        $completed = $evidence();
+        $this->postWithCsrf("$path/complete")->assertJSONFragment(['success'=>true], true);
+        self::assertSame($completed, $evidence());
+    }
+
     #[\PHPUnit\Framework\Attributes\TestWith(['examination', false])]
     #[\PHPUnit\Framework\Attributes\TestWith(['examination', true])]
     #[\PHPUnit\Framework\Attributes\TestWith(['treatment', false])]
@@ -978,6 +1094,49 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         }
     }
 
+    public function testTreatmentCannotReturnToAReassignedExamination(): void
+    {
+        $this->grantPermission('examinations', 'view');
+        $form = $this->treatmentForm();
+        $exam = $this->createExamination();
+        $this->postWithCsrf('treatment/store', $form + [
+            'description' => 'Treatment after examination', 'examination_id' => (string) $exam,
+        ])->assertRedirect();
+        $treatment = $this->db->table('treatments')->where([
+            'clinic_id' => $this->clinic, 'patient_id' => $this->patient, 'examination_id' => $exam,
+        ])->get()->getRowArray();
+        self::assertNotEmpty($treatment);
+        $id = $treatment['id'];
+        $path = "treatment/$id";
+        $target = "examination/$exam";
+        $read = function (string $suffix) use ($path, $target): string {
+            $page = $this->withSession()->get($path.$suffix.'?return_to='.rawurlencode($target));
+            $page->assertOK();
+            return html_entity_decode($page->getBody(), ENT_QUOTES | ENT_HTML5);
+        };
+        $back = 'href="'.base_url($target).'"';
+        $hidden = 'name="return_to" value="'.$target.'"';
+        self::assertStringContainsString($back, $read(''));
+        self::assertStringContainsString($hidden, $read('/edit'));
+
+        $this->db->table('patients')->insert(['clinic_id'=>$this->clinic,
+            'patient_id'=>'other'.bin2hex(random_bytes(5)), 'first_name'=>'Other', 'last_name'=>'Patient',
+            'gender'=>'other', 'status'=>'active', 'created_by'=>$this->actor]);
+        $this->db->table('examinations')->where(['id'=>$exam, 'clinic_id'=>$this->clinic])
+            ->update(['patient_id'=>(int) $this->db->insertID()]);
+        self::assertStringNotContainsString($back, $read(''));
+        self::assertStringNotContainsString($hidden, $read('/edit'));
+        $failure = $this->postWithCsrf("$path/update", $form + ['description'=>'Same treatment patient', 'return_to'=>$target]);
+        $failure->assertRedirect();
+        self::assertSame("/$path/edit", parse_url($failure->getRedirectUrl(), PHP_URL_PATH));
+        $query = (string) parse_url($failure->getRedirectUrl(), PHP_URL_QUERY);
+        self::assertMatchesRegularExpression('/^retry=[a-f0-9]{32}$/D', $query);
+        $retry = $this->withSession()->get("$path/edit?$query");
+        $retry->assertOK();
+        self::assertStringNotContainsString($hidden, html_entity_decode($retry->getBody()));
+        self::assertSame($treatment, $this->db->table('treatments')->where(['id'=>$id, 'clinic_id'=>$this->clinic])->get()->getRowArray());
+    }
+
     public function testRejectedTreatmentEditStaysOnItsOwnRecord(): void
     {
         $form = $this->treatmentForm();
@@ -991,8 +1150,12 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         [$a, $b] = array_column($before, 'id');
         $other = "treatment/$b/edit";
         $this->withSession()->get($other)->assertOK();
+        $return = 'name="return_to" value="treatment/'.$a.'"';
+        $direct = $this->withSession()->get("treatment/$a/edit?return_to=treatment%2F$a");
+        $direct->assertOK();
+        self::assertStringContainsString($return, html_entity_decode($direct->getBody()));
         session()->set('_ci_previous_url', base_url($other));
-        $attempt = ['description'=>'Rejected edit from first tab', 'usage_enabled'=>'1'] + $form;
+        $attempt = ['description'=>'Rejected edit from first tab', 'usage_enabled'=>'1', 'return_to'=>"treatment/$a"] + $form;
         $failure = $this->postWithCsrf("treatment/$a/update", $attempt);
         $failure->assertRedirect();
         self::assertSame($before, $rows());
@@ -1009,6 +1172,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         self::assertStringContainsString(base_url("treatment/$a/update"), $html);
         self::assertStringContainsString($attempt['description'], $html);
         self::assertStringContainsString('Usage date is required', $html);
+        self::assertStringContainsString($return, html_entity_decode($html));
         self::assertStringNotContainsString($before[1]['treatment_description'], $html);
         unset($attempt['usage_enabled']);
         service('validation')->reset();

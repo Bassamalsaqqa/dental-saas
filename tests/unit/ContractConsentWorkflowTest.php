@@ -193,9 +193,16 @@ final class ContractConsentWorkflowTest extends PhaseBFixture
             'notes' => 'Never transfer this draft',
             'odontogram_svg' => '<svg>'.str_repeat(' ', 250001).'</svg>',
         ]);
-        $rejected->assertRedirectTo(base_url("contracts/create/$this->patient"));
+        $path = "/contracts/create/$this->patient";
+        $rejected->assertRedirect();
+        self::assertSame($path, parse_url($rejected->getRedirectUrl(), PHP_URL_PATH));
+        $query = (string) parse_url($rejected->getRedirectUrl(), PHP_URL_QUERY);
+        self::assertMatchesRegularExpression('/^retry=[a-f0-9]{32}$/D', $query);
         self::assertNull(session()->get('_ci_old_input')['post']['notes'] ?? null);
-        $reopen = $this->withSession()->withHeaders([])->get(parse_url($rejected->getRedirectUrl(), PHP_URL_PATH));
+        $other = $this->withSession()->withHeaders([])->get($path);
+        $other->assertOK();
+        self::assertStringNotContainsString(esc(lang('DoctorScheduleSettings.clinicalFailure')), $other->getBody());
+        $reopen = $this->withSession()->withHeaders([])->get($path.'?'.$query);
         $reopen->assertOK();
         $html = $reopen->response()->getBody();
         self::assertStringContainsString('role="alert"', $html);
