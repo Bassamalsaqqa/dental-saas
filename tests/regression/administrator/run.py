@@ -100,8 +100,8 @@ def workspace(work, env):
 
 traces = {'--trace-role': 'assign admin role disabled', '--trace-grant': 'assign grant'}
 trace = traces.get(sys.argv[1]) if len(sys.argv) == 2 else None
-if not trace and sys.argv[1:] not in ([], ['--history'], ['--workspace'], ['--workflows'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--clinical-files'], ['--clinical-browser']):
-    raise SystemExit('Usage: run.py [--history|--workspace|--workflows|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
+if not trace and sys.argv[1:] not in ([], ['--routes'], ['--history'], ['--workspace'], ['--workflows'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--routes|--history|--workspace|--workflows|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
@@ -130,6 +130,14 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                'tests/unit/P0MembershipMutationReviewTest.php']
     if sys.argv[1:] == ['--workspace']:
         workspace(work, env)
+    elif sys.argv[1:] == ['--routes']:
+        # A framework error can render JSON and exit zero. Require the completion marker too.
+        result = subprocess.run(['php', here/'RouteTargets.php', '--details'], cwd=isolate.repo, env=env,
+                                capture_output=True, text=True, timeout=60)
+        if result.returncode or not result.stderr.endswith('Route targets verified\n'):
+            raise RuntimeError(result.stderr or 'Route inventory did not complete')
+        print(result.stdout, end='')
+        print(result.stderr, file=sys.stderr, end='')
     elif trace:
         env['ADMIN_WAIT_TRACE'] = '1'
         command[command.index('--filter') + 1] = f'/::testAdministratorContention with data set "{trace}"$/'
@@ -200,7 +208,7 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         command = command[:command.index('--filter')] + ['tests/unit/ClinicalFileAuthorizationTest.php']
         if sys.argv[1] == '--clinical-browser':
             env.update(CLINICAL_BROWSER='1', NODE_PATH=os.environ['NODE_PATH'], CHROMIUM=os.environ['CHROMIUM'])
-    if sys.argv[1:] != ['--workspace']:
+    if sys.argv[1:] not in (['--workspace'], ['--routes']):
         # Keep descendants inside the run's own process group, including on a PHPUnit timeout.
         with subprocess.Popen(command, cwd=isolate.repo, env=env, start_new_session=True) as suite:
             try:

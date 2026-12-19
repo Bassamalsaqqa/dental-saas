@@ -656,7 +656,6 @@ $routes->group('file', ['filter' => ['auth', 'tenant', 'subscription']], functio
 });
 
 // Profile routes (P5-11-UX)
-$routes->get('profile', 'Profile::index', ['filter' => ['auth', 'tenant', 'subscription']]);
 $routes->group('profile', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
     $routes->get('/', 'Profile::index');
     $routes->post('update', 'Profile::update');
