@@ -143,7 +143,7 @@
                                                 <?php if ($hasStructuredMedicalAlerts): ?>
                                                     <section class="patient-medical-section">
                                                         <div class="patient-facts-heading">
-                                                            <h4><?= esc(lang('UI.patientMedicalAlertsQuickCheck')) ?></h4>
+                                                            <h4><?= esc(lang('UI.patientCurrentMedicalAlerts')) ?></h4>
                                                         </div>
                                                         <div class="patient-alert-grid">
                                                             <?php foreach ($medicalAlerts as $medicalAlertRow): ?>
@@ -167,7 +167,7 @@
                                                 <?php if ($patient['medical_history']): ?>
                                                     <section class="patient-medical-section">
                                                         <div class="patient-facts-heading">
-                                                            <h4><?= esc($hasStructuredMedicalAlerts ? lang('UI.patientLegacyMedicalHistory') : lang('UI.patientMedicalHistory')) ?></h4>
+                                                            <h4><?= esc(lang('UI.patientLegacyMedicalHistory')) ?></h4>
                                                         </div>
                                                         <div class="patient-note-panel">
                                                             <p class="patient-note-copy"><?= nl2br(htmlspecialchars($patient['medical_history'])) ?></p>
@@ -177,7 +177,7 @@
                                                 <?php if ($patient['allergies']): ?>
                                                     <section class="patient-medical-section">
                                                         <div class="patient-facts-heading">
-                                                            <h4><?= esc($hasStructuredMedicalAlerts ? lang('UI.patientLegacyAllergies') : lang('UI.patientAllergies')) ?></h4>
+                                                            <h4><?= esc(lang('UI.patientLegacyAllergies')) ?></h4>
                                                         </div>
                                                         <div class="patient-note-panel">
                                                             <p class="patient-note-copy"><?= nl2br(htmlspecialchars($patient['allergies'])) ?></p>

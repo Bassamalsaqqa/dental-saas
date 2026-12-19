@@ -314,6 +314,36 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
     #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
     #[\PHPUnit\Framework\Attributes\TestWith(['en'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['ar'])]
+    public function testUnrelatedExamEditPreservesEarlierNarrative(string $locale): void
+    {
+        $this->grantPermission('examinations', 'edit');
+        $this->grantPermission('examinations', 'view');
+        $this->login($locale);
+        $original = "  Earlier history\r\nنص سابق  ";
+        $fields = [
+            'patient_id' => $this->patient, 'examination_date' => date('Y-m-d'),
+            'examination_type' => 'initial', 'status' => 'completed',
+        ];
+        self::assertTrue($this->db->table('examinations')->insert($fields + [
+            'clinic_id' => $this->clinic, 'examination_id' => 'HIST_' . bin2hex(random_bytes(4)),
+            'chief_complaint' => 'Earlier synthetic complaint', 'medical_history' => $original,
+            'health_update_pregnancy' => 1, 'health_update_details' => 'Earlier detail',
+            'created_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
+        ]));
+        $id = (int) $this->db->insertID();
+        $change = 'Updated synthetic complaint';
+        $this->postWithCsrf("/examination/$id/update", $fields + ['chief_complaint' => $change])->assertRedirect();
+        $row = $this->db->table('examinations')->where(['clinic_id' => $this->clinic, 'id' => $id])->get()->getRowArray();
+        self::assertSame($change, $row['chief_complaint']);
+        self::assertSame($original, $row['medical_history']);
+        self::assertSame(1, (int) $row['health_update_pregnancy']);
+        self::assertSame('Earlier detail', $row['health_update_details']);
+    }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    #[\PHPUnit\Framework\Attributes\TestWith(['en'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['ar'])]
     public function testProfileAndFullEditProtectClinicalEvidence(string $locale): void
     {
         $this->grantPermission('patients', 'edit');
