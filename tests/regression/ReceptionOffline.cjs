@@ -245,6 +245,32 @@ async function check(browser,locale,width) {
         assert.match(await page.inputValue('#usage-total-1'), /17[.]50/);
         assert.deepEqual(await fields(), ['102',...notes]);
     }
+    // Start after the calendar has supplied a slot. Count choices separately from typing or physical taps.
+    const slot = visit(locale, 'visit-create', 'all', 'slot');
+    const calendar = 'appointment/calendar?date=2030-06-17';
+    html = `<!doctype html><html lang="${locale}" dir="${locale==='ar'?'rtl':'ltr'}"><head>
+        <link rel="stylesheet" href="/assets/css/studio.css"></head><body class="studio">
+        <main id="studio-workspace">${slot}</main></body></html>`;
+    await page.goto(origin + '/appointment/create?appointment_date=2030-06-17&appointment_time=10:00&return_to=' + encodeURIComponent(calendar));
+    const slotForm = page.locator('form[action$="/appointment/store"]');
+    const patient = slotForm.locator('#patientSelect-search');
+    const chosen = slotForm.locator('[role=option]').filter({hasText:'PAT9001'});
+    await patient.click();
+    await patient.fill('000');
+    await chosen.click();
+    await slotForm.locator('#appointmentType').selectOption('consultation');
+    await page.waitForFunction(() => document.querySelector('#appointmentTime').value === '10:00');
+    const url = origin + '/appointment/store';
+    await page.route(url, route=>route.fulfill({status:204}), {times:1});
+    const [sent] = await Promise.all([page.waitForRequest(url), slotForm.locator('button[type=submit]').click()]);
+    assert.equal(sent.method(), 'POST');
+    const posted = new URLSearchParams(sent.postData());
+    for (const [key, value] of Object.entries({patient_id:'102', provider_user_id:'7', room_id:'3',
+        appointment_type:'consultation', appointment_date:'2030-06-17', appointment_time:'10:00', duration:'30', return_to:calendar})) {
+        assert.deepEqual(posted.getAll(key), [value], key);
+    }
+    console.log('Free slot',locale,width,'patient, type, confirm');
+
     if (width === 390) {
         const bookingPage = visit(locale, 'visit-create');
         assert.doesNotMatch(bookingPage, /jquery|select2@/i);

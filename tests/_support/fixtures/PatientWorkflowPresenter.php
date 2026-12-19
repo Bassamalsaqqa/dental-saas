@@ -253,7 +253,10 @@ if (str_starts_with($pageType, 'visit')) {
     ] : [];
     $data = match ($pageType) {
         'visit-create'=>['appointment/create', [
-            'notes_prefill'=>'Recovered booking',
+            'notes_prefill'=>$moneyVariant === 'slot' ? '' : 'Recovered booking',
+            'requested_date'=>$moneyVariant === 'slot' ? '2030-06-17' : null,
+            'requested_time'=>$moneyVariant === 'slot' ? '10:00' : null,
+            'return_to'=>$moneyVariant === 'slot' ? 'appointment/calendar?date=2030-06-17' : null,
             'booking_context'=>['providers'=>[['user_id'=>7,'name'=>'Demo Doctor']], 'rooms'=>[['id'=>3,'name'=>'Room 3']]],
             'selected_patient'=>$moneyVariant === 'fixed' ? $patient : null,
             'examination_id'=>$moneyVariant === 'exam' ? 42 : null,

@@ -217,7 +217,7 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
 
         $date = $draft['appointment_date'];
         $visit = (string) $saved[0]['id'];
-        $calendar = static function () use ($get, $page, $date, $visit, $id, $room): array {
+        $calendar = static function (string $date, string $visit) use ($get, $page, $id, $room): array {
             $board = $page('appointment/calendar?date=' . $date);
             $card = "//*[@data-chosen-day='$date']//*[@data-provider-user-id='$id']//article/a";
             self::assertSame('Synthetic Patient', $board->evaluate("string($card/h4)"));
@@ -230,7 +230,7 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
             self::assertCount(1, $events);
             return $events[0];
         };
-        $event = $calendar();
+        $event = $calendar($date, $visit);
         foreach (['id' => $visit, 'patient_id' => $draft['patient_id'], 'provider_user_id' => $id, 'room_id' => $room,
             'start' => $date . 'T10:15:00', 'end' => $date . 'T11:00', 'duration' => '45',
             'room_name_snapshot' => 'Room A', 'doctor_name' => 'New Doctor'] as $key => $value) {
@@ -238,6 +238,34 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         }
 
         if (!$secondEligibleDoctor) {
+            // The next Monday starts from a selected calendar slot, without a setup draft.
+            $day = (new \DateTimeImmutable($date))->modify('+7 days')->format('Y-m-d');
+            $back = 'appointment/calendar?date='.$day;
+            $free = $page('appointment/create?'.http_build_query([
+                'date'=>$day, 'appointment_date'=>$day, 'appointment_time'=>'10:00', 'return_to'=>$back,
+            ]));
+            $selection = $fields($free, 'appointment/store');
+            $prefill = json_decode($free->evaluate('string(//script[@id="booking-config"])'), true, 512, JSON_THROW_ON_ERROR);
+            self::assertSame('10:00', $prefill['selectedTime']);
+            self::assertSame([$id, $room, $day, '60', $back], [
+                $selection['provider_user_id'], $selection['room_id'], $selection['appointment_date'],
+                $selection['duration'], $selection['return_to'],
+            ]);
+            self::assertContains($prefill['selectedTime'], $times(['date'=>$day, 'duration'=>$selection['duration']]));
+            $selection['appointment_time'] = $prefill['selectedTime'];
+            $selection['patient_id'] = (string) $this->patient;
+            $selection['appointment_type'] = 'consultation';
+            $post('appointment/store', $selection)->assertRedirectTo(base_url($back));
+            $rows = $visits();
+            self::assertCount(2, $rows);
+            $second = array_column($rows, null, 'appointment_date')[$day];
+            self::assertSame('10:00:00', $second['appointment_time']);
+            self::assertSame($this->patient, (int) $second['patient_id']);
+            self::assertSame($this->actor, (int) $second['created_by']);
+            $recorded = $calendar($day, (string) $second['id']);
+            self::assertSame($day.'T10:00:00', $recorded['start']);
+            self::assertSame($day.'T11:00', $recorded['end']);
+            self::assertSame('60', (string) $recorded['duration']);
             return;
         }
 
@@ -263,7 +291,7 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertSame(2, $fresh->query($roomOptions)->length);
         self::assertSame(0, $fresh->query($roomOptions . "[@value='$room']")->length);
         self::assertSame($saved, $visits());
-        self::assertSame($event, $calendar());
+        self::assertSame($event, $calendar($date, $visit));
     }
 
     public function testDoctorProfileAndLoginStayOnTheSameMembership(): void
