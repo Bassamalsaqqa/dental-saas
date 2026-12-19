@@ -72,9 +72,20 @@ if ($path === '/fixture') {
     $role = $insert('roles', ['name'=>'perf_operator','slug'=>'perf_operator','clinic_id'=>$clinic,
         'is_active'=>1,'is_system'=>0,'created_by'=>$actor]);
     if (!empty($workspace)) {
+        $foreignEmail = 'other_operator@example.test';
+        $otherUser = $insert('users', ['ip_address'=>'127.0.0.1','username'=>$foreignEmail,'email'=>$foreignEmail,
+            'password'=>password_hash(bin2hex(random_bytes(20)),PASSWORD_BCRYPT),'first_name'=>'ForeignSentinel',
+            'last_name'=>'Operator','active'=>1,'created_on'=>time()]);
+        $otherRole = $insert('roles', ['name'=>'ForeignSentinel','slug'=>'perf_other','clinic_id'=>$foreign,
+            'is_active'=>1,'is_system'=>0,'created_by'=>$otherUser]);
+        $insert('clinic_users', ['user_id'=>$otherUser,'clinic_id'=>$foreign,'role_id'=>$otherRole,'status'=>'active']);
+        // The baseline may predate this optional permission. Grant it only to the synthetic operator.
+        $activity = ['module' => 'activity_log', 'action' => 'view'];
+        $activityId = $db->table('permissions')->where($activity)->get()->getRow('id');
+        $permissions[] = $activityId ?: $insert('permissions', $activity + ['name' => 'View synthetic activity']);
         $extra = $db->table('permissions')
-            ->whereIn('module', ['dashboard','patients','appointments','examinations','treatments','prescriptions','settings','reports'])
-            ->whereIn('action', ['view','create','calendar'])->get()->getResultArray();
+            ->whereIn('module', ['dashboard','patients','appointments','examinations','treatments','prescriptions','settings','reports','users','finance','inventory'])
+            ->whereIn('action', ['view','create','calendar','roles'])->get()->getResultArray();
         $permissions = array_unique(array_merge($permissions, array_column($extra, 'id')));
     }
     foreach ($permissions as $permission) {

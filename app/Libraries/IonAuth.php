@@ -26,6 +26,8 @@ namespace App\Libraries;
  */
 class IonAuth
 {
+	public $session;
+
 	/**
 	 * Configuration
 	 *
