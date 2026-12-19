@@ -1,0 +1,21 @@
+[data-role-form] { min-width: 0; overflow-wrap: anywhere; }
+[data-role-form] :is(.form-section, .permission-module, .permission-choice > span) { min-width: 0; }
+[data-role-form] .button { max-width: 100%; white-space: normal; text-align: center; }
+.role-permissions [hidden] { display: none !important; }
+.role-permission-tools {
+    display: flex;
+    align-items: end;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-block-start: 12px;
+}
+.role-permission-tools .form-field { flex: 0 1 24rem; }
+.role-permission-tools [role="status"] { flex-basis: 100%; margin: 0; }
+.role-permission-tools [data-permission-retained] { display: block; color: var(--color-ink); }
+.role-permissions [data-category-count] {
+    display: inline-block;
+    font-size: var(--studio-font-16,16px);
+    color: var(--color-ink-muted);
+}
+.role-permissions [data-category-review] { color: var(--color-ink); font-size: var(--studio-font-17,17px); }
+.role-permissions [data-role-error] { color: var(--color-danger); margin-block-end: 12px; }

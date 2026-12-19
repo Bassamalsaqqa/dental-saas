@@ -11,9 +11,37 @@ if (logo) {
     if (logo.complete) showLogo();
 }
 const current = document.querySelector('.settings-navigation [aria-current="page"]');
+const menu = document.getElementById('settings-menu');
+const sections = document.getElementById('settings-sections');
+if (menu && sections) {
+    const mobile = window.matchMedia('(max-width: 850px)');
+    const toggle = open => {
+        sections.hidden = !open;
+        menu.setAttribute('aria-expanded', String(open));
+    };
+    const arrange = () => {
+        const focused = menu === document.activeElement;
+        menu.hidden = !mobile.matches;
+        toggle(!mobile.matches || sections.contains(document.activeElement));
+        if (focused && menu.hidden) current?.focus();
+    };
+    menu.addEventListener('click', () => toggle(sections.hidden));
+    sections.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || menu.hidden) return;
+        event.preventDefault();
+        toggle(false);
+        menu.focus();
+    });
+    mobile.addEventListener('change', arrange);
+    arrange();
+}
 current?.addEventListener('click', event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
+    if (menu && !menu.hidden) {
+        menu.click();
+        menu.focus();
+    }
 });
 function feedback(node,text,error=false){if(!node)return;node.textContent=text;node.classList.toggle('settings-danger',error);}
 function csrf(){return{header:document.querySelector('meta[name=csrf-header]').content,token:document.querySelector('meta[name=csrf-token]').content,name:document.querySelector('meta[name=csrf-name]').content};}

@@ -19,12 +19,13 @@ if($validation instanceof \CodeIgniter\Validation\ValidationInterface)$studioFor
 <?= csrf_field() ?>
 <?php if(!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>"><?php endif; ?>
 <?= view('patient/partials/studio_create_fields',['validation'=>$validation,'studioFormErrors'=>$studioFormErrors,'is_rtl'=>$is_rtl??false]) ?>
-<footer class="form-actions"><a class="button secondary" href="<?= esc(workflow_cancel('patient',$return_to??null)) ?>" data-form-cancel><?= esc(lang('UI.cancel')) ?></a><div>
-<button class="button <?= $bookFirst ? 'secondary' : 'primary' ?>" type="submit" name="post_submit_action" value="save_only"><?= esc(lang('UI.settingsSave')) ?></button>
+<footer class="form-actions task-actions">
+<button class="button <?= $bookFirst ? 'secondary' : 'primary' ?>" type="submit" name="post_submit_action" value="save_only"><?= $studioIcon('check') ?><?= esc(lang('UI.settingsSave')) ?></button>
 <?php if ($canBook): ?>
-<button class="button <?= $bookFirst ? 'primary' : 'secondary' ?>" type="submit" name="post_submit_action" value="save_and_book"><?= esc(lang('UI.patientSaveAndBookAppointment')) ?></button>
+<button class="button <?= $bookFirst ? 'primary' : 'secondary' ?>" type="submit" name="post_submit_action" value="save_and_book"><?= $studioIcon('calendar') ?><?= esc(lang('UI.patientSaveAndBookAppointment')) ?></button>
 <?php endif ?>
-</div></footer>
+<a class="button secondary" href="<?= esc(workflow_cancel('patient',$return_to??null)) ?>" data-form-cancel><?= esc(lang('UI.cancel')) ?></a>
+</footer>
 </form>
 <?php require APPPATH . 'Views/components/form_discard_dialog.php'; ?>
 </div>

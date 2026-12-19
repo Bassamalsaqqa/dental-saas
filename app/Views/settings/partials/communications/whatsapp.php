@@ -108,7 +108,7 @@ $heading = $wa['state'] === 'paused' ? 'paused' : ($wa['inactive'] ? 'disabled' 
     <?php endif ?>
     <?php if ($canSave): ?>
         <?php if ($available): ?>
-            <footer class="settings-save"><button type="submit" class="button primary"><?= esc(lang('Studio.wa_save')) ?></button></footer>
+            <footer class="settings-save form-actions task-actions"><button type="submit" class="button primary"><?= esc(lang('Studio.wa_save')) ?></button></footer>
         <?php endif ?>
         </form>
     <?php endif ?>

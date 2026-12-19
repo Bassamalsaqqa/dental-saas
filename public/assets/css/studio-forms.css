@@ -91,6 +91,38 @@
 
 .form-field input[type=number]{appearance:textfield;-moz-appearance:textfield}.form-field input[type=number]::-webkit-inner-spin-button,.form-field input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 
+/* Keep the same submit buttons in reach on long pages. Give the form the
+   full viewport on short screens and when enlarged labels need to stack. */
+@media screen and (min-height:34em) {
+    form:has(> .task-actions) { container: task-form / inline-size; }
+    @container task-form (min-width:18rem) {
+        form > .task-actions {
+            position:sticky;
+            bottom:max(8px,env(safe-area-inset-bottom));
+            z-index:3;
+            align-self:end;
+            flex-flow:row wrap;
+            justify-content:flex-start;
+            align-items:center;
+            gap:8px;
+            padding:10px;
+            box-shadow:0 2px 14px color-mix(in srgb,var(--color-ink) 12%,transparent);
+        }
+        form > .task-actions .button {
+            flex:0 1 auto;
+            width:auto;
+            min-height:44px;
+            padding:9px 14px;
+            white-space:normal;
+            text-align:center;
+        }
+        .task-actions a:last-child { margin-inline-start:auto; }
+        form:has(> .task-actions) :is(input,select,textarea,button,a,summary) {
+            scroll-margin-block-end:9rem;
+        }
+    }
+}
+
 #treatment-form .context-intent { border:0; padding:0; min-width:0; }
 #treatment-form .context-intent legend { font-size:var(--studio-font-20,20px); font-weight:700; }
 #treatment-form .context-intent-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap:10px; margin-top:12px; }

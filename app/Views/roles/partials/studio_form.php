@@ -5,12 +5,12 @@
 <input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>">
 <?php endif; ?>
 <?= view('roles/partials/studio_form_fields', $this->getData()) ?>
-<footer class="form-actions">
-<a class="button secondary" href="<?= esc(workflow_back($rolesRoute,$return_to)) ?>">
-<?= esc(lang('UserRole.cancel')) ?>
-</a>
+<footer class="form-actions task-actions">
 <button type="submit" class="button primary">
 <?= esc(($roleEditing?lang('Studio.saveRole'):lang('UserRole.createRole'))) ?>
 </button>
+<a class="button secondary" href="<?= esc(workflow_back($rolesRoute,$return_to)) ?>">
+<?= esc(lang('UserRole.cancel')) ?>
+</a>
 </footer>
 </form>

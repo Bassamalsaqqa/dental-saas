@@ -8,7 +8,10 @@
 <form class="studio-form" action="<?= base_url($editing?$target.'/update':'inventory/store') ?>" method="post" data-unsaved-form>
 <?= csrf_field() ?><?php if(!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>"><?php endif; ?>
 <?= view('inventory/partials/studio_item_fields',['editing'=>$editing,'item'=>$item??[],'categories'=>$categories??[],'supplier_directory'=>$supplier_directory??[],'preferred_supplier_link'=>$preferred_supplier_link??[],'currencies'=>$currencies??['ILS']]) ?>
-<footer class="form-actions"><a class="button secondary" href="<?= esc($back,'attr') ?>" data-form-cancel><?= esc(lang('UI.cancel')) ?></a><button class="button primary" type="submit"><?= esc(lang($editing?'Inventory.updateItem':'Inventory.addItem')) ?></button></footer></form>
+<footer class="form-actions task-actions">
+<button class="button primary" type="submit"><?= esc(lang($editing?'Inventory.updateItem':'Inventory.addItem')) ?></button>
+<a class="button secondary" href="<?= esc($back,'attr') ?>" data-form-cancel><?= esc(lang('UI.cancel')) ?></a>
+</footer></form>
 <?php require APPPATH . 'Views/components/form_discard_dialog.php'; ?>
 <?= view('inventory/partials/studio_supplier_dialog') ?>
 <?= $this->endSection() ?>

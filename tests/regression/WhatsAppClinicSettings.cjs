@@ -71,6 +71,11 @@ async function openClinic(browser, locale, width, role, evidence, scenario, cont
 async function settingsReflow(browser, locale, workspace) {
     const {page, errors} = await openClinic(browser, locale, 320, 'editor', 'delivered', 'setup', '', workspace);
     const links = page.locator('.settings-navigation a');
+    const menu = page.locator('#settings-menu');
+    assert.ok(await menu.isVisible());
+    assert.equal(await menu.getAttribute('aria-expanded'), 'false');
+    assert.ok(await links.first().isHidden());
+    assert.ok(await page.locator('#wa-status').evaluate(el => el.getBoundingClientRect().bottom < innerHeight));
     if (workspace) {
         assert.ok(await page.locator('body.studio main.canvas .settings-content').isVisible());
         assert.equal(await page.locator('.settings-content [role=switch]').count(), 0);
@@ -83,6 +88,9 @@ async function settingsReflow(browser, locale, workspace) {
 
     for (const width of [1280,820,390,320]) {
         await page.setViewportSize({width, height:800});
+        await page.waitForFunction(() => document.getElementById('settings-menu').hidden === (innerWidth > 850));
+        if (await links.first().isHidden()) await menu.press('Enter');
+        assert.ok(await links.first().isVisible());
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         assert.equal(overflow, 0, `${locale} ${width}px at 200% text overflowed by ${overflow}px`);
         const labels = page.locator('.record-heading :is(h1,p,dt,dd), .settings-navigation a span');
@@ -96,7 +104,7 @@ async function settingsReflow(browser, locale, workspace) {
         assert.deepEqual(clipped, [], `${locale} ${width}px clipped labels`);
     }
 
-    // A signed-in page has the Studio toolbar before the settings navigation.
+    await menu.focus();
     for (const [index, link] of (await links.all()).entries()) {
         const steps = workspace && index === 0 ? 35 : 1;
         for (let i = 0; i < steps; i++) {
@@ -112,6 +120,12 @@ async function settingsReflow(browser, locale, workspace) {
                 && rect.top >= ring && rect.bottom <= innerHeight - ring;
         }), await link.innerText());
     }
+    await page.keyboard.press('Escape');
+    assert.ok(await menu.evaluate(el => el.matches(':focus') && el.getAttribute('aria-expanded') === 'false'));
+    await menu.press('Space');
+    await links.and(page.locator('[aria-current=page]')).press('Enter');
+    assert.ok(await links.first().isHidden());
+    assert.ok(await menu.evaluate(el => el.matches(':focus')));
     assert.deepEqual(errors, []);
     await page.close();
     console.log(locale, 'Settings labels and keyboard at 200% text passed');
@@ -211,6 +225,7 @@ async function pause(browser, locale, width) {
     assert.ok(await page.locator('[data-wa-saved]').isVisible());
     assert.equal(await page.evaluate(() => window.submission), undefined);
     const opener = page.locator('.settings-navigation a').first();
+    if (await opener.isHidden()) await page.locator('#settings-menu').press('Enter');
     await opener.click();
     await page.locator('#settings-discard[open]').evaluate(dialog => {
         dialog.addEventListener('close', () => { window.discardClosed = true; }, {once:true});

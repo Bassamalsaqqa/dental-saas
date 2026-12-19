@@ -152,13 +152,18 @@ async function enlargedRegistration(page,locale,action,back) {
     await page.keyboard.press('Shift+Tab');
     await focused('#optionalEnabled');
     await page.keyboard.press('Enter');
-    await tabTo('[data-form-cancel]');
+    await tabTo('[value=save_only]');
+    await page.keyboard.press('Tab');
+    await focused('[value=save_and_book]');
+    await page.keyboard.press('Tab');
+    await focused('[data-form-cancel]');
     await page.keyboard.press('Enter');
     await tabTo('[data-discard-stay]');
     await tabTo('[data-discard-confirm]');
     await dismiss('[data-form-cancel]');
-    await tabTo('[value=save_only]');
-    if (action === 'save_and_book') await tabTo('[value=save_and_book]');
+    await page.keyboard.press('Shift+Tab');
+    if (action === 'save_only') await page.keyboard.press('Shift+Tab');
+    await focused('[value=' + action + ']');
     const [result] = await Promise.all([page.waitForResponse(origin+'/patient/store'),page.keyboard.press('Enter')]);
     const data = new URLSearchParams(result.request().postData());
     assert.deepEqual(data.getAll('post_submit_action'),[action]);
@@ -559,6 +564,15 @@ async function check(browser,locale,width) {
             await enlargedRegistration(page,locale,action,back);
         }
     }
+    html=visit(locale,'treatment-reopen');
+    await page.goto(origin+'/?status=active&retry='+('a'.repeat(32)));
+    await focus('[data-native-errors]');
+    await page.keyboard.press('Escape');
+    html='<main>Registry</main>';
+    await Promise.all([
+        page.waitForURL(origin+'/?status=active'),
+        page.locator('[data-native-confirm-discard]:visible').click()
+    ]);
     await load(visit(locale,'treatment-reopen'));
     await focus('[data-native-errors]');
     const originalPatient=await page.inputValue('#patientSelect');
