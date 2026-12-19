@@ -31,7 +31,7 @@ namespace App\Controllers {
     }
 }
 namespace App\Services {
-    class ClinicService {}
+    class ClinicService { public function clearContext(): void {} }
     class ControlPlaneAuditService
     {
         public function logEvent($event, $data): void { session()->audit[] = $event; }
@@ -140,7 +140,7 @@ namespace {
         public string $location = '';
         public array $audit = [];
         public bool $rotated = false;
-        public function regenerate(): void { $this->rotated = true; }
+        public function regenerate(bool $destroy = false): void { $this->rotated = $destroy; }
         public function set($key, $value): void {
             check($key === 'global_mode', 'mode key');
             $this->mode = $value;
@@ -156,7 +156,7 @@ namespace {
         public function getPath(): string { return 'controlplane/activity-log/export'; }
         public function hasHeader($key): bool { return false; }
         public function destroy(): void { $this->destroyed = true; }
-        public function remove($keys): void { $this->tenant = array_diff($this->tenant, $keys); }
+        public function remove($keys): void { $this->tenant = array_diff($this->tenant, (array) $keys); }
         public function isSuperAdmin($id): bool { return $id === 7 && $this->admin; }
         public function to($url): self { $this->location = $url; return $this; }
         public function setHeader($key, $value): self { $this->headers[$key] = $value; return $this; }
@@ -227,6 +227,10 @@ namespace {
             && $request->mode === true && $request->rotated && !$request->tenant
             && $request->audit === ['surface_get', 'global_enter'], 'explicit entry');
         check(gate($request) === null && $entry->index()->location === '/controlplane/dashboard', 'valid global mode');
+        $request->rotated = false;
+        check((new App\Controllers\ControlPlane())->exit()->location === '/clinic/select'
+            && $request->mode === false && $request->rotated
+            && end($request->audit) === 'global_exit', 'exit retires prior session');
     }
     gate(new Exchange(loggedIn:false));
     check($entry->index()->location === '/auth/login', 'anonymous entry');

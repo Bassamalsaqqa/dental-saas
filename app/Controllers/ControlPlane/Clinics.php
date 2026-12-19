@@ -252,7 +252,7 @@ class Clinics extends BaseController
             'is_impersonating' => true,
         ]);
         session()->remove('active_clinic_role_id');
-        session()->regenerate();
+        session()->regenerate(true);
 
         $this->auditService->logEvent('clinic_impersonate', [
             'route' => '/controlplane/impersonate',

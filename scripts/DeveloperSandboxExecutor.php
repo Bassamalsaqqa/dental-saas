@@ -2460,7 +2460,7 @@ class DeveloperSandboxExecutor
     {
         return [
             'tenants' => [
-                ['id' => 1, 'name' => 'Alpha Dental Practice', 'slug' => 'alpha-dental', 'status' => 'active'],
+                ['id' => 1, 'name' => 'Default Clinic', 'slug' => 'default', 'status' => 'active'],
                 ['id' => 2, 'name' => 'Beta Dental Clinic', 'slug' => 'beta-dental', 'status' => 'active'],
             ],
             'plan' => [

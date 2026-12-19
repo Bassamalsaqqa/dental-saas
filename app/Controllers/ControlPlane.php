@@ -58,7 +58,7 @@ class ControlPlane extends BaseController
         ]);
 
         // Regenerate Session ID for security
-        session()->regenerate();
+        session()->regenerate(true);
 
         $this->auditService->logEvent('global_enter', [
             'route' => '/controlplane/enter'
@@ -102,7 +102,7 @@ class ControlPlane extends BaseController
         ]);
         
         // Regenerate Session ID
-        session()->regenerate();
+        session()->regenerate(true);
 
         $this->auditService->logEvent('global_exit', [
             'route' => '/controlplane/exit'
@@ -139,7 +139,7 @@ class ControlPlane extends BaseController
             'impersonated_clinic_id',
             'is_impersonating',
         ]);
-        session()->regenerate();
+        session()->regenerate(true);
 
         $this->auditService->logEvent('impersonation_end', [
             'route' => '/controlplane/impersonation/exit'

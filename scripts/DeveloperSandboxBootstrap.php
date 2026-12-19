@@ -205,7 +205,7 @@ $bootstrapPlan = [
         'stage_5_synthetic_tenants_and_plans' => [
             'description' => 'Seed 2 customer-free synthetic clinics and baseline plan FIRST so clinic foreign key dependencies exist before clinic settings',
             'clinics' => [
-                ['id' => 1, 'name' => 'Alpha Dental Practice', 'slug' => 'alpha-dental', 'status' => 'active'],
+                ['id' => 1, 'name' => 'Default Clinic', 'slug' => 'default', 'status' => 'active'],
                 ['id' => 2, 'name' => 'Beta Dental Clinic', 'slug' => 'beta-dental', 'status' => 'active'],
             ],
             'plan' => [
