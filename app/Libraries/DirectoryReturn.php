@@ -13,9 +13,11 @@ final class DirectoryReturn
             'appointment', 'appointments' => ['search', 'view', 'date', 'status', 'page'],
             'prescriptions' => ['search', 'size', 'page'],
             'inventory' => ['search', 'size', 'page', 'sort'],
+            'inventory/expired' => ['scope', 'search', 'size', 'page'],
             default => [],
         };
-        if (!$keys || !in_array($path, $allowed, true)) {
+        $section = $path === 'inventory/expired' ? 'inventory' : $path;
+        if (!$keys || !in_array($section, $allowed, true)) {
             return null;
         }
         if ($query === '') {
@@ -32,10 +34,15 @@ final class DirectoryReturn
             if ($key === 'lang' && !in_array($value, ['en', 'ar'], true)) {
                 return null;
             }
+            if ($key === 'scope' && !in_array($value, ['expired', 'review', 'history'], true)) {
+                return null;
+            }
             // Only search accepts apostrophes, Arabic commas and embedded single slashes.
-            $pattern = $key === 'search'
-                ? '~^(?!/)(?!.*//)[\p{L}\p{M}\p{N} ._@%+\x27’،/\-]*$~uD'
-                : '~^[\p{L}\p{M}\p{N} ._@%+\-]*$~uD';
+            $pattern = match (true) {
+                $key !== 'search' => '~^[\p{L}\p{M}\p{N} ._@%+\-]*$~uD',
+                $path === 'inventory/expired' => '~^(?!/)(?!.*//)[\p{L}\p{M}\p{N}\p{Sc} (),·._@%+\x27’،/\-]*$~uD',
+                default => '~^(?!/)(?!.*//)[\p{L}\p{M}\p{N} ._@%+\x27’،/\-]*$~uD',
+            };
             if (!preg_match($pattern, $value)
                 || preg_match('/%[a-f0-9]{2}/i', $value)) {
                 return null;

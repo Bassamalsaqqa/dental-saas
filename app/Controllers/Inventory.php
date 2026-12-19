@@ -352,9 +352,11 @@ class Inventory extends BaseController
             // Do not combine the old item total with balances read after a concurrent stock change.
             $batches = null;
         }
+        $today = $this->clinicToday();
         $data = [
             'received_stock' => $receipt,
-            'clinicToday' => $this->clinicToday(),
+            'clinicToday' => $today,
+            'expiryAlerts' => $batches === null ? [] : InventoryBatchModel::expiryAlerts($item + ($batches[0] ?? []), $today),
             'receipt_bills' => $receiptBills,
             'title' => 'Item Details',
             'item' => $item,
@@ -587,10 +589,28 @@ class Inventory extends BaseController
         }
 
         $today = $this->clinicToday();
-        $data = [
-            'title' => 'Expired Items',
+        $titles = ['expired'=>'expiredItems', 'review'=>'expiryReview', 'history'=>'expiryHistory'];
+        $scope = $this->request->getGet('scope');
+        if (!is_string($scope) || !isset($titles[$scope])) {
+            $scope = 'expired';
+        }
+        $search = $this->request->getGet('search');
+        $search = is_string($search) ? trim($search) : '';
+        $size = filter_var($this->request->getGet('size'), FILTER_VALIDATE_INT);
+        $size = in_array($size, [10, 25, 50, 100], true) ? $size : 100;
+        $page = max(1, filter_var($this->request->getGet('page'), FILTER_VALIDATE_INT));
+        $items = $this->batchModel->expiryReview((int) $clinicId, $today, false, $scope, $page, $size, $search);
+        $total = (int) ($items[0]['item_count'] ?? 0);
+        $pages = max(1, (int) ceil($total / $size));
+        $page = min($page, $pages);
+        if ($scope !== 'history') {
+            foreach ($items as $key=>$item) {
+                $items[$key]['alerts'] = InventoryBatchModel::expiryAlerts($item, $today);
+            }
+        }
+        $data = compact('items', 'scope', 'titles', 'search', 'size', 'page', 'pages', 'total') + [
+            'title' => lang('Inventory.'.$titles[$scope]),
             'clinicToday' => $today,
-            'items' => $this->batchModel->expiryReview((int) $clinicId, $today),
         ];
 
         return $this->view('inventory/expired', $data);
@@ -603,19 +623,18 @@ class Inventory extends BaseController
             return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
         }
 
-        $totalValueData = $this->inventoryModel->select('SUM(quantity * unit_price) as total_value')
-            ->where('clinic_id', $clinicId)
-            ->where('status', 'active')
-            ->first();
-        $totalValue = $totalValueData['total_value'] ?? 0;
-
-        $stats = [
-            'total_items' => $this->inventoryModel->where('clinic_id', $clinicId)->countAllResults(),
-            'active_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('status', 'active')->countAllResults(),
-            'low_stock_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('quantity <= min_quantity', null, false)->where('status', 'active')->countAllResults(),
-            'out_of_stock_items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('quantity', 0)->where('status', 'active')->countAllResults(),
-            'total_value' => $totalValue,
-        ] + $this->batchModel->expiryReview((int) $clinicId, $this->clinicToday(), true);
+        $stats = $this->inventoryModel->select("
+            COUNT(*) AS total_items,
+            COUNT(CASE WHEN status = 'active' THEN 1 END) AS active_items,
+            COUNT(CASE WHEN status = 'active' AND quantity <= min_quantity THEN 1 END) AS low_stock_items,
+            COUNT(CASE WHEN status = 'active' AND quantity = 0 THEN 1 END) AS out_of_stock_items,
+            SUM(CASE WHEN status = 'active' THEN quantity * unit_price END) AS total_value", false)
+            ->where('clinic_id', $clinicId)->first();
+        $stats['total_value'] ??= 0;
+        foreach (['total_items', 'active_items', 'low_stock_items', 'out_of_stock_items'] as $count) {
+            $stats[$count] = (int) $stats[$count];
+        }
+        $stats += $this->batchModel->expiryReview((int) $clinicId, $this->clinicToday(), true);
 
         return $this->response->setJSON($stats);
     }
@@ -1319,12 +1338,15 @@ class Inventory extends BaseController
                 ]);
             }
             
-            // Get filtered count
-            $filteredRecords = $this->inventoryModel->countInventoryByClinic($clinicId, $searchValue);
+            $filteredRecords = $searchValue === '' ? $totalRecords : $this->inventoryModel->countInventoryByClinic($clinicId, $searchValue);
+            // Studio builds authorized row actions locally. Keep legacy table HTML for other consumers.
+            $studio = ($this->request->getPost('presentation') ?? $this->request->getGet('presentation')) === 'studio';
             
             // Get data with ordering and pagination
             $items = $this->inventoryModel->getInventoryByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir);
             $batchDates = $this->batchModel->expiryByItem((int) $clinicId, array_column($items, 'id'));
+            $today = $this->clinicToday();
+            $expiryAlerts = [];
             
             // Format data for DataTables (array format)
             $data = [];
@@ -1333,8 +1355,13 @@ class Inventory extends BaseController
                 $id = $item['id'];
                 if (isset($batchDates[$id]) && (int) $batchDates[$id]['recorded_qty'] !== (int) $item['quantity']) {
                     $batchDates[$id] = ['stock_changed' => true];
+                } else {
+                    $alerts = InventoryBatchModel::expiryAlerts($item + ($batchDates[$id] ?? []), $today);
+                    if ($alerts) {
+                        $expiryAlerts[$id] = $alerts;
+                    }
                 }
-                unset($batchDates[$id]['recorded_qty']);
+                unset($batchDates[$id]['recorded_qty'], $batchDates[$id]['dated_qty'], $batchDates[$id]['depleted_expiry']);
 
                 // Simple currency formatting without helper function
                 $unitPrice = '$' . number_format($item['unit_price'] ?? 0, 2);
@@ -1358,15 +1385,16 @@ class Inventory extends BaseController
                     $unitPrice, // Unit Price
                     $item['supplier'] ?? '', // Supplier
                     $expiryDate, // Expiry Date
-                    $this->getStatusBadge($item['status'] ?? 'active'), // Status
-                    $this->getActionButtons($item['id']) // Actions
+                    $this->getStatusBadge($item['status'] ?? '', $studio),
+                    $studio ? '' : $this->getActionButtons($item['id'])
                 ];
             }
             
             return $this->response->setJSON([
                 'draw' => $draw,
-                'clinic_today' => $this->clinicToday(),
+                'clinic_today' => $today,
                 'batch_dates' => $batchDates,
+                'expiry_alerts' => $expiryAlerts,
                 'recordsTotal' => $totalRecords,
                 'recordsFiltered' => $filteredRecords,
                 'data' => $data
@@ -1625,14 +1653,18 @@ class Inventory extends BaseController
         }
     }
 
-    private function getStatusBadge($status)
+    private function getStatusBadge($status, bool $plain = false): string
     {
-        $badges = [
-            'active' => '<span class="px-2 py-1 text-xs font-semibold rounded-full bg-green-100 text-green-800">' . esc(lang('Inventory.statusActive')) . '</span>',
-            'inactive' => '<span class="px-2 py-1 text-xs font-semibold rounded-full bg-gray-100 text-gray-800">' . esc(lang('Inventory.statusInactive')) . '</span>',
-            'expired' => '<span class="px-2 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-800">' . esc(lang('Inventory.expiredLabel')) . '</span>',
-        ];
-        return $badges[$status] ?? '<span class="px-2 py-1 text-xs font-semibold rounded-full bg-gray-100 text-gray-800">' . esc(lang('Inventory.unknown')) . '</span>';
+        [$label, $color] = match ($status) {
+            'active' => ['statusActive', 'green'],
+            'inactive' => ['statusInactive', 'gray'],
+            'discontinued' => ['statusDiscontinued', 'gray'],
+            'expired' => ['expiredLabel', 'red'],
+            default => ['unknown', 'gray'],
+        };
+        $text = esc(lang('Inventory.' . $label));
+        return $plain ? $text : '<span class="px-2 py-1 text-xs font-semibold rounded-full bg-' . $color
+            . '-100 text-' . $color . '-800">' . $text . '</span>';
     }
 
     private function getActionButtons($id)

@@ -147,8 +147,8 @@ def workspace(work, env):
 
 traces = {'--trace-role': 'assign admin role disabled', '--trace-grant': 'assign grant'}
 trace = traces.get(sys.argv[1]) if len(sys.argv) == 2 else None
-if not trace and sys.argv[1:] not in ([], ['--routes'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--clinical-files'], ['--clinical-browser']):
-    raise SystemExit('Usage: run.py [--routes|--booking-race|--history|--workspace|--workflows|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
+if not trace and sys.argv[1:] not in ([], ['--routes'], ['--inventory-benchmark'], ['--inventory-baseline'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--routes|--inventory-benchmark|--inventory-baseline|--booking-race|--history|--workspace|--workflows|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
@@ -189,6 +189,18 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         env['ADMIN_WAIT_TRACE'] = '1'
         command[command.index('--filter') + 1] = f'/::testAdministratorContention with data set "{trace}"$/'
         command.insert(2, '--fail-on-empty-test-suite')
+    elif sys.argv[1:] in (['--inventory-benchmark'], ['--inventory-baseline']):
+        env['INVENTORY_BENCHMARK'] = 'current'
+        if sys.argv[1] == '--inventory-baseline':
+            ref = 'a58e321e0d5a011902374950da8d48db789fcd24'
+            env['INVENTORY_BENCHMARK'] = ref[:8]
+            for path in ('app/Models/InventoryBatchModel.php', 'app/Controllers/Inventory.php'):
+                with (work/'runtime'/Path(path).name).open('xb') as output:
+                    subprocess.run(['git', 'show', f'{ref}:{path}'], cwd=isolate.repo,
+                                   stdout=output, timeout=10, check=True)
+        command[1] = 'scripts/safe_test_runner.php'
+        command = command[:command.index('--filter')] + [
+            '--fail-on-empty-test-suite', here/'InventoryBenchmark.php']
     elif sys.argv[1:] == ['--booking-race']:
         command[1] = 'scripts/safe_test_runner.php'
         command = command[:command.index('--filter')] + [
@@ -276,9 +288,16 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                 else:
                     suite.wait(timeout=5)
                     raise RuntimeError('Administrator worker group did not exit cleanly')
+    if 'INVENTORY_BENCHMARK' in env:
+        measured = json.loads((work/'runtime/inventory-benchmark.json').read_text())
+        assert [m['route'] for m in measured] == ['getInventoryData', 'getInventoryStats']
+        assert all(m['build'] == env['INVENTORY_BENCHMARK'] and m['warm'] == 30 for m in measured)
     isolate.identity(isolate.db_port)
     isolate.checkpoint()
 assert not work.exists() and not isolate.listeners(3307) and not isolate.listeners(57591)
+if 'INVENTORY_BENCHMARK' in env:
+    for record in measured:
+        print(json.dumps(record))
 if sys.argv[1:] == ['--workspace'] and screens:
     # Process only in memory, after retiring the HTTP and SQL fixture.
     subprocess.run(['node', here/'WorkspaceReflow.cjs'], input=json.dumps(screens),

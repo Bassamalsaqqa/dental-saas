@@ -126,18 +126,21 @@ expectBatch((int)$rows(5)[0]['balance_qty'] === 2 && (int)$stored(16)['remaining
     'Sole historic lot can be reconciled without replacing the receipt');
 
 $counts = fn(string $day) => $batches->expiryReview(1, $day, true);
+$queue = fn(string $day, string $scope) => array_map('intval',
+    array_column($batches->expiryReview(1, $day, false, $scope), 'id'));
 expectBatch($counts('2030-01-07') === ['expired_items'=>0,'batch_review_items'=>1], 'Date equal to clinic day');
 expectBatch($counts('2030-01-08') === ['expired_items'=>1,'batch_review_items'=>1], 'Clinic midnight');
 expectBatch($counts('2030-01-09') === ['expired_items'=>2,'batch_review_items'=>1], 'Legacy balance has expiry');
 $dates = $batches->expiryByItem(1, [1,2,3,4]);
-expectBatch(count($dates) === 2 && $dates[1]['batch_expiry'] === '2030-01-07'
+expectBatch(count($dates) === 3 && $dates[1]['batch_expiry'] === '2030-01-07'
+    && (int)$dates[4]['dated_qty'] === 0
     && $dates[2]['review_expiry'] === '2030-01-05' && $dates[2]['batch_expiry'] === null, 'Catalogue scope and state');
 expectBatch($batches->getByInventory(1, 3) === [], 'Foreign detail concealed');
 $db->query("UPDATE inventory SET expiry_date='2030-01-01' WHERE id=1");
 $db->query("UPDATE inventory SET status='inactive' WHERE id=2");
 expectBatch($counts('2030-01-08') === ['expired_items'=>1,'batch_review_items'=>0], 'Item and lot counted once, active only');
-expectBatch(array_map('intval',array_column($batches->expiryReview(1, '2030-01-08'),'id')) === [1,2],
-    'Queue retains inactive and pending review without duplicates');
+expectBatch($queue('2030-01-08', 'expired') === [1] && $queue('2030-01-08', 'review') === []
+    && $queue('2030-01-08', 'history') === [1,2], 'Inactive review belongs only to history');
 $db->query("UPDATE inventory SET expiry_date=NULL, status='active' WHERE id IN (1,2)");
 $stock->adjust(1, 1, 2, 'add', 'Count', 7);
 expectBatch($latest()['batch_id'] === null && (int)$rows(1)[0]['unallocated_qty'] === 2
@@ -150,6 +153,8 @@ expectBatch((int)$rows(2)[0]['unallocated_qty'] === 8 && array_column($rows(2),'
 $stock->adjust(1, 2, 8, 'subtract', 'Count', 7);
 expectBatch((int)$stored(12)['remaining_qty'] === 0 && (int)$stored(13)['remaining_qty'] === 0
     && $latest()['batch_id'] === null, 'Zero stock exhausts every lot without splitting the ledger entry');
+expectBatch($queue('2030-01-07', 'review') === [] && $queue('2030-01-07', 'history') === [2],
+    'An exhausted batch with no item date remains in history');
 $stock->adjust(1, 2, 2, 'add', 'Count', 7);
 expectBatch((int)$rows(2)[0]['unallocated_qty'] === 2 && !isset($batches->expiryByItem(1, [2])[2]['review_expiry']),
     'Replenishment does not resurrect depleted stock');
@@ -224,4 +229,39 @@ $db->query('UPDATE inventory SET quantity=5 WHERE id=8');
 $restock = array_column($rows(8), 'balance_qty', 'id');
 expectBatch($restock[23] === 0 && $restock[25] === 5 && $batches->expiryByItem(1, [8])[8]['review_expiry'] === null,
     'Restocking after depletion must not revive a review of the exhausted lot');
+
+// One old item date, with and without reliable dated stock. Use a day before all lot dates.
+$day = '2028-04-01';
+$db->query("INSERT INTO inventory (id,clinic_id,quantity,status,expiry_date) VALUES
+    (10,1,0,'active','2028-02-01'),(11,1,2,'inactive','2028-02-01'),(12,2,3,'active','2028-02-01'),
+    (13,1,1,'active','2028-02-01'),(14,1,2,'active','2028-04-01')");
+$db->query("UPDATE inventory SET expiry_date='2028-02-01' WHERE id IN (1,4,8)");
+expectBatch($counts($day) === ['expired_items'=>1,'batch_review_items'=>2]
+    && $queue($day, 'expired') === [13] && $queue($day, 'review') === [1,4],
+    'Only positive active unbatched stock is confirmed by the item date. Partial or uncertain coverage needs review');
+expectBatch($queue($day, 'history') === [1,4,8,13,10,11],
+    'Past dates remain visible, including replacement lots, zero stock and inactive items, active stock first');
+$db->query("UPDATE inventory SET status='active' WHERE id=11");
+expectBatch($counts($day) === ['expired_items'=>2,'batch_review_items'=>2]
+    && $queue($day, 'expired') === [11,13], 'Reactivation restores the warning without a date edit');
+expectBatch($db->table('inventory')->where('id',8)->get()->getRow('expiry_date') === '2028-02-01'
+    && $stored(23)['remaining_qty'] === 100 && $stored(25)['remaining_qty'] === 5, 'History remains untouched');
+
+// An item may have both a known expired lot and an unresolved earlier one.
+// Each count must match its own links and tags, even when the two sets overlap.
+$items = $db->table('inventory')->where('clinic_id', 1)->orderBy('id')->get()->getResultArray();
+$dates = $batches->expiryByItem(1, array_column($items, 'id'));
+foreach ([$day, '2030-01-07', '2030-02-02'] as $date) {
+    $expired = $review = [];
+    foreach ($items as $item) {
+        $id = (int) $item['id'];
+        $tags = InventoryBatchModel::expiryAlerts($item + ($dates[$id] ?? []), $date);
+        if (array_intersect($tags, ['expiredLabel','batchExpired'])) $expired[] = $id;
+        if (array_intersect($tags, ['itemExpiryReview','batchReview'])) $review[] = $id;
+    }
+    expectBatch($queue($date, 'expired') === $expired && $queue($date, 'review') === $review
+        && $counts($date) === ['expired_items'=>count($expired),'batch_review_items'=>count($review)],
+        "Counts, click-through lists and tags must agree on $date");
+}
+expectBatch(in_array(1, $expired, true) && in_array(1, $review, true), 'Known and uncertain lots stay distinct');
 echo "Inventory batch balances passed\n";

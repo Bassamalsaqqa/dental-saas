@@ -37,10 +37,11 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $this->db->table('role_permissions')->insert(['role_id'=>$this->role, 'permission_id'=>$permission, 'granted'=>1]);
         $this->setting('timezone', 'Asia/Tokyo');
         $ids = [];
-        foreach (['Inactive'=>'2030-01-01', 'Yesterday'=>'2030-01-06', 'Today'=>'2030-01-07', 'Unknown'=>null, 'ForeignSentinel'=>'2030-01-01'] as $name=>$expiry) {
+        foreach (['Inactive'=>'2030-01-01', 'Empty'=>'2030-01-01', 'Yesterday'=>'2030-01-06', 'Today'=>'2030-01-07', 'Unknown'=>null, 'ForeignSentinel'=>'2030-01-01'] as $name=>$expiry) {
             $this->db->table('inventory')->insert([
                 'clinic_id'=>$name === 'ForeignSentinel' ? $this->otherClinic : $this->clinic,
-                'item_name'=>'Expiry' . $name, 'category'=>'supplies', 'quantity'=>1, 'expiry_date'=>$expiry, 'status'=>$name === 'Inactive' ? 'inactive' : 'active',
+                'item_name'=>'Expiry' . $name, 'category'=>'supplies', 'quantity'=>$name === 'Empty' ? 0 : 1,
+                'expiry_date'=>$expiry, 'status'=>$name === 'Inactive' ? 'inactive' : 'active',
             ]);
             $ids[$name] = $this->db->insertID();
         }
@@ -55,12 +56,21 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
             $list = $this->get('/inventory/expired');
             $list->assertStatus(200);
             $list->assertSee('ExpiryYesterday');
-            $list->assertSee('ExpiryInactive'); // The list includes inactive records. Stats count active items only.
+            $list->assertDontSee('ExpiryInactive');
+            $list->assertDontSee('ExpiryEmpty');
+            $history = $this->get('/inventory/expired?scope=history');
+            $history->assertSee('ExpiryInactive');
+            $history->assertSee('ExpiryEmpty');
+            $history->assertDontSee('ForeignSentinel');
             $catalogue = $this->get('/inventory/getInventoryData');
             $catalogue->assertStatus(200);
             $data = json_decode($catalogue->getJSON(), true, 512, JSON_THROW_ON_ERROR);
             self::assertSame($count === 1 ? '2030-01-07' : '2030-01-08', $data['clinic_today']);
             self::assertContains('ExpiryToday', array_column($data['data'], 1));
+            self::assertCount($count, $data['expiry_alerts']);
+            self::assertArrayNotHasKey($ids['Empty'], $data['expiry_alerts']);
+            self::assertArrayNotHasKey($ids['Inactive'], $data['expiry_alerts']);
+            $this->get('/inventory/' . $ids['Empty'])->assertDontSee('record-expired-notice');
             $list->assertDontSee('ExpiryUnknown');
             $list->assertDontSee('ForeignSentinel');
             $detail = $this->get('/inventory/' . $ids['Today']);
@@ -73,6 +83,10 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
                 $detail->assertSee('record-expired-notice');
             }
         }
+        $this->db->table('inventory')->where(['id'=>$ids['Inactive'], 'clinic_id'=>$this->clinic])->update(['status'=>'active']);
+        $this->get('/inventory/expired')->assertSee('ExpiryInactive');
+        $stats = json_decode($this->get('/inventory/stats')->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame([3, 0], [$stats['expired_items'], $stats['batch_review_items']]);
     }
 
     public function testReceiptsConsumptionAndMixedBatchReview(): void
@@ -85,10 +99,10 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Batch fixture',
             'category'=>'supplies', 'quantity'=>0, 'unit_price'=>0, 'status'=>'active']);
         $item = (int) $this->db->insertID();
-        $receive = function (string $lot) use ($item): int {
+        $receive = function (string $lot, string $expiry = '2020-01-01') use ($item): int {
             $this->login();
             try {
-                $response = $this->withBody(json_encode(['quantity'=>4, 'lot_number'=>$lot, 'batch_expiry_date'=>'2020-01-01']))
+                $response = $this->withBody(json_encode(['quantity'=>4, 'lot_number'=>$lot, 'batch_expiry_date'=>$expiry]))
                     ->withHeaders(['X-Requested-With'=>'XMLHttpRequest', 'X-CSRF-TOKEN'=>service('security')->getHash()])
                     ->post("/inventory/$item/receive");
                 $response->assertOK();
@@ -123,9 +137,29 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $this->get("/inventory/$item")->assertSee('غير معروفة');
         $stats = json_decode($this->get('/inventory/stats')->getJSON(), true, 512, JSON_THROW_ON_ERROR);
         self::assertSame([0, 1], [$stats['expired_items'], $stats['batch_review_items']]);
+        $this->get('/inventory/expired')->assertDontSee('Batch fixture');
+        $this->get('/inventory/expired?scope=review')->assertSee('Batch fixture');
         self::assertSame(0, $stock->adjust($this->clinic, $item, 4, 'subtract', 'Count', $this->actor));
         self::assertSame([0, 0], array_map('intval', array_column($rows(), 'remaining_qty')));
         $this->get('/inventory/expired')->assertDontSee('Batch fixture');
+        $this->get('/inventory/expired?scope=review')->assertDontSee('Batch fixture');
+        $this->get('/inventory/expired?scope=history')->assertSee('Batch fixture');
+
+        $key = ['id'=>$item, 'clinic_id'=>$this->clinic];
+        $this->db->table('inventory')->where($key)->update(['expiry_date'=>'2020-01-01']);
+        $receive('Replacement', '2099-01-01');
+        $this->get('/inventory/expired')->assertDontSee('Batch fixture');
+        $this->get('/inventory/expired?scope=review')->assertDontSee('Batch fixture');
+        $this->get('/inventory/expired?scope=history')->assertSee('Batch fixture');
+        $this->get("/inventory/$item")->assertDontSee('record-expired-notice');
+        $stats = json_decode($this->get('/inventory/stats')->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame([0, 0], [$stats['expired_items'], $stats['batch_review_items']]);
+        self::assertSame('2020-01-01', $this->db->table('inventory')->where($key)->get()->getRow('expiry_date'));
+        self::assertSame([4, 0, 0], array_map('intval', array_column($rows(), 'remaining_qty')));
+        self::assertSame(5, $stock->adjust($this->clinic, $item, 1, 'add', 'Loose', $this->actor));
+        $this->get('/inventory/expired?scope=review')->assertSee('Batch fixture');
+        $stats = json_decode($this->get('/inventory/stats')->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame([0, 1], [$stats['expired_items'], $stats['batch_review_items']]);
     }
 
     public function testTiedPagesAndHistoricalOptionsAreClinicScoped(): void

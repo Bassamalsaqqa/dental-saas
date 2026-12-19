@@ -41,17 +41,16 @@ $field=static function(string $name,string $label,string $type='text',string $at
 <?php $creator=trim(($item['creator_first_name']??'').' '.($item['creator_last_name']??''));if($creator!==''): ?><div><dt><?= esc($tr('actor')) ?></dt><dd><?= esc($creator) ?></dd></div><?php endif; ?></dl>
 <?php if(!empty($item['notes'])): ?><h3><?= esc($tr('notes')) ?></h3><p class="detail-preserve-lines"><?= esc($item['notes']) ?></p><?php endif; ?></section>
 <section class="record-panel record-operation"><header><h2><?= esc($tr('stockDetails')) ?></h2></header><p><?= esc($stockLabel) ?></p><?php if((int)$item['quantity']<=(int)$item['min_quantity']): ?><p class="detail-warning"><?= esc($tr('lowStockAlert')) ?></p><?php endif; ?>
-<?php if(!empty($item['expiry_date'])&&$item['expiry_date']<$clinicToday): ?><p class="record-expired-notice"><?= esc(lang('Studio.stockExpired')) ?> · <?= esc(formatDate($item['expiry_date'])) ?></p><?php endif; ?>
 <?php if ($batches === null): ?>
     <p role="alert" class="detail-warning"><?= esc($tr('batchStockChanged')) ?></p>
 <?php else: ?>
     <?php if ($unallocated): ?>
         <p><?= esc($tr('unallocatedQty')) ?> · <strong><?= $unallocated ?> <?= esc($tr('unit'.ucfirst($item['unit'] ?? 'pieces'))) ?></strong></p>
     <?php endif ?>
-    <?php foreach (['batch_expiry'=>'batchExpired', 'review_expiry'=>'batchReviewDate'] as $fieldName=>$label):
-        $batchDate = $batches[0][$fieldName] ?? null;
-        if (!$batchDate || $batchDate >= $clinicToday) continue; ?>
-        <p class="record-expired-notice"><?= esc($tr($label)) ?> · <bdi><?= esc(formatDate($batchDate)) ?></bdi></p>
+    <?php foreach ($expiryAlerts as $fieldName=>$label):
+        $date = $fieldName === 'expiry_date' ? $item['expiry_date'] : $batches[0][$fieldName];
+        $review = in_array($label, ['itemExpiryReview', 'batchReview'], true); ?>
+        <p class="<?= $review ? 'detail-warning' : 'record-expired-notice' ?>"><?= esc($tr($fieldName === 'review_expiry' ? 'batchReviewDate' : $label)) ?> · <bdi><?= esc(formatDate($date)) ?></bdi></p>
     <?php endforeach ?>
     <?php if ($batches): ?><a class="button secondary" href="#batches"><?= esc($tr('batchReview')) ?></a><?php endif ?>
 <?php endif ?>
@@ -77,8 +76,10 @@ foreach($tables as [$title,$records,$columns]): ?>
 if ($key === 'expiry_date') $value = $value ? formatDate($value) : lang('Studio.stockNoExpiry');
 if($key==='movement_type')$value=ucwords(str_replace('_',' ',$value));if($key==='quantity_change'&&(int)$value>0)$value='+'.$value;if($key==='unit_cost'&&$value!==null&&$value!=='')$value=$title==='batchesLotsFoundation'?($record['currency']??'ILS').' '.number_format((float)$value,2):formatCurrency($value);if($key==='reference')$value=trim(($record['reference_type']??'').' '.($record['reference_id']??''));if($key==='reference'&& ($record['movement_type']??'')==='receive_stock')$value='#'.(int)$record['id'];if($key==='actor')$value=trim(($record['actor_first_name']??'').' '.($record['actor_last_name']??'')); ?>
 <td data-label="<?= esc(str_contains($label,'.')?lang($label):$tr($label),'attr') ?>"><?php if ($key === 'reference' && ($record['movement_type'] ?? '') === 'receive_stock'): ?><a href="<?= esc(site_url('inventory/' . $id . '?received=' . (int) $record['id'] . '#stock-received'), 'attr') ?>"><?= $display($value) ?></a><?php else: ?><?= $display($value) ?><?php endif ?>
-<?php if ($key === 'expiry_date' && !empty($record['expiry_date']) && $record['expiry_date'] < $clinicToday && ($record['balance_qty'] === null || (int) $record['balance_qty'] > 0)): ?>
-    <small class="record-expired-notice"><?= esc($tr($record['balance_qty'] === null ? 'batchReview' : 'batchExpired')) ?></small>
+<?php if ($key === 'expiry_date' && !empty($record['expiry_date']) && $record['expiry_date'] < $clinicToday
+    && isset($expiryAlerts[$record['balance_qty'] === null ? 'review_expiry' : 'batch_expiry'])
+    && ($record['balance_qty'] === null || (int) $record['balance_qty'] > 0)): ?>
+    <small class="<?= $record['balance_qty'] === null ? 'detail-warning' : 'record-expired-notice' ?>"><?= esc($tr($record['balance_qty'] === null ? 'batchReview' : 'batchExpired')) ?></small>
 <?php endif ?>
 <?php if ($key === 'reference' && !empty($record['linked_batch_id'])): ?>
     <small><?= esc($tr('batch')) ?> #<?= (int) $record['linked_batch_id'] ?> <?= esc($record['batch_lot_number'] ?? '') ?></small>

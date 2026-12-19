@@ -24,8 +24,21 @@ restore_exception_handler();
 
 // Both the controller and the included PHP template use these process-local helpers.
 function has_permission(string $module, string $action): bool { return false; }
-function formatDate(string $date): string { return $date; }
-function formatCurrency($amount): string { return number_format((float) $amount, 2); }
+function settings(): object
+{
+    static $fixture;
+    return $fixture ??= new class {
+        public string $format = 'Y-m-d';
+
+        public function get(string $key, string $default): string
+        {
+            checkTable($key === 'date_format', 'Unexpected setting');
+            return $this->format;
+        }
+    };
+}
+function formatDate(string $date): string { return (new DateTimeImmutable($date))->format(settings()->format); }
+function formatCurrency($amount): string { return number_format((float) $amount, 2).' ₪'; }
 
 function checkTable(bool $ok, string $message): void
 {
@@ -37,9 +50,13 @@ checkTable(ENVIRONMENT === 'testing' && Database::getConnections() === [], 'Expe
 config(Database::class)->tests = ['DBDriver' => 'SQLite3', 'database' => ':memory:', 'DBDebug' => true];
 $db = Database::connect('tests');
 checkTable($db->DBDriver === 'SQLite3' && $db->database === ':memory:', 'Memory database required');
+$db->initialize();
+$db->connID->createFunction('FORMAT', 'number_format', 2);
+$db->connID->createFunction('DATE_FORMAT', static fn($date, $format) =>
+    (new DateTimeImmutable($date))->format(str_replace('%', '', $format)), 2);
 foreach ([
-    'inventory' => 'id INTEGER PRIMARY KEY, clinic_id, item_name, category, supplier, description, quantity, min_quantity,
-        unit, expiry_date, created_by, unit_price DEFAULT 1',
+    'inventory' => "id INTEGER PRIMARY KEY, clinic_id, item_name, category, supplier, description, quantity, min_quantity,
+        unit, expiry_date, created_by, unit_price DEFAULT 1, status DEFAULT 'active'",
     'inventory_batches' => 'id INTEGER PRIMARY KEY, clinic_id, inventory_id, expiry_date, received_qty, remaining_qty,
         source_movement_id, lot_number, created_at',
     'inventory_stock_movements' => 'id INTEGER PRIMARY KEY, clinic_id, inventory_id, batch_id, movement_type,
@@ -118,7 +135,7 @@ $controller = new class($db) extends Inventory {
 
     protected function view(string $name, array $data = [], array $options = []): string
     {
-        checkTable($name === 'inventory/show', 'Expected the inventory detail template');
+        checkTable(in_array($name, ['inventory/show', 'inventory/expired'], true), 'Unexpected inventory template');
         helper('navigation');
         $renderer = new class(config('View'), APPPATH . 'Views') extends View {
             public function extend(string $layout) {} // Render the detail content without the signed-in shell.
@@ -127,11 +144,19 @@ $controller = new class($db) extends Inventory {
         return $renderer->renderSection('content');
     }
 
-    public function detail(int $id): DOMXPath
+    public function detail(int $id, array $input = []): DOMXPath
     {
-        $this->prepareRequest('GET', []);
+        $this->prepareRequest('GET', $input);
         $doc = new DOMDocument();
         $doc->loadHTML('<meta charset="utf-8">' . $this->show($id), LIBXML_NOERROR | LIBXML_NONET);
+        return new DOMXPath($doc);
+    }
+
+    public function expiryList(string $scope, array $input = []): DOMXPath
+    {
+        $this->prepareRequest('GET', ['scope'=>$scope] + $input);
+        $doc = new DOMDocument();
+        $doc->loadHTML('<meta charset="utf-8">' . $this->expired(), LIBXML_NOERROR | LIBXML_NONET);
         return new DOMXPath($doc);
     }
 };
@@ -203,6 +228,41 @@ foreach (['en', 'ar'] as $locale) {
     service('language')->setLocale($locale);
     $labels = require APPPATH . "Language/$locale/Inventory.php";
     $db->transBegin();
+    $db->query("UPDATE inventory SET expiry_date='2028-12-31', category='supplies', unit='pieces'");
+    $db->query("UPDATE inventory SET status='inactive' WHERE id=1");
+    $db->query("UPDATE inventory_batches SET expiry_date='2030-01-01' WHERE id=13");
+    $db->query("UPDATE inventory SET quantity=0 WHERE id=4");
+    $data = $controller->page('getInventoryData', 'GET', ['length'=>10]);
+    checkTable($data['expiry_alerts'] === [6=>['expiry_date'=>'expiredLabel']]
+        && $data['batch_dates'][1]['batch_expiry'] === '2029-01-01'
+        && $data['batch_dates'][3]['batch_expiry'] === '2030-01-01',
+        "$locale only active unbatched stock warns on the old date when dated lots fully cover the other stock");
+    foreach ([1,2,3,4] as $id) {
+        $record = $controller->detail($id);
+        checkTable(!$record->evaluate('boolean(//*[@class="record-expired-notice"])')
+            && str_contains($record->evaluate('string(//body)'), '2028-12-31'), "$locale item $id retains the date without an alert");
+    }
+    $active = $controller->expiryList('expired');
+    $history = $controller->expiryList('history');
+    checkTable($active->evaluate('count(//tbody/tr)') === 1.0
+        && $active->evaluate('string(//tbody/tr/td/a/strong)') === 'Full'
+        && $history->evaluate('count(//tbody/tr)') === 5.0
+        && str_contains($history->evaluate('string(//tbody)'), $labels['depletedBatchExpiry'])
+        && str_contains($history->evaluate('string(//tbody)'), $labels['statusInactive'])
+        && !str_contains($history->evaluate('string(//tbody)'), 'Foreign')
+        && str_contains(urldecode($history->evaluate('string(//tbody/tr/td/a/@href)')), 'return_to=inventory/expired?scope=history'),
+        "$locale separate history preserves inactive and depleted dates, clinic scope and the return link");
+    $db->query("UPDATE inventory SET quantity=2 WHERE id=3");
+    $review = $controller->expiryList('review');
+    $data = $controller->page('getInventoryData', 'GET', ['length'=>10]);
+    checkTable($review->evaluate('count(//tbody/tr)') === 1.0
+        && $review->evaluate('string(//tbody/tr/td/a/strong)') === 'C0'
+        && str_contains($review->evaluate('string(//tbody)'), $labels['itemExpiryReview'])
+        && $data['expiry_alerts'][3] === ['expiry_date'=>'itemExpiryReview']
+        && str_contains($controller->detail(3)->evaluate('string(//body)'), $labels['itemExpiryReview']),
+        "$locale unresolved coverage puts the old date in review across the queue, catalogue and detail");
+    $db->transRollback();
+    $db->transBegin();
     // Add two loose units between show()'s item and batch reads. The confirmed lot still holds one.
     $controller->useInventoryModel(new class($db) extends InventoryModel {
         public function first()
@@ -252,5 +312,93 @@ foreach (['en', 'ar'] as $locale) {
         && !str_contains($unknown->evaluate('string(//body)'), $labels['batchExpired']),
         "$locale unknown balance calls for review without confirming expired stock");
     $db->transRollback();
+}
+
+// Tied names span pages. Each item has a known expired lot and an unresolved one.
+$db->query("WITH RECURSIVE ids(id) AS (SELECT 101 UNION ALL SELECT id+1 FROM ids WHERE id < 205)
+    INSERT INTO inventory (id,clinic_id,item_name,category,quantity,min_quantity,unit,unit_price,description,supplier)
+    SELECT id,1,'Equal','equipment',3,1,'boxes',1234.50,'Batch 0', 'مورد محلي' FROM ids");
+$db->query("INSERT INTO inventory_stock_movements (id,clinic_id,inventory_id,batch_id,movement_type,
+    reference_type,reference_id,quantity_before,quantity_change,quantity_after)
+    SELECT id,1,id,id,'receive_stock','inventory_receive',id,0,3,3 FROM inventory WHERE id >= 101");
+$db->query("INSERT INTO inventory_batches (id,clinic_id,inventory_id,expiry_date,received_qty,remaining_qty,source_movement_id)
+    SELECT id,1,id,'2028-03-07',3,2,id FROM inventory WHERE id >= 101");
+$db->query("INSERT INTO inventory_batches (clinic_id,inventory_id,expiry_date,received_qty,remaining_qty)
+    SELECT 1,id,'2028-04-08',1,1 FROM inventory WHERE id >= 101");
+$db->query("UPDATE inventory SET description='Gloves (M) · Literal %_Zero' WHERE id=205");
+$db->query("UPDATE inventory SET category='supplies',unit='pieces',status='inactive',expiry_date='2028-03-01' WHERE id=4");
+$db->query("UPDATE inventory SET expiry_date='2028-03-01' WHERE clinic_id=2");
+$db->query("UPDATE inventory SET category='supplies',unit='pieces' WHERE id<101");
+$db->query("INSERT INTO inventory_batches (clinic_id,inventory_id,expiry_date,received_qty,remaining_qty)
+    VALUES (2,6,'2028-01-01',1,1)");
+$rowIds = static function (DOMXPath $list): array {
+    $ids = [];
+    foreach ($list->query('//tbody/tr/td/a[@data-record-link]/@href') as $link) {
+        $ids[] = (int) basename(parse_url($link->value, PHP_URL_PATH));
+    }
+    return $ids;
+};
+foreach (['en','ar'] as $locale) {
+    service('language')->setLocale($locale);
+    $labels = require APPPATH . "Language/$locale/Inventory.php";
+    $stats = $controller->page('getInventoryStats', 'GET', []);
+    checkTable([$stats['expired_items'], $stats['batch_review_items']] === [107,105],
+        "$locale count the overlapping lots once per queue");
+    foreach (['expired','review','history'] as $scope) {
+        $first = $controller->expiryList($scope, ['size'=>'5000', 'clinic_id'=>2]);
+        checkTable(count($rowIds($first)) === 100 && $first->evaluate('string(//select[@name="size"]/option[@selected])') === '100'
+            && !$first->evaluate('boolean(//a[@rel="prev"])') && $first->evaluate('boolean(//a[@rel="next"])'),
+            "$locale $scope caps the first page at 100");
+        $tail = $controller->expiryList($scope, ['page'=>(string) PHP_INT_MAX]);
+        $expected = match ($scope) {
+            'expired'=>[1,3,...range(101,205)],
+            'review'=>range(101,205),
+            'history'=>[1,3,...range(101,205),2,4],
+        };
+        checkTable([...$rowIds($first), ...$rowIds($tail)] === $expected
+            && str_contains($tail->evaluate('string(//footer)'), (string) count($expected)),
+            "$locale $scope clamps stale pages, retains ordering and excludes foreign lots");
+        $filters = ['search'=>'مورد محلي','page'=>'11','size'=>'10'];
+        $last = $controller->expiryList($scope, $filters);
+        checkTable($rowIds($last) === range(201,205)
+            && $last->evaluate('string(//select[@name="size"]/option[@selected])') === '10'
+            && !$last->evaluate('boolean(//a[@rel="next"])')
+            && str_contains($last->evaluate('string(//footer)'), '105')
+            && $last->evaluate('boolean(//*[@data-records-print])'),
+            "$locale $scope includes the last match and the filtered count");
+        parse_str(parse_url($last->evaluate('string(//a[@rel="prev"]/@href)'), PHP_URL_QUERY), $back);
+        checkTable($back['scope'] === $scope && $back['search'] === $filters['search']
+            && $rowIds($controller->expiryList($scope, $back)) === range(191,200), "$locale $scope previous page");
+        parse_str(parse_url($last->evaluate('string(//a[@data-record-link]/@href)'), PHP_URL_QUERY), $detail);
+        $return = $controller->detail(201, $detail)->evaluate('string(//header//a/@href)');
+        parse_str(parse_url($return, PHP_URL_QUERY) ?? '', $query);
+        checkTable(str_ends_with(parse_url($return, PHP_URL_PATH), '/inventory/expired')
+            && $query == ['scope'=>$scope] + $filters, "$locale $scope detail returns to the filtered page");
+        foreach (['bATch 0','%_','Gloves (M) · Literal', $labels['categoryEquipment'], $labels['unitBoxes'], '1,234.50 ₪',
+            '2028-04-08', $labels[$scope === 'history' ? 'batchReviewDate' : 'batchReview']] as $term) {
+            $list = $controller->expiryList($scope, ['search'=>$term,'size'=>10]);
+            checkTable(in_array(in_array($term, ['%_', 'Gloves (M) · Literal'], true) ? 205 : 101, $rowIds($list), true)
+                && ($term !== '%_' || $rowIds($list) === [205]), "$locale $scope literal search for $term");
+            $url = $list->evaluate('string(//a[@data-record-link]/@href)');
+            parse_str(parse_url($url, PHP_URL_QUERY) ?? '', $detail);
+            $backLink = $controller->detail($rowIds($list)[0], $detail)->evaluate('string(//header//a/@href)');
+            parse_str(parse_url($backLink, PHP_URL_QUERY) ?? '', $restored);
+            checkTable(($restored['search'] ?? null) === $term, "$locale $scope detail restores punctuation in $term");
+        }
+        $none = $controller->expiryList($scope, ['search'=>'Foreign0']);
+        checkTable(!$rowIds($none) && $none->evaluate('boolean(//*[@data-records-print and @disabled])')
+            && $none->evaluate('string(//*[@role="status"])') === $labels['zeroRecords'], "$locale $scope clinic search boundary");
+    }
+    $inactive = $controller->expiryList('history', ['search'=>$labels['statusInactive']]);
+    checkTable($rowIds($inactive) === [4], "$locale localized status finds history only");
+    foreach (['m/d/Y'=>'03/07/2028', 'd/m/Y'=>'07/03/2028'] as $format=>$date) {
+        settings()->format = $format;
+        $term = $labels['batchExpired'].' · '.$date;
+        $list = $controller->expiryList('expired', ['search'=>$term,'size'=>25]);
+        checkTable($rowIds($list) === range(101,125) && str_contains($list->evaluate('string(//tbody)'), $term)
+            && str_contains(urldecode($list->evaluate('string(//a[@data-record-link]/@href)')), rawurlencode($term)),
+            "$locale $format search and return use the visible date");
+    }
+    settings()->format = 'Y-m-d';
 }
 echo "Inventory table parity passed\n";
