@@ -26,6 +26,20 @@ const id = i => String(ids[code(i)]);
 assert.equal(id(0), String(focus));
 for (const i of [...picker, ...registry]) assert.match(id(i), /^[1-9]\d*$/);
 
+// Avoid the variable polling interval of locator.waitFor() when measuring short, debounced searches.
+// Verify the complete text and underlying patient IDs against the response again outside the stopwatch.
+async function waitForPicker(page, indices) {
+    await page.waitForFunction(expected => {
+        const options = document.querySelectorAll('#patientSelect-options [role=option]');
+        return options.length === expected.length && expected.every((prefix, i) => {
+            const option = options[i];
+            return option.textContent.startsWith(prefix)
+                && option.checkVisibility({checkOpacity:true, checkVisibilityCSS:true})
+                && option.getBoundingClientRect().height > 0;
+        });
+    }, indices.map(i => patient(i) + ' ('), {polling:'raf'});
+}
+
 async function waitForRegistry(page, width, indices) {
     const expected = indices.map(i => ({name:patient(i), code:code(i), path:'/patient/' + id(i)}));
     await page.waitForFunction(({mobile, expected, size}) => {
@@ -201,14 +215,13 @@ async function measure(browser, width) {
             });
             if (screen === 'examination') {
                 const search = page.locator('[aria-controls="patientSelect-options"]');
-                const options = page.locator('#patientSelect-options [role=option]');
                 await task('picker-open', async () => {
                     await search.focus();
-                    await options.nth(4).waitFor();
+                    await waitForPicker(page, picker);
                 });
                 await task('picker-search', async () => {
                     await search.fill(term);
-                    await options.filter({hasText:patient(size - 1) + ' ('}).waitFor();
+                    await waitForPicker(page, match);
                 });
             }
         }

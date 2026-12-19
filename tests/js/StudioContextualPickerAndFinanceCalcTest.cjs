@@ -537,6 +537,7 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'Ø
 
     let fetchCount = 0;
     const timers = [];
+    let lastDelay;
     const windowObj = {
       visualViewport: { width: 768, height: 900, addEventListener() {} },
       addEventListener() {},
@@ -549,7 +550,7 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'Ø
       queueMicrotask,
       URL,
       location: { origin: 'https://example.test' },
-      setTimeout: (fn) => { timers.push(fn); return timers.length; },
+      setTimeout: (fn, delay) => { lastDelay = delay; timers.push(fn); return timers.length; },
       clearTimeout() {},
       Event: class { constructor(type, opts = {}) { this.type = type; this.bubbles = !!opts.bubbles; } },
       CustomEvent: class { constructor(type, opts = {}) { this.type = type; this.detail = opts.detail; } },
@@ -591,9 +592,16 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'Ø
     patientSearch.fire('keydown', { key: 'Escape' });
     assert.equal(patientSearch.getAttribute('aria-expanded'), 'false');
 
-    // Typing triggers debounced remote search
+    // Short prefixes keep the longer debounce. A precise term still schedules just one read.
+    patientSearch.value = 'Ø£Ù…';
+    patientSearch.fire('input');
+    assert.equal(lastDelay, 250);
+    assert.equal(fetchCount, 1);
+    timers.length = 0;
     patientSearch.value = 'Amal';
     patientSearch.fire('input');
+    assert.equal(lastDelay, 160);
+    assert.equal(fetchCount, 1);
     while (timers.length) timers.shift()();
     assert.equal(patientSearch.getAttribute('aria-expanded'), 'true');
     assert.equal(fetchCount, 2);

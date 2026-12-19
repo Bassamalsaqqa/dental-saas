@@ -110,7 +110,13 @@ async function check(browser, locale, width) {
     await ready(101,1);
     await page.locator('#directory-prev').press('Enter');
     await ready(1,100);
-    await page.fill('#directory-search','TEST-73');
+    // A single typing burst must send only the final patient query.
+    await page.locator('#directory-search').evaluate(input => {
+        for (const prefix of ['T', 'TE', 'TEST-', 'TEST-7', 'TEST-73']) {
+            input.value = prefix;
+            input.dispatchEvent(new Event('input', {bubbles:true}));
+        }
+    });
     await ready(73,1);
     await resize(390);
     await ready(73,1);

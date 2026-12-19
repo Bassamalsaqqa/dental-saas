@@ -132,7 +132,7 @@ let timer;
 function reset(){clearTimeout(timer);page=0;load();}
 search.addEventListener('input',()=>{
  clearTimeout(timer);abort?.abort();requestVersion++;stopLoading();
- timer=setTimeout(reset,250);
+ timer=setTimeout(reset,search.value.trim().length>=3?160:250);
 });
 prev.addEventListener('click',()=>{if(page>0){page--;load();}});
 next.addEventListener('click',()=>{page++;load();});

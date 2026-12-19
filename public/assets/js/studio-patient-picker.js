@@ -124,7 +124,11 @@ if (patient) {
         clear.hidden = false;
     }
     if (!expanded) show();
-} else if(!preserveSelection){select.value='';select.dispatchEvent(new Event('change',{bubbles:true}));search.value=typed;}searchTerm=typed.trim();denied=false;validate();if(local){load();return;}pending?.abort();version++;choices=[];prev.hidden=next.hidden=retry.hidden=true;list.replaceChildren();search.removeAttribute('aria-activedescendant');status.textContent=select.dataset.searchLoading||'';clearTimeout(timer);timer=setTimeout(()=>{page=1;load();},250);});
+} else if(!preserveSelection){select.value='';select.dispatchEvent(new Event('change',{bubbles:true}));search.value=typed;}searchTerm=typed.trim();denied=false;validate();if(local){load();return;}pending?.abort();version++;choices=[];prev.hidden=next.hidden=retry.hidden=true;list.replaceChildren();search.removeAttribute('aria-activedescendant');status.textContent=select.dataset.searchLoading||'';clearTimeout(timer);
+    // Broad patient prefixes can match many rows. Keep their longer pause between keystrokes.
+    const delay = patient && searchTerm.length >= 3 ? 160 : 250;
+    timer = setTimeout(() => { page = 1; load(); }, delay);
+});
 search.addEventListener('keydown',event=>{if(event.isComposing)return;if(['ArrowDown','ArrowUp'].includes(event.key)&&!expanded){event.preventDefault();searchTerm=select.value?'':search.value.trim();page=1;load(event.key);return;}if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)&&expanded&&choices.length){event.preventDefault();highlight(event.key==='Home'?0:event.key==='End'?choices.length-1:(event.key==='ArrowUp'&&activeIndex<0?choices.length-1:activeIndex+(event.key==='ArrowDown'?1:-1)));}else if(event.key==='Enter'&&expanded){event.preventDefault();if(denied)return;if(!retry.hidden)load();else if(activeIndex>=0&&choices[activeIndex])choose(choices[activeIndex]);else{clearTimeout(timer);page=1;load();}}else if(event.key==='Escape'&&(expanded||previousPatient!==null)){event.preventDefault();event.stopPropagation();restorePatient();close();}else if(event.key==='Tab'&&prev.hidden&&next.hidden&&retry.hidden)close();else if(expanded && (event.key==='PageDown' || event.key==='PageUp')){
     event.preventDefault();
     const button = event.key==='PageDown' ? next : prev;
