@@ -505,4 +505,16 @@ for (const [initial, expected] of [
   }
 }
 
+{
+  const { document, dialog } = createHarness();
+  dialog.id = 'users-create-dialog';
+  for (const from of ['doctors', 'hours', 'booking']) {
+    const trigger = new MockElement('a');
+    trigger.href = 'https://example.test/users/create?from=' + from;
+    document.dispatchEvent({type: 'click', button: 0, target: {closest: () => trigger},
+      preventDefault() { assert.fail('Doctor setup must open the doctor form'); }});
+    assert.equal(dialog.open, false);
+  }
+}
+
 console.log('StudioNativeCreatePresetTest: All targeted JS assertions passed.');

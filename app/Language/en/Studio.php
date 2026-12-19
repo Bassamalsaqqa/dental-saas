@@ -79,7 +79,7 @@ return [
 'recent'=>'Recently added patients','registry'=>'Patient registry','details'=>'Open visit','patient'=>'Open patient','noPatients'=>'No recent patients.',
 'clinic'=>'Switch clinic','account'=>'Your account','profile'=>'My profile','signOut'=>'Sign out','language'=>'Language','notifications'=>'Notifications',
 'notificationEmpty'=>'You’re all caught up.','notificationHelp'=>'New clinic notifications will appear here.',
-'notificationFail'=>'Notifications could not load. Try again.','retry'=>'Try again','allNotifications'=>'View notification centre',
+'notificationFail'=>'Notifications could not load. Try again.','retry'=>'Try again',
 'help'=>'Keyboard shortcuts','helpText'=>'Move through your workspace without leaving the keyboard.',
 'command'=>'Open search','escape'=>'Close a dialog or menu','tab'=>'Move between controls',
 'close'=>'Close','menu'=>'Open navigation','clear'=>'Clear search','current'=>'Current clinic',
