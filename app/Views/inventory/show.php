@@ -125,7 +125,7 @@ if($key==='movement_type')$value=ucwords(str_replace('_',' ',$value));if($key===
     <label for="reorder-total"><?= esc($tr('reorderTotal')) ?></label>
     <output id="reorder-total" data-reorder-total for="stock-reorder-requested_qty" dir="ltr"><?= isset($reorder) ? $reorder['pending_qty'] + $reorder['suggested_qty'] : '—' ?></output>
 </div>
-<p id="reorder-help" class="detail-wide"><?= esc($tr(isset($reorder) ? 'reorderDraftHelp' : 'stockOperationFailed')) ?></p>
+<p id="reorder-help" class="detail-wide"><?= esc($tr(isset($reorder) ? 'reorderDraftHelp' : 'reviewReorderSupplier')) ?></p>
 <?php else: ?>
 <div class="form-field detail-wide"><label for="detail-link_supplier_id"><?= esc($tr('supplier')) ?></label><select name="link_supplier_id" id="detail-link_supplier_id" required><option value=""><?= esc(lang('Studio.chooseOption')) ?></option><?php foreach($supplier_directory??[] as $supplier): ?><option value="<?= (int)$supplier['id'] ?>"><?= esc($supplier['name']) ?></option><?php endforeach; ?></select></div>
 <?php $field('supplier_sku',$tr('supplierSku'));$field('pack_size_label',$tr('packSize'));$field('preferred_order_qty',$tr('preferredQty'),'number','min="1" step="1"');$field('last_unit_price',$tr('lastPrice'),'number','min="0" step="0.01"'); ?>

@@ -244,6 +244,7 @@ return [
     'backToLowStock' => 'الرجوع لنقص المخزون',
     'reorderSupplier' => 'المورّد لهاي المسودة',
     'reorderSupplierUnavailable' => 'اسم المورّد مش متوفر',
+    'reviewReorderSupplier' => 'المورّد المفضّل مش متوفر. راجع المورّدين المرتبطين بالصنف قبل ما تضيفه للمسودة.',
     'reorderPending' => 'الكمية بالمسودة حاليًا',
     'reorderAddQty' => 'الكمية اللي بدك تضيفها',
     'reorderTotal' => 'مجموع الكمية بعد الإضافة',

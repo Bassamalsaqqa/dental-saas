@@ -355,8 +355,10 @@ class Inventory extends BaseController
         $reorder = null;
         if (has_permission('inventory', 'edit')) {
             $reorder = $this->reorderDefaults((int) $clinicId, (int) $id, $item);
-            $draft = $this->reorderItemModel->findExistingDraft((int) $clinicId, (int) $id, $reorder['supplier_id']);
-            $reorder['pending_qty'] = (int) ($draft['requested_qty'] ?? 0);
+            if ($reorder !== null) {
+                $draft = $this->reorderItemModel->findExistingDraft((int) $clinicId, (int) $id, $reorder['supplier_id']);
+                $reorder['pending_qty'] = (int) ($draft['requested_qty'] ?? 0);
+            }
         }
         $today = $this->clinicToday();
         $data = [
@@ -919,10 +921,14 @@ class Inventory extends BaseController
     }
 
     // Both the item preview and the POST use the marked link, never the item's supplier text.
-    private function reorderDefaults(int $clinicId, int $inventoryId, array $item): array
+    private function reorderDefaults(int $clinicId, int $inventoryId, array $item): ?array
     {
         $preferredLink = $this->supplierLinkModel->getPreferredForInventory($clinicId, $inventoryId);
-        $supplierId = (int) ($preferredLink['supplier_id'] ?? 0) ?: null;
+        // A broken preference is different from deliberately having no supplier.
+        $supplierId = (int) ($preferredLink['matched_supplier_id'] ?? 0) ?: null;
+        if ($preferredLink !== null && $supplierId === null) {
+            return null;
+        }
         $name = trim((string) ($preferredLink['supplier_name'] ?? ''));
         $suggestedQty = $preferredLink && !empty($preferredLink['preferred_order_qty'])
             ? (int) $preferredLink['preferred_order_qty']
@@ -953,6 +959,9 @@ class Inventory extends BaseController
         }
 
         $reorder = $this->reorderDefaults($clinicId, $inventoryId, $item);
+        if ($reorder === null) {
+            return $this->response->setStatusCode(409)->setJSON(['success' => false, 'message' => lang('Inventory.reviewReorderSupplier')]);
+        }
         $requestedQty = $this->request->getPost('requested_qty');
         $requestedQty = ($requestedQty !== null && $requestedQty !== '') ? (int) $requestedQty : $reorder['suggested_qty'];
         if ($requestedQty <= 0) {

@@ -67,7 +67,7 @@ class InventorySupplierLinkModel extends TenantAwareModel
 
     public function getPreferredForInventory(int $clinicId, int $inventoryId): ?array
     {
-        return $this->select('inventory_supplier_links.*, suppliers.name as supplier_name, suppliers.phone, suppliers.email, suppliers.whatsapp, suppliers.contact_person')
+        return $this->select('inventory_supplier_links.*, suppliers.id AS matched_supplier_id, suppliers.name AS supplier_name')
             ->join('suppliers', 'suppliers.id = inventory_supplier_links.supplier_id AND suppliers.clinic_id = inventory_supplier_links.clinic_id', 'left')
             ->where('inventory_supplier_links.clinic_id', $clinicId)
             ->where('inventory_supplier_links.inventory_id', $inventoryId)

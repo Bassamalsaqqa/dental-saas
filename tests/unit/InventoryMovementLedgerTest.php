@@ -6,6 +6,7 @@ use App\Models\InventoryBatchModel;
 use App\Models\InventoryStockMovementModel;
 use App\Services\InventoryStockService;
 use App\Services\InventoryUsageService;
+use CodeIgniter\Test\TestResponse;
 use Scripts\TestDatabasePreflight;
 
 require_once dirname(__DIR__).'/_support/PhaseBFixture.php';
@@ -30,11 +31,183 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $this->db->transBegin();
     }
 
+    private function grantInventory(string ...$actions): void
+    {
+        foreach ($actions as $action) {
+            $permission = $this->db->table('permissions')->where(['module'=>'inventory', 'action'=>$action])->get()->getRow('id');
+            self::assertGreaterThan(0, (int) $permission);
+            $this->db->table('role_permissions')->insert(['role_id'=>$this->role, 'permission_id'=>$permission, 'granted'=>1]);
+        }
+    }
+
+    private function postInventory(string $path, array $fields, bool $json = false): TestResponse
+    {
+        $this->login();
+        $security = config('Security');
+        $hash = service('security')->getHash();
+        $this->withHeaders(['X-Requested-With'=>'XMLHttpRequest', $security->headerName=>$hash,
+            'Cookie'=>$security->cookieName . '=' . $hash]);
+        try {
+            if ($json) {
+                return $this->withBody(json_encode($fields, JSON_THROW_ON_ERROR))->post($path);
+            }
+            return $this->post($path, $fields + [$security->tokenName=>$hash]);
+        } finally {
+            $this->withBody('')->withHeaders([]);
+        }
+    }
+
+    private function inventoryRows(string $table): array
+    {
+        return $this->db->table($table)->where('clinic_id', $this->clinic)->orderBy('id')->get()->getResultArray();
+    }
+
+    private function inventorySnapshot(): array
+    {
+        $snapshot = [];
+        foreach (['inventory', 'inventory_stock_movements', 'inventory_usage', 'inventory_batches',
+            'inventory_supplier_links', 'inventory_reorder_items'] as $table) {
+            $snapshot[$table] = $this->inventoryRows($table);
+        }
+        return $snapshot;
+    }
+
+    public function testReorderTopsUpOnlyThePreferredSupplierDraft(): void
+    {
+        $this->grantInventory('view', 'create', 'edit');
+        foreach (['Original supplier', 'Preferred supplier'] as $name) {
+            $this->db->table('suppliers')->insert(['clinic_id'=>$this->clinic, 'name'=>$name, 'is_active'=>1]);
+            $suppliers[] = (int) $this->db->insertID();
+        }
+        [$original, $preferred] = $suppliers;
+        $this->postInventory('/inventory/store', [
+            'item_name'=>'Reorder fixture', 'category'=>'supplies', 'quantity'=>'3', 'min_quantity'=>'9',
+            'unit_price'=>'0.00', 'supplier_id'=>(string) $original, 'preferred_order_qty'=>'8',
+        ])->assertRedirect();
+        $items = $this->inventoryRows('inventory');
+        self::assertCount(1, $items);
+        $item = (int) $items[0]['id'];
+        self::assertSame($original, (int) $items[0]['supplier_id']);
+        $path = '/inventory/reorder-list/add';
+        $form = ['inventory_id'=>(string) $item];
+        $this->postInventory($path, $form)->assertJSONFragment([
+            'success'=>true, 'reorder_supplier'=>'Original supplier', 'requested_qty'=>8,
+        ], true);
+        $originalDraft = $this->inventoryRows('inventory_reorder_items')[0];
+
+        // The preferred mapping can change independently of the supplier recorded on the item.
+        $this->postInventory("/inventory/$item/supplier-link", [
+            'link_supplier_id'=>(string) $preferred, 'is_preferred'=>'1', 'preferred_order_qty'=>'5', 'last_unit_price'=>'',
+        ])->assertRedirect();
+        $links = $this->inventoryRows('inventory_supplier_links');
+        self::assertSame([$original, $preferred], array_map('intval', array_column($links, 'supplier_id')));
+        self::assertSame([0, 1], array_map('intval', array_column($links, 'is_preferred')));
+        self::assertSame(5, (int) $links[1]['preferred_order_qty']);
+        $first = $this->postInventory($path, $form + ['notes'=>'Keep this note']);
+        $first->assertStatus(200);
+        $drafts = $this->inventoryRows('inventory_reorder_items');
+        self::assertCount(2, $drafts);
+        $draftId = (int) $drafts[1]['id'];
+        $first->assertJSONFragment(['success'=>true, 'reorder_item_id'=>$draftId,
+            'reorder_supplier'=>'Preferred supplier', 'requested_qty'=>5], true);
+
+        $detail = $this->get("/inventory/$item");
+        $detail->assertStatus(200);
+        $detail->assertSee('Preferred supplier', 'dl#reorder-context');
+        $detail->assertSeeInField('requested_qty', '5');
+        $detail->assertSee('10', 'output#reorder-total');
+        $topUp = $this->postInventory($path, $form + ['supplier_id'=>(string) $original, 'requested_qty'=>'2']);
+        $topUp->assertStatus(200);
+        $topUp->assertJSONFragment(['success'=>true, 'reorder_item_id'=>$draftId, 'requested_qty'=>7,
+            'reorder_supplier'=>'Preferred supplier', 'message'=>lang('Inventory.reorderDraftSaved', [
+                'supplier'=>'Preferred supplier', 'added'=>'2', 'total'=>'7',
+            ])], true);
+        $saved = $this->inventorySnapshot();
+        $drafts = $saved['inventory_reorder_items'];
+        self::assertCount(2, $drafts);
+        self::assertSame($originalDraft, $drafts[0]);
+        self::assertSame([$draftId, $item, $preferred, 7, $this->actor], [
+            (int) $drafts[1]['id'], (int) $drafts[1]['inventory_id'], (int) $drafts[1]['supplier_id'],
+            (int) $drafts[1]['requested_qty'], (int) $drafts[1]['created_by'],
+        ]);
+        self::assertSame('draft', $drafts[1]['status']);
+        self::assertSame('Keep this note', $drafts[1]['notes']);
+        self::assertSame($items, $saved['inventory']);
+        self::assertSame(['initial_stock'], array_column($saved['inventory_stock_movements'], 'movement_type'));
+        $this->get("/inventory/$item")->assertSee('12', 'output#reorder-total');
+
+        $invalid = $this->postInventory($path, $form + ['requested_qty'=>'0']);
+        $invalid->assertStatus(400);
+        $invalid->assertJSONFragment(['success'=>false], true);
+        self::assertSame($saved, $this->inventorySnapshot());
+    }
+
+    public function testReorderDistinguishesUnassignedAndForeignPreferredSupplier(): void
+    {
+        $this->grantInventory('view', 'edit');
+        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Unassigned stock',
+            'category'=>'supplies', 'quantity'=>3, 'min_quantity'=>9, 'status'=>'active']);
+        $item = (int) $this->db->insertID();
+        $this->db->table('suppliers')->insert(['clinic_id'=>$this->otherClinic, 'name'=>'Foreign supplier', 'is_active'=>1]);
+        $foreign = (int) $this->db->insertID();
+        $mapping = $this->postInventory("/inventory/$item/supplier-link", [
+            'link_supplier_id'=>(string) $foreign, 'is_preferred'=>'1', 'preferred_order_qty'=>'5',
+        ]);
+        $mapping->assertRedirect();
+        $mapping->assertSessionHas('error', 'Supplier not found in this clinic.');
+        self::assertSame([], $this->inventoryRows('inventory_supplier_links'));
+
+        $path = '/inventory/reorder-list/add';
+        $form = ['inventory_id'=>(string) $item, 'supplier_id'=>(string) $foreign];
+        $unassigned = $this->postInventory($path, $form);
+        $unassigned->assertStatus(200);
+        $unassigned->assertJSONFragment(['success'=>true, 'reorder_supplier'=>lang('Inventory.noSupplier'), 'requested_qty'=>6], true);
+        $drafts = $this->inventoryRows('inventory_reorder_items');
+        self::assertCount(1, $drafts);
+        self::assertNull($drafts[0]['supplier_id']);
+        self::assertSame(6, (int) $drafts[0]['requested_qty']);
+
+        // Simulate a previously stored link that can no longer resolve in this clinic.
+        $key = ['clinic_id'=>$this->clinic, 'inventory_id'=>$item, 'supplier_id'=>$foreign];
+        $this->db->table('inventory_supplier_links')->insert($key + ['is_preferred'=>1, 'preferred_order_qty'=>5]);
+        $this->db->table('inventory_reorder_items')->insert($key + ['status'=>'draft', 'requested_qty'=>11]);
+        $before = $this->inventorySnapshot();
+        $response = $this->postInventory($path, ['inventory_id'=>(string) $item, 'requested_qty'=>'2']);
+        $response->assertStatus(409);
+        $response->assertJSONFragment(['success'=>false], true);
+        self::assertStringNotContainsString('Foreign supplier', $response->getJSON());
+        self::assertSame($before, $this->inventorySnapshot());
+    }
+
+    public function testInventoryViewerCannotReorderReceiveUseOrAdjustStock(): void
+    {
+        $this->grantInventory('view');
+        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Restricted stock',
+            'category'=>'supplies', 'quantity'=>3, 'min_quantity'=>9, 'unit_price'=>0, 'status'=>'active']);
+        $item = (int) $this->db->insertID();
+        $this->db->table('inventory_stock_movements')->insert(['clinic_id'=>$this->clinic, 'inventory_id'=>$item,
+            'movement_type'=>'initial_stock', 'quantity_change'=>3, 'quantity_before'=>0, 'quantity_after'=>3,
+            'reference_type'=>'inventory_item', 'reference_id'=>$item, 'created_by'=>$this->actor]);
+        $detail = $this->get("/inventory/$item");
+        $detail->assertStatus(200);
+        $detail->assertDontSeeElement('dialog#stock-reorder');
+        $before = $this->inventorySnapshot();
+        foreach ([
+            ['/inventory/reorder-list/add', ['inventory_id'=>$item, 'requested_qty'=>'2'], false],
+            ["/inventory/$item/receive", ['quantity'=>2, 'lot_number'=>'Denied lot'], true],
+            ['/inventory/record-usage', ['usage_date'=>date('Y-m-d'), 'items'=>[['item_id'=>$item, 'quantity'=>1]]], false],
+            ["/inventory/$item/adjust", ['adjustment'=>1, 'type'=>'subtract', 'reason'=>'Stock count'], true],
+        ] as [$path, $fields, $json]) {
+            $denied = $this->postInventory($path, $fields, $json);
+            $denied->assertStatus(403);
+            $denied->assertJSONFragment(['error'=>['code'=>'forbidden']], true);
+            self::assertSame($before, $this->inventorySnapshot(), $path);
+        }
+    }
+
     public function testExpiryChangesAtClinicMidnight(): void
     {
-        $permission = $this->db->table('permissions')->where(['module'=>'inventory', 'action'=>'view'])->get()->getRow('id');
-        self::assertGreaterThan(0, (int) $permission);
-        $this->db->table('role_permissions')->insert(['role_id'=>$this->role, 'permission_id'=>$permission, 'granted'=>1]);
+        $this->grantInventory('view');
         $this->setting('timezone', 'Asia/Tokyo');
         $ids = [];
         foreach (['Inactive'=>'2030-01-01', 'Empty'=>'2030-01-01', 'Yesterday'=>'2030-01-06', 'Today'=>'2030-01-07', 'Unknown'=>null, 'ForeignSentinel'=>'2030-01-01'] as $name=>$expiry) {
@@ -91,11 +264,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
 
     public function testReceiptsConsumptionAndMixedBatchReview(): void
     {
-        foreach (['view', 'edit'] as $action) {
-            $permission = $this->db->table('permissions')->where(['module'=>'inventory', 'action'=>$action])->get()->getRow('id');
-            self::assertGreaterThan(0, (int) $permission);
-            $this->db->table('role_permissions')->insert(['role_id'=>$this->role, 'permission_id'=>$permission, 'granted'=>1]);
-        }
+        $this->grantInventory('view', 'edit');
         $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Batch fixture',
             'category'=>'supplies', 'quantity'=>0, 'unit_price'=>0, 'status'=>'active']);
         $item = (int) $this->db->insertID();

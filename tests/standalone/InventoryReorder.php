@@ -165,8 +165,17 @@ namespace {
         $result = $fixture->addToReorder();
         check($result['reorder_item_id'] === 72 && end($drafts->writes) === ['clinic_id'=>1, 'inventory_id'=>7,
             'supplier_id'=>null, 'requested_qty'=>6, 'status'=>'draft', 'notes'=>null, 'created_by'=>19], "$locale new draft");
-        $db->exec('UPDATE inventory_supplier_links SET supplier_id=2,is_preferred=1 WHERE id=3');
-        $preview(lang('Inventory.reorderSupplierUnavailable'), 0, 5);
+        $db->exec('UPDATE inventory_supplier_links SET is_preferred=1 WHERE id=3');
+        foreach ([2,99] as $stale) {
+            $db->exec("UPDATE inventory_supplier_links SET supplier_id=$stale WHERE id=3");
+            $prior = $drafts->writes;
+            $result = $fixture->addToReorder();
+            check(!$result['success'] && $fixture->status === 409 && $drafts->writes === $prior, "$locale unresolved preferred supplier");
+            $review = $fixture->show(7);
+            check($review->evaluate("boolean($dialog//button[@type='submit' and @disabled])")
+                && $review->evaluate("string($dialog//*[@id='reorder-help'])") === lang('Inventory.reviewReorderSupplier')
+                && !str_contains($review->evaluate("string($dialog)"), 'Foreign'), "$locale review before reordering");
+        }
         foreach ([true,false] as $editor) {
             $fixture->editor = $editor;
             $list = $fixture->view('inventory/low_stock');

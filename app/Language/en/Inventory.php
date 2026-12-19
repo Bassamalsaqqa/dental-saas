@@ -244,6 +244,7 @@ return [
     'backToLowStock' => 'Back to Low Stock',
     'reorderSupplier' => 'Supplier for this draft',
     'reorderSupplierUnavailable' => 'Supplier name unavailable',
+    'reviewReorderSupplier' => 'The preferred supplier is unavailable. Review the supplier links for this item before adding it to a draft.',
     'reorderPending' => 'Already in this draft',
     'reorderAddQty' => 'Quantity to add',
     'reorderTotal' => 'Draft total after adding',
