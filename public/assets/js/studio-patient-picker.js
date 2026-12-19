@@ -67,7 +67,7 @@ function restorePatient() {
     sync();
 }
 function close(){clearTimeout(timer);pending?.abort();version++;expanded=false;search.setAttribute('aria-expanded','false');search.removeAttribute('aria-activedescendant');if(nativePopover&&panel.matches(':popover-open'))panel.hidePopover();else if(!nativePopover)panel.hidden=true;if(activePicker?.select===select)activePicker=null;if(preserveSelection && previousPatient === null){searchTerm='';sync();}}
-function show(){if(select.disabled||!select.isConnected)return;if(activePicker?.select!==select)activePicker?.close();expanded=true;activePicker={select,wrapper,panel,close,position};search.setAttribute('aria-expanded','true');if(nativePopover&&!panel.matches(':popover-open'))panel.showPopover();else if(!nativePopover)panel.hidden=false;position();}
+function show(){if(select.disabled||!select.isConnected)return;if(activePicker?.select!==select)activePicker?.close();expanded=true;activePicker={select,wrapper,panel,close,position};search.setAttribute('aria-expanded','true');if(nativePopover&&!panel.matches(':popover-open'))panel.showPopover();else if(!nativePopover)panel.hidden=false;if(!local)position();}
 function validate(){search.setCustomValidity((select.required || previousPatient !== null)&&!select.value?(select.options[0]?.textContent||search.placeholder||search.getAttribute('aria-label')):'');}
 function sync(){syncSelection();clear.disabled=select.disabled;search.required=select.required;search.value=select.value?select.selectedOptions[0]?.textContent?.trim()||'':'';search.title=search.value;wrapper.classList.toggle('has-selection',!!select.value);search.disabled=select.disabled;validate();}
 function choose(record){const id=String(record.id);let option=Array.from(select.options).find(e=>e.value===id);if(!option){option=new Option(String(record.text||''),id);select.append(option);}if (treatmentStock) {
@@ -90,12 +90,13 @@ function highlight(index) {
 }
 function renderChoices(records, openingKey) {
     choices = records;
+    const selectedId = select.value;
     choices.forEach((record, index) => {
         const option = document.createElement('button');
         option.type = 'button';
         option.id = list.id + '-' + index;
         option.setAttribute('role', 'option');
-        option.setAttribute('aria-selected', String(String(record.id) === select.value));
+        option.setAttribute('aria-selected', String(String(record.id) === selectedId));
         option.dir = 'auto';
         option.tabIndex = -1;
         option.textContent = String(record.text || '');
@@ -110,10 +111,12 @@ function renderChoices(records, openingKey) {
 async function load(openingKey){if(denied){show();return;}pending?.abort();pending=new AbortController();const request=++version;activeIndex=-1;choices=[];prev.hidden=next.hidden=retry.hidden=true;list.replaceChildren();search.removeAttribute('aria-activedescendant');status.textContent=select.dataset.searchLoading||'';show();
 if (local) {
     const terms = normalizeName(searchTerm).split(/\s+/).filter(Boolean);
-    renderChoices(localOptions.filter(record => {
-        const name = normalizeName(record.text + ' ' + record.alias);
-        return terms.every(term => name.includes(term));
-    }), openingKey);
+    // Local choices are a snapshot. Normalize each name only when first searched.
+    const matches = terms.length ? localOptions.filter(record => {
+        record.searchName ??= normalizeName(record.text + ' ' + record.alias);
+        return terms.every(term => record.searchName.includes(term));
+    }) : localOptions;
+    renderChoices(matches, openingKey);
     return;
 }
 let failureStatus;
