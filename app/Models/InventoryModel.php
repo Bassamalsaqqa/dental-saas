@@ -105,7 +105,7 @@ class InventoryModel extends TenantAwareModel
     {
         $builder = $this->where('clinic_id', $clinicId);
 
-        if (!empty($searchValue)) {
+        if ($searchValue !== null && $searchValue !== '') {
             $builder->groupStart()
                 ->like('item_name', $searchValue)
                 ->orLike('category', $searchValue)
@@ -121,7 +121,7 @@ class InventoryModel extends TenantAwareModel
     {
         $builder = $this->where('clinic_id', $clinicId);
 
-        if (!empty($searchValue)) {
+        if ($searchValue !== null && $searchValue !== '') {
             $builder->groupStart()
                 ->like('item_name', $searchValue)
                 ->orLike('category', $searchValue)
@@ -130,10 +130,12 @@ class InventoryModel extends TenantAwareModel
                 ->groupEnd();
         }
 
-        return $builder->orderBy($orderColumn, $orderDir)
-            ->orderBy('id', 'ASC')
-            ->limit($limit, $offset)
-            ->findAll();
+        $builder->orderBy($orderColumn, $orderDir);
+        if ($orderColumn !== 'id') {
+            $builder->orderBy('id', $orderDir);
+        }
+
+        return $builder->limit($limit, $offset)->findAll();
     }
 
     public function searchInventoryByClinic($clinicId, $searchTerm = null, $limit = 20, $category = null)

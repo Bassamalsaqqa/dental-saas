@@ -1376,7 +1376,7 @@ class Inventory extends BaseController
         $baseBuilder = $usageModel->historyQuery((int) $clinicId);
 
         // Apply search filter
-        if (!empty($searchValue)) {
+        if ($searchValue !== '') {
             $baseBuilder->groupStart()
                 ->groupStart()
                     ->where('patients.id IS NOT NULL')
@@ -1472,7 +1472,7 @@ class Inventory extends BaseController
                 'inventory.expiry_date'
             ];
             
-            $orderColumnName = $columns[$orderColumn] ?? 'id';
+            $orderColumnName = $columns[$orderColumn] ?? 'inventory.id';
             
             // Get total records count for low stock items (scoped)
             // Use model builder to avoid raw query
@@ -1497,7 +1497,7 @@ class Inventory extends BaseController
                 ->where('inventory.quantity <= inventory.min_quantity', null, false);
             
             // Apply search filter
-            if (!empty($searchValue)) {
+            if ($searchValue !== '') {
                 $builder->groupStart()
                     ->like('item_name', $searchValue)
                     ->orLike('category', $searchValue)
@@ -1511,8 +1511,11 @@ class Inventory extends BaseController
             $filteredRecords = $builder->countAllResults(false);
             
             // Get data with ordering and pagination
-            $items = $builder->orderBy($orderColumnName, $orderDir)
-                ->limit($length, $start)
+            $builder->orderBy($orderColumnName, $orderDir);
+            if ($orderColumnName !== 'inventory.id') {
+                $builder->orderBy('inventory.id', $orderDir);
+            }
+            $items = $builder->limit($length, $start)
                 ->get()
                 ->getResultArray();
             
