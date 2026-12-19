@@ -5,6 +5,32 @@ namespace App\Services;
 /** One presenter shared by the legacy workspace and bounded history candidates. */
 final class PatientWorkspaceTimelinePresenter
 {
+    /** Keep stored and legacy labels available for unrecognized states. */
+    public static function displayStatus(array $item): string
+    {
+        $status = $item['status'] ?? '';
+        $key = match ($item['type'] ?? '') {
+            'examination' => in_array($status, ['scheduled','pending','in_progress','completed','cancelled'], true)
+                ? 'Examination.status_' . $status : null,
+            'prescription' => in_array($status, ['active','expired','cancelled','pending'], true)
+                ? 'Prescription.status_' . $status : null,
+            'treatment' => in_array($status, ['active','completed','cancelled','on_hold'], true)
+                ? 'Treatment.status_values.' . $status : null,
+            'appointment' => match ($status) {
+                'booked','confirmed','arrived','ready','in_chair','checkout','scheduled','cancelled','no_show' => 'Studio.' . $status,
+                'completed' => 'UI.patientTreatmentStatusCompleted',
+                default => null,
+            },
+            'contract' => match ($status) {
+                'draft' => 'Studio.crDraft', 'signed' => 'Studio.crSigned', default => null,
+            },
+            'finance' => in_array($status, ['paid','pending','partial','unpaid','overdue'], true) ? 'Finance.' . $status : null,
+            default => null,
+        };
+        if ($key !== null && ($label = lang($key)) !== $key) return $label;
+        return $item['status_label'] ?? ucfirst((string) $status);
+    }
+
     public static function build(array $context): array
     {
         extract($context, EXTR_SKIP);
@@ -529,7 +555,7 @@ final class PatientWorkspaceTimelinePresenter
                 continue;
             }
             if ($needle !== '') {
-                $texts = [(string)($item['title'] ?? ''),(string)($item['description'] ?? ''),(string)($item['status'] ?? ''),(string)($item['doctor'] ?? '')];
+                $texts = [(string)($item['title'] ?? ''),(string)($item['description'] ?? ''),(string)($item['status'] ?? ''), self::displayStatus($item), (string)($item['doctor'] ?? '')];
                 $meta = [];
                 foreach ($item['meta'] ?? [] as $value) {
                     $meta[] = (string)($value['text'] ?? '');

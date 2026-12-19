@@ -79,7 +79,15 @@ async function verify(page, name, responses) {
         return {data, params:request.method() === 'POST' ? new URLSearchParams(request.postData()) : url.searchParams};
     }
     const searching = name.endsWith('-search');
-    if (name.startsWith('registry-')) {
+    if (name.startsWith('timeline-')) {
+        const visible = page.locator('#timeline-content .patient-timeline-node:visible');
+        const visits = size === 100 ? 24 : 98;
+        assert.equal(await visible.count(), visits + 2);
+        assert.match(await visible.first().innerText(), /Partner00000 Clinical/);
+        for (const i of [0, 1]) assert.match(await visible.nth(i).locator('a').getAttribute('href'), /\/finance\//);
+        const descriptions = await visible.locator('.patient-timeline-description').allTextContents();
+        assert.deepEqual(descriptions.slice(2), Array.from({length:visits}, (_, i) => 'VisitPerf' + i));
+    } else if (name.startsWith('registry-')) {
         if (!searching) {
             const {data} = payload('/patient/get-statistics');
             assert.equal(data.total_patients, size);

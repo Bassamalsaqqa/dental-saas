@@ -199,6 +199,29 @@ async function check(browser, locale, width, javaScriptEnabled) {
         assert.equal(await ledger.getAttribute('data-ledger-return'),prior);
         assert.equal(await page.locator('#finances-content tbody tr').first().innerText(),lastRow);
     }
+    role = '';
+    await page.goto(origin+'/patient/101?tab=timeline');
+    await selected('timeline');
+    const cards = page.locator('.patient-timeline-node');
+    assert.equal(await cards.count(), 100);
+    const completed = locale === 'ar' ? 'مكتمل' : 'Completed';
+    for (const [position, id] of [[0,450], [99,351]]) {
+        const card = cards.nth(position);
+        assert.equal(await card.locator('.patient-timeline-status-label').innerText(), completed);
+        const link = card.locator('a');
+        assert.equal(new URL(await link.getAttribute('href')).pathname, '/examination/'+id);
+        assert.equal((await card.innerText()).match(/routine/g)?.length, 1);
+    }
+    if (width === 390) {
+        await page.setViewportSize({width:320,height:780});
+        await page.evaluate(()=>document.documentElement.style.setProperty('font-size', '200%', 'important'));
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 321));
+        assert(await cards.evaluateAll(rows=>rows.every(r=>r.scrollWidth<=r.clientWidth+1)));
+        const last = cards.last().locator('a');
+        await last.focus();
+        assert(await last.evaluate(link=>link===document.activeElement && link.getBoundingClientRect().top < innerHeight
+            && link.getBoundingClientRect().bottom > 0));
+    }
     assert.deepEqual(errors,[]);
     await page.close();
     console.log('PASS',locale,width,{javaScriptEnabled});

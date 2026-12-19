@@ -4,6 +4,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', __DIR__.'/../../app/');
 require APPPATH.'Services/ChartEvidence.php';
+require APPPATH.'Services/PatientWorkspaceTimelinePresenter.php';
 function esc($value, $context = null) { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); }
 function lang($key) { return $key; }
 function formatDate($date) { return $date; }
@@ -12,7 +13,7 @@ function session($key) { return null; }
 $payload = '</script><img src=x onerror="window.timelineInjected=1"><script>window.timelineInjected=2</script>';
 $item = array_fill_keys(['title','description','status_label','doctor'], $payload);
 $item += ['type'=>'examination','date'=>'2026-12-18','id'=>1,'url'=>'examination/1?q='.$payload,
-    'meta'=>[['text'=>$payload]]];
+    'meta'=>[['text'=>'History'], ['text'=>$payload], ['text'=>'12.00 ILS'], ['text'=>'Extra fact']]];
 $workspaceHistoryPages = ['timeline'=>['items'=>[$item]]];
 ob_start();
 require APPPATH.'Views/patient/partials/workspace_timeline.php';
@@ -37,6 +38,7 @@ foreach (['title','description','status-label'] as $field) {
     $check(trim($text) === $payload, 'Incorrect '.$field);
 }
 $check(substr_count($doc->textContent,$payload) === 5, 'Metadata and doctor text must survive');
+$check(str_contains($doc->textContent,'12.00 ILS') && str_contains($doc->textContent,'+1'), 'Doctor must stay visible outside the preview limit');
 $output = ['status'=>'PASS','checks'=>$checks,'scope'=>'Actual timeline markup and absence of duplicate script data'];
 if (in_array('--browser-fixture', $argv, true)) {
     $output['html'] = '<!doctype html><meta charset="utf-8">'.$html;
