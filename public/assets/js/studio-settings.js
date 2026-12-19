@@ -31,6 +31,41 @@ document.querySelector('[data-settings-test]')?.addEventListener('click', event 
         feedback(document.querySelector('[data-test-feedback]'), result.message || L.saved);
     });
 });
+const requestCopy = document.querySelector('[data-wa-copy]');
+if (requestCopy) {
+    requestCopy.hidden = false;
+    requestCopy.addEventListener('click', async () => {
+        const request = document.getElementById('wa-request');
+        const message = document.querySelector('[data-wa-copy-feedback]');
+        try {
+            await navigator.clipboard.writeText(request.value);
+            feedback(message, requestCopy.dataset.copied);
+        } catch {
+            request.focus();
+            request.select();
+            feedback(message, requestCopy.dataset.failed, true);
+        }
+    });
+}
+const disableSave = document.querySelector('[data-wa-disable-save]');
+if (disableSave) {
+    const sync = () => { disableSave.disabled = !disableSave.form.querySelector('input[type=checkbox]:checked'); };
+    disableSave.form.addEventListener('change', sync);
+    window.addEventListener('pageshow', sync);
+    sync();
+}
+const pause = document.querySelector('[data-wa-pause]');
+if (pause) {
+    // This only stages edits to available preferences. The normal save checks still apply.
+    const switches = pause.form.querySelectorAll('input[role=switch]:enabled');
+    const message = pause.form.querySelector('[data-wa-pause-feedback]');
+    pause.hidden = false;
+    pause.addEventListener('click', () => {
+        switches.forEach(input => { input.checked = false; });
+        feedback(message, message.dataset.message);
+    });
+    pause.form.addEventListener('change', () => feedback(message, ''));
+}
 const copy=document.querySelector('[data-copy-kiosk]');copy?.addEventListener('click',async()=>{const input=document.getElementById('kioskLinkInput'),message=document.querySelector('[data-kiosk-feedback]');try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(input.value);else{input.select();if(!document.execCommand('copy'))throw Error();}feedback(message,L.copy);}catch{feedback(message,L.copyFailed,true);}});
 const qr=document.getElementById('kioskQrCode'),download=document.querySelector('[data-download-kiosk]'),status=document.getElementById('kioskQrStatus');if(qr?.dataset.ready==='1'){try{if(typeof QRCode!=='function')throw Error();const styles=getComputedStyle(document.documentElement);new QRCode(qr,{text:document.getElementById('kioskLinkInput').value,width:220,height:220,colorDark:styles.getPropertyValue('--color-ink').trim(),colorLight:styles.getPropertyValue('--color-surface').trim(),correctLevel:QRCode.CorrectLevel.H});download.disabled=false;status.textContent=status.dataset.ready;}catch{status.textContent=status.dataset.failed;download.disabled=true;}}download?.addEventListener('click',()=>{const canvas=qr.querySelector('canvas'),image=qr.querySelector('img'),url=canvas?.toDataURL('image/png')||image?.src;if(!url)return;const link=document.createElement('a');link.href=url;link.download='kiosk-qr.png';link.click();});
 })();
