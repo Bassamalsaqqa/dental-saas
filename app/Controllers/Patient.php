@@ -792,12 +792,13 @@ class Patient extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
         }
 
-        $attachmentsEnabled = $this->planGuard->isFeatureEnabled($clinicId, 'attachments.enabled', false);
-        $contractsEnabled = $this->planGuard->isFeatureEnabled($clinicId, 'contracts.enabled', false);
+        $documents = $this->planGuard->patientDocumentOptions((int) $clinicId);
+        $attachmentsEnabled = $documents['attachments'];
+        $contractsEnabled = $documents['contracts'];
+        $storageLimitGb = $documents['storage_gb'];
+        $maxAttachmentMb = $documents['attachments_max_file_mb'];
         $attachments = [];
         $storageUsageBytes = 0;
-        $storageLimitGb = $this->planGuard->getLimitValue($clinicId, 'storage_gb', 0);
-        $maxAttachmentMb = $this->planGuard->getLimitValue($clinicId, 'attachments_max_file_mb', 5);
         $contracts = [];
 
         if ((int) $maxAttachmentMb === -1) {
@@ -905,6 +906,9 @@ class Patient extends BaseController
         // Booking and clinical entry use the same active roster. A room lookup failure
         // should not disable clinical entry when the roster itself is available.
         $doctors = !empty($booking['schema_ready']) ? $booking['providers'] : null;
+        if ($canChooseDoctor && $doctors === null) {
+            $doctors = (new \App\Services\ProviderDirectoryService())->listForClinic((int) $clinicId);
+        }
         $drawerDraft = $canCreateTreatment ? \App\Services\TreatmentStock::drawerDraft((int) $id) : [];
         $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb, $canViewFinance);
         $historyLimit = 100;
@@ -1002,14 +1006,13 @@ class Patient extends BaseController
             'attachments_max_file_mb' => $maxAttachmentMb,
             'attachment_category_options' => $this->getAttachmentCategoryOptions(),
             'booking_context' => $booking,
-            'treatingDoctors' => $canChooseDoctor
-                ? ($doctors ?? (new \App\Services\ProviderDirectoryService())->listForClinic((int) $clinicId)) : [],
+            'treatingDoctors' => $canChooseDoctor ? $doctors : [],
             'patient_command_treatment_types' => $canCreateTreatment ? TreatmentCatalog::forSelection() : [],
             'patient_command_base_currency' => settings()->get('currency', 'ILS'),
             'patient_command_currency_options' => ['ILS', 'USD', 'JOD', 'EUR', 'GBP'],
             'patient_treatment_draft' => $drawerDraft,
             'patient_command_inventory_items' => \App\Services\TreatmentStock::selected((int) $clinicId, $drawerDraft['usage_items'] ?? []),
-            'patient_command_clinic_providers' => ($canCreateTreatment || $canCreateFinance) ? (new ClinicUserModel())->getActiveUserDirectoryByClinic((int) $clinicId) : [],
+            'patient_command_clinic_providers' => ($canCreateTreatment || $canCreateFinance) ? (new ClinicUserModel())->getActiveUserDirectoryByClinic((int) $clinicId, $doctors) : [],
             'patient_command_clinical_charge_lines' => ($canViewFinance && $canCreateFinance) ? (new \App\Services\ClinicalChargeLineService())->getInvoiceableForPatient((int) $clinicId, (int) $id) : [],
             'patient_command_liquidity_account_options' => $canCreateFinance ? $this->getPatientCommandLiquidityAccountOptions() : [],
             'latest_imaging_attachment' => $latestImagingAttachment,

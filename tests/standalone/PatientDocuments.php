@@ -134,6 +134,8 @@ namespace {
                 'first' => $GLOBALS['patient'],
                 'isFeatureEnabled' => $this->enabled,
                 'getLimitValue' => $args[2],
+                'patientDocumentOptions' => ['attachments'=>$this->enabled, 'contracts'=>$this->enabled,
+                    'storage_gb'=>0, 'attachments_max_file_mb'=>5],
                 'findByPatient' => null,
                 'blocksRecipient' => false,
                 'findAll','getOdontogramByPatient','buildStatsFromRows','getPrescriptionsByPatient' => [],

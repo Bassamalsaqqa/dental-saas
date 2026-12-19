@@ -386,8 +386,22 @@ class PlanGuard
     public function getLimitValue(int $clinicId, string $metricKey, $default = null)
     {
         $plan = $this->getClinicPlan($clinicId);
-        $limits = json_decode($plan['limits_json'] ?? '{}', true) ?? [];
+        $limits = $this->planLimits($plan);
+        if ($limits === null) {
+            // A malformed plan must not turn into a default file allowance on upload.
+            throw new \UnexpectedValueException('Invalid plan limits.');
+        }
+        return $this->readLimit($limits, $metricKey, $default);
+    }
 
+    private function planLimits(?array $plan): ?array
+    {
+        $limits = json_decode($plan['limits_json'] ?? '{}', true);
+        return is_array($limits) ? $limits : null;
+    }
+
+    private function readLimit(array $limits, string $metricKey, $default)
+    {
         $canonicalKey = $metricKey;
         if ($metricKey === 'patients') {
             $canonicalKey = 'patients_active_max';
@@ -422,7 +436,12 @@ class PlanGuard
             return null;
         }
 
-        if (!is_array($plan)) {
+        return $this->decodeFeatures($plan, $clinicId);
+    }
+
+    private function decodeFeatures(?array $plan, int $clinicId): ?array
+    {
+        if (!$plan) {
             return null;
         }
 
@@ -433,6 +452,22 @@ class PlanGuard
         }
 
         return $features;
+    }
+
+    /** One fresh plan for this page only. Upload, signing and download use their own admission checks. */
+    public function patientDocumentOptions(int $clinicId): array
+    {
+        $plan = $this->getClinicPlan($clinicId);
+        $features = $this->decodeFeatures($plan, $clinicId) ?? [];
+        $limits = $this->planLimits($plan);
+        // Existing plans may encode enabled as 1. Do not grant on arbitrary truthy strings.
+        $enabled = static fn(string $key): bool => in_array($features[$key]['enabled'] ?? null, [true, 1, '1'], true);
+        return [
+            'attachments' => $limits !== null && $enabled('attachments'),
+            'contracts' => $enabled('contracts'),
+            'storage_gb' => $this->readLimit($limits ?? [], 'storage_gb', 0),
+            'attachments_max_file_mb' => $this->readLimit($limits ?? [], 'attachments_max_file_mb', 5),
+        ];
     }
 
     private function featureEnabled(array $features, string $featureKey, bool $default = false): bool

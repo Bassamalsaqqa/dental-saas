@@ -150,10 +150,12 @@ class ClinicUserModel extends TenantAwareModel
             ->first();
     }
 
-    public function getActiveUserDirectoryByClinic(int $clinicId): array
+    public function getActiveUserDirectoryByClinic(int $clinicId, ?array $clinicDoctors = null): array
     {
         // Payee options include active staff and qualified doctors without login access.
-        $doctors = array_column((new \App\Services\ProviderDirectoryService($this->db))->listForClinic($clinicId), 'user_id');
+        // A page can supply its already resolved clinic roster. A known empty roster is distinct from no lookup.
+        $clinicDoctors ??= (new \App\Services\ProviderDirectoryService($this->db))->listForClinic($clinicId);
+        $doctors = array_column($clinicDoctors, 'user_id');
         $query = $this->db->table('clinic_users')
             ->distinct()
             ->select('users.id, users.first_name, users.last_name, users.email')

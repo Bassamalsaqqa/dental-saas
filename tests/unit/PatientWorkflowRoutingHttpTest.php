@@ -105,6 +105,72 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             ->post($url, $data + [$config->tokenName => $hash]);
     }
 
+    public function testPatientWorkspaceUsesCurrentClinicPlanAndRosterAndCountsEveryTreatment(): void
+    {
+        $db = $this->db;
+        $guard = new \App\Services\PlanGuard($db);
+        $plan = $db->table('plans')->where('id', $this->plan);
+        self::assertTrue($plan->update(['features_json'=>'{"attachments":{"enabled":true},"contracts":{"enabled":false}}',
+            'limits_json'=>'{"storage_gb":4,"attachments_max_file_mb":-1}']));
+        self::assertSame(['attachments'=>true,'contracts'=>false,'storage_gb'=>4,'attachments_max_file_mb'=>-1],
+            $guard->patientDocumentOptions($this->clinic));
+        self::assertTrue($db->table('plans')->where('id', $this->plan)->update([
+            'features_json'=>'{"attachments":{"enabled":"false"},"contracts":{"enabled":true}}','limits_json'=>'{}']));
+        self::assertSame(['attachments'=>false,'contracts'=>true,'storage_gb'=>0,'attachments_max_file_mb'=>5],
+            $guard->patientDocumentOptions($this->clinic));
+
+        self::assertTrue($db->table('plans')->where('id', $this->plan)->update([
+            'features_json'=>'{"attachments":{"enabled":1},"contracts":{"enabled":1}}','limits_json'=>'{}']));
+        self::assertSame(['attachments'=>true,'contracts'=>true,'storage_gb'=>0,'attachments_max_file_mb'=>5],
+            $guard->patientDocumentOptions($this->clinic));
+        foreach (['false','42','"invalid"'] as $scalar) {
+            self::assertTrue($db->table('plans')->where('id', $this->plan)->update(['limits_json'=>$scalar]));
+            self::assertFalse($guard->patientDocumentOptions($this->clinic)['attachments']);
+            try {
+                $guard->getLimitValue($this->clinic, 'attachments_max_file_mb', 5);
+                self::fail('Malformed limits cannot grant the default file allowance');
+            } catch (\UnexpectedValueException $error) {
+                self::assertSame('Invalid plan limits.', $error->getMessage());
+            }
+        }
+        self::assertTrue($db->table('plans')->where('id', $this->plan)->update(['limits_json'=>'{}']));
+
+        $roster = new \App\Services\ProviderDirectoryService($db);
+        $staff = new \App\Models\ClinicUserModel($db);
+        $provider = $this->providers[0];
+        $db->table('users')->where('id',$provider)->update(['active'=>0]);
+        $doctors = $roster->listForClinic($this->clinic);
+        self::assertContains($provider, array_column($doctors, 'user_id'));
+        $ids = fn($directory) => array_map('intval',array_column($directory,'id'));
+        $payees = $ids($staff->getActiveUserDirectoryByClinic($this->clinic, $doctors));
+        self::assertSame($payees, $ids($staff->getActiveUserDirectoryByClinic($this->clinic)));
+        self::assertContains($provider, $payees);
+        self::assertContains($this->actor, $payees);
+        self::assertNotContains($provider, $ids($staff->getActiveUserDirectoryByClinic($this->clinic, [])));
+        $db->table('clinic_users')->where(['clinic_id'=>$this->clinic, 'user_id'=>$provider])->update(['status'=>'inactive']);
+        self::assertNotContains($provider, $ids($staff->getActiveUserDirectoryByClinic($this->clinic, $doctors)));
+        self::assertNull($roster->findBookable($this->clinic, $provider));
+
+        $history = new \App\Services\PatientWorkspaceHistoryService($db, false);
+        $summary = fn() => $history->summary($this->clinic, $this->patient, '2026-12-19', null, false);
+        self::assertSame(0, $summary()['active_treatments']);
+        foreach (['completed','active','cancelled','active'] as $i=>$status) {
+            self::assertTrue($db->table('treatments')->insert([
+                'clinic_id'=>$this->clinic,'patient_id'=>$this->patient,'treatment_id'=>$this->prefix.$i,
+                'treatment_name'=>'Sample','treatment_type'=>'endodontic','status'=>$status,
+                'cost'=>'15.00','created_by'=>$this->actor,'start_date'=>'2026-12-18',
+            ]));
+        }
+        $result = $summary();
+        self::assertSame(4, $result['counts']['treatments']);
+        self::assertSame(2, $result['active_treatments']);
+        self::assertSame([], $result['latest']);
+        self::assertNotEmpty($roster->listForClinic($this->clinic));
+        $db->table('clinics')->where('id', $this->clinic)->update(['status'=>'suspended']);
+        self::assertSame([], $roster->listForClinic($this->clinic));
+        self::assertNull($roster->findBookable($this->clinic, $this->providers[1]));
+    }
+
     public function testPatientCreatePageSearchTriggerRequiresViewPermission(): void
     {
         // 1. Granted both patients.create AND patients.view

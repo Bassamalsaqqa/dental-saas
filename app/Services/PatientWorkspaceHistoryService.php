@@ -239,7 +239,14 @@ final class PatientWorkspaceHistoryService
             if ($this->db->fieldExists('deleted_at', 'patients')) {
                 $query->where('p.deleted_at', null);
             }
-            $counts[$table] = $query->countAllResults();
+            if ($type === 'treatment') {
+                $totals = $query->select("COUNT(*) AS total, COUNT(CASE WHEN h.status IN ('completed','cancelled') THEN NULL ELSE 1 END) AS active_count", false)
+                    ->get()->getRowArray();
+                $counts[$table] = (int) $totals['total'];
+                $activeCount = (int) $totals['active_count'];
+            } else {
+                $counts[$table] = $query->countAllResults();
+            }
             if (!$includeLatest) {
                 continue;
             }
@@ -273,11 +280,6 @@ final class PatientWorkspaceHistoryService
             $nextQuery->where('h.appointment_date >=', $clinicToday);
         }
         $next = $nextQuery->orderBy('h.appointment_date', 'ASC')->orderBy('h.appointment_time', 'ASC')->orderBy('h.id', 'ASC')->limit(1)->get()->getRowArray();
-        $active = $this->db->table('treatments h')->join('patients p', 'p.id=h.patient_id AND p.clinic_id=h.clinic_id')->where('h.clinic_id', $clinicId)->where('h.patient_id', $patientId)->groupStart()->whereNotIn('h.status', ['completed','cancelled'])->orWhere('h.status', null)->groupEnd();
-        if ($this->db->fieldExists('deleted_at', 'patients')) {
-            $active->where('p.deleted_at', null);
-        }
-        $activeCount = $active->countAllResults();
         $statuses = implode(',', array_map($this->db->escape(...), \App\Models\ClinicalChargeLineModel::OPEN_STATUSES));
         $open = "ccl.status IN ($statuses) AND ccl.finance_id IS NULL AND ccl.net_production_amount > 0";
         $rows = !$this->includeFinance ? [] : $this->clinicalQuery($clinicId, $patientId, 'treatment', "
