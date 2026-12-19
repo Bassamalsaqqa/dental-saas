@@ -55,6 +55,7 @@ class Entry extends BaseController
         // 4. Render Entry Page
         return view('control_plane/entry', [
             'title' => 'Entry',
+            'localLanguageSwitch' => true,
             'hide_nav' => true
         ]);
     }

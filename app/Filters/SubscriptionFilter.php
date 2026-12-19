@@ -42,7 +42,8 @@ class SubscriptionFilter implements FilterInterface
 
         if (!$isValid) {
             log_message('error', "SUBSCRIPTION_STATE_BLOCK: clinic_id={$clinicId} user_id={$userId} status=" . ($sub['status'] ?? 'none') . " start_at=" . ($sub['start_at'] ?? 'null') . " end_at=" . ($sub['end_at'] ?? 'null') . " reason={$reason}");
-            throw PageNotFoundException::forPageNotFound("Access Denied: Subscription required.");
+            return AuthFilter::impersonationExitPage($request)
+                ?? throw PageNotFoundException::forPageNotFound("Access Denied: Subscription required.");
         }
 
         return null;

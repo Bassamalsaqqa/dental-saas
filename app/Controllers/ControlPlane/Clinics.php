@@ -12,6 +12,7 @@ use App\Models\SettingsModel;
 use App\Models\WhatsAppTenantPolicyModel;
 use App\Services\ControlPlaneAuditService;
 use App\Services\PlanGuard;
+use App\Services\ProviderCurrencySummary;
 use App\Services\WhatsAppTemplateRegistryService;
 use App\Services\WhatsAppTriggerCatalog;
 use App\Services\ClinicAdminLifecycleService;
@@ -212,6 +213,7 @@ class Clinics extends BaseController
                 'name' => $clinic['name'] ?? '',
                 'slug' => $clinic['slug'] ?? '',
                 'status' => $clinic['status'] ?? 'inactive',
+                'can_impersonate' => self::canImpersonate($clinic, $subscription),
                 'plan_name' => $planName,
                 'mrr' => $mrr,
                 'admin_email' => $adminEmail,
@@ -229,19 +231,35 @@ class Clinics extends BaseController
         return $rows;
     }
 
+    private static function canImpersonate(array $clinic, ?array $subscription): bool
+    {
+        return ($clinic['status'] ?? null) === 'active'
+            && (int) ($clinic['id'] ?? 0) > 0
+            && (int) ($subscription['clinic_id'] ?? 0) === (int) $clinic['id']
+            && ClinicSubscriptionModel::evaluateStanding($subscription)['is_valid'];
+    }
+
     /**
      * POST /controlplane/impersonate
      */
     public function impersonate()
     {
-        if (!session()->get('global_mode')) {
+        $this->initPermissionService();
+        if (session()->get('global_mode') !== true || !$this->ionAuth->loggedIn()
+            || !$this->permissionService->isSuperAdmin($this->ionAuth->getUserId())) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Control Plane access required.');
         }
 
-        $clinicId = (int) $this->request->getPost('clinic_id');
-        $clinicModel = new ClinicModel();
-        $clinic = $clinicModel->find($clinicId);
-        if (!$clinic) {
+        // A directory or detail page may predate a suspension or a change in standing.
+        $target = $this->request->getPost('clinic_id');
+        $clinicId = is_string($target) || is_int($target)
+            ? filter_var($target, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
+            : false;
+        $clinic = $clinicId ? (new ClinicModel())->find($clinicId) : null;
+        $subscription = $clinic
+            ? (new ClinicSubscriptionModel())->withoutTenantScope()->getNormalizedSubscription($clinicId)
+            : null;
+        if (!$clinic || !self::canImpersonate($clinic, $subscription)) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found.');
         }
 
@@ -301,11 +319,7 @@ class Clinics extends BaseController
         }
 
         $invoices = [];
-        $invoiceStats = [
-            'outstanding' => 0,
-            'revenue_month' => 0,
-            'overdue' => 0,
-        ];
+        $invoiceStats = [];
         $invoiceDataAvailable = true;
 
         try {
@@ -314,21 +328,7 @@ class Clinics extends BaseController
                 ->orderBy('issue_date', 'DESC')
                 ->findAll() ?: [];
 
-            $currentMonth = date('Y-m');
-            foreach ($invoices as $invoiceRow) {
-                $totalAmount = (float) ($invoiceRow['total_amount'] ?? 0);
-                if (($invoiceRow['status'] ?? '') !== 'paid') {
-                    $invoiceStats['outstanding'] += $totalAmount;
-                }
-                if (($invoiceRow['status'] ?? '') === 'overdue') {
-                    $invoiceStats['overdue'] += 1;
-                }
-                if (!empty($invoiceRow['issue_date']) && str_starts_with($invoiceRow['issue_date'], $currentMonth) && ($invoiceRow['status'] ?? '') === 'paid') {
-                    $invoiceStats['revenue_month'] += $totalAmount;
-                }
-            }
-            $invoiceStats['outstanding'] = round($invoiceStats['outstanding'], 2);
-            $invoiceStats['revenue_month'] = round($invoiceStats['revenue_month'], 2);
+            [$invoices, $invoiceStats] = self::invoiceOverview($invoices, date('Y-m'));
         } catch (\Throwable $e) {
             $invoiceDataAvailable = false;
             log_message('error', 'CONTROL_PLANE_CLINIC_INVOICES_FAILED');
@@ -368,6 +368,7 @@ class Clinics extends BaseController
         return view('control_plane/clinic_detail', [
             'title' => 'Clinic Overview',
             'clinic' => $clinic,
+            'can_impersonate' => self::canImpersonate($clinic, $subscription),
             'admin_info' => $adminInfo,
             'eligible_admin_users' => $eligibleAdminUsers,
             'subscription' => $subscription,
@@ -386,6 +387,55 @@ class Clinics extends BaseController
     }
 
     /**
+     * Keep the five most recent invoices for display, but summarize the full clinic history.
+     * The paid projection is based on issue month, not the date a payment was received.
+     */
+    private static function invoiceOverview(array $invoices, string $month): array
+    {
+        $latest = [];
+        $stats = ['by_currency' => [], 'unknown_currency' => 0, 'overdue' => 0];
+        foreach ($invoices as $invoice) {
+            $unit = ProviderCurrencySummary::currency($invoice['currency'] ?? null);
+            $status = $invoice['status'] ?? '';
+
+            // control_plane_invoices.total_amount is signed DECIMAL(14,2). Keep sums exact.
+            if (!preg_match('/^(-?)([0-9]{1,12})(?:\.([0-9]{1,2}))?$/D', (string) ($invoice['total_amount'] ?? ''), $parts)) {
+                throw new \UnexpectedValueException('Invalid platform invoice amount.');
+            }
+            $cents = (int) $parts[2] * 100 + (int) str_pad($parts[3] ?? '', 2, '0');
+            if ($parts[1] === '-') {
+                $cents = -$cents;
+            }
+            if (count($latest) < 5) {
+                $invoice['display_currency'] = $unit;
+                $invoice['total_cents'] = $cents;
+                $latest[] = $invoice;
+            }
+            if ($status === 'overdue') {
+                ++$stats['overdue'];
+            }
+            if ($unit === 'UNKNOWN') {
+                // Two invoices with missing units need not share a currency.
+                ++$stats['unknown_currency'];
+                continue;
+            }
+
+            $stats['by_currency'][$unit] ??= ['outstanding' => 0, 'revenue_month' => 0];
+            if ($status === 'paid' && !str_starts_with($invoice['issue_date'] ?? '', $month)) {
+                continue;
+            }
+            $metric = $status === 'paid' ? 'revenue_month' : 'outstanding';
+            $sum = $stats['by_currency'][$unit][$metric] + $cents;
+            if (!is_int($sum)) {
+                throw new \OverflowException('Platform invoice total exceeds integer precision.');
+            }
+            $stats['by_currency'][$unit][$metric] = $sum;
+        }
+
+        return [$latest, $stats];
+    }
+
+    /**
      * POST /controlplane/clinics/{id}/subscription/start
      */
     public function startSubscription(int $id)
@@ -397,7 +447,9 @@ class Clinics extends BaseController
         }
 
         $planId = (int) $this->request->getPost('plan_id');
-        $duration = (string) ($this->request->getPost('duration') ?? 'monthly');
+        $duration = $this->request->getPost('duration');
+        // A replacement discards the current term. Leave absent and malformed choices invalid.
+        $duration = is_string($duration) ? $duration : '';
         $actorUserId = (int) (session()->get('user_id') ?? 0);
 
         $result = $this->subscriptionService->startSubscription(

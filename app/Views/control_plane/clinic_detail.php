@@ -64,12 +64,21 @@ echo '<footer>
 <?= esc($clinic['created_at']??'—') ?>
 </dd>
 </dl>
+<?php if (($can_impersonate ?? false) === true): ?>
 <?php $clinicForm('controlplane/impersonate',$cl('EnterClinic')); ?>
 <input type="hidden" name="clinic_id" value="<?= esc($clinic['id']) ?>">
 <p>
 <?= $cl('EnterNote') ?>
 </p>
 <?php $clinicEnd($cl('EnterClinic')); ?>
+<?php else: ?>
+<p class="form-notice"><?= $cl('EnterClinic') ?> · <?= esc(lang('UI.settingsUnavailable')) ?></p>
+<?php if (($clinic['status'] ?? null) === 'active'): ?>
+<a class="button secondary" href="#clinic-subscription"><?= $cl('Subscription') ?></a>
+<?php else: ?>
+<a class="button secondary" href="#clinic-lifecycle"><?= $cl('Lifecycle') ?></a>
+<?php endif; ?>
+<?php endif; ?>
 </aside>
 <div class="clinic-main">
 <section id="clinic-access" class="form-section">
@@ -212,7 +221,22 @@ echo '<footer>
 <?php endforeach; ?>
 </select>
 </div>
-<?php $clinicEnd($cl('ChangePlan')); ?>
+<div class="form-field">
+<label for="clinic-start-duration">
+<?= $cl('NewTerm') ?>
+</label>
+<select id="clinic-start-duration" name="duration" required>
+<option value=""><?= $cl('ChooseTerm') ?></option>
+<option value="monthly"><?= $cl('Month') ?></option>
+<option value="yearly"><?= $cl('Year') ?></option>
+<option value="lifetime"><?= $cl('Lifetime') ?></option>
+</select>
+</div>
+<label class="clinic-pause">
+<input type="checkbox" required>
+<span><?= $cl('ConfirmReplacement') ?></span>
+</label>
+<?php $clinicEnd($cl('StartSubscription')); ?>
 <?php $clinicForm($clinicRoute.'/subscription/extend',$cl('Extend')); ?>
 <input type="hidden" name="expected_subscription_id" value="<?= (int) ($subscription['id'] ?? 0) ?>">
 <input type="hidden" name="expected_end_at" value="<?= ($subscription&&$subscription['end_at']!==null)?esc($subscription['end_at']):'__NULL__' ?>">
@@ -280,30 +304,33 @@ echo '<footer>
 <p>
 <?= $cl('BillingProjectionNote') ?>
 </p>
+<?php
+$invoiceAmount = static function (int $cents): string {
+    // Group whole digits without converting a potentially large aggregate to a float.
+    $whole = preg_replace('/\B(?=(?:[0-9]{3})+$)/', ',', (string) abs(intdiv($cents, 100)));
+    return ($cents < 0 ? '-' : '') . $whole . '.' . str_pad((string) abs($cents % 100), 2, '0', STR_PAD_LEFT);
+};
+?>
+<?php if (!empty($invoiceStats['unknown_currency'])): ?>
+<p class="form-notice">
+<?= $cl('UnclassifiedInvoices') ?> · <bdi><?= (int) $invoiceStats['unknown_currency'] ?></bdi>
+</p>
+<?php endif; ?>
 <dl class="clinic-subscription-facts">
+<?php foreach (['outstanding' => 'Outstanding', 'revenue_month' => 'MonthPaid'] as $metric => $label): ?>
 <div>
-<dt>
-<?= $cl('Outstanding') ?>
-</dt>
-<dd>
-<?= !empty($invoice_data_available)?'$'.number_format($invoiceStats['outstanding']??0,2):'—' ?>
-</dd>
+<dt><?= $cl($label) ?></dt>
+<?php foreach ($invoiceStats['by_currency'] as $unit => $totals): ?>
+<dd><bdi dir="ltr"><?= esc($unit) ?> <?= esc($invoiceAmount($totals[$metric])) ?></bdi></dd>
+<?php endforeach; ?>
+<?php if (!$invoiceStats['by_currency']): ?>
+<dd>—</dd>
+<?php endif; ?>
 </div>
+<?php endforeach; ?>
 <div>
-<dt>
-<?= $cl('MonthPaid') ?>
-</dt>
-<dd>
-<?= !empty($invoice_data_available)?'$'.number_format($invoiceStats['revenue_month']??0,2):'—' ?>
-</dd>
-</div>
-<div>
-<dt>
-<?= $cl('Overdue') ?>
-</dt>
-<dd>
-<?= !empty($invoice_data_available)?(int)($invoiceStats['overdue']??0):'—' ?>
-</dd>
+<dt><?= $cl('Overdue') ?></dt>
+<dd><?= (int) $invoiceStats['overdue'] ?></dd>
 </div>
 </dl>
 </section>
@@ -319,7 +346,7 @@ echo '<footer>
 </tr>
 </thead>
 <tbody>
-<?php foreach(array_slice($invoices,0,5) as $inv): ?>
+<?php foreach($invoices as $inv): ?>
 <tr data-clinic-invoice>
 <td>
 <a href="<?= base_url('controlplane/invoices/'.(int)$inv['id']) ?>">
@@ -329,7 +356,12 @@ echo '<footer>
 <td>
 <?= esc($inv['issue_date']) ?>
 </td>
-<td>$<?= number_format($inv['total_amount'],2) ?>
+<td>
+<?php if ($inv['display_currency'] === 'UNKNOWN'): ?>
+<bdi dir="ltr"><?= esc($invoiceAmount($inv['total_cents'])) ?></bdi> <?= $cl('UnknownCurrency') ?>
+<?php else: ?>
+<bdi dir="ltr"><?= esc($inv['display_currency']) ?> <?= esc($invoiceAmount($inv['total_cents'])) ?></bdi>
+<?php endif; ?>
 </td>
 <td>
 <?= $clinicState($inv['status']??'') ?>
