@@ -1,6 +1,6 @@
 # WhatsApp Current State
 
-Last reviewed December 19, 2026 against the local Revision C candidate.
+Last reviewed December 19, 2026 against installed source `ef936f02`.
 
 Activation remains gated. Clinic settings describe local configuration and observed message outcomes. A successful settings check does not prove delivery. The staff assistant runs only in isolated tests.
 
@@ -23,13 +23,7 @@ Activation remains gated. Clinic settings describe local configuration and obser
 
 ## Operations
 
-```bash
-php spark whatsapp:ops-check
-php spark whatsapp:queue-product-flows
-php spark notifications:dispatch --channel whatsapp
-```
-
-These are operational commands for an approved environment only. Queueing precedes dispatch. Never use a real queue as a setup test.
+Use the [clinic-scoped runbook](OPERATIONS_RUNBOOK.md#whatsapp) for approved checks, queueing and dispatch. Omitting the clinic when queueing can affect all clinics.
 
 Clinic defaults are 20 calls per rolling hour, 50 per rolling 24 hours, 1,000 per rolling 30 days and three per patient per clinic per rolling 24 hours. Each provider POST counts, including failures, retries and sender fallback. Local refusals consume no call. A reservation survives uncertain transport. The monthly subscription allowance is separate. Call storage and verified history are prerequisites. The [provider-call definition](../app/Database/StagedMigrations/2026-12-18-000001_WhatsAppProviderCalls.php) is outside automatic discovery. Its SQL has been exercised only on synthetic storage during this work.
 

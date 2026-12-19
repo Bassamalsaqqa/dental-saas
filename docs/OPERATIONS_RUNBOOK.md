@@ -44,15 +44,32 @@ php spark routes | findstr /I "controlplane app-api api/v1 api/search"
 
 ## WhatsApp
 
-Queue/dispatch commands can create records or send real messages. Use them only for an explicitly authorized operational task against the verified target, never as routine readiness checks.
+Only run queue or dispatch for an approved target with sending authorized. For a read-only health check, pass the approved clinic ID to `whatsapp:ops-check`. Omitting it reports global health. Never use the real queue as a test. The [pilot checklist](WHATSAPP_CURRENT_STATE.md) records the remaining prerequisites.
 
-```powershell
-php spark whatsapp:ops-check
-php spark whatsapp:queue-product-flows
-php spark notifications:dispatch --channel whatsapp
+On installed `ef936f02`, omitting the clinic or using `--clinic-id=19` can queue for **all clinics**. A bare `--clinic-id` can select clinic 1. Confirm the numeric ID independently and pass it as a separate argument. Some refusals return a successful shell status.
+
+Dispatch can send **older pending or stale WhatsApp messages** for the selected clinic, oldest first. Verify the reported scope, counts and ledger. Proceed only if the entire eligible backlog is authorized.
+
+```bash
+# Queue only, in the approved environment
+[[ ${CLINIC_ID:-} =~ ^[1-9][0-9]*$ ]] && php spark whatsapp:queue-product-flows --clinic-id "$CLINIC_ID"
 ```
 
-Queue product workflows before dispatch.
+```bash
+# Only after verifying the queue
+[[ ${CLINIC_ID:-} =~ ^[1-9][0-9]*$ ]] && php spark notifications:dispatch --clinic-id "$CLINIC_ID" --channel whatsapp
+```
+
+### Other operational commands
+
+| Command | Scope and checks |
+| --- | --- |
+| `whatsapp:seed-local-test` | Isolated synthetic targets only. It writes platform secrets and plan settings and lacks a production guard. Never run on Hostinger. |
+| `tenant:run-job` | Require a verified clinic and an authorized job. Check the job audit. Report reruns consume quota and notification jobs can deliver. |
+| `attachments:derive` | Approved clinic batches only. Check the lock and results before resuming. |
+| `contracts:signing-recovery` | Reports by default. Reconciliation requires approval and verified signing journals. |
+| `rbac:sync` | Global role writes require separate authorization and grant comparison. |
+| `exports:prune` | Physical deletion is disabled. A zero exit status does not establish cleanup. |
 
 ## Continuing on another machine
 
@@ -84,16 +101,16 @@ Owner authorizes source integration and production deployment separately. Do not
 
 1. Reconcile exact live SHA/tree with the approved release ref. Inspect hooks and deployment triggers read-only; do not assume a push is harmless.
 2. Confirm explicit Hostinger PHP runtime `/opt/alt/php83/usr/bin/php`, installed table and migration inventory from PROJECT_STATE, current ENV flags and exact installed schema/history. The two staged evidence migrations are already applied; do not rerun them. Clinic managers supply missing doctors and rooms before their first new booking. Do not infer resources or switch flags. No blanket `spark migrate`, dependency installation or GitHub Actions.
-3. Adapt a private generator copy and regression suite for the actual base, approved candidate, compatible recovery tree and current guards. Verify ref, manifest, checksums, source hashes, native PHP lint, ownership and destination preflight. Require a fresh candidate-bound off-host checkpoint (at most 24 hours old) and a verified socket-only restore including plaintext teardown. SQL and file streams are sequential. Keep preimages in private 0700 directories with 0600 files.
+3. Adapt a private generator copy and regression suite for the actual base, approved candidate, compatible recovery tree and current guards. Verify ref, manifest, checksums, source hashes, native PHP lint, ownership and destination preflight. Require a fresh candidate-bound off-host checkpoint (at most 24 hours old) and a verified socket-only restore including plaintext teardown. Verify the capture start time, unbound manifest and exactly one helper checksum before binding, then independently verify the bound packet before maintenance. SQL and file streams are sequential. Keep preimages in private 0700 directories with 0600 files.
 4. Preserve `.env`, both rewrite files, writable storage, uploads, data and quarantine. Only the known root `.htaccess` overlay is expected. The PR24 quarantine deletions are already committed. Never reuse their former deletion allowance. Authenticate privately. Verify public 503 and admitted requests, check visible workers and capture the current baseline under maintenance. Pass an absolute private stage path for capture and verification because the acceptance helper changes its working directory to the application root.
 5. Execute only the reviewed exact-SHA helper with release-specific authorization. Use umask 0022 for source checkout and restore 0077 for private work. No archive overwrite, Git reset, protected-file replacement, broad chmod or local SQL import. Verify HEAD, tree, source bytes and 0644 web assets.
 6. For an authorized expansion, verify original data and source before DDL. Apply only the reviewed migration versions under the gate, verify their schema and history, compare every previous row and definition excluding only intended schema changes, and verify again after authenticated checks. A source recovery helper pinned to the old schema is ineligible after DDL. Keep maintenance active on failure and reconcile partial state before continuing.
 7. On source-only releases compare all rows, definitions, migration history, settings and protected files before and after authenticated EN/AR checks. Require verified postflight before releasing maintenance. Check HTTP 200 and served JS/CSS hashes including `select2-init.js` and `contextual-workspace.js`. Compare origin and served bytes before a scoped CDN purge and recheck.
-8. Confirm normal operation, gate revocation and API denial semantics. Require physical absence of `_debug_diff.txt`, `index_public.php` and `redirect.php` plus public 403/404 after reopening. A 503 during maintenance proves only the gate. Retire disposable cookies and retain evidence.
+8. Confirm normal operation, gate revocation and API denial semantics. Require physical absence of `_debug_diff.txt`, `index_public.php` and `redirect.php` plus public 403/404 after reopening. A 503 during maintenance proves only the gate. Persist each session rotation, restore the original locale, sign out with CSRF-protected POST and retain private evidence. Verify rollback against the recovery tree’s own page markers and assets.
 
 ### Rollback Guidance
 
-Future packets must pin the installed commit and tree in [PROJECT_STATE](PROJECT_STATE.md), actual installed fingerprints and the current ENV SHA-256 `63c03dab2bf6ca9e231e35392681337c6188419fbed15c04e355e31a9985dd24` (0600). The December 18 source release used the private packet for `0935a8ce`. Its recovery tree is `111e13a212e947cdd0961ffb36b9ca89fa699c78`. The earlier December 13 source-only release used `~/.denta-release-next-f475a10b/` and `~/.denta-release-f475a10b/`. Its verified recovery ref `refs/recovery/f475a10b` points to compatible tree `f85fd2ce`. The older pre-expansion recovery tree `0ddaf268` remains ineligible. During isolated restore, compare named foreign keys by exact definition if MariaDB prints them in a different order. Adapt the base and recovery pins to the actual installed tree before generating another packet. These are exact-release tools, not permission to reuse stale attestations. Preserve compatible readers and all evidence; prefer fix forward. Never restore an older business database over subsequent activity. Keep protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable. Bounded observations cannot establish global inactivity.
+Future packets must pin the installed commit and tree in [PROJECT_STATE](PROJECT_STATE.md), actual installed fingerprints and the current ENV SHA-256 `63c03dab2bf6ca9e231e35392681337c6188419fbed15c04e355e31a9985dd24` (0600). The December 19 source release used `ef936f02`. Its verified recovery ref `refs/recovery/ef936f02` points to `dc9799531b4d77dcc9b04422844af07403e768c8`. The December 18 source release used the private packet for `0935a8ce`. Its recovery tree is `111e13a212e947cdd0961ffb36b9ca89fa699c78`. The earlier December 13 source-only release used `~/.denta-release-next-f475a10b/` and `~/.denta-release-f475a10b/`. Its verified recovery ref `refs/recovery/f475a10b` points to compatible tree `f85fd2ce`. The older pre-expansion recovery tree `0ddaf268` remains ineligible. During isolated restore, compare named foreign keys by exact definition if MariaDB prints them in a different order. Adapt the base and recovery pins to the actual installed tree before generating another packet. These are exact-release tools, not permission to reuse stale attestations. Preserve compatible readers and all evidence; prefer fix forward. Never restore an older business database over subsequent activity. Keep protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable. Bounded observations cannot establish global inactivity.
 
 ## Troubleshooting
 

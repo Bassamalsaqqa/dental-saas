@@ -11,7 +11,7 @@ Start with [the document map](START_HERE.md#fresh-thread). Use the installed sta
 
 ## 1. Stack & Architecture Boundaries
 
-- **Backend:** CodeIgniter 4 (PHP 8.2+; production runs PHP 8.3.37; accepted local CLI checks used PHP 8.4.28).
+- **Backend:** CodeIgniter 4 requires PHP 8.2+. The installed Hostinger CLI ran PHP 8.3.38 and local checks used PHP 8.4.29.
 - **Presentation:** Native server-rendered PHP views (`app/Views`) with shadcn-inspired Studio components ([`docs/UI_STUDIO_COMPONENTS.md`](UI_STUDIO_COMPONENTS.md)) and Tailwind CSS 3.
 - **Enhanced UI Controls:** jQuery 3.7.1, Select2, and Font Awesome Free 6.4.0 vendored under `public/assets/vendor/fontawesome` (CDN loading prohibited by [DECISIONS.md](DECISIONS.md)).
 - **Database:** Check the [installed runtime](PROJECT_STATE.md). Local synthetic MariaDB 11.8.6 evidence does not imply cross-version schema parity.

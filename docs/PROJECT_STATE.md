@@ -1,20 +1,22 @@
 # Project state
 
-Verified December 18, 2026. This file owns the installed baseline. [PRODUCT.md](../PRODUCT.md) owns product decisions, [WORK_PROGRAM](WORK_PROGRAM.md) owns remaining work and [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md) owns release procedures.
+Verified December 19, 2026. This file owns the installed baseline. [PRODUCT.md](../PRODUCT.md) owns product decisions, [WORK_PROGRAM](WORK_PROGRAM.md) owns remaining work and [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md) owns release procedures.
 
 ## GitHub and production
 
 | Item | Verified state |
 | --- | --- |
 | GitHub | [Bassamalsaqqa/dental-saas](https://github.com/Bassamalsaqqa/dental-saas), default branch `main`. |
-| Installed source | [0935a8ced4a2f866e395730d65c851f49a89223c](https://github.com/Bassamalsaqqa/dental-saas/commit/0935a8ced4a2f866e395730d65c851f49a89223c), tree `dc9799531b4d77dcc9b04422844af07403e768c8`. The release record is a separate documentation commit. |
+| Installed source | [ef936f02bcd92140c260b76ff9025b1061979641](https://github.com/Bassamalsaqqa/dental-saas/commit/ef936f02bcd92140c260b76ff9025b1061979641), tree `000f91bf4132cce98c9305b9f600c7a6d33db406`. The release record is a separate documentation commit. |
 | [Hostinger](https://denta.palsync.net) | `NORMAL_OPERATION`, reviewed front controller, maintenance off, protected hashes intact. Live Git is named `main` and tracks historical `origin/main`. Only the expected root `.htaccess` overlay is modified. Never pull, reset, rename or reconfigure this checkout. |
 | Runtime | PHP CLI 8.3.38 and MariaDB 12.3.4 at release. 74 tables / 87 migration records. Source-only update with unchanged schema, history, settings and environment. |
 | Feature state | `linkedScheduleAmendments` and `employeeSalaryPayees` enabled. `manualAppointmentContacts` disabled. All clinics use clinic hours, qualified doctors and named rooms. Theme persistence, invoice corrections and outbound messaging have no new authorization. |
 
-[PR 30](https://github.com/Bassamalsaqqa/dental-saas/pull/30) preserved both histories, including the historical rights and license commit. Merge `a931d48c` has the installed tree. Preserve archive and production tags. Compare future releases with the **installed commit**.
+[PR 30](https://github.com/Bassamalsaqqa/dental-saas/pull/30) preserved both histories, including the historical rights and license commit. Merge `a931d48c` matches the December 18 tree at `0935a8ce`. Preserve archive and production tags. Compare future releases with the **installed commit**.
 
-## Installed implementation at 0935a8ce
+## Installed implementation at ef936f02
+
+The December 19 update preserves earlier medical history on unrelated examination edits and binds validation recovery to the original examination. Rebooking retains the recovery list. Keyboard selection, clinic-day inventory refresh and session rotation were corrected. The [WhatsApp staff assistant](WHATSAPP_CURRENT_STATE.md) has no live enrollment, webhook or delivery path.
 
 - **Clinic workflows.** Native CI4 Studio views use shared controls, localized icons, list defaults of 100, single-layer Settings and patient navigation, filled secondary actions and searchable patient and statement account selection. The patient registry no longer depends on the remote DataTables scripts. [Studio component guide](UI_STUDIO_COMPONENTS.md).
 - **Scheduling.** Hours links directly to doctor and room setup and shows booking readiness. Active qualified clinic members use clinic hours even without login access. Managers complete missing setup before new bookings. Routine conflict-free saves use the existing locked writers. Changes affecting visits retain review. Ordinary creation and authorized schedule corrections support past, ongoing and future visits. Linked changes require a reason and preserve original evidence. Completed visits stay completed without reserving a future slot. Procedure scheduling retains upcoming-only rules. A confirmed save survives a failed refresh. An uncertain result must be reconciled on the submitted date before retry. [Scheduling contract](SaaS/DOCTOR_SCHEDULING_CONTRACT.md).
@@ -25,8 +27,8 @@ Verified December 18, 2026. This file owns the installed baseline. [PRODUCT.md](
 
 ## Recovery and evidence
 
-The December 18 source release changed 884 manifest paths and separately replaced the protected front controller after rehearsal. The isolated checkpoint restore verified 74 tables, 87 migration records, 10,333 rows and 218 stored entries. The temporary restore was retired. All 10,333 rows and schema definitions matched before and after authenticated checks under maintenance.
+The December 19 source release changed 100 paths, including 14 additions. The front controller and automatic migrations stayed unchanged. An isolated restore of the encrypted off-host checkpoint verified 74 tables, 87 migration records, 10,334 rows and 246 stored entries. The temporary restore and plaintext were retired. All rows, definitions, settings and migration history matched across the maintenance window.
 
-- Each language passed 17 authenticated HTTP page checks including calendar, booking, providers, settings, statements and clinical lists. These checks covered rendered markup only. Maintenance ended and the gate was revoked.
-- After reopening, 13 authenticated pages, private-path containment and unauthenticated API denial (401 JSON) passed. Initial external reads found stale unversioned JavaScript. After a site-only CDN purge all 44 tested assets matched at plain and content-hashed URLs.
-- Retain the private release packet, encrypted backup, separate key, restore proof, Hostinger stage and vault. Verified recovery ref `refs/recovery/0935a8ce` has tree `111e13a212e947cdd0961ffb36b9ca89fa699c78` from `f475a10b`. Keep prior recovery evidence. Obtain new authorization and a fresh verified checkpoint for any future release. See [operations](OPERATIONS_RUNBOOK.md#controlled-production-release).
+- Under maintenance, 17 authenticated pages passed in English and Arabic, including calendar, booking, providers, settings, statements and clinical lists. The original locale was restored. Postflight passed before reopening and the gate was revoked.
+- After reopening, all 17 pages passed in Arabic. The API returned JSON 401 without a bearer token and all three retired public paths returned 404. Three unversioned scripts initially served older CDN copies. After a site-only CDN purge, ten assets matched the release at plain and versioned URLs. Both release sessions were signed out. Page checks verify rendered content only.
+- Verified live HEAD and tree against the installed source above. Recovery ref `refs/recovery/ef936f02` has tree `dc9799531b4d77dcc9b04422844af07403e768c8` from `0935a8ced4a2f866e395730d65c851f49a89223c`. Retain the private release packet, encrypted checkpoint, separate key, restore proof, Hostinger stage, vault and earlier recovery evidence. Future releases need fresh authorization and a new verified checkpoint. See [operations](OPERATIONS_RUNBOOK.md#controlled-production-release).
