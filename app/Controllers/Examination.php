@@ -123,9 +123,9 @@ class Examination extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException($e->getMessage());
         }
 
-        $returnTo = $retry
-            ? $this->resolveCreateReturnTo((int) $patientId, $context['return_to'] ?? null)
-            : $this->sanitizeInternalReturnTo($context['return_to'] ?? null, ['patient', 'patients', 'examination', 'examinations', 'dashboard']);
+        $returnTo = $this->resolveCreateReturnTo(
+            (int) $patientId, $context['return_to'] ?? null, (int) ($appointmentContext['id'] ?? 0)
+        );
         if (!$returnTo && !empty($selectedPatient['id'])) {
             $returnTo = 'patient/' . (int) $selectedPatient['id'];
         }
@@ -267,9 +267,9 @@ class Examination extends BaseController
             }
 
             $returnTo = ($copyFrom ? \App\Services\DoctorWorkspace::returnTarget($this->request->getPost('return_to'), 'examinations') : null)
-                ?? $this->resolveCreateReturnTo((int) $examinationData['patient_id'], $this->request->getPost('return_to'));
+                ?? $this->resolveCreateReturnTo((int) $examinationData['patient_id'], $this->request->getPost('return_to'), (int) $examinationData['appointment_id']);
             if ($returnTo) {
-                return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'examinations', 'dashboard'])
+                return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'examinations', 'dashboard', 'appointment'])
                     ->with('success', lang('Studio.noticeExamCreated'));
             }
 
@@ -409,8 +409,12 @@ class Examination extends BaseController
         return $this->view('examination/show', $data);
     }
 
-    private function resolveCreateReturnTo(int $patientId, $returnToRaw): ?string
+    private function resolveCreateReturnTo(int $patientId, $returnToRaw, int $appointmentId = 0): ?string
     {
+        if ($appointmentId > 0 && $returnToRaw === 'appointment/' . $appointmentId && has_permission('appointments', 'view')) {
+            return $returnToRaw;
+        }
+        if (!is_string($returnToRaw)) return null;
         $returnTo = $this->sanitizeInternalReturnTo((string) $returnToRaw, ['patient', 'patients', 'examination', 'examinations', 'dashboard']);
         if (!$returnTo) {
             return null;

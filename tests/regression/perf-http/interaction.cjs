@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require('playwright-core');
-const {focus, count, language, key, cookies, size, ids} = JSON.parse(fs.readFileSync(0, 'utf8'));
+const {focus, count, language, key, cookies, size, ids, showCode} = JSON.parse(fs.readFileSync(0, 'utf8'));
+assert.equal(typeof showCode, 'boolean');
 const origin = 'http://127.0.0.1:57591';
 const assets = fs.realpathSync('public/assets') + path.sep;
 const tasks = {
@@ -104,7 +105,9 @@ async function verify(page, name, responses) {
             assert([patient(i) + ' (No Phone)', patient(i) + ' ()'].includes(row.text));
         });
         const options = page.locator('#patientSelect-options [role=option]:visible');
-        assert.deepEqual(await options.allTextContents(), data.results.map(row => row.text));
+        const phone = language === 'ar' ? 'لا يوجد هاتف' : 'No phone';
+        assert.deepEqual(await options.allTextContents(), data.results.map((row, index) => showCode
+            ? patient(indices[index]) + ' (' + phone + ') · \u2066' + row.patient_code + '\u2069' : row.text));
         const pager = page.locator('#patientSelect-options ~ .patient-picker-pages button');
         assert.equal(await pager.count(), 2);
         assert.equal(await pager.first().isVisible(), false);

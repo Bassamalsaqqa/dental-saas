@@ -75,41 +75,8 @@ $activeMedicalAlerts = \App\Services\PatientMedicalAlerts::active($patient);
 $hasStructuredMedicalAlerts = !empty($activeMedicalAlerts);
 $medicalAlertCount = count($activeMedicalAlerts);
 
-$lastVisitLabel = lang('UI.patientNoVisitsYet');
-$lastVisitSubLabel = lang('UI.patientClinicalHistoryState');
-$latestTimestamp = null;
-$latestTimestampLabel = null;
-
-$updateLatest = static function (?string $dateValue, string $label) use (&$latestTimestamp, &$latestTimestampLabel): void {
-    if (!$dateValue) {
-        return;
-    }
-
-    $timestamp = strtotime($dateValue);
-    if ($timestamp === false) {
-        return;
-    }
-
-    if ($latestTimestamp === null || $timestamp > $latestTimestamp) {
-        $latestTimestamp = $timestamp;
-        $latestTimestampLabel = $label;
-    }
-};
-
-foreach (array_filter([$workspaceSummary['latest']['appointments'] ?? null]) as $appointmentItem) {
-    $updateLatest($appointmentItem['appointment_date'] ?? null, $appointmentItem['appointment_type'] ?? lang('UI.patientAppointments'));
-}
-foreach (array_filter([$workspaceSummary['latest']['examinations'] ?? null]) as $examinationItem) {
-    $updateLatest($examinationItem['examination_date'] ?? null, $examinationItem['examination_type'] ?? lang('UI.patientExaminations'));
-}
-foreach (array_filter([$workspaceSummary['latest']['treatments'] ?? null]) as $treatmentItem) {
-    $updateLatest($treatmentItem['start_date'] ?? null, $treatmentItem['treatment_name'] ?? lang('UI.patientTreatments'));
-}
-if ($latestTimestamp !== null) {
-    $lastVisitLabel = formatDate(date('Y-m-d', $latestTimestamp));
-    $lastVisitSubLabel = $latestTimestampLabel ?: lang('UI.patientClinicalHistoryState');
-}
-$lastVisitChipValue = $latestTimestamp !== null ? $lastVisitLabel : lang('UI.patientNoneShort');
+$completedDate = $workspaceSummary['last_completed_appointment'] ?? null;
+$lastVisitLabel = $completedDate ? formatDate($completedDate) : lang('UI.patientNoVisitsYet');
 
 $nextAppointmentLabel = lang('UI.patientNoUpcomingAppointment');
 $nextAppointmentSubLabel = lang('UI.patientAppointmentScheduleState');

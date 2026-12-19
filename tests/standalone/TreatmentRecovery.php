@@ -250,8 +250,12 @@ namespace {
             $check('//select[@name="patient_id" and @required and not(option[@selected])]');
             $check('//section[@role="alert"]//a[@href="#treatment-patient" and text()="'.lang('Treatment.reselect_patient').'"]');
         }
-        $check(in_array($case, ['unavailable','changed','examMismatch'], true) ? 'not(//select[@name="patient_id"]/option[@selected])'
-            : '//select[@name="patient_id"]/option[@selected and @value="101" and contains(.,"Demo One")]');
+        if ($case === 'create' || $case === 'exam') {
+            $check('not(//select[@name="patient_id"]) and //input[@type="hidden" and @name="patient_id" and @value="101"] and //strong[contains(.,"Demo One")]');
+        } else {
+            $check(in_array($case, ['unavailable','changed','examMismatch'], true) ? 'not(//select[@name="patient_id"]/option[@selected])'
+                : '//select[@name="patient_id"]/option[@selected and @value="101" and contains(.,"Demo One")]');
+        }
         $check('//select[@name="treatment_type"]/option[@selected and @value="'.$controller->post['treatment_type'].'"]');
         $check('//textarea[@name="usage_notes" and text()="<draft>"]');
         $check('//select[@class="item-select"]/option[@selected and @value="4"]');
@@ -413,7 +417,7 @@ namespace {
     $check('//input[@name="appointment_id" and @value="23"]');
     $check('//input[@name="examination_id" and @value="17"]');
     $check('//input[@name="return_to" and @value="appointment/23"]');
-    $check('//select[@name="patient_id"]/option[@selected and @value="101" and contains(.,"Demo One")]');
+    $check('not(//select[@name="patient_id"]) and //input[@type="hidden" and @name="patient_id" and @value="101"] and //strong[contains(.,"Demo One")]');
     $check('//textarea[@name="description" and text()="Draft for visit 23"]');
     $check('//input[@name="procedure_intent" and @value="start_now" and @checked]');
     $check('//section[@role="alert" and contains(.,"'.lang('DoctorScheduleSettings.invalidDoctor').'")]');
@@ -441,11 +445,11 @@ namespace {
     $render(['examination_id'=>'17', 'tooth_number'=>'16', 'return_to'=>'appointment/23']);
     $check('//input[@name="appointment_id" and @value="23"]');
     $check('//input[@name="return_to" and @value="appointment/23"]');
-    $check('//select[@name="patient_id"]/option[@selected and @value="101"]');
+    $check('not(//select[@name="patient_id"]) and //input[@type="hidden" and @name="patient_id" and @value="101"]');
     $check('//textarea[@name="description" and not(text())]');
     $check('//select[@name="treating_user_id"]/option[@selected and @value="7"]');
     $render($third);
-    $check('//select[@name="patient_id"]/option[@selected and @value="102"]');
+    $check('not(//select[@name="patient_id"]) and //input[@type="hidden" and @name="patient_id" and @value="102"]');
     $check('//input[@name="appointment_id" and @value="24"]');
     $check('//input[@name="examination_id" and @value="18"]');
     $check('//input[@name="return_to" and @value="patient/102?tab=treatments"]');
@@ -454,7 +458,7 @@ namespace {
     $check('//textarea[@name="description" and text()="Second draft"]');
     $check('//input[@name="return_to" and @value="examination/17"]');
     $render($first + ['patient_id'=>'102', 'examination_id'=>'18', 'appointment_id'=>'24', 'return_to'=>'patient/102']);
-    $check('//select[@name="patient_id"]/option[@selected and @value="101"]');
+    $check('not(//select[@name="patient_id"]) and //input[@type="hidden" and @name="patient_id" and @value="101"]');
     $check('//input[@name="appointment_id" and @value="23"]');
     $check('//input[@name="examination_id" and @value="17"]');
     $check('//input[@name="return_to" and @value="appointment/23"]');
@@ -546,7 +550,7 @@ namespace {
     $render($retry(['examination_id'=>'', 'source_modal'=>'treatment_quick_create'] + $linked));
     $check('//input[@name="appointment_id" and @value="23"]');
     $check('//input[@name="examination_id" and @value=""]');
-    $check('//select[@name="patient_id"]/option[@selected and @value="101"]');
+    $check('not(//select[@name="patient_id"]) and //input[@type="hidden" and @name="patient_id" and @value="101"]');
     $case = 'standalone';
     $unlinked = ['appointment_id'=>'', 'examination_id'=>'', 'return_to'=>'treatments'] + $linked;
     unset($unlinked['source_provider_user_id'], $unlinked['source_schedule_revision']);

@@ -49,7 +49,7 @@
                                                             if (!empty($item['doctor'])) {
                                                                 $timelineMeta[] = [
                                                                     'icon' => 'fas fa-user-md',
-                                                                    'text' => 'Dr. ' . $item['doctor'],
+                                                                    'text' => $item['doctor'],
                                                                 ];
                                                             }
                                                             $timelineFacts = array_values(array_filter($timelineMeta, static fn($metaItem): bool => !empty($metaItem['text'])));

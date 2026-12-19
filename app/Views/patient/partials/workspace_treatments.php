@@ -36,7 +36,7 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
                                                 'on_hold', 'pending', 'needs_attention' => 'bg-amber-100 text-amber-800 ring-amber-200/70',
                                                 default => 'bg-slate-100 text-slate-700 ring-slate-200/70',
                                             };
-                                            $doctorName = trim((string) (($trt['doctor_first_name'] ?? '') . ' ' . ($trt['doctor_last_name'] ?? '')));
+                                            $doctorName = \App\Libraries\ProviderDisplayLabel::forOption($trt['treating_user_id'] ?? null, $trt['treating_name_snapshot'] ?? null);
                                             if ($doctorName === '') {
                                                 $doctorName = lang('UI.patientUnknownDoctor');
                                             }

@@ -749,6 +749,72 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         self::assertSame(0, $this->db->table('treatments')->where('clinic_id', $this->clinic)->countAllResults());
     }
 
+    public function testHistoryUsesStoredCliniciansAndSeparatesCompletedFromFutureAppointments(): void
+    {
+        $this->grantPermission('patients', 'view');
+        $this->grantPermission('appointments', 'view');
+        $form = $this->treatmentForm();
+        [$dentist, $examiner] = $this->providers;
+        $this->postWithCsrf('treatment/store', $form + ['description' => 'Provider snapshot test'])->assertRedirect();
+        $treatment = $this->db->table('treatments')->where('clinic_id', $this->clinic)->get()->getRowArray();
+        self::assertSame($dentist, (int) $treatment['treating_user_id']);
+        self::assertNotEmpty($treatment['treating_name_snapshot']);
+        $exam = $this->createExamination(['treating_user_id' => $examiner, 'treating_name_snapshot'=>'Original examiner']);
+        $legacy = $this->createExamination();
+        $clerk = $this->newUser('Intake');
+        $this->membership($clerk, $this->clinic, $this->role);
+        $this->db->table('users')->where('id', $clerk)->update(['first_name'=>'EnteredByClerk']);
+        $this->db->table('users')->whereIn('id', [$dentist, $examiner])->update(['first_name'=>'LaterRename']);
+        $booking = $this->createAppointment();
+        foreach (['examinations','treatments','appointments'] as $table) {
+            $this->db->table($table)->where('clinic_id', $this->clinic)->update(['created_by'=>$clerk]);
+        }
+        $this->db->table('appointments')->where('id', $booking)->update(['appointment_date'=>'2040-01-01','chair_name'=>'Booked provider']);
+        $history = new \App\Services\PatientWorkspaceHistoryService($this->db);
+        $summary = fn() => $history->summary($this->clinic, $this->patient, '2026-11-20','14:30:00');
+        self::assertNull($summary()['last_completed_appointment']);
+        foreach (['cancelled','no_show','completed','completed'] as $i=>$status) {
+            $id = $this->createAppointment($status);
+            $this->db->table('appointments')->where('id', $id)
+                ->update(['appointment_date'=>['2026-11-19','2026-11-18','2026-11-13','2041-01-01'][$i]]);
+        }
+        $complete = $summary();
+        self::assertSame('2026-11-13', $complete['last_completed_appointment']);
+        self::assertSame('2040-01-01', $complete['next_appointment']['appointment_date']);
+        self::assertSame('2041-01-01', $complete['latest']['appointments']['appointment_date']);
+        $complete['latest'] = [];
+        self::assertSame($complete, $history->summary($this->clinic, $this->patient, '2026-11-20', '14:30:00', false));
+        $rows = $history->clinicalRows($this->clinic, $this->patient, [
+            ['event_type'=>'examination','id'=>$exam],['event_type'=>'examination','id'=>$legacy],
+            ['event_type'=>'appointment','id'=>$booking],['event_type'=>'treatment','id'=>(int)$treatment['id']],
+        ]);
+        foreach ($rows as $group) {
+            foreach ($group as $row) {
+                self::assertArrayNotHasKey('doctor_first_name', $row);
+                self::assertArrayNotHasKey('doctor_last_name', $row);
+            }
+        }
+        self::assertEmpty(array_column($rows['examinations'], null, 'id')[$legacy]['treating_name_snapshot']);
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            $response = $this->withSession()->get('patient/'.$this->patient.'?tab=timeline');
+            $response->assertStatus(200);
+            $doc = new \DOMDocument();
+            self::assertTrue($doc->loadHTML($response->getBody(), LIBXML_NONET | LIBXML_NOERROR));
+            $xpath = new \DOMXPath($doc);
+            self::assertSame($locale, $xpath->evaluate('string(/html/@lang)'));
+            foreach (['timeline','examinations','treatments'] as $tab) {
+                $text = $xpath->evaluate("string(//*[@id='$tab-content'])");
+                self::assertStringNotContainsString('EnteredByClerk', $text);
+                self::assertStringNotContainsString('LaterRename', $text);
+                if ($tab !== 'treatments') self::assertStringContainsString('#'.$examiner.' - Original examiner', $text, $tab);
+                if ($tab !== 'examinations') self::assertStringContainsString('#'.$dentist.' - '.$treatment['treating_name_snapshot'], $text, $tab);
+                if ($tab === 'timeline') self::assertStringContainsString('#'.$dentist.' - Booked provider', $text);
+            }
+            self::assertStringContainsString(lang('UI.patientLastVisit', [], $locale), $doc->textContent);
+        }
+    }
+
     private function treatmentForm(): array
     {
         foreach (['view','create','edit'] as $action) {
@@ -979,7 +1045,8 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
             foreach (['appointment_id', 'examination_id', 'source_provider_user_id', 'source_schedule_revision', 'return_to'] as $field) {
                 $form[$field] = $xpath->evaluate("string($root//input[@name='$field']/@value)");
             }
-            $form['patient_id'] = $xpath->evaluate("string($root//select[@name='patient_id']/option[@selected]/@value)");
+            self::assertSame(0, $xpath->query("$root//select[@name='patient_id']")->length);
+            $form['patient_id'] = $xpath->evaluate("string($root//input[@name='patient_id' and @type='hidden']/@value)");
             self::assertSame((string) $this->patient, $form['patient_id']);
             self::assertSame((string) $visit, $form['appointment_id']);
             self::assertSame((string) $exam, $form['examination_id']);

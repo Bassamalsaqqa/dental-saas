@@ -131,17 +131,20 @@ final class PatientWorkspaceHistoryService
             'appointment' => 'h.id,h.appointment_date,h.appointment_time,h.appointment_type,h.chair_name,h.duration,h.notes,h.status',
             'treatment' => 'h.id,h.start_date,h.treatment_name,h.treatment_type,h.tooth_number,h.treatment_description,h.status' . ($this->includeFinance ? ',ccl.id AS clinical_charge_line_id,ccl.status AS clinical_charge_status,ccl.net_production_amount AS clinical_charge_amount,ccl.currency AS clinical_charge_currency,ccl.finance_id AS clinical_charge_finance_id,f.transaction_id AS clinical_charge_invoice_number,f.payment_status AS clinical_charge_invoice_status,f.total_amount AS clinical_charge_invoice_total,f.amount_paid AS clinical_charge_invoice_paid,f.balance_due AS clinical_charge_invoice_balance' : ''),
         ][$type];
-        if ($type === 'appointment' && $projection === null) {
-            foreach (['provider_user_id', 'room_id', 'room_name_snapshot'] as $field) {
-                if ($this->db->fieldExists($field, 'appointments')) {
+        if ($projection === null) {
+            $evidence = $type === 'appointment'
+                ? ['provider_user_id', 'room_id', 'room_name_snapshot']
+                : ['treating_user_id', 'treating_name_snapshot'];
+            foreach ($evidence as $field) {
+                if ($this->db->fieldExists($field, $table)) {
                     $fields .= ',h.' . $field;
                 }
             }
         }
         $builder = $effectiveSchedule ? (new AppointmentEffectiveSchedule($this->db))->builder('h') : $this->db->table($table . ' h');
-        $query = $builder->select($projection ?? ($fields . ',u.first_name AS doctor_first_name,u.last_name AS doctor_last_name'), $projection === null)
+        $query = $builder->select($projection ?? $fields, $projection === null)
             ->join('patients p', 'p.id=h.patient_id AND p.clinic_id=h.clinic_id')
-            ->join('users u', 'u.id=h.created_by', 'left')->where('h.clinic_id', $clinicId)->where('h.patient_id', $patientId);
+            ->where('h.clinic_id', $clinicId)->where('h.patient_id', $patientId);
         if ($this->db->fieldExists('deleted_at', 'patients')) {
             $query->where('p.deleted_at', null);
         }
@@ -224,7 +227,7 @@ final class PatientWorkspaceHistoryService
     }
 
     /** Complete overview summaries do not depend on the currently visible history page. */
-    public function summary(int $clinicId, int $patientId, string $clinicToday, ?string $clinicNowTime = null): array
+    public function summary(int $clinicId, int $patientId, string $clinicToday, ?string $clinicNowTime = null, bool $includeLatest = true): array
     {
         if ($clinicId <= 0 || $patientId <= 0 || !ClinicSchedulingSettings::validDate($clinicToday)) {
             throw new \InvalidArgumentException('Invalid workspace summary context.');
@@ -237,6 +240,9 @@ final class PatientWorkspaceHistoryService
                 $query->where('p.deleted_at', null);
             }
             $counts[$table] = $query->countAllResults();
+            if (!$includeLatest) {
+                continue;
+            }
             $latestQuery = $this->clinicalQuery($clinicId, $patientId, $type)->orderBy('h.'.$date, 'DESC');
             if ($type === 'appointment') {
                 $latestQuery->orderBy('h.appointment_time', 'ASC');
@@ -246,6 +252,13 @@ final class PatientWorkspaceHistoryService
             }
             $latest[$table] = $latestQuery->orderBy('h.id', 'DESC')->limit(1)->get()->getRowArray();
         }
+        // A scheduled slot, a plan or a note alone does not establish attendance.
+        $completed = $this->clinicalQuery($clinicId, $patientId, 'appointment', 'h.appointment_date', true)
+            ->where('h.status', 'completed')->where('h.appointment_date <=', $clinicToday);
+        if ($this->db->fieldExists('deleted_at', 'appointments')) {
+            $completed->where('h.deleted_at', null);
+        }
+        $lastCompleted = $completed->orderBy('h.appointment_date', 'DESC')->limit(1)->get()->getRowArray();
         $nextQuery = $this->clinicalQuery($clinicId, $patientId, 'appointment', effectiveSchedule: true)
             ->groupStart()->whereNotIn('h.status', ['cancelled', 'completed', 'no_show'])->orWhere('h.status', null)->groupEnd();
         if ($clinicNowTime !== null && preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$/D', $clinicNowTime) === 1) {
@@ -283,7 +296,8 @@ final class PatientWorkspaceHistoryService
             }
         }
         $total = FinanceDocumentSummary::nativeTotals($charges);
-        return ['counts' => $counts,'latest' => $latest,'next_appointment' => $next,'active_treatments' => $activeCount,
+        return ['counts' => $counts,'latest' => $latest,'last_completed_appointment' => $lastCompleted['appointment_date'] ?? null,
+            'next_appointment' => $next,'active_treatments' => $activeCount,
             'clinical_billing' => [
                 'open_count' => count($charges), 'open_amount' => $total['amount'], 'open_display' => $total['display'],
                 'paid_count' => $paid, 'unpaid_count' => $unpaid,

@@ -928,7 +928,7 @@ class Patient extends BaseController
         $clinicNow = \App\Services\ClinicTemporalPolicyService::now($clinicTimezone);
         $clinicToday = $clinicNow->format('Y-m-d');
         $clinicNowTime = $clinicNow->format('H:i:s');
-        $historySummary = $historyService->summary((int) $clinicId, (int) $id, $clinicToday, $clinicNowTime);
+        $historySummary = $historyService->summary((int) $clinicId, (int) $id, $clinicToday, $clinicNowTime, false);
         $historySummary['clinic_today'] = $clinicToday;
         $historySummary['clinic_now_time'] = $clinicNowTime;
         $historyDates = [];

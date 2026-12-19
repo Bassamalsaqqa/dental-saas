@@ -73,16 +73,17 @@ def prepare(old, candidate):
 def browser_capacity():
     # A neighbouring run can briefly occupy the browser reserve between blocks.
     # Wait outside the measured interval and always require both capacity checks.
-    deadline = time.monotonic() + 120
+    deadline = time.monotonic() + 1800
     while True:
         host.checkpoint()
         try:
             browser_guard.capacity()
             return
         except RuntimeError as error:
-            if str(error) != 'Insufficient additional Chromium headroom' or time.monotonic() >= deadline:
+            if str(error) not in ('Insufficient observed process headroom',
+                                  'Insufficient additional Chromium headroom') or time.monotonic() >= deadline:
                 raise
-        time.sleep(3)
+        time.sleep(5)
 
 
 def browser(work, options):
@@ -142,7 +143,7 @@ def observe(work, env, fixture, count, language):
                    key=env['PERF_KEY'], cookies=[dict(name=c.name, value=c.value) for c in client.jar])
     trace = work/'interactions'
     assert not trace.exists()
-    runtime, *groups = browser(work, options)
+    runtime, *groups = browser(work, dict(options, showCode=host.repo == root))
     assert runtime.keys() == {'node','chromium','playwright'}
     assert all(re.fullmatch(r'[0-9]+(?:\.[0-9]+)+[\w.+~-]*', v) for v in runtime.values())
     assert len(groups) == count * 2

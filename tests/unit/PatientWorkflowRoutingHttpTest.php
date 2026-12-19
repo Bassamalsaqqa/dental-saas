@@ -14,6 +14,8 @@ use Tests\Support\PhaseBFixture;
  */
 final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
 {
+    private ?int $noteEditorRole = null;
+
     protected function setUp(): void
     {
         \Config\Services::resetSingle('settings');
@@ -40,6 +42,11 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
     protected function tearDown(): void
     {
         if (isset($this->clinic)) {
+            if ($this->noteEditorRole !== null) {
+                $this->db->table('clinic_users')->where(['clinic_id' => $this->clinic, 'role_id' => $this->noteEditorRole])->delete();
+                $this->db->table('role_permissions')->where('role_id', $this->noteEditorRole)->delete();
+                $this->db->table('roles')->where(['clinic_id' => $this->clinic, 'id' => $this->noteEditorRole])->delete();
+            }
             foreach (['examinations', 'treatments'] as $table) {
                 if ($this->db->tableExists($table) && $this->db->fieldExists('clinic_id', $table)) {
                     $this->db->table($table)->whereIn('clinic_id', [$this->clinic, $this->otherClinic])->delete();
@@ -49,8 +56,9 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         parent::tearDown();
     }
 
-    private function grantPermission(string $module, string $action): void
+    private function grantPermission(string $module, string $action, ?int $role = null): void
     {
+        $role ??= $this->role;
         $permission = $this->db->table('permissions')->where(['module' => $module, 'action' => $action])->get()->getRowArray();
         if (!$permission) {
             $this->db->table('permissions')->insert([
@@ -61,12 +69,12 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             $permission = ['id' => (int) $this->db->insertID()];
         }
         $exists = $this->db->table('role_permissions')->where([
-            'role_id' => $this->role,
+            'role_id' => $role,
             'permission_id' => $permission['id'],
         ])->get()->getRowArray();
         if (!$exists) {
             $this->db->table('role_permissions')->insert([
-                'role_id' => $this->role,
+                'role_id' => $role,
                 'permission_id' => $permission['id'],
                 'granted' => 1,
             ]);
@@ -310,6 +318,18 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         self::assertStringContainsString('value="' . $ownedExamId . '"', $ownedHtml);
     }
 
+    private function enableIsolatedExamPrint(): bool
+    {
+        if (getenv('PERF_WORKLOAD') !== 'administrator') {
+            return false;
+        }
+        self::assertSame(getenv('DENTA_LIVE') . '/runtime/', WRITEPATH);
+        self::assertTrue($this->db->table('plans')->where('id', $this->plan)->update([
+            'features_json' => '{"exports":{"enabled":true}}', 'limits_json' => '{"storage_gb":1,"exports":4}',
+        ]));
+        return true;
+    }
+
     #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
     #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
     #[\PHPUnit\Framework\Attributes\TestWith(['en'])]
@@ -417,13 +437,7 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
 
         // The browser submits pregnancy explicitly only when the question is visible.
         $this->db->table('patients')->where(['clinic_id' => $this->clinic, 'id' => $this->patient])->update(['gender' => 'female']);
-        $canArchive = getenv('PERF_WORKLOAD') === 'administrator';
-        if ($canArchive) {
-            self::assertSame(getenv('DENTA_LIVE') . '/runtime/', WRITEPATH);
-            $this->db->table('plans')->where('id', $this->plan)->update([
-                'features_json' => '{"exports":{"enabled":true}}', 'limits_json' => '{"storage_gb":1,"exports":4}',
-            ]);
-        }
+        $canArchive = $this->enableIsolatedExamPrint();
         $detail = 'New synthetic detail تفصيل جديد';
         $strings = require APPPATH . "Language/$locale/Examination.php";
         $readNote = fn() => $this->db->table('examinations')->where(['id' => $id, 'clinic_id' => $this->clinic])->get()->getRowArray();
@@ -720,6 +734,195 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         $snapshot = json_decode($signature['snapshot_json'], true, 512, JSON_THROW_ON_ERROR);
         self::assertSame($notes, $snapshot['examination_notes']);
         self::assertSame($label, $snapshot['medical_history']);
+    }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testVisitToSignedNoteAndCorrection(): void
+    {
+        $canArchive = $this->enableIsolatedExamPrint();
+        $this->grantPermission('appointments', 'view');
+        $this->grantPermission('examinations', 'create');
+        $this->grantPermission('examinations', 'view');
+        [$booked, $treating, $signer, $reviewer] = $this->providers;
+        foreach ([$treating => 'Treating', $signer => 'Signing', $reviewer => 'Reviewing'] as $user => $name) {
+            self::assertTrue($this->db->table('users')->where('id', $user)->update(['first_name' => $name]));
+        }
+        // Give the two editors explicit clinic grants without changing the shared doctor role.
+        $slug = $this->prefix . '_editor';
+        self::assertTrue($this->db->table('roles')->insert([
+            'name' => $slug, 'slug' => $slug, 'clinic_id' => $this->clinic, 'is_active' => 1,
+            'is_doctor' => 1, 'is_system' => 0, 'created_by' => $this->actor,
+        ]));
+        $this->noteEditorRole = (int) $this->db->insertID();
+        foreach (['view', 'edit', 'delete'] as $action) {
+            $this->grantPermission('examinations', $action, $this->noteEditorRole);
+        }
+        self::assertTrue($this->db->table('clinic_users')->where('clinic_id', $this->clinic)
+            ->whereIn('user_id', [$signer, $reviewer])->update(['role_id' => $this->noteEditorRole]));
+        $loginAs = function (int $user): void {
+            $_SESSION = [];
+            $this->login();
+            $identity = $this->db->table('users')->where('id', $user)->get()->getRow('email');
+            session()->set(['user_id' => $user, 'identity' => $identity]);
+        };
+        $onlyRow = function (string $table): array {
+            $rows = $this->db->table($table)->where('clinic_id', $this->clinic)->get()->getResultArray();
+            self::assertCount(1, $rows, $table);
+            return $rows[0];
+        };
+        $page = static function ($response): \DOMXPath {
+            $response->assertStatus(200);
+            $document = new \DOMDocument();
+            self::assertTrue($document->loadHTML($response->getBody(), LIBXML_NONET | LIBXML_NOERROR));
+            return new \DOMXPath($document);
+        };
+        $checkForm = function (string $url, array $expected) use ($page): void {
+            $dom = $page($this->withSession()->get($url));
+            self::assertSame(0, $dom->query("//form[@id='examination-form']//select[@name='patient_id']")->length);
+            foreach ($expected as $key => $value) {
+                $field = "//form[@id='examination-form']//*[@name='$key']";
+                $actual = $dom->evaluate("string($field/@value | $field/option[@selected]/@value | {$field}[self::textarea])");
+                self::assertSame((string) $value, $actual, $key);
+            }
+        };
+
+        $today = date('Y-m-d');
+        self::assertTrue($this->db->table('clinic_rooms')->insert([
+            'clinic_id' => $this->clinic, 'name' => 'Exam room', 'is_active' => 1,
+            'created_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
+        ]));
+        $this->postWithCsrf('/appointment/store', $this->payload([
+            'room_id' => $this->db->insertID(), 'appointment_date' => $today, 'provider_user_id' => $booked,
+        ]))->assertRedirect();
+        $visit = $onlyRow('appointments');
+        self::assertSame($booked, (int) $visit['provider_user_id']);
+        $context = ['patient_id' => $this->patient, 'appointment_id' => $visit['id'],
+            'source_provider_user_id' => $booked, 'source_schedule_revision' => '0'];
+        $origin = 'appointment/' . $visit['id'];
+        $create = "/examination/create?patient_id=$this->patient&appointment_id={$visit['id']}&return_to=";
+        $checkForm($create.rawurlencode('appointment/'.($visit['id']+1)), ['return_to'=>'patient/'.$this->patient]);
+        $context['return_to'] = $origin;
+        $checkForm($create.rawurlencode($origin), $context + ['treating_user_id' => $booked]);
+
+        $fields = ['patient_id' => $this->patient, 'examination_date' => $today, 'examination_type' => 'initial',
+            'treating_user_id' => $treating, 'chief_complaint' => 'Synthetic visit complaint'];
+        $this->postWithCsrf('/examination/store', $context + $fields + ['examination_notes' => 'First draft'])
+            ->assertRedirectTo(base_url($origin));
+        $draft = $onlyRow('examinations');
+        $id = (int) $draft['id'];
+        $path = "/examination/$id";
+        $identity = ['created_by' => $this->actor, 'patient_id' => $this->patient, 'appointment_id' => $visit['id'],
+            'source_schedule_revision' => '0', 'treating_user_id' => $treating, 'treating_name_snapshot' => 'Treating Doctor'];
+        foreach ($identity as $key => $value) {
+            self::assertSame((string) $value, (string) $draft[$key], $key);
+        }
+        $edit = $fields + ['original_patient_id' => (string) $this->patient, 'original_treating_user_id' => (string) $treating];
+        $saved = $edit + ['status' => 'in_progress', 'examination_notes' => 'Saved visit notes ملاحظات محفوظة'];
+        $loginAs($signer);
+        $checkForm("$path/edit", $edit + ['status' => 'pending', 'examination_notes' => 'First draft']);
+        $this->postWithCsrf("$path/update", $saved)->assertRedirectTo(base_url($path));
+        service('superglobals')->setGlobalArray('post', []);
+        $checkForm("$path/edit", $saved);
+        $sign = "$path/clinical-note/sign";
+        $attest = ['attest' => '1'];
+        $this->postWithCsrf($sign, $attest)->assertSessionHas('error', 'Complete the examination before signing the clinical note.');
+        $this->postWithCsrf("$path/complete")->assertRedirectTo(base_url($path));
+        $completed = $onlyRow('examinations');
+        self::assertSame('completed', $completed['status']);
+        self::assertSame($saved['examination_notes'], $completed['examination_notes']);
+        $governance = new \App\Services\ExaminationNoteGovernanceService($this->db);
+        self::assertFalse($governance->isSigned($this->clinic, $id));
+
+        // The creator can read the completed note but cannot edit or attest to it.
+        $loginAs($this->actor);
+        foreach (["$path/update" => $saved, $sign => $attest] as $url => $input) {
+            $denied = $this->postWithCsrf($url, $input);
+            $denied->assertRedirect();
+            $denied->assertSessionHas('error', 'You do not have permission to access this resource.');
+        }
+        self::assertSame($completed, $onlyRow('examinations'));
+        self::assertFalse($governance->isSigned($this->clinic, $id));
+        $loginAs($signer);
+        $this->postWithCsrf($sign)->assertSessionHas('error', lang('Examination.sign_attestation_required'));
+        self::assertFalse($governance->isSigned($this->clinic, $id));
+        $this->postWithCsrf($sign, $attest)->assertRedirectTo(base_url($path));
+        $signature = $onlyRow('examination_note_signatures');
+        self::assertSame($signer, (int) $signature['signed_by_user_id']);
+        self::assertSame('Signing Doctor', $signature['signed_by_name']);
+        [$snapshot] = $governance->printableNote($this->clinic, $completed);
+        foreach ($identity + ['examination_id' => $draft['examination_id'], 'status' => 'completed',
+            'chief_complaint' => $saved['chief_complaint'], 'examination_notes' => $saved['examination_notes']] as $key => $value) {
+            self::assertSame((string) $value, (string) $snapshot[$key], $key);
+        }
+
+        $this->postWithCsrf($sign, $attest)->assertSessionHas('error', 'This clinical note is already signed.');
+        $stale = ['examination_notes' => 'Unsafe replacement', 'treating_user_id' => $booked] + $saved;
+        foreach (["$path/update" => $stale, "$path/complete" => ['examination_notes' => 'Unsafe completion']] as $url => $input) {
+            $blocked = $this->postWithCsrf($url, $input);
+            $blocked->assertRedirectTo(base_url($path));
+            $blocked->assertSessionHas('error', lang('Examination.signed_note_edit_blocked'));
+        }
+        $hash = service('security')->getHash();
+        $delete = $this->withSession()->withHeaders([
+            'X-CSRF-TOKEN' => $hash, 'Cookie' => config('Security')->cookieName . '=' . $hash,
+        ])->delete("$path/delete");
+        $delete->assertStatus(409);
+        $delete->assertJSONFragment(['success' => false, 'message' => lang('Examination.signed_note_delete_blocked')]);
+        self::assertSame($completed, $onlyRow('examinations'));
+        self::assertSame($signature, $onlyRow('examination_note_signatures'));
+
+        $loginAs($reviewer);
+        $correction = ['reason' => 'Clarify visit notes', 'body' => 'Separate clarification توضيح إضافي'];
+        $this->postWithCsrf("$path/clinical-note/addendum", $correction)->assertRedirectTo(base_url($path));
+        $entry = $onlyRow('examination_note_addenda');
+        self::assertSame($reviewer, (int) $entry['added_by_user_id']);
+        self::assertSame('Reviewing Doctor', $entry['added_by_name']);
+        self::assertSame($signature['content_hash'], $entry['previous_hash']);
+        self::assertSame($correction['reason'], $entry['reason']);
+        self::assertSame($correction['body'], $entry['body']);
+        self::assertSame([$snapshot, $signature, [$entry]], $governance->printableNote($this->clinic, $completed));
+
+        // A roster change must not relabel the treating doctor in signed evidence.
+        self::assertTrue($this->db->table('users')->where('id', $treating)->update(['first_name' => 'Renamed']));
+        $loginAs($this->actor);
+        foreach (['en' => 'ltr', 'ar' => 'rtl'] as $locale => $direction) {
+            $labels = require APPPATH . "Language/$locale/Examination.php";
+            $values = static function (\DOMXPath $view, string $key) use ($labels): array {
+                $nodes = $view->query("//dt[.='{$labels[$key]}']/following-sibling::dd");
+                return array_map(static fn($node) => $node->textContent, iterator_to_array($nodes));
+            };
+            $details = $page($this->withSession()->get("$path?lang=$locale"));
+            self::assertSame(['Signing Doctor'], $values($details, 'signed_by'));
+            self::assertStringStartsWith('Reviewing Doctor · ', $details->evaluate("string(//article[@class='clinical-addendum']//small)"));
+            $views = [$details];
+            if ($canArchive) {
+                $key = $details->evaluate("string(//form[@data-clinical-print]//input[@name='print_request']/@value)");
+                $print = $page($this->postWithCsrf("$path/print", ['print_request' => $key]));
+                self::assertSame(['Signing Doctor'], $values($print, 'signed_name'));
+                self::assertSame(['Reviewing Doctor'], $values($print, 'added_name'));
+                self::assertSame(["#$signer", "#$reviewer"], $values($print, 'digest_actor'));
+                self::assertSame([$signature['content_hash'], $entry['content_hash']], $values($print, 'digest'));
+                self::assertSame([$signature['signed_at']], $values($print, 'signed_at'));
+                self::assertSame([$entry['created_at']], $values($print, 'created'));
+                $views[] = $print;
+            }
+            foreach ($views as $view) {
+                self::assertSame($locale, $view->evaluate('string(/html/@lang)'));
+                self::assertSame($direction, $view->evaluate('string(/html/@dir)'));
+                $text = $view->evaluate('string(//body)');
+                foreach (['Synthetic Patient', $this->prefix, $draft['examination_id'], $labels['note_signed_locked'],
+                    $labels['note_addenda'], $saved['chief_complaint'], $saved['examination_notes'], 'Treating Doctor',
+                    $correction['reason'], $correction['body']] as $value) {
+                    self::assertStringContainsString($value, $text);
+                }
+                self::assertStringNotContainsString('Renamed Doctor', $text);
+                self::assertSame([(string) $this->actor], $values($view, 'creator_id'));
+            }
+        }
+        self::assertSame($completed, $onlyRow('examinations'));
+        self::assertSame($signature, $onlyRow('examination_note_signatures'));
+        self::assertSame($visit, $onlyRow('appointments'));
     }
 
     public function testBearerPatientAndExaminationMutationBoundaries(): void

@@ -50,7 +50,7 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
                                             $examComplaintPreview = $examComplaint !== ''
                                                 ? (function_exists('mb_strimwidth') ? mb_strimwidth($examComplaint, 0, 130, '...') : (strlen($examComplaint) > 127 ? substr($examComplaint, 0, 127) . '...' : $examComplaint))
                                                 : lang('UI.patientNoComplaint');
-                                            $examDoctorName = trim(((string) ($examination['doctor_first_name'] ?? '')) . ' ' . ((string) ($examination['doctor_last_name'] ?? '')));
+                                            $examDoctorName = \App\Libraries\ProviderDisplayLabel::forOption($examination['treating_user_id'] ?? null, $examination['treating_name_snapshot'] ?? null);
                                             $examDateIso = !empty($examination['examination_date']) ? substr((string) $examination['examination_date'], 0, 10) : '';
                                             $examUrl = workflow_context_url('examination/' . $examination['id'], $patientContextReturnTo);
                                             ?>

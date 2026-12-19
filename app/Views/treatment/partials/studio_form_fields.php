@@ -14,7 +14,9 @@ $selectedType = $value('treatment_type');
 if ($unknownType && $selectedType === '') $selectedType = \App\Libraries\TreatmentCatalog::KEEP_UNKNOWN;
 $usageEnabled = (bool) $input('usage_enabled', false);
 $patientId = isset($treatmentDraft) ? (string) ($patient['id'] ?? '') : (string) $value('patient_id', $patient['id'] ?? '');
-if (!empty($reselectPatient)) $patientId = '';
+$fixedPatient = !$editing && (!empty($visit['id']) || !empty($selected_examination_id)) && !empty($patient['id']);
+if ($fixedPatient) $patientId = (string) $patient['id'];
+elseif (!empty($reselectPatient)) $patientId = '';
 $needsDoctor = !$editing && empty($treatingDoctors);
 $reviewDoctorDraft = $needsDoctor && ($reviewModalDraft ?? (isset($treatmentDraft) || old('description', null, false) !== null));
 ?>
@@ -28,9 +30,12 @@ $reviewDoctorDraft = $needsDoctor && ($reviewModalDraft ?? (isset($treatmentDraf
 <?php if ($needsDoctor && !$reviewDoctorDraft) return; ?>
 <?php if ($reviewDoctorDraft): ?><fieldset disabled class="studio-form"><?php endif ?>
 
-<section class="form-section" id="treatment-patient" tabindex="-1"><header><h2><?= esc(lang('Studio.patientIdentity')) ?></h2></header><div class="form-field"><label for="patientSelect"><?= esc($tr('select_patient_required')) ?></label><select id="patientSelect" name="patient_id" required data-studio-patient-picker data-show-patient-code data-no-phone="<?= esc(lang('UI.patientNoPhone'),'attr') ?>" data-url="<?= base_url('api/search/patients') ?>" data-search-empty="<?= esc(lang('Studio.searchEmpty'),'attr') ?>" data-search-loading="<?= esc(lang('Studio.loadingList'),'attr') ?>" data-search-failed="<?= esc(lang('Studio.searchFail'),'attr') ?>" data-placeholder="<?= esc($tr('search_patients_placeholder'),'attr') ?>"><option value=""><?= esc($tr('select_patient')) ?></option><?php if($patientId!==''): ?><option value="<?= esc($patientId,'attr') ?>" selected><?= esc((string)($patient['id']??'')===$patientId?trim(($patient['first_name']??'').' '.($patient['last_name']??'')).' · '.($patient['phone']??''):lang('Studio.patientNumber',['id'=>$patientId])) ?></option><?php endif; ?></select></div></section>
+<section class="form-section" id="treatment-patient" tabindex="-1"><header><h2><?= esc(lang('Studio.patientIdentity')) ?></h2></header><div class="form-field"><?php if ($fixedPatient): ?>
+<input type="hidden" name="patient_id" value="<?= (int) $patientId ?>">
+<strong><?= esc(trim(($patient['first_name'] ?? '').' '.($patient['last_name'] ?? '')) ?: '#'.(int) $patientId) ?></strong><?php if (!empty($patient['patient_id'])): ?> <bdi dir="ltr"><?= esc($patient['patient_id']) ?></bdi><?php endif ?>
+<?php else: ?><label for="patientSelect"><?= esc($tr('select_patient_required')) ?></label><select id="patientSelect" name="patient_id" required data-studio-patient-picker data-show-patient-code data-no-phone="<?= esc(lang('UI.patientNoPhone'),'attr') ?>" data-url="<?= base_url('api/search/patients') ?>" data-search-empty="<?= esc(lang('Studio.searchEmpty'),'attr') ?>" data-search-loading="<?= esc(lang('Studio.loadingList'),'attr') ?>" data-search-failed="<?= esc(lang('Studio.searchFail'),'attr') ?>" data-placeholder="<?= esc($tr('search_patients_placeholder'),'attr') ?>"><option value=""><?= esc($tr('select_patient')) ?></option><?php if($patientId!==''): ?><option value="<?= esc($patientId,'attr') ?>" selected><?= esc((string)($patient['id']??'')===$patientId?trim(($patient['first_name']??'').' '.($patient['last_name']??'')).' · '.($patient['phone']??'').(!empty($patient['patient_id']) ? ' · '.$patient['patient_id'] : ''):lang('Studio.patientNumber',['id'=>$patientId])) ?></option><?php endif; ?></select><?php endif ?></div></section>
 <?php if (!$needsDoctor): ?>
-<?= view('components/clinical_alerts', ['alertPatientId' => $patientId, 'alertPicker' => true]) ?>
+<?= view('components/clinical_alerts', ['alertPatientId' => $patientId, 'alertPicker' => !$fixedPatient]) ?>
 <?php endif ?>
 <?php if (!$editing && isset($treatmentDraft['procedure_intent'])):
     $procedureIntent = $treatmentDraft['procedure_intent'];

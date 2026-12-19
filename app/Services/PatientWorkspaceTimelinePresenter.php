@@ -13,7 +13,7 @@ final class PatientWorkspaceTimelinePresenter
 
         // Add examinations
         foreach ($examinations as $exam) {
-            $doctorName = trim(($exam['doctor_first_name'] ?? '') . ' ' . ($exam['doctor_last_name'] ?? ''));
+            $doctorName = \App\Libraries\ProviderDisplayLabel::forOption($exam['treating_user_id'] ?? null, $exam['treating_name_snapshot'] ?? null);
             $examStatus = ucfirst((string) ($exam['status'] ?? lang('UI.patientUnknown')));
             $examId = (int) ($exam['id'] ?? 0);
             $examMeta = [];
@@ -58,7 +58,7 @@ final class PatientWorkspaceTimelinePresenter
 
         // Add appointments
         foreach ($appointments as $appt) {
-            $doctorName = trim(($appt['doctor_first_name'] ?? '') . ' ' . ($appt['doctor_last_name'] ?? ''));
+            $doctorName = !empty($appt['provider_user_id']) ? \App\Libraries\ProviderDisplayLabel::forOption($appt['provider_user_id'] ?? null, $appt['chair_name'] ?? null) : '';
             $apptStatus = ucfirst((string) ($appt['status'] ?? lang('UI.patientUnknown')));
             $apptMeta = [];
             $apptDateKey = !empty($appt['appointment_date']) ? substr((string) $appt['appointment_date'], 0, 10) : '';
@@ -75,7 +75,7 @@ final class PatientWorkspaceTimelinePresenter
                     'text' => (int) $appt['duration'] . ' ' . lang('UI.patientMinutes'),
                 ];
             }
-            if (!empty($appt['chair_name'])) {
+            if ($doctorName === '' && !empty($appt['chair_name'])) {
                 $apptMeta[] = [
                     'icon' => 'fas fa-door-open',
                     'text' => $appt['chair_name'],
@@ -116,7 +116,7 @@ final class PatientWorkspaceTimelinePresenter
 
         // Add treatments
         foreach ($treatments as $treatment) {
-            $doctorName = trim(($treatment['doctor_first_name'] ?? '') . ' ' . ($treatment['doctor_last_name'] ?? ''));
+            $doctorName = \App\Libraries\ProviderDisplayLabel::forOption($treatment['treating_user_id'] ?? null, $treatment['treating_name_snapshot'] ?? null);
             $treatmentStatus = ucfirst((string) ($treatment['status'] ?? lang('UI.patientUnknown')));
             $treatmentId = (int) ($treatment['id'] ?? 0);
             $treatmentMeta = [];
