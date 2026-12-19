@@ -709,7 +709,7 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
         };
 
         $mockUsageModel = $this->createMock(InventoryUsageModel::class);
-        $mockUsageModel->method('builder')
+        $mockUsageModel->expects($this->once())->method('historyQuery')
             ->willThrowException(new \RuntimeException('SENTINEL_USAGE_LIST_SQL'));
 
         $mockUsageService = $this->createMock(InventoryUsageService::class);
@@ -1150,7 +1150,7 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
             public function where($key, $value = null, ?bool $escape = null) { throw $this->err; }
         };
         $mockUsageModel = $this->createMock(InventoryUsageModel::class);
-        $mockUsageModel->method('builder')->willThrowException($fatalError);
+        $mockUsageModel->expects($this->once())->method('historyQuery')->willThrowException($fatalError);
         $this->setProtected($invController, Inventory::class, 'inventoryModel', $mockInvModel);
         $this->setProtected($invController, Inventory::class, 'usageModel', $mockUsageModel);
 

@@ -553,7 +553,6 @@ class Inventory extends BaseController
 
         $data = [
             'title' => 'Low Stock Items',
-            'items' => $this->inventoryModel->where('clinic_id', $clinicId)->where('quantity <= min_quantity', null, false)->findAll(),
             'open_reorder_count' => $this->reorderItemModel->where('clinic_id', (int) $clinicId)->whereIn('status', ['draft', 'ordered'])->countAllResults(),
         ];
 
@@ -1198,29 +1197,8 @@ class Inventory extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $usageModel = $this->usageModel;
-        $usageHistory = $usageModel->join('treatments', 'treatments.id = inventory_usage.treatment_id AND treatments.clinic_id = inventory_usage.clinic_id', 'left')
-            ->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = inventory_usage.clinic_id', 'left')
-            ->join('users', 'users.id = inventory_usage.recorded_by', 'left')
-            ->join(
-                'finances f',
-                "f.clinic_id = inventory_usage.clinic_id
-                AND f.source_entity_type = 'inventory_usage'
-                AND f.source_entity_id = inventory_usage.id
-                AND f.transaction_type = 'expense'",
-                'left'
-            )
-            ->select('inventory_usage.*, treatments.treatment_name, treatments.treatment_id, patients.first_name, patients.last_name, users.first_name as recorded_by_name, f.id as finance_entry_id')
-            ->where('inventory_usage.clinic_id', $clinicId)
-            ->orderBy('inventory_usage.created_at', 'DESC')
-            ->findAll();
-
-        $data = [
-            'title' => 'Usage History',
-            'usage_history' => $usageHistory
-        ];
-
-        return $this->view('inventory/usage_history', $data);
+        // The Studio table loads the requested page through getUsageHistoryData().
+        return $this->view('inventory/usage_history', ['title' => 'Usage History']);
     }
 
     public function usageDetails($id)
@@ -1263,6 +1241,24 @@ class Inventory extends BaseController
             'inventory_usage', (int) $id, 'usage_print', "inventory/usage-print/$id", $usage);
     }
 
+    private function tableRequest(string $defaultDirection): array
+    {
+        $input = fn (string $key) => $this->request->getPost($key) ?? $this->request->getGet($key);
+        $search = $input('search')['value'] ?? '';
+        $order = $input('order')[0] ?? [];
+        $direction = $order['dir'] ?? $defaultDirection;
+
+        return [
+            (int) ($input('draw') ?? 1),
+            max(0, (int) $input('start')),
+            max(1, min(200, (int) ($input('length') ?? 100))),
+            is_string($search) ? trim($search) : '',
+            (int) ($order['column'] ?? 0),
+            is_string($direction) && in_array(strtolower($direction), ['asc', 'desc'], true)
+                ? strtolower($direction) : $defaultDirection,
+        ];
+    }
+
     public function getInventoryData()
     {
         try {
@@ -1271,32 +1267,8 @@ class Inventory extends BaseController
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
-            $request = $this->request;
-            
-            // Debug logging
-            log_message('info', 'getInventoryData called');
-            
-            // DataTables parameters with defaults - try both GET and POST
-            $draw = intval($request->getPost('draw') ?? $request->getGet('draw') ?? 1);
-            $start = intval($request->getPost('start') ?? $request->getGet('start') ?? 0);
-            $length = max(1, min(200, (int) ($request->getPost('length') ?? $request->getGet('length') ?? 100)));
-            
-            // Handle search parameter - try both GET and POST
-            $searchParam = $request->getPost('search') ?? $request->getGet('search');
-            $searchValue = '';
-            if (is_array($searchParam) && isset($searchParam['value'])) {
-                $searchValue = trim($searchParam['value']);
-            }
-            
-            // Handle order parameter - try both GET and POST
-            $orderParam = $request->getPost('order') ?? $request->getGet('order');
-            $orderColumn = 0;
-            $orderDir = 'asc';
-            if (is_array($orderParam) && isset($orderParam[0])) {
-                $orderColumn = intval($orderParam[0]['column'] ?? 0);
-                $orderDir = $orderParam[0]['dir'] ?? 'asc';
-            }
-            
+            [$draw, $start, $length, $searchValue, $orderColumn, $orderDir] = $this->tableRequest('asc');
+
             // Column mapping for ordering
             $columns = [
                 'id',
@@ -1393,29 +1365,8 @@ class Inventory extends BaseController
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
-            $request = $this->request;
-            
-            // DataTables parameters with defaults
-            $draw = intval($request->getPost('draw') ?? 1);
-            $start = intval($request->getPost('start') ?? 0);
-            $length = max(1, min(200, (int) ($request->getPost('length') ?? 100)));
-            
-            // Handle search parameter
-            $searchParam = $request->getPost('search');
-            $searchValue = '';
-            if (is_array($searchParam) && isset($searchParam['value'])) {
-                $searchValue = trim($searchParam['value']);
-            }
-            
-            // Handle order parameter
-            $orderParam = $request->getPost('order');
-            $orderColumn = 0;
-            $orderDir = 'desc';
-            if (is_array($orderParam) && isset($orderParam[0])) {
-                $orderColumn = intval($orderParam[0]['column'] ?? 0);
-                $orderDir = $orderParam[0]['dir'] ?? 'desc';
-            }
-        
+            [$draw, $start, $length, $searchValue, $orderColumn, $orderDir] = $this->tableRequest('desc');
+
         // Column mapping
         $columns = ['inventory_usage.id', 'inventory_usage.usage_date', 'patients.first_name', 'CASE WHEN patients.id IS NOT NULL THEN treatments.treatment_name END', 'inventory_usage.total_cost', 'users.first_name', 'inventory_usage.created_at'];
         $orderColumnName = $columns[$orderColumn] ?? 'inventory_usage.created_at';
@@ -1507,29 +1458,8 @@ class Inventory extends BaseController
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
-            $request = $this->request;
-            
-            // DataTables parameters with defaults
-            $draw = intval($request->getPost('draw') ?? 1);
-            $start = intval($request->getPost('start') ?? 0);
-            $length = max(1, min(200, (int) ($request->getPost('length') ?? 100)));
-            
-            // Handle search parameter
-            $searchParam = $request->getPost('search');
-            $searchValue = '';
-            if (is_array($searchParam) && isset($searchParam['value'])) {
-                $searchValue = trim($searchParam['value']);
-            }
-            
-            // Handle order parameter
-            $orderParam = $request->getPost('order');
-            $orderColumn = 0;
-            $orderDir = 'asc';
-            if (is_array($orderParam) && isset($orderParam[0])) {
-                $orderColumn = intval($orderParam[0]['column'] ?? 0);
-                $orderDir = $orderParam[0]['dir'] ?? 'asc';
-            }
-        
+            [$draw, $start, $length, $searchValue, $orderColumn, $orderDir] = $this->tableRequest('asc');
+
             // Column mapping for ordering
             $columns = [
                 'inventory.id',

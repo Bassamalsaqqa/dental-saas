@@ -25,6 +25,13 @@ def workspace(work, env):
         'prescriptions': ('Prescription Management', 'إدارة الوصفات'),
         'finance': ('Money &amp; billing', 'المالية والفواتير'),
         'inventory': ('Inventory', 'المخزون'),
+        'inventory/templates': ('Template Catalog', 'كتالوج القوالب'),
+        'inventory/usage': ('Inventory Usage', 'استخدام المخزون'),
+        'inventory/usage-history': ('Usage History', 'سجل الاستخدام'),
+        'inventory/movements': ('Movements', 'الحركات'),
+        'inventory/low-stock': ('Low Stock Items', 'الأصناف منخفضة المخزون'),
+        'inventory/expired': ('Expired Items', 'الأصناف المنتهية'),
+        'inventory/reorder-list': ('Reorder List', 'قائمة إعادة الطلب'),
         'providers': ('Suppliers &amp; providers', 'الموردون ومقدمو الخدمة'),
         'reports': ('Reports', 'التقارير'),
         'settings': ('Settings', 'الإعدادات'),
@@ -39,7 +46,8 @@ def workspace(work, env):
         'prescription/create': ('New Prescription', 'وصفة جديدة'),
         'odontogram': ('Dental charts', 'مخططات الأسنان'),
     }
-    env['WORKSPACE_PAGES'] = ' '.join(page for page in pages if '?' not in page)
+    tables = ['inventory/getUsageHistoryData', 'inventory/getLowStockData']
+    env['WORKSPACE_PAGES'] = ' '.join([page for page in pages if '?' not in page] + tables)
     isolate.web(env)
     isolate.identity(isolate.web_port)
     client = collect.Client(work, env)
@@ -53,6 +61,10 @@ def workspace(work, env):
             heading = re.search(r'<h1\b[^>]*>([^<]*)', html)
             assert heading and heading[1].strip() == titles[int(language == 'ar')], (page, language)
             assert 'ForeignSentinel' not in html, (page, language)
+            if page == 'inventory/low-stock':
+                assert 'data-low-stock-source="' + collect.origin + '/inventory/getLowStockData"' in html
+            if page == 'inventory/usage-history':
+                assert 'data-usage-history-source="' + collect.origin + '/inventory/getUsageHistoryData"' in html
             if page.endswith('recent_missed'):
                 assert 'value="recent_missed" selected' in html
             if page.startswith('settings'):
@@ -63,6 +75,11 @@ def workspace(work, env):
                 evidence = work/'staff-check'
                 assert json.loads(evidence.read_text()) == [True, True]
                 evidence.unlink()
+        for table in tables:
+            stats, body = client.request('/' + table + '?draw=17&start=0&length=5&search%5Bvalue%5D=ForeignSentinel')
+            assert stats['status'] == 200 and stats['errors'] == 0, table
+            result = json.loads(body)
+            assert result['draw'] == 17 and result['recordsFiltered'] == 0 and result['data'] == [], table
         assert json.loads(client.request('/snapshot')[1]) == client.fixture
         print(language, len(pages), 'signed-in pages and staff selection passed')
 
