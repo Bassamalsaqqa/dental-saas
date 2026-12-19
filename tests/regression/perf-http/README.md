@@ -1,5 +1,33 @@
 # PERF-01 HTTP tranche
 
+## Signed-in browser comparison
+
+Run `python3 -B tests/regression/perf-http/interaction.py --smoke` and then `--paired` from the repository root. Use the [isolated prerequisites](../../../docs/DEVELOPER_ONBOARDING.md), private `MARIADB_BASE`, Playwright Core on `NODE_PATH` and a sandbox-capable `CHROMIUM`. Require a successful shutdown, unchanged fixture, matching source fingerprints, complete PHP trace and private sample digest. Keep raw samples outside Git.
+
+Each run compared `a58e321e` with one candidate using the same harness, vendor tree and synthetic mixed-v1 database. The clinic had 10,000 patients, 10,000 suppliers, 20,000 financial documents and 305 appointments. Six blocks alternated build order and language order. Each build had 30 samples per task in each EN/AR × 390/1366 px profile, totaling 3,120 observations per run. Linux x86-64, PHP 8.4.29, MariaDB 11.8.6, Chromium 151.0.7922.34, Playwright 1.60.0 and Node 24.22.1.
+
+| Candidate and summary | Scope | SHA-256 of private samples |
+|---|---|---|
+| [7a6dc348](clinic-interaction-initial.csv) | First pass with locator polling | `51a49e511c9d9f37b0c2b0e17c4e35705a6d6754e34c269a351bf59cb63c2fa8` |
+| [da787ce6](clinic-interaction.csv) | Frame-based result checks, roster and plan reads, shorter wait on specific searches | `b087c9d05495210d4b3ae2cb7f530530ede79e576bc06c983aab91b10435cce7` |
+| [f31d7616](clinic-interaction-final.csv) | Compact timeline and 100-row content check | `793e950ade072405f201f89cda130475b0efbc3b05d5d82b7c4e76d40a2a1503` |
+
+Read each file as a pair. In the last pair the median of the four profile medians changed as follows. The p95 column similarly summarizes four separate percentiles. The CSV keeps all 30-sample cells and includes PHP and SQL time, payload and asset sizes, blocked requests and maximum overflow.
+
+| Task | p50 ms, PR → candidate | p95 ms, PR → candidate | Queries |
+|---|---:|---:|---:|
+| First directory with 100 rows or visible cards | 471 → 267 | 617 → 333 | 55 → 54 |
+| Directory search | 366 → 282 | 408 → 300 | 18 → 18 |
+| Patient suggestions | 356 → 256 | 414 → 293 | 9 → 8 |
+| First timeline | 366 → 291 | 466 → 374 | 81 → 77 |
+| First dashboard | 214 → 211 | 307 → 294 | 52 → 48 |
+| First patient statement | 170 → 171 | 257 → 243 | 48 → 48 |
+| First examination | 142 → 150 | 192 → 175 | 23 → 25 |
+
+The timeline transferred about 384 KB including local assets, down from 729 KB. The examination still checks current access to clinical alerts. Its repeated p95 rose from 191 to 209 ms. Dashboard and statement medians changed little. All checked documents fit horizontally. The harness validates identity, paging, mobile cards, counts and visible results separately from timing.
+
+First and repeat are consecutive navigations within a reused PHP process. Measurements include automation, request interception, search delay and two animation frames. Routing disables the HTTP cache and blocks external assets. These measurements cannot isolate a single change or establish field latency, human completion time or real-device rendering. Preserve the individual profiles when investigating a slow result.
+
 ## Signed-in workspace
 
 [December 19 sample](workspace-100.csv) covers 20 HTML routes in English and Arabic on the local candidate based on `29d91adc`. The synthetic clinic has 100 patients, 100 suppliers, 24 visits for one patient and no populated bills or inventory. Follow the [isolated runner prerequisites](../../../docs/DEVELOPER_ONBOARDING.md) and run from the checkout root with the private `MARIADB_BASE` set.
