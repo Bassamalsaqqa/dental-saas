@@ -55,6 +55,10 @@ namespace {
     foreach (array_keys($empty) as $key) {
         checkHistory(ExaminationNoteGovernanceService::hasHealthHistory([$key => '1'] + $empty), "Unprotected $key");
     }
+    foreach (['history_of_present_illness', 'dental_history', 'clinical_findings', 'diagnosis',
+        'prognosis', 'recommendations', 'examination_notes'] as $key) {
+        checkHistory(ExaminationNoteGovernanceService::hasHealthHistory([$key => '0'] + $empty), "Unprotected narrative $key");
+    }
     checkHistory($patch($original, $empty) === [], 'Unrelated edit cleared history');
     $active = ['health_update_medication_changes' => '1', 'health_update_details' => "first\nsecond"] + $empty;
     $posted = ['health_update_medication_changes' => 1, 'health_update_details' => "first\r\nsecond"] + $empty;

@@ -324,18 +324,25 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             'patient_id' => $this->patient, 'examination_date' => date('Y-m-d'),
             'examination_type' => 'initial', 'status' => 'completed',
         ];
-        self::assertTrue($this->db->table('examinations')->insert($fields + [
+        $optional = array_fill_keys(['history_of_present_illness', 'dental_history', 'clinical_findings',
+            'diagnosis', 'prognosis', 'recommendations', 'examination_notes'], 'Preserved synthetic text');
+        self::assertTrue($this->db->table('examinations')->insert($fields + $optional + [
             'clinic_id' => $this->clinic, 'examination_id' => 'HIST_' . bin2hex(random_bytes(4)),
-            'chief_complaint' => 'Earlier synthetic complaint', 'medical_history' => $original,
+            'chief_complaint' => 'Earlier synthetic complaint', 'medical_history' => $original, 'created_by' => $this->actor,
             'health_update_pregnancy' => 1, 'health_update_details' => 'Earlier detail',
             'created_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
         ]));
         $id = (int) $this->db->insertID();
         $change = 'Updated synthetic complaint';
-        $this->postWithCsrf("/examination/$id/update", $fields + ['chief_complaint' => $change])->assertRedirect();
+        $this->postWithCsrf("/examination/$id/update", $fields + [
+            'chief_complaint' => $change, 'medical_history' => 'Do not replace earlier text',
+        ])->assertRedirect();
         $row = $this->db->table('examinations')->where(['clinic_id' => $this->clinic, 'id' => $id])->get()->getRowArray();
         self::assertSame($change, $row['chief_complaint']);
         self::assertSame($original, $row['medical_history']);
+        foreach ($optional as $field => $text) {
+            self::assertSame($text, $row[$field], $field);
+        }
         self::assertSame(1, (int) $row['health_update_pregnancy']);
         self::assertSame('Earlier detail', $row['health_update_details']);
 
@@ -408,14 +415,14 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         if ($canArchive) {
             self::assertSame(getenv('DENTA_LIVE') . '/runtime/', WRITEPATH);
             $this->db->table('plans')->where('id', $this->plan)->update([
-                'features_json' => '{"exports":{"enabled":true}}', 'limits_json' => '{"storage_gb":1,"exports":3}',
+                'features_json' => '{"exports":{"enabled":true}}', 'limits_json' => '{"storage_gb":1,"exports":4}',
             ]);
         }
         $detail = 'New synthetic detail تفصيل جديد';
         $strings = require APPPATH . "Language/$locale/Examination.php";
         $readNote = fn() => $this->db->table('examinations')->where(['id' => $id, 'clinic_id' => $this->clinic])->get()->getRowArray();
-        $verifyViews = function (int $on) use ($locale, $original, $detail, $strings, $id, $canArchive): void {
-            $check = static function ($result) use ($locale, $original, $detail, $on, $strings): string {
+        $verifyViews = function (int $on, ?string $addendum = null) use ($locale, $original, $detail, $strings, $id, $canArchive): void {
+            $check = static function ($result) use ($locale, $original, $detail, $on, $strings, $addendum): string {
                 $result->assertOK();
                 $html = $result->getBody();
                 self::assertStringContainsString('lang="' . $locale . '"', $html);
@@ -423,11 +430,18 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
                 $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
                 self::assertTrue(str_contains($text, $strings['earlier_medical_history']));
                 self::assertTrue(str_contains($text, $original), 'Original narrative missing');
+                self::assertStringNotContainsString('LIVE DRIFT', $text);
                 self::assertFalse(str_contains($text, 'Earlier detail'));
                 self::assertSame((bool) $on, str_contains($text, $detail));
+                if ($addendum !== null) {
+                    self::assertStringContainsString($addendum, $text);
+                }
                 return html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
             };
             $html = $check($this->withSession(session()->get())->get("/examination/$id"));
+            if ($addendum !== null) {
+                self::assertStringContainsString('<dt>' . $strings['creator_id'] . '</dt><dd>' . $this->actor . '</dd>', $html);
+            }
             self::assertSame((bool) $on, str_contains($html, 'class="clinical-persisted-alert">' . $strings['health_medication_changes'] . '</p>'));
             self::assertFalse(str_contains($html, 'class="clinical-persisted-alert">' . $strings['health_pregnancy'] . '</p>'));
             if ($canArchive) {
@@ -463,6 +477,43 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         self::assertSame(0, (int) $snapshot['health_update_pregnancy']);
         $verifyViews(0);
         self::assertSame($saved, $readNote());
+
+        $this->postWithCsrf("/examination/$second/clinical-note/sign", ['attest' => '1'])->assertRedirect();
+        $this->withSession()->get("/examination/$second")->assertOK();
+        $privateReason = 'Private amendment for first examination';
+        $failed = $this->postWithCsrf("/examination/$id/clinical-note/addendum", [
+            'reason' => $privateReason, 'body' => 'ab',
+        ]);
+        $failed->assertRedirect();
+        $retryUrl = $failed->getRedirectUrl();
+        self::assertSame("/examination/$id", parse_url($retryUrl, PHP_URL_PATH));
+        $retry = parse_url($retryUrl, PHP_URL_QUERY);
+        self::assertNotEmpty($retry);
+        self::assertStringNotContainsString($privateReason, urldecode($retry));
+        $otherTab = $this->withSession()->get("/examination/$second?$retry");
+        $otherTab->assertOK();
+        self::assertStringNotContainsString($privateReason, $otherTab->getBody());
+        self::assertStringContainsString($privateReason, $this->withSession()->get("/examination/$id?$retry")->getBody());
+        self::assertStringNotContainsString($privateReason, $this->withSession()->get("/examination/$id?$retry")->getBody());
+        $addendum = 'Separate synthetic addendum ملحق مستقل';
+        $this->postWithCsrf("/examination/$id/clinical-note/addendum", [
+            'reason' => 'Synthetic verification', 'body' => $addendum,
+        ])->assertRedirect();
+        $key = ['clinic_id' => $this->clinic, 'examination_id' => $id];
+        $entries = $this->db->table('examination_note_addenda')->where($key)->get()->getResultArray();
+        self::assertCount(1, $entries);
+        self::assertSame($signature['content_hash'], $entries[0]['previous_hash']);
+        self::assertSame($addendum, $entries[0]['body']);
+        self::assertSame($this->actor, (int) $entries[0]['added_by_user_id']);
+        self::assertSame($saved, $readNote());
+        // Synthetic drift must not displace signed values on either surface.
+        self::assertTrue($this->db->table('examinations')->where(['clinic_id' => $this->clinic, 'id' => $id])
+            ->update(['medical_history' => 'LIVE DRIFT', 'created_by' => null]));
+        $drift = $readNote();
+        self::assertSame('LIVE DRIFT', $drift['medical_history']);
+        $verifyViews(0, $addendum);
+        self::assertSame($signature, $this->db->table('examination_note_signatures')->where($key)->get()->getRowArray());
+        self::assertSame($drift, $readNote());
 
         // An unlinked note with no health history still permits changing the patient.
         $this->grantPermission('patients', 'view');
@@ -619,6 +670,50 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             'entity_type'=>'patient','entity_id'=>$this->patient,'action'=>'delete'])->countAllResults());
     }
 
+    public function testExamCompletionPreservesSavedNotes(): void
+    {
+        $this->grantPermission('examinations', 'edit');
+        $this->grantPermission('examinations', 'view');
+        $this->login();
+        $notes = 'Saved examination notes ملاحظات محفوظة';
+        $label = 'Started or stopped medications';
+        $fields = [
+            'patient_id' => $this->patient, 'examination_date' => date('Y-m-d'),
+            'examination_type' => 'initial', 'status' => 'pending', 'chief_complaint' => 'Synthetic complaint',
+        ];
+        self::assertTrue($this->db->table('examinations')->insert($fields + [
+            'clinic_id' => $this->clinic, 'examination_id' => 'NOTE_' . bin2hex(random_bytes(4)),
+            'examination_notes' => $notes, 'medical_history' => $label, 'diagnosis' => 'Editable prior diagnosis',
+            'created_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
+        ]));
+        $id = (int) $this->db->insertID();
+        $read = fn() => $this->db->table('examinations')->where(['id' => $id, 'clinic_id' => $this->clinic])->get()->getRowArray();
+        $refusal = $this->postWithCsrf("/examination/$id/clinical-note/addendum", [
+            'reason' => 'Unsigned', 'body' => 'This draft cannot be recovered after signing',
+        ]);
+        $refusal->assertRedirect();
+        self::assertNull(parse_url($refusal->getRedirectUrl(), PHP_URL_QUERY));
+        self::assertNull(session()->getTempdata("exam_addendum_{$this->clinic}_$id"));
+        $this->postWithCsrf("/examination/$id/update", $fields + [
+            'examination_notes' => $notes, 'diagnosis' => '', 'health_update_medication_changes' => '1',
+        ])->assertRedirect();
+        $changed = $read();
+        self::assertSame(1, (int) $changed['health_update_medication_changes']);
+        self::assertSame($label, $changed['medical_history']);
+        self::assertSame('', (string) $changed['diagnosis']);
+        $this->postWithCsrf("/examination/$id/complete")->assertRedirect();
+        $completed = $read();
+        self::assertSame('completed', $completed['status']);
+        self::assertSame($notes, $completed['examination_notes']);
+        $this->postWithCsrf("/examination/$id/clinical-note/sign", ['attest' => '1'])->assertRedirect();
+        $signature = $this->db->table('examination_note_signatures')
+            ->where(['clinic_id' => $this->clinic, 'examination_id' => $id])->get()->getRowArray();
+        self::assertNotEmpty($signature);
+        $snapshot = json_decode($signature['snapshot_json'], true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame($notes, $snapshot['examination_notes']);
+        self::assertSame($label, $snapshot['medical_history']);
+    }
+
     public function testBearerPatientAndExaminationMutationBoundaries(): void
     {
         $token = (new \App\Models\ApiTokenModel())->generateToken($this->actor, 'patient-boundary');
@@ -640,10 +735,10 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
                 $this->grantPermission($module, $action);
             }
         }
-        $check = function (string $verb, string $path, int $status) use ($token) {
+        $check = function (string $verb, string $path, int $status, string $body = '{}') use ($token) {
             $response = $this->withHeaders(['Authorization'=>'Bearer '.$token,
                 'X-Clinic-Id'=>(string)$this->clinic,'Content-Type'=>'application/json'])
-                ->withBody('{}')->call($verb, '/api/v1/'.$path);
+                ->withBody($body)->call($verb, '/api/v1/'.$path);
             $response->assertStatus($status);
             $json = json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
             self::assertSame($status, $json['status']);
@@ -656,7 +751,8 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         foreach ([$this->clinic, $this->otherClinic] as $clinic) {
             $this->db->table('examinations')->insert(['clinic_id'=>$clinic,'patient_id'=>$this->patient,
                 'examination_id'=>bin2hex(random_bytes(8)), 'examination_date'=>date('Y-m-d H:i:s'),
-                'examination_type'=>'routine','chief_complaint'=>'Synthetic','status'=>'completed']);
+                'examination_type'=>'routine','chief_complaint'=>'Synthetic','status'=>'completed',
+                'medical_history'=>'Started or stopped medications','health_update_medication_changes'=>1]);
             $ids[] = (int) $this->db->insertID();
         }
         foreach (['put','delete'] as $verb) {
@@ -666,9 +762,20 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             $check($verb, 'examinations/'.$ids[0], 501);
         }
         $key = ['clinic_id'=>$this->clinic,'examination_id'=>$ids[0],'patient_id'=>$this->patient];
+        $read = fn() => $this->db->table('examinations')->where(['clinic_id' => $this->clinic, 'id' => $ids[0]])->get()->getRowArray();
+        $original = $read();
+        $checkHistory = function (int $status) use ($check, $ids, $read, $original): void {
+            foreach (['{"health_update_medication_changes":0}', '{"medical_history":""}', '{"medical_history":"Replace"}'] as $body) {
+                $check('put', 'examinations/'.$ids[0], $status, $body);
+                self::assertSame($original, $read());
+            }
+        };
+        // The public resource currently refuses unsigned mutations. Never turn a refusal into an edit.
+        $checkHistory(501);
         $this->db->table('examination_note_signatures')->insert($key + ['signed_by_user_id'=>$this->actor,
             'signed_by_name'=>'Synthetic','signed_at'=>date('Y-m-d H:i:s'),'snapshot_json'=>'{}','content_hash'=>hash('sha256','{}')]);
         try {
+            $checkHistory(409);
             foreach (['put','delete'] as $verb) {
                 $check($verb, 'examinations/'.$ids[0], 409);
             }

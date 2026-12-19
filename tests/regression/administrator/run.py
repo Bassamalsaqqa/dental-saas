@@ -204,7 +204,9 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         command[1] = 'scripts/safe_test_runner.php'
     elif sys.argv[1:] == ['--history']:
         command[1] = 'scripts/safe_test_runner.php'
-        command[command.index('--filter') + 1] = 'testProfileAndFullEditProtectClinicalEvidence|testUnrelatedExamEditPreservesEarlierNarrative'
+        command[command.index('--filter') + 1] = (
+            'testProfileAndFullEditProtectClinicalEvidence|testUnrelatedExamEditPreservesEarlierNarrative|'
+            'testExamCompletionPreservesSavedNotes|testBearerPatientAndExaminationMutationBoundaries')
         command[-1] = 'tests/unit/PatientWorkflowRoutingHttpTest.php'
         command.insert(2, '--fail-on-empty-test-suite')
     elif sys.argv[1:] == ['--registration']:

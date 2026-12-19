@@ -251,6 +251,25 @@ class Examination extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Examination not found');
         }
 
+        // Details and Print must use the same verified note, including older signatures.
+        try {
+            [$note, $signature, $addenda] = $this->noteGovernanceService->printableNote((int) $clinicId, $examination);
+        } catch (\DomainException|\JsonException $error) {
+            return $this->response->noCache()->setStatusCode(409)->setContentType('text/plain')
+                ->setBody(lang('Examination.evidence_unavailable'));
+        }
+        $addendumDraft = [];
+        if ($signature) {
+            $examination = $note + ['treating_name_snapshot' => null] + $examination;
+            $key = 'exam_addendum_' . (int) $clinicId . '_' . (int) $id;
+            $draft = session()->getTempdata($key);
+            if (is_array($draft) && $this->request->getGet('retry') === $draft['ref']
+                && (int) $signature['id'] === $draft['signature'] && (int) $note['patient_id'] === $draft['patient']
+                && (int) session('user_id') === $draft['user'] && has_permission('examinations', 'edit')) {
+                $addendumDraft = $draft;
+                session()->removeTempdata($key);
+            }
+        }
         $nextAppointment = (new \App\Models\AppointmentModel())->getNextAppointmentForPatient($clinicId, $examination['patient_id']);
 
         $latestContract = $this->contractModel
@@ -324,7 +343,8 @@ class Examination extends BaseController
             'appointment_type_prefill' => 'follow_up',
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'examinations')
                 ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'examinations', 'dashboard']),
-            'clinical_note_state' => $this->noteGovernanceService->state((int) $clinicId, (int) $id),
+            'clinical_note_state' => ['signed' => $signature !== null, 'signature' => $signature, 'addenda' => $addenda],
+            'addendumDraft' => $addendumDraft,
         ];
 
         return $this->view('examination/show', $data);
@@ -499,7 +519,8 @@ class Examination extends BaseController
             return $retry($this->validator->getErrors());
         }
 
-        $examinationData = [
+        // A form can omit optional notes. Only an explicitly submitted blank clears one.
+        $examinationData = array_filter([
             'patient_id' => $this->request->getPost('patient_id'),
             'examination_date' => $this->request->getPost('examination_date'),
             'examination_type' => $this->request->getPost('examination_type'),
@@ -512,7 +533,7 @@ class Examination extends BaseController
             'recommendations' => $this->request->getPost('recommendations'),
             'examination_notes' => $this->request->getPost('examination_notes'),
             'status' => $this->request->getPost('status')
-        ];
+        ], static fn($value) => $value !== null);
 
         // Required writes commit together; signing uses the identical parent/row lock order.
         $actorUserId = session()->get('user_id') ? (int) session()->get('user_id') : null;
@@ -521,6 +542,7 @@ class Examination extends BaseController
                 (int) $clinicId, (int) $id, (int) $examinationData['patient_id'],
                 function (array $locked) use ($clinicId, $id, $examinationData, $actorUserId): bool {
                     $previousStatus = (string) $locked['status'];
+                    $examinationData['status'] ??= $previousStatus;
                     $examinationData += self::medicalHistoryPatch($locked, $this->request->getPost());
                     $examinationData += $this->appointmentContextService->correction((int) $clinicId, 'examination', (int) $id, $locked, $this->request->getPost());
                     if (!$this->examinationModel->update($id, $examinationData)) {
@@ -686,10 +708,11 @@ class Examination extends BaseController
                 ->with('error', lang('Examination.signed_note_edit_blocked'));
         }
 
-        $updateData = [ 
-            'status' => 'completed',
-            'examination_notes' => $this->request->getPost('examination_notes')
-        ];
+        $updateData = ['status' => 'completed'];
+        $notes = $this->request->getPost('examination_notes');
+        if ($notes !== null) {
+            $updateData['examination_notes'] = $notes;
+        }
 
         try {
             $actorUserId = session()->get('user_id') ? (int) session()->get('user_id') : null;
@@ -764,6 +787,10 @@ class Examination extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Clinical note context not found.');
         }
 
+        $key = 'exam_addendum_' . $clinicId . '_' . (int) $id;
+        $target = base_url('examination/' . (int) $id);
+        $reason = (string) $this->request->getPost('reason');
+        $body = (string) $this->request->getPost('body');
         try {
             $actorName = trim((string) ($actor->first_name ?? '') . ' ' . (string) ($actor->last_name ?? ''));
             $this->noteGovernanceService->addAddendum(
@@ -771,13 +798,33 @@ class Examination extends BaseController
                 (int) $id,
                 $actorId,
                 $actorName ?: ('User #' . $actorId),
-                (string) $this->request->getPost('reason'),
-                (string) $this->request->getPost('body')
+                $reason,
+                $body
             );
+            session()->removeTempdata($key);
             $this->activityLogger->logExaminationActivity('add_note_addendum', (int) $id, 'Addendum appended to signed clinical note.');
-            return redirect()->to(base_url('examination/' . (int) $id))->with('success', lang('Examination.addendum_success'));
+            return redirect()->to($target)->with('success', lang('Examination.addendum_success'));
         } catch (DomainException $e) {
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
+            // A different patient may own the session's last URL and global old input.
+            $exam = $this->examinationModel->select('id, patient_id')->where('clinic_id', $clinicId)->find($id);
+            if (!$exam) {
+                throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            }
+            try {
+                [, $signature] = $this->noteGovernanceService->printableNote($clinicId, $exam);
+            } catch (\DomainException|\JsonException $invalid) {
+                return redirect()->to($target);
+            }
+            if (!$signature) {
+                return redirect()->to($target)->with('error', lang('Examination.complete_before_signing'));
+            }
+            $ref = bin2hex(random_bytes(12));
+            session()->setTempdata($key, [
+                'signature' => (int) $signature['id'], 'patient' => (int) $exam['patient_id'],
+                'ref' => $ref, 'user' => $actorId, 'reason' => mb_substr($reason, 0, 255),
+                'body' => mb_substr($body, 0, 10000),
+            ], 180);
+            return redirect()->to($target . '?retry=' . $ref . '#note-addendum');
         }
     }
 

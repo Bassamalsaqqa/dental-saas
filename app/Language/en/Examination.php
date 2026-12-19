@@ -283,6 +283,8 @@ return [
     'append_addendum' => 'Append addendum',
     'sign_attestation_required' => 'Confirm the clinical-note attestation before signing.',
     'sign_success' => 'Clinical note signed and locked.',
+    'evidence_unavailable' => 'The signed examination could not be verified. Ask the clinic manager to check the record.',
+    'addendum_not_confirmed' => 'We could not confirm this addition. Check the entries above before retrying. Enter a reason and at least 3 characters of text.',
     'addendum_success' => 'Clinical note addendum appended.',
     'signed_note_edit_blocked' => 'This examination has a signed clinical note. Add an addendum instead of editing the original record.',
     'signed_note_delete_blocked' => 'An examination with a signed clinical note cannot be deleted.',
