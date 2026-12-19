@@ -5,6 +5,16 @@
     const text = document.getElementById('supplier');
     if (!select || !text) return;
 
+    const terms = document.getElementById('reorder-terms');
+    if (terms) {
+        const syncTerms = () => {
+            terms.hidden = terms.disabled = select.value !== terms.dataset.supplier;
+        };
+        select.addEventListener('change', syncTerms);
+        select.form.addEventListener('reset', () => queueMicrotask(syncTerms));
+        syncTerms();
+    }
+
     // A search, reset or unlink must not overwrite the separately entered name.
     select.addEventListener('change', () => {
         const label = select.selectedOptions[0]?.textContent.trim();

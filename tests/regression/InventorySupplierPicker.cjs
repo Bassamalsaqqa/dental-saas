@@ -53,7 +53,9 @@ async function check(browser, locale, surface, width, scenario = '') {
     } else {
         if (surface === 'dialog') await open.click();
         const original = await values();
+        const terms = () => page.locator('#supplier_id').evaluate(select => new FormData(select.form).get('purchasing_link_id'));
         if (scenario === 'retired') assert.deepEqual(original, [['88'], 'Earlier & <Co>']);
+        if (scenario === 'bound') assert.equal(await terms(), '97');
         await search.click();
         const options = page.locator('#supplier_id-options [role=option]');
         assert.deepEqual(await options.allTextContents(), ['Alpha & <Co>', 'مُوَرِّد الأسنان']);
@@ -71,6 +73,10 @@ async function check(browser, locale, surface, width, scenario = '') {
         await search.press('ArrowDown');
         await search.press('Enter');
         assert.deepEqual(await values(), [['22'], 'مُوَرِّد الأسنان']);
+        if (scenario === 'bound') {
+            assert.equal(await terms(), null);
+            assert.equal(await page.locator('#supplier_sku').isVisible(), false);
+        }
         await manual.fill('Retain & edit');
         await search.fill('Alpha');
         await search.press('Tab');
@@ -105,7 +111,8 @@ async function check(browser, locale, surface, width, scenario = '') {
             await manual.evaluate(input => input.form.reset());
         }
         await page.waitForFunction(() => document.querySelector('#supplier_id-search').value ===
-            (document.querySelector('#supplier_id').value ? 'Earlier & <Co>' : ''));
+            (document.querySelector('#supplier_id').value ? document.querySelector('#supplier_id').selectedOptions[0].textContent.trim() : ''));
+        if (scenario === 'bound') assert.equal(await terms(), '97');
         assert.deepEqual(await values(), original);
     }
     assert.deepEqual(errors, []);
@@ -119,6 +126,7 @@ async function check(browser, locale, surface, width, scenario = '') {
         for (const locale of ['en', 'ar']) {
             await check(browser, locale, 'create', 1280);
             await check(browser, locale, 'edit', 768, 'retired');
+            await check(browser, locale, 'edit', 390, 'bound');
             await check(browser, locale, 'dialog', 320);
             await check(browser, locale, 'dialog', 390, 'retry');
             await check(browser, locale, 'create', 390, 'no-js');

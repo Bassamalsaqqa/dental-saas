@@ -142,6 +142,94 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         self::assertSame($saved, $this->inventorySnapshot());
     }
 
+    public function testLocationEditPreservesRecordedSupplierAndSeparateReorderTerms(): void
+    {
+        $this->grantInventory('view', 'edit');
+        $suppliers = [];
+        foreach (['Past supplier', 'Reorder supplier'] as $name) {
+            $this->db->table('suppliers')->insert(['clinic_id'=>$this->clinic, 'name'=>$name, 'is_active'=>1]);
+            $suppliers[] = (int) $this->db->insertID();
+        }
+        [$recorded, $preferred] = $suppliers;
+        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Supply',
+            'supplier_id'=>$recorded, 'supplier'=>'Past supplier', 'category'=>'supplies', 'quantity'=>3,
+            'min_quantity'=>9, 'unit_price'=>'0.00', 'unit'=>'boxes', 'status'=>'active', 'location'=>'Room 1']);
+        $item = (int) $this->db->insertID();
+        foreach ([$recorded, $preferred] as $supplier) {
+            $isMain = $supplier === $preferred;
+            $this->db->table('inventory_supplier_links')->insert([
+                'clinic_id'=>$this->clinic, 'inventory_id'=>$item, 'supplier_id'=>$supplier,
+                'is_preferred'=>(int) $isMain, 'preferred_order_qty'=>$isMain ? 8 : 4,
+                'supplier_sku'=>$isMain ? 'CURRENT' : 'EARLIER', 'currency'=>$isMain ? 'USD' : 'ILS',
+                'last_unit_price'=>$isMain ? '5.00' : '3.00',
+                'notes'=>$isMain ? 'Keep the current terms' : 'Keep the earlier terms',
+            ]);
+        }
+        $links = $this->inventoryRows('inventory_supplier_links');
+        $readForm = function () use ($item): array {
+            $page = $this->get("/inventory/$item/edit");
+            $page->assertOK();
+            $doc = new \DOMDocument();
+            $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+            $xp = new \DOMXPath($doc);
+            $values = [];
+            foreach ($xp->query('//form[contains(@action,"/inventory/'.$item.'/update")]//*[@name and not(@disabled or ancestor::fieldset[@disabled])]') as $field) {
+                $name = $field->getAttribute('name');
+                if ($name === config('Security')->tokenName) continue;
+                $values[$name] = match ($field->nodeName) {
+                    'select' => $xp->evaluate('string((option[@selected] | option[1][not(../option[@selected])])[1]/@value)', $field),
+                    'textarea' => $field->textContent,
+                    default => $field->getAttribute('value'),
+                };
+            }
+            return $values;
+        };
+        foreach ([0=>'Room 2', 1=>'Room 3'] as $active=>$room) {
+            $this->db->table('suppliers')->where(['clinic_id'=>$this->clinic,'id'=>$recorded])->update(['is_active'=>$active]);
+            $fields = $readForm();
+            self::assertSame((string) $recorded, $fields['supplier_id']);
+            $fields['location'] = $room;
+            $this->postInventory("/inventory/$item/update", $fields)->assertRedirect();
+            $saved = $this->inventoryRows('inventory')[0];
+            self::assertSame($room, $saved['location'], (string) session('error'));
+            self::assertSame($recorded, (int) $saved['supplier_id']);
+            self::assertSame($links, $this->inventoryRows('inventory_supplier_links'));
+            self::assertSame($room, $readForm()['location']);
+            $this->get("/inventory/$item")->assertSee('Reorder supplier', 'dl#reorder-context');
+        }
+        $this->postInventory('/inventory/reorder-list/add', ['inventory_id'=>$item])
+            ->assertJSONFragment(['success'=>true, 'requested_qty'=>8, 'reorder_supplier'=>'Reorder supplier'], true);
+        self::assertSame($preferred, (int) $this->inventoryRows('inventory_reorder_items')[0]['supplier_id']);
+
+        // Once the recorded supplier matches the active preference, only its own purchasing fields are editable here.
+        $this->db->table('inventory')->where('clinic_id', $this->clinic)->where('id', $item)
+            ->update(['supplier_id'=>$preferred, 'supplier'=>'Reorder supplier']);
+        $fields = $readForm();
+        self::assertSame('CURRENT', $fields['supplier_sku']);
+        self::assertSame('8', $fields['preferred_order_qty']);
+        self::assertSame('USD', $fields['supplier_price_currency']);
+        $fields['location'] = 'Room 4';
+        $this->postInventory("/inventory/$item/update", $fields)->assertRedirect();
+        self::assertSame('Room 4', $readForm()['location']);
+        self::assertSame($links, $this->inventoryRows('inventory_supplier_links'));
+        $fields['preferred_order_qty'] = '12';
+        $fields['supplier_sku'] = '0';
+        unset($fields['supplier_price_currency'], $fields['supplier_last_unit_price']);
+        $this->postInventory("/inventory/$item/update", $fields)->assertRedirect();
+        $reopened = $readForm();
+        self::assertSame('12', $reopened['preferred_order_qty']);
+        self::assertSame('0', $reopened['supplier_sku']);
+        $linksAfter = $this->inventoryRows('inventory_supplier_links');
+        foreach ($links as $index=>$link) {
+            if ((int) $link['supplier_id'] === $preferred) {
+                $link['preferred_order_qty'] = $linksAfter[$index]['preferred_order_qty'];
+                $link['supplier_sku'] = '0';
+                $link['updated_at'] = $linksAfter[$index]['updated_at'];
+            }
+            self::assertSame($link, $linksAfter[$index]);
+        }
+    }
+
     public function testReorderDistinguishesUnassignedAndForeignPreferredSupplier(): void
     {
         $this->grantInventory('view', 'edit');

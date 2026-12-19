@@ -49,10 +49,28 @@ $categories=$editing?($categories??[]):['medication'=>lang('Inventory.categoryMe
         <?php endif ?>
     </div>
     <?php $field('supplier','customSupplierNameOptional'); ?>
-</div><section class="item-mapping"><h3 class="section-heading"><?= esc(lang('Studio.supplierTerms')) ?></h3><div class="item-mapping-grid">
+</div>
+<?php
+$recorded = (int) ($item['supplier_id'] ?? 0);
+$boundTerms = $editing && $recorded > 0 && $inDirectory && (int) $supplierId === $recorded
+    && (int) ($prefLink['matched_supplier_id'] ?? 0) === $recorded
+    && in_array($prefLink['currency'] ?? null, $currencies ?? [], true);
+?>
+<?php if ($editing && ($recorded || $prefLink)): ?>
+    <p><?= esc(lang('Inventory.reorderTermsHelp')) ?>
+        <a href="<?= esc(base_url('inventory/'.(int) $item['id'].'#suppliers'), 'attr') ?>"><?= esc(lang('Inventory.supplierMappings')) ?></a>
+    </p>
+<?php endif ?>
+<?php if (!$editing || (!$recorded && !$prefLink) || $boundTerms): ?>
+<fieldset class="item-mapping" <?php if ($boundTerms): ?>id="reorder-terms" data-supplier="<?= $recorded ?>"<?php endif ?>>
+<legend class="section-heading"><?= esc(lang('Studio.supplierTerms')) ?><?php if ($boundTerms): ?> · <bdi><?= esc($prefLink['supplier_name']) ?></bdi><?php endif ?></legend>
+<?php if ($boundTerms): ?><input type="hidden" name="purchasing_link_id" value="<?= (int) $prefLink['id'] ?>"><?php endif ?>
+<div class="item-mapping-grid">
 <?php foreach(['supplier_sku'=>'supplierSku','pack_size_label'=>'packSize','preferred_order_qty'=>'preferredReorderQty','supplier_last_unit_price'=>'lastSupplierPrice'] as $name=>$label):$numeric=in_array($name,['preferred_order_qty','supplier_last_unit_price'],true);$field($name,$label,$numeric?'number':'text',$name==='preferred_order_qty'?'min="1" step="1"':($name==='supplier_last_unit_price'?'min="0" step="0.01"':''),$mappingDefaults[$name]);endforeach; ?>
 <div class="form-field"><label for="supplier_price_currency"><?= esc(lang('Finance.currency')) ?></label><select id="supplier_price_currency" name="supplier_price_currency"><?php foreach($currencies??['ILS'] as $currency): ?><option value="<?= esc($currency,'attr') ?>" <?= $value('supplier_price_currency',$mappingDefaults['supplier_price_currency'])===$currency?'selected':'' ?>><?= esc($currency) ?></option><?php endforeach; ?></select></div>
-</div></section></section>
+</div></fieldset>
+<?php endif ?>
+</section>
 <section class="form-section"><header><h2><?= esc(lang('Inventory.additionalInformation')) ?></h2></header><div class="item-dates-grid">
 <?php foreach(['purchase_date'=>'purchaseDate','expiry_date'=>'expiryDate'] as $name=>$label):$date=$value($name,$name==='purchase_date'&&!$editing?date('Y-m-d'):'');$iso=$date;if($date!==''&&!preg_match('/^\d{4}-\d{2}-\d{2}$/',$date)){$parsed=\DateTimeImmutable::createFromFormat('!'.settings()->get('date_format','d/m/Y'),$date);$checks=\DateTimeImmutable::getLastErrors();$iso=$parsed&&(!$checks||(!$checks['warning_count']&&!$checks['error_count']))?$parsed->format('Y-m-d'):'';} ?>
 <div class="form-field"><label for="<?= $name ?>"><?= esc(lang('Inventory.'.$label)) ?></label><input id="<?= $name ?>" name="<?= $name ?>" type="date" data-clinic-date="1" value="<?= esc($iso,'attr') ?>"><?php if($date!==''&&$iso===''): ?><p class="field-error"><?= esc(lang('Studio.previousEntry',['value'=>$date])) ?></p><?php endif; ?></div>

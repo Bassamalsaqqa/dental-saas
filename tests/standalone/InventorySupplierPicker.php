@@ -86,7 +86,12 @@ function renderItem($surface, $scenario = '') {
         'item' => $surface !== 'edit' ? [] : ['id' => 41, 'supplier_id' => $retired ? 88 : 11, 'supplier' => $scenario === 'unnamed' ? '' : 'Earlier & <Co>',
             'quantity' => 5, 'category' => 'equipment', 'unit' => 'boxes', 'status' => 'inactive'],
         'categories' => ['equipment' => 'Equipment'], 'currencies' => ['ILS', 'USD'],
-        'preferred_supplier_link' => ['currency' => 'USD'], 'return_to' => 'inventory',
+        'preferred_supplier_link' => $surface === 'edit' ? [
+            'id' => 97,
+            'matched_supplier_id' => $scenario === 'split' ? 22 : 11,
+            'supplier_name' => $scenario === 'split' ? 'مُوَرِّد الأسنان' : 'Alpha & <Co>',
+            'currency' => 'USD',
+        ] : null, 'return_to' => 'inventory',
     ]))->render($surface);
 }
 
@@ -143,11 +148,16 @@ foreach (['en', 'ar'] as $locale) {
         }
     }
     checkItem(!itemPage('dialog', 'viewer')->evaluate("boolean($select | //script[contains(@src,'studio-patient-picker.js')])"), 'viewer');
+    $active = itemPage('edit');
+    checkItem($active->evaluate('boolean(//input[@name="purchasing_link_id" and @value="97"]
+        and //select[@name="supplier_price_currency"]/option[@selected and @value="USD"])'), 'bound terms');
+    checkItem(itemPage('edit', 'split')->evaluate('boolean(//a[@href="/inventory/41#suppliers"] and not(//input[@name="supplier_sku"]))'),
+        'independent reorder terms stay on the correct supplier');
     foreach (['retired' => 'Earlier & <Co>', 'unnamed' => lang('Inventory.reorderSupplierUnavailable')] as $scenario => $label) {
         $page = itemPage('edit', $scenario);
         checkItem($page->evaluate("string($select/option[@value='88' and @selected and @data-picker-retired and @hidden and not(@disabled)])") === $label
             && $page->evaluate('boolean(//input[@name="expected_quantity" and @value="5"] and //select[@name="status"]/option[@selected and @value="inactive"]
-                and //select[@name="supplier_price_currency"]/option[@selected and @value="USD"])'), "edit $scenario");
+                and not(//select[@name="supplier_price_currency"]) and //a[@href="/inventory/41#suppliers"])'), "edit $scenario");
     }
 }
 echo "Inventory supplier forms passed EN/AR create, edit, dialog, validation, fallback, permission and history checks.\n";

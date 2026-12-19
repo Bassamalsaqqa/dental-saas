@@ -64,7 +64,7 @@ $field=static function(string $name,string $label,string $type='text',string $at
 <?php endif ?>
 <a class="button secondary" href="<?= esc(workflow_context_url('inventory/usage-history','inventory/'.$id),'attr') ?>"><?= esc(lang('Studio.allClinicUsage')) ?></a>
 <?php if($canDelete): ?><button class="button destructive" type="button" data-dialog="stock-delete"><?= esc($tr('delete')) ?></button><?php endif; ?></section></div>
-<section class="record-panel detail-suppliers"><header class="detail-actions"><h2><?= esc($tr('supplierMappings')) ?></h2><?php if($canEdit): ?><button class="button secondary" type="button" data-dialog="stock-mapping"><?= esc($tr('addUpdateMapping')) ?></button><?php endif; ?></header>
+<section class="record-panel detail-suppliers" id="suppliers"><header class="detail-actions"><h2><?= esc($tr('supplierMappings')) ?></h2><?php if($canEdit): ?><button class="button secondary" type="button" data-dialog="stock-mapping"><?= esc($tr('addUpdateMapping')) ?></button><?php endif; ?></header>
 <?php if(empty($supplier_links)): ?><p><?= esc($tr('noSupplierMappings')) ?></p><?php endif; ?>
 <div class="detail-supplier-grid"><?php foreach($supplier_links??[] as $link): ?><article><h3><a href="<?= base_url('inventory/suppliers/'.(int)$link['supplier_id']) ?>"><?= $display($link['supplier_name']??'') ?></a></h3><?php if(!empty($link['is_preferred'])): ?><span class="detail-tag"><?= esc($tr('preferred')) ?></span><?php endif; ?><dl class="record-summary">
 <?php foreach(['supplier_sku'=>'supplierSku','pack_size_label'=>'packSize','preferred_order_qty'=>'preferredQty'] as $key=>$label): ?><div><dt><?= esc($tr($label)) ?></dt><dd><?= $display($link[$key]??'') ?></dd></div><?php endforeach; ?>

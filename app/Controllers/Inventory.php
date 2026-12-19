@@ -298,7 +298,7 @@ class Inventory extends BaseController
                     throw new \RuntimeException('Failed to add item.');
                 }
                 $inventoryId = \App\Services\InventoryStockService::integer($this->inventoryModel->getInsertID());
-                $this->upsertSupplierLinkFromRequest($clinicId,$inventoryId,$supplierId,$currentUserId);
+                $this->saveItemSupplierTerms($clinicId, $inventoryId, $supplierId, $currentUserId);
                 if ($initialQty > 0) {
                     (new InventoryMovementService($this->inventoryModel->db))->record($clinicId,$inventoryId,'initial_stock',$initialQty,0,$initialQty,(float)$inventoryData['unit_price'],'inventory_item',$inventoryId,'Initial quantity on item creation',$currentUserId);
                 }
@@ -399,9 +399,7 @@ class Inventory extends BaseController
             'title' => 'Edit Item',
             'item' => $item,
             'categories' => $this->getCategories(),
-            'suppliers' => $this->getSuppliers(),
             'supplier_directory' => $this->supplierModel->getActiveOptionsByClinic((int) $clinicId),
-            'supplier_links' => $this->supplierLinkModel->getByInventory((int) $clinicId, (int) $id),
             'preferred_supplier_link' => $this->supplierLinkModel->getPreferredForInventory((int) $clinicId, (int) $id),
             'currencies' => ['ILS', 'USD', 'EUR', 'GBP', 'JOD'],
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['inventory']),
@@ -484,7 +482,7 @@ class Inventory extends BaseController
                     throw new \RuntimeException('Failed to update inventory item.');
                 }
                 $actor = (int)(session()->get('user_id')??0);
-                $this->upsertSupplierLinkFromRequest((int)$clinicId,$itemId,$supplierId,$actor);
+                $this->saveItemSupplierTerms((int) $clinicId, $itemId, $supplierId, $actor, $row);
                 $delta = $quantity-(int)$row['quantity'];
                 if ($delta !== 0) {
                     (new InventoryMovementService($this->inventoryModel->db))->record((int)$clinicId,$itemId,$delta>0?'manual_adjust_in':'manual_adjust_out',$delta,(int)$row['quantity'],$quantity,(float)$inventoryData['unit_price'],'inventory_item',$itemId,'Quantity correction from item edit',$actor?:null);
@@ -1778,38 +1776,72 @@ class Inventory extends BaseController
         return $id === null ? null : (object) ['id' => $id];
     }
 
-    private function upsertSupplierLinkFromRequest(int $clinicId, int $inventoryId, ?int $supplierId, ?int $createdBy = null): void
+    private function saveItemSupplierTerms(int $clinicId, int $inventoryId, ?int $supplierId, ?int $createdBy, ?array $existingItem = null): void
     {
-        if (!$clinicId || !$inventoryId || !$supplierId) {
+        if (!$supplierId) {
             return;
         }
 
+        // Item supplier and preferred reorder supplier are independent. The detail form changes preferences.
+        $link = null;
+        if ($existingItem !== null) {
+            $link = $this->supplierLinkModel->getPreferredForInventory($clinicId, $inventoryId);
+            $recorded = (int) ($existingItem['supplier_id'] ?? 0);
+            if ($link || $recorded) {
+                if ($supplierId !== $recorded || (int) ($link['matched_supplier_id'] ?? 0) !== $supplierId
+                    || $this->request->getPost('purchasing_link_id') !== (string) $link['id']) {
+                    return;
+                }
+            }
+        }
+
         $supplier = $this->supplierModel->where('clinic_id', $clinicId)->find($supplierId);
-        if (!$supplier) {
+        if (!$supplier || empty($supplier['is_active'])) {
             return;
         }
 
         $preferredQtyRaw = $this->request->getPost('preferred_order_qty');
         $lastUnitPriceRaw = $this->request->getPost('supplier_last_unit_price');
-        $payload = [
-            'clinic_id' => $clinicId,
-            'inventory_id' => $inventoryId,
-            'supplier_id' => $supplierId,
-            'supplier_sku' => trim((string) $this->request->getPost('supplier_sku')) ?: null,
-            'pack_size_label' => trim((string) $this->request->getPost('pack_size_label')) ?: null,
+        $terms = [
+            'supplier_sku' => ($term = trim((string) $this->request->getPost('supplier_sku'))) === '' ? null : $term,
+            'pack_size_label' => ($term = trim((string) $this->request->getPost('pack_size_label'))) === '' ? null : $term,
             'preferred_order_qty' => ($preferredQtyRaw !== null && $preferredQtyRaw !== '') ? max(1, (int) $preferredQtyRaw) : null,
             'last_unit_price' => ($lastUnitPriceRaw !== null && $lastUnitPriceRaw !== '') ? max(0, (float) $lastUnitPriceRaw) : null,
             'currency' => $this->sanitizeSupplierLinkCurrency((string) $this->request->getPost('supplier_price_currency')),
-            'is_preferred' => 1,
-            'notes' => trim((string) $this->request->getPost('supplier_link_notes')) ?: null,
-            'created_by' => $createdBy ?: ((int) (session()->get('user_id') ?? 0) ?: null),
         ];
-
-        $this->supplierLinkModel->clearPreferredForInventory($clinicId, $inventoryId);
-        $existing = $this->supplierLinkModel->findLink($clinicId, $inventoryId, $supplierId);
-        $saved = $existing
-            ? $this->supplierLinkModel->update((int) $existing['id'], $payload)
-            : $this->supplierLinkModel->insert($payload);
+        if ($link) {
+            // Preserve notes, attribution and the preference itself. Skip unchanged terms entirely.
+            $changed = [];
+            foreach ($terms as $key => $value) {
+                $field = match ($key) {
+                    'currency' => 'supplier_price_currency',
+                    'last_unit_price' => 'supplier_last_unit_price',
+                    default => $key,
+                };
+                if ($this->request->getPost($field) === null || (string) $value === (string) $link[$key]) {
+                    continue;
+                }
+                if ($key === 'last_unit_price' && $value !== null && $link[$key] !== null && $value === (float) $link[$key]) {
+                    continue;
+                }
+                $changed[$key] = $value;
+            }
+            if (!$changed) {
+                return;
+            }
+            $saved = $this->supplierLinkModel->where('clinic_id', $clinicId)->where('inventory_id', $inventoryId)
+                ->where('supplier_id', $supplierId)->where('is_preferred', 1)->update((int) $link['id'], $changed);
+        } else {
+            // The initial supplier on a new or previously unassigned item.
+            if ($existingItem && $this->supplierLinkModel->findLink($clinicId, $inventoryId, $supplierId)) {
+                return;
+            }
+            $saved = $this->supplierLinkModel->insert($terms + [
+                'clinic_id' => $clinicId, 'inventory_id' => $inventoryId, 'supplier_id' => $supplierId,
+                'is_preferred' => 1, 'notes' => trim((string) $this->request->getPost('supplier_link_notes')) ?: null,
+                'created_by' => $createdBy ?: ((int) (session()->get('user_id') ?? 0) ?: null),
+            ]);
+        }
         if (!$saved) {
             throw new \DomainException('Invalid supplier link details. Check SKU, pack label and notes.');
         }
