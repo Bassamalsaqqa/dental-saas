@@ -160,6 +160,42 @@ final class OfflineDispatchSql extends CIUnitTestCase
         self::assertSame(0, $exit);
     }
 
+    private static function checkStaffRollback($db, $service, Closure $usage, int $used): void
+    {
+        // A returned ID can represent a blocked row. Neither a rejected handoff
+        // nor an interruption may leave a charge or a dispatchable staff reply.
+        $staff = (int) $db->table('clinic_users')->where(['clinic_id' => 1, 'status' => 'active'])->get(1)->getRow('user_id');
+        self::assertGreaterThan(0, $staff);
+        $store = new App\Services\WhatsAppStaffStore($db);
+        $snapshot = static fn() => [$usage(1), $db->table('notifications')->countAllResults(), RecordingTransport::$calls];
+        $before = $snapshot();
+        foreach (['blocked', 'pending', 'interrupted'] as $scenario) {
+            OfflineChannel::$disabledClinic = $scenario === 'blocked' ? 1 : null;
+            $stop = new RuntimeException('Simulated interruption after enqueue');
+            try {
+                $store->atomic(static function () use ($store, $service, $db, $staff, $scenario, $usage, $used, $stop) {
+                    $store->startHandoff();
+                    $result = $service->enqueue(1, 'whatsapp', [['type' => 'user', 'id' => $staff]], ['text' => 'Offline help'], $staff);
+                    self::assertCount(1, $result['notification_ids']);
+                    $row = $db->table('notifications')->where([
+                        'id' => $result['notification_ids'][0], 'clinic_id' => 1, 'recipient_type' => 'user',
+                        'recipient_id' => $staff, 'channel_type' => 'whatsapp',
+                    ])->get()->getRowArray();
+                    self::assertSame($scenario === 'blocked' ? 'blocked' : 'pending', $row['status']);
+                    self::assertSame($used + 1, (int) $usage(1)[0]['metric_value']);
+                    if ($scenario === 'interrupted') throw $stop;
+                    $store->undoHandoff();
+                });
+                self::assertNotSame('interrupted', $scenario);
+            } catch (RuntimeException $error) {
+                self::assertSame($stop, $error);
+            } finally {
+                OfflineChannel::$disabledClinic = null;
+            }
+            self::assertSame($before, $snapshot());
+        }
+    }
+
     public function testRevisionAndLateOptout(): void
     {
         self::installDoubles();
@@ -457,6 +493,8 @@ final class OfflineDispatchSql extends CIUnitTestCase
         self::assertCount(1, $usage(1));
         $used = (int) $usage(1)[0]['metric_value'];
         self::assertGreaterThan(0, $used);
+
+        self::checkStaffRollback($db, $service, $usage, $used);
         self::assertTrue($db->table('plan_usage')->insert([
             'clinic_id' => $foreign, 'metric_key' => 'notifications_whatsapp', 'period_start' => date('Y-m-01'),
             'period_end' => date('Y-m-t'), 'metric_value' => 100,

@@ -123,7 +123,8 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
     elif sys.argv[1:] == ['--workflows']:
         suites = ('ClinicalHandoffWorkflowHttp', 'ClinicalProcedureLifecycleService',
                   'ClinicalDocumentationQueueService', 'AcceptedTreatmentQueueService',
-                  'AppointmentCheckoutService', 'AppointmentReschedulabilityPolicy', 'InventoryMovementLedger', 'ReportPaging')
+                  'AppointmentCheckoutService', 'AppointmentReschedulabilityPolicy', 'InventoryMovementLedger', 'ReportPaging',
+                  'Issue29PostCommitAndSlotAdvice')
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', *(f'tests/unit/{name}Test.php' for name in suites)]
         command[1] = 'scripts/safe_test_runner.php'
