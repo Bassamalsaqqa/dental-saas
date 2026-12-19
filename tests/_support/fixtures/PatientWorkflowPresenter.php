@@ -29,6 +29,7 @@ function base_url($path = '') {
 }
 function workflow_context_url($path, $returnTo = null) {
     if (str_starts_with($GLOBALS['pageType'], 'visit')) {
+        if ($returnTo === null && $GLOBALS['pageType'] === 'visit-detail') $returnTo = 'appointment/301';
         return (new \App\Services\NavigationService())->withReturnTo($path, $returnTo);
     }
     return base_url($path);
@@ -233,7 +234,8 @@ if (str_starts_with($pageType, 'visit')) {
             'examination_id'=>$moneyVariant === 'exam' ? 42 : null,
             'clinical_procedure_id'=>$moneyVariant === 'procedure' ? 43 : null,
         ]],
-        'visit-detail'=>['appointment/show', ['appointment'=>$visit, 'appointment_linked_examinations'=>[$examination]]],
+        'visit-detail'=>['appointment/show', ['appointment'=>$visit,
+            'return_to'=>$moneyVariant === 'no_show' ? 'appointments?view=all&status=recent_missed&page=2' : null, 'appointment_linked_examinations'=>[$examination]]],
         'visit-exam'=>['examination/show', ['examination'=>$examination, 'treatments'=>[$treatment]]],
         default=>[$pageType === 'visit-calendar' ? 'appointment/calendar' : 'appointment/index', [
             'booking_context'=>['providers'=>[['user_id'=>7,'name'=>'Demo Doctor']], 'rooms'=>[['id'=>3,'name'=>'Room 3']]],

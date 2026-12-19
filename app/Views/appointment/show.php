@@ -72,7 +72,8 @@ $visitStageLabels = [
 
 <div class="record-workspace visit-workspace"><header class="record-heading"><div><h1><?= esc(trim(($appointment['first_name']??'').' '.($appointment['last_name']??''))) ?></h1><p><?= esc($appointment['appointment_id']) ?> · <?= esc($visitStageLabels[$currentVisitStage]??$currentVisitStage) ?></p></div><nav class="care-actions"><a class="button secondary" href="<?= esc(workflow_back('appointments',$return_to??null),'attr') ?>"><?= esc(lang('Studio.back')) ?></a><?= view('components/clinical_print', ['printPath' => 'appointment/'.(int)$appointment['id']]) ?>
 <?php if (in_array($currentVisitStage, ['cancelled', 'no_show'], true) && (int) ($appointment['patient_id'] ?? 0) > 0 && $v4Can('appointments', 'create')): ?>
-    <a class="button primary" href="<?= esc(workflow_context_url('appointment/create?patient_id=' . (int) $appointment['patient_id'], $returnToContext), 'attr') ?>"><?= esc(lang('Studio.rebook')) ?></a>
+    <?php $bookingReturn = preg_match('#^appointments?(?:[?]|$)#', $return_to ?? '') ? $return_to : ''; ?>
+    <a class="button primary" href="<?= esc(workflow_context_url('appointment/create?patient_id=' . (int) $appointment['patient_id'], $bookingReturn), 'attr') ?>"><?= esc(lang('Studio.rebook')) ?></a>
 <?php endif ?>
 <?php if($v4Can('appointments','edit')): ?><a class="button primary" href="<?= base_url('appointment/'.(int)$appointment['id'].'/edit?return_to='.rawurlencode($returnToContext)) ?>"><?= esc(lang('Studio.editRecord')) ?></a><?php endif; ?><?php if(empty($deletion_protected) && $v4Can('appointments','delete')): ?><button class="button destructive" type="button" data-dialog="visit-delete-dialog"><?= esc(lang('Studio.delete')) ?></button><?php endif; ?></nav></header>
 <?php if(session('error')): ?><p class="form-notice form-notice--error" role="alert"><?= esc(session('error')) ?></p><?php endif; ?>

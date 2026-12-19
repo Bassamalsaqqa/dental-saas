@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\AppointmentRecoveryQueueService;
 use CodeIgniter\Model;
 
 class AppointmentModel extends TenantAwareModel
@@ -142,8 +143,8 @@ class AppointmentModel extends TenantAwareModel
 
     public function countAppointmentsByClinic($clinicId, $search = '', $status = '')
     {
-        // Schedule amendments never change patient, status, notes or type.
-        $query = $this->select('COUNT(*) as total');
+        // The recovery window depends on the effective date, including amendments.
+        $query = ($status === 'recent_missed' ? $this->scheduleBuilder() : $this)->select('COUNT(*) as total');
         $this->filterDirectory($query, $clinicId, $search, $status);
         $result = $query->get()->getRow();
         return $result ? $result->total : 0;
@@ -174,8 +175,12 @@ class AppointmentModel extends TenantAwareModel
                 ->groupEnd();
         }
 
-        // Apply status filter
-        if (!empty($status)) {
+        if ($status === 'recent_missed') {
+            [$from, $through] = (new AppointmentRecoveryQueueService($this->db))->window((int) $clinicId);
+            $query->whereIn('appointments.status', AppointmentRecoveryQueueService::STATUSES)
+                ->where('appointments.appointment_date >=', $from)
+                ->where('appointments.appointment_date <=', $through);
+        } elseif (!empty($status)) {
             $query->where('appointments.status', $status);
         }
     }

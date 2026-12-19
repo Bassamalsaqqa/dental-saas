@@ -409,6 +409,19 @@ PHP;
             self::assertSame($ids, array_column($model->getAppointmentsByClinic(7, 10, 0, $search, 'scheduled'), 'id'));
             self::assertSame(count($ids), (int) $model->countAppointmentsByClinic(7, $search, 'scheduled'));
         }
+
+        $db->query('CREATE TABLE settings (clinic_id INTEGER, setting_key TEXT)');
+        $today = new \DateTimeImmutable('today', new \DateTimeZone('Asia/Jerusalem'));
+        $db->query("UPDATE appointments SET status = 'no_show', appointment_date = ?", [$today->format('Y-m-d')]);
+        $db->query("UPDATE appointments SET status = 'cancelled', appointment_date = ? WHERE id = 2", [$today->modify('-29 days')->format('Y-m-d')]);
+        foreach ([-30, 1] as $offset) {
+            $db->query("INSERT INTO appointments (id,clinic_id,patient_id,status,appointment_date) VALUES (?,7,1,'cancelled',?)",
+                [10 + abs($offset), $today->modify("$offset days")->format('Y-m-d')]);
+        }
+        foreach (['' => [1,2], 'Hala' => [1], 'أحمد' => [2]] as $search => $ids) {
+            self::assertSame($ids, array_column($model->getAppointmentsByClinic(7, 10, 0, $search, 'recent_missed'), 'id'));
+            self::assertSame(count($ids), (int) $model->countAppointmentsByClinic(7, $search, 'recent_missed'));
+        }
     }
 
     public function testCalendarCountersUseOneEffectiveScheduleAndRespectClinicBoundaries(): void

@@ -1006,6 +1006,8 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         foreach ([
             ['return_to' => 'appointment/calendar', 'expected' => 'appointment/calendar?date=2026-11-30'],
             ['return_to' => 'appointments?view=all', 'expected' => 'appointments?view=all'],
+            ['return_to' => 'appointments?view=all&status=recent_missed&page=2',
+                'expected' => 'appointments?view=all&status=recent_missed&page=2'],
             ['return_to' => '', 'expected' => 'appointment?date=2026-11-30'],
         ] as $navCase) {
             Services::resetSingle('validation');

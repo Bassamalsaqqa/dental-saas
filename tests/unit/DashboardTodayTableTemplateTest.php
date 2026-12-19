@@ -534,6 +534,12 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
         $disclosure = $xpath->query('//section[contains(@class,"attention-disclosure")]');
         $this->assertSame(1, $disclosure->length, 'Mobile queues must be visible without expanding a panel.');
 
+        $links = $xpath->query('//a[contains(@class,"attention-queue-link--recover")]');
+        self::assertSame(2, $links->length);
+        foreach ($links as $link) {
+            self::assertStringEndsWith('appointments?view=all&status=recent_missed', $link->getAttribute('href'));
+        }
+
         // Check 3 canonical queue links are present in both
         $railLinks = $xpath->query('.//a[contains(@class,"attention-queue-link")]', $rail->item(0));
         $this->assertSame(3, $railLinks->length, 'Desktop rail must contain exactly 3 canonical queues.');

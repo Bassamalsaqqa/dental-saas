@@ -17,7 +17,9 @@ function parity(locale) {
             assert.equal(links.length, Number(canRebook), status + '/' + role);
             if (canRebook) {
                 const url = new URL(links[0][1].replaceAll('&amp;', '&'));
-                assert.deepEqual([...url.searchParams], [['patient_id','101'],['return_to','appointment/301']]);
+                const expected = [['patient_id','101']];
+                if (status === 'no_show') expected.push(['return_to','appointments?view=all&status=recent_missed&page=2']);
+                assert.deepEqual([...url.searchParams], expected);
                 assert(html.includes(locale === 'ar' ? 'حجز موعد جديد' : 'Book a new appointment'));
             }
         }

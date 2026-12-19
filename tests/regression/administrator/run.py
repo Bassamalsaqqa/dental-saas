@@ -18,6 +18,7 @@ def workspace(work, env):
     pages = {
         'dashboard': ('Clinic work', 'عمل العيادة'),
         'appointments': ('Your appointment desk', 'مواعيد العيادة'),
+        'appointments?view=all&status=recent_missed': ('Your appointment desk', 'مواعيد العيادة'),
         'patients': ('Patient Registry', 'سجل المرضى'),
         'examinations': ('Examination Management', 'إدارة الفحوصات'),
         'treatments': ('Treatment Management', 'إدارة العلاجات'),
@@ -52,6 +53,8 @@ def workspace(work, env):
             heading = re.search(r'<h1\b[^>]*>([^<]*)', html)
             assert heading and heading[1].strip() == titles[int(language == 'ar')], (page, language)
             assert 'ForeignSentinel' not in html, (page, language)
+            if page.endswith('recent_missed'):
+                assert 'value="recent_missed" selected' in html
             if page.startswith('settings'):
                 tab = {'settings': 'clinic', 'settings/channels': 'communications&subtab=channels'}.get(page, page.partition('tab=')[2])
                 assert re.search(r'settings[?]tab=' + re.escape(tab) + r'"\s+aria-current="page"', html), page

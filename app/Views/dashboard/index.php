@@ -353,16 +353,13 @@ $studioAccepted = $accepted_treatment_queue ?? [];
 
     <!-- Side Column: 3 Canonical Attention Queues (Desktop Rail & Mobile Disclosure) + Recent Patients -->
     <aside class="dashboard-rail-panel" aria-labelledby="attention-title">
-      <!-- Desktop Rail -->
-      <div class="attention-rail">
-        <h2 id="attention-title" class="attention-rail-heading"><?= esc(lang('Studio.attention')) ?></h2>
-        <div class="attention-queue-list">
+      <?php $renderQueues = static function () use ($studioDocs, $studioRecovery, $studioAccepted, $v4Can) { ?>
           <?php foreach ([
             ['examinations', 'examination?documentation=ready_to_sign', 'notes', (int)($studioDocs['ready_to_sign_count'] ?? 0)],
-            ['appointments', 'appointments?view=all', 'recover', (int)($studioRecovery['count'] ?? 0)],
+            ['appointments', 'appointments?view=all&status=recent_missed', 'recover', (int)($studioRecovery['count'] ?? 0)],
             ['treatments', 'treatment', 'accepted', (int)($studioAccepted['count'] ?? 0)]
           ] as [$module, $url, $label, $count]): if (!$v4Can($module, 'view')) continue; ?>
-            <a class="attention-queue-link attention-queue-link--<?= $label ?>" href="<?= base_url($url) ?>">
+            <a class="attention-queue-link attention-queue-link--<?= $label ?>" href="<?= esc(base_url($url), 'attr') ?>">
               <span class="attention-queue-label">
                 <span class="attention-queue-dot"></span>
                 <span><?= esc(lang('Studio.'.$label.'Task')) ?></span>
@@ -370,6 +367,11 @@ $studioAccepted = $accepted_treatment_queue ?? [];
               <span class="attention-queue-count" dir="ltr"><?= $count ?></span>
             </a>
           <?php endforeach; ?>
+      <?php }; ?>
+      <div class="attention-rail">
+        <h2 id="attention-title" class="attention-rail-heading"><?= esc(lang('Studio.attention')) ?></h2>
+        <div class="attention-queue-list">
+          <?php $renderQueues(); ?>
         </div>
       </div>
 
@@ -381,19 +383,7 @@ $studioAccepted = $accepted_treatment_queue ?? [];
           </span>
         </h3>
         <div class="attention-disclosure-body">
-          <?php foreach ([
-            ['examinations', 'examination?documentation=ready_to_sign', 'notes', (int)($studioDocs['ready_to_sign_count'] ?? 0)],
-            ['appointments', 'appointments?view=all', 'recover', (int)($studioRecovery['count'] ?? 0)],
-            ['treatments', 'treatment', 'accepted', (int)($studioAccepted['count'] ?? 0)]
-          ] as [$module, $url, $label, $count]): if (!$v4Can($module, 'view')) continue; ?>
-            <a class="attention-queue-link attention-queue-link--<?= $label ?>" href="<?= base_url($url) ?>">
-              <span class="attention-queue-label">
-                <span class="attention-queue-dot"></span>
-                <span><?= esc(lang('Studio.'.$label.'Task')) ?></span>
-              </span>
-              <span class="attention-queue-count" dir="ltr"><?= $count ?></span>
-            </a>
-          <?php endforeach; ?>
+          <?php $renderQueues(); ?>
         </div>
       </section>
 
