@@ -1,5 +1,19 @@
 # PERF-01 HTTP tranche
 
+## Signed-in workspace
+
+[December 19 sample](workspace-100.csv) covers 20 HTML routes in English and Arabic on the local candidate based on `29d91adc`. The synthetic clinic has 100 patients, 100 suppliers, 24 visits for one patient and no populated bills or inventory. Follow the [isolated runner prerequisites](../../../docs/DEVELOPER_ONBOARDING.md) and run from the checkout root with the private `MARIADB_BASE` set.
+
+```sh
+DENTA_WORKSPACE_TIMING=1 python3 -B tests/regression/administrator/run.py --workspace
+```
+
+Each row summarizes 30 samples. Each pair uses the first (`cold`) and second (`warm`) GET on a fresh PHP process. The database, OS caches and authenticated session persist. Wall time includes loopback connection and body transfer. TTFB ends at the first response byte. PHP CPU uses Linux schedstat and includes instrumentation. Dashboard also checks staff context. Worker startup, subsequent data requests, browser paint and operator time are excluded. Compare only like fixtures and modes. Discard output if the page checks, snapshot or shutdown fail.
+
+Linux x86-64, PHP 8.4.29 CLI server, MariaDB 11.8.6. The application and framework source digest was `388e0326e2e728a30896ddbfe31fab6590bed06dfc0130b16d503a821617c937` from `git ls-files --cached --others --exclude-standard -z -- app system | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum`.
+
+## Earlier HTTP measurements
+
 Measured application at `09f7476dd63f9e96c2855653ddfb4e537f7f7a42` on shared Linux x86-64 (i7-4700MQ, PHP 8.4.29, CLI server, OPcache off). Use the same stopped private December profile and disposable MariaDB distribution as provider-live. No browser, Node, asset requests, proxies, static cache, fake session or finance writes. The collector requires Linux procfs, ss, PHP and Python 3.11 or later. Run from this directory with MARIADB_BASE set to the private distribution's usr directory. Use a clean candidate and a new private output directory outside the checkout each time.
 
 ```sh
