@@ -1074,6 +1074,17 @@ final class DeveloperSandboxPreflightTest extends TestCase
         $this->assertStringContainsString('Mode:               all-source', $joinedAllSource);
         $this->assertStringContainsString('"current_source_included_count": 90', $joinedAllSource);
 
+        // A file counted as included cannot also appear in the same plan's exclusions.
+        foreach ([$joinedBaseline, $joinedAllSource] as $output) {
+            $start = strpos($output, '{');
+            $plan = json_decode(substr($output, $start, strrpos($output, '}') - $start + 1), true, 512, JSON_THROW_ON_ERROR);
+            $stage = $plan['schema_execution_stages']['stage_3_canonical_migrations'];
+            $excluded = array_diff_key(DeveloperSandboxExecutor::CURRENT_REVIEWED_MIGRATION_MANIFEST,
+                $stage['included_source_sha256']);
+            $this->assertSame(array_keys($excluded), $stage['excluded_not_recorded_applied']);
+            $this->assertSame('NOT_VERIFIED', $stage['table_accounting']['all_source_physical_verification']);
+        }
+
         // 3. Unsupported mode rejected
         $cmdBad = 'php ' . escapeshellarg(dirname(__DIR__, 2) . '/scripts/DeveloperSandboxBootstrap.php') . ' --mode=invalid-mode 2>&1';
         $outBad = [];
