@@ -434,10 +434,42 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             return (int) $receipt['id'];
         };
         $payment = $post('payment', '/payments', ['amount' => '0.30'] + $terms, 0.30);
-        $post('refund', '/payments/refund', ['related_payment_id' => $payment, 'amount' => '0.10'] + $terms, 0.10);
+        $refund = $post('refund', '/payments/refund', ['related_payment_id' => $payment, 'amount' => '0.10'] + $terms, 0.10);
         $preview = fn () => $requests->issue($this->clinic, $this->actor, 'void', [$id])['reversible'];
         self::assertSame([$payment => ['amount'=>'0.20', 'date'=>'2026-11-03']], $preview());
+        $day = date('Y-m-d');
         $void = $post('void', '/payments/' . $payment . '/void', [], 0.20);
+        $voidDate = $this->db->table('finance_payments')->where(['clinic_id'=>$this->clinic,'id'=>$void])
+            ->get()->getRow('payment_date');
+        self::assertContains($voidDate, [$day, date('Y-m-d')]);
+        $posting = fn() => (new \App\Services\FinanceCashReadService($this->db))
+            ->ledger($this->clinic, null, '2099-12-31');
+        $ledger = $posting();
+        self::assertCount(3, $ledger['rows']);
+        $events = array_column($ledger['rows'], null, 'id');
+        foreach ([
+            $payment => ['payment', '2026-11-03', 30],
+            $refund => ['refund', '2026-11-03', -10],
+            $void => ['void', $voidDate, -20],
+        ] as $receiptId => [$type, $date, $cents]) {
+            self::assertArrayHasKey($receiptId, $events);
+            $event = $events[$receiptId];
+            self::assertSame([$id, 'invoice_settlement', $type, $date, 'cash', 'safe_cash', 'ILS', 'ILS', $cents],
+                [$event['finance_id'], $event['event_source'], $event['event_type'], $event['report_date'],
+                    $event['payment_method'], $event['liquidity_account'], $event['currency'], $event['base_currency'],
+                    (int) round($event['signed_amount_base'] * 100)]);
+        }
+        foreach (['inflow_total'=>30,'outflow_total'=>30,'net_total'=>0] as $key=>$expected) {
+            self::assertIsNumeric($ledger['summary'][$key]);
+            self::assertSame($expected, (int) round(100 * $ledger['summary'][$key]));
+        }
+        foreach ([1 => ['amount'=>'0.11'], 2 => ['notes'=>'Changed void terms']] as $index=>$change) {
+            [$suffix,$input] = $history[$index];
+            $conflict = $this->postFinance($url . $suffix, $change + $input);
+            $conflict->assertStatus(409);
+            $conflict->assertJSONFragment(['success'=>false, 'error'=>'SETTLEMENT_IDENTITY_CONFLICT']);
+            self::assertSame($ledger['rows'], $posting()['rows']);
+        }
         // Reconcile from a new GET without relying on a client acknowledgement.
         foreach (['en', 'ar'] as $locale) {
             $this->login($locale);
@@ -454,9 +486,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'clinic_id'=>$this->clinic, 'finance_id'=>$id, 'related_payment_id'=>$payment, 'type'=>'void',
         ])->countAllResults());
         self::assertSame([], $preview());
-        $cash = fn () => (new \App\Services\FinanceCashReadService($this->db))
-            ->ledger($this->clinic, null, '2099-12-31')['summary'];
-        $beforeClose = $cash();
+        $beforeClose = $ledger['summary'];
         $type = $this->db->query("SHOW COLUMNS FROM finance_payments LIKE 'type'")->getRow('Type');
         if (str_starts_with($type, 'enum(') && !str_contains($type, "'adjustment'")) {
             $wire = $requests->issue($this->clinic, $this->actor, 'close_balance', [$id]);
@@ -468,7 +498,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         } else {
             $post('close_balance', '/close-balance', ['reason' => 'Synthetic'], 1.0);
         }
-        $afterClose = $cash();
+        $afterClose = $posting()['summary'];
         foreach (['inflow_total', 'outflow_total', 'net_total'] as $field) {
             self::assertSame($beforeClose[$field], $afterClose[$field]);
         }
