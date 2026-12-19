@@ -1,10 +1,10 @@
 # Studio frontend ownership and component contracts
 
-This catalog governs existing CI4 presentation. It is not a second UI framework, a new application API or a claim that every legacy inline script is gone. Production-derived release, tenant/RBAC authority and signed/native evidence remain protected. All optional features stay OFF. Components render escaped scalar data or use the established trusted server partial contract; do not introduce arbitrary raw-HTML slots, downloaded HTML/script execution or dynamic evaluation.
+Use the existing CI4 presentation layer. Preserve tenant permissions, signed records and native evidence. Keep [feature gates](PROJECT_STATE.md) under separate authorization. Render escaped scalars or trusted server partials. Never accept arbitrary raw HTML, execute downloaded markup or scripts, or evaluate dynamic code.
 
 ## Foundations and four header jobs
 
-`public/assets/css/studio-theme.css` owns brand/neutral/semantic colors and now names type, Arabic font, line-height/weight, spacing, radius, elevation, focus, motion, layer and grid-density roles. New components consume these roles. Existing route skins adopt them incrementally; scattered historical spacing values are not falsely described as fully consolidated. Warm forest/sage remains the accepted direction. The later development-only Theme Studio adds versioned safe theme configuration behind `StudioThemes.enabled=false`; see `STUDIO_UX_THEME_PROGRAM.md`. Existing domain permissions are reused, with scope-specific administration checks; no new production grants.
+[studio-theme.css](../public/assets/css/studio-theme.css) owns the warm forest/sage palette, neutral and semantic colors, typography including Arabic fonts, line heights and weights, spacing, radius, elevation, focus, motion, layers and grid density. Use its roles for new work. Older skins still contain local spacing. The [versioned Theme Studio](ui-evidence/product-ux/README.md#theme-foundation-not-yet-an-enabled-feature) defaults to [disabled](../app/Config/StudioThemes.php). Keep domain permissions and scope-specific administration checks.
 
 | Header job | Existing owner / input | Deliberate treatment and non-use |
 |---|---|---|
@@ -15,34 +15,40 @@ This catalog governs existing CI4 presentation. It is not a second UI framework,
 
 ## Governed primitives and compositions
 
-Straightforward buttons/labels render semantic HTML directly. Reuse behavior contracts rather than wrapping every `div` in a PHP function. All labels are real EN/AR language keys; logical layout supports RTL while phone/password/money text keeps its appropriate direction.
+Use semantic HTML directly for simple controls, EN/AR language keys and logical layout for RTL. Preserve the appropriate direction for phones, passwords and money. The matrix pairs each shadcn pattern with its native owner and acceptance requirements. See [coverage limits](#whole-product-acceptance-state) before claiming parity.
 
-| Family / owner | Input API and example | Semantics, keyboard and locale | Responsive / async / deliberate non-use |
-|---|---|---|---|
-| Button / IconButton | Existing `.button`, `.icon-button`; real href or type=button/submit, localized accessible name | Native link vs button, visible focus, >=44px where feasible; disabled operations explain why | Preserve submitter name/value; no fake quick action or permission inferred from CSS |
-| Password | `components/studio_password_controls.php`, `studio-access.js`; existing native password input and field label | Hidden initially/on submit, preserved name/id/autocomplete/paste/selection; per-field changing accessible name, no mixed aria-pressed | One-line Show/Hide caption; wrapper owns rounding independent of LTR password text; no native MFA/consent-field substitution |
-| Field / input / notes | Existing `.form-field`, `.studio-form`; native label, name, required, errors, autocomplete/inputmode | Server validation/CSRF authoritative; long notes stay textarea; radio/checkbox meaning preserved | Proportionate field grid; complex workflows remain full pages; no new medical default |
-| Select / combobox | Use native controls for short fixed choices and authorized browse-and-search controls for record lists | Native arrow/keyboard restored in seven affected skins; Select2 keeps its own enhanced affordance | No blanket custom dropdown, date/file replacement or extra lookup request |
-| Disclosure | Registration `#optionalEnabled` button controls `#optionalSection` | type=button, stable control ID, aria-expanded, Enter/Space; no submitted name | Data/field values remain intact while collapsed; **not** a persisted preference or medical Yes/No |
-| Checkbox / switch | Existing actual selection/preferences | Retain native successful fields, labels and existing clinical semantics | Clinical alert historical 0/unassessed remains a separate policy decision; no migration here |
-| Tabs / section groups | `studio-patient-sections.js`, existing `.tab-button`/tabpanel IDs | One wrapping list of permitted tabs retains aria-controls/selected and manual keyboard activation; arrows/Home/End stay within visible tabs | Deep links select the requested panel, no history removed; ordinary route links use navigation, not role=tab |
-| ActionMenu | `studio-controls.js`, actual button/popover `.workspace-action-menu` | Native button/popover, labelled actions; once-only binding; focus returns to visible trigger after drawer close | Secondary patient actions only; no auto checkout or new privileged action |
-| Surface / summary / alert | Semantic role tokens plus canonical DTO values | Status/warning colors only where facts justify them; unknown/denied differ from zero | No four-KPI template, invented income/readiness or pattern behind clinical/finance data |
-| DataTable / MobileRecord | `studio-grid.js`, patient/chart/stock directories; existing bounded page response | Fixed deliberate desktop tracks, focusable labelled 2D scroll, full-value reader where needed; native record links/actions | Patient identity records on narrow screens; true spatial grids remain grids. No universal tablet card conversion |
-| Grid lifecycle | `StudioGrid.refresh(root=document)`, `.metrics`, `.dispose()` | Idempotent visible-table preparation, observers queue only affected tables; dispose disconnects/stops pending work; no data request | Eight-table fixture proves scoped updates; metrics are development evidence, not analytics |
-| Filter / pagination | Existing clinic/finance/clinical producers | Native form/search controls, stable input while request runs, version/abort protection, page identity from same server response | Preserve stale context with a label, clear records on denied access; no full-page simulated SPA |
-| Drawer | Existing `app-drawer.js`, explicitly rendered drawer body/fields | Focus trap, Escape, visible opener return, queued-open cancellation; authorized existing forms only | Contextual short operations; long forms retain deep-link full page. Never fetch arbitrary HTML and re-execute scripts |
-| Decision / reason / error | `StudioDialogs.confirm(message, {title,subject,confirmLabel,destructive})`, `.reason(...)`, `.notice(...)` | Native dialog, safe textContent, Cancel/Escape no request, specific subject/outcome; financial bodies/CSRF unchanged | Short consequential decision; no invented refund/approval policy or synthetic success |
-| Loading / empty / denied / retry | `StudioLoading.begin(region,{initial,columns,rows}) -> finish()`; existing producers own request | Inert aria-hidden static shapes after 300ms, aria-busy/status, no delay of resolved data; bounded read timeout | Only actual asynchronous content; no SSR/navigation skeleton or fake percentage; previous results explicitly stale |
-| Pending / validation / toast | Shared native submit feedback, existing server/async success handlers | Only valid non-cancelled native submit enters pending; successful fields remain enabled; duplicate prevention; confirmed server result owns success | Do not show success before persistence or replace financial mutation feedback with skeletons |
-| PatientLookup | Existing session `/api/search/patients` and governed appointment lookup | Safe DOM and numeric IDs, same tenant/session/permission boundary, query cancellation | No Bearer credential reuse or parallel patient truth |
-| AppointmentRecord / Inspector | `components/workflows/appointment_record.php`: `$visit`, `$stageLabels`, `$returnContext`; existing calendar inspector | Escaped actual identity/time/status/resource, canonical link/context; no inferred transition | Same server appointments feed lanes and phone agenda; FullCalendar grid retained when workspace is wide enough |
-| Calendar | `appointment/partials/calendar_runtime.php`; existing working-hours/events/permissions | Existing event mapping/details/date booking; list event renders a real anchor required by FullCalendar v5; modifier/keyboard behavior preserved | Available calendar width <680px defaults listDay; same provider/availability feature gates; no second scheduler |
-| Clinical chart frame | Existing native chart and patient clinical presentation partial | Original native SVG, paint, algorithms, snapshot fields and clinical runtime remain unchanged | Responsive surrounding frame only; known history-preview mismatch is not silently fixed |
-| FinanceDecision / finance modal | `studio-finance-controls.js`, `finance/partials/modal_*`; exact existing handlers and fields | Validated numeric payment ID, enumerated open/close bindings, explicit reason/record; no inline eval/HTML API | Existing permission guards stay outside partials; no recalculation or new settlement authority |
-| Contract builder | `studio-contract-builder.js`; four inert safely encoded existing JSON values | Original builder algorithm byte-preserved after data extraction; explicit allowlisted button bindings | Existing draft workflow only; signed/print/storage evidence untouched; item-sync defect still blocks certification of draft item preservation |
+| Pattern | Studio owner or input | Required behavior and limits |
+|---|---|---|
+| Sidebar / Inset / Trigger | Tenant and platform shells | One permission-filtered list with internal scroll and a responsive sheet. Keep global mode and impersonation conspicuous. Family-wide breakpoint checks remain open. |
+| Breadcrumb / Avatar | Context and return presenter, account menu | Link real parent records without duplicating navigation. Name the authenticated identity and scope fully. Never infer privileges. |
+| Button / IconButton / Button Group | `.button`, `.icon-button` | Use real links or explicit button/submit types, localized accessible names, visible focus and 44px targets where feasible. Explain disabled actions, show pending state and preserve submitter name/value. CSS grants no authority. |
+| Input / Input Group / Field | `.form-field`, `.studio-form`, native password, date, time and file groups | Preserve labels, help, errors, names, required state, defaults, autocomplete and inputmode. Keep long notes in textareas, fields proportionate and complex forms on full pages. Server validation and CSRF govern writes. |
+| Password | `components/studio_password_controls.php`, `studio-access.js` | Hide initially and on submit. Keep native label, name, ID, autocomplete, paste and selection. Change the accessible name per field without mixing `aria-pressed`. Keep Show/Hide on one line and rounding independent of LTR input. Leave MFA and consent fields intact. |
+| Native Select | Short fixed types, statuses and currencies | Preserve native arrows and keyboard behavior restored in seven skins, required/disabled states, RTL and submitted values. Avoid blanket picker replacements and extra reads. |
+| Combobox / Command / PatientLookup | Session `/api/search/patients`, governed appointment lookup and command search | Browse authorized records and search in one keyboard listbox. Use safe DOM, numeric IDs, stale-read cancellation and the canonical select. Preserve session, clinic and permission checks. Never reuse Bearer credentials. See [lookup rules](#overlay-and-lookup-rules). |
+| Disclosure / Accordion / Collapsible | Optional narrative and settings fields. Registration `#optionalEnabled` controls `#optionalSection` | Use an unnamed `type=button` with stable ID, `aria-expanded`, focus and Enter/Space. Keep collapsed values. Disclosure never records a preference or medical answer. |
+| Switch / Checkbox / Radio | Native preferences and choices | Preserve successful fields, labels and clinical meaning. Historical zero and unassessed values require a separate decision. |
+| Tabs / section groups | `studio-patient-sections.js`, `.tab-button` and panel IDs | Wrap one permitted list. Preserve `aria-controls`, `aria-selected`, manual activation, arrows/Home/End within visible tabs, deep links and history. Route links stay navigation. |
+| ActionMenu / Popover / Dropdown Menu | `studio-controls.js`, native button and `.workspace-action-menu` popover | Bind once. Anchor labelled secondary actions, dismiss outside or with Escape, and return focus to the visible trigger after closing. Keep critical warnings visible. Limit patient menus to secondary actions. Never create privileges or auto-checkout. |
+| Card / Separator / Badge | Semantic surfaces and canonical status data | Space sections by task. Use text with justified colors. Never imply health, payment, income or readiness. Avoid fixed KPI templates and patterns behind clinical or money records. |
+| Tooltip / Scroll Area | Accessible hints and bounded native sidebar, grid or panel scrolling | Keep identity, diagnosis and irreversible warnings available without hover. Support keyboard and zoom reflow. Avoid nested long-form viewports. |
+| Table / DataTable / MobileRecord | `studio-grid.js` and bounded patient, chart and stock responses | Use fixed desktop tracks and rows, full-value disclosure, native links and actions. Show patient identity records on narrow screens. Keep spatial grids with focusable labelled two-dimensional scroll. |
+| Grid lifecycle | `StudioGrid.refresh(root=document)`, `.metrics`, `.dispose()` | Idempotently prepare visible tables without fetching. Queue only affected tables. On disposal disconnect observers and stop pending work. The eight-table fixture measures scoped updates for development only. |
+| Filter / pagination | Clinic, finance and clinical producers | Keep native search input stable, version or abort superseded reads and take page identity from the same response. Label stale results and clear denied records. Avoid simulating a full-page SPA. |
+| Dialog | Authorized short forms with native lifecycle | Keep footer reachable, validation, pending, success, error, discard and full-page fallback. Preserve action, fields and CSRF. |
+| Sheet / Drawer | `app-drawer.js` with explicitly rendered forms | Preserve parent context, logical inline-end or mobile bottom sheet, focus trap, Escape, opener return and queued-open cancellation. Keep long forms deep-linkable. Never execute fetched HTML. |
+| Alert Dialog | `StudioDialogs.confirm(message, {title,subject,confirmLabel,destructive})`, `.reason(...)`, `.notice(...)` | Use native dialogs and `textContent`. Name subject and consequence. Cancel and Escape send nothing. Preserve financial bodies, CSRF and existing refund and approval policy. |
+| Loading / Skeleton / Empty | `StudioLoading.begin(region,{initial,columns,rows})` → `finish()` | Producers own reads, bounded timeouts and retry. Show inert `aria-hidden` content shapes after 300ms with `aria-busy` and status. Never delay resolved data or simulate navigation, SSR or write progress. Distinguish empty, unknown, denied and transport failure. |
+| Form feedback / Alert / Toast | Native submit, [field errors](#field-error-ownership) and server results | Only valid uncancelled submissions enter pending. Preserve successful fields, block duplicates and show success only after confirmation. Associate real errors and keep essential errors and clinical warnings visible. |
+| AppointmentRecord / Inspector | `components/workflows/appointment_record.php` with `$visit`, `$stageLabels` and `$returnContext` | Escape actual identity, time, status and resource. Preserve canonical links and context without inferring transitions. Lanes and phone agenda use the same appointments. |
+| Date Picker / Calendar | Native ISO date group and `appointment/partials/calendar_runtime.php` | Keep Western digits, locale/RTL spacing, actual hours, availability, gates, event mapping, details and booking. FullCalendar v5 list events need real anchors and modifier/keyboard support. Below 680px of calendar width default to `listDay` and retain the grid on wider layouts. |
+| Charts / clinical chart frame | Finance or operational data and native patient clinical partial | Use real series and text or table equivalents where appropriate. Only adapt the clinical frame. Preserve SVG, paint, algorithms, snapshot fields and runtime. The historical preview mismatch requires separate review. |
+| FinanceDecision / finance modal | `studio-finance-controls.js`, `finance/partials/modal_*` | Keep permission checks outside partials, numeric payment ID validation, enumerated bindings, explicit reason and record, exact fields and handlers. No inline evaluation, HTML injection, recalculation or new settlement power. |
+| Contract builder | `studio-contract-builder.js` with four safely encoded inert JSON values | Retain the byte-preserved draft algorithm and allowlisted bindings. Leave signatures, print and storage intact. The item-sync finding limited draft preservation certification. |
 
 ## Source ownership and extraction limits
+
+The following counts and parity checks describe the original extraction.
 
 - Patient: nine `workspace_*.php` panels plus named field/history/clinical-presentation runtimes. Scope-preserving includes intentionally retain the original local DTO/permission variables. `patient/show.php`: 3891 to1257 lines. Two clinical/history scripts remain server-parameterized and unchanged; this is an incremental decomposition, **not fully externalized clinical logic**.
 - Finance: payment/refund/provider-modal partials, field widgets and record runtime; explicit action bindings in a scoped asset. `finance/show.php`:2059 to990 lines. Money mutation functions/field payloads are retained; the record runtime is still PHP-parameterized.
@@ -57,7 +63,7 @@ Straightforward buttons/labels render semantic HTML directly. Reuse behavior con
 
 ## Separate clinical-intake decision, not implemented
 
-Recommend explicit Unassessed / No / Yes for each clinical question only after the clinical Owner approves wording, clinician workflow and historical interpretation. Existing unchecked/hidden0 data cannot safely be relabelled retrospectively as assessed No or unknown without evidence. A future proposal must define provenance, which fields require answers, audit/versioning and how old entries display; preserve original records and never mass-backfill meaning. This PR changes only optional-section disclosure semantics, not any medical value, validation or stored default.
+Explicit Unassessed / No / Yes answers require clinical Owner approval of wording, workflow and historical interpretation. Preserve original records. Never relabel or backfill unchecked or hidden zeros as assessed negatives or unknowns without evidence. Define provenance, required answers, audit history, versioning and display of older entries before changing policy. The original disclosure change preserved medical values, validation and stored defaults.
 
 ## Third-party ownership
 
@@ -65,7 +71,7 @@ The patient registry uses native server pagination in studio-directory.js. Calen
 
 ## Acceptance evidence and remaining gates
 
-See [current portable gallery, reconciliation and test matrix](ui-evidence/modular/README.md). Physical screen-reader, real touch hardware/password-manager extension, native browser zoom and successful new clinical/finance persistence were not certified. Local role/tenant/CSRF source authority and previously completed backend evidence were preserved, not relabelled as new tests. PR remains Draft; Owner whole-frontend visual acceptance and independent exact-current-head review are separate gates. No production access, migrations, source integration or deployment.
+The [modularization gallery and test matrix](ui-evidence/modular/README.md) recorded a draft review. It preserved role, tenant and CSRF checks and earlier backend evidence. It did not certify physical screen readers, touch hardware, password-manager extensions, native zoom or new clinical and finance writes. Owner visual acceptance and independent review of the exact revision were separate gates. That review involved no production access, migrations, source integration or deployment.
 
 ## Current workflow continuity slice
 
@@ -79,7 +85,7 @@ Inventory usage-history remains clinic-wide: the existing producer does not cons
 
 `studio-scale.css` owns the safe screen-only default. Route styles consume `--studio-font-*` roles with original pixel fallbacks; `StudioThemeCatalog` produces the same declaration map and enumerated Compact/Comfortable variants. Larger text expands row height, and mobile native inputs retain16px minimum to avoid focus zoom. No body transform or browser zoom is used. Print documents and diagnostic chart rendering remain excluded. Platform reads only platform layout declarations and never tenant colors. Theme feature remains defaultOFF until separately reviewed schema/activation.
 
-`studio-create-dialog.js` owns patient-registry and booking task lifecycle: explicit trigger-kind matching, native validation, CSRF-aware existing JSON endpoints, dirty-discard/keep, actual record-ID success, unconfirmed-transport handling without automatic retries, focus restoration and full-page fallback. Availability starts on opening. DataTable refresh keeps patient list context; dayboard offers an explicit schedule refresh and calendar refetches its established source. Complex initial-stock creation and clinical/signing workflows retain full pages. [Focused current evidence](ui-evidence/product-ux/compact-rollout.json).
+`studio-create-dialog.js` matches registration and booking triggers, runs native validation and submits to the existing CSRF-protected JSON endpoints. Keep dirty discard and recovery, confirmed record IDs, no automatic retry after uncertain transport, focus restoration and full-page fallback. Load availability on open. Directory refresh preserves list context. The dayboard offers schedule refresh and the calendar refetches its established source. Complex initial stock, clinical and signing tasks retain full pages. [Rollout evidence](ui-evidence/product-ux/compact-rollout.json).
 
 ## Native component rollout ownership
 
@@ -113,39 +119,13 @@ Parity means actual comparable composition, states, keyboard/focus, density, res
 
 ### Component parity and ownership matrix
 
-| Official pattern | Owned implementation / decision | Required acceptance (status is scoped, not universal) |
-|---|---|---|
-| Sidebar / Inset / Trigger | Studio tenant/platform shell; one permission-filtered visible list, internal scroll and responsive sheet | Current global authority/impersonation always conspicuous; family-wide breakpoint pass pending |
-| Breadcrumb | Existing page/context/return presenter; actual parent record identity | Real contextual links only; no guessed hierarchy or duplicate navigation |
-| Card / Separator | Shared reading/section surfaces and semantic roles | Purposeful hierarchy/spacing; no mandatory KPI template, no decoration in clinical evidence |
-| Button / Button Group | Native `.button`, icon-button and grouped actions | Real href/type; named icon; visible focus; disabled and mutation-pending states |
-| Input / Input Group / Field | Existing canonical fields and integrated password/date/time/file groups | Real labels/help/errors; no changed names/defaults/required business rules |
-| Form feedback / Alert | Existing error summaries, field errors and server result | Actual validation/result, accessible association; no fabricated success |
-| Native Select | Finite type/status/currency options remain native | Correct keyboard, required/disabled, RTL and submitted values |
-| Combobox / Command | Shared session patient picker + current command search | New owned combobox removes stacked search/select; keyboard listbox, stale-read cancellation, canonical submitted select; not a React component claim |
-| Date Picker / Calendar | Existing date group/native picker and FullCalendar | Native ISO submission, Western numeric chronology, locale/RTL-safe spacing, actual availability authority |
-| Table / Data Table | StudioGrid and established bounded server producer | Fixed suitable tracks/rows with value disclosure, real filtering/page identity, accessible mobile/2D-scroll choice |
-| Badge | Existing explicit clinical/finance status | Canonical status plus text; never infer assessed health or payment from color |
-| Tabs | Existing actual patient/panel tab groups | Correct selected panel, manual keyboard activation, deep links; route links remain navigation |
-| Popover / Dropdown Menu | Native button + popover, shared controls runtime | Anchored placement, Escape/outside dismissal, keyboard focus return; never hide critical warnings here |
-| Alert Dialog | StudioDialogs destructive/reason/short confirmation | Specific subject/consequence; real cancel/no mutation; no invented accounting policy |
-| Dialog | Fixed authorized short-create forms and native lifecycle | Success/pending/error/discard; footer reachable; full-page fallback and unchanged CSRF/action/fields |
-| Sheet / Drawer | Record-context drawers; mobile short-task bottom sheets | Parent context/focus, logical inline-end, no arbitrary HTML fetching/execution |
-| Skeleton | StudioLoading read lifecycle only | Content-shaped, delayed only for genuinely pending reads, no fake mutation progress |
-| Toast equivalent | Existing attributable status feedback; durable success owned by server | No unsolicited auto-dismissal of essential errors or clinical warnings |
-| Empty | Existing task-specific empty/denied/error/retry presenters | Distinguish zero, unknown, denied and failed transport; real retry action |
-| Tooltip | Nonessential accessible hint/title only | No patient identity, diagnosis or irreversible warning available only on hover |
-| Scroll Area | Existing bounded sidebar/grid/panel native scroll | No nested unusable long-form viewport; keyboard and zoom reflow |
-| Switch / Checkbox / Radio | Existing native preference/selection/choice controls | Correct successful values and semantics; no medical Unassessed/No/Yes policy change |
-| Accordion / Collapsible | Existing optional narrative/settings disclosure | Expanded state/focus; hidden inputs retain entered values; no persisted Boolean masquerade |
-| Avatar | Existing authenticated account identity menu | Genuine user/global scope, full accessible name, no privilege inference |
-| Charts | Existing source-backed finance/operational producers only | No demo values or inferred medical/billing facts; text/table equivalent where appropriate |
+The [component matrix](#governed-primitives-and-compositions) lists the native owner and required states for each pattern. The [screen matrix](UI_SHADCN_SCREEN_MATRIX.csv) tracks route coverage separately.
 
 ### Overlay and lookup rules
 
 Short single-intent actions use Dialog. Bounded record-context editing uses Sheet/Drawer when it benefits from the visible parent. Signing, structured clinical work, reconciliation, role matrices and provisioning retain a full page when complexity warrants it. Converting every create link into a popup is not the goal. Retain canonical deep links and return context.
 
-The new patient Combobox preserves the original select name/id/options as the successful server field. Query text is not submitted as a patient ID; editing the query clears the old selection and makes required validation explicit. Only a server-returned positive integer ID can become a selectable result. Each query cancels/supersedes earlier reads; stale results cannot repopulate a newer query. The popup lives in the native dialog top layer, preserves browser focus, Escape closes lookup before parent, and external session/permission loss clears protected choices. Existing optional Select2 remains supported rather than silently installed/replaced. Its actual plugin acceptance is distinct from the owned port acceptance.
+The Studio patient picker keeps the original select, name, ID and submitted option. Only a positive ID returned by the server can identify a patient. Show the patient code to distinguish shared names and phones. Editing the search clears the old selection. Cancel superseded requests, ignore stale responses and clear protected choices after session or permission loss. Escape closes the lookup first and restores a previous confirmed selection. Keep focus inside the native dialog. Local supplier and treatment lists use the same control with the existing options.
 
 ### Whole-product acceptance state
 
@@ -169,7 +149,7 @@ Finance tasks have explicit idle/pending/confirmed/rejected/unconfirmed/denied b
 
 Payment/refund context uses tenant-scoped patient/transaction identifiers, canonical paid/outstanding facts and the same refund-capacity authority in nonlocking display mode. An unreconciled legacy capacity is unavailable, not zero or inferred cash. Save handlers retain their existing locks and revalidation. A bounded body scrolls beneath header and above the persistent action footer; same-currency FX fields remain posted and readonly, merely undisplayed. The external task module owns lifecycle while existing finance handlers own all money rules.
 
-Single-patient Combobox uses one selected-value surface with Clear, genuine server-returned IDs, visible selected option, wrapped long result labels, logical RTL anchoring and visual-viewport bounds. Optional existing Select2 uses its native clear affordance. Nine action-background consumers now use on-action rather than on-frame; all five palette pairs and the actual finance button consumer exceeded4.5:1. [Exact scope and before/after gallery](ui-evidence/product-ux/review-5697042630.json). This is not full theme or product acceptance.
+Single-patient Combobox uses one selected-value surface with Clear, genuine server-returned IDs, visible selected option, wrapped long result labels, logical RTL anchoring and visual-viewport bounds. Nine action backgrounds use the on-action token. All five palette pairs and the tested finance button exceeded 4.5:1. [Exact scope and before/after gallery](ui-evidence/product-ux/review-5697042630.json). This is not full theme or product acceptance.
 
 ### Financial tasks across workspaces
 
