@@ -5123,7 +5123,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $clinic = $this->clinic;
         $doctor = $this->providers[0];
         $db->table('users')->where('id', $doctor)->update(['active'=>0,'username'=>null,'email'=>null,'password'=>null]);
-        foreach (['treatments'=>'create', 'inventory'=>'view'] as $module=>$action) {
+        $db->table('plans')->where('id', $this->plan)->update(['limits_json'=>'{"patients_active_max":10}']);
+        foreach (['patients'=>'create', 'treatments'=>'create', 'inventory'=>'view'] as $module=>$action) {
             $permission = $db->table('permissions')->where(compact('module','action'))->get()->getRow('id');
             $db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
         }
@@ -5131,14 +5132,29 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->setting('finance_auto_post_inventory_cogs', 1);
         $db->table('clinic_rooms')->insert(['clinic_id'=>$clinic, 'name'=>'A', 'is_active'=>1,
             'created_at'=>'2026-01-01 09:00:00', 'updated_at'=>'2026-01-01 09:00:00']);
-        $payload = $this->payload(['room_id'=>(int) $db->insertID(), 'appointment_date'=>date('Y-m-d')]);
-        $visit = (new \App\Services\AppointmentSchedulingService($db))->createForClinic($clinic, $payload, $this->actor);
+        $room = (int) $db->insertID();
+        $email = $this->prefix . '@example.test';
+        $intake = $this->postFinance('/patient/store', [
+            'first_name'=>'Synthetic', 'last_name'=>'Visit', 'email'=>$email,
+            'phone'=>'0598123456', 'date_of_birth'=>'1988-10-20', 'gender'=>'female',
+        ]);
+        $intake->assertOK();
+        $saved = json_decode($intake->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertTrue($saved['success']);
+        $patient = (int) $saved['patient_id'];
+        self::assertGreaterThan(0, $patient);
+        self::assertNotSame($this->patient, $patient);
+        $booking = $this->postFinance('/appointment/store', $this->payload([
+            'patient_id'=>$patient, 'room_id'=>$room, 'appointment_date'=>date('Y-m-d'),
+        ]));
+        $booking->assertOK();
+        $visit = json_decode($booking->getJSON(), true, 512, JSON_THROW_ON_ERROR);
         self::assertTrue($visit['success'], $visit['code'] ?? '');
         $db->table('inventory')->insert(['clinic_id'=>$clinic, 'item_name'=>'Synthetic supply', 'category'=>'supplies',
             'quantity'=>5, 'unit'=>'pieces', 'min_quantity'=>1, 'unit_price'=>8, 'status'=>'active', 'created_by'=>$this->actor]);
         $item = (int) $db->insertID();
         $this->postFinance('/treatment/store', [
-            'patient_id'=>$this->patient, 'appointment_id'=>$visit['id'], 'source_schedule_revision'=>'0',
+            'patient_id'=>$patient, 'appointment_id'=>$visit['id'], 'source_schedule_revision'=>'0',
             'source_provider_user_id'=>$doctor, 'treating_user_id'=>$doctor, 'treatment_type'=>'comprehensive_oral_evaluation',
             'description'=>'Synthetic clinical workflow', 'start_date'=>date('Y-m-d'), 'estimated_duration'=>30,
             'procedure_intent'=>'start_now', 'usage_enabled'=>1, 'usage_date'=>date('Y-m-d'),
@@ -5152,9 +5168,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             return $rows[0];
         };
         $treatment = $row('treatments');
+        self::assertSame($patient, (int) $treatment['patient_id']);
         self::assertSame($doctor, (int) $treatment['treating_user_id']);
         self::assertSame($this->actor, (int) $treatment['created_by']);
         $procedure = $row('clinical_procedures', ['treatment_id'=>$treatment['id']]);
+        self::assertSame($patient, (int) $procedure['patient_id']);
         self::assertSame($doctor, (int) $procedure['provider_user_id']);
         self::assertSame((int) $visit['id'], (int) $procedure['appointment_id']);
         $usage = $row('inventory_usage', ['treatment_id'=>$treatment['id']]);
@@ -5163,11 +5181,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(-2, (int) $row('inventory_stock_movements', ['reference_type'=>'inventory_usage','reference_id'=>$usage['id']])['quantity_change']);
         $cost = $row('finances', ['source_entity_type'=>'inventory_usage','source_entity_id'=>$usage['id']]);
         self::assertSame(16.0, (float) $cost['amount']);
-        self::assertSame($this->patient, (int) $cost['patient_id']);
+        self::assertSame($patient, (int) $cost['patient_id']);
         $line = $row('clinical_charge_lines', ['treatment_id'=>$treatment['id']]);
+        self::assertSame($patient, (int) $line['patient_id']);
         self::assertSame((int) $line['id'], (int) $procedure['clinical_charge_line_id']);
         $this->postFinance('/finance/store', [
-            'patient_id'=>$this->patient,'transaction_type'=>'invoice','currency'=>'ILS','exchange_rate'=>'1',
+            'patient_id'=>$patient,'transaction_type'=>'invoice','currency'=>'ILS','exchange_rate'=>'1',
             'payment_method'=>'cash','service_type'=>'treatment','transaction_date'=>date('Y-m-d'),
             'description'=>'Synthetic linked invoice', 'clinical_charge_line_ids'=>[$line['id']],
             'provider_split_enabled'=>'1', 'provider_type'=>['user'], 'provider_user_id'=>[$doctor],
@@ -5177,31 +5196,56 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame((int) $invoice['id'], (int) $row('clinical_charge_lines')['finance_id']);
         self::assertSame(0.0, (float) $invoice['amount_paid']);
         self::assertSame(100.0, (float) $invoice['balance_due']);
-        $settle = function (string $operation, int $id, string $path, string $amount, string $dateKey): void {
+        $invoiceId = (int) $invoice['id'];
+        $paymentDate = date('Y-m-d');
+        $settle = function (string $operation, int $id, string $path, string $amount, string $dateKey) use ($paymentDate): array {
             $this->login();
             $context = $this->withSession(session()->get())->get('/finance/settlement-context?operation='.$operation.'&targets='.$id);
             $context->assertOK();
             $wire = json_decode($context->getJSON(), true, 512, JSON_THROW_ON_ERROR)['context'];
             $terms = ['amount'=>$amount, 'currency'=>'ILS', 'exchange_rate'=>'1', 'payment_method'=>'cash',
-                'liquidity_account'=>'safe_cash', $dateKey=>date('Y-m-d')]
+                'liquidity_account'=>'safe_cash', $dateKey=>$paymentDate]
                 + array_intersect_key($wire, array_flip(['request_key','settlement_revision']));
-            foreach (['success', 'request_replayed'] as $key) {
-                $result = $this->postFinance($path, $terms);
-                self::assertTrue(json_decode($result->getJSON(), true)[$key] ?? false, $operation.' '.$key);
+            $results = [];
+            foreach ([false, true] as $replay) {
+                $response = $this->postFinance($path, $terms);
+                $response->assertOK();
+                $body = json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+                self::assertTrue($body['success'], $operation);
+                self::assertSame($replay, $body['request_replayed'], $operation);
+                $results[] = $body['settlement_result'];
             }
+            self::assertSame($results[0], $results[1]);
+            return $results[0]['receipts'];
         };
-        $settle('payment', (int) $invoice['id'], '/finance/'.$invoice['id'].'/payments', '100.00', 'payment_date');
+        $paid = $settle('payment', $invoiceId, '/finance/'.$invoiceId.'/payments', '100.00', 'payment_date');
         $invoice = $row('finances', ['transaction_type'=>'invoice']);
+        self::assertSame($patient, (int) $row('patients', ['email'=>$email])['id']);
+        $appointment = $row('appointments');
+        self::assertSame((int) $visit['id'], (int) $appointment['id']);
+        self::assertSame($patient, (int) $appointment['patient_id']);
+        self::assertSame($patient, (int) $invoice['patient_id']);
+        self::assertSame($invoiceId, (int) $invoice['id']);
+        self::assertSame(0.0, (float) $invoice['balance_due']);
         self::assertSame(100.0, (float) $invoice['amount_paid']);
         $receipt = $row('finance_payments');
+        self::assertSame([(int) $receipt['id']], array_map('intval', array_column($paid['finance'], 'id')));
+        self::assertSame('payment', $receipt['type']);
+        self::assertSame('ILS', $receipt['currency']);
+        self::assertSame('cash', $receipt['payment_method']);
+        self::assertSame($paymentDate, $receipt['payment_date']);
         self::assertSame((int) $invoice['id'], (int) $receipt['finance_id']);
         self::assertSame(100.0, (float) $receipt['amount']);
         $share = $row('provider_payouts', ['finance_id'=>$invoice['id']]);
         self::assertSame($doctor, (int) $share['provider_user_id']);
         self::assertSame(20.0, (float) $share['provider_share_amount']);
-        $settle('provider_payment', (int) $share['id'], '/finance/payouts/'.$share['id'].'/payments', '20.00', 'paid_date');
+        $payout = $settle('provider_payment', (int) $share['id'], '/finance/payouts/'.$share['id'].'/payments', '20.00', 'paid_date');
         self::assertSame(0.0, (float) $row('provider_payouts')['provider_balance_due']);
-        self::assertSame(20.0, (float) $row('provider_payout_payments', ['provider_payout_id'=>$share['id']])['amount']);
+        $providerReceipt = $row('provider_payout_payments', ['provider_payout_id'=>$share['id']]);
+        self::assertSame([(int) $providerReceipt['id']], array_map('intval', array_column($payout['provider'], 'id')));
+        self::assertSame($paymentDate, $providerReceipt['paid_date']);
+        self::assertSame('cash', $providerReceipt['payment_method']);
+        self::assertSame(20.0, (float) $providerReceipt['amount']);
 
         $context = new \App\Services\ClinicalAppointmentContextService($db);
         self::assertTrue($context->billed($clinic,'treatment',(int) $treatment['id']));
