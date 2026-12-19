@@ -41,30 +41,50 @@ const form = {
         if (!attempt.defaultPrevented) applied.push([mode.value, range.value, from.value, to.value]);
     }
 };
-const next = control();
+const next = control(), search = {...control(), value:'Example'}, printButton = control();
+const pageInfo = control(), pageNumber = control(), context = control();
+const element = tag => ({
+    tagName:tag.toUpperCase(), children:[],
+    append(child) { this.children.push(child); },
+    replaceChildren(fragment) { this.children = fragment.children; }
+});
+const tbody = element('tbody');
+const drill = {...control({reportDrill:'overview_appointments', query:'confirmed'}),
+    querySelector: () => ({textContent:'مؤكد'})};
+const drillNotice = control(), clearDrill = control();
+const panels = [], tabs = [];
+const prints = [];
 const panel = {
-    dataset: {panel:'appointments'}, setAttribute() {}, removeAttribute() {},
+    dataset: {panel:'appointments'}, setAttribute() {}, removeAttribute() {}, scrollIntoView() {},
     querySelectorAll: () => [],
     querySelector: selector => ({
-        '[data-report-size]': {...control(), value:'100'}, '[data-report-search]': {...control(), value:'Example'},
-        '[data-report-next]': next
+        '[data-report-size]': {...control(), value:'100'}, '[data-report-search]':search,
+        '[data-report-next]':next, '[data-report-page-info]':pageInfo, '[data-report-page]':pageNumber,
+        '[data-report-print-context]':context, tbody
     })[selector] ?? control()
 };
+panels.push(panel);
 const submissions = [];
 const accessChanges = [];
 const workspace = {...control(), replaceChildren() { accessChanges.push('cleared'); }};
-const config = {exportUrl:'/reports/export', detailUrl:'/reports/detail-data', labels:{}};
+const config = {exportUrl:'/reports/export', detailUrl:'/reports/detail-data',
+    valueLabels:{treatment_type:{crown:'تلبيسة'}, status:{active:'نشط'}},
+    labels:{search:'بحث', drill:'المجموعة المحددة', showing:'Showing', page:'Page', of:'of', rows:'rows', descending:'Descending'}};
 const document = {
     getElementById: id => ({'reports-ui-config':config.filters && {textContent:JSON.stringify(config)},
         'report-filters':form, 'report-period-error':periodError})[id],
-    querySelectorAll: selector => ({'[data-report-export]':buttons, '.report-detail-panel':[panel]})[selector] ?? [],
+    querySelectorAll: selector => ({'[data-report-export]':buttons, '.report-detail-panel':panels,
+        '[data-report-table]':tabs, '[data-report-drill]':[drill]})[selector] ?? [],
     querySelector: selector => ({
-        '.reports-workspace':workspace,
+        '.reports-workspace':workspace, '[data-report-print]':printButton,
+        '.report-drill-notice':drillNotice, '[data-report-clear]':clearDrill,
         'meta[name=csrf-name]':{content:'fixture_csrf'},
         'meta[name=csrf-token]':{content:'synthetic'}
     })[selector] ?? control(),
     body:{append(element) { element.connected = true; }},
+    createDocumentFragment: () => element('fragment'),
     createElement(tag) {
+        if (['tr', 'td', 'span', 'a'].includes(tag)) return element(tag);
         if (tag === 'input') return {};
         assert.equal(tag, 'form');
         const fields = {};
@@ -86,7 +106,7 @@ const document = {
     }
 };
 const requests = [];
-let responseStatus = 503;
+let responseStatus = 503, responseData;
 function openReport(filters) {
     for (const target of [form, range, from, to, next, ...buttons]) {
         for (const listener of ['input','change','keydown','invalid','click','submit']) delete target[listener];
@@ -106,9 +126,19 @@ function openReport(filters) {
         }
     }
     vm.runInNewContext(read('public/assets/js/studio-reports.js'), {
-        document, FormData, URL, AbortController,
+        document, FormData, URL, AbortController, matchMedia:() => ({matches:true}),
+        print() {
+            prints.push(panels.filter(p => !p.hidden).map(p => [
+                p.dataset.panel, p.querySelector('[data-report-print-context]').textContent,
+                p.querySelector('[data-report-page-info]').textContent, p.querySelector('[data-report-page]').textContent
+            ]));
+        },
         location:{origin:'https://fixture.invalid', reload() { accessChanges.push('reload'); }},
-        fetch(url) { requests.push(url); return Promise.resolve({ok:false, status:responseStatus, json:async () => ({})}); }
+        fetch(url) {
+            requests.push(url);
+            const data = responseData;
+            return Promise.resolve({ok:responseStatus === 200, status:responseStatus, json:async () => data ?? {}});
+        }
     });
     return draft;
 }
@@ -197,10 +227,64 @@ for (const url of requests) {
 (async () => {
     await next.click();
     assert.deepEqual(accessChanges, [], 'transient failure retains the current page');
+    const printCss = read('public/assets/css/studio-reports.css').split('@media print')[1];
+    assert.match(printCss, /\.report-detail-panel\[hidden\][^{]*\{\s*display:\s*none/);
+    assert.doesNotMatch(printCss, /\.report-pagination\s*(?:,[^{]*)?\{\s*display:\s*none/);
+    assert.match(printCss, /\.report-print-context[^{]*\{\s*display:\s*block/);
+
+    panel.dataset.panel = 'treatments';
+    openReport({report_type:'treatments', ...period});
+    responseStatus = 200;
+    responseData = {
+        table:{columns:[{key:'patient_id'}, {key:'treatment_type'}, {key:'status', label:'Status'}]},
+        rows:[{patient_id:'crown', treatment_type:'crown', status:'active'}],
+        pagination:{page:2, last_page:2, from:101, to:101, total_rows:101},
+        search:'Example', sorting:{sort_by:'status', sort_dir:'desc'}
+    };
+    await next.click();
+    assert.deepEqual(tbody.children[0].children.map(cell => cell.children[0].textContent), ['crown','تلبيسة','نشط']);
+    search.value = 'Draft';
+    responseStatus = 503;
+    const failed = next.click();
+    printButton.click();
+    await failed;
+    printButton.click();
+    assert.deepEqual(prints[0], prints[1], 'loading and retry keep the applied print context');
+    assert.deepEqual(prints[0], [['treatments','بحث · \u2068Example\u2069 | Status · Descending','Showing 101–101 of 101 rows','Page 2 of 2']]);
+
+    search.value = '';
+    responseStatus = 200;
+    responseData = {table:{columns:[{key:'status'}]}, rows:[], search:''};
+    await next.click();
+    assert.equal(context.textContent, '', 'a successful reset clears the printed search and sort');
+
+    panel.dataset.panel = 'overview_appointments';
+    const other = { ...panel, hidden:true, dataset:{panel:'overview_examinations'},
+        querySelector:selector => control() };
+    panels.push(other);
+    tabs.push({...control({reportTable:other.dataset.panel}), classList:{toggle() {}}});
+    openReport({report_type:'overview', ...period});
+    search.value = '';
+    responseStatus = 200;
+    responseData = {table:{columns:[{key:'status'}]}, rows:[], drill:{table:panel.dataset.panel, query:'confirmed'}};
+    drill.click();
+    await new Promise(setImmediate);
+    assert.equal(requests.at(-1).searchParams.get('drill_query'), 'confirmed');
+    printButton.click();
+    assert.deepEqual(prints.at(-1), [['overview_appointments','المجموعة المحددة · مؤكد','Showing 0–0 of 0 rows','Page 1 of 1']]);
+    responseStatus = 503;
+    tabs[0].click();
+    assert(drillNotice.hidden && panel.hidden && !other.hidden);
+    assert(!requests.at(-1).searchParams.has('drill_query'));
+    printButton.click();
+    assert.equal(prints.at(-1).length, 1);
+    assert.equal(prints.at(-1)[0][0], 'overview_examinations');
+    panels.pop();
+    panel.hidden = false;
     panel.dataset.panel = 'overview_finance_transactions';
     openReport({report_type:'overview', ...period});
     responseStatus = 404;
     await next.click();
     assert.deepEqual(accessChanges, ['cleared', 'reload'], 'lost receipt access clears printable data before reload');
-    console.log('Date correction, keyboard submit, draft dates, empty/replaced patient, status, export, paging and access loss passed');
+    console.log('Date correction, keyboard submit, draft dates, empty/replaced patient, status, export, localized detail, print context, paging and access loss passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

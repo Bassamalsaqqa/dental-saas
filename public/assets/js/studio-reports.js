@@ -65,9 +65,69 @@ form.addEventListener('submit', event => {
 // An invalid period renders the correction form without any applied report data.
 const node=document.getElementById('reports-ui-config');if(!node)return;const c=JSON.parse(node.textContent),L=c.labels,panels=[...document.querySelectorAll('.report-detail-panel')],states=new Map(panels.map(p=>[p.dataset.panel,{page:1,sortBy:'',sortDir:'asc',version:0,controller:null}]));let drill=null;
 const money=value=>{const n=Number(value);if(!Number.isFinite(n))return String(value??'');const amount=n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});return c.currency.position==='after'?amount+' '+c.currency.symbol:c.currency.symbol+amount;};
-function active(id){document.querySelectorAll('[data-report-table]').forEach(b=>{const selected=b.dataset.reportTable===id;b.setAttribute('aria-pressed',String(selected));b.classList.toggle('primary',selected);b.classList.toggle('secondary',!selected);});panels.forEach(p=>p.hidden=p.dataset.panel!==id);}
+function active(id) {
+    document.querySelectorAll('[data-report-table]').forEach(button => {
+        const selected = button.dataset.reportTable === id;
+        button.setAttribute('aria-pressed', String(selected));
+        button.classList.toggle('primary', selected);
+        button.classList.toggle('secondary', !selected);
+    });
+    panels.forEach(panel => panel.hidden = panel.dataset.panel !== id);
+    document.querySelector('.report-drill-notice').hidden = drill?.table !== id;
+}
 function feedback(panel,text,error=false){const p=panel.querySelector('.report-feedback');p.textContent=text;p.hidden=!text;p.dataset.error=String(error);}
-function render(panel,data){const columns=data.table.columns||[],body=panel.querySelector('tbody'),rows=data.rows||[],fragment=document.createDocumentFragment();if(!rows.length){const row=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=columns.length;cell.textContent=L.empty;row.append(cell);fragment.append(row);}for(const record of rows){const row=document.createElement('tr');if(record.row_href)row.dataset.href=record.row_href;columns.forEach((column,index)=>{const cell=document.createElement('td'),raw=record[column.key]??'',value=c.valueLabels[String(raw)]??(/amount|balance|total|share|paid/i.test(column.key)&&raw!==''&&Number.isFinite(Number(raw))?money(raw):String(raw));const content=document.createElement(index===0&&record.row_href?'a':'span');if(content.tagName==='A')content.href=record.row_href;content.textContent=value;cell.append(content);row.append(cell);});fragment.append(row);}body.replaceChildren(fragment);const pager=data.pagination||{},state=states.get(panel.dataset.panel);state.page=pager.page||1;panel.querySelector('[data-report-page-info]').textContent=`${L.showing} ${pager.from??0}–${pager.to??0} ${L.of} ${pager.total_rows??rows.length} ${L.rows}`;panel.querySelector('[data-report-page]').textContent=`${L.page} ${state.page} ${L.of} ${pager.last_page||1}`;panel.querySelector('[data-report-prev]').disabled=state.page<=1;panel.querySelector('[data-report-next]').disabled=state.page>=(pager.last_page||1);panel.querySelectorAll('th[data-key]').forEach(th=>{const chosen=th.dataset.key===state.sortBy;th.setAttribute('aria-sort',chosen?(state.sortDir==='asc'?'ascending':'descending'):'none');const button=th.querySelector('button');button.title=chosen?(state.sortDir==='asc'?L.ascending:L.descending):'';});}
+function displayValue(key, raw) {
+    const labels = c.valueLabels[key];
+    if (labels && Object.hasOwn(labels, raw)) return labels[raw];
+    return /amount|balance|total|share|paid/i.test(key) && raw !== '' && Number.isFinite(Number(raw))
+        ? money(raw) : String(raw);
+}
+function render(panel, data, selection) {
+    const columns = data.table.columns || [], rows = data.rows;
+    const fragment = document.createDocumentFragment();
+    if (!rows.length) {
+        const row = document.createElement('tr'), cell = document.createElement('td');
+        cell.colSpan = columns.length;
+        cell.textContent = L.empty;
+        row.append(cell);
+        fragment.append(row);
+    }
+    for (const record of rows) {
+        const row = document.createElement('tr');
+        if (record.row_href) row.dataset.href = record.row_href;
+        columns.forEach((column, index) => {
+            const cell = document.createElement('td');
+            const content = document.createElement(index === 0 && record.row_href ? 'a' : 'span');
+            if (content.tagName === 'A') content.href = record.row_href;
+            content.textContent = displayValue(column.key, record[column.key] ?? '');
+            cell.append(content);
+            row.append(cell);
+        });
+        fragment.append(row);
+    }
+    panel.querySelector('tbody').replaceChildren(fragment);
+    const pager = data.pagination || {}, state = states.get(panel.dataset.panel);
+    state.page = pager.page || 1;
+    panel.querySelector('[data-report-page-info]').textContent =
+        `${L.showing} ${pager.from ?? 0}–${pager.to ?? 0} ${L.of} ${pager.total_rows ?? rows.length} ${L.rows}`;
+    panel.querySelector('[data-report-page]').textContent = `${L.page} ${state.page} ${L.of} ${pager.last_page || 1}`;
+    panel.querySelector('[data-report-prev]').disabled = state.page <= 1;
+    panel.querySelector('[data-report-next]').disabled = state.page >= (pager.last_page || 1);
+    panel.querySelectorAll('th[data-key]').forEach(th => {
+        const chosen = th.dataset.key === state.sortBy;
+        th.setAttribute('aria-sort', chosen ? (state.sortDir === 'asc' ? 'ascending' : 'descending') : 'none');
+        th.querySelector('button').title = chosen ? (state.sortDir === 'asc' ? L.ascending : L.descending) : '';
+    });
+
+    // Keep each printed page tied to its last successful response, even during edits or retries.
+    const context = [];
+    if (selection && data.drill?.query === selection.query) context.push(`${L.drill} · ${selection.label}`);
+    const search = data.search?.trim();
+    if (search) context.push(`${L.search} · \u2068${search}\u2069`);
+    const sort = columns.find(column => column.key === data.sorting?.sort_by);
+    if (sort) context.push(`${sort.label} · ${data.sorting.sort_dir === 'desc' ? L.descending : L.ascending}`);
+    panel.querySelector('[data-report-print-context]').textContent = context.join(' | ');
+}
 async function load(panel, page = 1) {
     const state = states.get(panel.dataset.panel);
     state.controller?.abort();
@@ -83,9 +143,10 @@ async function load(panel, page = 1) {
         url.searchParams.set('sort_by', state.sortBy);
         url.searchParams.set('sort_dir', state.sortDir);
     }
-    if (drill) {
-        url.searchParams.set('drill_table', drill.table);
-        url.searchParams.set('drill_query', drill.query);
+    const selection = drill?.table === panel.dataset.panel ? drill : null;
+    if (selection) {
+        url.searchParams.set('drill_table', selection.table);
+        url.searchParams.set('drill_query', selection.query);
     }
     feedback(panel, L.loading);
     panel.setAttribute('aria-busy', 'true');
@@ -102,7 +163,7 @@ async function load(panel, page = 1) {
         const data = await response.json();
         if (!response.ok || !data.table || !Array.isArray(data.rows)) throw Error();
         if (version !== state.version) return;
-        render(panel, data);
+        render(panel, data, selection);
         feedback(panel, '');
     } catch (error) {
         if (error.name === 'AbortError' || version !== state.version) return;
@@ -112,7 +173,26 @@ async function load(panel, page = 1) {
     }
 }
 for(const panel of panels){let timer;panel.querySelector('[data-report-search]').addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(()=>load(panel,1),300);});panel.querySelector('[data-report-size]').addEventListener('change',()=>load(panel,1));panel.querySelector('[data-report-prev]').addEventListener('click',()=>load(panel,Math.max(1,states.get(panel.dataset.panel).page-1)));panel.querySelector('[data-report-next]').addEventListener('click',()=>load(panel,states.get(panel.dataset.panel).page+1));panel.querySelectorAll('[data-sort]').forEach(button=>button.addEventListener('click',()=>{const state=states.get(panel.dataset.panel),key=button.dataset.sort;state.sortDir=state.sortBy===key&&state.sortDir==='asc'?'desc':'asc';state.sortBy=key;load(panel,1);}));}
-document.querySelectorAll('[data-report-table]').forEach(b=>b.addEventListener('click',()=>{active(b.dataset.reportTable);const panel=panels.find(p=>p.dataset.panel===b.dataset.reportTable);load(panel,states.get(b.dataset.reportTable).page);}));document.querySelectorAll('[data-report-drill]').forEach(b=>b.addEventListener('click',()=>{const panel=panels.find(p=>p.dataset.panel===b.dataset.reportDrill);if(!panel)return;drill={table:panel.dataset.panel,query:b.dataset.query};active(drill.table);document.querySelector('.report-drill-notice').hidden=false;document.querySelector('[data-report-drill-label]').textContent=L.drill+': '+b.querySelector('span').textContent;load(panel,1);panel.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});}));document.querySelector('[data-report-clear]')?.addEventListener('click',()=>{drill=null;document.querySelector('.report-drill-notice').hidden=true;const panel=panels.find(p=>!p.hidden);if(panel)load(panel,1);});
+document.querySelectorAll('[data-report-table]').forEach(button => button.addEventListener('click', () => {
+    const id = button.dataset.reportTable;
+    active(id);
+    load(panels.find(panel => panel.dataset.panel === id), states.get(id).page);
+}));
+document.querySelectorAll('[data-report-drill]').forEach(button => button.addEventListener('click', () => {
+    const panel = panels.find(p => p.dataset.panel === button.dataset.reportDrill);
+    if (!panel) return;
+    drill = {table:panel.dataset.panel, query:button.dataset.query, label:button.querySelector('span').textContent};
+    active(drill.table);
+    document.querySelector('[data-report-drill-label]').textContent = L.drill + ' · ' + drill.label;
+    load(panel, 1);
+    panel.scrollIntoView({block:'start', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+}));
+document.querySelector('[data-report-clear]')?.addEventListener('click', () => {
+    drill = null;
+    document.querySelector('.report-drill-notice').hidden = true;
+    const panel = panels.find(p => !p.hidden);
+    if (panel) load(panel, 1);
+});
 document.querySelector('.reports-workspace').addEventListener('click',event=>{const row=event.target.closest('tr[data-href]');if(!row||!row.dataset.href||event.defaultPrevented||event.button!==0||event.target.closest('a,button,input,select,textarea')||String(getSelection()).trim())return;const href=window.workflowContextUrl?window.workflowContextUrl(row.dataset.href):row.dataset.href;if(event.ctrlKey||event.metaKey||event.shiftKey)window.open(href,'_blank','noopener');else location.assign(href);});
 document.querySelector('[data-report-print]').addEventListener('click', () => print());
 document.querySelectorAll('[data-report-export]').forEach(button => button.addEventListener('click', () => {

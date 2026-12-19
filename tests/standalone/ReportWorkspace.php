@@ -10,26 +10,45 @@ namespace CodeIgniter\Exceptions {
 }
 namespace CodeIgniter\Database {
     class BaseBuilder {
-        private bool $receiptDetail = false;
+        private bool $receiptDetail = false, $treatmentDetail = false, $earlier = false;
+        public function where($key, $value) {
+            if ($key === 'created_at <') $this->earlier = true;
+            return $this;
+        }
         public function __call($method, $arguments) { return $this; }
         public function fromSubquery($source) {
+            $this->treatmentDetail = $source instanceof \App\Models\TreatmentModel;
             $this->receiptDetail = $source instanceof \App\Services\FinanceCashReadService;
             return $this;
         }
         public function first() { return ['id'=>71]; }
-        public function findAll() { return []; }
+        public function findAll($limit = null) {
+            return $limit === 300 ? [['id'=>71, 'first_name'=>'Sample &', 'last_name'=>'Test', 'patient_number'=>'P71', 'phone'=>'555000']] : [];
+        }
         public function getRow() { return 0; }
         public function getResultArray() {
+            if ($this->treatmentDetail) return [['id'=>8, 'patient_id'=>'crown',
+                'treatment_type'=>'root_canal_molar', 'start_date'=>'2026-01-02', 'status'=>'active']];
             return $this->receiptDetail ? [['id'=>15, 'source_rank'=>0, 'transaction_id'=>'ReceiptSentinel',
                 'patient_id'=>'Receipt Patient', 'payment_method'=>'cash', 'payment_status'=>'paid']] : [];
         }
         public function countAllResults() {
             if (\session()->fail) throw new \RuntimeException('Synthetic read failure');
-            return $this->receiptDetail ? 1 : 42;
+            if ($this->earlier) return 17;
+            return $this->receiptDetail || $this->treatmentDetail ? 1 : 42;
         }
     }
 }
-namespace App\Models { class PatientModel extends \CodeIgniter\Database\BaseBuilder {} }
+namespace App\Models {
+    class PatientModel extends \CodeIgniter\Database\BaseBuilder {}
+    class TreatmentModel extends \CodeIgniter\Database\BaseBuilder {
+        private string $group = '';
+        public function groupBy($key) { $this->group = $key; return $this; }
+        public function findAll($limit = null) {
+            return [[$this->group => $this->group === 'status' ? 'active' : 'root_canal_molar', 'count'=>1]];
+        }
+    }
+}
 namespace App\Services {
     class PlanGuard {
         public function reportGrants(int $clinic): array {
@@ -70,6 +89,7 @@ namespace {
     define('APPPATH', __DIR__ . '/../../app/');
     require APPPATH . 'Controllers/BaseController.php';
     require APPPATH . 'Controllers/Reports.php';
+    require APPPATH . 'Libraries/TreatmentCatalog.php';
     function check(bool $ok, string $case) { if (!$ok) throw new RuntimeException($case); }
     function session() { return $GLOBALS['fixture']; }
     function service($name) { return session(); }
@@ -109,6 +129,7 @@ namespace {
             $this->planGuard = new App\Services\PlanGuard();
             $this->storageService = $this;
             $this->db = new CodeIgniter\Database\BaseBuilder();
+            $this->treatmentModel = new App\Models\TreatmentModel();
             $this->patientModel = $this->appointmentModel = $this->examinationModel = new CodeIgniter\Database\BaseBuilder();
         }
         protected function isLoggedIn() { return true; }
@@ -134,13 +155,24 @@ namespace {
             return view('reports/content', $data);
         }
     }
-    function filters(string $html): array {
+    function reportConfig(string $html): array {
         check(preg_match('/id="reports-ui-config">(.*?)<\/script>/s', $html, $match) === 1, 'report configuration');
-        return json_decode($match[1], true, 512, JSON_THROW_ON_ERROR)['filters'];
+        return json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+    }
+    function filters(string $html): array { return reportConfig($html)['filters']; }
+    function checkFinanceLink(string $html, bool $allowed, ?array $period): void {
+        $href = '/finance/reports' . ($period ? '?' . http_build_query([
+            'start_date'=>$period['custom_from'], 'end_date'=>$period['custom_to'],
+        ]) : '');
+        check(substr_count($html, 'href="/finance/reports') === (int) $allowed, 'one permitted finance link');
+        $beforeForm = strstr($html, '<form class="form-section report-filters"', true);
+        check(str_contains($beforeForm, 'href="' . esc($href) . '"') === $allowed
+            && str_contains($beforeForm, esc(lang('Studio.financialAnalysis'))) === $allowed,
+            'finance navigation near heading with only complete applied dates');
     }
     foreach (['en', 'ar'] as $locale) {
         $labels = [];
-        foreach (['TenantMisc', 'Studio', 'Finance'] as $file) {
+        foreach (['TenantMisc', 'Studio', 'Finance', 'Treatment', 'UI', 'Examination'] as $file) {
             foreach (require APPPATH . "Language/$locale/$file.php" as $key => $label) $labels["$file.$key"] = $label;
         }
         $fixture = new Fixture();
@@ -155,17 +187,45 @@ namespace {
         $heading = strstr($html, '</header>', true);
         check(str_contains($heading, 'data-report-print') && str_contains($heading, 'HTML')
             && str_contains($heading, 'CSV') && !str_contains($heading, 'PDF'), 'actions and file labels');
+        checkFinanceLink($html, true, filters($html));
+        check(str_contains($html, 'href="/reports?report_type=patients&amp;date_mode=custom&amp;date_range=30'
+            . '&amp;custom_from=2026-01-01&amp;custom_to=2026-01-31&amp;patient_id=71"'), 'switch reports with applied patient and dates');
+        check(str_contains($heading, 'report-print-scope') && str_contains($heading, 'Sample &amp; Test · P71')
+            && str_contains($heading, lang('Studio.confirmed')) && str_contains($heading, lang('Studio.type_consultation'))
+            && !str_contains($heading, '555000') && !str_contains($heading, lang('TenantMisc.treatmentStatus')), 'applied print labels');
+        $fixture->query = ['report_type'=>'treatments', 'treatment_type'=>'root_canal_molar', 'treatment_status'=>'active'];
+        $html = $fixture->index();
+        $config = reportConfig($html);
+        $procedure = App\Libraries\TreatmentCatalog::displayName('root_canal_molar');
+        $status = lang('Treatment.status_values')['active'];
+        $content = strstr($html, '<script', true);
+        check(substr_count($content, esc($procedure)) === 4 && substr_count($content, esc($status)) === 4
+            && str_contains($content, '<span>crown</span>'), 'localized treatment filter, print scope, breakdown and detail without changing names');
+        check($config['valueLabels']['treatment_type']['root_canal_molar'] === $procedure
+            && $config['valueLabels']['treatment_type']['cleaning'] === lang('UI.treatCleaning')
+            && $config['valueLabels']['status']['active'] === $status
+            && $config['filters']['treatment_type'] === 'root_canal_molar' && $config['filters']['treatment_status'] === 'active',
+            'paged labels and original filter keys');
         foreach ([[true,true], [false,true], [true,false], [false,false]] as [$permission, $plan]) {
             $fixture = new Fixture();
             $fixture->permission = $permission;
             $fixture->plan = $plan;
             $allowed = $permission && $plan;
+            $fixture->query = ['date_mode'=>'custom', 'custom_from'=>'2026-01-01'];
+            checkFinanceLink($fixture->index(), $allowed, null);
+            check($fixture->status === 422 && !$fixture->financialReads, 'finance visibility on invalid dates');
+            $fixture->status = 200;
             foreach (['patients','overview'] as $report) {
                 $fixture->query = ['report_type'=>$report, 'date_range'=>'7', 'custom_from'=>'1999-01-01',
                     'patient_id'=>'71', 'compare_mode'=>'previous_period', 'can_access_finance_reports'=>'1'];
                 $html = $fixture->index();
                 $scope = filters($html);
-                check(substr_count($html, 'href="/finance/reports"') === ($allowed ? 2 : 0), 'finance links');
+                checkFinanceLink($html, $allowed, $scope);
+                if ($report === 'overview') {
+                    $heading = strstr($html, '</header>', true);
+                    check(str_contains($heading, esc(lang('TenantMisc.previousPeriodLabel')))
+                        && !str_contains($heading, 'P71'), 'clinic comparison print scope');
+                }
                 check(str_contains($html, 'data-report-print') && str_contains($html, 'data-report-export'), 'nonfinancial actions');
                 check(str_contains($html, 'data-report-table="' . ($report === 'patients' ? 'patients' : 'overview_examinations') . '"'),
                     'nonfinancial details retained');
@@ -179,7 +239,15 @@ namespace {
                 check(in_array('overview_finance_transactions', array_column($chart['_detail_tables'], 'id'), true)
                     === ($allowed && $report === 'overview'), 'chart columns and counts');
                 if ($report === 'patients') {
-                    check($chart['new_vs_returning']['new'] === 42, 'nonfinancial patient answers');
+                    check($chart['new_vs_returning'] === ['new'=>42,'returning'=>17], 'registration windows unchanged');
+                    check(preg_match('/<section class="reports-summary".*?<\/section>/s', $html, $summary) === 1, 'patient summary');
+                    $during = lang('TenantMisc.registeredDuringPeriod');
+                    $before = lang('TenantMisc.registeredBeforePeriod');
+                    check(!str_starts_with($during, 'TenantMisc.') && !str_starts_with($before, 'TenantMisc.')
+                        && str_contains($summary[0], '<strong>42</strong><span>' . esc($during))
+                        && str_contains($summary[0], '<strong>17</strong><span>' . esc($before))
+                        && substr_count($summary[0], '<strong>') === ($allowed ? 3 : 2)
+                        && !str_contains($summary[0], lang('TenantMisc.returning')), 'two distinct registration cohorts');
                     foreach (['financial_snapshot','top_balance_patients'] as $key) {
                         check(array_key_exists($key, $chart) === $allowed, "patient chart $key");
                     }
@@ -255,6 +323,7 @@ namespace {
             $html = $fixture->index();
             check($fixture->status === 422 && str_contains($html, 'value="2026-02-12"') && !str_contains($html, 'reports-ui-config')
                 && !str_contains($html, 'reports-summary') && !$fixture->financialReads, 'incomplete direct period');
+            checkFinanceLink($html, true, null);
             if (isset($query['report_type'])) check(str_contains($html, 'name="report_type" value="finance"'), 'legacy correction target');
         }
         $fixture->query = ['report_type'=>'finance','date_mode'=>'custom','start_date'=>'2026-02-01','end_date'=>'2026-02-07'];
@@ -278,6 +347,7 @@ namespace {
                 && str_contains($html, 'value="71" selected') && str_contains($html, 'value="confirmed" selected')
                 && (!$dates || str_contains($html, 'value="2026-02-12"'))
                 && !preg_match('/reports-summary|data-report-(export|print)|<table/', $html), 'correctable custom dates and retained scope');
+            checkFinanceLink($html, true, null);
             foreach (['getChartData','getDetailData','export'] as $action) {
                 $fixture->status = 200;
                 [$status, $error] = $fixture->{$action}();
@@ -305,5 +375,5 @@ namespace {
         check(str_contains($html, esc(lang('TenantMisc.reportLoadFailed'))) && str_contains($html, 'href="' . esc(current_url(true)) . '"')
             && !preg_match('/reports-summary|reports-ui-config|data-report-|<table|Synthetic read failure/', $html), 'friendly retry only');
     }
-    echo "EN/AR report scopes, finance data and export gates, inclusive periods, 422 corrections and 503 retries passed\n";
+    echo "EN/AR registration cohorts, print labels, localized treatments, dated finance navigation, finance data and export gates, inclusive periods, 422 corrections and 503 retries passed\n";
 }
