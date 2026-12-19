@@ -168,7 +168,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         return [$item, $recorded, $preferred];
     }
 
-    private function itemFormValues(int $item, ?string $url = null): array
+    private function itemFormValues(int $item, ?string $url = null, ?string $expectedError = null): array
     {
         $this->login();
         service('superglobals')->setGlobalArray('post', []);
@@ -178,6 +178,8 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $doc = new \DOMDocument();
         $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
         $xp = new \DOMXPath($doc);
+        $message = trim($xp->evaluate('string(//section[@role="alert"]/p)'));
+        self::assertSame($expectedError ?? '', $message);
         $values = [];
         foreach ($xp->query('//form[contains(@action,"/inventory/'.$item.'/update")]//*[@name and not(@disabled or ancestor::fieldset[@disabled])]') as $field) {
             $name = $field->getAttribute('name');
@@ -280,11 +282,12 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $form['location'] = 'Conflicting edit';
         session()->set('_ci_previous_url', base_url('inventory/'.($item+1).'/edit'));
         $failed = $this->postInventory("/inventory/$item/update", $form);
-        $failed->assertSessionHas('error', lang('Inventory.supplierTermsChanged'));
+        self::assertNull(session()->get('error'), 'Errors belong only to the rejected item');
         $retry = $failed->getRedirectUrl();
         self::assertSame("/inventory/$item/edit", parse_url($retry, PHP_URL_PATH));
         self::assertNull(session()->get('_ci_old_input')['post']['location'] ?? null);
-        $reopened = $this->itemFormValues($item, "/inventory/$item/edit?".parse_url($retry, PHP_URL_QUERY));
+        $reopened = $this->itemFormValues($item, "/inventory/$item/edit?".parse_url($retry, PHP_URL_QUERY),
+            lang('Inventory.supplierTermsChanged'));
         self::assertSame('Conflicting edit', $reopened['location']);
         self::assertSame('12', $reopened['preferred_order_qty']);
         self::assertSame('New room', $this->inventoryRows('inventory')[0]['location']);
@@ -311,7 +314,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
             $form['location'] = 'New record A';
             $form[$field] = $input;
             $failed = $this->postInventory("/inventory/$item/update", $form);
-            $failed->assertSessionHas('error', lang('Inventory.supplierTermsChanged'));
+            self::assertNull(session()->get('error'), 'Errors belong only to the rejected item');
             self::assertSame($items, $this->inventoryRows('inventory'));
             self::assertSame($links, $this->inventoryRows('inventory_supplier_links'));
             $retry = $failed->getRedirectUrl();
@@ -328,7 +331,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
             $untouched = $this->itemFormValues($other);
             self::assertSame('Other item', $untouched['item_name']);
             self::assertSame('Other room', $untouched['location']);
-            $reopened = $this->itemFormValues($item, "/inventory/$item/edit$query");
+            $reopened = $this->itemFormValues($item, "/inventory/$item/edit$query", lang('Inventory.supplierTermsChanged'));
             self::assertSame('New record A', $reopened['location']);
             $stored = $this->db->table('inventory_supplier_links')->where($where)->get()->getRowArray();
             self::assertSame($stored['currency'], $reopened['supplier_price_currency']);

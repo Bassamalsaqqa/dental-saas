@@ -1824,8 +1824,7 @@ class Inventory extends BaseController
             'draft' => $draft, 'errors' => $errors, 'error' => $error,
             'return_to' => $this->workflowReturnTo(['inventory']),
         ]);
-        $response = redirect()->to(base_url($path.'?retry='.$token));
-        return $error === null ? $response : $response->with('error', $error);
+        return redirect()->to(base_url($path.'?retry='.$token));
     }
 
     private function saveItemSupplierTerms(int $clinicId, int $inventoryId, ?int $supplierId, ?int $createdBy, ?array $existingItem = null): void
