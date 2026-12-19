@@ -2,9 +2,24 @@
 
 [Revision C](DENTA_FINAL_MILESTONE.md) contains the full acceptance brief and the earlier task appendix. [Installed state](PROJECT_STATE.md) and the [runbook](OPERATIONS_RUNBOOK.md) govern releases. See the [dated evidence](https://github.com/Bassamalsaqqa/dental-saas/blob/34745821fb3e9e921345bc422f6cad1038067879/docs/WORK_PROGRAM.md) for reproductions, test commands, measurements, historical decisions and handoffs.
 
+## Candidate since 29d91adc
+
+Review branch based on `29d91adc`. Production remains at `5b69670e` and still contains the examination history defect. These checks used synthetic data on isolated MariaDB 11.8.6 and local browser fixtures. No live channel, migration or external delivery ran.
+
+- **Clinical history (PAT-05, J14).** Reproduced the [post-closure finding](https://github.com/Bassamalsaqqa/dental-saas/issues/29#issuecomment-7865372989) on unsigned examinations. The web form now writes structured answers separately. It never regenerates or erases the earlier narrative, even when it equals a generated phrase. [Routed checks](../tests/unit/PatientWorkflowRoutingHttpTest.php) passed 4 tests and 306 assertions through edits, clearing, patient binding, signing and EN/AR Details and Print. Historical data was neither inspected nor repaired.
+- **Inventory (INV-02/03, J27).** The [lot checks](../tests/standalone/InventoryBatchBalances.php) distinguish remaining stock from quantities that cannot be assigned. One receipt of 100 less 30 leaves 70. A later receipt of 20 retains those 70. Unexplained gaps or mixed consumption require review. Depletion ends earlier lots. Expiry uses the clinic date and separates confirmed and uncertain lots. The [contention checks](../tests/unit/PhaseBConcurrencyTest.php) confirmed two withdrawals of two units against five left one in the item and lot, with corresponding usage and movement records. Both races passed 65 assertions. No historical reallocation, costing change or automatic lot selection policy.
+- **WhatsApp (C06/C07).** The [settings checks](../tests/regression/WhatsAppClinicSettings.cjs) cover saved choices, opt-out, pause, uncertain sending, support and keyboard focus. At 320 px with doubled root text, Settings overflow fell from 88 px in English and 54 px in Arabic to zero. The [isolated staff run](../tests/regression/administrator/OfflineDispatchSql.php) passed 2,776 assertions including authenticated enrollment, conflicting owners, role loss, dated reads, interrupted acceptance and a patient withdrawal across number changes. A [separate simulated clock](../tests/standalone/WhatsAppStaffAssistant.php) verified cancellation when a summary crossed clinic midnight. After a clean restart of the private socket-only MariaDB, a fresh process confirmed suppression, completed and cancelled jobs, and quota records. The runner retired its own fixture. [Pilot prerequisites](WHATSAPP_CURRENT_STATE.md#staff-assistant-pilot-checklist) remain open.
+- **Local timing (PERF-07).** With 1,000 local options, the [browser search sample](../tests/regression/LocalPickerSearch.cjs) measured synchronous input handling through forced layout of the first match in English at 1280 px, median/p95 3.6/4.0 → 1.9/2.6 ms. AR at 390 px measured 3.6/4.1 → 1.8/2.4 ms. Each case excluded five warmups and used 30 inputs. Little changed at 100 options. This does not measure paint or human task time. Thirty alternating EN/AR staff schedule commands measured median/p95 in milliseconds for acknowledgement 10.83/22.85, immediate worker 29.13/71.14, recording dispatch 20.03/45.98, synthetic receipt 6.23/10.58 and total 69.98/134.64. The runner claimed each measured job directly. Cron, real network delivery and cost were excluded. No application-wide percentage is established.
+- **Continuity (J05, J17, J20).** [Isolated runner](../tests/regression/administrator/run.py) results include registration 10 tests/173 assertions, workflows 67/845, finance boundary 15/915, CSV 3/3,781, API 44/180 and WhatsApp ownership 1/54. The [EN/AR payment regression](../tests/unit/FinanceSalaryWorkflowHttpTest.php) follows one patient through booking, treatment, billing and replay of the same receipt. Both single-actor and distinct receptionist, doctor and cashier cases passed. The latter checked stored actors, refused actions and unchanged records after denial. Sessions were synthetic. The workflow suite now covers schedule amendments, clinician identity, linked appointments and hours changes. The workspace checked 41 signed-in destinations per language. Sandboxed Chromium checked the complete signed-in Settings HTML with local styles, doubled root text and keyboard navigation. The separate preference interaction fixture uses a partial shell. Services stopped and temporary copies were retired.
+- **Reflow and keyboard (UX-03, J05).** [Reception](../tests/regression/ReceptionOffline.cjs) passed ten EN/AR width cases. At 320 px with doubled root text, registration form overflow fell from 304/190 px to zero, toolbar overflow from 13/32 px to zero and dialog overflow from 209/122 px to zero. English booking overflow fell from 38 px to zero. [Stock](../tests/regression/administrator/StockRollover.cjs) checked simulated rollover, retry, mixed dates in both table and keyboard drawer, focus return and CSV field positions on signed-in HTML.
+- **HTTP baseline (PERF-01, J39).** [2,400 loopback GETs](../tests/regression/perf-http/workspace-100.csv) over 20 routes in both languages passed on the 100-patient fixture. [Method and limits](../tests/regression/perf-http/README.md#signed-in-workspace) cover 30 pairs per route and language. First GET medians ranged from 144.67 to 248.94 ms. Second GET medians ranged from 24.35 to 56.29 ms. English reports and Arabic dashboard had the highest second-request medians. Arabic patients had the highest second-request p95 at 81.24 ms. The largest first-request p95 was Arabic statements at 563.04 ms. These HTML timings exclude subsequent data loads and rendering.
+- **Assisted intake (COM-02, J36).** [Five synthetic rows](../tests/_support/fixtures/PatientRegistration.csv) were [previewed and reconciled](../tests/unit/PatientRegistrationNavigationRouteTest.php) using the model and existing registration route. Two failed validation. Three were saved, including two people with identical names and phones after explicit review. A second pass skipped all confirmed source rows using the operator’s retained IDs. This does not provide server-side import replay, balance transfer, historical files or rollback.
+- **Shared layout (UX-03, DX-03).** The [signed-in reflow check](../tests/regression/administrator/WorkspaceReflow.cjs) measured the document, main canvas and toolbar at 1366, 768, 390 and 320 px, doubling root text at 320. Of 328 combinations on 41 tenant routes, 68 had over 1 px of horizontal overflow before the shared fix and zero afterward. Nested content, remote fonts, subsequent data loads and native zoom were excluded. Removing 37 unused rules for old dashboard cards reduced shared CSS by 3,096 bytes from the first fix. Local Studio shell CSS and JS fell from 136,276 to 133,180 bytes under the unchanged 136,000 budget.
+- **Sandbox (DX-06).** [Four offline checks](../tests/unit/DeveloperSandboxPreflightTest.php) passed 121 assertions. The dry run reports 77 included and 13 excluded in baseline mode, 90 included and zero excluded in all-source mode. Only the baseline has physical verification. The five staged definitions remain outside discovery. No executor, migration, schema or source pins changed.
+
 ## Release status
 
-[December 19 release](PROJECT_STATE.md) is live at `5b69670e`, tree `eaee996c0dcaf988a871ff9d7c89f7bfae720872`. GitHub has one branch, `main`, and five retained tags. Issue 29 closed after integration and verification. No open GitHub issues or pull requests at handoff. The release and the full product acceptance criteria have different scopes.
+[December 19 release](PROJECT_STATE.md) is live at `5b69670e`, tree `eaee996c0dcaf988a871ff9d7c89f7bfae720872`. At the `29d91adc` handoff GitHub had one branch, `main`, and five retained tags. Issue 29 was closed. No GitHub issues or pull requests were open at that point. The release and the full product acceptance criteria have different scopes.
 
 - **Release evidence.** The fresh encrypted checkpoint restored privately. The source update preserved all 10,334 rows, 74 tables and 87 migration records. Seventeen signed-in pages passed in both languages under maintenance and again after reopening. Ten served assets matched across 30 URLs. The live tree and recovery tree were checked independently of the page tests. No new features were activated.
 - **Scope.** The installed tree contains 2,439 tracked paths across app (846), system (655), tests (494), docs (196), public (167), scripts (46) and other locations (35). Compared with `0935a8ce`, 16 paths were added and 92 modified, with 3,886 insertions and 701 deletions. Of these, 2,284 insertions were tests. Application and public files grew by 880 lines net. New files were three isolated staff services, one clinic argument parser and twelve test or fixture files. This census cannot establish behavioral coverage.
@@ -35,8 +50,8 @@
 - **Language and runtime.** All 5,905 keys in 24 groups passed the locale check after removing six auth exceptions. The framework upload checks, 48 proxy assertions, 11 fake transport assertions, offline Composer validation and npm lock listing passed. No dependency change or current advisory assessment. The historical transport harness now models quota admission on each POST. A startup race exposed an absent PID file after the listener bound. The isolated runner now waits within the original deadline and retains the owner and PID checks. All 22 collector tests passed.
 - **Staff.** The signed-in application confirmed the selected clinic and refused a different clinic in both languages. Synthetic commands and a private MariaDB test covered read aliases, permission loss, revocation and rollback on lease expiry. The queue checks below exercised the notification ledger. Enrollment, authoritative sender ownership, patient overlap checks on live records and staff delivery remain outside the release.
 
-- **Clinical records.** The signed-in `--history` cases passed 4 tests and 162 assertions. Before the fix, an unrelated edit erased earlier text when a hidden answer was omitted. Omitted answers and unchanged details now preserve the locked narrative. Explicit changes still regenerate the summary. The locked record rejects reassignment when it contains health history. An intervening tab cannot consume another note’s three-minute, single-use validation retry. Recovery preserves the validated return destination and rechecks active clinic selection and patient-view permission for an alternate patient on an unlinked note without health history. Earlier patient summaries have distinct EN/AR labels. The [browser check](../tests/regression/ExaminationDetailsOffline.cjs) exercises hidden details, search cancellation, switching patients, clearing and resetting. No signed-note changes. Alert display on other screens still needs a clinical access decision.
-- **Inventory.** The three table actions share request parsing. The inventory controller is 58 lines shorter than at `f7aaacc4`. The overall patch adds code, mainly staff functionality and regression coverage. [SQLite parity](../tests/standalone/InventoryTableParity.php) covers GET/POST, literal zero, ties, paging and clinic scope. Thirty warm local samples per page before and after removing redundant reads gave low stock 20 → 19 queries and median/p95 24.43/25.30 → 23.62/24.45 ms, usage history 19 → 18 and 24.43/24.81 → 23.03/24.44 ms. Response sizes stayed 23,676 and 25,067 bytes respectively. These are page loads, excluding data requests. A different clinic timezone verified midnight on the catalogue, detail, expired list and statistics routes. The list includes inactive items while the count includes only active ones. The 390 px EN/AR browser replay used signed-in HTML and simulated delayed data to verify the refreshed badge and count, including a failed refresh and retry. Receipt capture accepts lot and expiry, but the expired list reads the item date. Batch reconciliation and near-expiry rules remain open. Supplier links and contacted state do not establish purchase orders or scanning demand.
+- **Clinical records.** The signed-in `--history` cases passed 4 tests and 162 assertions. Before the fix, an unrelated edit erased earlier text when a hidden answer was omitted. Omitted answers and unchanged details now preserve the locked narrative. In the installed build, explicit changes still regenerate the summary. The local correction above supersedes this behavior. The locked record rejects reassignment when it contains health history. An intervening tab cannot consume another note’s three-minute, single-use validation retry. Recovery preserves the validated return destination and rechecks active clinic selection and patient-view permission for an alternate patient on an unlinked note without health history. Earlier patient summaries have distinct EN/AR labels. The [browser check](../tests/regression/ExaminationDetailsOffline.cjs) exercises hidden details, search cancellation, switching patients, clearing and resetting. No signed-note changes. Alert display on other screens still needs a clinical access decision.
+- **Inventory.** The three table actions share request parsing. The inventory controller is 58 lines shorter than at `f7aaacc4`. The overall patch adds code, mainly staff functionality and regression coverage. [SQLite parity](../tests/standalone/InventoryTableParity.php) covers GET/POST, literal zero, ties, paging and clinic scope. Thirty warm local samples per page before and after removing redundant reads gave low stock 20 → 19 queries and median/p95 24.43/25.30 → 23.62/24.45 ms, usage history 19 → 18 and 24.43/24.81 → 23.03/24.44 ms. Response sizes stayed 23,676 and 25,067 bytes respectively. These are page loads, excluding data requests. A different clinic timezone verified midnight on the catalogue, detail, expired list and statistics routes. The list includes inactive items while the count includes only active ones. The 390 px EN/AR browser replay used signed-in HTML and simulated delayed data to verify the refreshed badge and count, including a failed refresh and retry. In the installed build only, the expired list reads the item date. Batch reconciliation and near-expiry rules remain open. Supplier links and contacted state do not establish purchase orders or scanning demand.
 - **Queue recovery.** Isolated `--dispatch` passed 1,751 assertions on MariaDB 11.8.6. The staff command worker enqueued through the existing notification service. A blocked receipt, interrupted write and expired lease left no new notification or charge. A replacement worker completed once. A competing connection took the last slot under both locking modes. One mode rejected the stale read with 1020 and the other returned the current count. Neither charged twice. When the staff worker won first, the ordinary enqueue’s conditional increment refused the previously seen slot. Absent and unrelated session clinics were restored. Temporary staff tables, synthetic identities and recording transport only. No production enrollment or delivery.
 
 ### Remaining product evidence
@@ -52,101 +67,124 @@ The next acceptance step is an observed English and Arabic reception-to-doctor h
 
 [Developer sandbox #29](https://github.com/Bassamalsaqqa/dental-saas/issues/29) closed after integration and independent verification of the isolated baseline. The [sandbox executor](../scripts/DeveloperSandboxExecutor.php) now clears stale column metadata between migrations, restores the missing roles constraint and checks all 12 required clinic relationships. The first physical trial had passed its count checks while missing 11 relationships. Both trial records remain private.
 
-A fresh isolated MariaDB baseline passed eight stages. Independent checks verified the 90 pinned sources, 77 applied migrations, 69 tables and integrity checks, 37 foreign keys including all 12 targeted relationships, zero reported orphans, eight roles, 42 permissions, 161 mappings, 21 global and six clinic settings, and outbound lockdown. The isolated router rejected a missing private harness header with 403. Both authorized login forms returned 200. The offline trial controller suite passed 40 tests and 171 assertions.
+The physical bootstrap used the executor pinned at `c8acde8b`. Its checksum still matches the independent receipt. A fresh isolated MariaDB baseline passed eight stages. Independent checks verified the 90 pinned sources, 77 applied migrations, 69 tables and integrity checks, 37 foreign keys including all 12 targeted relationships, zero reported orphans, eight roles, 42 permissions, 161 mappings, 21 global and six clinic settings, and outbound lockdown. The isolated router rejected a missing private harness header with 403. Both authorized login forms returned 200. The offline trial controller suite passed 40 tests and 171 assertions.
 
-On a detached copy, 30 requests included seven CSRF-protected submissions in distinct manager and superadmin sessions. The manager retained the backfilled Default Clinic after a refused switch. Global entry and exit rotated the session, removed the superseded files and produced attributed audit events. Tenant and platform refusals and three cookie-only JSON API 401 responses passed. A separate CI4 file-handler test covered automatic rotation after 301 seconds and confirmed removal of both the old and intermediate session files. Both listeners stopped, the donor fingerprint stayed unchanged and no prior target was reused. This covers the isolated production-baseline mode. Impersonation transitions, all-source execution, exhaustive schema equivalence and live parity were outside the trial.
+For the original bootstrap, the archived install and server logs identify the same private data directory. The loopback listener PID matches MariaDB startup. Its audited developer target and marker match the run ID in the eight-stage journal. The original preboot and storage checks passed and outbound transport was locked down. The dedicated writable root and data directory are outside the repository, automated test donor and later role copy. A read-only recheck of the retained 0700 trial found 374 file paths for 372 files owned by the operator, no symlinks or nested mounts, and all hard links accounted for inside that trial. The normal shutdown and empty post-run listener record belong to this bootstrap. Its evidence remains private.
+
+The role trial used a new private directory, a detached data copy with a matching fingerprint and disjoint file identities, separate writable paths and owned loopback listeners. Database isolation preflight passed before the trial. The executor at `bead4941` differs from the bootstrap executor only in the Default Clinic metadata. On that copy, 30 requests included seven CSRF-protected submissions in distinct manager and superadmin sessions. The manager retained the backfilled Default Clinic after a refused switch. Global entry and exit rotated the session, removed the superseded files and produced attributed audit events. Tenant and platform refusals and three cookie-only JSON API 401 responses passed. A separate CI4 file-handler test for the `df39cd35` correction covered automatic rotation after 301 seconds and confirmed removal of both the old and intermediate session files. Both listeners stopped, the database socket and PID file were released, donor bytes and repository writable metadata stayed unchanged and no prior target was reused. This covers the isolated production-baseline mode. Impersonation transitions, all-source execution, exhaustive schema equivalence and live parity were outside the trial.
 
 ## Task index
 
-Each ID has one primary disposition. **I** means OPEN with inventory only, including adjacent work without task-level proof. **S** means INVESTIGATING from source or records. **E** means IN_PROGRESS with bounded checks in the linked evidence. **H** means BLOCKED on people or physical devices. **G** means OPEN behind a separate operational or activation gate. Unsupported capabilities stay open for decisions. Individual checks do not establish whole-task acceptance. Priorities follow the brief (42 P0, 79 P1, 14 P2, one P3).
+Only **VERIFIED** counts as complete. **IN_PROGRESS** records partial evidence, **INVESTIGATING** records an open question, and **BLOCKED** identifies missing access, people or equipment. **OPEN** includes pending activation decisions. **READY** means an implementation awaits verification. Priorities follow Revision C.
 
-|Area|E|S|I|H / G|Evidence or outstanding scope|
-|---|---|---|---|---|---|
-|Baseline|BASE-01 BASE-02 BASE-03 BASE-04 BASE-05|BASE-06 BASE-07| | |Tree census, route and page checks above. Full screen coverage, interviews and hands-on comparisons open|
-|Boundaries|SEC-01 SEC-02 SEC-03 SEC-04 SEC-05 SEC-06 SEC-07 SEC-08 SEC-09 SEC-10| | | |Lock validation and runtime probes above. Supply chain review incomplete|
-|Experience|UX-02 UX-03 UX-04 UX-05 UX-06 UX-07 UX-08 UX-09 UX-10| | |H UX-01|Locale parity, Studio search, session picker, report paging, movement ledger, drawer recovery and print|
-|Clinic|OPS-01 OPS-02 OPS-03 OPS-04 OPS-05 OPS-06 OPS-07 OPS-08 OPS-09 OPS-10| | | |Same-slot booking contention verified. Walk-in acceptance remains open|
-|Patients|PAT-01 PAT-02 PAT-03 PAT-04 PAT-05 PAT-06 PAT-07| | | |Document and history fixtures, attachment recovery, patient-linked withdrawal. Clinical alert review open|
-|Clinical|CLN-01 CLN-02 CLN-03 CLN-04 CLN-05 CLN-06 CLN-07 CLN-09 CLN-11|CLN-08 CLN-10| | |Procedure transitions, terminal refusal and queues above. See [clinical gaps](CLINICAL_CURRENT_STATE.md) for signature and imaging decisions|
-|Money|FIN-01 FIN-02 FIN-03 FIN-04 FIN-05 FIN-06 FIN-07 FIN-08 FIN-09 FIN-14|FIN-10 FIN-11 FIN-12| |G FIN-13|Treasury and dated reports above. [Accounting gaps](FINANCE_CURRENT_STATE.md) require policy and reconciliation|
-|Stock|INV-01 INV-02 INV-03 INV-04 INV-05|INV-06| | |Stock table parity and receipt review above. Batch reconciliation open|
-|Administration|ADM-01 ADM-02 ADM-03 ADM-04 ADM-05 ADM-06 ADM-07 ADM-08 ADM-09 ADM-10| | | |Platform entry and activity export fixtures, login and localized account text. Live role and recovery journeys open|
-|Interfaces|API-01 API-02 API-03 API-04|API-05| | |Session pagination, stateless denial. [Public](API_CONTRACT.md) and [app](APP_API_CONTRACT.md) contracts require consumer reconciliation|
-|Mobile|MOB-02|MOB-03| |H MOB-01|Interrupted intake and blocked asset fixtures. Separate React source identified, support unresolved. Native deferred per §12.2|
-|Engagement|ENG-01 ENG-02 ENG-04 ENG-06|ENG-05| |G ENG-03|Missed visit review and clinical queues only. Contact history and recall incomplete. Portal demand-gated per §12.2|
-|Performance|PERF-01 PERF-02 PERF-03 PERF-04 PERF-05 PERF-06 PERF-07 PERF-08 PERF-09 PERF-10| | | |Collector, local latency, host CLI and transfer samples. Shared-host budgets outstanding|
-|Engineering|DX-01 DX-02 DX-03 DX-04 DX-05 DX-06 DX-07 DX-08 DX-09| | | |[Bundled runtime](FRAMEWORK_SECURITY_UPGRADE_2026-10-18.md) and verified deployment. Command inventory above, isolated invocation coverage incomplete|
-|Operations|REL-01 REL-02 REL-03 REL-04 REL-05|REL-06| | |Diagnostic privacy, verified restore and source release. Incident response and continuity drills open|
-|Market|COM-01|COM-02 COM-03 COM-04 COM-05 COM-06| | |Clinic hours and missing-room recovery. §12.2 needs pilot feedback, commercial terms and permission for public claims|
-|Quality|QA-01 QA-02 QA-03 QA-05 QA-06| | |H QA-04|Installed tree verified. Full journey and operator certification open|
+For VERIFIED or NOT_APPLICABLE, record the full source commit, linked evidence and the reviewed outcome, separated by ` · `. For NOT_APPLICABLE start the outcome with “Not applicable because”. For DEFERRED, link an Owner decision to its recorded heading or cite the applicable §12.2 or INV-06 demand gate, give the reason and a “Resume when” condition. Keep deferred and inapplicable items distinct from completions.
+
+|Area|Tasks|State|Evidence or outstanding scope|
+|---|---|---|---|
+|Baseline|BASE-01 BASE-02 BASE-03 BASE-04 BASE-05|IN_PROGRESS|Tree census, route and page checks above. Full screen coverage, interviews and hands-on comparisons open|
+|Baseline|BASE-06 BASE-07|INVESTIGATING|Tree census, route and page checks above. Full screen coverage, interviews and hands-on comparisons open|
+|Boundaries|SEC-01 SEC-02 SEC-03 SEC-04 SEC-05 SEC-06 SEC-07 SEC-08 SEC-09 SEC-10|IN_PROGRESS|Lock validation and runtime probes above. Supply chain review incomplete|
+|Experience|UX-02 UX-03 UX-04 UX-05 UX-06 UX-07 UX-08 UX-09 UX-10|IN_PROGRESS|Locale parity, Studio search, session picker, report paging, movement ledger, drawer recovery and print|
+|Experience|UX-01|BLOCKED|Consenting older staff, a clinician and a clinic owner are needed for observed uncoached tasks.|
+|Clinic|OPS-01 OPS-02 OPS-03 OPS-04 OPS-05 OPS-06 OPS-07 OPS-08 OPS-09 OPS-10|IN_PROGRESS|Same-slot booking contention verified. Walk-in acceptance remains open|
+|Patients|PAT-01 PAT-02 PAT-03 PAT-04 PAT-05 PAT-06 PAT-07|IN_PROGRESS|Document and history fixtures, attachment recovery, patient-linked withdrawal. Clinical alert review open|
+|Clinical|CLN-01 CLN-02 CLN-03 CLN-04 CLN-05 CLN-06 CLN-07 CLN-09 CLN-11|IN_PROGRESS|Procedure transitions, terminal refusal and queues above. See [clinical gaps](CLINICAL_CURRENT_STATE.md) for signature and imaging decisions|
+|Clinical|CLN-08 CLN-10|INVESTIGATING|Procedure transitions, terminal refusal and queues above. See [clinical gaps](CLINICAL_CURRENT_STATE.md) for signature and imaging decisions|
+|Money|FIN-01 FIN-02 FIN-03 FIN-04 FIN-05 FIN-06 FIN-07 FIN-08 FIN-09 FIN-14|IN_PROGRESS|Treasury and dated reports above. [Accounting gaps](FINANCE_CURRENT_STATE.md) require policy and reconciliation|
+|Money|FIN-10 FIN-11|INVESTIGATING|Treasury and dated reports above. [Accounting gaps](FINANCE_CURRENT_STATE.md) require policy and reconciliation|
+|Money|FIN-12|DEFERRED|Revision C §12.2 · No validated demand or approved rules for claims, split balances, denials, write-offs and settlement. · Resume when a clinic confirms demand and supplies an authorized claim and denial workflow.|
+|Money|FIN-13|OPEN|Combined checkout needs a separate policy, schema and activation decision.|
+|Stock|INV-01 INV-02 INV-03 INV-04 INV-05|IN_PROGRESS|Receipt and competing withdrawals reconciled above. Mixed lots require review. Supplier settlement and reversal coverage incomplete|
+|Stock|INV-06|DEFERRED|Revision C INV-06 · No validated requirement for barcode scanning, purchase orders, price history or stocktaking. Existing receipt reconciliation remains in INV-02. · Resume when a clinic demonstrates the procurement workflow and supplies stock and accounting acceptance examples.|
+|Administration|ADM-01 ADM-02 ADM-03 ADM-04 ADM-05 ADM-06 ADM-07 ADM-08 ADM-09 ADM-10|IN_PROGRESS|Platform entry and activity export fixtures, login and localized account text. Live role and recovery journeys open|
+|Interfaces|API-01 API-02 API-03 API-04|IN_PROGRESS|Session pagination, stateless denial. [Public](API_CONTRACT.md) and [app](APP_API_CONTRACT.md) contracts require consumer reconciliation|
+|Interfaces|API-05|INVESTIGATING|Session pagination, stateless denial. [Public](API_CONTRACT.md) and [app](APP_API_CONTRACT.md) contracts require consumer reconciliation|
+|Mobile|MOB-02|IN_PROGRESS|Interrupted intake and blocked asset fixtures. Separate React source identified, support unresolved. Native deferred per §12.2|
+|Mobile|MOB-03|INVESTIGATING|Interrupted intake and blocked asset fixtures. Separate React source identified, support unresolved. Native deferred per §12.2|
+|Mobile|MOB-01|BLOCKED|Representative physical devices and authorized connectivity trials are missing.|
+|Engagement|ENG-01 ENG-02 ENG-04|IN_PROGRESS|Missed visit review and clinical queues only. Contact history and recall incomplete. Portal demand-gated per §12.2|
+|Engagement|ENG-05|DEFERRED|Revision C §12.2 · No validated demand or approved scope for online appointment requests, patient access to records or estimates. · Resume when a pilot clinic provides request volume, current workaround and an approved privacy scope.|
+|Engagement|ENG-06|IN_PROGRESS|C07 isolated enrollment, signed commands, scoped summaries and recording delivery passed. Real consent and monitored operation remain open.|
+|Engagement|ENG-03|IN_PROGRESS|Isolated WhatsApp setup and queue checks. Live channel activation requires separate approval.|
+|Performance|PERF-01 PERF-02 PERF-03 PERF-04 PERF-05 PERF-06 PERF-07 PERF-08 PERF-09 PERF-10|IN_PROGRESS|Collector, local latency, host CLI and transfer samples. Shared-host budgets outstanding|
+|Engineering|DX-01 DX-02 DX-03 DX-04 DX-05 DX-06 DX-07 DX-08 DX-09|IN_PROGRESS|[Bundled runtime](FRAMEWORK_SECURITY_UPGRADE_2026-10-18.md) and verified deployment. Command inventory above, isolated invocation coverage incomplete|
+|Operations|REL-02 REL-03 REL-04 REL-05|IN_PROGRESS|Diagnostic privacy, verified restore and source release. Incident response and continuity drills open|
+|Operations|REL-01|VERIFIED|c8acde8bd133874b357fecac447e8e1897d49362 · [Issue 29 verification](WORK_PROGRAM.md#issue-29-verification) · Isolated bootstrap only. Physical constraints, RBAC, pins, isolation, outbound lockdown and teardown checked. Later session tests and all-source mode excluded.|
+|Operations|REL-06|INVESTIGATING|Diagnostic privacy, verified restore and source release. Incident response and continuity drills open|
+|Market|COM-01|IN_PROGRESS|Clinic hours and missing-room recovery. §12.2 needs pilot feedback, commercial terms and permission for public claims|
+|Market|COM-02|IN_PROGRESS|Assisted patient intake verified above. Consented formats, linked histories, totals and restore tests outstanding.|
+|Market|COM-03 COM-04 COM-05 COM-06|INVESTIGATING|Clinic hours and missing-room recovery. §12.2 needs pilot feedback, commercial terms and permission for public claims|
+|Quality|QA-01 QA-02 QA-03 QA-05 QA-06|IN_PROGRESS|Installed tree verified. Full journey and operator certification open|
+|Quality|QA-04|BLOCKED|Human acceptance requires uncoached representative staff. Automated workflow coverage continues under QA-01 and QA-02.|
 
 ## Finding index
 
 |Finding|Disposition and evidence boundary|
 |---|---|
-|F01|E · SEC-02 global POST conversion at 5101d1ce, remaining GET/HEAD map open.|
-|F02|E · PERF-02 legacy imports removed at cf2d4c0c. December 18 gates checked offline on legacy layouts and visit-linked prescriptions. Full waterfall open.|
-|F03|E · FIN-06 statement batches at 4de4ea33 and follow-ups, full-history scaling open.|
-|F04|E · FIN-01 decimal cases and December 17 Owner precision decision, preserve historical rates.|
-|F05|E · SEC-01 CI 4.7.7 at f3031454, release compatibility open.|
-|F06|E · PERF-03 offline shell and icon budgets in linked evidence. Remote fonts, full routes and DX-03 remain open.|
-|F07|S · DX-02 Finance, Patient and layouts need tested extraction boundaries.|
-|F08|E · SEC-04 CLI gates and local 404 checks, host rules unresolved.|
-|F09|E · PERF-08 content versions at 1bf5b7c9, candidate CDN parity gated.|
-|F10|S · FIN-10–12 allocation, reconciliation and insurance gaps in [finance state](FINANCE_CURRENT_STATE.md) lack accepted support.|
-|F11|E · CLN-06/08/10 correction, expanded chart and referral gaps in [clinical state](CLINICAL_CURRENT_STATE.md) remain open.|
-|F12|S · API-03 [session contract](APP_API_CONTRACT.md) and compiled client need supported-consumer evidence. No Android assumption.|
-|F13|E · QA-01/02 scoped manifests in linked evidence, no full-suite inference.|
-|F14|H · UX-01 consented Arabic-first and low-confidence operators, physical touch and assistive technology outstanding.|
-|F15|G · ENG-03 synthetic confirmation and invoice checks in linked evidence. Live transport status and monitored pilot pending.|
-|F16|E · PAT-03 matched history and limits in linked evidence.|
-|F17|E · PERF-05 mixed directory and read parity in linked evidence.|
-|F18|E · ENG-04 exact phone, shared selection and consent at c979b3ac, large-registry cost open.|
-|F19|E · UX-04 full-page validation recovery covered offline. CLN-05 stock bounds, clinical policy and persisted retry open.|
-|F20|E · PERF-05 detail hydration removed with offline parity. Picker scale and SQL measurements open.|
-|F21|E · PAT-01/02 registration and exact shared-phone review exercised on isolated SQL. Operator acceptance open.|
-|F22|E · OPS-01 responsive list and keyboard checks in linked evidence. Transition and persisted return work open.|
-|F23|E · PAT-01 permission loss and rejected booking draft covered above. Sequential recovery and two competing creates verified on MariaDB. Duplicate-request replay remains open.|
-|F24|E · ADM-03 tenant backup denial and support guidance at be9882f7.|
-|F25|E · ADM-03 fallback removal at be9882f7. Offline booking and print coverage in linked evidence. Browser and messaging verification open.|
-|F26|E · CLN-04 offline keyboard entry, localized tooth identity and disabled bulk controls in linked evidence. Synthetic 32-key display parity passed including frozen history and print HTML. Clinical and surface validation open.|
-|F27|E · SEC-04 Examination and Dashboard diagnostic sweep in linked evidence, local routing scope only.|
+|F01|IN_PROGRESS · SEC-02 global POST conversion at 5101d1ce, remaining GET/HEAD map open.|
+|F02|IN_PROGRESS · PERF-02 legacy imports removed at cf2d4c0c. December 18 gates checked offline on legacy layouts and visit-linked prescriptions. Full waterfall open.|
+|F03|IN_PROGRESS · FIN-06 statement batches at 4de4ea33 and follow-ups, full-history scaling open.|
+|F04|IN_PROGRESS · FIN-01 decimal cases and December 17 Owner precision decision, preserve historical rates.|
+|F05|IN_PROGRESS · SEC-01 CI 4.7.7 at f3031454, release compatibility open.|
+|F06|IN_PROGRESS · PERF-03 offline shell and icon budgets in linked evidence. Remote fonts, full routes and DX-03 remain open.|
+|F07|INVESTIGATING · DX-02 Finance, Patient and layouts need tested extraction boundaries.|
+|F08|IN_PROGRESS · SEC-04 CLI gates and local 404 checks, host rules unresolved.|
+|F09|IN_PROGRESS · PERF-08 content versions at 1bf5b7c9, candidate CDN parity gated.|
+|F10|INVESTIGATING · FIN-10–12 allocation, reconciliation and insurance gaps in [finance state](FINANCE_CURRENT_STATE.md) lack accepted support.|
+|F11|IN_PROGRESS · CLN-06/08/10 correction, expanded chart and referral gaps in [clinical state](CLINICAL_CURRENT_STATE.md) remain open.|
+|F12|INVESTIGATING · API-03 [session contract](APP_API_CONTRACT.md) and compiled client need supported-consumer evidence. No Android assumption.|
+|F13|IN_PROGRESS · QA-01/02 scoped manifests in linked evidence, no full-suite inference.|
+|F14|BLOCKED · UX-01 consented Arabic-first and low-confidence operators, physical touch and assistive technology outstanding.|
+|F15|OPEN · ENG-03 synthetic confirmation and invoice checks in linked evidence. Live transport status and monitored pilot pending.|
+|F16|IN_PROGRESS · PAT-03 matched history and limits in linked evidence.|
+|F17|IN_PROGRESS · PERF-05 mixed directory and read parity in linked evidence.|
+|F18|IN_PROGRESS · ENG-04 exact phone, shared selection and consent at c979b3ac, large-registry cost open.|
+|F19|IN_PROGRESS · UX-04 full-page validation recovery covered offline. CLN-05 stock bounds, clinical policy and persisted retry open.|
+|F20|IN_PROGRESS · PERF-05 detail hydration removed with offline parity. Picker scale and SQL measurements open.|
+|F21|IN_PROGRESS · PAT-01/02 registration and exact shared-phone review exercised on isolated SQL. Operator acceptance open.|
+|F22|IN_PROGRESS · OPS-01 responsive list and keyboard checks in linked evidence. Transition and persisted return work open.|
+|F23|IN_PROGRESS · PAT-01 permission loss and rejected booking draft covered above. Sequential recovery and two competing creates verified on MariaDB. Duplicate-request replay remains open.|
+|F24|IN_PROGRESS · ADM-03 tenant backup denial and support guidance at be9882f7.|
+|F25|IN_PROGRESS · ADM-03 fallback removal at be9882f7. Offline booking and print coverage in linked evidence. Browser and messaging verification open.|
+|F26|IN_PROGRESS · CLN-04 offline keyboard entry, localized tooth identity and disabled bulk controls in linked evidence. Synthetic 32-key display parity passed including frozen history and print HTML. Clinical and surface validation open.|
+|F27|IN_PROGRESS · SEC-04 Examination and Dashboard diagnostic sweep in linked evidence, local routing scope only.|
 
 ## Supplemental index
 
 |IDs|State|Task anchors|Evidence boundary or gap|
 |---|---|---|---|
-|C01|E|BASE-01 BASE-06|Installed and recovery commits verified. Historical feedback incomplete|
-|C02|S|REL-01|[Coordination rules](../AGENTS.md) updated, AGY live invocation unverified|
-|C03|H|UX-01|Representative bilingual operator trials outstanding|
-|C04|E|FIN-01 FIN-03 FIN-13|Dated payment and payout replay, decimal and reversal checks. Combined checkout gated|
-|C05|E|PERF-01 PERF-02|Warm loopback samples above, physical device baseline missing|
-|C06|G|ENG-03|Clinic setup checked offline in linked evidence, live delivery and pilot unverified|
-|C07|E|ENG-06|Authenticated clinic selection, signed synthetic commands and isolated worker, quota and recovery checks passed. Live enrollment and delivery gated|
-|C08|E|SEC-02 SEC-07|Print and file controls only, full boundary matrix open|
-|C09|E|BASE-02|Installed tree count and measured delta above. Full ownership and retention review incomplete|
-|C10|E|REL-03|PR 30 preserved both histories on main, installed tree verified|
-|C11|E|BASE-01|One worktree and one remote branch, verified restore teardown, recovery evidence retained|
-|C12|E|QA-06|Independent source and release evidence checks passed for this release. Full product acceptance remains open|
-|J01 J02|E|SEC-05 ADM-04|Signed-in access and switching slices, reset and isolation matrix incomplete|
-|J03 J04 J06 J09 J11 J12|E|OPS-02 OPS-04 OPS-06|Scheduling replay and doctor eligibility only, complete setup and handoff pending|
-|J05|E|PAT-01 PAT-02|Exact phone review and saved patient retention verified. Normalized matching open|
-|J07 J08 J10|E|OPS-02 OPS-04 OPS-08|Same-slot competition on MariaDB, retrospective booking, missed visit filter and redirect. Walk-in acceptance open|
-|J13|E|PAT-03|Mixed history fixture only|
-|J14 J15 J16|E|CLN-01 CLN-04|Attribution and chart slices, full entry and recovery open|
-|J17|E|CLN-05 CLN-06 CLN-11|Procedure history and queue tests above. Full lifecycle replay outstanding|
-|J18 J19|E|CLN-09 SEC-07|Contract print and upload checks only|
-|J20|G|FIN-13|Combined checkout remains off|
-|J21 J22 J23 J24 J25|E|FIN-03 FIN-06 FIN-07 FIN-08|Payment, void, statement, payout and expense slices, reconciliation incomplete|
-|J26|E|FIN-09|Dated receipts, refunds, transfers and noncash exclusions. Full treasury reconciliation open|
-|J27|E|INV-02 INV-03|Stock use through treatment and billing, ledger checks. Batch reconciliation open|
-|J28|E|FIN-14|Report snapshot and export parity. Independent owner totals outstanding|
-|J29 J30 J31|E|ADM-01 ADM-03 ADM-05|Role edits, settings and platform entry only|
-|J32|G|ENG-03|Synthetic only, live activation separate|
-|J33 J34|E|ENG-04 API-01|Kiosk and API boundary checks, client matrix incomplete|
-|J35|H|MOB-01|Physical network interruption trial missing|
-|J36|S|COM-02|Import and migration replay outstanding|
-|J37|E|BASE-03|Isolated CSV file and replay checks passed, production delivery pending|
-|J38|E|REL-02 REL-03|Fresh restore, protected entry transition and HTTP checks passed|
-|J39|E|PERF-01|Local warm HTTP samples above, field validation open|
-|J40|S|COM-04|Supported demo and public claims unverified|
+|C01|IN_PROGRESS|BASE-01 BASE-06|Installed and recovery commits verified. Historical feedback incomplete|
+|C02|INVESTIGATING|REL-01|[Coordination rules](../AGENTS.md) updated, AGY live invocation unverified|
+|C03|BLOCKED|UX-01|Representative bilingual operator trials outstanding|
+|C04|IN_PROGRESS|FIN-01 FIN-03 FIN-13|Dated payment and payout replay, decimal and reversal checks. Combined checkout gated|
+|C05|IN_PROGRESS|PERF-01 PERF-02|Warm loopback samples above, physical device baseline missing|
+|C06|IN_PROGRESS|ENG-03|EN/AR activation and support review paths, saved choices and opt-out verified offline. Live channel and pilot unverified|
+|C07|IN_PROGRESS|ENG-06|Authenticated linking, signed intake, quota, recovery and synthetic receipts verified above. Approved identity source and live delivery gated|
+|C08|IN_PROGRESS|SEC-02 SEC-07|Print and file controls only, full boundary matrix open|
+|C09|IN_PROGRESS|BASE-02|Installed tree count and measured delta above. Full ownership and retention review incomplete|
+|C10|IN_PROGRESS|REL-03|PR 30 preserved both histories on main, installed tree verified|
+|C11|IN_PROGRESS|BASE-01|One worktree and one remote branch, verified restore teardown, recovery evidence retained|
+|C12|IN_PROGRESS|QA-06|Independent source and release evidence checks passed for this release. Full product acceptance remains open|
+|J01 J02|IN_PROGRESS|SEC-05 ADM-04|Signed-in access and switching slices, reset and isolation matrix incomplete|
+|J03 J04 J06 J09 J11 J12|IN_PROGRESS|OPS-02 OPS-04 OPS-06|Scheduling replay and doctor eligibility only, complete setup and handoff pending|
+|J05|IN_PROGRESS|PAT-01 PAT-02|Exact phone review and saved patient retention verified. Normalized matching open|
+|J07 J08 J10|IN_PROGRESS|OPS-02 OPS-04 OPS-08|Same-slot competition on MariaDB, retrospective booking, missed visit filter and redirect. Walk-in acceptance open|
+|J13|IN_PROGRESS|PAT-03|Mixed history fixture only|
+|J14|IN_PROGRESS|CLN-01 CLN-02 CLN-03|EN/AR retained history through signing and print. Full addendum and role handoff still open.|
+|J15 J16|IN_PROGRESS|CLN-01 CLN-04 CLN-07|Attribution and chart slices, full entry and recovery open|
+|J17|IN_PROGRESS|CLN-05 CLN-06 CLN-11|Procedure history and queue tests above. Full lifecycle replay outstanding|
+|J18 J19|IN_PROGRESS|CLN-09 SEC-07|Contract print and upload checks only|
+|J20|IN_PROGRESS|OPS-09 FIN-04 FIN-13|Separate invoice and cash settlement tested. Combined checkout remains off.|
+|J21 J22 J23 J24 J25|IN_PROGRESS|FIN-03 FIN-06 FIN-07 FIN-08|Payment, void, statement, payout and expense slices, reconciliation incomplete|
+|J26|IN_PROGRESS|FIN-09|Dated receipts, refunds, transfers and noncash exclusions. Full treasury reconciliation open|
+|J27|IN_PROGRESS|INV-02 INV-03|Usage, billing, competition, balances and expiry verified in part. Mixed lot handling and reversal policy open.|
+|J28|IN_PROGRESS|FIN-14|Report snapshot and export parity. Independent owner totals outstanding|
+|J29 J30 J31|IN_PROGRESS|ADM-01 ADM-03 ADM-05|Role edits, settings and platform entry only|
+|J32|IN_PROGRESS|ENG-03|Synthetic only, live activation separate|
+|J33 J34|IN_PROGRESS|ENG-04 API-01|Kiosk and API boundary checks, client matrix incomplete|
+|J35|BLOCKED|MOB-01|Physical network interruption trial missing|
+|J36|IN_PROGRESS|COM-02|Synthetic patient preview, rejection and operator reconciliation tested. Full history, provenance and rollback unverified.|
+|J37|IN_PROGRESS|BASE-03|Isolated CSV file and replay checks passed, production delivery pending|
+|J38|VERIFIED|REL-01 REL-02 REL-03 QA-05|5b69670e66b9287d8d977738744dfb45576346ed · [Recovery and evidence](PROJECT_STATE.md#recovery-and-evidence) · December 19 release only. Private restore, exact trees, schema and 30 asset URLs checked.|
+|J39|IN_PROGRESS|PERF-01|First and second GET on 20 pages above. Full task timings and field validation open.|
+|J40|INVESTIGATING|COM-04|Supported demo and public claims unverified|
