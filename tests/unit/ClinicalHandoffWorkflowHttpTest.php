@@ -506,6 +506,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
             'dashboard?tab=upcoming',
             'patient/' . $this->patient,
             'patient/' . $this->patient . '?tab=examinations',
+            'patient/' . $this->patient . '?tab=examinations&history_ref=' . str_repeat('c', 32),
         ];
 
         foreach ($safeUrls as $safe) {
@@ -618,7 +619,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
             'source_provider_user_id'=>(string)$this->providers[0], 'treating_user_id'=>(string)$this->providers[0],
             'source_schedule_revision'=>'0', 'examination_date'=>date('Y-m-d'), 'chief_complaint'=>'A <&>',
             'health_update_medical_changes'=>'1', 'health_update_details'=>'Original <details>', 'examination_notes'=>'First visit',
-            'return_to'=>"patient/$this->patient?tab=examinations"];
+            'return_to'=>"patient/$this->patient?tab=examinations&history_ref=".str_repeat('b', 32)];
         $secondTab = "examination/create?patient_id=$other&appointment_id=$second";
         $this->withSession()->get($secondTab)->assertOK();
         session()->set('_ci_previous_url', base_url($secondTab));

@@ -74,7 +74,7 @@ namespace {
     if (PHP_SAPI !== 'cli') exit(2);
     define('APPPATH', dirname(__DIR__, 2).'/app/');
     foreach (['Controllers/Appointment','Controllers/Users','Libraries/ProviderDisplayLabel',
-        'Libraries/DirectoryReturn','Libraries/BookingDraft','Services/ClinicSchedulingSettings'] as $path) require APPPATH.$path.'.php';
+        'Libraries/DirectoryReturn','Libraries/PatientHistoryReturn','Libraries/BookingDraft','Services/ClinicSchedulingSettings'] as $path) require APPPATH.$path.'.php';
     set_error_handler(static fn($code, $text) => throw new ErrorException($text));
     $checks = 0;
     function check($value, $message) {
@@ -300,7 +300,7 @@ namespace {
         $context['rooms'] = [];
         $appointments->prepare($page)->create();
         $ordinary = array_diff_key($page, array_flip(['clinical_procedure_id','examination_id','return_to']))
-            + ['provider_user_id'=>'77', 'return_to'=>'patient/42?tab=appointments', 'notes'=>'Check <room>'];
+            + ['provider_user_id'=>'77', 'return_to'=>'patient/42?tab=appointments&history_ref='.str_repeat('a', 32), 'notes'=>'Check <room>'];
         $rejectBooking = true;
         $failed = $appointments->prepare([], $ordinary)->store();
         $rejectBooking = false;
@@ -315,7 +315,7 @@ namespace {
             && $retryFields['appointment_date'] === $ordinary['appointment_date']
             && str_contains($ready, '"selectedTime":"10:15"'), 'no cross-tab procedure on drawer retry');
         $retryFields['appointment_time'] = '10:15';
-        check($appointments->prepare([], $retryFields)->store()->url === '/patient/42?tab=appointments', 'return to appointments tab');
+        check($appointments->prepare([], $retryFields)->store()->url === '/'.$ordinary['return_to'], 'return to filtered appointments tab');
         $writes = $appointments->saved();
         check(empty(end($writes)['clinical_procedure_id']), 'ordinary booking never schedules another tab’s procedure');
 

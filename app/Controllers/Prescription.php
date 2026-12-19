@@ -482,8 +482,8 @@ class Prescription extends BaseController
             return $returnTo;
         }
 
-        if (preg_match('#^patient/([1-9][0-9]*)(?:\?tab=prescriptions)?$#D', $returnTo, $matches)) {
-            return ((int) $matches[1] === $patientId) ? $returnTo : null;
+        if (\App\Libraries\PatientHistoryReturn::isDestination($patientId, $returnTo)) {
+            return $returnTo;
         }
 
         return null;

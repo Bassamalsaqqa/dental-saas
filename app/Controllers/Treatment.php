@@ -658,7 +658,7 @@ class Treatment extends BaseController
         if (preg_match('#^(patients|treatment|treatments)(\?|$)#', $returnTo)) {
             return $returnTo;
         }
-        if ($patientId && preg_match('#^patient/' . $patientId . '(?:\?tab=[a-zA-Z0-9_-]+)?$#D', $returnTo)) {
+        if (\App\Libraries\PatientHistoryReturn::isDestination($patientId, $returnTo)) {
             return $returnTo;
         }
         if ($examinationId && $returnTo === 'examination/' . $examinationId) {

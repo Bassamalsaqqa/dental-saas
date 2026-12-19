@@ -21,6 +21,17 @@ $check = static function (bool $ok, string $name): void {
     if (!$ok) throw new Error($name);
 };
 $patient = 101;
+$ref = '&history_ref=' . str_repeat('c', 32);
+foreach (['timeline', 'appointments', 'examinations', 'treatments'] as $tab) {
+    $link = "patient/101?tab=$tab";
+    $check(PatientHistoryReturn::isDestination($patient, $link . $ref), 'Return to filtered history');
+    $check(PatientHistoryReturn::isDestination($patient, $link), 'Return without a reference');
+    $check(!PatientHistoryReturn::isDestination(102, $link . $ref), 'Different patient');
+    foreach ([$ref . $ref, $ref . '&url=x', substr($ref, 1), substr($ref, 0, -1), $ref . "\n"] as $invalid) {
+        $check(!PatientHistoryReturn::isDestination($patient, $link . $invalid), 'Invalid filtered target');
+    }
+}
+$check(!PatientHistoryReturn::isDestination($patient, 'patient/101?tab=finances' . $ref), 'Ledger uses its own context');
 $save = static fn(array $query) => PatientHistoryReturn::remember($session, $patient, $query);
 $read = static fn($token) => PatientHistoryReturn::restore($session, $patient, $token);
 $empty = ['q'=>'', 'start'=>null, 'end'=>null, 'before'=>null, 'tab'=>'examinations'];

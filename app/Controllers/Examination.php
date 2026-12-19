@@ -424,12 +424,8 @@ class Examination extends BaseController
             return $returnTo;
         }
 
-        if (preg_match('#^patient/(\d+)$#', $returnTo, $matches)) {
-            return ((int) $matches[1] === $patientId) ? $returnTo : null;
-        }
-
-        if (preg_match('#^patient/(\d+)\?tab=([a-zA-Z0-9_\-]+)$#', $returnTo, $matches)) {
-            return ((int) $matches[1] === $patientId) ? $returnTo : null;
+        if (\App\Libraries\PatientHistoryReturn::isDestination($patientId, $returnTo)) {
+            return $returnTo;
         }
 
         return null;

@@ -120,6 +120,7 @@ namespace {
     require APPPATH.'Services/DoctorWorkspace.php';
     require APPPATH.'Services/TreatmentStock.php';
     require APPPATH.'Libraries/ClinicalFormRetry.php';
+    require APPPATH.'Libraries/PatientHistoryReturn.php';
     require APPPATH.'Controllers/Treatment.php';
     foreach (['DoctorScheduleSettings', 'DoctorScheduling'] as $group) {
         $translations[$group] = require APPPATH."Language/$locale/$group.php";
@@ -428,7 +429,7 @@ namespace {
     $case = 'concurrent drafts';
     $first = $retry($linked);
     $second = $retry(['description'=>'Second draft', 'return_to'=>'examination/17'] + $linked);
-    $third = $retry(['patient_id'=>'102', 'examination_id'=>'18', 'appointment_id'=>'24', 'return_to'=>'patient/102?tab=treatments',
+    $third = $retry(['patient_id'=>'102', 'examination_id'=>'18', 'appointment_id'=>'24', 'return_to'=>'patient/102?tab=treatments&history_ref='.str_repeat('d', 32),
         'description'=>'Other patient draft', 'source_provider_user_id'=>'8', 'source_schedule_revision'=>'0'] + $linked);
     $original = $session;
     $session = new RecoverySession();
@@ -452,7 +453,7 @@ namespace {
     $check('not(//select[@name="patient_id"]) and //input[@type="hidden" and @name="patient_id" and @value="102"]');
     $check('//input[@name="appointment_id" and @value="24"]');
     $check('//input[@name="examination_id" and @value="18"]');
-    $check('//input[@name="return_to" and @value="patient/102?tab=treatments"]');
+    $check('//input[@name="return_to" and @value="patient/102?tab=treatments&history_ref='.str_repeat('d', 32).'"]');
     $check('//textarea[@name="description" and text()="Other patient draft"]');
     $render($second);
     $check('//textarea[@name="description" and text()="Second draft"]');

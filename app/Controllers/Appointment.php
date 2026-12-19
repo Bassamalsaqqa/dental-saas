@@ -469,8 +469,8 @@ class Appointment extends BaseController
             return $returnTo;
         }
 
-        if (preg_match('#^patient/(\d+)(?:\?tab=appointments)?$#D', $returnTo, $matches)) {
-            return ((int) $matches[1] === $patientId) ? $returnTo : null;
+        if (\App\Libraries\PatientHistoryReturn::isDestination($patientId, $returnTo)) {
+            return $returnTo;
         }
 
         if (preg_match('#^examination/(\\d+)$#', $returnTo, $matches)) {
