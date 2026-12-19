@@ -33,6 +33,12 @@ $mixed = getenv('PERF_WORKLOAD') === 'mixed-v1';
 if ($mixed) {
     require __DIR__.'/mixed.php';
 }
+if (!empty($interactive)) {
+    $tables['patients'] .= ' created_at';
+    // PR32 sorts only by created_at. Give every synthetic registration its own second.
+    $epoch = gmmktime(0, 0, 0, 1, 1, 2026);
+    $registered = static fn (int $index): string => gmdate('Y-m-d H:i:s', $epoch + $index);
+}
 foreach ($tables as $table=>$fields) {
     need(!array_diff(explode(' ', $fields), $db->getFieldNames($table)));
 }
@@ -71,6 +77,13 @@ if ($path === '/fixture') {
         'last_name'=>'Operator','active'=>1,'created_on'=>time()]);
     $role = $insert('roles', ['name'=>'perf_operator','slug'=>'perf_operator','clinic_id'=>$clinic,
         'is_active'=>1,'is_system'=>0,'created_by'=>$actor]);
+    if (!empty($interactive)) {
+        foreach ([['dashboard','view'], ['examinations','view'], ['examinations','create']] as [$module,$action]) {
+            $permission = $db->table('permissions')->where(compact('module','action'))->get()->getRow('id');
+            need((int) $permission > 0);
+            $permissions[] = (int) $permission;
+        }
+    }
     if (!empty($workspace)) {
         $foreignEmail = 'other_operator@example.test';
         $otherUser = $insert('users', ['ip_address'=>'127.0.0.1','username'=>$foreignEmail,'email'=>$foreignEmail,
@@ -87,18 +100,32 @@ if ($path === '/fixture') {
             ->whereIn('module', ['dashboard','patients','appointments','examinations','treatments','prescriptions','settings','reports','users','finance','inventory'])
             ->whereIn('action', ['view','create','calendar','roles'])->get()->getResultArray();
         $permissions = array_unique(array_merge($permissions, array_column($extra, 'id')));
+        if (getenv('WORKSPACE_EDITOR') === '1') {
+            $edit = $db->table('permissions')->whereIn('module', ['finance','settings','inventory'])
+                ->where('action','edit')->get()->getResultArray();
+            need(count($edit) === 3);
+            $permissions = array_unique(array_merge($permissions, array_column($edit, 'id')));
+            $doctorRole = (int)$db->table('roles')->where(['clinic_id'=>null,'slug'=>'doctor','is_active'=>1])->get()->getRow('id');
+            $doctorEmail = 'synthetic_doctor@example.test';
+            $doctorUser = $insert('users', ['ip_address'=>'127.0.0.1','username'=>$doctorEmail,'email'=>$doctorEmail,
+                'password'=>password_hash(bin2hex(random_bytes(20)), PASSWORD_BCRYPT), 'first_name'=>'Synthetic',
+                'last_name'=>'Doctor','active'=>1,'created_on'=>time()]);
+            $insert('clinic_users', ['user_id'=>$doctorUser,'clinic_id'=>$clinic,'role_id'=>$doctorRole,'status'=>'active']);
+        }
     }
     foreach ($permissions as $permission) {
         $insert('role_permissions', ['role_id'=>$role,'permission_id'=>$permission,'granted'=>1]);
     }
     $insert('clinic_users', ['user_id'=>$actor,'clinic_id'=>$clinic,'role_id'=>$role,'status'=>'active']);
     $common = ['gender'=>'other','status'=>'active','created_by'=>$actor];
-    $other = $insert('patients', $common+['clinic_id'=>$foreign,'patient_id'=>'PERFF','first_name'=>'ForeignSentinel','last_name'=>'Other']);
+    $other = $insert('patients', $common+['clinic_id'=>$foreign,'patient_id'=>'PERFF','first_name'=>'ForeignSentinel','last_name'=>'Other']
+        + (!empty($interactive) ? ['created_at'=>$registered(-1)] : []));
     $insert('suppliers', ['clinic_id'=>$foreign,'name'=>'AAAForeignSentinel','is_active'=>1]);
     for ($start=0; $start<$n; $start+=100) {
         $patients = $suppliers = [];
         for ($i=$start; $i<$start+100; $i++) {
-            $patients[] = $common+['clinic_id'=>$clinic,'patient_id'=>"PERFP$i",'first_name'=>'Synthetic','last_name'=>"Focus$i"];
+            $patients[] = $common+['clinic_id'=>$clinic,'patient_id'=>"PERFP$i",'first_name'=>'Synthetic','last_name'=>"Focus$i"]
+                + (!empty($interactive) ? ['created_at'=>$registered($i)] : []);
             $suppliers[] = ['clinic_id'=>$clinic,'name'=>sprintf($mixed ? 'Partner%05d Supplier' : 'Partner%05d',$n-1-$i),'is_active'=>1];
         }
         need($db->table('patients')->insertBatch($patients) === 100);
@@ -155,6 +182,17 @@ foreach ($expected as $table=>$pair) {
         $rows = $query->orderBy($table === 'role_permissions' ? 'permission_id' : 'id')->get()->getResultArray();
         $counts[$table][] = count($rows);
         need(count($rows) === $pair[$index]);
+        if (!empty($interactive) && $table === 'patients' && $index === 0) {
+            foreach ($rows as $i=>$row) {
+                need($row['patient_id'] === "PERFP$i" && $row['created_at'] === $registered($i));
+            }
+            if ($path === '/fixture') {
+                // Private lookup for the picker and registry. Never assume contiguous generated IDs.
+                $visible = array_merge(array_slice($rows, 0, 5), array_slice($rows, -100));
+                $keys = array_column($visible, 'id', 'patient_id');
+                need(file_put_contents($dir.'/interaction-ids', json_encode($keys, JSON_THROW_ON_ERROR)) > 0);
+            }
+        }
         if ($table === 'settings') {
             need($rows[0]['setting_key'] === 'currency' && $rows[0]['setting_value'] === 'ILS'
                 && $rows[0]['updated_at'] === '2026-01-01 00:00:00');

@@ -92,10 +92,24 @@ def workspace(work, env):
     }
     tables = ['inventory/getUsageHistoryData', 'inventory/getLowStockData']
     env['WORKSPACE_PAGES'] = ' '.join([page for page in pages if '?' not in page] + tables)
+    if os.environ.get('DENTA_WORKSPACE_EDITOR') == '1':
+        env['WORKSPACE_EDITOR'] = '1'
     isolate.web(env)
     isolate.identity(isolate.web_port)
     client = collect.Client(work, env)
     client.setup()
+    check_actions = os.environ.get('DENTA_VALIDATE_ACTIONS') == '1'
+    report_cases = {}
+    if check_actions:
+        assert env.get('WORKSPACE_EDITOR') == '1'
+        from urllib.parse import urlencode
+        for kind, extra in [('patients', {}), ('examinations', {'examination_type':'initial'}),
+                            ('appointments', {'appointment_status':'cancelled'}), ('treatments', {'treatment_status':'planned'})]:
+            filters = dict(report_type=kind, patient_id=client.fixture['focus'], date_mode='custom',
+                           custom_from='2026-12-01', custom_to='2026-12-14', **extra)
+            target = 'reports?' + urlencode(filters)
+            pages[target] = pages['reports']
+            report_cases[target] = filters
     browser = os.environ.get('DENTA_WORKSPACE_BROWSER') == '1'
     screens = []
     for language, direction in [('en', 'ltr'), ('ar', 'rtl')]:
@@ -108,6 +122,13 @@ def workspace(work, env):
             heading = re.search(r'<h1\b[^>]*>([^<]*)', html)
             assert heading and heading[1].strip() == titles[int(language == 'ar')], (page, language)
             assert 'ForeignSentinel' not in html, (page, language)
+            if check_actions and page.startswith('reports'):
+                match = re.search(r'id="reports-ui-config">([^<]+)</script>', html)
+                assert match and 'data-report-print' in html, (page, language)
+                applied = json.loads(match[1])['filters']
+                assert ('id="patientFilter"' in html) == (page != 'reports')
+                for name, value in report_cases.get(page, {'report_type': 'overview'}).items():
+                    assert str(applied[name]) == str(value), (page, language, name)
             if exercise and os.environ.get('DENTA_WORKSPACE_REFLOW') == '1':
                 screens.append([language, page, html])
             if exercise and page == 'inventory' and (browser or os.environ.get('DENTA_STOCK_BROWSER') == '1'):

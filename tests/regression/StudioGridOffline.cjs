@@ -12,14 +12,14 @@ async function check(browser, lang, width) {
     const trace = await page.context().newCDPSession(page);
     await trace.send('Performance.enable');
     const layouts = async () => (await trace.send('Performance.getMetrics')).metrics.find(x=>x.name==='LayoutCount').value;
-    const row = '<tr><td><span>'+full+'</span></td><td><strong>50</strong></td><td>OK</td>' +
+    const row = '<tr><td><time>'+full+'</time></td><td><strong>50</strong></td><td>OK</td>' +
         '<td><a href="#next">25</a></td><td><input size="3"></td><td><button>Open</button></td></tr>';
     const frame = () => page.evaluate(() => new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
     await page.setContent('<!doctype html><html lang="'+lang+'" dir="'+(ar?'rtl':'ltr')+'"><body class="studio"><main id="main">' +
         '<table class="studio-grid" aria-label="Records" data-grid-widths="26,12,12,10,20,20"><thead><tr><th>'+name+'</th>'+
         '<th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody>'+row.repeat(100)+
         '<tr hidden><td>Later</td></tr><tr><td colspan="6">Tail</td></tr></tbody></table></main></body></html>');
-    for (const name of ['studio','studio-workspace']) await page.addStyleTag({path:'public/assets/css/'+name+'.css'});
+    for (const name of ['studio','studio-theme','studio-workspace','studio-scale','studio-controls']) await page.addStyleTag({path:'public/assets/css/'+name+'.css'});
     await frame();
     const before = await layouts();
     await page.addScriptTag({path:'public/assets/js/studio-grid.js'});
