@@ -1,2 +1,39 @@
-﻿/* Native controls preserve clinician input; no medical interpretation is performed. */
-(()=>{'use strict';const form=document.getElementById('examination-form');if(!form)return;const patient=document.getElementById('patientSelect'),details=document.getElementById('healthUpdateDetailsWrap'),notes=document.getElementById('health_update_details');const toggles=[...form.querySelectorAll('.health-update-toggle')];function detailState(){const enabled=toggles.some(e=>!e.disabled&&e.checked);details.hidden=!enabled;notes.disabled=!enabled;}let previousPatient=patient?.value;function patientState(){if(previousPatient!==patient?.value&&notes.disabled)notes.value='';previousPatient=patient?.value;const gender=(patient?.selectedOptions[0]?.dataset.gender||'').toLowerCase(),show=gender===''||gender==='female';form.querySelectorAll('[data-pregnancy-only]').forEach(item=>{item.hidden=!show;item.querySelectorAll('input').forEach(input=>{input.disabled=!show;if(!show&&input.type==='checkbox')input.checked=false;});});detailState();}toggles.forEach(input=>input.addEventListener('change',detailState));patient?.addEventListener('change',patientState);patientState();})();
+(() => {
+    'use strict';
+    const form = document.getElementById('examination-form');
+    if (!form) return;
+
+    const patient = document.getElementById('patientSelect');
+    const details = document.getElementById('healthUpdateDetailsWrap');
+    const notes = document.getElementById('health_update_details');
+    const toggles = [...form.querySelectorAll('.health-update-toggle')];
+    let previousPatient = patient?.value;
+
+    function detailState() {
+        const enabled = toggles.some(input => !input.disabled && input.checked);
+        details.hidden = !enabled;
+        notes.disabled = !enabled;
+    }
+
+    function patientState() {
+        // The picker temporarily clears its selection while searching.
+        if (patient?.value) {
+            if (previousPatient && previousPatient !== patient.value) notes.value = '';
+            previousPatient = patient.value;
+        }
+        const gender = (patient?.selectedOptions[0]?.dataset.gender || '').toLowerCase();
+        const show = gender === '' || gender === 'female';
+        form.querySelectorAll('[data-pregnancy-only]').forEach(item => {
+            item.hidden = !show;
+            item.querySelectorAll('input').forEach(input => {
+                input.disabled = !show;
+                if (!show && input.type === 'checkbox') input.checked = false;
+            });
+        });
+        detailState();
+    }
+
+    toggles.forEach(input => input.addEventListener('change', detailState));
+    patient?.addEventListener('change', patientState);
+    patientState();
+})();

@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
             const page = await browser.newPage();
             await page.setContent(`<html lang="${lang}" dir="${lang === 'ar' ? 'rtl' : 'ltr'}">
                 <form id="examination-form">
-                <select id="patientSelect"><option value="1" data-gender="male">1</option></select>
+                <select id="patientSelect"><option value="1" data-gender="male">1</option><option value="2" data-gender="female">2</option></select>
                 <div data-pregnancy-only><input type="hidden" name="health_update_pregnancy" value="0">
                 <input type="checkbox" class="health-update-toggle" name="health_update_pregnancy" checked></div>
                 <input type="checkbox" class="health-update-toggle" id="other">
@@ -25,6 +25,15 @@ const assert = require('node:assert/strict');
             assert.deepEqual(await fields(), {});
             await page.check('#other');
             assert.deepEqual(await fields(), {health_update_details: text + ' 2'});
+            await page.selectOption('#patientSelect', '2');
+            assert.equal(await page.inputValue('textarea'), '');
+            await page.check('[data-pregnancy-only] input[type=checkbox]');
+            await page.uncheck('#other');
+            await page.fill('textarea', text);
+            await page.selectOption('#patientSelect', '1');
+            assert.deepEqual(await fields(), {});
+            await page.check('#other');
+            assert.deepEqual(await fields(), {health_update_details: ''});
             await page.close();
         }
         console.log('Examination details EN/AR passed');
