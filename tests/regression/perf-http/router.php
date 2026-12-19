@@ -3,6 +3,7 @@ $started = hrtime(true);
 $dir = getenv('DENTA_LIVE');
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $clinical = getenv('PERF_WORKLOAD') === 'administrator' && getenv('CLINICAL_HTTP') === '1';
+$workspace = getenv('PERF_WORKLOAD') === 'administrator' && getenv('WORKSPACE_PAGES');
 if (PHP_SAPI !== 'cli-server' || !$dir || $_SERVER['REMOTE_ADDR'] !== '127.0.0.1'
     || $_SERVER['HTTP_HOST'] !== '127.0.0.1:57591'
     || !getenv('PERF_KEY') || !hash_equals(getenv('PERF_KEY'), $_SERVER['HTTP_X_PERF'] ?? '')
@@ -12,6 +13,8 @@ if (PHP_SAPI !== 'cli-server' || !$dir || $_SERVER['REMOTE_ADDR'] !== '127.0.0.1
         default => false,
     } : match ($_SERVER['REQUEST_METHOD']) {
         'GET' => in_array($path, ['/auth/login', '/providers', '/snapshot'], true)
+            || ($workspace && in_array($path, array_map(static fn ($page) => '/' . $page,
+                explode(' ', getenv('WORKSPACE_PAGES') . ' language/switch/en language/switch/ar')), true))
             || preg_match('#^/patient/[1-9][0-9]*$#D', $path),
         'POST' => in_array($path, ['/auth/login', '/providers/data', '/fixture'], true),
         default => false,
@@ -40,7 +43,7 @@ class PerfBoot extends \CodeIgniter\Boot
     protected static function initializeCodeIgniter(): \CodeIgniter\CodeIgniter
     {
         verifyProviderCopy();
-        global $dir, $path, $started, $clinical;
+        global $dir, $path, $started, $clinical, $workspace;
         if ((int)file_get_contents($dir.'/m.pid') !== (int)getenv('PERF_PID')
             || !is_dir('/proc/'.getenv('PERF_PID'))
             || realpath(config('Session')->savePath) !== $dir.'/runtime/session') {
@@ -49,6 +52,17 @@ class PerfBoot extends \CodeIgniter\Boot
         if (in_array($path, ['/fixture','/snapshot'], true)) {
             require __DIR__.'/fixture.php';
             exit;
+        }
+        if ($workspace && $path === '/dashboard') {
+            \CodeIgniter\Events\Events::on('post_system', static function () use ($dir) {
+                $staff = new \App\Services\WhatsAppStaffSession(new \App\Libraries\IonAuth(), session(),
+                    new \App\Models\ClinicUserModel(), new \App\Services\PermissionService());
+                $clinic = (int) session('active_clinic_id');
+                $verified = $staff->confirm($clinic)();
+                file_put_contents($dir.'/staff-check', json_encode([
+                    ($verified['verified'] ?? false) && $verified['actor'] === (int) session('user_id'),
+                    $staff->confirm($clinic + 1)() === null]));
+            });
         }
         if ($clinical) {
             if (config('MediaDerivatives')->enabled) {

@@ -506,13 +506,14 @@ $patientModel = new class($spy) extends \App\Models\PatientModel {
     public function __construct(private SpyCounter $spy) {}
     public function getPatientStatsByClinic($clinicId) { $this->spy->forbiddenCalls++; $this->spy->called[] = 'getPatientStatsByClinic'; return []; }
     public function select($select = '*', ?bool $escape = null) {
-        if ($select !== 'id, patient_id, first_name, last_name') throw new RuntimeException('Unexpected patient fields');
+        $this->spy->called[] = ['select', $select];
         return $this;
     }
     public function where($key = null, $value = null, ?bool $escape = null) { return $this; }
     public function orderBy(string $orderBy, string $direction = '', ?bool $escape = null) { return $this; }
     public function limit(?int $value = null, int $offset = 0) { return $this; }
     public function findAll(?int $limit = null, int $offset = 0) {
+        $this->spy->called[] = ['findAll', $limit, $offset];
         if (empty($GLOBALS['seePatients'])) $this->spy->forbiddenCalls++;
         return [['id' => 11, 'first_name' => 'A', 'last_name' => 'B', 'patient_id' => 'P-11']]; }
 };
@@ -574,7 +575,7 @@ PHP;
 
         $res = $this->runCliScript($cli);
         $this->assertSame('dashboard/index', $res['view']);
-        $this->assertSame(0, $res['forbiddenCalls'], 'Unused Dashboard::index hydration called: ' . implode(', ', $res['called']));
+        $this->assertSame(0, $res['forbiddenCalls'], 'Unused Dashboard::index hydration called: ' . json_encode($res['called']));
         $this->assertNotContains('stats', $res['keys']);
         $this->assertNotContains('recent_examinations', $res['keys']);
         $this->assertNotContains('monthly_revenue', $res['keys']);
@@ -583,6 +584,7 @@ PHP;
         $this->assertContains('appointment_recovery_queue', $res['keys']);
         $this->assertContains('accepted_treatment_queue', $res['keys']);
         $this->assertSame([], $res['hidden']);
+        $this->assertSame([['select', 'id, patient_id, first_name, last_name'], ['findAll', 4, 0]], $res['called']);
         $this->assertSame(1, $res['recentPatientsCount']);
     }
 

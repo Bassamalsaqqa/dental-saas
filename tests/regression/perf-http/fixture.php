@@ -71,6 +71,12 @@ if ($path === '/fixture') {
         'last_name'=>'Operator','active'=>1,'created_on'=>time()]);
     $role = $insert('roles', ['name'=>'perf_operator','slug'=>'perf_operator','clinic_id'=>$clinic,
         'is_active'=>1,'is_system'=>0,'created_by'=>$actor]);
+    if (!empty($workspace)) {
+        $extra = $db->table('permissions')
+            ->whereIn('module', ['dashboard','patients','appointments','examinations','treatments','prescriptions','settings','reports'])
+            ->whereIn('action', ['view','create','calendar'])->get()->getResultArray();
+        $permissions = array_unique(array_merge($permissions, array_column($extra, 'id')));
+    }
     foreach ($permissions as $permission) {
         $insert('role_permissions', ['role_id'=>$role,'permission_id'=>$permission,'granted'=>1]);
     }

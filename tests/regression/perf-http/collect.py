@@ -36,7 +36,9 @@ def summarize(rows):
 
 
 def navigation(path, form, status, locations):
-    if path == '/auth/login' and form:
+    if path in ('/language/switch/en', '/language/switch/ar') and form is None:
+        assert status in (302,303) and locations in (['/settings'],[origin+'/settings'])
+    elif path == '/auth/login' and form:
         assert status in (302,303) and locations in (['/dashboard'],[origin+'/dashboard'])
     else:
         assert not locations

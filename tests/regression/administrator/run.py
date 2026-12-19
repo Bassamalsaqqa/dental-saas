@@ -1,6 +1,7 @@
 """MARIADB_BASE=/path/to/private/usr python3 -B tests/regression/administrator/run.py"""
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -11,10 +12,62 @@ here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent/'perf-http'))
 import isolate
 
+
+def workspace(work, env):
+    import collect
+    pages = {
+        'dashboard': ('Clinic work', 'عمل العيادة'),
+        'appointments': ('Your appointment desk', 'مواعيد العيادة'),
+        'patients': ('Patient Registry', 'سجل المرضى'),
+        'examinations': ('Examination Management', 'إدارة الفحوصات'),
+        'treatments': ('Treatment Management', 'إدارة العلاجات'),
+        'prescriptions': ('Prescription Management', 'إدارة الوصفات'),
+        'finance': ('Money &amp; billing', 'المالية والفواتير'),
+        'inventory': ('Inventory', 'المخزون'),
+        'providers': ('Suppliers &amp; providers', 'الموردون ومقدمو الخدمة'),
+        'reports': ('Reports', 'التقارير'),
+        'settings': ('Settings', 'الإعدادات'),
+        'settings?tab=communications&subtab=whatsapp': ('Settings', 'الإعدادات'),
+        'settings?tab=hours': ('Settings', 'الإعدادات'),
+        'settings/channels': ('Settings', 'الإعدادات'),
+        'patient/create': ('Register New Patient', 'تسجيل مريض جديد'),
+        'appointment/create': ('New Appointment', 'موعد جديد'),
+        'appointment/calendar': ('Appointment Calendar', 'تقويم المواعيد'),
+        'examination/create': ('New Examination', 'فحص جديد'),
+        'treatment/create': ('Create New Treatment', 'إنشاء علاج جديد'),
+        'prescription/create': ('New Prescription', 'وصفة جديدة'),
+        'odontogram': ('Dental charts', 'مخططات الأسنان'),
+    }
+    env['WORKSPACE_PAGES'] = ' '.join(page for page in pages if '?' not in page)
+    isolate.web(env)
+    isolate.identity(isolate.web_port)
+    client = collect.Client(work, env)
+    client.setup()
+    for language, direction in [('en', 'ltr'), ('ar', 'rtl')]:
+        client.request('/language/switch/' + language)
+        for page, titles in pages.items():
+            stats, html = client.request('/' + page)
+            assert stats['status'] == 200 and stats['errors'] == 0, (page, language, stats)
+            assert f'<html lang="{language}" dir="{direction}">' in html and '<main' in html, (page, language)
+            heading = re.search(r'<h1\b[^>]*>([^<]*)', html)
+            assert heading and heading[1].strip() == titles[int(language == 'ar')], (page, language)
+            assert 'ForeignSentinel' not in html, (page, language)
+            if page.startswith('settings'):
+                tab = {'settings': 'clinic', 'settings/channels': 'communications&subtab=channels'}.get(page, page.partition('tab=')[2])
+                assert re.search(r'settings[?]tab=' + re.escape(tab) + r'"\s+aria-current="page"', html), page
+                assert ('data-wa-attempt' in html) == page.endswith('whatsapp'), page
+            if page == 'dashboard':
+                evidence = work/'staff-check'
+                assert json.loads(evidence.read_text()) == [True, True]
+                evidence.unlink()
+        assert json.loads(client.request('/snapshot')[1]) == client.fixture
+        print(language, len(pages), 'signed-in pages and staff selection passed')
+
+
 traces = {'--trace-role': 'assign admin role disabled', '--trace-grant': 'assign grant'}
 trace = traces.get(sys.argv[1]) if len(sys.argv) == 2 else None
-if not trace and sys.argv[1:] not in ([], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--clinical-files'], ['--clinical-browser']):
-    raise SystemExit('Usage: run.py [--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
+if not trace and sys.argv[1:] not in ([], ['--workspace'], ['--workflows'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--workspace|--workflows|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
@@ -41,10 +94,19 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                '--fail-on-skipped', '--no-coverage', '--no-logging', '--do-not-cache-result',
                '--filter', 'testProfileDesignation|testAdministrator(Contention|TransactionBoundary|AuditRollback)|testControlPlaneAdministrator(Handoff|Restore|DisabledRestore)',
                'tests/unit/P0MembershipMutationReviewTest.php']
-    if trace:
+    if sys.argv[1:] == ['--workspace']:
+        workspace(work, env)
+    elif trace:
         env['ADMIN_WAIT_TRACE'] = '1'
         command[command.index('--filter') + 1] = f'/::testAdministratorContention with data set "{trace}"$/'
         command.insert(2, '--fail-on-empty-test-suite')
+    elif sys.argv[1:] == ['--workflows']:
+        suites = ('ClinicalHandoffWorkflowHttp', 'ClinicalProcedureLifecycleService',
+                  'ClinicalDocumentationQueueService', 'AcceptedTreatmentQueueService',
+                  'AppointmentCheckoutService', 'AppointmentReschedulabilityPolicy', 'InventoryMovementLedger', 'ReportPaging')
+        command = command[:command.index('--filter')] + [
+            '--fail-on-empty-test-suite', *(f'tests/unit/{name}Test.php' for name in suites)]
+        command[1] = 'scripts/safe_test_runner.php'
     elif sys.argv[1:] == ['--registration']:
         # The audit fault case installs a trigger. Select only the DML scenarios.
         command[1] = 'scripts/safe_test_runner.php'
@@ -98,18 +160,19 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         command = command[:command.index('--filter')] + ['tests/unit/ClinicalFileAuthorizationTest.php']
         if sys.argv[1] == '--clinical-browser':
             env.update(CLINICAL_BROWSER='1', NODE_PATH=os.environ['NODE_PATH'], CHROMIUM=os.environ['CHROMIUM'])
-    # Keep descendants inside the run's own process group, including on a PHPUnit timeout.
-    with subprocess.Popen(command, cwd=isolate.repo, env=env, start_new_session=True) as suite:
-        try:
-            assert suite.wait(timeout=240) == 0
-        finally:
+    if sys.argv[1:] != ['--workspace']:
+        # Keep descendants inside the run's own process group, including on a PHPUnit timeout.
+        with subprocess.Popen(command, cwd=isolate.repo, env=env, start_new_session=True) as suite:
             try:
-                os.killpg(suite.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            else:
-                suite.wait(timeout=5)
-                raise RuntimeError('Administrator worker group did not exit cleanly')
+                assert suite.wait(timeout=240) == 0
+            finally:
+                try:
+                    os.killpg(suite.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                else:
+                    suite.wait(timeout=5)
+                    raise RuntimeError('Administrator worker group did not exit cleanly')
     isolate.identity(isolate.db_port)
     isolate.checkpoint()
 assert not work.exists() and not isolate.listeners(3307) and not isolate.listeners(57591)
