@@ -92,6 +92,54 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
         Time::setTestNow('2030-01-07 10:00:00', 'UTC'); // 12:00:00 Asia/Hebron
     }
 
+    public function testIntakeSurvivesSlotConflictAndBooksOnceOnRetry(): void
+    {
+        $this->db->table('plans')->where('id', $this->plan)->update(['limits_json' => '{"patients_active_max":10}']);
+        $grant = $this->db->table('permissions')->where(['module' => 'patients', 'action' => 'create'])->get()->getRow('id');
+        self::assertGreaterThan(0, (int) $grant);
+        $this->db->table('role_permissions')->insert(['role_id' => $this->role, 'permission_id' => $grant, 'granted' => 1]);
+        $post = function (string $path, array $fields, int $status = 200): array {
+            $hash = service('security')->getHash();
+            $config = config('Security');
+            $response = $this->withSession(session()->get())->withHeaders([
+                'X-Requested-With' => 'XMLHttpRequest', 'Cookie' => $config->cookieName . '=' . $hash,
+                'X-CSRF-TOKEN' => $hash,
+            ])->post($path, $fields + [$config->tokenName => $hash]);
+            $response->assertStatus($status);
+            return json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        };
+        $email = $this->prefix . '@example.test';
+        $intake = $post('/patient/store', [
+            'first_name' => 'Synthetic', 'last_name' => 'Intake', 'email' => $email,
+            'phone' => '0598123456', 'date_of_birth' => '1988-10-20', 'gender' => 'female',
+        ]);
+        self::assertTrue($intake['success']);
+        $patient = (int) $intake['patient_id'];
+        self::assertGreaterThan(0, $patient);
+        $slot = $this->payload();
+        $other = $post('/appointment/store', $slot);
+        self::assertTrue($other['success']);
+        $original = fn() => $this->db->table('appointments')->where([
+            'clinic_id' => $this->clinic, 'id' => $other['id'], 'patient_id' => $this->patient,
+        ])->get()->getRowArray();
+        $before = $original();
+        self::assertNotNull($before);
+        $slot['patient_id'] = $patient;
+        $conflict = $post('/appointment/store', $slot, 422);
+        self::assertFalse($conflict['success']);
+        self::assertSame('SLOT_UNAVAILABLE', $conflict['code']);
+        $visits = fn() => $this->db->table('appointments')->where(['clinic_id' => $this->clinic, 'patient_id' => $patient]);
+        self::assertSame(0, $visits()->countAllResults());
+        $slot['appointment_time'] = '10:30';
+        $saved = $post('/appointment/store', $slot);
+        self::assertTrue($saved['success']);
+        self::assertSame($before, $original());
+        self::assertSame(1, $visits()->countAllResults());
+        self::assertSame((int) $saved['id'], (int) $visits()->where('appointment_time', '10:30:00')->get()->getRow('id'));
+        $patients = $this->db->table('patients')->where(['clinic_id' => $this->clinic, 'email' => $email]);
+        self::assertSame([$patient], array_map('intval', array_column($patients->get()->getResultArray(), 'id')));
+    }
+
     private function makeFaultConnection(): FaultInjectedPostCommitConnection
     {
         $conn = new FaultInjectedPostCommitConnection(config('Database')->tests);
