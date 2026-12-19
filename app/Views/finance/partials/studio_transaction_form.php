@@ -57,6 +57,18 @@ $expenseLinked=$historical||($expense&&$editing&&!empty($expense_has_settlement_
 <input type="hidden" name="parent_version" value="<?= esc($value('parent_version', \App\Services\FinanceSettlementRequestService::parentVersion($finance)), 'attr') ?>">
 <?php endif ?>
 <?php if($lockedInvoice): ?><p class="money-warning"><?= esc(lang('Finance.invoiceDocumentProtected')) ?></p><fieldset disabled class="finance-entry-locked"><?php endif; ?>
+<?php if (!$editing && !$expense && empty($studioInDialog)): ?>
+    <p class="money-context-note" data-payment-only <?= $type === 'payment' ? '' : 'hidden' ?>>
+        <?= esc(lang('Finance.otherMoneyReceivedHelp')) ?>
+        <?php if (!empty($canReceiveInvoicePayment)): ?>
+            <?php $statementUrl = base_url('finance/statements?' . http_build_query([
+                'kind' => 'patient',
+                'account' => preg_match('/^[1-9][0-9]*$/D', $patientId) ? $patientId : null,
+            ])); ?>
+            <a data-patient-statement href="<?= esc($statementUrl, 'attr') ?>"><?= esc(lang('Finance.receiveInvoicePayment')) ?></a>
+        <?php endif ?>
+    </p>
+<?php endif ?>
 <?php if($expense): ?>
 <?php if (!empty($stock_receipt)): ?>
 <input type="hidden" name="stock_receipt" value="<?= (int) $stock_receipt['id'] ?>">
@@ -106,6 +118,9 @@ $expenseLinked=$historical||($expense&&$editing&&!empty($expense_has_settlement_
 </aside></div>
 <?php endif; ?>
 <?php if($lockedInvoice): ?></fieldset><section class="form-section"><header><h2><?= esc(lang('Finance.internalNote')) ?></h2><p><?= esc(lang('Finance.internalNoteHelp')) ?></p></header><div class="form-field"><label for="invoiceInternalNote"><?= esc(lang('Finance.internalNote')) ?></label><textarea id="invoiceInternalNote" name="internal_note" rows="3" maxlength="5000"><?= esc(old('internal_note','')) ?></textarea></div></section><?php endif; ?>
-<?php if(empty($studioInDialog)): ?><footer class="finance-entry-footer"><a class="button secondary" data-form-cancel href="<?= esc($back,'attr') ?>"><?= esc(lang('Finance.cancel')) ?></a><button type="submit" class="button primary" data-entry-submit><?= esc(lang('Finance.'.($editing?'updateTransaction':($isSalary?'recordSalary':($expense?'recordBill':'createTransaction'))))) ?></button></footer><?php endif ?></form>
+<?php if(empty($studioInDialog)): ?><footer class="finance-entry-footer task-actions">
+<button type="submit" class="button primary" data-entry-submit><?= esc(lang('Finance.'.($editing?'updateTransaction':($isSalary?'recordSalary':($expense?'recordBill':'createTransaction'))))) ?></button>
+<a class="button secondary" data-form-cancel href="<?= esc($back,'attr') ?>"><?= esc(lang('Finance.cancel')) ?></a>
+</footer><?php endif ?></form>
 <dialog id="form-discard-dialog" class="help-dialog" aria-labelledby="discard-title"><header><div><h2 id="discard-title"><?= esc(lang('Studio.discardTitle')) ?></h2><p><?= esc(lang('Studio.discardHelp')) ?></p></div><button class="icon-button" type="button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>"><?= $studioIcon('close') ?></button></header><div class="discard-actions"><button class="button secondary" type="button" data-discard-stay><?= esc(lang('Studio.keepEditing')) ?></button><button class="button primary" type="button" data-discard-confirm><?= esc(lang('Studio.discardChanges')) ?></button></div></dialog>
 <script type="application/json" id="finance-entry-labels"><?= json_encode(['loading'=>lang('Studio.loadingList'),'failed'=>lang('Studio.searchFail'),'empty'=>lang('Studio.searchEmpty'),'staffPayee'=>lang('Finance.staffPayeeRequired'),'vendorPayee'=>lang('Finance.payeeVendorRequired'),'staffPayeePlaceholder'=>lang('Finance.staffPayeePlaceholder'),'vendorPayeePlaceholder'=>lang('Finance.payeeVendorPlaceholder'),'staffPayeeHelp'=>lang('Finance.staffPayeeHelp'),'settlementGuidance'=>lang('Finance.expenseSettlementGuidance'),'pendingMethodHelp'=>lang('Finance.expensePendingMethodHelp'),'paidMethodHelp'=>lang('Finance.expensePaidMethodHelp'),'partialMethodHelp'=>lang('Finance.expensePartialMethodHelp'),'salarySubmit'=>lang('Finance.recordSalary'),'expenseSubmit'=>lang('Finance.recordBill'),'salaryTitle'=>lang('Finance.recordSalary'),'expenseTitle'=>lang('Finance.recordBill')],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?></script></div>

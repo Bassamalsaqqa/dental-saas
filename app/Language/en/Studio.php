@@ -419,6 +419,8 @@ return [
     'recordCollection' => 'Record a receipt',
     'issueInvoice' => 'Prepare an invoice',
     'recordSpending' => 'Record an expense',
+    'startPatientInvoice' => 'Patient invoice',
+    'startClinicExpense' => 'Record clinic expense',
     'moneyStartTask' => 'Record a money event',
     'moneyContext' => 'Review a record before settling, refunding or correcting it.',
     'recordedSummary' => 'Recorded cash and open balances',

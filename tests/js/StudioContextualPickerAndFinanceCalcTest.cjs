@@ -413,6 +413,62 @@ class MockNode {
   assert.equal(direct.total.value, '120.00');
 }
 
+// The real picker clears its submitted value during a search, and silently restores it on Escape.
+for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'أمل', 'سلمى']]) {
+  const doc = new MockNode('document');
+  doc.documentElement = { dir };
+  doc.createElement = tag => new MockNode(tag);
+  doc.createElementNS = (_, tag) => doc.createElement(tag);
+  doc.getElementById = () => null;
+  const form = new MockNode('form', { 'data-finance-calc': '' });
+  const type = new MockNode('select', { name: 'transaction_type', value: 'payment' });
+  const patient = new MockNode('select', { id: 'patientSelect', name: 'patient_id', 'data-studio-patient-picker': '', value: '263' });
+  patient.form = form;
+  patient.options = [{ value: '', textContent: '' }, { value: '263', textContent: selected }, { value: '264', textContent: replacement }];
+  Object.defineProperty(patient, 'selectedOptions', { get: () => patient.options.filter(o => o.value === patient.value) });
+  const help = new MockNode('p', { 'data-payment-only': '' });
+  const link = new MockNode('a', { 'data-patient-statement': '' });
+  link.href = 'https://example.test/finance/statements?kind=patient&account=263';
+  help.append(link);
+  form.append(help, patient, type);
+  doc.append(form);
+  const timers = [];
+  const sandbox = {
+    document: doc, URL, queueMicrotask,
+    window: { addEventListener() {}, visualViewport: { width: 390, height: 760, addEventListener() {} } },
+    Event: class { constructor(type, opts = {}) { this.type = type; this.bubbles = !!opts.bubbles; } },
+    setTimeout: (fn, ms) => { if (!ms) timers.push(fn); },
+    clearTimeout() {},
+  };
+  for (const script of ['finance-calc.js', 'studio-patient-picker.js']) {
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'public/assets/js', script), 'utf8'), sandbox);
+  }
+  const check = (id) => {
+    while (timers.length) timers.shift()();
+    assert.equal(link.href, 'https://example.test/finance/statements?kind=patient' + (id ? '&account=' + id : ''), dir);
+  };
+  const [search, clear] = patient.parentElement.children;
+  check('263');
+  search.value = replacement;
+  search.fire('input');
+  assert.equal(patient.value, '');
+  check('');
+  search.fire('keydown', { key: 'Escape' });
+  assert.equal(patient.value, '263');
+  check('263');
+  patient.value = '264';
+  patient.fire('change');
+  check('264');
+  clear.fire('click');
+  check('');
+  type.value = 'invoice';
+  type.fire('change');
+  assert.equal(help.hidden, true);
+  type.value = 'payment';
+  type.fire('change');
+  assert.equal(help.hidden, false);
+}
+
 // 2. Regression test for studio-create-dialog autofocus + studio-patient-picker remote/local separation
 {
   const dialogSource = fs.readFileSync(path.join(root, 'public/assets/js/studio-create-dialog.js'), 'utf8');

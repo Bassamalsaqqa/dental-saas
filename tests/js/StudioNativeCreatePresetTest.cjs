@@ -16,6 +16,7 @@ class MockElement {
     this.listeners = {};
     this.attributes = {};
     this.hidden = false;
+    this.isConnected = true;
     this.open = false;
     this.classList = {
       classes: new Set(),
@@ -95,6 +96,7 @@ class MockElement {
     }
     return this.tagName.toLowerCase() === sel.toLowerCase();
   }
+  matches(sel) { return this._matches(sel); }
   closest(sel) {
     if (this._matches(sel)) return this;
     return this.parentElement?.closest(sel) || null;
@@ -214,22 +216,28 @@ function createHarness(serverCategory = '', transactionSource = null) {
   if (transactionSource !== null) {
     dialog.dataset.openOnLoad = 'true';
     dialog.dataset.reopenMode = 'transaction';
-    const template = new MockElement('template');
-    template.dataset.nativeTemplate = 'transaction';
-    template.content = {
-      cloneNode() {
-        const form = new MockElement('form');
-        const source = new MockElement('input', 'source_modal');
-        source.type = 'hidden';
-        source.value = transactionSource;
-        form.append(source);
-        form.elements = form.children;
-        form.elements.namedItem = name => form.children.find(field => field.name === name);
-        return form;
-      }
-    };
-    dialog.append(template);
   }
+  const template = new MockElement('template');
+  template.dataset.nativeTemplate = 'transaction';
+  template.content = {
+    cloneNode() {
+      const form = new MockElement('form');
+      form.dataset.financeCalc = '';
+      const source = new MockElement('input', 'source_modal');
+      source.type = 'hidden';
+      source.value = transactionSource ?? 'studio_finance_transaction';
+      const patient = new MockElement('select', 'patient_id');
+      patient.dataset.studioPatientPicker = '';
+      patient.id = 'patientSelect';
+      const type = new MockElement('select', 'transaction_type');
+      type.setAttribute('name', type.name);
+      form.append(source, patient, type);
+      form.elements = form.children;
+      form.elements.namedItem = name => form.children.find(field => field.name === name);
+      return form;
+    }
+  };
+  dialog.append(template);
 
   dialog.append(titleEl, dialogBody, discardSection, fullpageEl, submitEl, templateExpense);
   body.append(dialog);
@@ -276,6 +284,7 @@ function createHarness(serverCategory = '', transactionSource = null) {
   };
 
   vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../public/assets/js/finance-calc.js'), 'utf8'), context);
   const code = fs.readFileSync(path.join(__dirname, '../../public/assets/js/studio-native-create.js'), 'utf8');
   vm.runInContext(code, context);
 
@@ -400,6 +409,52 @@ for (const serverCategory of ['rent', '']) {
   }
   assert.equal(dialog.querySelector('form').elements.namedItem('expense_category').value, '');
   assert.equal(new URL(fullpageEl.href).searchParams.has('category'), false);
+}
+
+// Open full page follows the current selection and preset, including changes after opening.
+for (const [dir, label] of [['ltr', 'Other money received'], ['rtl', 'مبالغ مستلمة أخرى']]) {
+  const { document, dialog, fullpageEl } = createHarness();
+  dialog.dir = dir;
+  const trigger = new MockElement('a');
+  trigger.textContent = label;
+  trigger.href = 'https://example.test/finance/create?transaction_type=payment&return_to=finance';
+  const open = () => document.dispatchEvent({ type: 'click', target: { closest: () => trigger }, button: 0, preventDefault() {} });
+  open();
+  const form = dialog.querySelector('form');
+  const patient = form.elements.namedItem('patient_id');
+  const type = form.elements.namedItem('transaction_type');
+  const check = (id, transactionType) => {
+    const url = new URL(fullpageEl.href);
+    assert.equal(url.pathname, '/finance/create');
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      return_to: 'finance', ...(transactionType && { transaction_type: transactionType }), ...(id && { patient_id: id })
+    }, label);
+  };
+  assert.equal(type.value, 'payment');
+  check('', 'payment');
+  patient.value = '28';
+  patient.dispatchEvent({ type: 'change' });
+  check('28', 'payment');
+  for (const value of ['invoice', 'refund', 'adjustment', 'unsupported', 'payment']) {
+    type.value = value;
+    type.dispatchEvent({ type: 'change' });
+    check('28', value === 'unsupported' ? '' : value);
+  }
+  patient.value = '';
+  form.dispatchEvent({ type: 'input', target: { id: 'patientSelect-search', value: '42' } });
+  check('', 'payment');
+  for (const value of ['0', '-1', '1e3', '42&notes=private']) {
+    patient.value = value;
+    patient.dispatchEvent({ type: 'change' });
+    check('', 'payment');
+  }
+  patient.value = '42';
+  patient.dispatchEvent({ type: 'change' });
+  check('42', 'payment');
+  dialog.close();
+  dialog.dispatchEvent({ type: 'close' });
+  open();
+  check('', 'payment');
 }
 
 // An ordinary click on a recovery link must leave navigation to the browser.

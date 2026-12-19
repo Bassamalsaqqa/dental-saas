@@ -211,7 +211,7 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
             'tone' => 'bg-amber-600',
             'size' => 'wide',
             'body' => ($type === 'payment' ? '<p class="form-help">' . esc(lang('Finance.otherMoneyReceivedHelp')) . '</p>' : '') . $body,
-            'footer' => $footer($drawerId, lang('Finance.createTransaction'), $fullUrl('finance/create'), $financeFormId),
+            'footer' => $footer($drawerId, lang('Finance.createTransaction'), $fullUrl('finance/create?transaction_type=' . $type), $financeFormId),
         ]) ?>
     <?php endforeach; ?>
     <script defer src="<?= base_url('assets/js/context-provider-split.js') ?>?v=<?= esc(asset_version('assets/js/context-provider-split.js')) ?>"></script>

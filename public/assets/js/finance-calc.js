@@ -19,10 +19,37 @@
   };
   window.financeReceiptPreview = (amount, rate) => convert(amount, rate, true);
 
+  const bindPatientLink = (form) => {
+    const patient = form.querySelector('[data-studio-patient-picker]');
+    if (!patient) return;
+    const statement = form.querySelector('[data-patient-statement]');
+    const link = statement || form.closest('[data-native-create-dialog]')?.querySelector('[data-native-fullpage]');
+    if (!link) return;
+    const key = statement ? 'account' : 'patient_id';
+    const sync = () => {
+      if (!form.isConnected) return;
+      const url = new URL(link.href);
+      if (!patient.disabled && /^[1-9]\d*$/.test(patient.value)) url.searchParams.set(key, patient.value);
+      else url.searchParams.delete(key);
+      link.href = url.href;
+    };
+    patient.addEventListener('change', sync);
+    // A replacement search clears the select silently. Escape restores it and stops bubbling.
+    form.addEventListener('input', event => {
+      if (event.target.id === patient.id + '-search') sync();
+    });
+    form.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && event.target.id === patient.id + '-search') setTimeout(sync, 0);
+    }, true);
+    form.addEventListener('reset', () => setTimeout(sync, 0));
+    sync();
+  };
+
   const initForm = (target) => {
     const form = target?.matches?.('form') ? target : target?.closest?.('form');
     if (!form || form.dataset.financeCalcBound === '1') return;
     form.dataset.financeCalcBound = '1';
+    bindPatientLink(form);
 
     const field = (selector) => form.querySelector(selector);
     const amountInput = field('#amountOriginal, [name="amount_original"]');
@@ -195,6 +222,8 @@
       const isInvoice = transactionType === 'invoice';
       const invoiceHelp = field('[data-invoice-only]');
       if (invoiceHelp) invoiceHelp.hidden = !isInvoice;
+      const paymentHelp = field('[data-payment-only]');
+      if (paymentHelp) paymentHelp.hidden = transactionType !== 'payment';
       if (chargePicker) {
         chargePicker.classList.toggle('hidden', !isInvoice);
       }

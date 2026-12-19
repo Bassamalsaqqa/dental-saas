@@ -419,6 +419,8 @@ return [
     'recordCollection' => 'تسجيل مبلغ مستلم',
     'issueInvoice' => 'إعداد فاتورة',
     'recordSpending' => 'تسجيل مصروف',
+    'startPatientInvoice' => 'فاتورة مريض',
+    'startClinicExpense' => 'تسجيل مصروف للعيادة',
     'moneyStartTask' => 'تسجيل حركة مالية',
     'moneyContext' => 'راجع السجل قبل تسويته أو رد مبلغ منه أو تصحيحه.',
     'recordedSummary' => 'المبالغ المسجلة والأرصدة المفتوحة',

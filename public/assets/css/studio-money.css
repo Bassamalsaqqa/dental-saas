@@ -47,3 +47,23 @@
 .money-overview-period{margin-block:12px;gap:10px}.money-overview-period :is(input,button){min-block-size:44px}
 .money-more-actions summary{cursor:pointer;min-block-size:44px;display:flex;align-items:center;padding:9px 12px;border:1px solid var(--color-line);border-radius:8px}.money-more-actions>div{display:flex;flex-wrap:wrap;gap:8px;padding-block-start:8px}
 @media(max-width:650px){.money-overview .money-summary-panel dl>div:last-child{display:block}.money-overview .money-summary-panel dl>div:last-child dd{margin-block-start:8px}.money-overview-period{display:grid;grid-template-columns:1fr}.money-overview-period>button{grid-column:1/-1}}
+
+/* Give the first permitted money task the strongest emphasis. */
+.money-overview .money-action-bar,
+.money-overview .money-action-bar .money-task-panel,
+.money-overview .money-more-actions { min-inline-size: 0; max-inline-size: 100%; }
+.money-overview .money-action-bar .money-task-choice {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+    font-size: var(--studio-font-16, 16px);
+}
+.money-overview .money-task-choice ~ .money-task-choice,
+.money-overview .money-more-actions .money-task-choice {
+    background: var(--color-surface-tonal);
+    color: var(--color-ink);
+}
+.money-overview .money-action-bar .money-task-choice:hover {
+    background: var(--color-frame-hover);
+    color: var(--color-on-frame);
+}

@@ -7,8 +7,24 @@
 <?php if(session('error')): ?><p class="money-warning" role="alert"><?= esc(session('error')) ?></p><?php endif; ?>
 <?php
 $overviewStart = $overview_start ?? date('Y-m-01');
+$canReceive = $v4Can('finance', 'edit');
+$canRecord = $v4Can('finance', 'create');
 $overviewEnd = $overview_end ?? date('Y-m-d');
 ?>
+<div class="money-action-bar">
+<?php if ($canReceive || $canRecord): ?>
+<section class="money-task-panel"><h2><?= esc(lang('Studio.moneyStartTask')) ?></h2>
+    <?php if ($canReceive): ?><a class="money-task-choice" href="<?= base_url('finance/statements?kind=patient') ?>"><?= $studioIcon('wallet') ?><span><?= esc(lang('Finance.receiveInvoicePayment')) ?></span></a><?php endif ?>
+    <?php if ($canRecord): ?>
+        <?php foreach ([['finance/create?transaction_type=invoice', 'Studio.startPatientInvoice', 'document'], ['finance/expenses/create', 'Studio.startClinicExpense', 'receipt']] as [$url, $label, $icon]): ?><a href="<?= esc(workflow_context_url($url, 'finance'), 'attr') ?>" class="money-task-choice"><?= $studioIcon($icon) ?><span><?= esc(lang($label)) ?></span></a><?php endforeach ?>
+        <section class="money-more-actions"><h3 class="section-heading"><?= esc(lang('Finance.moreMoneyActions')) ?></h3><div>
+            <?php foreach ([['finance/create?transaction_type=payment', 'Finance.otherMoneyReceived'], ['finance/expenses/create?category=laboratory', 'Finance.recordLabBill'], ['finance/expenses/create?category=salaries', 'Finance.recordSalary']] as [$url, $label]): ?><a class="money-task-choice" href="<?= esc(workflow_context_url($url, 'finance'), 'attr') ?>"><?= esc(lang($label)) ?></a><?php endforeach ?>
+        </div></section>
+    <?php endif ?>
+</section>
+<?php endif ?>
+<section class="money-task-panel money-task-panel--secondary"><h2><?= esc(lang('Studio.partnerWorkspace')) ?></h2><a class="money-task-choice" href="<?= base_url('finance/payouts') ?>"><?= $studioIcon('people') ?><span><?= esc(lang('Studio.providerBalances')) ?></span></a></section>
+</div>
 <section class="money-summary-panel" aria-labelledby="money-overview-title">
     <header><h2 id="money-overview-title"><?= esc(lang('Finance.clinicOverview')) ?></h2><button class="button secondary money-stats-retry" type="button" hidden><?= esc(lang('Studio.retry')) ?></button></header>
     <form class="analysis-period money-overview-period" method="get" action="<?= base_url('finance') ?>">
@@ -29,18 +45,7 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
     <?php endforeach ?></dl>
     <p class="money-context-note"><?= esc(lang('Finance.overviewScopeHelp')) ?></p>
 </section>
-<div class="money-action-bar">
-<section class="money-task-panel"><h2><?= esc(lang('Studio.moneyStartTask')) ?></h2>
-    <?php if ($v4Can('finance', 'edit')): ?><a class="money-task-choice" href="<?= base_url('finance/statements?kind=patient') ?>"><?= $studioIcon('wallet') ?><span><?= esc(lang('Finance.receiveInvoicePayment')) ?></span></a><?php endif ?>
-    <?php if ($v4Can('finance', 'create')): ?>
-        <?php foreach ([['finance/create?transaction_type=invoice', 'Studio.issueInvoice', 'document'], ['finance/expenses/create', 'Finance.recordBill', 'receipt']] as [$url, $label, $icon]): ?><a href="<?= esc(workflow_context_url($url, 'finance'), 'attr') ?>" class="money-task-choice"><?= $studioIcon($icon) ?><span><?= esc(lang($label)) ?></span></a><?php endforeach ?>
-        <section class="money-more-actions"><h3 class="section-heading"><?= esc(lang('Finance.moreMoneyActions')) ?></h3><div>
-            <?php foreach ([['finance/create?transaction_type=payment', 'Finance.otherMoneyReceived'], ['finance/expenses/create?category=laboratory', 'Finance.recordLabBill'], ['finance/expenses/create?category=salaries', 'Finance.recordSalary']] as [$url, $label]): ?><a class="money-task-choice" href="<?= esc(workflow_context_url($url, 'finance'), 'attr') ?>"><?= esc(lang($label)) ?></a><?php endforeach ?>
-        </div></section>
-    <?php endif ?>
-</section>
-<section class="money-task-panel money-task-panel--secondary"><h2><?= esc(lang('Studio.partnerWorkspace')) ?></h2><a class="money-task-choice" href="<?= base_url('finance/payouts') ?>"><?= $studioIcon('people') ?><span><?= esc(lang('Studio.providerBalances')) ?></span></a></section>
-</div><div class="money-overview-ledger"><?= view('components/studio_money_table',['moneyMode'=>$moneyMode]) ?></div>
+<div class="money-overview-ledger"><?= view('components/studio_money_table',['moneyMode'=>$moneyMode]) ?></div>
 <?= view('components/studio_money_drawer',['moneyMode'=>$moneyMode]) ?><?= view('components/studio_money_config',['moneyMode'=>$moneyMode]) ?></div>
 <?= view('finance/partials/studio_create_dialog',$this->getData()) ?>
 <?= $this->endSection() ?>
