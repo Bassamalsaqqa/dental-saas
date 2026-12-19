@@ -82,6 +82,7 @@ class TreatmentContracts extends BaseController
         $data = [
             'title' => 'Create Treatment Contract',
             'mode' => 'create',
+            'createError' => session()->getFlashdata('contract_create_' . $clinicId . '_' . (int) $patientId),
             'contract' => null,
             'patient' => $patient,
             'examination_id' => $exam['id'] ?? null,
@@ -224,7 +225,8 @@ class TreatmentContracts extends BaseController
             ]);
             $path = 'contracts/create/' . (int) $patientId;
             return redirect()->to(base_url($path . ($query ? '?' . http_build_query($query) : '')))
-                ->with('error', lang('DoctorScheduleSettings.clinicalFailure'));
+                ->with('contract_create_' . $clinicId . '_' . (int) $patientId, $error instanceof \App\Services\PatientWriteUnconfirmed
+                    ? lang('Studio.cbCreateUnconfirmed') : lang('DoctorScheduleSettings.clinicalFailure'));
         }
 
         return $this->redirectAfterWorkflow($returnTo, readPostedReturnTo: false)

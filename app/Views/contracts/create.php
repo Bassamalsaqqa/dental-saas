@@ -60,6 +60,7 @@ $hasContractTerms = !empty($contract['terms_conditions'] ?? '')
 <?= $cb('Draft') ?>
 </span>
 </div>
+<?php if (!empty($createError)): ?><p class="form-notice form-notice--error" role="alert"><?= esc($createError) ?></p><?php endif; ?>
 <form class="studio-form contract-build" id="contractForm" action="<?= $actionUrl ?>" method="post">
 <?= csrf_field() ?>
 <?php if ($mode === 'edit'): ?>

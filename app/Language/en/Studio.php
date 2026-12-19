@@ -58,6 +58,7 @@ return [
     'historyRecordedScope' => 'This preview shows only the recorded findings. Unmarked or unrecorded teeth are not confirmed healthy. Healthy findings, where explicitly recorded, are identified below.',
     'historyRecordedHealthyTeeth' => 'Explicitly recorded healthy teeth',
 
+    'cbCreateUnconfirmed' => 'We could not confirm the save. Check this patient’s contracts before creating another draft.',
     'cbDraftConflict' => 'This draft changed, or its item submission was incomplete. No changes were saved. Reopen the draft and review every plan item before saving.',
 'today'=>'Today', 'overview'=>'Clinic overview', 'clinicWork'=>'Clinic work', 'subtitle'=>'Your day, with a clear next step.',
 'workspace'=>'Workspace','clinical'=>'Patient care','manage'=>'Management','search'=>'Find a patient',
