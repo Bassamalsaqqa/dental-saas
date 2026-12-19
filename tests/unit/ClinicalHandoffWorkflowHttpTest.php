@@ -369,9 +369,27 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $createGetRes = $this->withSession(session()->get())->get('examination/create?patient_id=' . $this->patient . '&appointment_id=' . $aptId . '&return_to=dashboard');
         $createGetRes->assertStatus(200);
         $createBody = (string) $createGetRes->response()->getBody();
-        self::assertMatchesRegularExpression('/<option[^>]+value="' . $this->patient . '"[^>]*selected/', $createBody);
-        self::assertStringContainsString('name="appointment_id" value="' . $aptId . '"', $createBody);
-        self::assertStringContainsString('name="return_to" value="dashboard"', $createBody);
+        $doc = new \DOMDocument();
+        self::assertTrue($doc->loadHTML($createBody, LIBXML_NOERROR | LIBXML_NONET));
+        $fields = new \DOMXPath($doc);
+        $scope = '//form[@id="examination-form"]';
+        // A linked visit has one fixed patient. A selected option in another picker proves nothing.
+        $patientControl = $scope . '//*[@name="patient_id"]';
+        self::assertCount(1, $fields->query($patientControl));
+        self::assertSame((string) $this->patient, $fields->evaluate(
+            'string(' . $patientControl . '[self::input and @type="hidden"]/@value)'
+        ));
+        $code = $this->db->table('patients')->select('patient_id')
+            ->where(['clinic_id' => $this->clinic, 'id' => $this->patient])->get()->getRow('patient_id');
+        self::assertNotEmpty($code);
+        self::assertSame($code, $fields->evaluate(
+            'string(' . $patientControl . '/following-sibling::bdi[@dir="ltr"])'
+        ));
+        foreach (['appointment_id' => (string) $aptId, 'return_to' => 'dashboard'] as $key => $expected) {
+            self::assertSame($expected, $fields->evaluate(
+                'string(' . $scope . '//input[@type="hidden" and @name="' . $key . '"]/@value)'
+            ));
+        }
 
         // 3. Invalid examination submission: missing chief complaint
         $invalidRes = $this->postWithCsrf('examination/store', [
