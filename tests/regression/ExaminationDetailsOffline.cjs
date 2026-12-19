@@ -40,7 +40,7 @@ const assert = require('node:assert/strict');
                 <option value=""></option></select>
                 <div data-pregnancy-only><input type="hidden" name="pregnancy" value="0">
                 <input type="checkbox" class="health-update-toggle" name="pregnancy" value="1"></div>
-                <div id="healthUpdateDetailsWrap"><textarea id="health_update_details" name="details"></textarea></div></form>`}));
+                <div id="healthUpdateDetailsWrap"><textarea id="health_update_details" name="details"></textarea></div><button type="reset">Reset</button></form>`}));
             await page.goto('http://127.0.0.1:57526/');
             await page.route('**/patients?*', route => route.fulfill({json: {results: [
                 {id: 1, text: 'First', gender: 'female'}, {id: 2, text: 'Second', gender: 'female'},
@@ -72,7 +72,8 @@ const assert = require('node:assert/strict');
             await choose('First');
             await page.check('[type=checkbox]');
             await page.fill('textarea', text + ' discarded');
-            await page.locator('form').evaluate(form => form.reset());
+            await page.getByRole('button', {name:'Reset'}).click();
+            await page.locator('textarea').waitFor({state:'hidden'});
             assert.equal(await page.isVisible('textarea'), false);
             await page.check('[type=checkbox]');
             await page.fill('textarea', text);

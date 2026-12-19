@@ -128,7 +128,7 @@
 
                                 </div>
                                 <aside class="patient-details-sidebar">
-                                    <?php if ($hasStructuredMedicalAlerts || $patient['medical_history'] || $patient['allergies'] || $patient['notes']): ?>
+                                    <?php if ($hasStructuredMedicalAlerts || ($patient['medical_history'] ?? '') !== '' || ($patient['allergies'] ?? '') !== '' || $patient['notes']): ?>
                                         <section class="patient-compact-card patient-compact-card-alerts">
                                             <div class="patient-compact-header">
                                                 <div>
@@ -146,8 +146,7 @@
                                                             <h4><?= esc(lang('UI.patientCurrentMedicalAlerts')) ?></h4>
                                                         </div>
                                                         <div class="patient-alert-grid">
-                                                            <?php foreach ($medicalAlerts as $medicalAlertRow): ?>
-                                                                <?php if (empty($medicalAlertRow['enabled'])) continue; ?>
+                                                            <?php foreach ($activeMedicalAlerts as $medicalAlertRow): ?>
                                                                 <article class="patient-alert-tile">
                                                                     <div class="patient-alert-topline">
                                                                         <span class="patient-alert-title">
@@ -156,7 +155,7 @@
                                                                         </span>
                                                                         <span class="patient-alert-flag"><?= esc(lang('UI.patientYes')) ?></span>
                                                                     </div>
-                                                                    <?php if (!empty($medicalAlertRow['details'])): ?>
+                                                                    <?php if (($medicalAlertRow['details'] ?? '') !== ''): ?>
                                                                         <p class="patient-alert-copy"><?= nl2br(esc($medicalAlertRow['details'])) ?></p>
                                                                     <?php endif; ?>
                                                                 </article>
@@ -164,7 +163,7 @@
                                                         </div>
                                                     </section>
                                                 <?php endif; ?>
-                                                <?php if ($patient['medical_history']): ?>
+                                                <?php if (($patient['medical_history'] ?? '') !== ''): ?>
                                                     <section class="patient-medical-section">
                                                         <div class="patient-facts-heading">
                                                             <h4><?= esc(lang('UI.patientLegacyMedicalHistory')) ?></h4>
@@ -174,7 +173,7 @@
                                                         </div>
                                                     </section>
                                                 <?php endif; ?>
-                                                <?php if ($patient['allergies']): ?>
+                                                <?php if (($patient['allergies'] ?? '') !== ''): ?>
                                                     <section class="patient-medical-section">
                                                         <div class="patient-facts-heading">
                                                             <h4><?= esc(lang('UI.patientLegacyAllergies')) ?></h4>

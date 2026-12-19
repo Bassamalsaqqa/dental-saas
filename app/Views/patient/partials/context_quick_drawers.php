@@ -51,8 +51,9 @@ $formWrap = static function (string $formId, string $action, string $body, ?stri
     return (string) ob_get_clean();
 };
 $treatingDoctors = $treatingDoctors ?? [];
+$clinicalSummary = null;
 $clinicalBody = static function (string $formId, string $kind, array $fields, bool $hasDraft, array $doctorData = [])
-    use ($patient, $treatingDoctors, $formWrap, $returnTo): string {
+    use ($patient, $treatingDoctors, $formWrap, $returnTo, &$clinicalSummary): string {
     $doctor = view('components/treating_doctor', $doctorData + [
         'doctors' => $treatingDoctors, 'visit' => null, 'existing' => null, 'prefix' => $kind . '_',
         'setupPatient' => $patient, 'reviewDoctorDraft' => !$treatingDoctors && $hasDraft,
@@ -60,7 +61,8 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
     if (!$treatingDoctors && !$hasDraft) return $doctor;
     $body = view($kind . '/partials/form_fields', $fields + ['reviewDoctorDraft' => !$treatingDoctors]);
     if (!$treatingDoctors) return $doctor . '<fieldset disabled>' . $body . '</fieldset>';
-    return $formWrap($formId, base_url($kind . '/store'), $doctor . $body, $returnTo);
+    $clinicalSummary ??= view('components/clinical_alerts', ['alertPatientId' => $patient['id'], 'alertPicker' => false]);
+    return $formWrap($formId, base_url($kind . '/store'), $doctor . $clinicalSummary . $body, $returnTo);
 };
 ?>
 

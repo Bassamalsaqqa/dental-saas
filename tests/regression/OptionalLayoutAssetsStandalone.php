@@ -47,7 +47,12 @@ foreach (['patient', 'appointment', 'examination'] as $module) {
         && str_contains(source($module . '/partials/quick_create_modal'), 'data-select2-dropdown-parent'),
         "$module quick-create dependency");
 }
-foreach (['appointment', 'inventory', 'prescription'] as $module) {
+$prescriptionForm = source('prescription/studio_form_page');
+check(!preg_match('/jquery|select2/i', $prescriptionForm)
+    && str_contains($prescriptionForm, 'studio-patient-picker.js')
+    && str_contains(source('prescription/partials/studio_form_fields'), 'data-studio-patient-picker'),
+    'Prescription uses shared native search without a second picker library');
+foreach (['appointment', 'inventory'] as $module) {
     $form = source($module . '/studio_form_page');
     check(str_contains($form, 'select2@4.1.0-rc.0/dist/css/select2.min.css')
         && preg_match('~jquery-3\.7\.1\.min\.js.*select2@4\.1\.0-rc\.0/dist/js/select2.min.js.*studio-(?:patient-picker|items)\.js~s', $form),

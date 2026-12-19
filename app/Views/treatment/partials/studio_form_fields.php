@@ -29,6 +29,9 @@ $reviewDoctorDraft = $needsDoctor && ($reviewModalDraft ?? (isset($treatmentDraf
 <?php if ($reviewDoctorDraft): ?><fieldset disabled class="studio-form"><?php endif ?>
 
 <section class="form-section" id="treatment-patient" tabindex="-1"><header><h2><?= esc(lang('Studio.patientIdentity')) ?></h2></header><div class="form-field"><label for="patientSelect"><?= esc($tr('select_patient_required')) ?></label><select id="patientSelect" name="patient_id" required data-studio-patient-picker data-show-patient-code data-no-phone="<?= esc(lang('UI.patientNoPhone'),'attr') ?>" data-url="<?= base_url('api/search/patients') ?>" data-search-empty="<?= esc(lang('Studio.searchEmpty'),'attr') ?>" data-search-loading="<?= esc(lang('Studio.loadingList'),'attr') ?>" data-search-failed="<?= esc(lang('Studio.searchFail'),'attr') ?>" data-placeholder="<?= esc($tr('search_patients_placeholder'),'attr') ?>"><option value=""><?= esc($tr('select_patient')) ?></option><?php if($patientId!==''): ?><option value="<?= esc($patientId,'attr') ?>" selected><?= esc((string)($patient['id']??'')===$patientId?trim(($patient['first_name']??'').' '.($patient['last_name']??'')).' · '.($patient['phone']??''):lang('Studio.patientNumber',['id'=>$patientId])) ?></option><?php endif; ?></select></div></section>
+<?php if (!$needsDoctor): ?>
+<?= view('components/clinical_alerts', ['alertPatientId' => $patientId, 'alertPicker' => true]) ?>
+<?php endif ?>
 <?php if (!$editing && isset($treatmentDraft['procedure_intent'])):
     $procedureIntent = $treatmentDraft['procedure_intent'];
     include __DIR__ . '/procedure_intent.php';

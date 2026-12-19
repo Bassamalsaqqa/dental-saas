@@ -1004,4 +1004,128 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         self::assertSame((int) $doctor, (int) $procedures[0]['provider_user_id']);
         self::assertSame('in_progress', $procedures[0]['status']);
     }
+
+    public function testClinicalAlertsRequireTheCurrentClinicianAndOnlyReturnActivePatientHistory(): void
+    {
+        $reader = new \App\Services\PatientMedicalAlerts($this->db);
+        $get = function (int|string $id, int $status = 200): array {
+            $response = $this->withSession()->withHeaders(['Accept' => 'application/json'])
+                ->get("patient/$id/clinical-alerts");
+            $response->assertStatus($status);
+            $response->assertHeader('Cache-Control', 'no-store, private');
+            $data = json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            self::assertNotEmpty($data['csrf_token']);
+            unset($data['csrf_token']); // Shared session JSON response filter.
+            return $data;
+        };
+        $update = fn (array $fields) => $this->db->table('patients')
+            ->where(['clinic_id' => $this->clinic, 'id' => $this->patient])->update($fields);
+        $role = fn (array $fields) => $this->db->table('roles')
+            ->where(['clinic_id' => $this->clinic, 'id' => $this->role])->update($fields);
+
+        // Scheduling, settings and examination grants alone do not qualify the operator.
+        $update(['notes' => 'Private note', 'alert_medications_details' => 'Inactive detail']);
+        self::assertFalse($reader->canRead());
+        self::assertSame([], $get($this->patient, 404));
+        $examCreate = "examination/create?patient_id=$this->patient";
+        $withoutAccess = $this->withSession()->get($examCreate);
+        $withoutAccess->assertStatus(200);
+        self::assertStringNotContainsString('data-clinical-alerts=', $withoutAccess->getBody());
+        $exam = $this->createExamination(['medical_history' => 'Preserved <examination>']);
+        $withoutAccess = $this->withSession()->get("examination/$exam/edit");
+        $withoutAccess->assertStatus(200);
+        self::assertStringNotContainsString('data-clinical-alerts=', $withoutAccess->getBody());
+        self::assertStringNotContainsString('Preserved', $withoutAccess->getBody());
+        $role(['is_medical' => 1]);
+        self::assertNull($reader->read($this->patient));
+        self::assertSame([], $get($this->patient, 404));
+
+        $role(['is_doctor' => 1]);
+        self::assertTrue($reader->canRead());
+        $expected = ['patient_id' => $this->patient, 'alerts' => [], 'medical_history' => '', 'allergies' => ''];
+        self::assertSame($expected, $get($this->patient));
+        $earlier = ['medical_history' => "Earlier record\nمتابعة", 'allergies' => 'Earlier allergy'];
+        $update($earlier);
+        $expected = array_replace($expected, $earlier);
+        self::assertSame($expected, $get($this->patient));
+
+        $update([
+            'alert_has_allergies' => 1, 'alert_allergies_details' => 'Current <&>',
+            'alert_diabetes' => 1, 'alert_diabetes_details' => null,
+            'alert_pregnant' => 1, 'alert_pregnancy_details' => 'Recorded detail',
+        ]);
+        $this->grantPermission('prescriptions', 'create');
+        $this->grantPermission('treatments', 'create');
+        $visit = $this->createAppointment();
+        foreach (['en', 'ar'] as $locale) {
+            $this->login($locale);
+            $expected['alerts'] = [
+                ['label' => lang('UI.patientAllergies', [], $locale), 'details' => 'Current <&>'],
+                ['label' => lang('UI.patientDiabetes', [], $locale), 'details' => ''],
+                ['label' => lang('UI.patientPregnant', [], $locale), 'details' => 'Recorded detail'],
+            ];
+            self::assertSame($expected, $get($this->patient));
+            foreach ([$examCreate, "examination/$exam/edit", "appointment/$visit",
+                "treatment/create?patient_id=$this->patient", "prescription/create?patient_id=$this->patient"] as $path) {
+                $form = $this->withSession()->get($path);
+                $form->assertStatus(200);
+                $html = $form->getBody();
+                self::assertStringContainsString('data-clinical-alerts="' . $this->patient . '"', $html, $path);
+                self::assertStringContainsString('Current &lt;&amp;&gt;', $html, $path);
+                self::assertStringContainsString('Earlier allergy', $html, $path);
+                $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                self::assertStringContainsString("Earlier record\nمتابعة", $text, $path);
+                self::assertStringNotContainsString('Inactive detail', $html, $path);
+                self::assertStringContainsString(lang('UI.patientDiabetes', [], $locale) . ' · ' . lang('UI.patientYes', [], $locale), $text, $path);
+                if ($path === "examination/$exam/edit") {
+                    self::assertStringContainsString('Preserved &lt;examination&gt;', $html);
+                }
+            }
+        }
+
+        $this->revokePermission('prescriptions', 'create');
+        $this->revokePermission('treatments', 'create');
+        $this->db->table('patients')->insert([
+            'clinic_id' => $this->otherClinic, 'patient_id' => $this->prefix . 'b',
+            'first_name' => 'Foreign', 'last_name' => 'Patient', 'gender' => 'other',
+            'status' => 'active', 'created_by' => $this->actor,
+        ] + $earlier);
+        foreach ([(int) $this->db->insertID(), 0, '0' . $this->patient, str_repeat('9', 32)] as $invalid) {
+            self::assertSame([], $get($invalid, 404));
+        }
+        $update(['status' => 'inactive']);
+        self::assertSame([], $get($this->patient, 404));
+        $update(['status' => 'active', 'deleted_at' => date('Y-m-d H:i:s')]);
+        self::assertSame([], $get($this->patient, 404));
+        $update(['deleted_at' => null, 'alert_diabetes' => 2]);
+        self::assertSame([], $get($this->patient, 404));
+        $update(['alert_diabetes' => 1]);
+
+        // A previous successful check never authorizes a subsequent read.
+        foreach (['view', 'create', 'edit'] as $action) {
+            $this->revokePermission('examinations', $action);
+        }
+        self::assertNull($reader->read($this->patient));
+        self::assertSame([], $get($this->patient, 404));
+        $this->grantPermission('prescriptions', 'create');
+        self::assertSame($expected, $get($this->patient));
+        $this->revokePermission('prescriptions', 'create');
+        $this->grantPermission('treatments', 'edit');
+        self::assertSame($expected, $get($this->patient));
+        foreach (['global_mode', 'is_impersonating'] as $key) {
+            session()->set($key, true);
+            self::assertNull($reader->read($this->patient));
+            session()->set($key, false);
+        }
+        // A disabled login can still appear in the roster but cannot read records.
+        $this->db->table('users')->where('id', $this->actor)->update(['active' => 0]);
+        self::assertNull($reader->read($this->patient));
+        $this->db->table('users')->where('id', $this->actor)->update(['active' => 1]);
+        self::assertTrue($reader->canRead());
+        $this->revokePermission('patients', 'view');
+        self::assertFalse($reader->canRead());
+        self::assertNull($reader->read($this->patient));
+        $this->withSession()->withHeaders(['Accept' => 'application/json'])
+            ->get("patient/$this->patient/clinical-alerts")->assertStatus(403);
+    }
 }

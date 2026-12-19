@@ -25,7 +25,7 @@ namespace {
     $patientContextReturnTo = '';
     $latestSnapshot = null;
     $patientOverviewFacts = $patientContactFacts = $patientChartFacts = [];
-    $medicalAlerts = [['enabled' => true, 'label' => 'Active flag']];
+    $activeMedicalAlerts = [['label' => 'Active flag', 'details' => '0']];
     foreach (['en', 'ar'] as $locale) {
         $labels = require __DIR__ . "/../../app/Language/$locale/UI.php";
         foreach ([true, false] as $hasStructuredMedicalAlerts) {
@@ -38,6 +38,7 @@ namespace {
             }
             checkHistory(str_contains($html, '&lt;older&gt;'), 'History was lost or unescaped');
             checkHistory(str_contains($html, 'Active flag') === $hasStructuredMedicalAlerts, 'Wrong current alerts');
+            checkHistory(str_contains($html, 'patient-alert-copy">0</p>') === $hasStructuredMedicalAlerts, 'Zero alert details lost');
             checkHistory(str_contains($html, $labels['patientCurrentMedicalAlerts']) === $hasStructuredMedicalAlerts, 'Wrong alert heading');
         }
     }

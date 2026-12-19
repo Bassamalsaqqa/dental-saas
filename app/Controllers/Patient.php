@@ -1918,5 +1918,15 @@ class Patient extends BaseController
         }
     }
 
+    public function clinicalAlerts($id)
+    {
+        $this->response->setCache(['no-store', 'private']);
+        $patientId = \App\Services\ClinicSchedulingSettings::positiveInt($id, PHP_INT_MAX);
+        $data = $patientId ? (new \App\Services\PatientMedicalAlerts())->read($patientId) : null;
+        if ($data === null) {
+            return $this->response->setStatusCode(404)->setJSON([]);
+        }
+        return $this->response->setJSON($data);
+    }
 
 }

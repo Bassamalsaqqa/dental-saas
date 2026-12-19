@@ -1285,6 +1285,7 @@ return [
     'passwordRevealShort' => 'إظهار',
     'passwordConcealShort' => 'إخفاء',
     'searchTreatmentRecords' => 'البحث عن مريض أو علاج',
+    'clinicalAlertsUnavailable' => 'تعذّر تحميل التنبيهات. راجع ملف المريض قبل العلاج.',
     'medicalAssessmentUnconfirmed' => 'التقييم غير مؤكد',
     'medicalAssessmentNotice' => 'عدم تحديد التنبيه يعني عدم تسجيل إجابة إيجابية، ولا يثبت تقييم السؤال أو الإجابة عنه بالنفي. يُرجى المراجعة مع المريض قبل الرعاية السريرية.',
     'platformViewingClinic' => 'عرض العيادة بصلاحية مسؤول المنصة',

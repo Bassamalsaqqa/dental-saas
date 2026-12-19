@@ -1,12 +1,6 @@
 <?php helper('asset');include APPPATH.'Views/layouts/partials/view_permissions.php';include APPPATH.'Views/layouts/partials/studio_icons.php';$tr=static fn(string $key,array $params=[])=>lang('Prescription.'.$key,$params); ?>
 <?= $this->extend('layouts/studio') ?>
-<?php // Only the editable patient field uses Select2. Doctor choices use the native picker.
-$showPatientPicker = empty($visit['id']) && empty($prescription['source_appointment_id']);
-?>
 <?= $this->section('styles') ?>
-<?php if ($showPatientPicker): ?>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css">
-<?php endif ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-items.css') ?>?v=<?= esc(asset_version('assets/css/studio-items.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-directory.css') ?>?v=<?= esc(asset_version('assets/css/studio-directory.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-records.css') ?>?v=<?= esc(asset_version('assets/css/studio-records.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-care.css') ?>?v=<?= esc(asset_version('assets/css/studio-care.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <?php $back=workflow_cancel($editing?'prescription/'.(int)$prescription['id']:'prescriptions',$return_to??null);$errors=is_array(session('errors'))?session('errors'):[]; ?>
@@ -27,7 +21,4 @@ $showPatientPicker = empty($visit['id']) && empty($prescription['source_appointm
 <?php else: ?></div><?php endif ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
-<?php if ($showPatientPicker): ?>
-<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script><script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
-<?php endif ?>
 <script src="<?= base_url('assets/js/studio-prescriptions.js') ?>?v=<?= esc(asset_version('assets/js/studio-prescriptions.js')) ?>" defer></script><script src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-picker.js')) ?>" defer></script><script src="<?= base_url('assets/js/studio-forms.js') ?>?v=<?= esc(asset_version('assets/js/studio-forms.js')) ?>" defer></script><?= $this->endSection() ?>

@@ -31,6 +31,7 @@ field.addEventListener('input', () => {
     select.value = '';
     select.setCustomValidity(select.dataset.placeholder || select.options[0].textContent);
     picker.trigger('change.select2');
+    select.dispatchEvent(new Event('patientselection'));
 });
 field.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || previousPatient === null) return;
@@ -38,6 +39,7 @@ field.addEventListener('keydown', event => {
     previousPatient = null;
     select.setCustomValidity('');
     picker.trigger('change.select2');
+    select.dispatchEvent(new Event('patientselection'));
 }, true);
 function committed() {
     previousPatient = null;
@@ -65,6 +67,7 @@ function restorePatient() {
     select.value = previousPatient;
     previousPatient = null;
     sync();
+    select.dispatchEvent(new Event('patientselection'));
 }
 function close(){clearTimeout(timer);pending?.abort();version++;expanded=false;search.setAttribute('aria-expanded','false');search.removeAttribute('aria-activedescendant');if(nativePopover&&panel.matches(':popover-open'))panel.hidePopover();else if(!nativePopover)panel.hidden=true;if(activePicker?.select===select)activePicker=null;if(preserveSelection && previousPatient === null){searchTerm='';sync();}}
 function show(){if(select.disabled||!select.isConnected)return;if(activePicker?.select!==select)activePicker?.close();expanded=true;activePicker={select,wrapper,panel,close,position};search.setAttribute('aria-expanded','true');if(nativePopover&&!panel.matches(':popover-open'))panel.showPopover();else if(!nativePopover)panel.hidden=false;if(!local)position();}
@@ -142,6 +145,7 @@ if (patient) {
     if (previousPatient === null && (select.value || typed)) {
         previousPatient = select.value;
         select.value = '';
+        select.dispatchEvent(new Event('patientselection'));
         clear.hidden = false;
     }
     if (!expanded) show();
@@ -153,5 +157,5 @@ search.addEventListener('keydown',event=>{if(event.isComposing)return;if(['Arrow
 }},true);
 wrapper.addEventListener('focusout',event=>{if(expanded&&event.relatedTarget&&!wrapper.contains(event.relatedTarget)&&!panel.contains(event.relatedTarget))close();});
 panel.addEventListener('pointerdown', event => { if (event.target.closest('.button')) event.preventDefault(); });
-prev.addEventListener('click',()=>{search.focus({preventScroll:true});page=Math.max(1,page-1);load();});next.addEventListener('click',()=>{search.focus({preventScroll:true});page++;load();});retry.addEventListener('click',()=>{search.focus({preventScroll:true});load();});select.form?.addEventListener('reset',()=>{previousPatient=null;pending?.abort();version++;close();queueMicrotask(sync);});select.closest('dialog')?.addEventListener('close',()=>{pending?.abort();version++;close();});sync();
+prev.addEventListener('click',()=>{search.focus({preventScroll:true});page=Math.max(1,page-1);load();});next.addEventListener('click',()=>{search.focus({preventScroll:true});page++;load();});retry.addEventListener('click',()=>{search.focus({preventScroll:true});load();});select.form?.addEventListener('reset',()=>{previousPatient=null;pending?.abort();version++;close();setTimeout(sync,0);});select.closest('dialog')?.addEventListener('close',()=>{pending?.abort();version++;close();});sync();
 });};if (!document.currentScript?.hasAttribute('data-manual-init')) window.initStudioPatientPickers();})();
