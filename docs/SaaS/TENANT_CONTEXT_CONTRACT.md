@@ -263,8 +263,9 @@ When required context is missing or invalid, the system must **fail closed** wit
   - API: return `403` JSON  
   - Optional audit event: `tenant_violation_attempt` (rate-limited)
 
-- **Control-plane access without `global_mode`:**  
-  - return `404` (or `403` JSON for API)
+- **Control Plane pages without `global_mode === true`**
+  - Redirect an authenticated superadmin to the explicit entry gate at `/controlplane`.
+  - Conceal protected pages from other authenticated users with `404`. Public API requests retain their JSON contract.
 
 No silent no-ops. If blocking occurs, it must be observable (response + optional audit row).
 

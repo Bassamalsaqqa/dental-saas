@@ -45,8 +45,9 @@ foreach ($rawArgs as $arg) {
         echo "Usage: php scripts/DeveloperSandboxBootstrap.php [options]\n\n";
         echo "Options:\n";
         echo "  --dry-run             Inspect and output structured bootstrap execution plan (default, plan-only).\n";
-        echo "  --mode=<mode>         Execution mode: 'production-baseline' (default, 77 migrations / 68 tables)\n";
-        echo "                        or 'all-source' (87 migrations / 82 tables with dormant features OFF).\n";
+        echo "  --mode=<mode>         Execution mode: 'production-baseline' (default, 77 migrations / 68 app tables + marker)\n";
+        echo "                        or 'all-source' (" . count(DeveloperSandboxExecutor::CURRENT_REVIEWED_MIGRATION_MANIFEST)
+            . " definitions, physical table verification unavailable).\n";
         echo "  --target-db=<name>    Target sandbox database name (must equal " . DeveloperSandboxPreflight::APPROVED_DEFAULT_SANDBOX_DB . ").\n";
         echo "  --help                Show this help message.\n\n";
         echo "Policy Limits:\n";
