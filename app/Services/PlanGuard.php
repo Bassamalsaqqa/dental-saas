@@ -175,6 +175,9 @@ class PlanGuard
 
         $limit = $limits[$canonicalKey] ?? $limits[$metricKey] ?? 0;
         
+        if ($canonicalKey === 'notifications_whatsapp') {
+            $limit = self::whatsAppLimit($limit) ?? 0;
+        }
         if ($limit == -1) {
             return; // Unlimited
         }
@@ -254,6 +257,10 @@ class PlanGuard
 
         // Increment
         if ($usage) {
+            // Another enqueue may have claimed the last slot since the consistent read.
+            if ($canonicalKey === 'notifications_whatsapp') {
+                $this->usageModel->where('clinic_id', $clinicId)->where('metric_value <=', $limit - $delta);
+            }
             $written = $this->usageModel->where('id', $usage['id'])->increment('metric_value', $delta);
         } else {
             $written = $this->usageModel->insert([
@@ -263,6 +270,9 @@ class PlanGuard
                 'period_start' => $periodStart,
                 'period_end' => date('Y-m-t')
             ]);
+        }
+        if ($canonicalKey === 'notifications_whatsapp' && (!$written || $this->db->affectedRows() !== 1)) {
+            throw new \RuntimeException('WhatsApp usage charge unconfirmed.');
         }
         if ($canonicalKey === 'exports' && (!$written || $this->db->affectedRows() !== 1)) {
             throw new \RuntimeException('Export usage charge unconfirmed.');

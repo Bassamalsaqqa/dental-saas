@@ -322,7 +322,33 @@ final class OfflineDispatchSql extends CIUnitTestCase
                 $replacement = $worker->claim($event);
                 self::assertNotNull($replacement);
                 self::assertSame('stale', $worker->process($event, $token, $store->queueReply(...)));
-                self::assertSame('completed', $worker->process($event, $replacement, $store->queueReply(...)));
+                // Reverse the race. An ordinary sender saw space before the replacement claimed it.
+                $limit($before[0] + 1);
+                $ordinary = Config\Database::connect('tests', false);
+                try {
+                    self::assertTrue($ordinary->query('SET SESSION innodb_snapshot_isolation = 0'));
+                    self::assertTrue($ordinary->transBegin());
+                    $read = static fn() => (int) $ordinary->table('plan_usage')->where([
+                        'clinic_id' => 1, 'metric_key' => 'notifications_whatsapp', 'period_start' => date('Y-m-01'),
+                    ])->get()->getRow('metric_value');
+                    self::assertSame($before[0], $read());
+                    self::assertSame('completed', $worker->process($event, $replacement, $store->queueReply(...)));
+                    self::assertSame($ambient, session('active_clinic_id'));
+                    self::assertSame($before[0], $read());
+                    session()->set('active_clinic_id', 1);
+                    try {
+                        (new App\Services\PlanGuard($ordinary))->assertQuota(1, 'notifications_whatsapp');
+                        self::fail('A stale ordinary admission must not take a second slot');
+                    } catch (RuntimeException $e) {
+                        self::assertSame('WhatsApp usage charge unconfirmed.', $e->getMessage());
+                    }
+                    self::assertSame(0, $ordinary->affectedRows());
+                } finally {
+                    session()->set('active_clinic_id', $ambient);
+                    $ordinary->transRollback();
+                    $ordinary->close();
+                    $limit(100);
+                }
                 self::assertSame($ambient, session('active_clinic_id'));
                 $job = $db->table('whatsapp_staff_commands')->where('event_id', $event)->get()->getRowArray();
             }
