@@ -18,7 +18,8 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
     <?php if ($canRecord): ?>
         <?php foreach ([['finance/create?transaction_type=invoice', 'Studio.startPatientInvoice', 'document'], ['finance/expenses/create', 'Studio.startClinicExpense', 'receipt']] as [$url, $label, $icon]): ?><a href="<?= esc(workflow_context_url($url, 'finance'), 'attr') ?>" class="money-task-choice"><?= $studioIcon($icon) ?><span><?= esc(lang($label)) ?></span></a><?php endforeach ?>
         <section class="money-more-actions"><h3 class="section-heading"><?= esc(lang('Finance.moreMoneyActions')) ?></h3><div>
-            <?php foreach ([['finance/create?transaction_type=payment', 'Finance.otherMoneyReceived'], ['finance/expenses/create?category=laboratory', 'Finance.recordLabBill'], ['finance/expenses/create?category=salaries', 'Finance.recordSalary']] as [$url, $label]): ?><a class="money-task-choice" href="<?= esc(workflow_context_url($url, 'finance'), 'attr') ?>"><?= esc(lang($label)) ?></a><?php endforeach ?>
+            <?php foreach ([['finance/create?transaction_type=payment', 'Finance.otherMoneyReceived'], ['finance/expenses/create?category=laboratory', 'Finance.recordLabBill']] as [$url, $label]): ?><a class="money-task-choice" href="<?= esc(workflow_context_url($url, 'finance'), 'attr') ?>"><?= esc(lang($label)) ?></a><?php endforeach ?>
+            <a class="money-task-choice" data-native-create="full-page" href="<?= esc(workflow_context_url('finance/expenses/create?category=salaries', 'finance'), 'attr') ?>"><?= esc(lang('Finance.recordSalary')) ?></a>
         </div></section>
     <?php endif ?>
 </section>

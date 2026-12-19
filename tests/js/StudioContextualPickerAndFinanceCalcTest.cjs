@@ -431,7 +431,11 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'Ø
   link.href = 'https://example.test/finance/statements?kind=patient&account=263';
   help.append(link);
   form.append(help, patient, type);
-  doc.append(form);
+  const dialog = new MockNode('dialog', { 'data-native-create-dialog': '' });
+  const full = new MockNode('a', { 'data-native-fullpage': '' });
+  full.href = 'https://example.test/finance/create?transaction_type=payment';
+  dialog.append(form, full);
+  doc.append(dialog);
   const timers = [];
   const sandbox = {
     document: doc, URL, queueMicrotask,
@@ -446,6 +450,7 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'Ø
   const check = (id) => {
     while (timers.length) timers.shift()();
     assert.equal(link.href, 'https://example.test/finance/statements?kind=patient' + (id ? '&account=' + id : ''), dir);
+    assert.equal(full.href, 'https://example.test/finance/create?transaction_type=payment' + (id ? '&patient_id=' + id : ''), dir);
   };
   const [search, clear] = patient.parentElement.children;
   check('263');

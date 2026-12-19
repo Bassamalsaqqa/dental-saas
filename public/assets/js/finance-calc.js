@@ -23,15 +23,18 @@
     const patient = form.querySelector('[data-studio-patient-picker]');
     if (!patient) return;
     const statement = form.querySelector('[data-patient-statement]');
-    const link = statement || form.closest('[data-native-create-dialog]')?.querySelector('[data-native-fullpage]');
-    if (!link) return;
-    const key = statement ? 'account' : 'patient_id';
+    const fullPage = form.closest('[data-native-create-dialog]')?.querySelector('[data-native-fullpage]');
+    if (!statement && !fullPage) return;
     const sync = () => {
       if (!form.isConnected) return;
-      const url = new URL(link.href);
-      if (!patient.disabled && /^[1-9]\d*$/.test(patient.value)) url.searchParams.set(key, patient.value);
-      else url.searchParams.delete(key);
-      link.href = url.href;
+      const selected = !patient.disabled && /^[1-9]\d*$/.test(patient.value);
+      for (const [link, key] of [[statement, 'account'], [fullPage, 'patient_id']]) {
+        if (!link) continue;
+        const url = new URL(link.href);
+        if (selected) url.searchParams.set(key, patient.value);
+        else url.searchParams.delete(key);
+        link.href = url.href;
+      }
     };
     patient.addEventListener('change', sync);
     // A replacement search clears the select silently. Escape restores it and stops bubbling.

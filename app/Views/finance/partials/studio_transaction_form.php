@@ -57,7 +57,7 @@ $expenseLinked=$historical||($expense&&$editing&&!empty($expense_has_settlement_
 <input type="hidden" name="parent_version" value="<?= esc($value('parent_version', \App\Services\FinanceSettlementRequestService::parentVersion($finance)), 'attr') ?>">
 <?php endif ?>
 <?php if($lockedInvoice): ?><p class="money-warning"><?= esc(lang('Finance.invoiceDocumentProtected')) ?></p><fieldset disabled class="finance-entry-locked"><?php endif; ?>
-<?php if (!$editing && !$expense && empty($studioInDialog)): ?>
+<?php if (!$editing && !$expense): ?>
     <p class="money-context-note" data-payment-only <?= $type === 'payment' ? '' : 'hidden' ?>>
         <?= esc(lang('Finance.otherMoneyReceivedHelp')) ?>
         <?php if (!empty($canReceiveInvoicePayment)): ?>
@@ -93,7 +93,11 @@ $expenseLinked=$historical||($expense&&$editing&&!empty($expense_has_settlement_
     </div>
 <?php endif ?>
 <input type="hidden" name="transaction_type" value="expense">
-<div class="form-field"><label for="expense-category"><?= esc(lang('Finance.expenseCategoryRequired')) ?></label><select name="expense_category" id="expense-category" required><option value=""><?= esc(lang('Finance.selectCategory')) ?></option><?php foreach($expense_category_options??[] as $key=>$label): ?><option value="<?= esc($key,'attr') ?>" <?= $categoryValue===$key?'selected':'' ?>><?= esc($label) ?></option><?php endforeach; ?></select></div>
+<div class="form-field"><label for="expense-category"><?= esc(lang('Finance.expenseCategoryRequired')) ?></label><select name="expense_category" id="expense-category" required><option value=""><?= esc(lang('Finance.selectCategory')) ?></option><?php foreach($expense_category_options??[] as $key=>$label): ?><option value="<?= esc($key,'attr') ?>" <?= $categoryValue===$key?'selected':'' ?>><?= esc($label) ?></option><?php endforeach; ?></select>
+<?php if (!empty($studioInDialog) && !empty($salaryFullPage)): ?>
+    <a class="button secondary" href="<?= esc($salaryFullPage, 'attr') ?>"><?= esc(lang('Finance.recordSalary')) ?></a>
+<?php endif ?>
+</div>
 <div class="form-field finance-optional-supplier-field"><label for="expenseSupplierSelect"><?= esc(lang('Finance.linkedSupplierOptional')) ?></label><select name="supplier_id" id="expenseSupplierSelect" data-studio-local-picker data-placeholder="<?= esc(lang('Finance.selectSupplierOptional'), 'attr') ?>" data-clear-label="<?= esc(lang('Studio.clear'), 'attr') ?>" data-search-empty="<?= esc(lang('Studio.emptyList'), 'attr') ?>" <?= !empty($stock_receipt) ? 'required' : '' ?>><option value=""><?= esc(lang('Finance.selectSupplierOptional')) ?></option><?php foreach($supplier_directory??[] as $supplier): ?><option value="<?= (int)$supplier['id'] ?>" <?= (string)$value('supplier_id',$selected_supplier_id??'')===(string)$supplier['id']?'selected':'' ?>><?= esc($supplier['name']) ?></option><?php endforeach; ?></select><small class="form-help"><?= esc(lang('Finance.linkedSupplierHelp')) ?></small></div>
 <div class="form-field"><label for="expenseCounterpartyInput" id="expenseCounterpartyLabel" data-label-payee="<?= esc(lang('Finance.payeeVendorRequired'),'attr') ?>" data-label-salary="<?= esc(lang('Finance.staffPayeeRequired'),'attr') ?>"><?= esc($isSalary?lang('Finance.staffPayeeRequired'):lang('Finance.payeeVendorRequired')) ?></label><input type="text" name="counterparty_name" id="expenseCounterpartyInput" value="<?= esc($value('counterparty_name'),'attr') ?>" required maxlength="150" placeholder="<?= esc($isSalary?lang('Finance.staffPayeePlaceholder'):lang('Finance.payeeVendorPlaceholder'),'attr') ?>" data-placeholder-payee="<?= esc(lang('Finance.payeeVendorPlaceholder'),'attr') ?>" data-placeholder-salary="<?= esc(lang('Finance.staffPayeePlaceholder'),'attr') ?>" aria-describedby="expensePayeeHelp"><small class="form-help" id="expensePayeeHelp"><?= $isSalary?esc(lang('Finance.staffPayeeHelp')):'' ?></small></div>
 </div></section>
