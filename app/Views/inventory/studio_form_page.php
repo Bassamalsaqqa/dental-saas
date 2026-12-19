@@ -1,6 +1,6 @@
 <?php helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
 <?= $this->extend('layouts/studio') ?>
-<?= $this->section('styles') ?><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css"><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-items.css') ?>?v=<?= esc(asset_version('assets/css/studio-items.css')) ?>"><?= $this->endSection() ?>
+<?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-items.css') ?>?v=<?= esc(asset_version('assets/css/studio-items.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <?php $target=$editing?'inventory/'.(int)$item['id']:'inventory';$back=workflow_cancel($target,$return_to??$target);$errors=is_array(session('errors'))?session('errors'):[]; ?>
 <header class="page-title-row registration-heading"><h1><?= esc(lang($editing?'Inventory.editItem':'Inventory.addNewInventoryItem')) ?></h1><a class="button secondary" href="<?= esc($back,'attr') ?>"><?= esc(lang($editing?'Studio.back':'Inventory.backToInventory')) ?></a></header>
@@ -15,4 +15,4 @@
 <?php require APPPATH . 'Views/components/form_discard_dialog.php'; ?>
 <?= view('inventory/partials/studio_supplier_dialog') ?>
 <?= $this->endSection() ?>
-<?= $this->section('scripts') ?><script src="https://code.jquery.com/jquery-3.7.1.min.js"></script><script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script><script src="<?= base_url('assets/js/studio-forms.js') ?>?v=<?= esc(asset_version('assets/js/studio-forms.js')) ?>" defer></script><script src="<?= base_url('assets/js/studio-items.js') ?>?v=<?= esc(asset_version('assets/js/studio-items.js')) ?>" defer></script><?= $this->endSection() ?>
+<?= $this->section('scripts') ?><script src="<?= base_url('assets/js/studio-forms.js') ?>?v=<?= esc(asset_version('assets/js/studio-forms.js')) ?>" defer></script><script src="<?= base_url('assets/js/studio-items.js') ?>?v=<?= esc(asset_version('assets/js/studio-items.js')) ?>" defer></script><?= $this->endSection() ?>

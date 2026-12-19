@@ -12,45 +12,16 @@ function pickerResult(row) {
 let previousPatient = null;
 let clearing = false;
 const preserveSelection = patient || local || (select.hasAttribute('data-studio-remote-picker') && !select.hasAttribute('data-clear-on-search'));
-const localOptions = local
-    ? Array.from(select.options).filter(option => option.value && !option.disabled && !option.hasAttribute('data-picker-retired'))
-        .map(option => ({id: option.value, text: option.textContent.trim(), alias: option.dataset?.alias || ''}))
-    : [];
+function readOptions() {
+    return Array.from(select.options)
+        .filter(option => option.value && !option.disabled && !option.hasAttribute('data-picker-retired'))
+        .map(option => ({id: option.value, text: option.textContent.trim(), alias: option.dataset?.alias || ''}));
+}
+let localOptions = local ? readOptions() : [];
 const normalizeName = value => value.normalize('NFKD').replace(/[\p{M}\u0640]/gu, '').toLocaleLowerCase();
 
 const selected=document.createElement('div'),selectedText=document.createElement('span'),clear=document.createElement('button');selected.className='patient-picker-selected';selectedText.dir='auto';selected.hidden=true;clear.type='button';clear.className='patient-picker-clear';clear.setAttribute('aria-label',select.dataset.clearLabel||document.getElementById('studio-control-labels')?.dataset.clearPatient||'Clear selected patient');clear.title=clear.getAttribute('aria-label');const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');for(const[k,v]of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.7','aria-hidden':'true'}))svg.setAttribute(k,v);path.setAttribute('d','m6 6 12 12M18 6 6 18');svg.append(path);clear.append(svg);selected.append(selectedText,clear);select.after(selected);let searchField=null;
 const syncSelection=()=>{clear.hidden=!select.value;selected.hidden=!select.value;selectedText.textContent=select.value?(select.selectedOptions[0]?.textContent?.trim()||'')+' \u00b7 #'+select.value:'';};select.addEventListener('change',syncSelection);syncSelection();clear.addEventListener('click',()=>{const changed=select.value!==''||previousPatient!==null;previousPatient=null;close();searchTerm='';choices=[];list.replaceChildren();status.textContent='';prev.hidden=next.hidden=retry.hidden=true;select.value='';if(changed)select.dispatchEvent(new Event('change',{bubbles:true}));if(searchField){searchField.value='';clearing=patient;searchField.focus();clearing=false;}else select.focus();});
-if(select.hasAttribute('data-studio-patient-picker')&&window.jQuery?.fn?.select2){selected.remove();const options={allowClear:true,dropdownParent:select.closest('dialog')?jQuery(select.closest('dialog')):(window.getAppSelect2DropdownParent?.(select)||jQuery(document.body)),width:'100%',dir:document.documentElement.dir,minimumInputLength:0,language:{noResults:()=>select.dataset.searchEmpty,searching:()=>select.dataset.searchLoading,errorLoading:()=>select.dataset.searchFailed},placeholder:select.dataset.placeholder,ajax:{url:select.dataset.url,dataType:'json',delay:300,data:params=>({q:params.term||'',limit:5,page:params.page||1}),processResults:data=>({
-    results:Array.isArray(data.results)?data.results.map(pickerResult):[],
-    pagination:{more:data.pagination?.more===true}
-}),cache:false}};options.ajax.transport=window.searchTransport(options);const picker = jQuery(select).select2(options);
-const field = picker.data('select2').dropdown.$search[0];
-field.addEventListener('input', () => {
-    if (!field.value || previousPatient !== null) return;
-    previousPatient = select.value;
-    select.value = '';
-    select.setCustomValidity(select.dataset.placeholder || select.options[0].textContent);
-    picker.trigger('change.select2');
-    select.dispatchEvent(new Event('patientselection'));
-});
-field.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || previousPatient === null) return;
-    select.value = previousPatient;
-    previousPatient = null;
-    select.setCustomValidity('');
-    picker.trigger('change.select2');
-    select.dispatchEvent(new Event('patientselection'));
-}, true);
-function committed() {
-    previousPatient = null;
-    select.setCustomValidity('');
-}
-picker.on('change', committed).on('select2:select select2:clear', () => {
-    select.dispatchEvent(new Event('change', {bubbles:true}));
-});
-select.form?.addEventListener('reset', committed);
-return;
-}
 const wrapper=document.createElement('div'),search=document.createElement('input'),panel=document.createElement('div'),list=document.createElement('div'),status=document.createElement('p'),retry=document.createElement('button'),paging=document.createElement('div'),prev=document.createElement('button'),next=document.createElement('button');
 selected.remove();wrapper.className='patient-picker-native studio-combobox';searchField=search;search.type='text';search.dir='auto';search.autocomplete='off';search.spellcheck=false;search.id=select.id+'-search';search.placeholder=select.dataset.placeholder||'';search.setAttribute('role','combobox');search.setAttribute('aria-autocomplete','list');search.setAttribute('aria-haspopup','listbox');search.setAttribute('aria-expanded','false');search.required=select.required;for(const attribute of ['aria-invalid','aria-describedby','aria-errormessage'])if(select.hasAttribute(attribute))search.setAttribute(attribute,select.getAttribute(attribute));
 const labels = Array.from(select.labels || []);
@@ -136,7 +107,11 @@ choices=data.results.filter(r=>(Number.isSafeInteger(Number(r.id))&&Number(r.id)
 if(!treatmentStock&&select.value&&!searchTerm&&!choices.some(r=>String(r.id)===select.value)){const current=select.selectedOptions[0];if(current)choices.unshift({id:select.value,text:current.textContent});}prev.hidden=page===1;next.hidden=!data.pagination?.more;renderChoices(choices.map(pickerResult), openingKey);
 }catch(error){if(error.name==='AbortError'||request!==version)return;denied = failureStatus === 403;status.textContent=window.searchRecovery(failureStatus);retry.hidden=failureStatus===403;position();}}
 if (local && typeof MutationObserver !== 'undefined') {
-    new MutationObserver(sync).observe(select, {attributes: true, attributeFilter: ['disabled', 'required']});
+    new MutationObserver(changes => {
+        // Item entry can append a newly created supplier. Ordinary searches reuse the same snapshot.
+        if (changes.some(change => change.type === 'childList')) localOptions = readOptions();
+        sync();
+    }).observe(select, {childList:true, attributes:true, attributeFilter:['disabled', 'required']});
 }
 select.addEventListener('change',()=>{previousPatient=null;sync();});select.addEventListener('invalid',event=>{event.preventDefault();validate();search.focus();search.reportValidity();});select.addEventListener('focus',()=>search.focus());
 search.addEventListener('focus',()=>{if(clearing||expanded||select.form?.dataset?.studioAutofocus==='1')return;if(select.value)search.select();if(previousPatient===null)searchTerm='';page=1;load();});search.addEventListener('click',()=>{if(!expanded){if(previousPatient===null)searchTerm='';page=1;load();}});

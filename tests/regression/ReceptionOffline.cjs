@@ -177,12 +177,12 @@ async function check(browser,locale,width) {
     page.setDefaultTimeout(3000);
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
-    let html, posts=0, response;
+    let html, posts=0, response, patientSearch;
     const writes = [];
     await page.route('**/*',route=>{
         const url=new URL(route.request().url());
         if(url.origin!==origin) return route.abort();
-        if(url.pathname==='/') return route.fulfill({contentType:'text/html;charset=utf-8',body:html});
+        if(url.pathname==='/' || url.pathname==='/appointment/create') return route.fulfill({contentType:'text/html;charset=utf-8',body:html});
         if(/^\/assets\/(css|js)\/[\w-]+\.(css|js)$/.test(url.pathname)) return route.fulfill({path:'public'+url.pathname});
         if(['/treatment/create','/treatment/301/edit'].includes(url.pathname) && url.searchParams.get('lookup')==='stock'){
             const second = url.searchParams.get('page')==='2';
@@ -191,7 +191,7 @@ async function check(browser,locale,width) {
             return route.fulfill({json:{results:[{id:second?6:5,text:text+' · 10',price:'2.50'}],
                 pagination:{more:!second && !search}}});
         }
-        if(url.pathname==='/api/search/patients') return route.fulfill({json:patients});
+        if(url.pathname==='/api/search/patients') return route.fulfill(patientSearch ? patientSearch(url) : {json:patients});
         if(url.pathname==='/appointment/available-time-slots') return route.fulfill({json:[{value:'10:00',display:'10:00'},{value:'11:00',display:'11:00'}]});
         if(url.pathname==='/appointment/store' || url.pathname==='/patient/store'){
             assert.equal(route.request().method(),'POST');
@@ -246,29 +246,35 @@ async function check(browser,locale,width) {
         assert.deepEqual(await fields(), ['102',...notes]);
     }
     if (width === 390) {
-        // Capture the adapter contract without downloading or simulating the vendor UI.
-        await load(`<!doctype html><html dir="${locale==='ar'?'rtl':'ltr'}"><body>
-          <select data-studio-patient-picker data-show-patient-code><option value=""></option></select>
-          <script>
-            window.jQuery = () => ({
-              select2(options) { window.adapter = options.ajax; return this; },
-              data() { return {dropdown: {$search: [document.createElement('input')]}}; },
-              on() { return this; }
-            });
-            jQuery.fn = {select2:true};
-          </script>
-          <script src="/assets/js/search-recovery.js"></script>
-          <script src="/assets/js/studio-patient-picker.js"></script>`);
-        const result = await page.evaluate(({results}) => {
-            const first = adapter.processResults({results:[results[0]], pagination:{more:true}});
-            const last = adapter.processResults({results:[results[1]], pagination:{more:false}});
-            return {first, last, request:adapter.data({term:'Test', page:2})};
-        }, patients);
-        assert.equal(result.first.pagination?.more, true);
-        assert.deepEqual(result.request, {q:'Test', limit:5, page:2});
-        assert.equal(result.last.pagination?.more, false);
-        assert.equal(result.last.results[0].id, 102);
-        assert(result.last.results[0].text.includes('PAT9001'));
+        const bookingPage = visit(locale, 'visit-create');
+        assert.doesNotMatch(bookingPage, /jquery|select2@/i);
+        let expired = false;
+        const queries = [];
+        patientSearch = url => {
+            if (expired) return {status:401, json:{error:'expired'}};
+            const query = Object.fromEntries(url.searchParams);
+            if (query.q !== 'Test') return {json:patients};
+            queries.push(query);
+            const first = query.page === '1';
+            return {json:{results:[patients.results[first ? 0 : 1]], pagination:{more:first}}};
+        };
+        html = `<!doctype html><html lang="${locale}" dir="${locale==='ar'?'rtl':'ltr'}"><head>
+          <script src="/assets/js/search-recovery.js"></script></head><body class="studio">` + bookingPage + '</body></html>';
+        await page.goto(origin + '/appointment/create');
+        await require('./SessionPicker.cjs')(page, () => { expired = true; });
+        expired = false;
+        const picker = page.locator('#patientSelect-search');
+        const options = page.locator('#patientSelect-options [role=option]');
+        await picker.fill('Test');
+        await options.filter({hasText:'PAT9002'}).waitFor();
+        await picker.press('PageDown');
+        await options.filter({hasText:'PAT9001'}).waitFor();
+        assert.deepEqual(queries, ['1','2'].map(page => ({q:'Test', limit:'5', page})));
+        await picker.press('ArrowDown');
+        await picker.press('Enter');
+        assert.equal(await page.inputValue('#patientSelect'), '102');
+        assert.match(await picker.inputValue(), /PAT9001/);
+        patientSearch = null;
     }
     const focus=async selector=>assert(await page.locator(selector).evaluate(e=>e===document.activeElement),selector);
     for (const type of ['visit','visit-calendar','dashboard']) {

@@ -15,7 +15,6 @@ helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?>
 <?php if ($bookingIntake): ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-create-dialog.css') ?>?v=<?= esc(asset_version('assets/css/studio-create-dialog.css')) ?>"><?php endif ?>
-<?php if (!$editing): ?><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css"><?php endif ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-items.css') ?>?v=<?= esc(asset_version('assets/css/studio-items.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-care.css') ?>?v=<?= esc(asset_version('assets/css/studio-care.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <header class="page-title-row registration-heading"><h1><?= esc(lang($heading)) ?></h1><a class="button secondary" href="<?= esc($back,'attr') ?>"><?= esc(lang('Studio.back')) ?></a></header>
@@ -45,6 +44,5 @@ helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
 <?php require APPPATH . 'Views/components/form_discard_dialog.php'; ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
-<?php if (!$editing): ?><script src="https://code.jquery.com/jquery-3.7.1.min.js"></script><script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script><?php endif ?>
 <script src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-picker.js')) ?>" defer></script>
 <?php if (empty($amending_schedule)): ?><script src="<?= base_url('assets/js/studio-booking.js') ?>?v=<?= esc(asset_version('assets/js/studio-booking.js')) ?>" defer></script><?php endif ?><script src="<?= base_url('assets/js/studio-forms.js') ?>?v=<?= esc(asset_version('assets/js/studio-forms.js')) ?>" defer></script><?= $this->endSection() ?>
