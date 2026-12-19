@@ -1,4 +1,11 @@
-<?php $doctorOnly = $doctorOnly ?? false; $fieldErrors=is_array(session('errors'))?session('errors'):[]; $currentRoleId=$defaultRole??'';if($userEditing){if(!empty($editedUser->roles)&&is_array($editedUser->roles))$currentRoleId=$editedUser->roles[0]['role_id']??'';elseif(!empty($editedUser->current_role_id))$currentRoleId=$editedUser->current_role_id;}$selectedRole=old('role',$currentRoleId); ?>
+<?php
+$doctorOnly = $doctorOnly ?? false;
+$fieldErrors = $doctorOnly ? ($doctorRetry['errors'] ?? []) : (is_array(session('errors')) ? session('errors') : []);
+$userValue = static fn(string $field, $default = '') => $doctorOnly
+    ? ($doctorRetry['input'][$field] ?? $default) : old($field, $default);
+$currentRoleId=$defaultRole??'';if($userEditing){if(!empty($editedUser->roles)&&is_array($editedUser->roles))$currentRoleId=$editedUser->roles[0]['role_id']??'';elseif(!empty($editedUser->current_role_id))$currentRoleId=$editedUser->current_role_id;}
+$selectedRole = $userValue('role', $currentRoleId);
+?>
 <section class="form-section">
 <header>
 <h2>
@@ -20,7 +27,7 @@
 <?php if($userEditing): ?>
 <dl class="account-facts"><div><dt><?= esc(lang('UserRole.'.(['first_name'=>'firstName','last_name'=>'lastName','email'=>'email'][$field]??$label))) ?></dt><dd><?= esc($field==='hire_date'?(!empty($editedUser->hire_date)?formatDate((string)$editedUser->hire_date):lang('UserRole.na')):(($editedUser->$field??'')?:lang('UserRole.na'))) ?></dd></div></dl>
 <?php else: ?>
-<input type="<?= $type ?>" id="<?= $field ?>" name="<?= $field ?>" <?= isset($fieldErrors[$field])?'aria-invalid="true" aria-describedby="'.esc($field,'attr').'-error"':'' ?> value="<?= esc(old($field,$field==='hire_date'?date('Y-m-d'):''),'attr') ?>" <?= $field==='phone'?'':'required' ?> <?= in_array($type,['email','tel','date'],true)?'dir="ltr"':'' ?> <?= $field==='email'?'data-user-email-check data-password-targets="#password,#password_confirm" data-existing-note-target="#users-email-exists-note"':'' ?>>
+<input type="<?= $type ?>" id="<?= $field ?>" name="<?= $field ?>" <?= isset($fieldErrors[$field])?'aria-invalid="true" aria-describedby="'.esc($field,'attr').'-error"':'' ?> value="<?= esc($userValue($field,$field==='hire_date'?date('Y-m-d'):''),'attr') ?>" <?= $field==='phone'?'':'required' ?> <?= in_array($type,['email','tel','date'],true)?'dir="ltr"':'' ?> <?= $field==='email'?'data-user-email-check data-password-targets="#password,#password_confirm" data-existing-note-target="#users-email-exists-note"':'' ?>>
 <?php endif; ?>
 <?= view('users/partials/field_error',['field'=>$field,'fieldErrors'=>$fieldErrors]) ?>
 </div>
@@ -30,8 +37,8 @@
 </section>
 <?php if (!$userEditing && $doctorOnly): ?>
 <section class="form-section">
-    <label><input type="checkbox" name="with_login" value="1" data-doctor-login <?= old('with_login') === '1' ? 'checked' : '' ?>> <?= esc(lang('DoctorScheduleSettings.withLogin')) ?></label>
-    <?= view('users/partials/doctor_credentials', ['optional'=>true]) ?>
+    <label><input type="checkbox" name="with_login" value="1" data-doctor-login <?= $userValue('with_login') === '1' ? 'checked' : '' ?>> <?= esc(lang('DoctorScheduleSettings.withLogin')) ?></label>
+    <?= view('users/partials/doctor_credentials', ['optional'=>true, 'doctorRetry'=>$doctorRetry??[]]) ?>
 </section>
 <?php endif ?>
 <?php if(!$userEditing && !$doctorOnly): ?>

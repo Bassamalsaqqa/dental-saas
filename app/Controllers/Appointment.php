@@ -2,6 +2,8 @@
 
 namespace App\Controllers;
 
+use App\Libraries\BookingDraft;
+
 use App\Services\TreatmentProcedureIntegrationService;
 
 use App\Models\AppointmentModel;
@@ -212,7 +214,19 @@ class Appointment extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic to schedule an appointment.');
         }
 
-        $patientId = $this->request->getGet('patient_id');
+        // A setup link resumes one specific booking. Never mix in query fields from
+        // another tab or use the token to authorize a patient or a reservation.
+        $resume = $this->request->getGet('resume_booking');
+        $fields = $this->request->getGet();
+        if ($resume !== null) {
+            $key = BookingDraft::key($resume, (int) $this->ionAuth->getUserId());
+            $fields = $key ? session()->getTempdata($key) : null;
+            if (!in_array($fields['step'] ?? null, ['doctor', 'return'], true)) {
+                return redirect()->to(base_url('appointment/create'))->with('error', lang('DoctorScheduleSettings.bookingExpired'));
+            }
+        }
+
+        $patientId = $fields['patient_id'] ?? null;
         $selectedPatient = null;
         if ($patientId) {
             $selectedPatient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
@@ -221,19 +235,19 @@ class Appointment extends BaseController
             }
         }
 
-        $examinationId = $this->request->getGet('examination_id');
+        $examinationId = $fields['examination_id'] ?? null;
         $examinationId = is_numeric($examinationId) ? (int)$examinationId : null;
-        $clinicalProcedureId = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('clinical_procedure_id'));
+        $clinicalProcedureId = \App\Services\ClinicSchedulingSettings::positiveInt($fields['clinical_procedure_id'] ?? null);
 
-        $appointmentType = $this->request->getGet('appointment_type');
+        $appointmentType = $fields['appointment_type'] ?? null;
         $allowedTypes = ['consultation', 'treatment', 'follow_up', 'emergency', 'cleaning', 'checkup'];
         if (!in_array($appointmentType, $allowedTypes, true)) {
             $appointmentType = null;
         }
 
-        $rawDate = $this->request->getGet('appointment_date') ?? $this->request->getGet('date');
+        $rawDate = $fields['appointment_date'] ?? $fields['date'] ?? null;
         $requestedDate = is_string($rawDate) ? $this->normalizeDateOnly($rawDate) : null;
-        $rawTime = $this->request->getGet('appointment_time');
+        $rawTime = $fields['appointment_time'] ?? null;
         $requestedTime = is_string($rawTime) && preg_match('/^((?:[01][0-9]|2[0-3]):[0-5][0-9])(?::00)?$/D', trim($rawTime), $timeMatch) === 1
             ? $timeMatch[1]
             : null;
@@ -244,11 +258,15 @@ class Appointment extends BaseController
         } catch (\Throwable) {
             $clinicToday = date('Y-m-d');
         }
-        $providerPrefill = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('provider_user_id'));
+        $providerPrefill = \App\Services\ClinicSchedulingSettings::positiveInt($fields['provider_user_id'] ?? null);
         if ($providerPrefill && !$this->providerDirectoryService->findBookable((int)$clinicId,$providerPrefill)) $providerPrefill=null;
 
-        $returnTo = \App\Libraries\DirectoryReturn::normalize((string) $this->request->getGet('return_to'), ['users'])
-            ?? $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'examination', 'appointment', 'appointments', 'treatment', 'treatments']);
+        $target = is_string($fields['return_to'] ?? null) ? $fields['return_to'] : '';
+        $returnTo = \App\Libraries\DirectoryReturn::normalize($target, ['users'])
+            ?? $this->sanitizeInternalReturnTo($target, ['patient', 'patients', 'examination', 'appointment', 'appointments', 'treatment', 'treatments']);
+        if ($resume !== null && $target === 'dashboard') {
+            $returnTo = 'dashboard';
+        }
         if (!$returnTo) {
             if ($examinationId) {
                 $returnTo = 'examination/' . $examinationId;
@@ -258,6 +276,14 @@ class Appointment extends BaseController
         }
 
         $bookingContext = $this->providerDirectoryService->getBookingContext((int) $clinicId);
+        $setupFields = $resume !== null || empty($bookingContext['providers']) || empty($bookingContext['rooms']) ? $fields : [];
+        if ($resume !== null) {
+            // A language change revisits this URL. Keep the original expiry and
+            // retire the setup form as soon as the booking has a doctor.
+            $fields['step'] = empty($bookingContext['providers']) ? 'doctor' : 'return';
+            unset($fields['doctorRetry']);
+            session()->set($key, $fields);
+        }
         $data = [
             'title' => 'New Appointment',
             'patients' => [], // S4-02e-FIX: Do not preload patient list server-side. Autocomplete will handle it.
@@ -273,6 +299,12 @@ class Appointment extends BaseController
             'requested_date' => $requestedDate,
             'requested_time' => $requestedTime,
             'provider_id_prefill' => $providerPrefill ?? '',
+            'resumed_booking' => $resume,
+            'booking_errors' => $resume !== null ? ($fields['errors'] ?? []) : null,
+            'booking_error' => $resume !== null ? ($fields['error'] ?? null) : null,
+            'duration_prefill' => \App\Services\ClinicSchedulingSettings::positiveInt($setupFields['duration'] ?? null, 480),
+            'room_id_prefill' => \App\Services\ClinicSchedulingSettings::positiveInt($setupFields['room_id'] ?? null),
+            'notes_prefill' => $resume !== null ? ($fields['notes'] ?? '') : '',
             'return_to' => $returnTo
         ];
 
@@ -284,6 +316,12 @@ class Appointment extends BaseController
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic to schedule an appointment.');
+        }
+
+        $resume = $this->request->getPost('resume_booking');
+        $key = $resume !== null ? BookingDraft::key($resume, (int) $this->ionAuth->getUserId()) : null;
+        if ($resume !== null && (!$key || (session()->getTempdata($key)['step'] ?? null) !== 'return')) {
+            return redirect()->to(base_url('appointment/create'))->with('error', lang('DoctorScheduleSettings.bookingExpired'));
         }
 
         $rules = [
@@ -315,7 +353,7 @@ class Appointment extends BaseController
                     ->with('errors', $this->validator->getErrors())
                     ->with('error', lang('UI.validationReviewHighlightedFields'));
             }
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+            return $this->retryBooking($key, 'errors', $this->validator->getErrors());
         }
 
         $currentUser = $this->getCurrentUser();
@@ -354,9 +392,12 @@ class Appointment extends BaseController
                     ->withInput()
                     ->with('error', $result['message']);
             }
-            return redirect()->back()->withInput()->with('error', $result['message']);
+            return $this->retryBooking($key, 'error', $result['message']);
         }
 
+        if ($key !== null) {
+            session()->removeTempdata($key);
+        }
         if ($this->request->isAJAX()) {
             return $this->response->setJSON([
                 'success'     => true,
@@ -385,8 +426,32 @@ class Appointment extends BaseController
             ->with('success', lang('Studio.noticeAppointmentBooked'));
     }
 
+    private function retryBooking(?string $key, string $type, array|string $error)
+    {
+        // A second tab can own the previous URL and session-wide old input.
+        // Restore this submission alone, including absent or cleared procedure IDs.
+        $fields = $this->request->getPost([
+            'patient_id', 'appointment_type', 'appointment_date', 'appointment_time', 'duration',
+            'provider_user_id', 'room_id', 'examination_id', 'clinical_procedure_id', 'notes', 'return_to',
+        ]);
+        $draft = ['step'=>'return', $type=>$error] + array_filter($fields, 'is_string');
+        if ($key === null) {
+            $token = BookingDraft::issue($draft, (int) $this->ionAuth->getUserId());
+            if (!$token) {
+                return redirect()->to(base_url('appointment/create'))->with($type, $error);
+            }
+        } else {
+            $token = $this->request->getPost('resume_booking');
+            session()->set($key, $draft); // Preserve the original expiry.
+        }
+        return redirect()->to(base_url('appointment/create?resume_booking=' . $token));
+    }
+
     private function resolveCreateReturnTo(int $patientId, $examinationIdRaw, $returnToRaw): ?string
     {
+        if ($returnToRaw === 'dashboard' && $this->request->getPost('resume_booking') !== null) {
+            return 'dashboard';
+        }
         $staff = \App\Libraries\DirectoryReturn::normalize((string) $returnToRaw, ['users']);
         if ($staff !== null) {
             return $staff;
@@ -404,7 +469,7 @@ class Appointment extends BaseController
             return $returnTo;
         }
 
-        if (preg_match('#^patient/(\\d+)$#', $returnTo, $matches)) {
+        if (preg_match('#^patient/(\d+)(?:\?tab=appointments)?$#D', $returnTo, $matches)) {
             return ((int) $matches[1] === $patientId) ? $returnTo : null;
         }
 

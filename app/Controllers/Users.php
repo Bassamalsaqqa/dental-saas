@@ -2,6 +2,8 @@
 
 namespace App\Controllers;
 
+use App\Libraries\BookingDraft;
+
 use App\Models\IonAuthModel;
 use App\Models\RoleModel;
 use App\Models\UserModel;
@@ -151,15 +153,26 @@ class Users extends BaseController
 
     public function create()
     {
-        // Get all available roles from roles table
         $clinicId = session()->get('active_clinic_id');
+        $fromHours = $this->request->getGet('from') === 'hours' && has_permission('settings', 'view');
+        $booking = $this->request->getGet('resume_booking');
+        $bookingKey = $booking !== null ? $this->bookingSetupKey($booking) : null;
+        if ($booking !== null && (!$fromHours || !$bookingKey)) {
+            return redirect()->to(base_url('appointment/create'))->with('error', lang('DoctorScheduleSettings.bookingExpired'));
+        }
+
         $roleModel = new \App\Models\RoleModel();
         $rolesData = $roleModel->getAssignableRolesForClinic($clinicId, true);
-        
-        $fromHours = $this->request->getGet('from') === 'hours' && has_permission('settings', 'view');
+
         $doctorOnly = $fromHours || $this->request->getGet('from') === 'doctors';
         $defaultRole = null;
+        $doctorRetry = [];
         if ($doctorOnly) {
+            if ($bookingKey) {
+                $doctorRetry = session()->getTempdata($bookingKey)['doctorRetry'] ?? [];
+            } elseif ((session('doctor_retry')['scope'] ?? null) === [(int) $clinicId, (int) $this->ionAuth->getUserId(), $this->request->getGet('from')]) {
+                $doctorRetry = session('doctor_retry');
+            }
             $rolesData = array_filter($rolesData, static fn(array $role): bool =>
                 \App\Services\ProviderDirectoryService::isDoctorRole((string) $role['slug'], (int) ($role['is_doctor'] ?? 0)));
             $standard = array_filter($rolesData, static fn(array $role): bool => $role['slug'] === 'doctor');
@@ -176,6 +189,8 @@ class Users extends BaseController
             'doctorOnly' => $doctorOnly,
             'title' => lang($doctorOnly ? 'DoctorScheduleSettings.addDoctor' : 'UserRole.createNewUser'),
             'fromHours' => $fromHours,
+            'resumeBooking' => $booking,
+            'doctorRetry' => $doctorRetry,
             'defaultRole' => $defaultRole,
             'roles' => $roles,
             'departments' => $this->getDepartments(),
@@ -184,6 +199,15 @@ class Users extends BaseController
         ];
 
         return $this->view('users/create', $data);
+    }
+
+    private function bookingSetupKey(mixed $token): ?string
+    {
+        $key = BookingDraft::key($token, (int) $this->ionAuth->getUserId());
+        if (!$key || !has_permission('users', 'create')) {
+            return null;
+        }
+        return (session()->getTempdata($key)['step'] ?? null) === 'doctor' ? $key : null;
     }
 
     public function store()
@@ -211,14 +235,18 @@ class Users extends BaseController
         ];
 
         $returnToHours = $this->request->getPost('from') === 'hours' && has_permission('settings', 'view');
+        $booking = $this->request->getPost('resume_booking');
+        $bookingKey = $booking !== null ? $this->bookingSetupKey($booking) : null;
+        if ($booking !== null && (!$returnToHours || !$bookingKey)) {
+            return redirect()->to(base_url('appointment/create'))->with('error', lang('DoctorScheduleSettings.bookingExpired'));
+        }
         $doctorOnly = $returnToHours || $this->request->getPost('from') === 'doctors';
         $withoutLogin = $doctorOnly && $this->request->getPost('with_login') !== '1';
         if ($withoutLogin) {
             unset($rules['email'], $rules['password'], $rules['password_confirm']);
         }
         if (!$this->validateCredentialForm($rules)) {
-            $this->flashCreateInput();
-            return redirect()->back()->with('errors', $this->validator->getErrors());
+            return $this->retryCreate($doctorOnly, $bookingKey, 'errors', $this->validator->getErrors());
         }
 
         $roleId = (int) $this->request->getPost('role');
@@ -237,10 +265,23 @@ class Users extends BaseController
         $result = $membershipService->createMemberWithIdentity($clinicId, $userData, $roleId, (int) $currentUser->id, $withoutLogin);
 
         if (!$result['success']) {
-            $this->flashCreateInput();
-            return redirect()->back()->with('error', $result['message']);
+            return $this->retryCreate($doctorOnly, $bookingKey, 'error', $result['message']);
         }
 
+        if ($booking !== null) {
+            // Retire the submitted setup form before returning, even if the GET is delayed.
+            $draft = session()->getTempdata($bookingKey);
+            session()->removeTempdata($bookingKey);
+            unset($draft['doctorRetry']);
+            $draft['step'] = 'return';
+            $draft['provider_user_id'] = $result['user_id'] ?? null;
+            $next = BookingDraft::issue($draft, (int) $currentUser->id);
+            if (!$next) {
+                return redirect()->to(base_url('appointment/create'))->with('error', lang('DoctorScheduleSettings.bookingExpired'));
+            }
+            return $this->redirectAfterWorkflow('appointment/create?resume_booking=' . $next, [], null, false)
+                ->with('success', $result['message']);
+        }
         if ($returnToHours) {
             return $this->redirectAfterWorkflow('settings?tab=hours', [], null, false)
                 ->with('success', $result['message']);
@@ -250,6 +291,28 @@ class Users extends BaseController
         }
         $returnTo = $this->workflowReturnTo(['users']) ?? 'users';
         return $this->redirectAfterWorkflow($returnTo, ['users'])->with('success', $result['message']);
+    }
+
+    private function retryCreate(bool $doctorOnly, ?string $bookingKey, string $type, array|string $error)
+    {
+        if (!$doctorOnly) {
+            $this->flashCreateInput();
+            return redirect()->back()->with($type, $error);
+        }
+
+        $fields = ['first_name', 'last_name', 'phone', 'role'];
+        if ($this->request->getPost('with_login') === '1') {
+            array_push($fields, 'with_login', 'email');
+        }
+        $retry = ['input' => array_filter($this->request->getPost($fields), 'is_string'), $type => $error];
+        if ($bookingKey) {
+            $draft = session()->getTempdata($bookingKey);
+            $draft['doctorRetry'] = $retry;
+            session()->set($bookingKey, $draft);
+            return redirect()->to(base_url('users/create?from=hours&resume_booking=' . $this->request->getPost('resume_booking')));
+        }
+        $retry['scope'] = [(int) session('active_clinic_id'), (int) $this->ionAuth->getUserId(), $this->request->getPost('from')];
+        return redirect()->back()->with('doctor_retry', $retry);
     }
 
     private function flashCreateInput(): void

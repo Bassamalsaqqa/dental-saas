@@ -13,9 +13,10 @@ foreach (['ClinicRooms','UI','Studio','DoctorScheduling','DoctorSchedulingOutcom
 function lang($key, $args = []) { [$group,$name] = explode('.', $key, 2); $value = $GLOBALS['translations'][$group][$name] ?? $key; foreach($args as $k=>$v) $value=str_replace('{'.$k.'}',(string)$v,$value); return $value; }
 function esc($value, $context = null) { return htmlspecialchars((string)$value, ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8'); }
 function old($key, $default = null) {
-    if ($GLOBALS['scenario'] === 'reentry' && $key === 'room_id') return '32';
+    // Conflicting flash from another tab must never override the scoped draft.
+    if ($GLOBALS['scenario'] === 'reentry' && $key === 'room_id') return '31';
     if ($GLOBALS['scenario'] === 'create-errors') {
-        $old = ['patient_id' => '5', 'appointment_type' => 'consultation', 'provider_user_id' => '11', 'appointment_date' => '2026-12-07', 'duration' => '45', 'notes' => 'Preserved old note'];
+        $old = ['patient_id'=>'6', 'provider_user_id'=>'12', 'duration'=>'90', 'notes'=>'Other booking'];
         return $old[$key] ?? $default;
     }
     return $default;
@@ -152,7 +153,13 @@ if ($scenario === 'edit') {
     $clinical_procedure_id = 44;
     $booking_context = ['enabled'=>true,'schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],'chair_options'=>[]];
 } elseif ($scenario === 'create-errors') {
+    $resumed_booking = str_repeat('a', 48);
+    $selected_patient = ['id'=>5, 'first_name'=>'Test', 'last_name'=>'Patient', 'phone'=>''];
     $requested_date = '2026-12-07';
+    $duration_prefill = 45;
+    $appointment_type_prefill = 'consultation';
+    $provider_id_prefill = 11;
+    $notes_prefill = 'Preserved old note';
     $booking_context = ['enabled'=>true,'schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],'chair_options'=>[]];
     $errors = ['appointment_time' => 'The appointment_time field is required.'];
 }
@@ -172,7 +179,11 @@ if (in_array($scenario,['clinic-create','clinic-multiple','clinic-edit','clinic-
 
 if (!isset($booking_context['rooms'])) {
     $booking_context['rooms'] = [['id'=>31, 'name'=>'Room one']];
-    if ($scenario === 'reentry') $booking_context['rooms'][] = ['id'=>32, 'name'=>'Room two'];
+    if ($scenario === 'reentry') {
+        $booking_context['rooms'][] = ['id'=>32, 'name'=>'Room two'];
+        $resumed_booking = str_repeat('a', 48);
+        $room_id_prefill = 32;
+    }
     if ($editing && !in_array($scenario, ['edit', 'edit-legacy', 'edit-locked-legacy-empty'], true)) {
         $appointment['room_id'] = 31;
     }

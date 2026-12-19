@@ -48,6 +48,133 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         parent::tearDown();
     }
 
+    public function testBookingResumesAfterDoctorSetupAndLanguageSwitch(): void
+    {
+        $db = $this->db;
+        $role = (string) $db->table('roles')->where('slug', 'doctor')->get()->getRow('id');
+        $db->table('clinic_users')->where('clinic_id', $this->clinic)->whereIn('user_id', $this->providers)
+            ->update(['status' => 'inactive']);
+        $this->membership($this->providers[1], $this->otherClinic, (int) $role);
+        $db->table('clinic_rooms')->insert(['clinic_id' => $this->clinic, 'name' => 'Room A', 'is_active' => 1,
+            'created_at' => '2026-01-01 09:00:00', 'updated_at' => '2026-01-01 09:00:00']);
+        $room = (string) $db->insertID();
+        $newDoctors = function () use ($db) {
+            $members = $db->table('clinic_users')->where('clinic_id', $this->clinic)
+                ->whereNotIn('user_id', [$this->actor, ...$this->providers])->get()->getResultArray();
+            // Register even unexpected duplicates for fixture teardown.
+            $this->users = array_unique([...$this->users, ...array_map('intval', array_column($members, 'user_id'))]);
+            return $members;
+        };
+        $visits = fn() => $db->table('appointments')->whereIn('clinic_id', [$this->clinic, $this->otherClinic])->get()->getResultArray();
+
+        // Keep CI's temporary data and flash input across routed requests, including another tab.
+        $get = fn(string $path) => $this->withSession()->withHeaders([])->get($path);
+        $post = function (string $path, array $fields) {
+            $hash = csrf_hash();
+            return $this->withSession()->withHeaders(['Cookie' => config('Security')->cookieName . '=' . $hash,
+                'X-CSRF-TOKEN' => $hash])->post($path, [csrf_token() => $hash] + $fields);
+        };
+        $page = static function (string $path) use ($get): \DOMXPath {
+            $response = $get($path);
+            $response->assertStatus(200);
+            $doc = new \DOMDocument();
+            $doc->loadHTML($response->response()->getBody(), LIBXML_NOERROR | LIBXML_NONET);
+            return new \DOMXPath($doc);
+        };
+        $fields = static function (\DOMXPath $page, string $action): array {
+            $form = '//form[@action="' . base_url($action) . '"]';
+            $values = [];
+            foreach ($page->query("$form//*[@name and not(@disabled) and not(@type='checkbox')]") as $node) {
+                $values[$node->getAttribute('name')] = match ($node->tagName) {
+                    'select' => $page->evaluate('string(option[@selected]/@value)', $node),
+                    'textarea' => $node->textContent,
+                    default => $node->getAttribute('value'),
+                };
+            }
+            self::assertNotEmpty($values[csrf_token()]);
+            unset($values[csrf_token()]);
+            return $values;
+        };
+
+        $draft = ['patient_id' => (string) $this->patient, 'appointment_date' => $this->futureWorkingDate(),
+            'appointment_type' => 'cleaning', 'duration' => '45', 'room_id' => $room,
+            'return_to' => 'appointments?view=all&status=cancelled&page=2'];
+        $start = $page('appointment/create?' . http_build_query($draft + ['appointment_time' => '10:15']));
+        $setup = $start->evaluate('string(//form//a[contains(@href,"users/create?")]/@href)');
+        self::assertStringStartsWith(base_url('users/create') . '?', $setup);
+        self::assertSame(1, preg_match('~^from=hours&resume_booking=([a-f0-9]{48})$~D', parse_url($setup, PHP_URL_QUERY), $match));
+        $path = 'users/create?' . parse_url($setup, PHP_URL_QUERY);
+        $doctor = $page($path);
+        self::assertStringNotContainsString('Synthetic Patient', $doctor->document->saveHTML());
+        $form = $fields($doctor, 'users/store');
+        self::assertEqualsCanonicalizing(['from', 'resume_booking', 'role', 'first_name', 'last_name', 'phone'], array_keys($form));
+        self::assertSame(['hours', $match[1], $role], [$form['from'], $form['resume_booking'], $form['role']]);
+        $form['first_name'] = 'New';
+        $post('users/store', $form)->assertRedirectTo($setup);
+        self::assertSame([], $newDoctors());
+        $post('users/store', ['first_name' => 'Unrelated'])->assertRedirect();
+        self::assertSame('Unrelated', session('_ci_old_input')['post']['first_name']);
+        $retry = $page($path);
+        self::assertSame('true', $retry->evaluate('string(//input[@name="last_name"]/@aria-invalid)'));
+        self::assertSame($form, $fields($retry, 'users/store'));
+        $form['last_name'] = 'Doctor';
+        $created = $post('users/store', $form);
+        $members = $newDoctors();
+        self::assertCount(1, $members);
+        $id = (string) $members[0]['user_id'];
+        self::assertSame([$role, 'active'], [(string) $members[0]['role_id'], $members[0]['status']]);
+        $user = $db->table('users')->where('id', $id)->get()->getRowArray();
+        self::assertSame(['New', 'Doctor', 0, null, null],
+            [$user['first_name'], $user['last_name'], (int) $user['active'], $user['email'], $user['password']]);
+        self::assertNull((new ProviderDirectoryService($db))->findBookable($this->otherClinic, (int) $id));
+        $resume = $created->getRedirectUrl();
+        self::assertStringStartsWith(base_url('appointment/create') . '?', $resume);
+        self::assertSame(1, preg_match('~^resume_booking=([a-f0-9]{48})$~D', parse_url($resume, PHP_URL_QUERY), $match));
+        self::assertNotSame($form['resume_booking'], $match[1]);
+        $replay = $post('users/store', $form);
+        self::assertSame($members, $newDoctors());
+        $replay->assertRedirectTo(base_url('appointment/create'));
+
+        // A second eligible doctor prevents sole-option selection from masking lost identity.
+        $db->table('clinic_users')->where(['clinic_id' => $this->clinic, 'user_id' => $this->providers[0]])->update(['status' => 'active']);
+        $path = 'appointment/create?' . parse_url($resume, PHP_URL_QUERY);
+        $english = $page($path);
+        $switch = $english->evaluate('string(//a[@class="language-switch"]/@href)');
+        self::assertStringStartsWith(base_url('language/switch/ar') . '?', $switch);
+        $get('language/switch/ar?' . parse_url($switch, PHP_URL_QUERY))->assertRedirectTo($resume);
+        $arabic = $page($path);
+        self::assertSame('rtl', $arabic->evaluate('string(/html[@lang="ar"]/@dir)'));
+        $booking = $fields($arabic, 'appointment/store');
+        self::assertSame($fields($english, 'appointment/store'), $booking);
+        foreach ($draft + ['provider_user_id' => $id, 'resume_booking' => $match[1], 'notes' => ''] as $key => $value) {
+            self::assertSame($value, $booking[$key], $key);
+        }
+        self::assertSame(base_url($draft['return_to']), $arabic->evaluate('string(//a[@data-form-cancel]/@href)'));
+        $config = json_decode($arabic->evaluate('string(//script[@id="booking-config"])'), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('10:15', $config['selectedTime']);
+        self::assertSame(base_url('appointment/available-time-slots'), $config['url']);
+        $times = static function () use ($get, $booking): array {
+            $slots = $get('appointment/available-time-slots?' . http_build_query(['date' => $booking['appointment_date'],
+                'duration' => $booking['duration'], 'provider_user_id' => $booking['provider_user_id'], 'room_id' => $booking['room_id']]));
+            $slots->assertStatus(200);
+            return array_column(json_decode($slots->getJSON(), true, 512, JSON_THROW_ON_ERROR), 'value');
+        };
+        self::assertContains($config['selectedTime'], $times());
+        self::assertSame([], $visits());
+        $booking['appointment_time'] = $config['selectedTime'];
+        $post('appointment/store', $booking)->assertRedirectTo(base_url($draft['return_to']));
+        $post('appointment/store', $booking)->assertRedirectTo(base_url('appointment/create'));
+        $saved = $visits();
+        self::assertCount(1, $saved);
+        $remaining = $times();
+        self::assertNotContains('10:45', $remaining);
+        self::assertContains('11:00', $remaining);
+        foreach (['clinic_id' => $this->clinic, 'created_by' => $this->actor, 'provider_user_id' => $id,
+            'appointment_time' => '10:15:00', 'chair_name' => 'New Doctor'] + array_diff_key($draft, ['return_to' => true]) as $key => $value) {
+            self::assertSame((string) $value, (string) $saved[0][$key], $key);
+        }
+    }
+
     public function testDoctorProfileAndLoginStayOnTheSameMembership(): void
     {
         $member = new ClinicMembershipService($this->db);

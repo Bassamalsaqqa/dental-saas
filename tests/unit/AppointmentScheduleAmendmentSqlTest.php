@@ -47,6 +47,38 @@ final class AppointmentScheduleAmendmentSqlTest extends ScheduleImpactFixture
         parent::tearDown();
     }
 
+    public function testMissedQueueShowsTheEarliestRemainingBookingForTheSamePatient(): void
+    {
+        $service = new AppointmentSchedulingService($this->db);
+        $model = new AppointmentModel($this->db);
+        $day = $this->futureWorkingDate();
+        $ids = [];
+        foreach (['10:00', '11:00', '12:00'] as $time) {
+            $payload = $this->payload(['appointment_date'=>$day, 'appointment_time'=>$time]);
+            $created = $service->createForClinic($this->clinic, $payload, $this->actor);
+            self::assertTrue($created['success'], json_encode($created));
+            $ids[] = (int) $created['id'];
+        }
+        $appointments = $this->db->table('appointments');
+        $appointments->where(['clinic_id'=>$this->clinic, 'id'=>$ids[0]])
+            ->update(['status'=>'no_show', 'appointment_date'=>date('Y-m-d', strtotime('-1 day'))]);
+        $missed = fn() => $model->getAppointmentsByClinic($this->clinic, 10, 0, '', 'recent_missed');
+        foreach (['11:00:00', '12:00:00', null] as $i=>$expected) {
+            $rows = $missed();
+            self::assertCount(1, $rows);
+            self::assertSame($ids[0], (int) $rows[0]['id']);
+            $next = $rows[0]['next_appointment'];
+            if ($expected) {
+                self::assertSame($this->patient, (int) $next['patient_id']);
+                self::assertSame($day, $next['appointment_date']);
+                self::assertSame($expected, $next['appointment_time']);
+                $appointments->where(['clinic_id'=>$this->clinic, 'id'=>$ids[$i + 1]])->update(['status'=>'cancelled']);
+            } else {
+                self::assertNull($next);
+            }
+        }
+    }
+
     public function testCompletedCorrectionHasOneRevisionAndLeavesFutureSlotAvailable(): void
     {
         $service = new AppointmentSchedulingService($this->db);

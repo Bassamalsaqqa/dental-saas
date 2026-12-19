@@ -349,6 +349,40 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.equal(parsed.pastHintEl.textContent, parsed.config.labels.pastHint); checks++;
     }
 
+    // Returning from doctor setup carries an intended time, never a reserved slot.
+    {
+      const html = execFileSync(phpBin, ['tests/standalone/AppointmentDoctorSetup.php', '--render', locale], {encoding:'utf8'});
+      const parsed = parseBookingHtml(html);
+      assert.equal(parsed.config.selectedTime, '10:15'); checks++;
+      assert.match(html, /name="resume_booking" value="[0-9a-f]{48}"/); checks++;
+      const requests = [];
+      mountStudioBooking(parsed, url => new Promise(resolve => requests.push({url: new URL(url), resolve})));
+      assert.deepEqual(Object.fromEntries(requests[0].url.searchParams),
+        {date:'2027-05-07', duration:'30', provider_user_id:'77', room_id:'31'}); checks++;
+      requests[0].resolve({ok:true, json:async () => [{value:'11:00', display:'11:00'}]});
+      await flush();
+      assert.equal(parsed.timeEl.value, ''); checks++;
+      assert.equal(parsed.timeEl.options.some(option => option.value === '10:15'), false); checks++;
+      assert.equal(parsed.feedbackEl.hidden, false); checks++;
+      assert.equal(parsed.feedbackEl.textContent, parsed.config.labels.timeUnavailable); checks++;
+      parsed.timeEl.value = '11:00';
+      parsed.timeEl.dispatchEvent({type:'change'});
+      assert.equal(parsed.feedbackEl.hidden, true); checks++;
+      assert.equal(parsed.durEl.value, '30'); checks++;
+
+      const available = parseBookingHtml(html);
+      mountStudioBooking(available, async () => ({ok:true, json:async () => [{value:'10:15:00', display:'10:15'}]}));
+      await flush();
+      assert.equal(available.timeEl.value, '10:15'); checks++;
+      assert.equal(available.feedbackEl.hidden, true); checks++;
+      available.timeEl.value = '';
+      available.timeEl.dispatchEvent({type:'change'});
+      available.dateEl.value = '2027-05-08';
+      available.dateEl.dispatchEvent({type:'change'});
+      await flush();
+      assert.equal(available.timeEl.value, ''); checks++;
+    }
+
     // 6b. Procedure-linked booking: sends intent=upcoming + clinical_procedure_id without edit/exclusion params, and shows upcoming-only hint on past date
     {
       const parsed = parseBookingHtml(renderScenario(locale, 'create-procedure'));
@@ -419,9 +453,12 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.equal(parsed.timeEl.disabled, true); checks++;
     }
 
-    // 7. Create with validation errors & old input: aria-invalid and preserved old values
+    // 7. A rejected booking belongs to its own retry even if another tab has flashed input.
     {
-      const parsed = parseBookingHtml(renderScenario(locale, 'create-errors'));
+      const html = renderScenario(locale, 'create-errors');
+      assert.ok(html.includes('Preserved old note') && !html.includes('Other booking')); checks++;
+      assert.ok(html.includes('name="resume_booking" value="' + 'a'.repeat(48) + '"')); checks++;
+      const parsed = parseBookingHtml(html);
       assert.equal(parsed.timeEl.getAttribute('aria-invalid'), 'true'); checks++;
       assert.equal(parsed.durEl.value, '45'); checks++;
       assert.equal(parsed.resourceEl.value, '11'); checks++;
