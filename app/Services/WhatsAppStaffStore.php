@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Libraries\ApiRuntimeContext;
 use CodeIgniter\Database\BaseConnection;
 use RuntimeException;
 
@@ -59,11 +60,61 @@ final class WhatsAppStaffStore
         }
     }
 
+    /** Local queue adapter for process(). The locked command and ledger commit together. */
+    public function queueReply(array $job, array $reply): array
+    {
+        // NotificationService and its models use the shared application connection.
+        if ($this->db->transDepth !== 1 || $this->db !== \Config\Database::connect()) {
+            throw new RuntimeException('Staff queue must share the command transaction');
+        }
+        $clinic = (int) $job['clinic_id'];
+        $actor = (int) $job['user_id'];
+        if (PHP_SAPI !== 'cli' || $clinic <= 0 || $actor <= 0
+            || ApiRuntimeContext::getClinicId() !== null || ApiRuntimeContext::getUserId() !== null) {
+            throw new RuntimeException('Staff queue requires an isolated worker');
+        }
+        $metric = 'notifications_whatsapp';
+        $period = date('Y-m-01');
+        $usage = fn() => (int) ($this->lock('plan_usage',
+            'clinic_id = ? AND metric_key = ? AND period_start = ?', [$clinic, $metric, $period])['metric_value'] ?? 0);
+        $before = $usage();
+        $limit = (new PlanGuard($this->db))->getLimitValue($clinic, $metric);
+        // Authorization can establish an older snapshot than this locking read.
+        if ((int) $limit !== -1 && $before >= (int) $limit) {
+            return ['status' => 'unconfirmed'];
+        }
+        $payload = ['text' => $reply['text'], 'staff_command_event' => (int) $job['event_id']];
+        $session = session();
+        $previous = $session->get('active_clinic_id');
+        try {
+            $session->set('active_clinic_id', $clinic);
+            $result = (new NotificationService())->enqueue($clinic, 'whatsapp',
+                [['type' => 'user', 'id' => $actor]], $payload, $actor);
+        } finally {
+            if ($previous === null) {
+                $session->remove('active_clinic_id');
+            } else {
+                $session->set('active_clinic_id', $previous);
+            }
+        }
+        $id = (int) ($result['notification_ids'][0] ?? 0);
+        $row = $id ? $this->lock('notifications',
+            'id = ? AND clinic_id = ? AND channel_type = ? AND recipient_type = ? AND recipient_id = ?',
+            [$id, $clinic, 'whatsapp', 'user', $actor]) : null;
+        if ($result['pending'] !== 1 || ($row['status'] ?? null) !== 'pending'
+            || json_decode($row['payload_json'], true) !== $payload || date('Y-m-01') !== $period
+            || $usage() !== $before + ((int) $limit === -1 ? 0 : 1)) {
+            return ['status' => 'unconfirmed'];
+        }
+        return ['status' => 'queued', 'quotaConfirmed' => true, 'message_digest' => $job['message_digest'],
+            'clinic_id' => $clinic, 'recipient_type' => 'user', 'recipient_id' => $actor, 'notification_id' => $id];
+    }
+
     private function lock(string $table, string $predicate, array $values): ?array
     {
         $result = $this->db->query("SELECT * FROM $table WHERE $predicate FOR UPDATE", $values);
         if (!$result) {
-            throw new RuntimeException('Staff lookup failed');
+            throw new RuntimeException('Staff lookup failed', (int) $this->db->error()['code']);
         }
         return $result->getRowArray();
     }

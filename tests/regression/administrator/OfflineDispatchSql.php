@@ -196,6 +196,149 @@ final class OfflineDispatchSql extends CIUnitTestCase
         }
     }
 
+    private static function checkStaffWorker($db, Closure $usage, Closure $limit): void
+    {
+        // Only these two connection-local fixtures. Never install a staged migration.
+        $source = escapeshellarg(__DIR__ . '/../../standalone/WhatsAppStaffSchema.php');
+        $ddl = json_decode(shell_exec(escapeshellarg(PHP_BINARY) . " $source --fixture"), true, 4, JSON_THROW_ON_ERROR);
+        foreach (['whatsapp_staff_links', 'whatsapp_staff_commands'] as $index => $table) {
+            self::assertStringStartsWith("CREATE TABLE $table (", $ddl[$index]);
+            self::assertTrue($db->query(preg_replace('/^CREATE TABLE /', 'CREATE TEMPORARY TABLE ', $ddl[$index])));
+        }
+        $permissions = new App\Services\PermissionService($db);
+        $roles = new App\Models\RoleModel($db);
+        $permission = (int) $db->table('permissions')->where(['module' => 'appointments', 'action' => 'view'])->get()->getRow('id');
+        self::assertGreaterThan(0, $permission);
+        self::assertTrue($db->table('users')->insert([
+            'email' => 'staff_fixture@example.test', 'username' => 'staff_fixture', 'first_name' => 'Staff',
+            'last_name' => 'Fixture', 'password' => password_hash(bin2hex(random_bytes(32)), PASSWORD_DEFAULT),
+            'ip_address' => '127.0.0.1', 'active' => 1, 'created_on' => time(),
+        ]));
+        $staff = (int) $db->insertID();
+        self::assertTrue($db->table('roles')->insert(['clinic_id' => 1, 'name' => 'Staff fixture',
+            'slug' => 'staff_fixture', 'is_active' => 1, 'is_system' => 0, 'created_by' => $staff]));
+        $role = (int) $db->insertID();
+        self::assertTrue($db->table('role_permissions')->insert(['role_id' => $role, 'permission_id' => $permission, 'granted' => 1]));
+        self::assertTrue($db->table('clinic_users')->insert(['clinic_id' => 1, 'user_id' => $staff, 'role_id' => $role, 'status' => 'active']));
+        self::assertSame($role, $permissions->getTenantRoleId($staff, 1));
+        $store = new App\Services\WhatsAppStaffStore($db);
+        $number = '009876';
+        $now = new DateTimeImmutable('2026-12-18T11:00:00Z');
+        $worker = new App\Services\WhatsAppStaffAssistant($store, $permissions, $roles, new App\Services\PlanGuard($db),
+            random_bytes(32), fn() => ['verified' => true, 'actor' => $staff, 'clinic' => 1],
+            fn() => ['signed' => true, 'clinic' => 1, 'sender' => $number, 'staffOnly' => true],
+            fn($clinic, $digest) => [['actor' => $staff, 'clinic' => 1, 'sender_digest' => $digest,
+                'clinicNow' => $now, 'patientMatches' => 0, 'uniqueStaff' => true, 'clinicSelected' => true,
+                'activeMember' => true, 'entitled' => true, 'enabled' => true, 'canReceive' => true]],
+            static function () use (&$now) { return $now; }, 60, 300, 10, 5, 3);
+        $record = static function (string $body) use ($db, $number): int {
+            $id = 'fixture-' . bin2hex(random_bytes(8));
+            self::assertTrue($db->table('whatsapp_delivery_events')->insert([
+                'provider_event_id' => $id, 'event_type' => 'message:text',
+                'payload_json' => json_encode(['message' => ['from' => $number, 'id' => $id, 'type' => 'text',
+                    'text' => ['body' => $body]]], JSON_THROW_ON_ERROR),
+            ]));
+            return (int) $db->insertID();
+        };
+        self::assertSame('linked', $worker->inbound($record($worker->begin($number))));
+        $snapshot = static fn() => [(int) $usage(1)[0]['metric_value'], $db->table('notifications')->countAllResults(), RecordingTransport::$calls];
+        $before = $snapshot();
+        // Another connection uses the last slot after authorization established a read snapshot.
+        $peer = Config\Database::connect('tests', false);
+        $mode = (int) $db->query('SELECT @@session.innodb_snapshot_isolation AS flag')->getRow('flag');
+        try {
+            self::assertNotSame($db->query('SELECT CONNECTION_ID()')->getRowArray(), $peer->query('SELECT CONNECTION_ID()')->getRowArray());
+            // Test both MariaDB's conflict rejection and InnoDB's current-row locking read.
+            foreach ([1, 0] as $strict) {
+                self::assertTrue($db->query("SET SESSION innodb_snapshot_isolation = $strict"));
+                $limit($before[0] + 1);
+                $event = $record('مواعيد اليوم');
+                self::assertSame('queued', $worker->inbound($event));
+                $token = $worker->claim($event);
+                self::assertNotNull($token);
+                try {
+                    $status = $worker->process($event, $token, static function ($job, $reply) use ($peer, $store, $snapshot, $before) {
+                        self::assertSame($before, $snapshot());
+                        self::assertTrue($peer->table('plan_usage')->where([
+                            'clinic_id' => 1, 'metric_key' => 'notifications_whatsapp', 'period_start' => date('Y-m-01'),
+                        ])->increment('metric_value'));
+                        self::assertSame(1, $peer->affectedRows());
+                        self::assertSame($before, $snapshot(), 'worker retained its older consistent read');
+                        return $store->queueReply($job, $reply);
+                    });
+                    self::assertSame(0, $strict);
+                    self::assertSame('failed', $status);
+                } catch (RuntimeException $error) {
+                    self::assertSame(1, $strict);
+                    self::assertSame(1020, $error->getCode(), $error->getMessage());
+                    self::assertSame(0, $db->transDepth);
+                    self::assertSame('0', (string) $db->query('SELECT @@session.in_transaction AS tx')->getRow('tx'));
+                    $db->resetTransStatus();
+                }
+                ++$before[0];
+                self::assertSame($before, $snapshot());
+            }
+        } finally {
+            $db->query("SET SESSION innodb_snapshot_isolation = $mode");
+            $peer->close();
+            $limit(100);
+        }
+
+        foreach (['blocked', 'interrupted', 'expired', 'pending'] as $scenario) {
+            $ambient = in_array($scenario, ['blocked', 'expired'], true) ? null : 2;
+            if ($ambient === null) session()->remove('active_clinic_id');
+            else session()->set('active_clinic_id', $ambient);
+            $event = $record('مواعيد اليوم');
+            self::assertSame('queued', $worker->inbound($event));
+            $token = $worker->claim($event);
+            self::assertNotNull($token);
+            OfflineChannel::$disabledClinic = $scenario === 'blocked' ? 1 : null;
+            $stop = new RuntimeException('Interrupted after writing notification');
+            try {
+                $status = $worker->process($event, $token, static function ($job, $reply) use (
+                    $scenario, $store, $stop, $snapshot, $before, &$now
+                ) {
+                    $receipt = $store->queueReply($job, $reply);
+                    self::assertSame([$before[0]+1, $before[1]+1, $before[2]], $snapshot());
+                    if ($scenario === 'interrupted') throw $stop;
+                    if ($scenario === 'expired') $now = $now->modify('+10 seconds');
+                    return $receipt;
+                });
+                self::assertSame(['blocked' => 'failed', 'expired' => 'stale', 'pending' => 'completed'][$scenario], $status);
+            } catch (RuntimeException $error) {
+                self::assertSame($stop, $error);
+                self::assertSame('interrupted', $scenario);
+            } finally {
+                OfflineChannel::$disabledClinic = null;
+            }
+            self::assertSame($ambient, session('active_clinic_id'));
+            $job = $db->table('whatsapp_staff_commands')->where('event_id', $event)->get()->getRowArray();
+            if ($scenario !== 'pending') {
+                self::assertSame($before, $snapshot());
+                self::assertNull($job['notification_id']);
+                self::assertSame($scenario === 'blocked' ? 'failed' : 'processing', $job['status']);
+                if ($scenario !== 'interrupted') continue;
+                $now = $now->modify('+10 seconds');
+                $replacement = $worker->claim($event);
+                self::assertNotNull($replacement);
+                self::assertSame('stale', $worker->process($event, $token, $store->queueReply(...)));
+                self::assertSame('completed', $worker->process($event, $replacement, $store->queueReply(...)));
+                self::assertSame($ambient, session('active_clinic_id'));
+                $job = $db->table('whatsapp_staff_commands')->where('event_id', $event)->get()->getRowArray();
+            }
+            self::assertSame('completed', $job['status']);
+            $row = $db->table('notifications')->where(['id' => $job['notification_id'], 'clinic_id' => 1,
+                'recipient_type' => 'user', 'recipient_id' => $staff, 'status' => 'pending'])->get()->getRowArray();
+            self::assertSame($event, json_decode($row['payload_json'], true)['staff_command_event']);
+            self::assertSame('/appointment?date=2026-12-18', $worker->open($event));
+            self::assertSame('silent', $worker->inbound($event));
+            self::assertSame('stale', $worker->process($event, $token, $store->queueReply(...)));
+            self::assertSame([$before[0]+1, $before[1]+1, $before[2]], $snapshot());
+            $before = $snapshot();
+        }
+        session()->set('active_clinic_id', 1);
+    }
+
     public function testRevisionAndLateOptout(): void
     {
         self::installDoubles();
@@ -1143,5 +1286,7 @@ final class OfflineDispatchSql extends CIUnitTestCase
         }
         OfflineChannel::$owners = [1];
         self::assertSame($calls, RecordingTransport::$calls);
+        // Last: never dispatch the pending synthetic staff replies.
+        self::checkStaffWorker($db, $usage, $limit);
     }
 }
