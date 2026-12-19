@@ -92,7 +92,7 @@ def identity(port):
     assert Path(f'/proc/{proc.pid}').stat().st_uid == os.getuid()
 
 
-def launch(port, args, env):
+def launch(port, args, env, pid_file=None):
     checkpoint()
     assert port not in children and not listeners(port)
     proc = subprocess.Popen(args, cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -103,7 +103,9 @@ def launch(port, args, env):
         assert proc.poll() is None
         if listeners(port):
             identity(port)
-            return proc.pid
+            # MariaDB can bind before it publishes the PID. Keep the existing deadline.
+            if pid_file is None or (pid_file.is_file() and pid_file.stat().st_size):
+                return proc.pid
         time.sleep(.05)
     raise TimeoutError(port)
 
@@ -190,7 +192,7 @@ def profile(n, workload="legacy", *, start_web=True):
             f'--socket={w}/m.sock', f'--pid-file={w}/m.pid','--bind-address=127.0.0.1','--port=3307',
             '--skip-name-resolve','--event-scheduler=OFF','--innodb-buffer-pool-size=64M','--max-connections=12',
             '--innodb-read-io-threads=1','--innodb-write-io-threads=1'],
-            dict(env, LD_LIBRARY_PATH=str(base/'lib/x86_64-linux-gnu')))
+            dict(env, LD_LIBRARY_PATH=str(base/'lib/x86_64-linux-gnu')), pid_file=w/'m.pid')
         assert int((w/'m.pid').read_text()) == pid
         env['PERF_PID'] = str(pid)
         result = subprocess.run(['php','scripts/safe_test_runner.php','--check-only'], cwd=repo,

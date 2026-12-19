@@ -15,6 +15,20 @@ import isolate
 
 
 class CollectorTest(unittest.TestCase):
+    def test_database_listener_can_precede_pid_file(self):
+        proc = Mock(pid=2468)
+        proc.poll.return_value = None
+        pid_file = Mock()
+        pid_file.is_file.side_effect = [False, True, True]
+        pid_file.stat.side_effect = [Mock(st_size=0), Mock(st_size=5)]
+        with patch.dict(isolate.children, clear=True), \
+                patch.object(isolate.subprocess, 'Popen', return_value=proc), \
+                patch.object(isolate, 'listeners', side_effect=[[], ['local'], ['local'], ['local']]), \
+                patch.object(isolate, 'identity') as identity, patch.object(isolate.time, 'sleep') as sleep:
+            self.assertEqual(proc.pid, isolate.launch(isolate.db_port, [], {}, pid_file=pid_file))
+            self.assertEqual(3, identity.call_count)
+            self.assertEqual(2, sleep.call_count)
+
     def test_nearest_rank(self):
         rows = [dict.fromkeys(collect.fields, i) | {'ok': True} for i in range(30,0,-1)]
         report = collect.summarize(rows + [{'ok': False}])
