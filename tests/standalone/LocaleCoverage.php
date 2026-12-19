@@ -53,27 +53,13 @@ foreach ($groups as $group => $locales) {
     if (count($locales) !== 2) $errors[] = "$group only in " . key($locales);
 }
 
-// Existing library differences only. Remove entries as the Auth catalogues converge.
-$exceptions = [
-    'Auth.emailForgotPassword_heading' => 'en',
-    'Auth.emailForgotPassword_subheading' => 'en',
-    'Auth.emailForgotPassword_link' => 'en',
-    'IonAuth.empty_identity' => 'ar',
-    'IonAuth.unregistered_identity' => 'ar',
-    'IonAuth.already_activated_identity' => 'ar',
-];
 $keys = array_keys($catalog['en'] + $catalog['ar']);
 sort($keys, SORT_STRING);
 $equal = 0;
 foreach ($keys as $key) {
     foreach (['en', 'ar'] as $locale) {
         if (!array_key_exists($key, $catalog[$locale])) {
-            if (($exceptions[$key] ?? null) === $locale) {
-                echo "$key missing $locale (legacy exception)\n";
-                unset($exceptions[$key]);
-            } else {
-                $errors[] = "$key missing $locale";
-            }
+            $errors[] = "$key missing $locale";
             continue 2;
         }
         $value = $catalog[$locale][$key];
@@ -91,7 +77,6 @@ foreach ($keys as $key) {
         $errors[] = "$key tokens en=[" . implode(',', localeTokens($en)) . '] ar=[' . implode(',', localeTokens($ar)) . ']';
     }
 }
-foreach ($exceptions as $key => $locale) $errors[] = "$key stale $locale exception";
 foreach ($errors as $error) fwrite(STDERR, "$error\n");
 printf("%d groups, %d keys, %d identical values (informational), %d errors\n", count($groups), count($keys), $equal, count($errors));
 exit($errors ? 1 : 0);

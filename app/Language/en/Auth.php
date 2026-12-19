@@ -154,7 +154,11 @@ return [
 	'forgot_password_email_not_found'         => 'No record of that email address.',
 	'forgot_password_identity_not_found'         => 'No record of that username.',
 
-	// Reset Password
+	'emailForgotPassword_heading' => 'Reset password for %s',
+    'emailForgotPassword_subheading' => 'Use this link to continue: %s.',
+    'emailForgotPassword_link' => 'Reset your password',
+
+    // Reset Password
 	'reset_password_heading'                               => 'Change Password',
 	'reset_password_new_password_label'                    => 'New Password (at least %s characters long):',
 	'reset_password_new_password_confirm_label'            => 'Confirm New Password:',

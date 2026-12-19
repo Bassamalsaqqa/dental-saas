@@ -19,8 +19,8 @@
 	'account_creation_unsuccessful'          => 'حدث خطأ اثناء انشاء حسابك لدينا',
 	'account_creation_duplicate_email' 	    => 'هذا البريد الإلكترونى تم استخدامه من قبل او غير صحيح',
 	'account_creation_duplicate_identity'    => 'اسم المستخدم تم التسجيل به من قبل او غير صحيح',
-	'account_creation_missing_defaultGroup' => 'Default group is not set',
-	'account_creation_invalid_defaultGroup' => 'Invalid default group name set',
+	'account_creation_missing_defaultGroup' => 'لم تُحدّد المجموعة الافتراضية.',
+	'account_creation_invalid_defaultGroup' => 'اسم المجموعة الافتراضية غير صالح.',
 
 	// Password
 	'password_change_successful'   => 'تم تغيير كلمة السر',
@@ -35,13 +35,17 @@
 	'deactivate_unsuccessful'        => 'لا يمكن إيقاف حسابك',
 	'activation_email_successful'    => 'تم إرسال بريد التفعيل',
 	'activation_email_unsuccessful'  => 'لا يمكن ارسال بريد التفعيل',
-	'deactivate_current_user_unsuccessful'=> 'You cannot De-Activate your self.',
+	'deactivate_current_user_unsuccessful'=> 'لا يمكنك تعطيل حسابك بنفسك.',
 
-	// Login / Logout
+	'empty_identity' => 'تعذّر إكمال الطلب. حاول مرة أخرى.',
+    'unregistered_identity' => 'لا يوجد حساب بهذا البريد الإلكتروني. أنشئ حسابًا أولًا.',
+    'already_activated_identity' => 'الحساب مفعّل بالفعل. يمكنك تسجيل الدخول.',
+
+    // Login / Logout
 	'login_successful'             => 'تم تسجيل الدخول بنجاح',
 	'login_unsuccessful'           => 'معلومات الدخول غير صحيحة',
-	'login_unsuccessful_not_active'=> 'Account is inactive',
-	'login_timeout'                => 'Temporarily Locked Out.  Try again later.',
+	'login_unsuccessful_not_active'=> 'هذا الحساب غير نشط.',
+	'login_timeout'                => 'توقف تسجيل الدخول مؤقتًا. حاول مرة أخرى لاحقًا.',
 	'logout_successful'            => 'تم تسجيل خروجك',
 
 	// Account Changes
@@ -54,23 +58,23 @@
 	'delete_unsuccessful' 		 	 => 'لا يمكن إلغاء المستخدم',
 
 	// Groups
-	'group_creation_successful'  => 'Group created Successfully',
-	'group_already_exists'       => 'Group name already taken',
-	'group_update_successful'    => 'Group details updated',
-	'group_delete_successful'    => 'Group deleted',
-	'group_delete_unsuccessful' 	=> 'Unable to delete group',
-	'group_delete_notallowed'    => 'Can\'t delete the administrators\' group',
-	'group_name_required' 		=> 'Group name is a required field',
-	'group_name_admin_not_alter' => 'Admin group name can not be changed',
+	'group_creation_successful'  => 'تم إنشاء المجموعة.',
+	'group_already_exists'       => 'اسم المجموعة مستخدم بالفعل.',
+	'group_update_successful'    => 'تم تحديث بيانات المجموعة.',
+	'group_delete_successful'    => 'تم حذف المجموعة.',
+	'group_delete_unsuccessful' 	=> 'تعذر حذف المجموعة.',
+	'group_delete_notallowed'    => 'لا يمكن حذف مجموعة المسؤولين.',
+	'group_name_required' 		=> 'أدخل اسم المجموعة.',
+	'group_name_admin_not_alter' => 'لا يمكن تغيير اسم مجموعة المسؤولين.',
 
 	// Activation Email
-	'emailActivation_subject'            => 'Account Activation',
-	'emailActivate_heading'    => 'Activate account for %s',
-	'emailActivate_subheading' => 'Please click this link to %s.',
-	'emailActivate_link'       => 'Activate Your Account',
+	'emailActivation_subject'            => 'تفعيل الحساب',
+	'emailActivate_heading'    => 'تفعيل حساب %s',
+	'emailActivate_subheading' => 'استخدم الرابط التالي للمتابعة: %s.',
+	'emailActivate_link'       => 'تفعيل حسابك',
 	// Forgot Password Email
-	'email_forgotten_password_subject'    => 'Forgotten Password Verification',
-	'emailForgotPassword_heading'    => 'Reset Password for %s',
-	'emailForgotPassword_subheading' => 'Please click this link to %s.',
-	'emailForgotPassword_link'       => 'Reset Your Password',
+	'email_forgotten_password_subject'    => 'طلب إعادة تعيين كلمة المرور',
+	'emailForgotPassword_heading'    => 'إعادة تعيين كلمة المرور لحساب %s',
+	'emailForgotPassword_subheading' => 'استخدم الرابط التالي للمتابعة: %s.',
+	'emailForgotPassword_link'       => 'إعادة تعيين كلمة المرور',
  ];
