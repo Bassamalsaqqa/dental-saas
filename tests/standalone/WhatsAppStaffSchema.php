@@ -89,5 +89,25 @@ namespace {
         "status = 'completed' AND notification_id IS NOT NULL", 'expires_at > created_at'] as $rule) {
         check(str_contains($jobs, $rule), "Missing job rule $rule");
     }
+    if (($argv[1] ?? '') === '--fixture') {
+        require $dir . '2026-12-18-000001_WhatsAppProviderCalls.php';
+        $calls = new class {
+            public array $queries = [];
+            public function query(string $sql): bool
+            {
+                $this->queries[] = $sql;
+                return true;
+            }
+        };
+        (new App\Database\Migrations\WhatsAppProviderCalls($calls))->up();
+        check(count($calls->queries) === 2
+            && str_starts_with($calls->queries[0], 'CREATE TABLE whatsapp_provider_calls (')
+            && str_ends_with($calls->queries[0], ') ENGINE=InnoDB')
+            && !str_contains($calls->queries[0], ';')
+            && $calls->queries[1] === 'ALTER TABLE whatsapp_tenant_policies ADD COLUMN quota_history_verified_at DATETIME(6) NULL',
+            'Expected staged quota statements');
+        echo json_encode([$links, $jobs, ...$calls->queries], JSON_THROW_ON_ERROR);
+        exit;
+    }
     echo "Staff link and command migration source checks passed (no SQL executed).\n";
 }

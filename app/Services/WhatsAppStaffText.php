@@ -22,8 +22,8 @@ final class WhatsAppStaffText
         if (self::isOptOut($text)) {
             return ['status' => 'opt_out'];
         }
-        $command = self::normalize($text);
-        if ($command === null) {
+        $parsed = self::parse($text);
+        if ($parsed === null) {
             return $silent;
         }
         if ($actorId <= 0 || $clinicId <= 0) {
@@ -43,6 +43,16 @@ final class WhatsAppStaffText
             return $silent;
         }
 
+        return self::render($parsed['intent'], $parsed['locale'], $access);
+    }
+
+    /** @return array{intent:string,locale:string}|null */
+    public static function parse(string $text): ?array
+    {
+        $command = self::normalize($text);
+        if ($command === null || self::isOptOut($text)) {
+            return null;
+        }
         $ar = preg_match('/\p{Arabic}/u', $command) === 1;
         $intent = match (preg_replace('/[ ?؟!]+$/u', '', $command)) {
             'help', '/help', 'menu', 'what can i ask', 'شو أكتب', 'شو اكتب', 'مساعدة', 'ساعدني', 'شو بتقدر تعمل' => 'help',
@@ -56,6 +66,17 @@ final class WhatsAppStaffText
             'schedule', 'slots', 'cash', 'today', 'tomorrow', 'مواعيد', 'كاش', 'اليوم', 'بكرا' => 'clarify',
             default => 'unsupported',
         };
+        return ['intent' => $intent, 'locale' => $ar ? 'ar' : 'en'];
+    }
+
+    /** Only render a parsed command after the caller reloads the binding and access. */
+    public static function render(string $intent, string $locale, array $access): array
+    {
+        if (!self::eligible($access) || ($access['connected'] ?? null) !== true
+            || !(($access['clinicNow'] ?? null) instanceof \DateTimeImmutable)) {
+            return ['status' => 'silent'];
+        }
+        $ar = $locale === 'ar';
         $allowed = [
             'schedule' => ($access['appointments.view'] ?? null) === true,
             'cash' => ($access['finance.reports'] ?? null) === true && ($access['reportsEntitled'] ?? null) === true,

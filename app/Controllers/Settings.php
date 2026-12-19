@@ -16,6 +16,7 @@ use App\Services\PlanGuard;
 use App\Services\WhatsAppTemplateRegistryService;
 use App\Services\WhatsAppTriggerCatalog;
 use App\Services\WhatsAppClient;
+use App\Services\WhatsAppCallQuota;
 
 class Settings extends BaseController
 {
@@ -948,7 +949,7 @@ class Settings extends BaseController
             !(new PlanGuard())->allowsWhatsAppSetup($clinicId) => 'plan',
             !$configured => 'setup',
             !$validated => 'validation',
-            !self::hasSendingPolicy($policy) => 'limits',
+            !WhatsAppCallQuota::hasPolicy($policy, new \DateTimeImmutable()) => 'limits',
             default => 'checked',
         };
 
@@ -968,23 +969,6 @@ class Settings extends BaseController
             }
         }
         return compact('sender', 'configured', 'validated', 'state', 'workflows');
-    }
-
-    /** Policy prerequisites only. Actual capacity is checked at admission against the database clock. */
-    private static function hasSendingPolicy(array $policy): bool
-    {
-        $stamp = $policy['quota_history_verified_at'] ?? '';
-        $utc = new \DateTimeZone('UTC');
-        $verified = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s.u', $stamp, $utc);
-        if (!$verified || $verified->format('Y-m-d H:i:s.u') !== $stamp || $verified > new \DateTimeImmutable('now', $utc)) {
-            return false;
-        }
-        foreach (['per_hour_limit', 'daily_limit', 'monthly_limit', 'per_patient_daily_limit'] as $key) {
-            if (!ctype_digit((string) ($policy[$key] ?? '')) || (int) $policy[$key] < 1) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private function getSettings()

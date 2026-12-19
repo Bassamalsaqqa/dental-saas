@@ -271,6 +271,10 @@ namespace {
     $ledger->policy['suspended'] = 1;
     check(denied(send(), 'WHATSAPP_TENANT_SUSPENDED'), 'late suspension');
     $ledger->policy['suspended'] = 0;
+    foreach ([true, 2.5, '1e2', [], null] as $invalid) {
+        $ledger->policy['daily_limit'] = $invalid;
+        check(denied(send(), WhatsAppCallQuota::UNAVAILABLE), 'malformed policy limit');
+    }
     $ledger->policy['daily_limit'] = 0;
     check(denied(send(), WhatsAppCallQuota::UNAVAILABLE), 'invalid limit');
     $ledger->policy['daily_limit'] = 50;

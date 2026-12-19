@@ -137,7 +137,7 @@ namespace App\Controllers {
 namespace {
     if (PHP_SAPI !== 'cli') exit;
     define('APPPATH', __DIR__ . '/../../app/');
-    foreach (['WhatsAppTriggerCatalog', 'WhatsAppTemplateRegistryService', 'WhatsAppClient', 'ControlPlaneSubscriptionService'] as $class) {
+    foreach (['WhatsAppCallQuota', 'WhatsAppTriggerCatalog', 'WhatsAppTemplateRegistryService', 'WhatsAppClient', 'ControlPlaneSubscriptionService'] as $class) {
         require APPPATH . "Services/$class.php";
     }
     require APPPATH . 'Models/WhatsAppTenantPolicyModel.php';
@@ -304,6 +304,17 @@ namespace {
     $channel['enabled_by_superadmin'] = 0;
     check(setup()['state'] === 'paused' && $controller->updateWhatsAppAutomationSettings() === 'error' && !$write, 'platform pause');
     $channel['enabled_by_superadmin'] = 1;
+    foreach ([true, 2.5, '1e2', [], null] as $invalid) {
+        $policy['daily_limit'] = $invalid;
+        check(setup()['state'] === 'limits', 'malformed policy limit');
+    }
+    $stamp = $policy['quota_history_verified_at'];
+    foreach ([[], "invalid\0stamp", '2100-01-01 00:00:00.000000'] as $invalid) {
+        $policy['quota_history_verified_at'] = $invalid;
+        $policy['daily_limit'] = 3;
+        check(setup()['state'] === 'limits', 'invalid history');
+    }
+    $policy['quota_history_verified_at'] = $stamp;
     $policy['daily_limit'] = 0;
     check(setup()['state'] === 'limits', 'invalid limit');
     $policy['daily_limit'] = 3;

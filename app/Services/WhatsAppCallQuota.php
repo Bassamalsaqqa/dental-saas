@@ -11,6 +11,31 @@ final class WhatsAppCallQuota
     public const UNAVAILABLE = 'WA_QUOTA_UNAVAILABLE';
     public const EXCEEDED = 'WA_CLINIC_QUOTA_EXCEEDED';
 
+    private const LIMITS = ['per_hour_limit', 'daily_limit', 'monthly_limit', 'per_patient_daily_limit'];
+
+    /** Setup checks prerequisites. Admission rechecks against the locked policy and database clock. */
+    public static function hasPolicy(array $policy, DateTimeImmutable $now, bool $patient = true): bool
+    {
+        $stamp = $policy['quota_history_verified_at'] ?? null;
+        if (!is_string($stamp) || str_contains($stamp, "\0")) {
+            return false;
+        }
+        $verified = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s.u', $stamp, new DateTimeZone('UTC'));
+        if (!$verified || $verified->format('Y-m-d H:i:s.u') !== $stamp || $verified > $now) {
+            return false;
+        }
+        foreach (self::LIMITS as $key) {
+            if (!$patient && $key === 'per_patient_daily_limit') {
+                continue;
+            }
+            $limit = $policy[$key] ?? null;
+            if ((!is_int($limit) && !is_string($limit)) || !ctype_digit((string) $limit) || (int) $limit < 1) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** Null means one durable admission. The caller must issue exactly one POST immediately. */
     public function admit(int $clinicId, ?int $patientId): ?string
     {
@@ -62,9 +87,7 @@ final class WhatsAppCallQuota
             $stamp = $db->query('SELECT UTC_TIMESTAMP(6) AS admitted_at')->getRowArray()['admitted_at'];
             $utc = new DateTimeZone('UTC');
             $now = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s.u', $stamp, $utc);
-            $verified = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s.u', $policy['quota_history_verified_at'], $utc);
-            if (!$now || $now->format('Y-m-d H:i:s.u') !== $stamp || !$verified || $verified > $now
-                || $verified->format('Y-m-d H:i:s.u') !== $policy['quota_history_verified_at']) {
+            if (!$now || $now->format('Y-m-d H:i:s.u') !== $stamp || !self::hasPolicy($policy, $now, $patientId !== null)) {
                 return self::UNAVAILABLE;
             }
             $cutoff = static fn (string $delta) => $now->modify($delta)->format('Y-m-d H:i:s.u');
@@ -76,12 +99,11 @@ final class WhatsAppCallQuota
                 COUNT(CASE WHEN admitted_at > ? AND patient_id = ? THEN 1 END) AS per_patient_daily_limit
                 FROM whatsapp_provider_calls WHERE clinic_id = ? AND admitted_at > ?',
                 [$cutoff('-1 hour'), $day, $day, $patientId, $clinicId, $cutoff('-30 days')])->getRowArray();
-            foreach (['per_hour_limit', 'daily_limit', 'monthly_limit', 'per_patient_daily_limit'] as $key) {
+            foreach (self::LIMITS as $key) {
                 if ($key === 'per_patient_daily_limit' && $patientId === null) {
                     continue;
                 }
-                if (!ctype_digit((string) ($policy[$key] ?? '')) || (int) $policy[$key] < 1
-                    || !ctype_digit((string) ($counts[$key] ?? ''))) {
+                if (!ctype_digit((string) ($counts[$key] ?? ''))) {
                     return self::UNAVAILABLE;
                 }
                 if ((int) $counts[$key] >= (int) $policy[$key]) {
