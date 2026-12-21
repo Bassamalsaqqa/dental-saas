@@ -96,8 +96,16 @@ if ($historical) {
     $inventory = array_fill_keys(explode("\n", $list), true);
 }
 $ledger = $historical ? 'docs/UI_REBUILD_COVERAGE.csv' : 'docs/UI_CLINIC_DAY_COVERAGE.csv';
-if (!$historical && hash_file('sha256', "$root/$ledger") !== '6e0f7cc8b279a7f775a2ac3721b208b0d0b346bfde6c194f12b6d13410b1a8e1') {
-    $failures[] = 'Clinic day coverage differs from the reviewed inventory';
+if (!$historical) {
+    $digest = '6e0f7cc8b279a7f775a2ac3721b208b0d0b346bfde6c194f12b6d13410b1a8e1';
+    if (hash_file('sha256', "$root/$ledger") !== $digest) {
+        $failures[] = "Clinic day coverage differs: $ledger";
+    }
+    foreach (['HEAD' => ['diff', '--quiet', 'HEAD'], 'index' => ['diff', '--quiet']] as $stage => $command) {
+        if ($git([...$command, '--', $ledger])[0] !== 0) {
+            $failures[] = "Clinic day coverage differs from $stage: $ledger";
+        }
+    }
 }
 $handle = fopen("$root/$ledger", 'r');
 $header = fgetcsv($handle, 0, ',', '"', '\\');

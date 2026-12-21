@@ -34,14 +34,14 @@ def main():
         check(env=env)
         example = 'app/Services/Unexpected.php'
         other = git('rev-parse', 'HEAD:README.md')
-        for path in [example, 'app/Filters/StudioSubmissionFilter.php', 'app/Views/dashboard/index.php',
-                     'docs/UI_REBUILD_LOCK.json', 'public/assets/css/tailwind.css']:
+        changed = [example, 'app/Filters/StudioSubmissionFilter.php', 'app/Views/dashboard/index.php',
+                   'docs/UI_REBUILD_LOCK.json', 'docs/UI_CLINIC_DAY_COVERAGE.csv', 'public/assets/css/tailwind.css']
+        for path in changed:
             git('update-index', '--add', '--cacheinfo', f'100644,{other},{path}')
         removed = 'app/Config/Routes.php'
         git('update-index', '--force-remove', '--', removed)
         failures = check(env=env, expected=1)['failures']
-        for path in [example, removed, 'app/Filters/StudioSubmissionFilter.php', 'app/Views/dashboard/index.php',
-                     'docs/UI_REBUILD_LOCK.json', 'public/assets/css/tailwind.css']:
+        for path in [*changed, removed]:
             assert any(path in message for message in failures), path
     print('Current source, historical comparison, acceptance and staged drift checks passed')
 
